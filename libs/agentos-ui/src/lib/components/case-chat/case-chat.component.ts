@@ -2,8 +2,9 @@ import { CaseUsageComponent } from '../case-usage/case-usage.component'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { HttpClient, HttpErrorResponse } from '@angular/common/http'
+import { BreakpointObserver } from '@angular/cdk/layout'
 import { JsonPipe, NgTemplateOutlet } from '@angular/common'
-import { firstValueFrom, from, Subscription, switchMap } from 'rxjs'
+import { firstValueFrom, from, map, Subscription, switchMap, tap } from 'rxjs'
 import {
   afterNextRender,
   ChangeDetectionStrategy,
@@ -35,6 +36,8 @@ import {
   AgentFinishedEvent,
   AgentRunningEvent,
   AgentSelectedEvent,
+  AiModel,
+  AiProvider,
   Annotation,
   AnswerEvent,
   Audio as AudioContent,
@@ -92,7 +95,7 @@ import { CaseSettingsComponent } from '../case-settings/case-settings.component'
 import { findModelChoice, ModelChoice, modelChoices, parseModelCommand } from '../composer-autocomplete/model-command'
 import { stripSettingsCommand } from '../composer-autocomplete/settings-command'
 import { AiModelStateService } from '../../services/ai-model-state.service'
-import { chatModelOptions } from '../../services/chat-model.utils'
+import { chatModelOptions, withEffortSupport } from '../../services/chat-model.utils'
 import { ModelOption } from '../agent-config-form/model-options'
 import { parseBtwCommand } from '../composer-autocomplete/btw-command'
 import { SideQuestionStateService } from '../../services/side-question-state.service'
@@ -105,6 +108,7 @@ import {
 } from '../composer-autocomplete/file-mention'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
+import { MOBILE_SHELL_QUERY } from '../../layout/layout-breakpoints'
 import { ComposerDraftService } from '../../services/composer-draft.service'
 import {
   ExchangeFileRef,
@@ -120,6 +124,7 @@ import { parseProposal } from '../exchange-content-viewer/exchange-proposal'
 import { ExchangeSelectionRequestService } from '../../services/exchange-selection-request.service'
 import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.component'
 import { CaseMembersComponent } from '../case-members/case-members.component'
+import { ShareOfferBannerComponent } from '../share-offer-banner/share-offer-banner.component'
 import {
   deleteMessageErrorMessage,
   effectiveConversation,
@@ -252,6 +257,7 @@ function hasActiveSelection(): boolean {
     MessageEditorComponent,
     NgTemplateOutlet,
     QuestionPanelComponent,
+    ShareOfferBannerComponent,
     TokenCountPipe,
     ComposerAttachmentsComponent,
     PromptAutocompleteComponent,
@@ -289,6 +295,15 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   private readonly config = inject(Configuration)
   protected readonly preferences = inject(USER_PREFERENCES_PORT)
+  /** Whether the usage strip is shown (user preference; hidden by default on narrow screens). */
+  protected readonly showUsage: Signal<boolean> = this.preferences.showUsage
+  /** Whether the shell is in its phone layout (MOBILE_SHELL_QUERY): the header is then a single compact bar. */
+  protected readonly isPhone = toSignal(
+    inject(BreakpointObserver)
+      .observe(MOBILE_SHELL_QUERY)
+      .pipe(map((state) => state.matches)),
+    { initialValue: false }
+  )
   private readonly caseState = inject(CaseStateService)
   private readonly oauthService = inject(OAuthAgentosService)
   private readonly aiModels = inject(AiModelStateService)
@@ -688,7 +703,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   protected readonly caseStatus = computed(() => this._sseStatus() || this.activeCase()?.status || 'IDLE')
 
-  /** Whether the delete confirmation inline is showing. */
+  /** Whether the delete confirmation dialog is showing. */
   protected readonly confirmingDelete = signal(false)
 
   /** Whether the kill confirmation dialog is showing. */
@@ -719,21 +734,77 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   })
 
   /**
-   * Overflow menu of the case header. "Continue in…" comes first, when the shell offers it (see [canContinue]); the
-   * destructive actions follow, kept out of the always-visible icons. Stop and delete open a confirmation (dialog for
-   * stop, inline for delete) rather than acting directly; Continue opens its own dialog, in the shell. Stop is disabled
-   * once the case ended. A guest has no menu at all.
+   * Overflow menu of the case header, in sections joined by separators (never a leading, trailing or doubled one):
+   * - phones only: Files, Share case, favorite, and the conversation mode (opens the Share panel), which the compact
+   *   header no longer shows as buttons;
+   * - every size: Show/Hide usage, then "Continue in…" when the shell offers it (see [canContinue]);
+   * - Stop and Delete, the destructive actions, kept out of the always-visible icons. Both ask for a confirmation
+   *   dialog rather than acting directly; Continue opens its own dialog, in the shell. Stop is disabled once the case
+   *   ended.
+   * A guest only gets the harmless items (Files, favorite, usage): sharing, Continue, Stop and Delete are not theirs.
    */
-  protected readonly caseMenuItems = computed<KebabMenuItem[]>(() => [
-    ...(this.canContinue() && !this.isGuest()
-      ? [{ key: 'continue', label: 'Continue in…', icon: 'drive_file_move' } satisfies KebabMenuItem]
-      : []),
-    { key: 'stop', label: 'Stop case', icon: 'cancel', variant: 'danger', disabled: this.isTerminal() },
-    { key: 'delete', label: 'Delete case', icon: 'delete', variant: 'danger' },
-  ])
+  protected readonly caseMenuItems = computed<KebabMenuItem[]>(() => {
+    const guest = this.isGuest()
+    const sections: KebabMenuItem[][] = []
+
+    if (this.isPhone()) {
+      const changed = this.changedFileCount() ?? 0
+      const favorite = !!this.activeCase()?.favorite
+      const mode = this.conversationMode()
+      const agents = this.invitedAgents().length
+      const phone: KebabMenuItem[] = [
+        { key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'folder' },
+      ]
+      if (!guest) phone.push({ key: 'share', label: 'Share case', icon: 'group_add' })
+      phone.push({
+        key: 'favorite',
+        label: favorite ? 'Remove from favorites' : 'Add to favorites',
+        icon: favorite ? 'star' : 'star_border',
+      })
+      if (mode && !guest) {
+        const modeLabel =
+          mode === 'team' ? 'Team conversation' : mode === 'room' ? 'Room conversation' : 'Solo conversation'
+        phone.push({
+          key: 'mode',
+          label: agents > 0 ? `${modeLabel} · ${agents} agent${agents === 1 ? '' : 's'}` : modeLabel,
+          icon: mode === 'team' ? 'groups' : mode === 'room' ? 'forum' : 'person',
+        })
+      }
+      sections.push(phone)
+    }
+
+    const common: KebabMenuItem[] = [
+      this.showUsage()
+        ? { key: 'usage', label: 'Hide usage', icon: 'visibility_off' }
+        : { key: 'usage', label: 'Show usage', icon: 'bar_chart' },
+    ]
+    if (this.canContinue() && !guest) {
+      common.push({ key: 'continue', label: 'Continue in…', icon: 'drive_file_move' })
+    }
+    sections.push(common)
+
+    if (!guest) {
+      sections.push([
+        { key: 'stop', label: 'Stop case', icon: 'cancel', variant: 'danger', disabled: this.isTerminal() },
+        { key: 'delete', label: 'Delete case', icon: 'delete', variant: 'danger' },
+      ])
+    }
+
+    return sections.flatMap((section, index) =>
+      index === 0
+        ? section
+        : [{ key: `sep-${index}`, label: '', variant: 'separator' } satisfies KebabMenuItem, ...section]
+    )
+  })
 
   protected onCaseMenuAction(key: string): void {
-    if (key === 'continue') this.continueRequested.emit(this.caseId)
+    if (key === 'files') this.openFilesPanel()
+    else if (key === 'share' || key === 'mode') {
+      if (!this.isGuest()) this.openMembersPanel()
+    } else if (key === 'favorite') {
+      this.starToggled.emit({ id: this.caseId, starred: !this.activeCase()?.favorite })
+    } else if (key === 'usage') this.preferences.setShowUsage(!this.showUsage())
+    else if (key === 'continue') this.continueRequested.emit(this.caseId)
     else if (key === 'stop' && !this.isTerminal()) this.confirmingKill.set(true)
     else if (key === 'delete') this.confirmingDelete.set(true)
   }
@@ -937,8 +1008,17 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** The chat models the case can be switched to, loaded once for the namespace (empty until then, or on failure). */
   private readonly availableModels = signal<ModelOption[]>([])
 
-  /** The /model picker entries: the way back to the agents' own models, then the models of the namespace. */
-  private readonly modelChoiceList = computed(() => modelChoices(this.availableModels()))
+  /** The models of the namespace as loaded, and the providers they run on: what tells whether the effort applies. */
+  private readonly availableAiModels = signal<AiModel[]>([])
+  private readonly modelProviders = signal<AiProvider[]>([])
+
+  /**
+   * The /model picker entries: the way back to the agents' own models, then the models of the namespace, flagged when
+   * their provider takes no reasoning effort.
+   */
+  private readonly modelChoiceList = computed(() =>
+    withEffortSupport(modelChoices(this.availableModels()), this.availableAiModels(), this.modelProviders())
+  )
 
   /** Which panel is active in the right drawer: files exchange or case members. */
   protected readonly drawerPanel = signal<'files' | 'members'>('files')
@@ -986,8 +1066,43 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   readonly canContinue = input(false)
 
+  /**
+   * The shell lets the case bar carry the navigation (☰ and (+)) on phones, in place of its own top bar. Off by default,
+   * so that a chat hosted elsewhere shows no dead button.
+   */
+  readonly compactNav = input(false)
+
+  /** Dot on ☰: there are unread notifications (the shell reads the bell's state). */
+  readonly navUnread = input(false)
+
+  /** ☰ was clicked: the shell opens its case drawer. */
+  readonly navRequested = output<void>()
+
+  /** (+) was clicked: the shell opens the new case composer. */
+  readonly createRequested = output<void>()
+
   /** The user asked to continue this case in another namespace; the shell opens the dialog. Carries the case id. */
   readonly continueRequested = output<string>()
+
+  /**
+   * The offer to share the case, made right after "Continue in…": the shell passes it only while the case on display is
+   * the one it was made for, and null otherwise. Never persisted: it lives in the shell, so a reload makes no offer.
+   */
+  readonly shareOffer = input<{ namespaceName: string } | null>(null)
+
+  /** The offer was taken or declined: the shell forgets it. */
+  readonly shareOfferClosed = output<void>()
+
+  /** "Share...": the share panel opens on the case, and the offer is spent (the panel takes over from the banner). */
+  protected onShareOfferAccepted(): void {
+    this.openMembersPanel()
+    this.shareOfferClosed.emit()
+  }
+
+  /** "Not now": the offer is spent, nothing else changes. */
+  protected onShareOfferDismissed(): void {
+    this.shareOfferClosed.emit()
+  }
 
   // ---------------------------------------------------------------------------
   // Inline header edit (title + runCostThreshold)
@@ -1699,8 +1814,16 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.voiceCapability.load()
     this.aiModels
       .listAvailable(this.namespaceId)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((models) => this.availableModels.set(chatModelOptions(models)))
+      .pipe(
+        tap((models) => {
+          this.availableAiModels.set(models)
+          this.availableModels.set(chatModelOptions(models))
+        }),
+        // The providers only tell whether the effort applies: the list is usable before they are known.
+        switchMap((models) => this.aiModels.listProvidersOf(models)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe((providers) => this.modelProviders.set(providers))
     this.connectSse()
     this.loadMembers()
     this.loadInvitedAgents()

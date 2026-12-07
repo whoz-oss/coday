@@ -108,6 +108,23 @@
     flex-shrink: 0;
     margin: 2px 0;
   }
+
+  // A dot on the corner of a case with an unread notification (the compact rail has no room for a bold title).
+  &__badge--unread {
+    position: relative;
+
+    &::after {
+      content: '';
+      position: absolute;
+      top: -3px;
+      right: -3px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--color-accent);
+      border: 1px solid var(--color-bg);
+    }
+  }
 }
 
 .case-drawer-compact__tooltip-fixed {
@@ -315,6 +332,11 @@
     white-space: nowrap;
     font-size: 15px;
     font-weight: 400;
+
+    // Something the user has not seen yet: a notification of the case is unread.
+    &--unread {
+      font-weight: 700;
+    }
   }
 
   // Case and PR statuses — visible by default, hidden on hover to give room to actions
@@ -330,15 +352,17 @@
     @include ds.status-tag;
   }
 
-  // Hide statuses on hover / focus / active — actions take over
+  // Hide statuses on hover / focus / active / confirming / menu open — actions take over
   &__row:hover &__statuses,
   &__row:focus-within &__statuses,
-  &__row--active &__statuses {
+  &__row--active &__statuses,
+  &__row--confirming:not(.case-tree-node__row--editing) &__statuses,
+  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__statuses {
     opacity: 0;
     pointer-events: none;
   }
 
-  // Inline actions: star + delete — revealed on hover / active
+  // Inline actions: star, stop (running), delete, kebab — revealed on hover / active
   &__actions {
     flex: none;
     display: flex;
@@ -352,9 +376,12 @@
     right: 9px;
   }
 
+  // A pending confirmation or an open menu keeps the bar on screen: the mouse may be on the menu overlay.
   &__row:hover &__actions,
   &__row:focus-within &__actions,
-  &__row--active &__actions {
+  &__row--active &__actions,
+  &__row--confirming:not(.case-tree-node__row--editing) &__actions,
+  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__actions {
     opacity: 1;
     pointer-events: auto;
   }
@@ -366,24 +393,35 @@
   // it has today, with the statuses in flow and the actions out of it.
   &__row:not(.case-tree-node__row--editing):hover &__statuses,
   &__row:not(.case-tree-node__row--editing):focus-within &__statuses,
-  &__row--active:not(.case-tree-node__row--editing) &__statuses {
+  &__row--active:not(.case-tree-node__row--editing) &__statuses,
+  &__row--confirming:not(.case-tree-node__row--editing) &__statuses,
+  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__statuses {
     position: absolute;
     right: 9px;
   }
 
   &__row:not(.case-tree-node__row--editing):hover &__actions,
   &__row:not(.case-tree-node__row--editing):focus-within &__actions,
-  &__row--active:not(.case-tree-node__row--editing) &__actions {
+  &__row--active:not(.case-tree-node__row--editing) &__actions,
+  &__row--confirming:not(.case-tree-node__row--editing) &__actions,
+  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__actions {
     position: static;
-    // The 28px buttons are taller than the row content: a -14px block margin brings their outer
+    // The 24px buttons are taller than the row content: a -12px block margin brings their outer
     // height to 0 in the flex line, so the row does not grow when the actions appear (they stay
-    // centred, as when they were out of flow).
-    margin-block: -14px;
+    // centred, as when they were out of flow). A custom property rather than a second rule, so the
+    // mobile mode (32px buttons) can change it without a specificity fight.
+    margin-block: var(--case-actions-bleed, -12px);
   }
 
-  // Action buttons (star, rename, delete)
+  // Action buttons (star, stop, delete)
   &__action-btn {
-    @include ds.action-btn(28px);
+    @include ds.action-btn(24px);
+  }
+
+  // ds-kebab-menu wraps a Material icon button: size it like the other row actions.
+  &__menu {
+    --mat-icon-button-state-layer-size: 24px;
+    --mat-icon-button-icon-size: 18px;
   }
 
   // ── Inline rename editor ──────────────────────────────────────────────
@@ -448,5 +486,76 @@
     background: var(--color-bg-secondary, #fff);
     border-radius: 4px;
     white-space: nowrap;
+  }
+}
+
+// ── Mobile drawer ────────────────────────────────────────────────────────────
+//
+// The mobile drawer is opened only from the touch layout. Keep every row action reachable with a 44px target,
+// and keep status badges visible while the action menu is open.
+:host(.case-drawer--mobile) {
+  .case-drawer-list__group-label {
+    font-size: 11px;
+  }
+
+  .case-tree-node__row {
+    min-height: 44px;
+    padding-block: 0;
+    padding-right: 0;
+    gap: 6px;
+  }
+
+  .case-tree-node__select {
+    align-self: stretch;
+  }
+
+  .case-tree-node__toggle {
+    width: 44px;
+    height: 44px;
+    margin-inline: -12px -6px;
+
+    svg {
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  .case-tree-node__statuses {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .case-tree-node__statuses:last-child {
+    margin-right: 9px;
+  }
+
+  .case-tree-node__status-label {
+    font-size: 11px;
+  }
+
+  .case-tree-node__row--editing .case-tree-node__statuses {
+    display: none;
+  }
+
+  .case-tree-node__actions {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+    margin-block: 0;
+  }
+
+  .case-tree-node__action-btn {
+    @include ds.action-btn(44px);
+  }
+
+  .case-tree-node__menu {
+    flex: none;
+    --mat-icon-button-state-layer-size: 44px;
+    --mat-icon-button-icon-size: 22px;
+  }
+
+  .case-tree-node__row--editing .case-tree-node__actions {
+    display: none;
   }
 }

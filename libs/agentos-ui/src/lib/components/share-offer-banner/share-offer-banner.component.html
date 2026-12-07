@@ -1,0 +1,12 @@
+<div class="share-offer" role="status">
+  <span class="material-icons share-offer__icon" aria-hidden="true">group_add</span>
+  <p class="share-offer__text">Share this case with people in {{ namespaceName() }}?</p>
+  <div class="share-offer__actions">
+    <button type="button" class="share-offer__btn share-offer__btn--primary" (click)="shareRequested.emit()">
+      Share...
+    </button>
+    <button type="button" class="share-offer__btn share-offer__btn--secondary" (click)="dismissed.emit()">
+      Not now
+    </button>
+  </div>
+</div>

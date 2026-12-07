@@ -14,7 +14,7 @@ import {
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { catchError, debounceTime, filter, fromEvent, map, merge, of, skip } from 'rxjs'
+import { catchError, debounceTime, filter, fromEvent, map, merge, of, pairwise, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
@@ -30,11 +30,24 @@ import {
   ThemeMode,
 } from '../../services/theme.service'
 import { UserStateService } from '../../services/user-state.service'
+import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { CaseListMode, CaseStateService } from '../../services/case-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
+import { AvatarComponent } from '@whoz-oss/design-system'
+import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
+import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
+import { NamespaceSectionAction, NamespaceSectionView } from './namespace-sections/namespace-sections.component'
+import { buildNamespaceGroups } from './namespace-sections/namespace-order'
+import {
+  caseListingFor,
+  forcedListModeFor,
+  isSectionExpanded,
+  searchQueryOf,
+} from './namespace-sections/namespace-sections'
 import { ShellSidebarComponent } from './shell-sidebar/shell-sidebar.component'
+import { ShellUserMenuComponent } from './shell-user-menu/shell-user-menu.component'
 import { ShellTopbarMobileComponent } from './shell-topbar-mobile/shell-topbar-mobile.component'
 import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/shell-case-switcher-mobile.component'
 
@@ -60,6 +73,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
 @Component({
   selector: 'agentos-case-shell',
   imports: [
+    AvatarComponent,
     CaseWorkspaceComponent,
     CaseChatComponent,
     CaseHomeComponent,
@@ -67,7 +81,10 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     ShellSidebarComponent,
     ShellTopbarMobileComponent,
     ShellCaseSwitcherMobileComponent,
+    ShellUserMenuComponent,
   ],
+  // One instance per shell: it holds the case lists of the sidebar sections, and follows the shell's lifetime.
+  providers: [NamespaceSectionsStateService],
   templateUrl: './case-shell.component.html',
   styleUrl: './case-shell.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -77,12 +94,15 @@ export class CaseShellComponent {
   private readonly route = inject(ActivatedRoute)
   private readonly namespaceController = inject(NamespaceControllerService)
   private readonly themePort = inject(THEME_PORT)
+  private readonly preferences = inject(USER_PREFERENCES_PORT)
   private readonly userState = inject(UserStateService)
   private readonly caseState = inject(CaseStateService)
   private readonly globalStream = inject(GlobalStreamService)
   protected readonly workspaceService = inject(CaseWorkspaceService)
   private readonly namespaceState = inject(NamespaceStateService)
   private readonly shellContext = inject(ShellContextService)
+  private readonly sectionsState = inject(NamespaceSectionsStateService)
+  private readonly unreadCases = inject(UnreadCasesStateService)
   private readonly destroyRef = inject(DestroyRef)
 
   // ---------------------------------------------------------------------------
@@ -153,7 +173,34 @@ export class CaseShellComponent {
    * Whether to show the namespace picker. "Shared with me" is always an entry of it, next to the namespaces, so the
    * picker is worth showing as soon as there is a namespace: a guest of a namespace-less list is the only exception.
    */
-  protected readonly showNsPicker = computed(() => this.isAdmin() || this.namespaces().length > 0)
+  protected readonly showNsPicker = computed(
+    () => this.isAdmin() || this.namespaces().length > 0 || this.isSharedView()
+  )
+
+  /**
+   * "All at once": the user opted in, and there is a choice to make (same rule as the picker). The sidebar then has no
+   * namespace picker: every namespace is a section listing its cases.
+   */
+  protected readonly allNamespacesMode = computed(
+    () => this.preferences.allNamespacesInSidebar() && this.showNsPicker()
+  )
+
+  /** Ids of the cases with an unread notification (their title is bold), and of the namespaces that have one. */
+  protected readonly unreadCaseIds = this.unreadCases.unreadCaseIds
+  protected readonly unreadNamespaceIds = this.unreadCases.unreadNamespaceIds
+
+  /** What the sidebar's search box holds, and whether the sidebar shows its compact rail (two-way with the sidebar). */
+  protected readonly sidebarFilter = signal('')
+  protected readonly sidebarCompact = signal(false)
+
+  /**
+   * The search that goes through every namespace: the text of the search box, in "All at once" mode, on the expanded
+   * sidebar, once it is long enough (see [searchQueryOf]). Empty otherwise: the compact rail only filters the active
+   * namespace, and a closed sidebar searches nothing.
+   */
+  private readonly searchQuery = computed(() =>
+    this.allNamespacesMode() && this.sidebarOpen() && !this.sidebarCompact() ? searchQueryOf(this.sidebarFilter()) : ''
+  )
 
   // ---------------------------------------------------------------------------
   // Query param streams
@@ -185,6 +232,11 @@ export class CaseShellComponent {
   /** Cases from the state service (loaded via /mine — direct ADMIN/MEMBER edge only). */
   protected readonly cases = this.caseState.cases
 
+  /** Shared cases stay alongside the active namespace list in "All at once" mode. */
+  protected readonly sharedCasesForSidebar = computed(() =>
+    this.isSharedView() ? this.cases() : this.caseState.sharedCases()
+  )
+
   /**
    * Writable (not a toSignal) so that a star can be applied at once, before the server answers.
    *
@@ -215,11 +267,9 @@ export class CaseShellComponent {
    * `adminCaseListingEffective`; anybody else, and an admin of a server that does not send it, sees their own cases.
    * It only changes what the list shows: the server decides who may read what.
    */
-  protected readonly adminCaseListing = computed<AdminCaseListing>(() => {
-    const namespace = this.namespaces().find((item) => item.id === this.namespaceId())
-    const isNamespaceAdmin = namespace?.role === 'ADMIN' || namespace?.role === 'SUPER-ADMIN'
-    return isNamespaceAdmin ? (namespace?.adminCaseListingEffective ?? AdminCaseListing.OWN) : AdminCaseListing.OWN
-  })
+  protected readonly adminCaseListing = computed<AdminCaseListing>(() =>
+    caseListingFor(this.namespaces().find((item) => item.id === this.namespaceId()))
+  )
 
   /** Whether the list offers the compact Mine / All switch: an administrator of a namespace set to SWITCH. */
   protected readonly canSwitchListMode = computed(() => this.adminCaseListing() === AdminCaseListing.SWITCH)
@@ -228,16 +278,7 @@ export class CaseShellComponent {
    * The list the setting imposes, or null when the caller chooses (SWITCH): OWN is always `mine`, ALL is always
    * `all`. A change of namespace, or of the setting, recomputes it.
    */
-  private readonly forcedListMode = computed<CaseListMode | null>(() => {
-    switch (this.adminCaseListing()) {
-      case AdminCaseListing.ALL:
-        return 'all'
-      case AdminCaseListing.SWITCH:
-        return null
-      default:
-        return 'mine'
-    }
-  })
+  private readonly forcedListMode = computed<CaseListMode | null>(() => forcedListModeFor(this.adminCaseListing()))
 
   /** The list in force: the imposed one, else the caller's choice. */
   protected readonly effectiveListMode = computed<CaseListMode>(
@@ -300,6 +341,33 @@ export class CaseShellComponent {
     )
   })
 
+  // ---------------------------------------------------------------------------
+  // Namespace sections ("All at once")
+  // ---------------------------------------------------------------------------
+
+  /** Whether the caller may open the settings of a namespace: a platform admin, or an admin of that namespace. */
+  private canConfigure(namespace: { role?: string }): boolean {
+    return this.isAdmin() || namespace.role === 'ADMIN' || namespace.role === 'SUPER-ADMIN'
+  }
+
+  /**
+   * The sections in display order, without their cases: personal, starred, then the others, a divider between groups.
+   * Kept apart from [sections] so that the loading of a list does not recompute what decides which lists to hold.
+   */
+  private readonly sectionPlan = computed(() => {
+    if (!this.allNamespacesMode()) return []
+    const activeId = this.namespaceId()
+    const overrides = this.sectionsState.overrides()
+    return buildNamespaceGroups(this.namespaces()).flatMap((group, groupIndex) =>
+      group.map((namespace, index) => ({
+        namespace,
+        separatorBefore: groupIndex > 0 && index === 0,
+        active: namespace.id === activeId,
+        expanded: isSectionExpanded(namespace, activeId, overrides),
+      }))
+    )
+  })
+
   /**
    * Whether the list of the cases of `?ns` may be asked of the server: the "Shared with me" view always, any other
    * namespace only once the namespace list has answered, and then only a namespace of that list. Never a namespace
@@ -349,6 +417,56 @@ export class CaseShellComponent {
       this.resolvedActive()?.case === null
   )
 
+  /**
+   * What the sidebar draws in "All at once" mode. The active section reads the lists of CaseStateService, which the
+   * open chat keeps live; the others read NamespaceSectionsStateService, and only once expanded.
+   */
+  protected readonly sections = computed<NamespaceSectionView[]>(() => {
+    // A search opens every section, without changing what the user chose: the lists of the closed ones are loaded.
+    const searching = this.searchQuery() !== ''
+    return this.sectionPlan().map(({ namespace, separatorBefore, active, expanded }) => {
+      const listing = caseListingFor(namespace)
+      const open = expanded || searching
+      return {
+        namespace,
+        separatorBefore,
+        active,
+        expanded: open,
+        cases: active ? this.cases() : open ? this.sectionsState.casesOf(namespace.id) : null,
+        workspaces: active ? this.workspaceService.byRoot() : {},
+        canConfigure: this.canConfigure(namespace),
+        canSwitchListMode: listing === AdminCaseListing.SWITCH,
+        listMode: active
+          ? this.effectiveListMode()
+          : (forcedListModeFor(listing) ?? this.sectionsState.listModeOf(namespace.id)),
+      }
+    })
+  })
+
+  /** A search is running and some of the lists it needs have not arrived: "no match" would be premature. */
+  protected readonly searchLoading = computed(
+    () => this.searchQuery() !== '' && this.sections().some((section) => section.expanded && section.cases === null)
+  )
+
+  /** Namespaces whose list the sections service keeps fresh. */
+  private readonly heldSections = new Set<string>()
+
+  /**
+   * The offer to share the case that "Continue in…" just created, with the name of the namespace it lives in. Held in
+   * memory by the shell, which performs the navigation and lives exactly as long as the page: a reload, a later visit or
+   * another user never see it (router state would survive a reload, a query parameter would need a clean-up navigation).
+   */
+  private readonly shareOffer = signal<{ caseId: string; namespaceName: string } | null>(null)
+
+  /**
+   * What the chat is given: the offer, only while the case it was made for is the one on display. Until the navigation
+   * lands the active case is still the source, so the banner cannot flash there.
+   */
+  protected readonly activeShareOffer = computed(() => {
+    const offer = this.shareOffer()
+    return offer && offer.caseId === this.activeCaseId() ? { namespaceName: offer.namespaceName } : null
+  })
+
   constructor() {
     this.namespaceController
       .listAllNamespace()
@@ -363,6 +481,15 @@ export class CaseShellComponent {
       .subscribe((list) => {
         this.namespaces.set(list)
         this.namespacesLoaded.set(true)
+      })
+
+    // Leaving the offered case spends the offer, so that coming back to it (Back included) shows nothing. Only a
+    // departure FROM that case counts: the navigation that arrives on it, from the source case, keeps the offer.
+    toObservable(this.activeCaseId)
+      .pipe(pairwise(), takeUntilDestroyed(this.destroyRef))
+      .subscribe(([previous, current]) => {
+        const offer = this.shareOffer()
+        if (offer && previous === offer.caseId && current !== offer.caseId) this.shareOffer.set(null)
       })
 
     effect((cleanup) => {
@@ -446,6 +573,17 @@ export class CaseShellComponent {
       cleanup(() => subscription.unsubscribe())
     })
 
+    // Keep the global section fresh without replacing the list held for the active namespace. The dedicated shared view
+    // uses the regular list loader above, so this separate request only runs while namespace sections are displayed.
+    effect((cleanup) => {
+      if (!this.allNamespacesMode() || this.isSharedView()) return
+      this.caseState.refreshSharedCases()
+      const subscription = merge(this.globalStream.connected$, fromEvent(window, 'focus')).subscribe(() =>
+        this.caseState.refreshSharedCases()
+      )
+      cleanup(() => subscription.unsubscribe())
+    })
+
     // Apply the list the setting imposes (OWN: mine, ALL: all). The state is back on `mine` after a namespace switch,
     // and the namespace list may load after the first list: both are caught here, as is a change of the setting.
     effect(() => {
@@ -502,6 +640,38 @@ export class CaseShellComponent {
         this.fetchCase(caseId)
       })
     })
+
+    // "All at once": keep fresh exactly the expanded namespaces that are not the active one (the active one is
+    // CaseStateService's), and every namespace while a search runs. Leaving the mode, collapsing a section or ending
+    // the search releases it.
+    effect(() => {
+      const searching = this.searchQuery() !== ''
+      const wanted = new Map<string, CaseListMode | null>()
+      for (const section of this.sectionPlan()) {
+        if ((section.expanded || searching) && !section.active) {
+          wanted.set(section.namespace.id, forcedListModeFor(caseListingFor(section.namespace)))
+        }
+      }
+      untracked(() => {
+        for (const namespaceId of [...this.heldSections]) {
+          if (wanted.has(namespaceId)) continue
+          this.sectionsState.release(namespaceId)
+          this.heldSections.delete(namespaceId)
+        }
+        for (const [namespaceId, forced] of wanted) {
+          this.sectionsState.hold(namespaceId, forced)
+          this.heldSections.add(namespaceId)
+        }
+      })
+    })
+
+    // Which cases have something unread: read from the unread notifications, which the bell shares.
+    this.unreadCases.start()
+    // Opening a case is reading it: its unread notifications are marked read, so its title stops being bold.
+    effect(() => {
+      const caseId = this.activeCaseId()
+      if (caseId && this.unreadCaseIds().has(caseId)) untracked(() => this.unreadCases.markCaseRead(caseId))
+    })
   }
 
   /** Reads a case, to learn its namespace; [onFound] runs once it is known. An error is remembered as "not readable". */
@@ -532,6 +702,12 @@ export class CaseShellComponent {
   protected onSharedSelected(): void {
     this.nsMenuOpen.set(false)
     this.router.navigate(['/agentos/home'], { queryParams: { ns: SHARED_WITH_ME_NS } })
+  }
+
+  /** Open a row from the global section using the guarded pseudo-namespace route. */
+  protected onSharedCaseSelected(caseId: string): void {
+    this.mobileDrawerOpen.set(false)
+    this.router.navigate(['/agentos/home'], { queryParams: { ns: SHARED_WITH_ME_NS, case: caseId } })
   }
 
   protected onConfigureNamespace(): void {
@@ -570,6 +746,117 @@ export class CaseShellComponent {
   protected closeNsMenu(event: Event): void {
     event.stopPropagation()
     this.nsMenuOpen.set(false)
+  }
+
+  /**
+   * A click in a namespace section. Anything about the active namespace goes through the handlers the single list
+   * already uses; anything about another namespace either navigates there (the namespace of the URL is the one that
+   * becomes active) or goes through the sections service, which holds that namespace's list.
+   */
+  protected onSectionAction(action: NamespaceSectionAction): void {
+    switch (action.kind) {
+      case 'select-shared-view':
+        this.onSharedSelected()
+        return
+      case 'select-shared-case':
+        this.onSharedCaseSelected(action.caseId)
+        return
+      case 'star-shared-case':
+        this.onStarToggled({ id: action.caseId, starred: action.starred })
+        return
+      case 'rename-shared-case':
+        this.onRenameRequested({ id: action.caseId, title: action.title })
+        return
+      case 'delete-shared-case':
+        this.onSharedDeleteRequested(action.caseId)
+        return
+      case 'kill-shared-case':
+        this.onKillRequested(action.caseId)
+        return
+    }
+    const namespaceId = action.namespaceId
+    const isActive = namespaceId === this.namespaceId()
+    const namespace = this.namespaces().find((item) => item.id === namespaceId)
+    const failed = (what: string) => ({
+      error: (err: unknown) => {
+        console.error(`[CaseShell] Failed to ${what} in namespace ${namespaceId}:`, err)
+        alert(`Could not ${what}. Please try again.`)
+      },
+    })
+
+    switch (action.kind) {
+      case 'toggle':
+        if (!namespace) return
+        this.sectionsState.setExpanded(
+          namespaceId,
+          !isSectionExpanded(namespace, this.namespaceId(), this.sectionsState.overrides())
+        )
+        return
+      case 'create':
+        this.router.navigate(['/agentos/home'], { queryParams: { ns: namespaceId } })
+        return
+      case 'star-namespace':
+        this.onNamespaceStarToggled({ id: namespaceId, starred: action.starred })
+        return
+      case 'configure':
+        void this.router.navigate(['/agentos', namespaceId, 'edit'])
+        return
+      case 'list-mode':
+        if (isActive) this.onListModeChanged(action.mode)
+        else if (namespace && caseListingFor(namespace) === AdminCaseListing.SWITCH) {
+          this.sectionsState.setListMode(namespaceId, action.mode)
+        }
+        return
+      case 'select-case':
+        if (isActive) this.onCaseSelected(action.caseId)
+        else this.router.navigate(['/agentos/home'], { queryParams: { ns: namespaceId, case: action.caseId } })
+        return
+      case 'create-sub-case':
+        if (isActive) this.onSubCaseCreateRequested(action.parentCaseId)
+        else {
+          this.router.navigate(['/agentos/home'], {
+            queryParams: { ns: namespaceId, parentCase: action.parentCaseId },
+          })
+        }
+        return
+      case 'star-case':
+        if (isActive) this.onStarToggled({ id: action.caseId, starred: action.starred })
+        else {
+          this.sectionsState
+            .setStarred(namespaceId, action.caseId, action.starred)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(failed('update the favorite'))
+        }
+        return
+      case 'rename-case':
+        if (isActive) this.onRenameRequested({ id: action.caseId, title: action.title })
+        else {
+          this.sectionsState
+            .rename(namespaceId, action.caseId, action.title)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(failed('rename the case'))
+        }
+        return
+      case 'delete-case':
+        // The open case is always in the active namespace, so deleting elsewhere never takes it away.
+        if (isActive) this.onDeleteRequested(action.caseId)
+        else {
+          this.sectionsState
+            .delete(namespaceId, action.caseId)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({ error: (err) => console.error(`[CaseShell] Failed to delete case ${action.caseId}:`, err) })
+        }
+        return
+      case 'kill-case':
+        if (isActive) this.onKillRequested(action.caseId)
+        else {
+          this.sectionsState
+            .kill(namespaceId, action.caseId)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(failed('stop the case'))
+        }
+        return
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -644,7 +931,15 @@ export class CaseShellComponent {
    */
   protected onCaseContinued(created: Case): void {
     this.continueSourceId.set(null)
+    // The banner must name the namespace: with no name to give, no offer is better than a wrong one.
+    const namespaceName = this.namespaces().find((namespace) => namespace.id === created.namespaceId)?.name
+    if (created.id && namespaceName) this.shareOffer.set({ caseId: created.id, namespaceName })
     void this.router.navigate(['/agentos/home'], { queryParams: { ns: created.namespaceId, case: created.id } })
+  }
+
+  /** The offer was taken (the share panel opened) or declined: it is not made again. */
+  protected onShareOfferClosed(): void {
+    this.shareOffer.set(null)
   }
 
   /** Stop (kill) a case from the list. The case stays in the list as KILLED and can be reopened. */
@@ -770,6 +1065,22 @@ export class CaseShellComponent {
       localStorage.setItem(CaseShellComponent.SHOW_TOOL_CALLS_KEY, String(next))
       return next
     })
+  }
+
+  /** Delete from the global shared list and leave the shared view if its open case disappears. */
+  private onSharedDeleteRequested(caseId: string): void {
+    const openCaseGoesAway = this.isSelfOrDescendant(this.activeCaseId(), caseId, this.sharedCasesForSidebar())
+    this.caseState
+      .deleteCase(caseId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          if (openCaseGoesAway) {
+            this.router.navigate(['/agentos/home'], { queryParams: { ns: SHARED_WITH_ME_NS } })
+          }
+        },
+        error: (err) => console.error(`[CaseShell] Failed to delete shared case ${caseId}:`, err),
+      })
   }
 
   // ---------------------------------------------------------------------------

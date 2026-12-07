@@ -18,6 +18,8 @@
   align-items: center;
   justify-content: space-between;
   padding: 0.5rem 0.5rem 0.5rem 0.75rem;
+  // "All at once": the user avatar of the shell sits over the top right corner, where the close button is.
+  padding-right: max(0.5rem, var(--shell-avatar-gutter, 0px));
   border-bottom: 1px solid var(--color-divider);
   flex-shrink: 0;
 }
@@ -125,6 +127,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.case-members__agent-warning {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  font-style: italic;
 }
 
 .case-members__member-role {

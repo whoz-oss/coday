@@ -1,11 +1,11 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  effect,
+  computed,
   ElementRef,
   input,
+  model,
   output,
-  signal,
   viewChild,
   viewChildren,
 } from '@angular/core'
@@ -16,7 +16,12 @@ export interface OptionListItem<T> {
   label: string
   /** Second line, muted. */
   description?: string
+  /** Group header: shown before the first option of each run of options sharing the same group. */
+  group?: string
 }
+
+/** The keys a host can forward to the list with [OptionListComponent.navigate]. */
+export type OptionListKey = 'ArrowUp' | 'ArrowDown' | 'Home' | 'End' | 'Enter'
 
 /** Source of the default id prefixes: two lists on the same page never share an id. */
 let nextListId = 0
@@ -28,6 +33,13 @@ let nextListId = 0
  * it. Keyboard: ArrowDown / ArrowUp (clamped), Home and End move the active option, Enter and Space pick it; Escape
  * and Tab are left to the host. The list starts on the selected option. It scrolls past `--ds-option-list-max-height`
  * (320px) and its rows are at least `--ds-option-list-item-min-height` (36px) tall.
+ *
+ * Groups: options that carry a `group` get a (non-option) header before the first one of each run. Ids and indexes
+ * count the options only.
+ *
+ * A host that owns another focused control (a search field) can drive the list: `[(active)]` makes the active index
+ * controlled (null = start on the selected option), `navigate()` replays the keys of the listbox, and
+ * `activeOptionId` is what that control names with `aria-activedescendant`.
  *
  * CSS contract: --color-accent, --color-text, --color-text-secondary, --color-bg-hover
  *
@@ -45,10 +57,13 @@ let nextListId = 0
       tabindex="0"
       [id]="idPrefix() + '-listbox'"
       [attr.aria-label]="label() || null"
-      [attr.aria-activedescendant]="optionId(activeIndex())"
+      [attr.aria-activedescendant]="activeOptionId()"
       (keydown)="onKeydown($event)"
     >
       @for (option of options(); track $index; let i = $index) {
+        @if (option.group !== undefined && option.group !== options()[i - 1]?.group) {
+          <li class="ds-option-list__group" role="presentation">{{ option.group }}</li>
+        }
         <li
           #item
           class="ds-option-list__item"
@@ -60,7 +75,7 @@ let nextListId = 0
           [attr.aria-selected]="isSelected(option.value)"
           (click)="optionSelected.emit(option.value)"
           (keydown.enter)="$event.stopPropagation(); optionSelected.emit(option.value)"
-          (mouseenter)="activeIndex.set(i)"
+          (mouseenter)="active.set(i)"
         >
           <span class="ds-option-list__text">
             <span class="ds-option-list__label">{{ option.label }}</span>
@@ -96,20 +111,31 @@ export class OptionListComponent<T = unknown> {
   /** Emitted when an option is picked: click, Enter or Space. */
   readonly optionSelected = output<T>()
 
-  protected readonly activeIndex = signal(0)
+  /**
+   * The index of the active option, when the host controls it; null while nobody does, and the list then starts on
+   * the selected option. Keys and hovering write it.
+   */
+  readonly active = model<number | null>(null)
 
   private readonly list = viewChild.required<ElementRef<HTMLElement>>('list')
   private readonly items = viewChildren<ElementRef<HTMLElement>>('item')
 
-  constructor() {
-    // Start on the selected option, so that Enter right away keeps it.
-    effect(() => {
-      const selected = this.selected()
-      const compare = this.compareWith()
-      const index = this.options().findIndex((option) => compare(option.value, selected))
-      this.activeIndex.set(Math.max(index, 0))
-    })
-  }
+  // Start on the selected option, so that Enter right away keeps it.
+  private readonly selectedIndex = computed(() => {
+    const selected = this.selected()
+    const compare = this.compareWith()
+    const index = this.options().findIndex((option) => compare(option.value, selected))
+    return Math.max(index, 0)
+  })
+
+  protected readonly activeIndex = computed(() => {
+    const active = this.active()
+    if (active === null) return this.selectedIndex()
+    return Math.max(Math.min(active, this.options().length - 1), 0)
+  })
+
+  /** The id of the active option, null when the list has no option: for the `aria-activedescendant` of a host. */
+  readonly activeOptionId = computed(() => (this.options().length > 0 ? this.optionId(this.activeIndex()) : null))
 
   /** Puts the focus on the list. */
   focus(): void {
@@ -124,10 +150,13 @@ export class OptionListComponent<T = unknown> {
     return `${this.idPrefix()}-option-${index}`
   }
 
-  protected onKeydown(event: KeyboardEvent): void {
-    if (event.ctrlKey || event.metaKey || event.altKey) return
+  /**
+   * Does what the listbox does for [key]: the arrows, Home and End move the active option (clamped), Enter picks it.
+   * Lets a host drive the list from another control.
+   */
+  navigate(key: OptionListKey): void {
     const last = this.options().length - 1
-    switch (event.key) {
+    switch (key) {
       case 'ArrowDown':
         this.move(Math.min(this.activeIndex() + 1, last))
         break
@@ -140,12 +169,27 @@ export class OptionListComponent<T = unknown> {
       case 'End':
         this.move(Math.max(last, 0))
         break
-      case 'Enter':
-      case ' ': {
+      case 'Enter': {
         const option = this.options()[this.activeIndex()]
         if (option) this.optionSelected.emit(option.value)
         break
       }
+    }
+  }
+
+  protected onKeydown(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    switch (event.key) {
+      case 'ArrowDown':
+      case 'ArrowUp':
+      case 'Home':
+      case 'End':
+      case 'Enter':
+        this.navigate(event.key)
+        break
+      case ' ':
+        this.navigate('Enter')
+        break
       default:
         return
     }
@@ -153,7 +197,7 @@ export class OptionListComponent<T = unknown> {
   }
 
   private move(index: number): void {
-    this.activeIndex.set(index)
+    this.active.set(Math.max(index, 0))
     this.items()[index]?.nativeElement.scrollIntoView?.({ block: 'nearest' })
   }
 }

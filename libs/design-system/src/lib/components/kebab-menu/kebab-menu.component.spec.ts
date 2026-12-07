@@ -18,10 +18,12 @@ describe('KebabMenuComponent', () => {
     if (inputs.trackId) fixture.componentRef.setInput('trackId', inputs.trackId)
     const selected: string[] = []
     fixture.componentInstance.itemSelected.subscribe((key) => selected.push(key))
+    const closes: string[] = []
+    fixture.componentInstance.closed.subscribe(() => closes.push('closed'))
     fixture.detectChanges()
     const trigger = () =>
       (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('ds-icon-button button')!
-    return { fixture, trigger, selected }
+    return { fixture, trigger, selected, closes }
   }
 
   it('names its trigger "More actions" by default', () => {
@@ -59,5 +61,18 @@ describe('KebabMenuComponent', () => {
     fixture.detectChanges()
     document.querySelector<HTMLButtonElement>('[data-track="Menu-delete"]')!.click()
     expect(selected).toEqual(['delete'])
+  })
+
+  it('emits closed once the menu has closed', async () => {
+    const { fixture, trigger, closes } = setup()
+    trigger().click()
+    fixture.detectChanges()
+    expect(closes).toEqual([])
+
+    document.querySelector<HTMLButtonElement>('[data-track="Menu-rename"]')!.click()
+    fixture.detectChanges()
+    await fixture.whenStable()
+
+    expect(closes).toEqual(['closed'])
   })
 })

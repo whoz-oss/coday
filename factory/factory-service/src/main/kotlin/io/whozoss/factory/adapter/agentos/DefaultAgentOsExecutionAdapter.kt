@@ -206,8 +206,45 @@ class DefaultAgentOsExecutionAdapter(
         )
         executions[binding.attemptId] = record
         registry.register(record.toBinding(binding.attemptId))
+        renameIfFactoryTitled(binding, remote)
         logger.info { "Recovered existing AgentOS case ${binding.caseId} for attempt ${binding.attemptId} (cold cache)" }
         return CaseHandle(binding.caseId, record.namespaceId, recovered = true)
+    }
+
+    /**
+     * Best-effort rename of a reused sub-case to the title of its new attempt (`<step>` then `<step> #N`).
+     *
+     * Only a sub-case (non-blank parent) carrying a [TrustedCaseBinding.stepTitleBase] is concerned, and only when
+     * its current title is exactly the base or `<base> #<digits>`: a title changed by hand, or any other title, is
+     * never touched. A failure is logged and never fails nor delays the turn; only a thread interruption propagates.
+     */
+    private fun renameIfFactoryTitled(binding: TrustedCaseBinding, remote: Map<String, Any?>) {
+        val base = binding.stepTitleBase?.takeIf { it.isNotBlank() } ?: return
+        val target = binding.title?.takeIf { it.isNotBlank() } ?: return
+        if (binding.parentCaseId.isNullOrBlank()) return
+        val current = remote["title"] as? String ?: return
+        val factoryTitled = current == base || Regex("^" + Regex.escape(base) + " #\\d+$").matches(current)
+        if (!factoryTitled || current == target) return
+        try {
+            val spec = client.put()
+                .uri("/api/cases/${binding.caseId}")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(
+                    mapOf(
+                        "namespaceId" to ((remote["namespaceId"] as? String)?.takeIf { it.isNotBlank() } ?: binding.namespaceId),
+                        "title" to target,
+                    ),
+                )
+            if (!binding.externalUserId.isNullOrBlank()) spec.header("X-External-User-Id", binding.externalUserId)
+            spec.retrieve().toBodilessEntity()
+        } catch (e: Exception) {
+            if (isThreadInterruption(e)) {
+                Thread.currentThread().interrupt()
+                throw e
+            }
+            logger.warn { "AgentOS rename of case ${binding.caseId} to a new attempt title failed (${describeFailure(e)})" }
+            logger.debug(e) { "AgentOS rename of case ${binding.caseId} failed" }
+        }
     }
 
     /** `GET /api/cases/{caseId}`; `null` when AgentOS reports the case does not exist (404). */

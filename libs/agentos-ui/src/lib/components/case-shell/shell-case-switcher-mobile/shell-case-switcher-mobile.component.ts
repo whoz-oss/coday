@@ -41,6 +41,8 @@ export class ShellCaseSwitcherMobileComponent {
   readonly listMode = input<CaseListMode>('mine')
   /** Whether the drawer lets the user start a sub-case (not in "Shared with me"). */
   readonly canCreate = input(true)
+  /** Ids of the cases with an unread notification: their title is shown in bold. */
+  readonly unreadCaseIds = input<ReadonlySet<string>>(new Set<string>())
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
