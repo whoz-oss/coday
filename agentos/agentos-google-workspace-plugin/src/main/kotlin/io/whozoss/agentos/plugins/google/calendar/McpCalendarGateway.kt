@@ -46,8 +46,7 @@ internal class McpCalendarGateway(private val mcp: McpClient) : CalendarGateway 
         args.putArray("attendees").apply { event.attendees.forEach { addObject().put("email", it) } }
         args.putObject("guestPermissions").put("guestsCanModify", false).put("guestsCanInviteOthers", false)
         args.put("notificationLevel", if (event.attendees.isEmpty()) "NONE" else "ALL")
-        args.put("useDefaultReminders", true)
-        args.put("addGoogleMeetUrl", false)
+        // Default reminders and no Meet link are the defaults of create_event: nothing is sent for them.
         return createdEventOf(mcp.call("create_event", args))
     }
 

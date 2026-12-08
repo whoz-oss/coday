@@ -29,12 +29,6 @@ internal object McpTools {
     val CALENDAR_WRITE = setOf("create_event", "list_events")
     val GMAIL = setOf("search_threads", "get_thread", "get_message")
     val GMAIL_DRAFTS = setOf("create_draft")
-    /** The People server: the address of the connected account, for the connected account domains of drafts. */
-    val PEOPLE = setOf("get_user_profile")
-
-    /** The name of the People endpoint in the service endpoints of the connection policy: no service of its own. */
-    const val PEOPLE_ENDPOINT = "PEOPLE"
-
     /** Tools that write, send or share. Never in a list above; checked again on every call as a second barrier. */
     val FORBIDDEN = setOf(
         "send_message", "forward", "reply", "update_draft", "create_filter", "create_label", "update_label",

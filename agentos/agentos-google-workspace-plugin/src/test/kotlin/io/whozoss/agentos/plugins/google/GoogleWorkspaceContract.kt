@@ -569,6 +569,5 @@ class McpContractSpec : GoogleWorkspaceContract(
         "CALENDAR_WRITE" to "https://calendarmcp.googleapis.com/mcp/v1self",
         "GMAIL" to "https://gmailmcp.googleapis.com/mcp/v1self",
         "GMAIL_DRAFTS" to "https://gmailmcp.googleapis.com/mcp/v1self",
-        "PEOPLE" to "https://people.googleapis.com/mcp/v1",
     ),
 )

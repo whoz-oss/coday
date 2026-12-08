@@ -132,7 +132,7 @@ agentos:
           DRIVE: ["https://www.googleapis.com/auth/drive.readonly"]
           CALENDAR: ["https://www.googleapis.com/auth/calendar.readonly"]
           GMAIL: ["https://www.googleapis.com/auth/gmail.readonly"]
-          GMAIL_DRAFTS: ["https://www.googleapis.com/auth/gmail.compose", "https://www.googleapis.com/auth/userinfo.profile"]
+          GMAIL_DRAFTS: ["https://www.googleapis.com/auth/gmail.compose"]
           CALENDAR_WRITE: ["https://www.googleapis.com/auth/calendar.events"]
           DRIVE_WRITE: ["https://www.googleapis.com/auth/drive.file"]
         resource-origins:
@@ -144,15 +144,13 @@ agentos:
         # gmailmcp) and the client marked "Use this client for an AI-powered agent" (otherwise HTTP 401).
         # Every service goes through MCP but DRIVE_WRITE, which has no MCP route: the Drive MCP server cannot mark nor tell
         # the files an integration uploaded, which is what lets drive_update change only those files.
-        # PEOPLE reads the address of the connected account for gmailDrafts.connectedAccountDomains: it needs the
-        # userinfo.profile scope, listed with GMAIL_DRAFTS above, so an Auth Setting with Gmail drafts must request it.
+        # gmailDrafts.connectedAccountDomains reads the address of the account from the Gmail REST profile (gmail.compose).
         service-endpoints:
           DRIVE: "https://drivemcp.googleapis.com/mcp/v1self"
           CALENDAR: "https://calendarmcp.googleapis.com/mcp/v1self"
           GMAIL: "https://gmailmcp.googleapis.com/mcp/v1self"
           CALENDAR_WRITE: "https://calendarmcp.googleapis.com/mcp/v1self"
           GMAIL_DRAFTS: "https://gmailmcp.googleapis.com/mcp/v1self"
-          PEOPLE: "https://people.googleapis.com/mcp/v1"
   usage:
     # LLM usage accounting, analytical records and the run-cost guard (the live usage panel of a case, the
     # run-cost threshold and its confirmation). Enabled by default in every profile, including Whoz.

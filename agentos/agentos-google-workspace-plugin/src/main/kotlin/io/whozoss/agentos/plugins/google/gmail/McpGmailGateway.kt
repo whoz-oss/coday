@@ -7,15 +7,16 @@ import io.whozoss.agentos.plugins.google.RestClient
 import io.whozoss.agentos.plugins.google.mcp.McpClient
 
 /**
- * [GmailGateway] over the Gmail MCP server (`search_threads`, `get_thread`, `get_message`, `create_draft`) and, for the
- * address of the connected account, the People MCP server ([people], `get_user_profile`).
+ * [GmailGateway] over the Gmail MCP server (`search_threads`, `get_thread`, `get_message`, `create_draft`). The address
+ * of the connected account comes from [account]: the Gmail REST profile, which `gmail.compose` reads, as the MCP
+ * servers give it only through the People server and its extra scopes.
  *
  * A search lists threads; each thread gives up to 5 of its messages, so a longer thread is read with `get_thread` for
  * the IDs of the others. There is no label filter at Google's side: the policy checks the labels of every candidate.
  * The body is the text Google gives (`PLAIN_TEXT`: the plain-text part, or the HTML converted to text); attachments
  * are never read nor returned.
  */
-internal class McpGmailGateway(private val gmail: McpClient, private val people: McpClient?) : GmailGateway {
+internal class McpGmailGateway(private val gmail: McpClient, private val account: () -> String) : GmailGateway {
     private val nodes = JsonNodeFactory.instance
 
     override fun search(query: String?, label: String?, cursor: String?): Page<String> {
@@ -54,9 +55,5 @@ internal class McpGmailGateway(private val gmail: McpClient, private val people:
         return RestClient.text(gmail.call("create_draft", args), "id")
     }
 
-    override fun accountAddress(): String {
-        val profile = people ?: throw Refusal("UNSUPPORTED",
-            reason = "checking the connected account needs the PEOPLE endpoint in the service endpoints of the connection policy")
-        return RestClient.text(profile.call("get_user_profile", nodes.objectNode()), "emailAddress")
-    }
+    override fun accountAddress(): String = account()
 }

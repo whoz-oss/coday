@@ -24,6 +24,8 @@ internal class GoogleMcpHttpTransport(private val client: okhttp3.OkHttpClient, 
         const val CONTENT_TIMEOUT_SECONDS = 120L
         val JSON = "application/json; charset=utf-8".toMediaType()
         const val ERROR_BODY_BYTES = 16384L
+        val STATUS = Regex("\"status\"\\s*:\\s*\"([A-Z][A-Z_]{1,39})\"")
+        val FIELD = Regex("\"field\"\\s*:\\s*\"([A-Za-z][A-Za-z0-9_.\\[\\]]{0,79})\"")
         val AUTH_ERROR = Regex("error=\"([a-z_]{1,40})\"")
         val AUTH_ERRORS = setOf("invalid_token", "insufficient_scope", "invalid_request")
         val SCOPES = Regex("scope=\"([^\"]{1,2048})\"")
@@ -37,7 +39,7 @@ internal class GoogleMcpHttpTransport(private val client: okhttp3.OkHttpClient, 
      * against a fixed shape; the message of Google, the URL and the rest of the body are never kept.
      */
     private fun refusalDetail(response: okhttp3.Response): String? {
-        if (response.code != 401 && response.code != 403) return null
+        if (response.code != 400 && response.code != 401 && response.code != 403) return null
         val header = response.header("WWW-Authenticate").orEmpty()
         val error = AUTH_ERROR.find(header)?.groupValues?.get(1)?.takeIf { it in AUTH_ERRORS }
         val scopes = SCOPES.find(header)?.groupValues?.get(1)?.split(' ')?.filter { SCOPE_NAME.matches(it) }.orEmpty()
@@ -45,7 +47,11 @@ internal class GoogleMcpHttpTransport(private val client: okhttp3.OkHttpClient, 
             runCatching { String(BoundedBodyReader.read(answer.source(), ERROR_BODY_BYTES).bytes, Charsets.UTF_8) }.getOrNull()
         }.orEmpty()
         val reason = REASON.find(body)?.groupValues?.get(1)
-        val parts = listOfNotNull(error, reason, scopes.takeIf { it.isNotEmpty() }?.let { "needs " + it.joinToString(" ") })
+        // A refused request: the error status and the names of the fields Google refuses, never their description.
+        val status = if (response.code == 400) STATUS.find(body)?.groupValues?.get(1) else null
+        val fields = FIELD.findAll(body).map { it.groupValues[1] }.distinct().take(5).toList()
+        val parts = listOfNotNull(error, status, reason, fields.takeIf { it.isNotEmpty() }?.let { "fields " + it.joinToString(" ") },
+            scopes.takeIf { it.isNotEmpty() }?.let { "needs " + it.joinToString(" ") })
         return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
     }
 

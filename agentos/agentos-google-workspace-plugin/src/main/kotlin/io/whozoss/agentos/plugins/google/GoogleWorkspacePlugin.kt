@@ -366,7 +366,7 @@ internal class GoogleTool(
             GoogleService.DRIVE_WRITE ->
                 GoogleDriveWriter(policy, upstream(), accessToken, marker).execute(operation, args).let { it.output to it.audit }
             GoogleService.GMAIL_DRAFTS, GoogleService.CALENDAR_WRITE -> GoogleWriter(policy,
-                { mcp(GoogleService.GMAIL_DRAFTS.name, McpTools.GMAIL_DRAFTS)?.let { McpGmailGateway(it, mcp(McpTools.PEOPLE_ENDPOINT, McpTools.PEOPLE)) } ?: RestGmailGateway(rest) },
+                { mcp(GoogleService.GMAIL_DRAFTS.name, McpTools.GMAIL_DRAFTS)?.let { McpGmailGateway(it) { RestGmailGateway(rest).accountAddress() } } ?: RestGmailGateway(rest) },
                 { mcp(GoogleService.CALENDAR_WRITE.name, McpTools.CALENDAR_WRITE)?.let { McpCalendarGateway(it) } ?: RestCalendarGateway(rest) },
             ).execute(operation, args).let { it.output to it.audit }
             GoogleService.DRIVE -> {
@@ -380,7 +380,7 @@ internal class GoogleTool(
                 CalendarReader(policy, calendar).execute(operation, args) to emptyMap<String, Any?>()
             }
             GoogleService.GMAIL -> {
-                val gmail = mcp(GoogleService.GMAIL.name, McpTools.GMAIL)?.let { McpGmailGateway(it, null) } ?: RestGmailGateway(rest)
+                val gmail = mcp(GoogleService.GMAIL.name, McpTools.GMAIL)?.let { McpGmailGateway(it) { throw Refusal("UNSUPPORTED") } } ?: RestGmailGateway(rest)
                 GmailReader(policy, gmail).execute(operation, args) to emptyMap<String, Any?>()
             }
         }

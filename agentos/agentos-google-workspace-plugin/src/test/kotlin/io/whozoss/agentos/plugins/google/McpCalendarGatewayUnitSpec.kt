@@ -58,6 +58,6 @@ class McpCalendarGatewayUnitSpec : StringSpec({
         invited.get("attendees") shouldBe mapper.readTree("""[{"email":"a@whoz.com"}]""")
         invited.get("notificationLevel").textValue() shouldBe "ALL"
         alone.get("notificationLevel").textValue() shouldBe "NONE"
-        invited.get("addGoogleMeetUrl").booleanValue() shouldBe false
+        invited.has("addGoogleMeetUrl") shouldBe false
     }
 })

@@ -39,7 +39,7 @@ class McpClientUnitSpec : StringSpec({
         sent shouldBe emptyList()
     }
     "the closed lists hold no forbidden tool" {
-        listOf(McpTools.DRIVE, McpTools.CALENDAR, McpTools.CALENDAR_WRITE, McpTools.GMAIL, McpTools.GMAIL_DRAFTS, McpTools.PEOPLE)
+        listOf(McpTools.DRIVE, McpTools.CALENDAR, McpTools.CALENDAR_WRITE, McpTools.GMAIL, McpTools.GMAIL_DRAFTS)
             .forEach { (it intersect McpTools.FORBIDDEN) shouldBe emptySet() }
     }
     "an answer as an event stream is read, other events and other requests ignored" {
