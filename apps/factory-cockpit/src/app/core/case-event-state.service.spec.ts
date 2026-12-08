@@ -310,12 +310,12 @@ describe('CaseEventStateService', () => {
     expect(events[1]!.type).toBe('agent_message')
   })
 
-  it('opens SSE to GET /api/cases/{caseId}/events after history succeeds', () => {
+  it('opens SSE to GET /api/agentos/api/cases/{caseId}/events after history succeeds', () => {
     service.activate('case-1')
     http.expectOne((r) => r.url.includes('case-1')).flush([])
 
     expect(FakeEventSource.instances).toHaveLength(1)
-    expect(FakeEventSource.instances[0]!.url).toBe('/api/cases/case-1/events')
+    expect(FakeEventSource.instances[0]!.url).toBe('/api/agentos/api/cases/case-1/events')
   })
 
   it('appends live SSE events to the accumulated list', async () => {
@@ -586,7 +586,7 @@ describe('CaseEventStateService — URL construction (base href /factory/ scenar
     const sseUrl = FakeEventSource.instances[0]!.url
 
     // The SSE URL must be absolute from the origin
-    expect(sseUrl).toBe(`${SIMULATED_ORIGIN}/api/cases/sse-case-id/events`)
+    expect(sseUrl).toBe(`${SIMULATED_ORIGIN}/api/agentos/api/cases/sse-case-id/events`)
     // Crucially: no /factory/ in the path
     expect(sseUrl).not.toContain('/factory/')
   })
@@ -600,7 +600,7 @@ describe('CaseEventStateService — URL construction (base href /factory/ scenar
     req.flush([])
 
     const sseUrl = FakeEventSource.instances[0]!.url
-    expect(sseUrl).toBe(`${SIMULATED_ORIGIN}/api/cases/case%2Fwith%20spaces/events`)
+    expect(sseUrl).toBe(`${SIMULATED_ORIGIN}/api/agentos/api/cases/case%2Fwith%20spaces/events`)
   })
 
   it('produces correct absolute URLs for a real UUID caseId', () => {
@@ -615,7 +615,7 @@ describe('CaseEventStateService — URL construction (base href /factory/ scenar
     req.flush([])
 
     const sseUrl = FakeEventSource.instances[0]!.url
-    expect(sseUrl).toBe(`${SIMULATED_ORIGIN}/api/cases/${uuid}/events`)
+    expect(sseUrl).toBe(`${SIMULATED_ORIGIN}/api/agentos/api/cases/${uuid}/events`)
     expect(sseUrl).not.toContain('/factory/')
   })
 

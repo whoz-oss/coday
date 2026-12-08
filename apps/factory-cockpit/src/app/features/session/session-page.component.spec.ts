@@ -1,6 +1,8 @@
 import { signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { ActivatedRoute, Router, provideRouter } from '@angular/router'
+import { ActivatedRoute, Router, provideRouter, withComponentInputBinding } from '@angular/router'
+import { RouterTestingHarness } from '@angular/router/testing'
+import { routes } from '../../app.routes'
 import { MatDialog } from '@angular/material/dialog'
 import { BehaviorSubject, of } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
@@ -208,6 +210,44 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     expect(control?.querySelector('.label')?.textContent?.trim()).toBe('Conversation')
   })
 
+  it.each([[[]], [['case-1', 'case-2']]])(
+    'renders the wait visibility note only for unreadable cases (%j)',
+    (caseIds) => {
+      const session = { ...sessionBase(), humanWaitsUnreadableCaseIds: caseIds }
+      const store = {
+        ...makeStore([runWithNs('ns-1')], session),
+        parentRunFor: jest.fn().mockReturnValue(undefined),
+        renameFeedback: signal(null),
+        renamingRunId: signal(null),
+        stopFeedback: signal(null),
+        resumingResearchStepId: signal(null),
+        researchResumptionFeedback: signal(null),
+        retryingStepId: signal(null),
+        retryFeedback: signal(null),
+        decidingCorrectionInteractionId: signal(null),
+        correctionDecisionFeedback: signal(null),
+        continuingAgentStepIds: signal(new Set<string>()),
+        continueAgentFeedback: signal(null),
+      }
+      TestBed.configureTestingModule({
+        imports: [SessionPageComponent],
+        providers: [
+          provideRouter([]),
+          { provide: FactoryStore, useValue: store },
+          {
+            provide: ActivatedRoute,
+            useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) },
+          },
+        ],
+      })
+      const fixture = TestBed.createComponent(SessionPageComponent)
+      fixture.detectChanges()
+      const note = (fixture.nativeElement as HTMLElement).querySelector('[data-human-waits-incomplete]')
+      if (caseIds.length > 0) expect(note?.textContent).toContain(`cannot read ${caseIds.length} case(s)`)
+      else expect(note).toBeNull()
+    }
+  )
+
   it('renders the routing and correction panels with the padded panel layout', () => {
     const session = sessionBase()
     session.routingSteps = [
@@ -347,6 +387,21 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
 
     const link = component['caseLink']('case-xyz')
     expect(link).toBe('/agentos/home?case=case-xyz')
+  })
+
+  it('keeps a deep link scoped with real router input binding', async () => {
+    const store = { ...makeStore([runWithNs('ns-b')]), selectedNamespaceId: signal(null) }
+    TestBed.configureTestingModule({
+      providers: [provideRouter(routes, withComponentInputBinding()), { provide: FactoryStore, useValue: store }],
+    })
+    const harness = await RouterTestingHarness.create()
+    await harness.navigateByUrl('/sessions/wf-1?namespaceId=ns-b', SessionPageComponent)
+    expect(store.selectSession.mock.calls).toEqual([['wf-1', 'ns-b']])
+    expect(store.clearSessionSelection).not.toHaveBeenCalled()
+    expect(TestBed.inject(ShellState).crumbs()[1]).toMatchObject({
+      link: '/workstreams',
+      queryParams: { namespaceId: 'ns-b' },
+    })
   })
 
   it('switches scoped store selection from route A to B and clears on destroy', () => {

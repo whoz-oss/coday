@@ -107,7 +107,8 @@ class FilesystemSkillRepository(
         withRemoved: Boolean,
     ): List<Skill> {
         val fromDelegate = delegate.findByIds(ids, withRemoved)
-        val foundIds = fromDelegate.mapTo(HashSet()) { it.metadata.id }
+        // The deleted database copy of a skill file keeps the file's id (withRemoved): the file is what AgentOS reads.
+        val foundIds = fromDelegate.filterNot { it.metadata.removed }.mapTo(HashSet()) { it.metadata.id }
         val missing = ids.filter { it !in foundIds }
         if (missing.isEmpty()) return fromDelegate
 
@@ -122,6 +123,7 @@ class FilesystemSkillRepository(
                         .filter { it.metadata.id in missingSet && seenFsIds.add(it.metadata.id) }
                 }
 
+        // The file comes last, so it wins over a deleted copy of the same id.
         val allById = (fromDelegate + fromFilesystem).associateBy { it.metadata.id }
         return ids.mapNotNull { allById[it] }
     }

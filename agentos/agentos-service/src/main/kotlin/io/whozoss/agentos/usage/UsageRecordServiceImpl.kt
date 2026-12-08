@@ -22,6 +22,8 @@ class UsageRecordServiceImpl(
 
     override fun aggregateByCaseTree(rootCaseId: UUID): UsageAggregate = repository.aggregateByCaseTree(rootCaseId)
 
+    override fun aggregateSlicesByCaseTree(rootCaseId: UUID): List<CaseUsageSlice> = repository.aggregateSlicesByCaseTree(rootCaseId)
+
     override fun aggregateByUser(
         userId: UUID,
         namespaceId: UUID,

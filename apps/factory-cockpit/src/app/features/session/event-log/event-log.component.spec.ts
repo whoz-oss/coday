@@ -1,10 +1,45 @@
 import { CdkVirtualScrollViewport } from '@angular/cdk/scrolling'
 import { TestBed } from '@angular/core/testing'
+import { provideHttpClient } from '@angular/common/http'
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { MatDialog } from '@angular/material/dialog'
 import { NoopAnimationsModule } from '@angular/platform-browser/animations'
 import { RunEvent } from '../../../core/models'
 import { CodeDiagnosticDialogComponent } from './code-diagnostic-dialog.component'
 import { EventLogComponent } from './event-log.component'
+
+describe('EventLogComponent step costs', () => {
+  it('renders known, partial, unavailable and loading costs without fetching run-cost', () => {
+    TestBed.configureTestingModule({
+      imports: [EventLogComponent, NoopAnimationsModule],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    })
+    const fixture = TestBed.createComponent(EventLogComponent)
+    const http = TestBed.inject(HttpTestingController)
+    fixture.componentRef.setInput('caseId', 'case-1')
+    fixture.detectChanges()
+    const chip = () => (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.metrics-group .metric-chip')!
+    expect(chip().textContent).toContain('…')
+    expect(chip().title).toContain('not the workflow total')
+    fixture.componentRef.setInput('caseCost', null)
+    fixture.detectChanges()
+    expect(chip().textContent).toContain('—')
+    expect(chip().textContent).not.toContain('…')
+    fixture.componentRef.setInput('caseCost', { cost: 1.25, unknownCostCount: 0, totalTokens: 10 })
+    fixture.detectChanges()
+    expect(chip().textContent).toContain('$1.2500')
+    fixture.componentRef.setInput('caseCost', { cost: 1.25, unknownCostCount: 2, totalTokens: 10 })
+    fixture.detectChanges()
+    expect(chip().textContent).toContain('≥')
+    expect(chip().classList.contains('metric-chip--partial')).toBe(true)
+    expect(chip().title).toContain('lower bound')
+    http.expectNone((request) => request.url.includes('/run-cost'))
+    http
+      .expectOne((request) => request.url.includes('/api/agentos/api/case-events/'))
+      .flush(null, { status: 503, statusText: 'Unavailable' })
+    http.verify()
+  })
+})
 
 describe('EventLogComponent code diagnostics', () => {
   const diagnosticEvent: RunEvent = {

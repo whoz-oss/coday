@@ -186,6 +186,21 @@ class ConfigFileServiceUnitSpec :
             status.modified shouldBe false
         }
 
+        "a prompt copy whose content lost the final line break of its file is not modified" {
+            write("prompts/plan.yaml", "name: plan\ndescription: Plans a story\ncontent:\n  - |\n    Plan {{ARGUMENTS}}\n")
+            val copy =
+                Prompt(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "plan",
+                    description = "Plans a story",
+                    content = listOf("Plan {{ARGUMENTS}}"),
+                )
+            every { prompts.findByParent(namespaceId) } returns listOf(copy)
+
+            service.list(namespaceId).single().modified shouldBe false
+        }
+
         "a database copy that differs from its file is modified, and the diff shows both sides in the file format" {
             write("agents/coday.yaml", agentFile)
             val copy = agentCopy(instructions = "Answer in French.")
@@ -342,6 +357,58 @@ class ConfigFileServiceUnitSpec :
         fun stubAgentCopy(copy: AgentConfig) {
             every { agents.findByParent(namespaceId, true) } returns listOf(copy)
             every { agents.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
+        }
+
+        "a copy saved from the form, with its texts trimmed and its lists in the form's order, only repeats its file" {
+            write(
+                "agents/designer.yaml",
+                """
+                name: designer
+                description: >
+                  Owns UX quality
+                instructions: |
+                  You are Designer.
+                integrations:
+                  FILES:
+                  AI:
+                  MEMORY:
+                subAgents:
+                  - FigmaReader
+                  - A11yAuditor
+                skillSelectors:
+                  - ux-review
+                  - story-ux-spec
+                """.trimIndent() + "\n",
+            )
+            val copy =
+                AgentConfig(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "designer",
+                    description = "Owns UX quality",
+                    instructions = "You are Designer.",
+                    integrations = mapOf("AI" to null, "FILES" to null, "MEMORY" to null),
+                    subAgents = listOf("A11yAuditor", "FigmaReader"),
+                    skillSelectors = listOf("story-ux-spec", "ux-review"),
+                )
+            stubAgentCopy(copy)
+
+            service.list(namespaceId).single().modified shouldBe false
+            service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).files.single().let { it.configContent shouldBe it.fileContent }
+        }
+
+        "a copy is written in the order of its file, with what the file lacks last" {
+            write("agents/coday.yaml", agentFile)
+            val copy = agentCopy().copy(integrations = mapOf("AI" to null, "JIRA" to listOf("GetIssue"), "FILES" to null))
+            stubAgentCopy(copy)
+            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).hash
+
+            service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, hash).copyDeleted shouldBe true
+
+            val written = Files.readString(root.resolve("agents/coday.yaml"))
+            val positions = listOf("  FILES:", "  JIRA:", "  AI:").map { written.indexOf(it) }
+            positions.none { it < 0 } shouldBe true
+            positions shouldBe positions.sorted()
         }
 
         "writing a copy to its file replaces the file with it, deletes the copy, and the file then says the same" {

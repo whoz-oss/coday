@@ -3,12 +3,14 @@ import { Injectable, inject } from '@angular/core'
 import { Observable, catchError, map, throwError } from 'rxjs'
 import {
   AgentQuestion,
+  HumanWaitsResult,
   AllowedAction,
   CorrectionDecision,
   GetActionsResponse,
   ParentRunDetail,
   WorkflowBlocker,
 } from './models'
+import { extractHumanWaits } from './mappers/actions'
 
 export type WorkflowState = 'active' | 'removed'
 
@@ -474,8 +476,16 @@ export class FactoryApiService {
   }
 
   /** GET `/api/factory/workflows/:id/metrics[?namespaceId=…]`. */
-  getMetrics(workflowId: string, namespaceId?: string): Observable<unknown> {
-    return this.request<unknown>(`/api/factory/workflows/${encodeURIComponent(workflowId)}/metrics`, {}, namespaceId)
+  getMetrics(
+    workflowId: string,
+    namespaceId?: string,
+    options: { includeCaseCosts?: boolean } = {}
+  ): Observable<unknown> {
+    return this.request<unknown>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/metrics`,
+      { includeCaseCosts: options.includeCaseCosts ? 'true' : undefined },
+      namespaceId
+    )
   }
 
   /**
@@ -650,6 +660,14 @@ export class FactoryApiService {
       {},
       namespaceId
     ).pipe(map((payload) => (Array.isArray(payload) ? (payload as AgentQuestion[]) : [])))
+  }
+
+  getHumanWaits(workflowId: string, namespaceId?: string): Observable<HumanWaitsResult> {
+    return this.request<unknown>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/human-waits`,
+      {},
+      namespaceId
+    ).pipe(map((payload) => ({ ...extractHumanWaits(payload), fetchedAt: new Date().toISOString() })))
   }
 
   decideCorrection(

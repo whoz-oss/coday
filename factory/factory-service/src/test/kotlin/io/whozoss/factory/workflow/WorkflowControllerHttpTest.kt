@@ -1277,14 +1277,26 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
             "/api/factory/workflows/$workflowId/timing?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/retries?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/metrics?namespaceId=$namespace",
+            "/api/factory/workflows/$workflowId/metrics?namespaceId=$namespace&includeCaseCosts=true",
             "/api/factory/workflows/$workflowId/evidence?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/interactions?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/agent-questions?namespaceId=$namespace",
+            "/api/factory/workflows/$workflowId/human-waits?namespaceId=$namespace",
         )
         paths.forEach { path ->
             val response = restTemplate.exchange(path, HttpMethod.GET, HttpEntity<Void>(headers()), jsonType())
             assertThat(response.statusCode).describedAs(path).isEqualTo(HttpStatus.OK)
         }
+    }
+
+    @Test
+    fun `human waits require a namespace`() {
+        val response = restTemplate.exchange(
+            "/api/factory/workflows/workflow-id/human-waits",
+            HttpMethod.GET, HttpEntity<Void>(headers()), jsonType(),
+        )
+        assertThat(response.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat((response.body?.get("error") as? Map<*, *>)?.get("code")).isEqualTo("INVALID_NAMESPACE_ID")
     }
 
     @Test

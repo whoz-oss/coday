@@ -140,7 +140,7 @@
   flex: none;
 }
 
-// The agents invited into the case (the room): a chip that opens the Share case panel, where they are managed.
+// The agents invited into the case (the room): a chip that opens the Participants panel, where they are managed.
 .case-chat__header-agents {
   display: inline-flex;
   align-items: center;
@@ -447,7 +447,7 @@
   @extend %header-edit-btn;
 }
 
-// Exchange toggle and Share case — inline in header, each carrying its badge
+// Exchange toggle and Participants — inline in header, each carrying its badge
 .case-chat__header-exchange,
 .case-chat__header-share {
   position: relative;

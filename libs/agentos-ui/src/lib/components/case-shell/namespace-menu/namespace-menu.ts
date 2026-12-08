@@ -1,76 +1,30 @@
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { buildNamespaceGroups } from '../namespace-sections/namespace-order'
+import { visibleNamespaces } from '../namespace-visibility'
 
-/** What the namespace menu shows: the personal namespace first (then a separator), the others below. */
+/** What the namespace menu shows. */
 export interface NamespaceMenuModel {
-  personal: NamespaceListItem | null
-  others: NamespaceListItem[]
-}
-
-/** Alphabetical order, insensitive to case and accents, with numbers in numeric order ("ns 2" before "ns 10"). */
-export const compareNamespaceNames = (a: Pick<NamespaceListItem, 'name'>, b: Pick<NamespaceListItem, 'name'>): number =>
-  a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
-
-const fold = (text: string): string =>
-  text
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase()
-
-/**
- * Whether the list was fetched by a platform admin. The server gives a platform admin the role SUPER-ADMIN on every
- * namespace of the platform, and nobody else ever gets it: their list is then the whole platform, not their memberships.
- */
-export function isPlatformAdminList(namespaces: readonly NamespaceListItem[]): boolean {
-  return namespaces.some((ns) => ns.role === 'SUPER-ADMIN')
+  /** The groups in display order, empty ones left out: personal, starred, others. A separator goes between groups. */
+  groups: NamespaceListItem[][]
+  /** The namespaces behind the "Show N more" line. */
+  hidden: NamespaceListItem[]
+  /** More namespaces than the threshold: the more/less line exists (unless a filter is typed). */
+  collapsible: boolean
+  /** A filter is typed: the more/less line is not shown, every namespace is searched. */
+  filtering: boolean
 }
 
 /**
- * The namespaces shown when nothing is searched, in display order: the personal namespace first, then the starred ones
- * and the open one (so that the user always sees where they are), alphabetically. Shared by the namespace menu and the
- * sidebar of a platform admin, so that both show the same namespaces.
- *
- * A user who starred nothing gets every namespace, so the list is never empty for them: their list is their
- * memberships, short and all theirs. A platform admin never gets that fallback, since their list is the whole platform.
- */
-export function pinnedNamespaces(
-  namespaces: readonly NamespaceListItem[],
-  selectedId: string | null
-): NamespaceListItem[] {
-  const personalItem = namespaces.find((ns) => ns.personal === true) ?? null
-  const rest = namespaces.filter((ns) => ns !== personalItem)
-  const showEverything = !namespaces.some((ns) => ns.favorite === true) && !isPlatformAdminList(namespaces)
-  const others = showEverything ? rest : rest.filter((ns) => ns.favorite === true || ns.id === selectedId)
-  return [...(personalItem ? [personalItem] : []), ...[...others].sort(compareNamespaceNames)]
-}
-
-/**
- * The ordering and filtering rule of the namespace menu.
- *
- * - the personal namespace of the caller comes first, and is never among the others;
- * - with a query: every namespace whose name contains it (case and accent insensitive), starred or not;
- * - without a query: {@link pinnedNamespaces}, the starred namespaces plus the open one (a user who starred nothing,
- *   a platform admin apart, gets every namespace);
- * - the others are in alphabetical order.
+ * The ordering and filtering rule of the namespace menu: {@link visibleNamespaces} decides which namespaces are shown
+ * (the same rule as the sidebar sections and the rail badges), and {@link buildNamespaceGroups} orders them: the
+ * personal namespace, the starred ones, the others, the last two alphabetically.
  */
 export function buildNamespaceMenu(
   namespaces: readonly NamespaceListItem[],
   query: string,
-  selectedId: string | null
+  selectedId: string | null,
+  showAll: boolean
 ): NamespaceMenuModel {
-  const personalItem = namespaces.find((ns) => ns.personal === true) ?? null
-  const rest = namespaces.filter((ns) => ns !== personalItem)
-  const needle = fold(query.trim())
-
-  if (needle) {
-    const matches = (ns: NamespaceListItem): boolean => fold(ns.name).includes(needle)
-    return {
-      personal: personalItem && matches(personalItem) ? personalItem : null,
-      others: rest.filter(matches).sort(compareNamespaceNames),
-    }
-  }
-
-  return {
-    personal: personalItem,
-    others: pinnedNamespaces(namespaces, selectedId).filter((ns) => ns !== personalItem),
-  }
+  const { shown, hidden, collapsible } = visibleNamespaces(namespaces, selectedId, query, showAll)
+  return { groups: buildNamespaceGroups(shown), hidden, collapsible, filtering: query.trim() !== '' }
 }

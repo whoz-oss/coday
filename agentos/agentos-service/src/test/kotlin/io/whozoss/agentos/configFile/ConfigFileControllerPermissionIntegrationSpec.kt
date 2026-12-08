@@ -16,6 +16,8 @@ import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
+import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
+import io.whozoss.agentos.plugin.filesystem.filesystemEntityId
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserRepository
@@ -29,6 +31,7 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -177,6 +180,40 @@ class ConfigFileControllerPermissionIntegrationSpec : StringSpec() {
             mockMvc
                 .perform(get("/api/namespaces/${namespace.id}/config-files"))
                 .andExpect(jsonPath("$[0].state").value("FILE"))
+        }
+
+        "a file agent saved again after its copy was discarded, or written to its file, makes a new copy" {
+            // A file agent has no node through which the permission chain reaches its namespace: saving
+            // it, which makes its copy, is a super-admin's.
+            alice = user(isAdmin = true)
+            every { userService.getCurrentUser() } returns alice
+            every { userService.findById(alice.id) } returns alice
+            configRoot.resolve("agents/designer.yaml").writeText("name: designer\nmodelName: BIG\ndescription: from the file\n")
+            val id = filesystemEntityId(FilesystemEntityKind.AGENT, namespace.id, "designer")
+
+            fun save(description: String) =
+                mockMvc
+                    .perform(
+                        put("/api/agent-configs/$id")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""{"namespaceId":"${namespace.id}","name":"designer","modelName":"BIG","description":"$description"}"""),
+                    ).andExpect(status().isOk)
+
+            save("first")
+            mockMvc.perform(post("/api/agent-configs/$id/discard-copy")).andExpect(status().isOk)
+            // The form reads the agent again: the file, not the discarded copy that kept its id.
+            mockMvc.perform(get("/api/agent-configs/$id")).andExpect(jsonPath("$.description").value("from the file"))
+            save("second")
+            val hash = hashOf("/api/agent-configs/$id/file-diff")
+            mockMvc
+                .perform(
+                    post("/api/agent-configs/$id/write-to-file")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""{"expectedHash":"$hash"}"""),
+                ).andExpect(jsonPath("$.copyDeleted").value(true))
+            save("third")
+
+            mockMvc.perform(get("/api/agent-configs/$id")).andExpect(jsonPath("$.description").value("third"))
         }
 
         "a namespace member can neither write a copy to its file nor discard it" {

@@ -23,7 +23,7 @@ export function caseReference(caseId: string): string {
  */
 export function parseCaseReference(text: string | null | undefined): string | null {
   const match = STRICT_REFERENCE.exec((text ?? '').trim())
-  return match ? match[1].toLowerCase() : null
+  return match?.[1]?.toLowerCase() ?? null
 }
 
 /**

@@ -5,7 +5,7 @@ import { RunEvent } from './models'
 import { generateCorrelationId } from './factory-api.service'
 
 /**
- * Origin used to prefix AgentOS API calls (`/api/agentos/api/case-events/*`, `/api/cases/*`).
+ * Origin used to prefix AgentOS API calls (`/api/agentos/api/case-events/*`, `/api/agentos/api/cases/*`).
  *
  * The factory-cockpit is deployed under `<base href="/factory/">`. Angular's
  * `HttpClient` uses the fetch API, which resolves relative URLs against
@@ -20,7 +20,7 @@ import { generateCorrelationId } from './factory-api.service'
  *
  * - **Production / dev-server**: `window.location.origin` (e.g.
  *   `https://host` or `http://localhost:4300`).  The gateway and dev proxy both
- *   route `/api/agentos/api/case-events/*` and `/api/cases/*` from the root origin.
+ *   route `/api/agentos/api/case-events/*` and `/api/agentos/api/cases/*` from the root origin.
  * - **Tests** (jsdom): the token is overridden with `''` so that
  *   `HttpTestingController` can match bare paths like
  *   `/api/agentos/api/case-events/by-parentId/{caseId}` without an origin prefix.
@@ -295,7 +295,7 @@ export class CaseEventStateService implements OnDestroy {
   }
 
   private openSse(caseId: string): Observable<AgentOsCaseEvent> {
-    const url = this.agentOsUrl(`/api/cases/${encodeURIComponent(caseId)}/events`)
+    const url = this.agentOsUrl(`/api/agentos/api/cases/${encodeURIComponent(caseId)}/events`)
     return new Observable<AgentOsCaseEvent>((subscriber) => {
       const source = this.zone.runOutsideAngular(() => new EventSource(url))
 

@@ -88,7 +88,7 @@
           </button>
           @if (!isPhone()) {
             @if (invitedAgents().length > 0) {
-              <!-- The agents listening to the discussion: the chip opens the Share case panel, where they are managed. -->
+              <!-- The agents listening to the discussion: the chip opens the Participants panel, where they are managed. -->
               <button
                 type="button"
                 class="case-chat__header-agents"
@@ -133,7 +133,7 @@
             }
           </div>
 
-          <!-- Share case: a guest cannot share, the case is not theirs to manage -->
+          <!-- Participants: a guest cannot share, the case is not theirs to manage -->
           @if (!isGuest()) {
             <div class="case-chat__header-share">
               <ds-icon-button icon="group_add" variant="default" [title]="shareTitle()" (action)="openMembersPanel()" />

@@ -492,9 +492,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** How many people hold a role on the case (admins and members); 0 until they are loaded. */
   protected readonly memberCount = signal(0)
 
-  /** The tooltip of the Share case button of the header: how many people the case is shared with, once it is shared. */
+  /** The tooltip of the Participants button of the header: how many people are on the case, once it is shared. */
   protected readonly shareTitle = computed(() =>
-    this.memberCount() > 1 ? `Share case · ${this.memberCount()} people` : 'Share case'
+    this.memberCount() > 1 ? `Participants · ${this.memberCount()}` : 'Participants'
   )
 
   /**
@@ -728,7 +728,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * Overflow menu of the case header, in sections joined by separators (never a leading, trailing or doubled one):
-   * - phones only: Files, Share case (with the member count once shared) and favorite, which the compact header no
+   * - phones only: Files, Participants (with the member count once shared) and favorite, which the compact header no
    *   longer shows as buttons;
    * - every size: Show/Hide usage, then "Continue in a new case…" when the shell offers it (see [canContinue]);
    * - Stop and Delete, the destructive actions, kept out of the always-visible icons. Both ask for a confirmation
@@ -748,7 +748,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         { key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'folder' },
       ]
       if (!guest) {
-        phone.push({ key: 'share', label: members > 1 ? `Share case (${members})` : 'Share case', icon: 'group_add' })
+        phone.push({
+          key: 'share',
+          label: members > 1 ? `Participants (${members})` : 'Participants',
+          icon: 'group_add',
+        })
       }
       phone.push({
         key: 'favorite',

@@ -32,7 +32,7 @@
     color: var(--color-neutral-500);
   }
 
-  // "N more namespaces": the namespaces of a platform admin that are neither personal, starred nor open.
+  // "Show N more" / "Show less": expands or collapses the namespaces the visibility rule hides.
   &__more {
     display: flex;
     align-items: center;
@@ -77,13 +77,6 @@
     flex: none;
     border-radius: 50%;
     background: var(--color-accent);
-  }
-
-  &__more-hint {
-    flex: none;
-    font-size: 11px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
   }
 }
 

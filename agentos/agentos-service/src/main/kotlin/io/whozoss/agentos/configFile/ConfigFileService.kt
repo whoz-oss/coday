@@ -45,8 +45,9 @@ import kotlin.io.path.name
  *
  * Both sides are rendered with the file models ([agentFileModel] and its siblings), the ones the YAML
  * exports write: a copy is "modified" only when it differs from its file in what AgentOS reads, never
- * because of the file's formatting or comments. The same rendering is what [writeToFile] writes and
- * [download] hands out, so the three always agree. What the file holds and AgentOS does not read is
+ * because of the file's formatting or comments, nor of what the forms change on their own (the spaces
+ * around a text, see [withTrimmedTexts], the order of an agent's lists, see [agentFileModel]). The same
+ * rendering is what [writeToFile] writes and [download] hands out, so the three always agree. What the file holds and AgentOS does not read is
  * listed apart ([ConfigFileDiffDto.unread]): a write removes it.
  *
  * Permissions are the callers' concern.
@@ -73,7 +74,7 @@ class ConfigFileService(
                 find = { agentConfigRepository.findByIds(listOf(it)).firstOrNull() },
                 sharedNamespaceOf = { it.namespaceId },
                 nameOf = { it.name },
-                render = { agent, file -> single(file, agentFileModel(agent, file.file.parent)) },
+                render = { agent, file -> single(file, agentFileModel(agent.withTrimmedTexts(), file.file.parent, orderOf = file.entity)) },
                 unread = { _, content -> unreadYamlFields(FilesystemEntityKind.AGENT, content, yamlMapper) },
                 delete = agentConfigService::delete,
                 deleteBlockers = { agent ->
@@ -93,7 +94,7 @@ class ConfigFileService(
                 find = { integrationConfigRepository.findByIds(listOf(it)).firstOrNull() },
                 sharedNamespaceOf = { config -> config.namespaceId.takeIf { config.userId == null } },
                 nameOf = { it.name },
-                render = { config, file -> single(file, integrationFileModel(config, file.root.toString())) },
+                render = { config, file -> single(file, integrationFileModel(config.withTrimmedTexts(), file.root.toString())) },
                 unread = { _, content -> unreadYamlFields(FilesystemEntityKind.INTEGRATION, content, yamlMapper) },
                 delete = integrationConfigService::delete,
                 writeBlockers = { config ->
@@ -114,7 +115,7 @@ class ConfigFileService(
                     val resources = skill.resources.mapKeys { (resource, _) -> "$directory/$resource" }
                     RenderedConfig(
                         // A resource of the same path as SKILL.md would replace it: it comes first, SKILL.md wins.
-                        files = resources + mapOf(file.relativePath to skillFileContent(skill, yamlMapper)),
+                        files = resources + mapOf(file.relativePath to skillFileContent(skill.withTrimmedTexts(), yamlMapper)),
                     )
                 },
                 unread = { file, content -> unreadSkillFields(content, file.entity, yamlMapper) },
@@ -126,7 +127,7 @@ class ConfigFileService(
                 find = { promptRepository.findByIds(listOf(it)).firstOrNull() },
                 sharedNamespaceOf = { prompt -> prompt.namespaceId.takeIf { prompt.userId == null } },
                 nameOf = { it.name },
-                render = { prompt, file -> single(file, promptFileModel(prompt), promptFileLosses(prompt)) },
+                render = { prompt, file -> single(file, promptFileModel(prompt.withTrimmedTexts()), promptFileLosses(prompt)) },
                 unread = { _, content -> unreadYamlFields(FilesystemEntityKind.PROMPT, content, yamlMapper) },
                 delete = promptService::delete,
                 deleteBlockers = { prompt ->

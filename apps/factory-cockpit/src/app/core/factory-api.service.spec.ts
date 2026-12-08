@@ -39,6 +39,15 @@ describe('FactoryApiService', () => {
     expect(result).toEqual([{ workflowId: 'wf-removed' }])
   })
 
+  it('reads human waits in the workflow namespace and timestamps the successful response', () => {
+    const result = jest.fn()
+    service.getHumanWaits('wf/1', 'ns-1').subscribe(result)
+    const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf%2F1/human-waits')
+    expect(request.request.params.get('namespaceId')).toBe('ns-1')
+    request.flush({ data: { waits: [], unreadableCaseIds: ['case-2'] } })
+    expect(result).toHaveBeenCalledWith({ waits: [], unreadableCaseIds: ['case-2'], fetchedAt: expect.any(String) })
+  })
+
   it('always scopes workflow detail reads by namespace', () => {
     service.getWorkflow('wf-1', '  ns-1  ').subscribe()
 
@@ -65,6 +74,18 @@ describe('FactoryApiService', () => {
     expect(request.request.params.has('namespaceId')).toBe(false)
     expect(request.request.headers.has('X-Namespace-Id')).toBe(false)
     request.flush({ data: { items: [] } })
+  })
+
+  it('only opts into case costs when requested', () => {
+    service.getMetrics('wf-1', 'ns-1').subscribe()
+    const overview = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+    expect(overview.request.params.has('includeCaseCosts')).toBe(false)
+    overview.flush({ data: {} })
+    service.getMetrics('wf-1', 'ns-1', { includeCaseCosts: true }).subscribe()
+    const detail = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+    expect(detail.request.params.get('includeCaseCosts')).toBe('true')
+    expect(detail.request.params.get('namespaceId')).toBe('ns-1')
+    detail.flush({ data: { caseCosts: {} } })
   })
 
   it('normalizes HTTP failures into a structured error', () => {
