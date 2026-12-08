@@ -623,6 +623,55 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
     })
   })
 
+  describe('integration opt-out', () => {
+    // An empty list is how an agent refuses every tool of an integration, even one granted to every
+    // agent (autoGrant): an autonomous agent must not get a question tool nobody will answer.
+    const QUERY_USER = 'QUERY_USER'
+
+    beforeEach(() => {
+      integrationState.loadNamespaceConfigs.mockReturnValue(
+        of([{ id: 'i-1', name: QUERY_USER, integrationType: QUERY_USER, autoGrant: true }])
+      )
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ integrations: { [QUERY_USER]: [] } })))
+    })
+
+    const allowToolsButton = (): HTMLButtonElement | undefined =>
+      Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Allow tools'
+      )
+
+    it('keeps the empty list on an unrelated save instead of granting every tool', () => {
+      component.ngOnInit()
+
+      internals().submit()
+
+      expect(controller.updateAgentConfig.mock.calls[0][1].integrations).toEqual({ [QUERY_USER]: [] })
+    })
+
+    it('says the agent takes no tool, instead of showing an empty field that means every tool', () => {
+      fixture.detectChanges()
+
+      const element = fixture.nativeElement as HTMLElement
+      expect(element.textContent).toContain('No tools: this agent opts out of this integration')
+      expect(element.querySelector(`input[aria-label="Tools of ${QUERY_USER}"]`)).toBeNull()
+      expect(allowToolsButton()).toBeDefined()
+    })
+
+    it('grants every tool again once the user allows the tools and leaves the names empty', () => {
+      fixture.detectChanges()
+
+      allowToolsButton()!.click()
+      fixture.detectChanges()
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector(`input[aria-label="Tools of ${QUERY_USER}"]`)
+      ).not.toBeNull()
+      internals().submit()
+
+      expect(controller.updateAgentConfig.mock.calls[0][1].integrations).toEqual({ [QUERY_USER]: null })
+    })
+  })
+
   describe('skill selectors', () => {
     it('offers the effective catalogue of the namespace and selects what the agent declares', () => {
       routeAgentConfigId = 'a-1'
