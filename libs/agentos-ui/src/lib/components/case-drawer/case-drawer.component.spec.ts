@@ -1559,13 +1559,13 @@ describe('CaseDrawerComponent', () => {
 
     it('hides the roots older than the window, and offers to show them with the size of the next batch', () => {
       const ref = limited([friday('f'), stale('s1'), stale('s2')])
-      const requested: void[] = []
-      ref.instance.showMoreRequested.subscribe(() => requested.push())
+      const requested = jest.fn()
+      ref.instance.showMoreRequested.subscribe(requested)
 
       expect(names(ref)).toEqual(['f'])
       expect(more(ref).map((b) => b.textContent?.trim())).toEqual(['Show 2 more'])
       more(ref)[0].click()
-      expect(requested).toHaveLength(1)
+      expect(requested).toHaveBeenCalledTimes(1)
     })
 
     it('caps the size of the next batch at ten', () => {
@@ -1579,26 +1579,26 @@ describe('CaseDrawerComponent', () => {
         recencyWindowStart: WINDOW_START,
         revealedBatches: 1,
       })
-      const requested: void[] = []
-      ref.instance.showLessRequested.subscribe(() => requested.push())
+      const requested = jest.fn()
+      ref.instance.showLessRequested.subscribe(requested)
 
       expect(names(ref).sort()).toEqual(['f', 's1', 's2'])
       expect(more(ref).map((b) => b.textContent?.trim())).toEqual(['Show less'])
       more(ref)[0].click()
-      expect(requested).toHaveLength(1)
+      expect(requested).toHaveBeenCalledTimes(1)
     })
 
     it('shows a dormant section as one line, not as an empty list', () => {
       const ref = limited([stale('s1'), stale('s2')])
-      const requested: void[] = []
-      ref.instance.showMoreRequested.subscribe(() => requested.push())
+      const requested = jest.fn()
+      ref.instance.showMoreRequested.subscribe(requested)
 
       expect(host(ref).querySelectorAll('.case-tree-node')).toHaveLength(0)
       expect(host(ref).querySelector('.case-drawer-list__empty')).toBeNull()
       const line = more(ref)[0].textContent?.replace(/\s+/g, ' ').trim() ?? ''
       expect(line).toMatch(/^2 older · last activity .+/)
       more(ref)[0].click()
-      expect(requested).toHaveLength(1)
+      expect(requested).toHaveBeenCalledTimes(1)
     })
 
     it('still says there is no case in a section that has none', () => {
