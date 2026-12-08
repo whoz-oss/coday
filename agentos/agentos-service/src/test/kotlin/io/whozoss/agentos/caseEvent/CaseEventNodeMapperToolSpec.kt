@@ -127,6 +127,7 @@ class CaseEventNodeMapperToolSpec :
                     roundText = "Let me look.",
                     providerCallId = "toolu_01",
                     agentId = agentId,
+                    roundReasoning = """{"model":"m","items":[{"type":"reasoning","encrypted_content":"abc"}]}""",
                 )
 
             val node = nodeMapper.fromDomain(original)
@@ -138,6 +139,10 @@ class CaseEventNodeMapperToolSpec :
                 event.roundText shouldBe "Let me look."
                 event.providerCallId shouldBe "toolu_01"
                 event.agentId shouldBe agentId
+                event.roundReasoning shouldBe original.roundReasoning
+                // The copy is positional: a field added before the dates must not shift them.
+                event.metadata.created shouldBe original.metadata.created
+                event.metadata.modified shouldBe original.metadata.modified
             }
             removed.metadata.removed shouldBe true
         }
@@ -158,6 +163,33 @@ class CaseEventNodeMapperToolSpec :
             roundTripped.roundText shouldBe null
             roundTripped.providerCallId shouldBe null
             roundTripped.agentId shouldBe null
+            roundTripped.roundReasoning shouldBe null
+        }
+
+        "a ToolRequestEvent node stored before the reasoning was recorded reads back without it, even soft deleted" {
+            val node =
+                ToolRequestEventNode(
+                    id = UUID.randomUUID().toString(),
+                    caseId = UUID.randomUUID().toString(),
+                    namespaceId = UUID.randomUUID().toString(),
+                    timestamp = Instant.parse("2026-05-19T15:05:00Z"),
+                    toolRequestId = "req-7",
+                    toolName = "shell__run",
+                    args = null,
+                    roundId = "round-1",
+                    roundText = "Let me look.",
+                    providerCallId = "toolu_01",
+                    agentId = UUID.randomUUID().toString(),
+                )
+
+            val read = nodeMapper.toDomain(node) as ToolRequestEvent
+            val removed = nodeMapper.toDomain(nodeMapper.withRemoved(node, true)) as ToolRequestEvent
+
+            listOf(read, removed).forEach { event ->
+                event.roundReasoning shouldBe null
+                event.roundText shouldBe "Let me look."
+                event.agentId shouldBe UUID.fromString(node.agentId)
+            }
         }
 
         // ─── ToolResponseEvent ───────────────────────────────────────────────────────

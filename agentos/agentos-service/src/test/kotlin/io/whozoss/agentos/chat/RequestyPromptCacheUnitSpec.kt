@@ -82,12 +82,14 @@ class RequestyPromptCacheUnitSpec :
             ).forEach { url -> withClue(url.toString()) { RequestyPromptCache.isRequesty(url) shouldBe false } }
         }
 
-        "the default model pattern matches Claude model names, whatever the prefix or case" {
+        "the default model pattern matches Claude and Anthropic model names, whatever the prefix or case" {
             val properties = RequestyPromptCacheProperties()
 
             properties.matchesModel("anthropic/claude-sonnet-4-5") shouldBe true
             properties.matchesModel("policy/claude-opus") shouldBe true
             properties.matchesModel("bedrock/Claude-Haiku") shouldBe true
+            properties.matchesModel("policy/anthropic-best") shouldBe true
+            properties.matchesModel("vertex/Anthropic-Best@eu") shouldBe true
             properties.matchesModel("openai/gpt-5") shouldBe false
             properties.matchesModel("policy/sonnet-with-fallback") shouldBe false
             properties.matchesModel("") shouldBe false
@@ -95,7 +97,7 @@ class RequestyPromptCacheUnitSpec :
         }
 
         "a custom model pattern can add Claude-backed policies" {
-            val properties = RequestyPromptCacheProperties(modelPattern = "(?i)claude|^policy/sonnet-with-fallback$")
+            val properties = RequestyPromptCacheProperties(modelPattern = "(?i)claude|anthropic|^policy/sonnet-with-fallback$")
 
             properties.matchesModel("policy/sonnet-with-fallback") shouldBe true
             properties.matchesModel("anthropic/claude-sonnet-4-5") shouldBe true

@@ -36,7 +36,8 @@ import java.net.URI
  *
  * [ChatModelFactory] only installs the hooks when the base URL [isRequesty] and the model matches
  * [RequestyPromptCacheProperties.modelPattern]. Otherwise nothing is installed and the request stays the one
- * Spring AI builds.
+ * Spring AI builds. The same pattern keeps these models on chat completions: `cache_control` markers are ignored on
+ * the Responses API.
  *
  * Every rewrite failure leaves the body as it was: the call is never failed for caching. Bodies larger than
  * [MAX_REWRITE_BYTES] are sent as they are.
@@ -296,12 +297,14 @@ internal object RequestyPromptCache : KLogging() {
 }
 
 /**
- * Which models get the explicit prompt cache markers when they are reached through Requesty.
+ * Which models are Claude models when they are reached through Requesty: they get the explicit prompt cache markers
+ * and stay on chat completions instead of the Responses API.
  *
  * [modelPattern] is a regular expression searched in the API model name (a match anywhere counts). The default
- * matches every Claude model name (`anthropic/claude-*`, `policy/claude-*`...). Requesty policy names do not always
- * tell the backing model: extend the pattern for policies backed by Claude, e.g.
- * `(?i)claude|^policy/sonnet-with-fallback$`. The markers must only reach Anthropic models.
+ * matches every Claude model name and every policy named after Anthropic (`anthropic/claude-*`, `policy/claude-*`,
+ * `policy/anthropic-best`...). Requesty policy names do not always tell the backing model: extend the pattern for
+ * policies backed by Claude, e.g. `(?i)claude|anthropic|^policy/sonnet-with-fallback$`. The markers must only reach
+ * Anthropic models.
  */
 @ConfigurationProperties(prefix = "agentos.requesty.prompt-cache")
 data class RequestyPromptCacheProperties(
@@ -311,10 +314,10 @@ data class RequestyPromptCacheProperties(
     /** Compiled once; an invalid pattern fails at startup. */
     private val modelRegex = Regex(modelPattern)
 
-    /** Whether [modelName] gets the cache markers. */
+    /** Whether [modelName] is a Claude model: it gets the cache markers and chat completions. */
     fun matchesModel(modelName: String?): Boolean = modelName != null && modelRegex.containsMatchIn(modelName)
 
     companion object {
-        const val DEFAULT_MODEL_PATTERN = "(?i)claude"
+        const val DEFAULT_MODEL_PATTERN = "(?i)claude|anthropic"
     }
 }

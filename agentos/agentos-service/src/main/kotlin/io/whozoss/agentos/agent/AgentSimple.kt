@@ -1,6 +1,7 @@
 package io.whozoss.agentos.agent
 
 import io.whozoss.agentos.caseEvent.sinceContextReset
+import io.whozoss.agentos.chat.ResponsesReasoning
 import io.whozoss.agentos.chat.UsageTrackingChatModel
 import io.whozoss.agentos.logging.withMdc
 import io.whozoss.agentos.metrics.ToolMetricsService
@@ -660,8 +661,9 @@ class AgentSimple(
      * this flush must be called at every such boundary — and only at those boundaries.
      *
      * The requests of one model response ([ToolRequestEvent.roundId]) of this agent get that response's text
-     * ([ToolRequestEvent.roundText], empty when the model wrote none), which is appended to [roundTexts]; calls are
-     * replayed under [replayCallId]. Requests recorded without their response get no text, as before, and so do
+     * ([ToolRequestEvent.roundText], empty when the model wrote none), which is appended to [roundTexts], and its
+     * reasoning ([ToolRequestEvent.roundReasoning], when the provider gave one to send back); calls are replayed under
+     * [replayCallId]. Requests recorded without their response get no text, as before, and so do
      * another agent's: its words are not replayed as this agent's own, its message says them.
      *
      * The accumulated calls come from recorded [ToolRequestEvent]s only: the calls of an assistant round
@@ -701,6 +703,7 @@ class AgentSimple(
             val text = requests.first().roundText.orEmpty()
             assistant.content(text)
             roundTexts.append(text)
+            requests.first().roundReasoning?.let { assistant.properties(mapOf(ResponsesReasoning.METADATA_KEY to it)) }
         }
         messages.add(assistant.build())
 
@@ -810,6 +813,7 @@ class AgentSimple(
                         roundText = round?.text,
                         providerCallId = round?.providerCallId,
                         agentId = id,
+                        roundReasoning = round?.reasoning,
                     ),
                 )
 
