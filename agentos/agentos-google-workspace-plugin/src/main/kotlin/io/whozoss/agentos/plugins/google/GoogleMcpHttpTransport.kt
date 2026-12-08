@@ -23,6 +23,30 @@ internal class GoogleMcpHttpTransport(private val client: okhttp3.OkHttpClient, 
         const val METADATA_TIMEOUT_SECONDS = 30L
         const val CONTENT_TIMEOUT_SECONDS = 120L
         val JSON = "application/json; charset=utf-8".toMediaType()
+        const val ERROR_BODY_BYTES = 16384L
+        val AUTH_ERROR = Regex("error=\"([a-z_]{1,40})\"")
+        val AUTH_ERRORS = setOf("invalid_token", "insufficient_scope", "invalid_request")
+        val SCOPES = Regex("scope=\"([^\"]{1,2048})\"")
+        val SCOPE_NAME = Regex("https://www\\.googleapis\\.com/auth/[A-Za-z0-9._-]{1,100}")
+        val REASON = Regex("\"reason\"\\s*:\\s*\"([A-Z][A-Z_]{1,63})\"")
+    }
+
+    /**
+     * What Google says about a refused token (401, 403), reduced to codes an administrator can act on: the OAuth error
+     * of `WWW-Authenticate`, the scopes it names, and the `reason` code of the error body. Every value is checked
+     * against a fixed shape; the message of Google, the URL and the rest of the body are never kept.
+     */
+    private fun refusalDetail(response: okhttp3.Response): String? {
+        if (response.code != 401 && response.code != 403) return null
+        val header = response.header("WWW-Authenticate").orEmpty()
+        val error = AUTH_ERROR.find(header)?.groupValues?.get(1)?.takeIf { it in AUTH_ERRORS }
+        val scopes = SCOPES.find(header)?.groupValues?.get(1)?.split(' ')?.filter { SCOPE_NAME.matches(it) }.orEmpty()
+        val body = response.body?.let { answer ->
+            runCatching { String(BoundedBodyReader.read(answer.source(), ERROR_BODY_BYTES).bytes, Charsets.UTF_8) }.getOrNull()
+        }.orEmpty()
+        val reason = REASON.find(body)?.groupValues?.get(1)
+        val parts = listOfNotNull(error, reason, scopes.takeIf { it.isNotEmpty() }?.let { "needs " + it.joinToString(" ") })
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
     }
 
     override fun post(body: String, token: String, maxBytes: Long, long: Boolean): GoogleResponse {
@@ -36,8 +60,8 @@ internal class GoogleMcpHttpTransport(private val client: okhttp3.OkHttpClient, 
             .post(payload.toRequestBody(JSON)).build()
         val timeout = if (long) CONTENT_TIMEOUT_SECONDS else METADATA_TIMEOUT_SECONDS
         return client.newBuilder().callTimeout(timeout, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
-            // Error bodies and redirect locations are neither read nor exposed: only the status travels on.
-            if (response.code != 200) return@use GoogleResponse(response.code, "", ByteArray(0))
+            // Error bodies and redirect locations are not exposed: only the status and, for a refused token, its codes.
+            if (response.code != 200) return@use GoogleResponse(response.code, "", ByteArray(0), refusalDetail(response))
             val answer = response.body ?: throw Refusal("UPSTREAM_ERROR")
             val bounded = BoundedBodyReader.read(answer.source(), maxBytes)
             requireGoverned(!bounded.truncated, "LIMIT_EXCEEDED", reason = if (long) "the file is larger than drive.maxDownloadBytes" else null)

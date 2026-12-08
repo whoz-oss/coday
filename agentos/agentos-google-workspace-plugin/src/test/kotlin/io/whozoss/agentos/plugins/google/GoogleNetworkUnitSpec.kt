@@ -163,6 +163,22 @@ class GoogleNetworkUnitSpec : StringSpec({
             }
         } finally { holder.shutdown() }
     }
+    "an MCP refusal of the token keeps only its codes and the scopes Google names, never its message" {
+        val holder = HttpClientHolder(OutboundUrlPolicy())
+        try {
+            val client = holder.client.newBuilder().addInterceptor { chain ->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(403).message("Forbidden")
+                    .header("WWW-Authenticate", "Bearer realm=\"https://accounts.google.com/\", error=\"insufficient_scope\", " +
+                        "scope=\"https://www.googleapis.com/auth/calendar.events SECRET\"")
+                    .body("""{"error":{"message":"SECRET detail","status":"PERMISSION_DENIED","details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"""
+                        .toResponseBody("application/json".toMediaType())).build()
+            }.build()
+            val answer = GoogleMcpHttpTransport(client, "https://calendarmcp.googleapis.com/mcp/v1self").post("{}", "synthetic-token", 1024, false)
+            answer.status shouldBe 403
+            answer.body.size shouldBe 0
+            answer.refusalDetail shouldBe "insufficient_scope, ACCESS_TOKEN_SCOPE_INSUFFICIENT, needs https://www.googleapis.com/auth/calendar.events"
+        } finally { holder.shutdown() }
+    }
     "transport refuses oversized bodies using reused bounded reader" {
         val holder = HttpClientHolder(OutboundUrlPolicy())
         try {

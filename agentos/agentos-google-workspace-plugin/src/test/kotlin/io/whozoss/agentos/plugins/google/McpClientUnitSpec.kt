@@ -80,6 +80,14 @@ class McpClientUnitSpec : StringSpec({
             (refusal.reason ?: "") shouldNotContain "SECRET"
         }
     }
+    "a refused token says which codes and scopes Google gave" {
+        val refusal = shouldThrow<Refusal> {
+            client { GoogleResponse(403, "", ByteArray(0), "insufficient_scope, needs https://www.googleapis.com/auth/calendar.events") }
+                .call("get_file_metadata", args)
+        }
+        refusal.code shouldBe "UPSTREAM_ERROR"
+        refusal.reason shouldBe "HTTP 403, insufficient_scope, needs https://www.googleapis.com/auth/calendar.events"
+    }
     "a message larger than a request may be is never sent" {
         val big = JsonNodeFactory.instance.objectNode().put("fileId", "x".repeat(GoogleRequest.MAX_REQUEST_BODY_BYTES))
         shouldThrow<Refusal> { client { ok(it) }.call("get_file_metadata", big) }.code shouldBe "LIMIT_EXCEEDED"

@@ -61,8 +61,12 @@ data class GoogleRequest(
     }
 }
 
-/** The raw bytes of an answer: a file may be binary, so the body is decoded only once it is known to be text. */
-class GoogleResponse(val status: Int, val contentType: String, val body: ByteArray) {
+/**
+ * The raw bytes of an answer: a file may be binary, so the body is decoded only once it is known to be text.
+ * [refusalDetail] is what Google said about a refused token, reduced to its codes and the scopes it names (see
+ * [GoogleMcpHttpTransport]): never its text.
+ */
+class GoogleResponse(val status: Int, val contentType: String, val body: ByteArray, val refusalDetail: String? = null) {
     constructor(status: Int, contentType: String, body: String) : this(status, contentType, body.toByteArray(Charsets.UTF_8))
 
     /** The body decoded with the charset of the content type, UTF-8 when it names none. */

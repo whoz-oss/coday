@@ -72,7 +72,7 @@ internal class McpClient(private val transport: McpTransport, private val token:
         val body = message.toString()
         requireGoverned(body.toByteArray(Charsets.UTF_8).size <= GoogleRequest.MAX_REQUEST_BODY_BYTES, "LIMIT_EXCEEDED")
         val response = transport.post(body, token, maxBytes, maxBytes > GoogleRequest.METADATA_MAX_BYTES)
-        if (response.status != 200) throw Refusal("UPSTREAM_ERROR", reason = "HTTP ${response.status}")
+        if (response.status != 200) throw Refusal("UPSTREAM_ERROR", reason = "HTTP ${response.status}" + (response.refusalDetail?.let { ", $it" } ?: ""))
         val answer = answer(response, id)
         answer.get("error")?.takeUnless { it.isNull }?.let { throw refusal(it) }
         val result = answer.get("result")?.takeIf { it.isObject } ?: throw Refusal("UPSTREAM_ERROR")
