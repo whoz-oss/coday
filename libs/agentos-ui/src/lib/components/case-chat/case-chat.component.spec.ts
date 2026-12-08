@@ -550,16 +550,16 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('says on the Share case button how many people the case is shared with, once it is shared', () => {
+    it('says on the Participants button how many people are on the case, once it is shared', () => {
       const ref = makeComponent()
       // Unknown (0) and alone (1): the case is not shared, the button says nothing more.
-      expect(ref.instance['shareTitle']()).toBe('Share case')
+      expect(ref.instance['shareTitle']()).toBe('Participants')
 
       shareCase(ref, 1)
-      expect(ref.instance['shareTitle']()).toBe('Share case')
+      expect(ref.instance['shareTitle']()).toBe('Participants')
 
       shareCase(ref, 3)
-      expect(ref.instance['shareTitle']()).toBe('Share case · 3 people')
+      expect(ref.instance['shareTitle']()).toBe('Participants · 3')
     })
 
     it('stays a plain conversation when the members cannot be loaded', () => {
@@ -729,7 +729,7 @@ describe('CaseChatComponent — submit with attachments', () => {
           host.querySelector(`ds-icon-button[title="${title}"]`)
         // The title of the Share button is bound (it carries the member count): it is read on its native button.
         const shareButton = (host: HTMLElement): Element | null =>
-          host.querySelector('ds-icon-button button[title^="Share case"]')
+          host.querySelector('ds-icon-button button[title^="Participants"]')
 
         it('hides the Share button and the Interrupt button from a guest, whose menu only holds the harmless items', () => {
           const { ref, host } = render(true)
@@ -3472,7 +3472,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(host.querySelector('.case-chat__header-agents')).toBeNull()
         expect(host.querySelector('.case-chat__presence')).toBeNull()
         expect(host.querySelector('.case-chat__header-sep')).toBeNull()
-        expect(control(host, 'Share case')).toBeNull()
+        expect(control(host, 'Participants')).toBeNull()
         expect(host.querySelector('.case-chat__header-star')).toBeNull()
         expect(host.querySelector('.case-chat__header-exchange')).toBeNull()
       } finally {
@@ -3499,7 +3499,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(host.querySelector('.case-chat__header-cost-threshold')).toBeNull()
         expect(host.querySelector('.case-chat__header-exchange')).not.toBeNull()
         expect(host.querySelector('.case-chat__header-star')).not.toBeNull()
-        expect(control(host, 'Share case')).not.toBeNull()
+        expect(control(host, 'Participants')).not.toBeNull()
       } finally {
         ref.destroy()
       }
@@ -3520,7 +3520,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('shows the member count on the Share case button of a shared case, even when nobody else is here', () => {
+    it('shows the member count on the Participants button of a shared case, even when nobody else is here', () => {
       phone$.next({ matches: false })
       const members = [
         { id: 'u-0', role: 'ADMIN', guest: false } as MemberItem,
@@ -3530,7 +3530,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       const { ref, host } = render(members)
       try {
         expect(host.querySelector('.case-chat__share-badge')?.textContent?.trim()).toBe('3')
-        expect(control(host, 'Share case · 3 people')).not.toBeNull()
+        expect(control(host, 'Participants · 3')).not.toBeNull()
         expect(host.querySelector('.case-chat__presence')).toBeNull()
 
         // Somebody opens the case: their avatar shows live, the count stays.
@@ -3544,12 +3544,12 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('shows no badge on the Share case button of a case that is not shared', () => {
+    it('shows no badge on the Participants button of a case that is not shared', () => {
       phone$.next({ matches: false })
       const { ref, host } = render()
       try {
         expect(host.querySelector('.case-chat__share-badge')).toBeNull()
-        expect(control(host, 'Share case')).not.toBeNull()
+        expect(control(host, 'Participants')).not.toBeNull()
       } finally {
         ref.destroy()
       }
@@ -3577,7 +3577,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         ])
         const labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
         expect(labels).toContain('Files (3 changed)')
-        expect(labels).toContain('Share case')
+        expect(labels).toContain('Participants')
         expect(labels).toContain('Add to favorites')
         // The conversation mode is not an entry of the menu any more.
         expect(labels.some((label: string) => label.includes('conversation'))).toBe(false)
@@ -3586,7 +3586,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('says Files alone when nothing changed, and Share case with the member count once shared', () => {
+    it('says Files alone when nothing changed, and Participants with the member count once shared', () => {
       const { ref } = render()
       try {
         ref.instance['memberCount'].set(1)
@@ -3594,14 +3594,14 @@ describe('CaseChatComponent — submit with attachments', () => {
         let labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
 
         expect(labels).toContain('Files')
-        expect(labels).toContain('Share case')
+        expect(labels).toContain('Participants')
 
         ref.instance['memberCount'].set(2)
 
         labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
 
-        expect(labels).toContain('Share case (2)')
-        expect(labels).not.toContain('Share case')
+        expect(labels).toContain('Participants (2)')
+        expect(labels).not.toContain('Participants')
       } finally {
         ref.destroy()
       }
