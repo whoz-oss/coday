@@ -259,6 +259,50 @@
     flex-shrink: 0;
   }
 
+  // Room reserved in the trigger for the gear, which is a sibling button laid over it (a button cannot nest a button).
+  // Only rendered when the gear is: the trigger of a non-admin is unchanged.
+  &__ns-gear-slot {
+    width: 24px;
+    height: 20px;
+    flex: none;
+  }
+
+  // Sits over the slot: right = trigger padding-right (8) + chevron (12) + gap (6). Above the menu backdrop (99) so
+  // that one click works while the menu is open.
+  &__ns-gear {
+    @include ds.button-reset;
+
+    position: absolute;
+    top: 50%;
+    right: 26px;
+    transform: translateY(-50%);
+    z-index: 100;
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-sm, 0);
+    color: var(--color-neutral-500);
+    cursor: pointer;
+    transition:
+      color 140ms,
+      background 140ms;
+
+    .material-icons {
+      font-size: 16px;
+    }
+
+    &:hover {
+      color: var(--color-accent);
+      background: var(--color-bg-hover);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+
   &__ns-chevron-icon {
     flex-shrink: 0;
     color: var(--color-neutral-500);

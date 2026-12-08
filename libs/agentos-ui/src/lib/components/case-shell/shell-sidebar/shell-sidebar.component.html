@@ -37,12 +37,16 @@
           } @else {
             <div class="shell-sidebar__ns-picker">
               <button
+                type="button"
                 class="shell-sidebar__ns-trigger"
                 [class.shell-sidebar__ns-trigger--open]="nsMenuOpen()"
                 (click)="nsMenuToggled.emit()"
               >
                 <span class="shell-sidebar__ns-mark">{{ nsInitial(selectedNamespace()?.name) }}</span>
                 <span class="shell-sidebar__ns-name">{{ selectedNamespace()?.name ?? 'Select namespace' }}</span>
+                @if (canConfigureNamespace() && selectedNamespace()) {
+                  <span class="shell-sidebar__ns-gear-slot" aria-hidden="true"></span>
+                }
                 <svg
                   width="12"
                   height="12"
@@ -61,6 +65,18 @@
                 </svg>
               </button>
 
+              @if (canConfigureNamespace() && selectedNamespace(); as ns) {
+                <button
+                  type="button"
+                  class="shell-sidebar__ns-gear"
+                  [attr.aria-label]="'Configure ' + ns.name"
+                  [title]="'Configure ' + ns.name"
+                  (click)="configureNamespaceRequested.emit()"
+                >
+                  <span class="material-icons" aria-hidden="true">settings</span>
+                </button>
+              }
+
               @if (nsMenuOpen()) {
                 <div
                   class="shell-sidebar__ns-backdrop"
@@ -73,10 +89,8 @@
                     [namespaces]="namespaces()"
                     [selectedId]="selectedNamespace()?.id ?? null"
                     [selectedName]="selectedNamespace()?.name ?? null"
-                    [canConfigure]="canConfigureNamespace()"
                     (namespaceSelected)="namespaceSelected.emit($event)"
                     (starToggled)="namespaceStarToggled.emit($event)"
-                    (configureRequested)="configureNamespaceRequested.emit()"
                     (closeRequested)="nsMenuToggled.emit()"
                   />
                 </div>
@@ -323,6 +337,7 @@
             [selectedId]="selectedNamespace()?.id ?? null"
             [selectedName]="selectedNamespace()?.name ?? null"
             [canConfigure]="canConfigureNamespace()"
+            [showConfigureEntry]="true"
             (namespaceSelected)="onCompactNsSelected($event)"
             (starToggled)="namespaceStarToggled.emit($event)"
             (configureRequested)="onCompactConfigureNamespace()"

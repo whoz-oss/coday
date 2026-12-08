@@ -149,13 +149,37 @@ describe('ShellSidebarComponent', () => {
       ref.changeDetectorRef.detectChanges()
     }
 
-    it('renders no configure gear, even for a namespace administrator', () => {
+    it('renders the configure gear for a namespace administrator with a selected namespace', () => {
       const ref = makeComponentRef()
       ref.setInput('canConfigureNamespace', true)
       ref.setInput('selectedNamespace', { id: 'ns-1', name: 'whoz-sprint' } as NamespaceListItem)
       ref.changeDetectorRef.detectChanges()
 
-      expect(query(ref, '.shell-sidebar__ns-config-btn')).toBeNull()
+      const gear = query<HTMLButtonElement>(ref, '.shell-sidebar__ns-gear')!
+      expect(gear).not.toBeNull()
+      expect(gear.getAttribute('aria-label')).toBe('Configure whoz-sprint')
+      expect(gear.title).toBe('Configure whoz-sprint')
+      // A button cannot nest a button: the gear is a sibling of the trigger
+      expect(query(ref, '.shell-sidebar__ns-trigger')!.contains(gear)).toBe(false)
+      expect(query(ref, '.shell-sidebar__ns-gear-slot')).not.toBeNull()
+    })
+
+    it('renders neither the gear nor its slot without the right to configure', () => {
+      const ref = makeComponentRef()
+      ref.setInput('selectedNamespace', { id: 'ns-1', name: 'whoz-sprint' } as NamespaceListItem)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__ns-gear')).toBeNull()
+      expect(query(ref, '.shell-sidebar__ns-gear-slot')).toBeNull()
+    })
+
+    it('renders neither the gear nor its slot without a selected namespace', () => {
+      const ref = makeComponentRef()
+      ref.setInput('canConfigureNamespace', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__ns-gear')).toBeNull()
+      expect(query(ref, '.shell-sidebar__ns-gear-slot')).toBeNull()
     })
 
     it('shows the logo in menu mode, and none in "All at once"', () => {
@@ -327,6 +351,82 @@ describe('ShellSidebarComponent', () => {
       )
 
       expect(counts).toEqual({ closed: 0, toggled: 1, selected: 0 })
+    })
+
+    describe('configure gear', () => {
+      /** Same as makeRef, for a namespace administrator. */
+      function makeAdminRef(nsMenuOpen: boolean): ComponentRef<ShellSidebarComponent> {
+        const ref = makeRef(nsMenuOpen)
+        ref.setInput('canConfigureNamespace', true)
+        ref.changeDetectorRef.detectChanges()
+        return ref
+      }
+
+      /** Counts the configure requests, on top of the namespace menu outputs. */
+      function spyConfigure(ref: ComponentRef<ShellSidebarComponent>) {
+        const counts = { configure: 0 }
+        ref.instance.configureNamespaceRequested.subscribe(() => counts.configure++)
+        return counts
+      }
+
+      it('emits configureNamespaceRequested, and does not toggle the menu, when it is closed', () => {
+        const ref = makeAdminRef(false)
+        const counts = spyOutputs(ref)
+        const configure = spyConfigure(ref)
+
+        query<HTMLButtonElement>(ref, '.shell-sidebar__ns-gear')!.click()
+
+        expect(configure.configure).toBe(1)
+        expect(counts).toEqual({ closed: 0, toggled: 0, selected: 0 })
+      })
+
+      it('emits configureNamespaceRequested once, and neither toggles nor closes the menu, when it is open', () => {
+        const ref = makeAdminRef(true)
+        const counts = spyOutputs(ref)
+        const configure = spyConfigure(ref)
+
+        query<HTMLButtonElement>(ref, '.shell-sidebar__ns-gear')!.click()
+
+        expect(configure.configure).toBe(1)
+        expect(counts).toEqual({ closed: 0, toggled: 0, selected: 0 })
+      })
+
+      it('leaves a click on the trigger toggling the menu, without configuring', () => {
+        const ref = makeAdminRef(false)
+        const counts = spyOutputs(ref)
+        const configure = spyConfigure(ref)
+
+        query<HTMLButtonElement>(ref, '.shell-sidebar__ns-trigger')!.click()
+
+        expect(counts).toEqual({ closed: 0, toggled: 1, selected: 0 })
+        expect(configure.configure).toBe(0)
+      })
+
+      it('has no Configure row in the open dropdown, even for an administrator', () => {
+        const ref = makeAdminRef(true)
+
+        expect(query(ref, 'agentos-namespace-menu')).not.toBeNull()
+        expect(query(ref, '.namespace-menu__item--config')).toBeNull()
+      })
+    })
+  })
+
+  describe('Namespace menu, compact rail', () => {
+    it('keeps the Configure row in the dropdown and renders no gear', () => {
+      const namespaces = [{ id: 'ns-1', name: 'whoz-sprint', favorite: true }] as NamespaceListItem[]
+      const ref = makeComponentRef()
+      ref.setInput('namespaces', namespaces)
+      ref.setInput('selectedNamespace', namespaces[0])
+      ref.setInput('showNsPicker', true)
+      ref.setInput('canConfigureNamespace', true)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      host(ref).querySelector<HTMLButtonElement>('.shell-sidebar__compact-ns-btn')!.click()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('.namespace-menu__item--config')).not.toBeNull()
+      expect(host(ref).querySelector('.shell-sidebar__ns-gear')).toBeNull()
     })
   })
 
