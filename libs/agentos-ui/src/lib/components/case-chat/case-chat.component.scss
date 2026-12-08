@@ -133,61 +133,11 @@
   }
 }
 
-.case-chat__header-badge {
-  @include ds.status-tag;
-
+// The status glyph, in words on hover (and for screen readers): the glyph itself ignores the pointer.
+.case-chat__header-status {
+  display: inline-grid;
+  place-items: center;
   flex: none;
-  padding: 2px 8px;
-  border-color: var(--color-neutral-500);
-  color: var(--color-neutral-600);
-
-  @media (max-width: 600px) {
-    display: none;
-  }
-}
-
-.case-chat__header-cost-threshold {
-  flex: none;
-  font-family: var(--font-heading);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-neutral-600);
-  letter-spacing: 0.02em;
-  padding: 2px 7px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-pill, 0);
-  white-space: nowrap;
-
-  @media (max-width: 600px) {
-    display: none;
-  }
-}
-
-// Who the next message reaches: solo (the agent answers every message) or team (only when @mentioned).
-.case-chat__header-mode {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  font-family: var(--font-heading);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-neutral-600);
-  padding: 2px 7px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-pill, 0);
-  white-space: nowrap;
-
-  .material-icons {
-    font-size: 14px;
-  }
-
-  &--team,
-  &--room {
-    color: var(--color-accent-800);
-    border-color: var(--color-accent-300);
-    background: var(--color-accent-200);
-  }
 }
 
 // The agents invited into the case (the room): a chip that opens the Share case panel, where they are managed.
@@ -497,8 +447,9 @@
   @extend %header-edit-btn;
 }
 
-// Exchange toggle — inline in header
-.case-chat__header-exchange {
+// Exchange toggle and Share case — inline in header, each carrying its badge
+.case-chat__header-exchange,
+.case-chat__header-share {
   position: relative;
   flex: none;
 }
@@ -554,7 +505,8 @@
   flex: none;
 }
 
-.case-chat__exchange-badge {
+.case-chat__exchange-badge,
+.case-chat__share-badge {
   position: absolute;
   top: -2px;
   right: -2px;

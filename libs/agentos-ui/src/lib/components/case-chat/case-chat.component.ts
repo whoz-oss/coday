@@ -43,7 +43,6 @@ import {
   Audio as AudioContent,
   Case,
   CaseEvent,
-  CaseStatusEnum,
   CaseStatusEvent,
   CaseUpdatedEvent,
   Configuration,
@@ -491,7 +490,12 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected inputValue = signal(this.drafts.load(this.caseId))
   protected isRunning = signal(false)
   /** How many people hold a role on the case (admins and members); 0 until they are loaded. */
-  private readonly memberCount = signal(0)
+  protected readonly memberCount = signal(0)
+
+  /** The tooltip of the Share case button of the header: how many people the case is shared with, once it is shared. */
+  protected readonly shareTitle = computed(() =>
+    this.memberCount() > 1 ? `Share case · ${this.memberCount()} people` : 'Share case'
+  )
 
   /**
    * Team chat is not something the user switches: it holds exactly while the case is shared with at least one other
@@ -511,27 +515,6 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    * Without invited agents and with nobody else, nothing changes: the case is the legacy solo conversation.
    */
   protected readonly roomChat = computed(() => this.teamChat() || this.invitedAgents().length > 0)
-
-  /**
-   * Who the next message reaches, said in the header: `solo` (every message goes to the agent), `team` (the agent
-   * answers only when it is @mentioned) or `room` (alone with invited agents: they listen, and answer when @mentioned).
-   * Null until the members are known, so that a shared case does not flash as solo.
-   */
-  protected readonly conversationMode = computed<'solo' | 'team' | 'room' | null>(() =>
-    this.memberCount() === 0 ? null : this.teamChat() ? 'team' : this.invitedAgents().length > 0 ? 'room' : 'solo'
-  )
-
-  /** What the mode chip of the header says on hover. */
-  protected readonly conversationModeHint = computed(() => {
-    switch (this.conversationMode()) {
-      case 'team':
-        return 'Team conversation: your messages are for the people of the case. @mention an agent to get a reply; @mentioning a person only notifies them.'
-      case 'room':
-        return 'Room conversation: the invited agents listen to your messages and raise their hand when they spot a risk. @mention an agent to get a reply.'
-      default:
-        return 'Solo conversation: every message you send goes straight to the agent.'
-    }
-  })
 
   /** The tooltip of the invited agents chip of the header. */
   protected readonly invitedAgentsTitle = computed(
@@ -691,10 +674,27 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private readonly _sseStatus = signal<string>('')
 
   /**
-   * Effective status driving the header glyph + badge.
+   * Effective status driving the header glyph.
    * Priority: SSE event > stored case status > 'IDLE'.
    */
   protected readonly caseStatus = computed(() => this._sseStatus() || this.activeCase()?.status || 'IDLE')
+
+  /** The status in words, for the tooltip and the accessible label of the header glyph. */
+  protected readonly statusLabel = computed(() => {
+    switch (this.caseStatus()) {
+      case 'RUNNING':
+        return 'Agent at work'
+      case 'PENDING':
+      case 'CREATED':
+        return 'Starting'
+      case 'KILLED':
+        return 'Stopped'
+      case 'ERROR':
+        return 'Ended with an error'
+      default:
+        return 'Waiting for your message'
+    }
+  })
 
   /** Whether the delete confirmation dialog is showing. */
   protected readonly confirmingDelete = signal(false)
@@ -728,8 +728,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * Overflow menu of the case header, in sections joined by separators (never a leading, trailing or doubled one):
-   * - phones only: Files, Share case, favorite, and the conversation mode (opens the Share panel), which the compact
-   *   header no longer shows as buttons;
+   * - phones only: Files, Share case (with the member count once shared) and favorite, which the compact header no
+   *   longer shows as buttons;
    * - every size: Show/Hide usage, then "Continue in a new case…" when the shell offers it (see [canContinue]);
    * - Stop and Delete, the destructive actions, kept out of the always-visible icons. Both ask for a confirmation
    *   dialog rather than acting directly; Continue opens its own dialog, in the shell. Stop is disabled once the case
@@ -743,26 +743,18 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     if (this.isPhone()) {
       const changed = this.changedFileCount() ?? 0
       const favorite = !!this.activeCase()?.favorite
-      const mode = this.conversationMode()
-      const agents = this.invitedAgents().length
+      const members = this.memberCount()
       const phone: KebabMenuItem[] = [
         { key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'folder' },
       ]
-      if (!guest) phone.push({ key: 'share', label: 'Share case', icon: 'group_add' })
+      if (!guest) {
+        phone.push({ key: 'share', label: members > 1 ? `Share case (${members})` : 'Share case', icon: 'group_add' })
+      }
       phone.push({
         key: 'favorite',
         label: favorite ? 'Remove from favorites' : 'Add to favorites',
         icon: favorite ? 'star' : 'star_border',
       })
-      if (mode && !guest) {
-        const modeLabel =
-          mode === 'team' ? 'Team conversation' : mode === 'room' ? 'Room conversation' : 'Solo conversation'
-        phone.push({
-          key: 'mode',
-          label: agents > 0 ? `${modeLabel} · ${agents} agent${agents === 1 ? '' : 's'}` : modeLabel,
-          icon: mode === 'team' ? 'groups' : mode === 'room' ? 'forum' : 'person',
-        })
-      }
       sections.push(phone)
     }
 
@@ -793,7 +785,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   protected onCaseMenuAction(key: string): void {
     if (key === 'files') this.openFilesPanel()
-    else if (key === 'share' || key === 'mode') {
+    else if (key === 'share') {
       if (!this.isGuest()) this.openMembersPanel()
     } else if (key === 'favorite') {
       this.starToggled.emit({ id: this.caseId, starred: !this.activeCase()?.favorite })
@@ -3459,6 +3451,4 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         }
     }
   }
-
-  protected readonly CaseStatusEnum = CaseStatusEnum
 }
