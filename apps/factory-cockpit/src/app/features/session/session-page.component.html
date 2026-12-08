@@ -63,8 +63,9 @@
             target="_blank"
             rel="noopener"
             title="Open the AgentOS controller conversation"
-            >Conversation</a
           >
+            <mat-icon aria-hidden="true">forum</mat-icon><span class="label">Conversation</span>
+          </a>
         } @else {
           <button
             mat-stroked-button
@@ -72,7 +73,7 @@
             disabled
             title="AgentOS controller case unavailable (no agent step executed for this workflow yet)"
           >
-            Conversation
+            <mat-icon aria-hidden="true">forum</mat-icon><span class="label">Conversation</span>
           </button>
         }
         @if (run(); as r) {
