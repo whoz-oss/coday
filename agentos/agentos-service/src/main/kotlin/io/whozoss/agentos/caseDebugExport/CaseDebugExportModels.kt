@@ -3,14 +3,43 @@ package io.whozoss.agentos.caseDebugExport
 import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
+import java.io.OutputStream
 import java.time.Instant
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
-/** A case debug export, ready to download: a ZIP archive and the name to save it under. */
+/**
+ * A case debug export, ready to download: the name to save it under and the entries of its ZIP archive.
+ *
+ * Everything is read when the export is built; the archive itself is only written by [writeTo], entry by entry, so
+ * that it is streamed to the response rather than held in memory whole.
+ */
 class CaseDebugExport(
     val fileName: String,
-    val content: ByteArray,
-)
+    private val entries: List<Entry>,
+) {
+    /** One file of the archive: its path, and what writes its content (without closing the stream). */
+    class Entry(
+        val path: String,
+        val write: (OutputStream) -> Unit,
+    )
+
+    /** The paths of the archive, in order. */
+    val paths: List<String> get() = entries.map { it.path }
+
+    /** Writes the ZIP archive to [output], which is left open. */
+    fun writeTo(output: OutputStream) {
+        val zip = ZipOutputStream(output)
+        entries.forEach { entry ->
+            zip.putNextEntry(ZipEntry(entry.path))
+            entry.write(zip)
+            zip.closeEntry()
+        }
+        zip.finish()
+        zip.flush()
+    }
+}
 
 /**
  * `manifest.json`: what the archive holds, for a program (or an agent) that reads it. The README says the same for a
@@ -29,6 +58,7 @@ data class CaseDebugManifest(
     val cases: List<Case>,
     val omittedSubCases: Int,
     val agents: List<Agent>,
+    val missingAgents: List<MissingAgent>,
     val integrations: List<Integration>,
     val anomalies: List<CaseDebugAnomalies.Anomaly>,
 ) {
@@ -57,6 +87,18 @@ data class CaseDebugManifest(
         val resolvedFile: String?,
         val resolutionError: String?,
     )
+
+    /**
+     * An agent named by the events that is not in the archive. [agentConfigId] is the config the run used, when an
+     * event carries it: a config deleted since then is reported here, never replaced by another one of the same name.
+     */
+    data class MissingAgent(
+        val name: String,
+        val agentConfigId: UUID?,
+        val reason: Reason,
+    ) {
+        enum class Reason { NOT_FOUND, NOT_READABLE }
+    }
 
     /** One integration used by those agents, in the namespace file format; [redactedParameters] were masked. */
     data class Integration(

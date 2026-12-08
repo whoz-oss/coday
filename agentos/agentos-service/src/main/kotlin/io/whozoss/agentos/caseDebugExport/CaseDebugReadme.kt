@@ -12,7 +12,7 @@ object CaseDebugReadme {
     fun render(manifest: CaseDebugManifest): String {
         val root = manifest.cases.first()
         return buildString {
-            appendLine("# Debug export of case \"${root.title}\"")
+            appendLine("# Debug export of case \"${root.title.replace(Regex("\\s+"), " ")}\"")
             appendLine()
             appendLine("- Exported case: `${root.id}` (${root.status})")
             appendLine("- Exported at: ${manifest.exportedAt}, by user `${manifest.exportedBy}`")
@@ -32,7 +32,7 @@ object CaseDebugReadme {
             manifest.cases.forEach { case ->
                 val indent = "  ".repeat(case.depth)
                 appendLine(
-                    "$indent- [${case.title}](${case.directory}/${CaseDebugTimeline.FILE_NAME}) · `${case.id}` · ${case.status} · " +
+                    "$indent- [${linkText(case.title)}](${case.directory}/${CaseDebugTimeline.FILE_NAME}) · `${case.id}` · ${case.status} · " +
                         "${case.eventCount} events",
                 )
             }
@@ -59,14 +59,22 @@ object CaseDebugReadme {
             appendLine()
             appendLine("## Agents")
             appendLine()
-            if (manifest.agents.isEmpty()) {
-                appendLine("_No agent configuration readable by the exporting user._")
-            } else {
-                manifest.agents.forEach { agent ->
-                    val resolved = agent.resolvedFile?.let { "[resolved]($it)" } ?: "not resolved: ${agent.resolutionError}"
-                    val scope = if (agent.platformLevel) " (platform agent)" else ""
-                    appendLine("- ${agent.name}$scope · [config](${agent.configFile}) · $resolved")
-                }
+            if (manifest.agents.isEmpty() && manifest.missingAgents.isEmpty()) {
+                appendLine("_No agent named in the stored events._")
+            }
+            manifest.agents.forEach { agent ->
+                val resolved = agent.resolvedFile?.let { "[resolved]($it)" } ?: "not resolved: ${agent.resolutionError}"
+                val scope = if (agent.platformLevel) " (platform agent)" else ""
+                appendLine("- ${agent.name}$scope · [config](${agent.configFile}) · $resolved")
+            }
+            manifest.missingAgents.forEach { agent ->
+                val id = agent.agentConfigId?.let { " (config `$it`)" }.orEmpty()
+                val why =
+                    when (agent.reason) {
+                        CaseDebugManifest.MissingAgent.Reason.NOT_FOUND -> "no such config any more"
+                        CaseDebugManifest.MissingAgent.Reason.NOT_READABLE -> "the exporting user may not read it"
+                    }
+                appendLine("- ${agent.name}$id · not in the archive: $why")
             }
             if (manifest.integrations.isNotEmpty()) {
                 appendLine()
@@ -78,7 +86,7 @@ object CaseDebugReadme {
                             .takeIf { it.isNotEmpty() }
                             ?.joinToString(", ", prefix = " · redacted: ") { "`$it`" }
                             .orEmpty()
-                    appendLine("- [${integration.name}](${integration.file}) · ${integration.integrationType}$redacted")
+                    appendLine("- [${linkText(integration.name)}](${integration.file}) · ${integration.integrationType}$redacted")
                 }
             }
             appendLine()
@@ -92,13 +100,26 @@ object CaseDebugReadme {
             appendLine("- Live-only events (streamed text chunks, thinking indicators): they are never stored.")
             appendLine("- The files of the case (exchange, Git worktree).")
             appendLine(
-                "- The agent definitions are resolved at export time, for the exporting user and without the case " +
-                    "(paths such as `{{CASE_EXCHANGE}}` stay unresolved, case-only tools may be missing): they show the " +
-                    "current configuration, which may have changed since the run.",
+                "- The agent definitions and integrations are resolved at export time and without the case: prompts, " +
+                    "instructions, models and integrations without any user's own settings, tools with the access of the " +
+                    "exporting user (paths such as `{{CASE_EXCHANGE}}` stay unresolved, case-only tools are missing). " +
+                    "They show the current configuration, which may have changed since the run.",
             )
-            appendLine("- Credentials: integration parameters that look like one are replaced by `$REDACTED`.")
+            appendLine(
+                "- Credentials: integration parameters that look like one are replaced by `$REDACTED` (credential names, " +
+                    "known token shapes, credential flags in command arguments, URL passwords and credential query " +
+                    "parameters). The masking is a heuristic: read `config/integrations/` before sharing the archive.",
+            )
         }
     }
+
+    /** [text] as the text of a Markdown link: on one line, its brackets escaped so that the link holds. */
+    private fun linkText(text: String): String =
+        text
+            .replace(Regex("\\s+"), " ")
+            .replace("\\", "\\\\")
+            .replace("[", "\\[")
+            .replace("]", "\\]")
 
     const val EVENTS_FILE = "events.jsonl"
 }

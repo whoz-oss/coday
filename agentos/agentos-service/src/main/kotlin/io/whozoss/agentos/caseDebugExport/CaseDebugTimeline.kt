@@ -72,7 +72,7 @@ object CaseDebugTimeline {
         eventCount: Int,
     ): String =
         listOf(
-            "# Timeline of \"${case.title}\"",
+            "# Timeline of \"${case.title.replace(Regex("\\s+"), " ")}\"",
             "",
             "- Case: `${case.id}`",
             "- Parent case: ${case.parentCaseId?.let { "`$it`" } ?: "none (root case)"}",
@@ -119,7 +119,7 @@ object CaseDebugTimeline {
                 val model = event.llmModel?.let { " · model $it" }.orEmpty()
                 val silent = if (event.startsAgentTurn) "" else " · no agent turn"
                 "Message · ${event.actor.role} ${event.actor.displayName}$model$rerun$silent" to
-                    cut(messageText(event.content), max)
+                    text(messageText(event.content), max)
             }
             is ToolRequestEvent -> {
                 val agent = event.agentId?.let { id -> " · agent " + (agentNames[id]?.let { "$it (`$id`)" } ?: "`$id`") }.orEmpty()
@@ -145,10 +145,10 @@ object CaseDebugTimeline {
                     }
                 "Tool result · ${event.toolName} · $outcome$duration" to lines.joinToString("\n")
             }
-            is WarnEvent -> "**Warning**" to cut(event.message, max)
+            is WarnEvent -> "**Warning**" to text(event.message, max)
             is ErrorEvent -> {
                 val code = listOfNotNull(event.errorCode, event.httpStatus?.let { "HTTP $it" }).joinToString(" · ")
-                "**Error**${if (code.isEmpty()) "" else " · $code"}" to cut(event.message, max)
+                "**Error**${if (code.isEmpty()) "" else " · $code"}" to text(event.message, max)
             }
             is AgentSelectedEvent ->
                 "Agent selected · ${event.agentName} (`${event.agentId}`)" to
@@ -158,15 +158,15 @@ object CaseDebugTimeline {
             is AgentFinishedEvent -> "Agent finished · ${event.agentName}${model(event.llmProvider, event.llmModel)}" to agentFinished(event)
             is QuestionEvent -> {
                 val options = event.options?.takeIf { it.isNotEmpty() }?.joinToString(" | ")?.let { "\n\nOptions: $it" }.orEmpty()
-                "Question · ${event.agentName} · ${event.questionType}" to cut(event.question, max) + options
+                "Question · ${event.agentName} · ${event.questionType}" to text(cut(event.question, max) + options, Int.MAX_VALUE)
             }
-            is AnswerEvent -> "Answer · ${event.actor.role} ${event.actor.displayName} · to question `${event.questionId}`" to cut(event.answer, max)
+            is AnswerEvent -> "Answer · ${event.actor.role} ${event.actor.displayName} · to question `${event.questionId}`" to text(event.answer, max)
             is PendingConfirmationEvent ->
                 "Confirmation requested · ${event.toolName}" to
                     "- Call id: `${event.toolRequestId}`\n- Input:\n\n${fence(cut(event.inputJson, max), "json")}"
             is ConfirmationResolvedEvent ->
                 "Confirmation ${if (event.confirmed) "accepted" else "refused"} · for `${event.pendingEventId}`" to
-                    event.resultText.takeIf { it.isNotBlank() }?.let { cut(it, max) }
+                    event.resultText.takeIf { it.isNotBlank() }?.let { text(it, max) }
             is SubCaseStartedEvent ->
                 "Sub-case ${if (event.resumed) "resumed" else "started"} · ${event.agentName} · `${event.subCaseId}`" to
                     "- Delegation: `${event.delegationId}`, call id `${event.toolRequestId}`\n- Task:\n\n${quote(cut(event.task, max))}"
@@ -177,11 +177,11 @@ object CaseDebugTimeline {
             }
             is CaseStatusEvent -> "Status · ${event.status}" to null
             is IntentionGeneratedEvent ->
-                "Intention${if (event.isFailedIntention) " (failed)" else ""} · ${event.toolName}" to cut(event.intention, max)
+                "Intention${if (event.isFailedIntention) " (failed)" else ""} · ${event.toolName}" to text(event.intention, max)
             is ToolSelectedEvent -> "Tool selected · ${event.toolName}" to null
 
             // Transient events are never stored; they only reach a timeline built from a live stream.
-            is TextChunkEvent -> "Text chunk (transient)" to cut(event.chunk, max)
+            is TextChunkEvent -> "Text chunk (transient)" to text(event.chunk, max)
             is ThinkingEvent -> "Thinking (transient)" to null
             is CaseUpdatedEvent -> "Case updated (transient)" to event.title?.let { "New title: $it" }
             is MessageDeletedEvent -> "Message deleted (transient) · `${event.messageId}`" to "Removed events: ${event.deletedEventIds}"
@@ -236,6 +236,15 @@ object CaseDebugTimeline {
         } else {
             text.take(max) + "\n[… ${text.length - max} more characters, full text in events.jsonl]"
         }
+
+    /**
+     * Free text (a message, a warning) as the timeline shows it: cut to [max] characters and fenced, so that its own
+     * Markdown (a heading, a code block left open by the cut) can never change the structure of the timeline.
+     */
+    private fun text(
+        text: String,
+        max: Int,
+    ): String = fence(cut(text, max), "text")
 
     /** [text] in a code fence longer than any run of backticks it contains, so it can never close the fence early. */
     internal fun fence(

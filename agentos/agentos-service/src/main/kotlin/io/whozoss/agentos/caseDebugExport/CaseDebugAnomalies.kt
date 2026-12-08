@@ -1,6 +1,9 @@
 package io.whozoss.agentos.caseDebugExport
 
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.delegation.DelegationTool
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
@@ -35,6 +38,7 @@ object CaseDebugAnomalies {
         TOOL_ROUND_LIMIT,
         SUB_CASE_NOT_SUCCESSFUL,
         SUB_CASE_WITHOUT_END,
+        DELEGATION_FAILED,
     }
 
     data class Anomaly(
@@ -63,36 +67,16 @@ object CaseDebugAnomalies {
         ) = Anomaly(caseId, kind, short(summary), event.id, event.timestamp)
 
         val fromEvents =
-            events.mapNotNull { event ->
+            events.flatMap { event ->
                 when (event) {
-                    is WarnEvent -> at(event, Kind.WARNING, event.message)
-                    is ErrorEvent -> at(event, Kind.ERROR, listOfNotNull(event.errorCode, event.message).joinToString(": "))
                     is ToolResponseEvent ->
-                        if (event.success) null else at(event, Kind.TOOL_FAILED, "${event.toolName}: ${outputText(event)}")
-                    is ToolRequestEvent ->
-                        if (event.toolRequestId in answered) {
-                            null
-                        } else {
-                            at(event, Kind.TOOL_WITHOUT_RESULT, "${event.toolName}: no result stored (still running, or lost)")
+                        buildList {
+                            if (!event.success) add(at(event, Kind.TOOL_FAILED, "${event.toolName}: ${outputText(event)}"))
+                            if (event.toolName == DelegationTool.TOOL_NAME) {
+                                failedDelegations(event, ended).forEach { add(at(event, Kind.DELEGATION_FAILED, it)) }
+                            }
                         }
-                    is AgentFinishedEvent ->
-                        event.maxIterationsReached?.let {
-                            at(event, Kind.TOOL_ROUND_LIMIT, "${event.agentName} stopped at the tool round limit ($it)")
-                        }
-                    is SubCaseFinishedEvent ->
-                        if (event.outcome == SubCaseOutcome.SUCCESS) {
-                            null
-                        } else {
-                            val error = event.errorType?.let { " ($it)" }.orEmpty()
-                            at(event, Kind.SUB_CASE_NOT_SUCCESSFUL, "${event.agentName} in ${event.subCaseId}: ${event.outcome}$error")
-                        }
-                    is SubCaseStartedEvent ->
-                        if (event.delegationId in ended) {
-                            null
-                        } else {
-                            at(event, Kind.SUB_CASE_WITHOUT_END, "${event.agentName} in ${event.subCaseId}: no end stored")
-                        }
-                    else -> null
+                    else -> listOfNotNull(fromEvent(event, answered, ended, ::at))
                 }
             }
         val status =
@@ -103,6 +87,69 @@ object CaseDebugAnomalies {
             }
         return status + fromEvents
     }
+
+    /** The anomaly one event shows by itself, if any (tool results are read by [detect]). */
+    private fun fromEvent(
+        event: CaseEvent,
+        answered: Set<String>,
+        ended: Set<UUID>,
+        at: (CaseEvent, Kind, String) -> Anomaly,
+    ): Anomaly? =
+        when (event) {
+            is WarnEvent -> at(event, Kind.WARNING, event.message)
+            is ErrorEvent -> at(event, Kind.ERROR, listOfNotNull(event.errorCode, event.message).joinToString(": "))
+            is ToolRequestEvent ->
+                if (event.toolRequestId in answered) {
+                    null
+                } else {
+                    at(event, Kind.TOOL_WITHOUT_RESULT, "${event.toolName}: no result stored (still running, or lost)")
+                }
+            is AgentFinishedEvent ->
+                event.maxIterationsReached?.let {
+                    at(event, Kind.TOOL_ROUND_LIMIT, "${event.agentName} stopped at the tool round limit ($it)")
+                }
+            is SubCaseFinishedEvent ->
+                if (event.outcome == SubCaseOutcome.SUCCESS) {
+                    null
+                } else {
+                    val error = event.errorType?.let { " ($it)" }.orEmpty()
+                    at(event, Kind.SUB_CASE_NOT_SUCCESSFUL, "${event.agentName} in ${event.subCaseId}: ${event.outcome}$error")
+                }
+            is SubCaseStartedEvent ->
+                if (event.delegationId in ended) {
+                    null
+                } else {
+                    at(event, Kind.SUB_CASE_WITHOUT_END, "${event.agentName} in ${event.subCaseId}: no end stored")
+                }
+            else -> null
+        }
+
+    /**
+     * The delegations of a `delegate` call that failed without a sub-case end to show it: typically a sub-case that
+     * could not even start. The call itself succeeds when one of its delegations does, so nothing else reports them.
+     * A delegation that started reports its own end ([SubCaseFinishedEvent]): it is not repeated here.
+     */
+    private fun failedDelegations(
+        event: ToolResponseEvent,
+        ended: Set<UUID>,
+    ): List<String> {
+        val results = (event.output as? MessageContent.Text)?.content?.let { runCatching { json.readTree(it) }.getOrNull() }
+        if (results == null || !results.isArray) return emptyList()
+        return results
+            .filter { it.path("success").isBoolean && !it.path("success").booleanValue() }
+            .filter { result -> textOf(result, "delegationId")?.let { runCatching { UUID.fromString(it) }.getOrNull() } !in ended }
+            .map { result ->
+                listOfNotNull(textOf(result, "agentName") ?: "unknown agent", textOf(result, "errorType"), textOf(result, "error"))
+                    .joinToString(": ")
+            }
+    }
+
+    private fun textOf(
+        node: JsonNode,
+        field: String,
+    ): String? = node.path(field).takeIf { it.isTextual }?.textValue()
+
+    private val json = ObjectMapper()
 
     private fun outputText(event: ToolResponseEvent): String =
         when (val output = event.output) {

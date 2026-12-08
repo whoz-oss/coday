@@ -2569,8 +2569,9 @@ paths:
         \ every stored event (complete, one JSON record per line, and as a readable\
         \ timeline), the usage records, the anomalies found (warnings, errors, failed\
         \ tool calls, tool round limits, sub-cases that did not succeed), and the\
-        \ agents that ran with their resolved prompt and tool schemas and their integrations,\
-        \ credentials masked."
+        \ agents that ran with their resolved prompt and tool schemas and their integrations.\
+        \ Prompts and integrations are resolved without any user's own settings, and\
+        \ parameters that look like credentials are masked."
       operationId: debugExportCaseDebugExport
       parameters:
       - in: path
@@ -2585,8 +2586,8 @@ paths:
             application/zip:
               schema:
                 type: string
-                format: byte
-          description: OK
+                format: binary
+          description: The ZIP archive
       summary: Download the debug export of a case
       tags:
       - case-debug-export-controller

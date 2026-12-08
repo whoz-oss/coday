@@ -29,12 +29,9 @@ import kotlinx.coroutines.CancellationException
 import mu.KLogging
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.stereotype.Service
-import java.io.ByteArrayOutputStream
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 /**
  * Builds the debug export of a case: a ZIP archive with everything AgentOS stores about the case and the cases
@@ -53,6 +50,10 @@ import java.util.zip.ZipOutputStream
  * It shows nothing the exporting user cannot already read: sub-cases, agents and integrations are kept only when the
  * user may READ them, the same rule as their own endpoints (a platform admin reads everything, as in
  * [io.whozoss.agentos.caseEvent.CaseEventRestController]). The READ on the exported case is checked by the controller.
+ *
+ * It carries nothing personal to the exporting user either, since the archive is meant to be sent to someone else:
+ * prompts, instructions and integrations are resolved at the namespace and platform levels only, without any user's
+ * own settings; only the tool list of an agent is resolved with the caller's access (names and schemas).
  */
 @Service
 class CaseDebugExportService(
@@ -78,6 +79,21 @@ class CaseDebugExportService(
         val directory = "cases/${case.id}"
     }
 
+    /** An agent the events name: the config ids the runs carried (none for a selection only), and a namespace. */
+    private class NamedAgent(
+        val name: String,
+        val namespaceId: UUID,
+    ) {
+        val configIds = LinkedHashSet<UUID>()
+    }
+
+    /** The agents of the archive, those that could not be put in it, and the configs of the first ones. */
+    private class ExportedAgents(
+        val entries: List<CaseDebugManifest.Agent>,
+        val missing: List<CaseDebugManifest.MissingAgent>,
+        val configs: List<AgentConfig>,
+    )
+
     suspend fun export(
         caseId: UUID,
         caller: User,
@@ -93,18 +109,11 @@ class CaseDebugExportService(
                     usage = usageRecordService.findByCaseId(case.id),
                 )
             }
-        val files = LinkedHashMap<String, ByteArray>()
-        val agents = exportAgents(cases, caller, files)
-        val integrations = exportIntegrations(agents.map { it.second }, cases.first().case.namespaceId, caller, files)
+        val configFiles = LinkedHashMap<String, ByteArray>()
+        val agents = exportAgents(cases, caller, configFiles)
+        val integrations = exportIntegrations(agents.configs, root.namespaceId, caller, configFiles)
         val anomalies = cases.flatMap { CaseDebugAnomalies.detect(it.case, it.events) }
 
-        cases.forEach { exported ->
-            files["${exported.directory}/case.json"] = json(exported.case)
-            files["${exported.directory}/${CaseDebugReadme.EVENTS_FILE}"] = jsonLines(exported.events)
-            files["${exported.directory}/${CaseDebugTimeline.FILE_NAME}"] =
-                CaseDebugTimeline.render(exported.case, exported.events).toByteArray()
-            files["${exported.directory}/usage.json"] = json(exported.usage)
-        }
         val manifest =
             CaseDebugManifest(
                 exportedAt = Instant.now(clock),
@@ -126,20 +135,47 @@ class CaseDebugExportService(
                         )
                     },
                 omittedSubCases = omitted,
-                agents = agents.map { it.first },
+                agents = agents.entries,
+                missingAgents = agents.missing,
                 integrations = integrations,
                 anomalies = anomalies,
             )
-        val archive =
-            linkedMapOf(
-                CaseDebugReadme.FILE_NAME to CaseDebugReadme.render(manifest).toByteArray(),
-                CaseDebugManifest.FILE_NAME to json(manifest),
-            ) + files
+        val readme = CaseDebugReadme.render(manifest).toByteArray()
+        val entries =
+            buildList {
+                add(bytes(CaseDebugReadme.FILE_NAME, readme))
+                add(bytes(CaseDebugManifest.FILE_NAME, json(manifest)))
+                configFiles.forEach { (path, content) -> add(bytes(path, content)) }
+                cases.forEach { exported -> addAll(caseEntries(exported)) }
+            }
         logger.info {
             "Debug export of case ${root.id} by user ${caller.id}: ${cases.size} case(s), $omitted omitted, " +
-                "${agents.size} agent(s), ${integrations.size} integration(s), ${anomalies.size} anomaly(ies)"
+                "${agents.entries.size} agent(s), ${agents.missing.size} missing, ${integrations.size} integration(s), " +
+                "${anomalies.size} anomaly(ies)"
         }
-        return CaseDebugExport(fileName = "agentos-case-${root.id.toString().take(8)}-debug.zip", content = zip(archive))
+        return CaseDebugExport(fileName = "agentos-case-${root.id.toString().take(8)}-debug.zip", entries = entries)
+    }
+
+    /**
+     * The files of one case. Their content is only produced when the archive is written, one file at a time: the
+     * events, which may be large (images), are never turned into one big text.
+     */
+    private fun caseEntries(exported: ExportedCase): List<CaseDebugExport.Entry> {
+        val directory = exported.directory
+        return listOf(
+            CaseDebugExport.Entry("$directory/case.json") { it.write(json(exported.case)) },
+            CaseDebugExport.Entry("$directory/${CaseDebugReadme.EVENTS_FILE}") { out ->
+                val writer = objectMapper.writerFor(CaseEvent::class.java)
+                exported.events.forEach { event ->
+                    out.write(writer.writeValueAsBytes(event))
+                    out.write('\n'.code)
+                }
+            },
+            CaseDebugExport.Entry("$directory/${CaseDebugTimeline.FILE_NAME}") {
+                it.write(CaseDebugTimeline.render(exported.case, exported.events).toByteArray())
+            },
+            CaseDebugExport.Entry("$directory/usage.json") { it.write(json(exported.usage)) },
+        )
     }
 
     /**
@@ -178,23 +214,46 @@ class CaseDebugExportService(
     }
 
     /**
-     * Writes the config and the resolved definition of every agent that ran in [cases] and that [caller] may read.
-     * Returns, for each, its manifest entry and its config.
+     * Writes the config and the resolved definition of every agent that ran in [cases] and that [caller] may read, and
+     * reports the others.
+     *
+     * An agent is looked up by the config id its runs carried. Only an agent never run (selected, or named by a
+     * delegation into a sub-case left out) is looked up by name: a config deleted since the run is reported missing,
+     * never replaced by another config that now has its name.
      */
     private suspend fun exportAgents(
         cases: List<ExportedCase>,
         caller: User,
         files: MutableMap<String, ByteArray>,
-    ): List<Pair<CaseDebugManifest.Agent, AgentConfig>> {
-        val found = LinkedHashMap<UUID, Pair<AgentConfig, UUID>>()
+    ): ExportedAgents {
+        val named = LinkedHashMap<String, NamedAgent>()
         cases.forEach { exported ->
-            val namespaceId = exported.case.namespaceId
             agentsOf(exported.events).forEach { (id, name) ->
+                val agent = named.getOrPut(name) { NamedAgent(name, exported.case.namespaceId) }
+                id?.let { agent.configIds += it }
+            }
+        }
+        val found = LinkedHashMap<UUID, Pair<AgentConfig, UUID>>()
+        val missing = mutableListOf<CaseDebugManifest.MissingAgent>()
+        named.values.forEach { agent ->
+            if (agent.configIds.isEmpty()) {
                 val config =
-                    id?.let { agentConfigService.findById(it) }
-                        ?: agentConfigService.findByName(namespaceId, name)
-                        ?: agentConfigService.findByName(null, name)
-                if (config != null) found.putIfAbsent(config.id, config to namespaceId)
+                    agentConfigService.findByName(agent.namespaceId, agent.name)
+                        ?: agentConfigService.findByName(null, agent.name)
+                if (config == null) {
+                    missing += CaseDebugManifest.MissingAgent(agent.name, null, CaseDebugManifest.MissingAgent.Reason.NOT_FOUND)
+                } else {
+                    found.putIfAbsent(config.id, config to agent.namespaceId)
+                }
+            } else {
+                agent.configIds.forEach { id ->
+                    val config = agentConfigService.findById(id)
+                    if (config == null) {
+                        missing += CaseDebugManifest.MissingAgent(agent.name, id, CaseDebugManifest.MissingAgent.Reason.NOT_FOUND)
+                    } else {
+                        found.putIfAbsent(config.id, config to agent.namespaceId)
+                    }
+                }
             }
         }
         val visible =
@@ -205,25 +264,31 @@ class CaseDebugExportService(
                     .filterVisibleIds(caller.id.toString(), EntityType.AGENT_CONFIG, found.keys.map { it.toString() }, Action.READ)
                     .mapTo(HashSet()) { UUID.fromString(it) }
             }
-        val names = FileNames()
-        return found.values.filter { (config, _) -> config.id in visible }.map { (config, namespaceId) ->
-            val slug = names.next(config.name)
-            val configFile = "config/agents/$slug.yaml"
-            files[configFile] = yamlExportMapper.writeValueAsBytes(agentFileModel(config))
-            val resolution = resolve(config, namespaceId, caller)
-            val resolvedFile =
-                resolution.getOrNull()?.let { resolved ->
-                    "agents/$slug.resolved.json".also { files[it] = json(resolved) }
-                }
-            CaseDebugManifest.Agent(
-                name = config.name,
-                agentConfigId = config.id,
-                platformLevel = config.namespaceId == null,
-                configFile = configFile,
-                resolvedFile = resolvedFile,
-                resolutionError = resolution.exceptionOrNull()?.let { it.message ?: it::class.simpleName },
-            ) to config
+        val (readable, hidden) = found.values.partition { (config, _) -> config.id in visible }
+        hidden.forEach { (config, _) ->
+            missing += CaseDebugManifest.MissingAgent(config.name, config.id, CaseDebugManifest.MissingAgent.Reason.NOT_READABLE)
         }
+        val names = FileNames()
+        val entries =
+            readable.map { (config, namespaceId) ->
+                val slug = names.next(config.name)
+                val configFile = "config/agents/$slug.yaml"
+                files[configFile] = yamlExportMapper.writeValueAsBytes(agentFileModel(config))
+                val resolution = resolve(config, namespaceId, caller)
+                val resolvedFile =
+                    resolution.getOrNull()?.let { resolved ->
+                        "agents/$slug.resolved.json".also { files[it] = json(resolved) }
+                    }
+                CaseDebugManifest.Agent(
+                    name = config.name,
+                    agentConfigId = config.id,
+                    platformLevel = config.namespaceId == null,
+                    configFile = configFile,
+                    resolvedFile = resolvedFile,
+                    resolutionError = resolution.exceptionOrNull()?.let { it.message ?: it::class.simpleName },
+                )
+            }
+        return ExportedAgents(entries, missing, readable.map { it.first })
     }
 
     /** The agents named in [events]: the config id when the event carries one, and the name. */
@@ -231,7 +296,7 @@ class CaseDebugExportService(
         events
             .mapNotNull { event ->
                 when (event) {
-                    // The id of a selection may be derived from the name only: the name decides.
+                    // The id of a selection may be derived from the name only: it is not a config id.
                     is AgentSelectedEvent -> null to event.agentName
                     is AgentRunningEvent -> event.agentId to event.agentName
                     is AgentFinishedEvent -> event.agentId to event.agentName
@@ -240,18 +305,34 @@ class CaseDebugExportService(
                 }
             }.toCollection(LinkedHashSet())
 
+    /**
+     * Resolves [config] as a run would get it now, in two parts. The prompt, the instructions and the model are
+     * resolved without any user: with one, the instructions carry that person's name, email and bio, and the model
+     * their own overlay. The tools are resolved with the access of [caller], since several are only granted to a user
+     * (the namespace files, tools that need a user's credentials); only their names, descriptions and schemas are kept.
+     */
     private suspend fun resolve(
         config: AgentConfig,
         namespaceId: UUID,
         caller: User,
     ): Result<CaseDebugResolvedAgent> =
         try {
-            val definition = agentService.resolveDefinition(config.id, config.namespaceId ?: namespaceId, caller.id)
+            val definition = agentService.resolveDefinition(config.id, config.namespaceId ?: namespaceId, userId = null)
+            val tools =
+                try {
+                    agentService.resolveDefinition(config.id, definition.namespaceId, caller.id).tools
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.warn { "Debug export: tools of agent '${config.name}' (${config.id}) not resolved for the caller: ${e.message}" }
+                    definition.tools
+                }
             Result.success(
                 CaseDebugResolvedAgent(
                     resolvedFor =
-                        "Resolved at export time for the exporting user, in namespace ${definition.namespaceId}, " +
-                            "without the case: case paths stay unresolved and case-only tools may be missing.",
+                        "Resolved at export time in namespace ${definition.namespaceId}, without the case: the prompt, " +
+                            "instructions and model without any user's own settings, the tools with the access of the " +
+                            "exporting user. Case paths stay unresolved and case-only tools are missing.",
                     agentConfigId = definition.agentConfigId,
                     name = definition.name,
                     namespaceId = definition.namespaceId,
@@ -262,7 +343,7 @@ class CaseDebugExportService(
                     systemPrompt = definition.systemPrompt,
                     instructions = definition.instructions,
                     tools =
-                        definition.tools.map {
+                        tools.map {
                             CaseDebugResolvedAgent.Tool(name = it.name, description = it.description, inputSchema = schema(it.inputSchema))
                         },
                     skills = definition.skills.map { it.name },
@@ -275,11 +356,12 @@ class CaseDebugExportService(
             Result.failure(e)
         }
 
-    private fun schema(inputSchema: String): JsonNode = runCatching { objectMapper.readTree(inputSchema) }.getOrElse { TextNode(inputSchema) }
+    private fun schema(inputSchema: String): JsonNode =
+        runCatching { objectMapper.readTree(inputSchema) }.getOrElse { TextNode(inputSchema) }
 
     /**
      * Writes the integrations used by [agents] (named by one of them, or granted to every agent) that [caller] may
-     * read, as the namespace of the exported case resolves them for the caller, with their credentials masked.
+     * read, as the namespace of the exported case resolves them without any user layer, credentials masked.
      */
     private fun exportIntegrations(
         agents: List<AgentConfig>,
@@ -289,7 +371,8 @@ class CaseDebugExportService(
     ): List<CaseDebugManifest.Integration> {
         if (agents.isEmpty()) return emptyList()
         val used = agents.flatMap { it.integrations?.keys.orEmpty() }.toSet()
-        val configs = integrationConfigService.findEffective(namespaceId, caller.id).filter { it.name in used || it.autoGrant }
+        // No user: the user layer holds a person's own settings (often their tokens), not to be sent with the archive.
+        val configs = integrationConfigService.findEffective(namespaceId, null).filter { it.name in used || it.autoGrant }
         val visible =
             if (caller.isAdmin) {
                 configs.mapTo(HashSet()) { it.id }
@@ -314,23 +397,10 @@ class CaseDebugExportService(
 
     private fun json(value: Any): ByteArray = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(value)
 
-    /** One compact JSON record per line, typed like the REST API ([CaseEvent] carries its own `type`). */
-    private fun jsonLines(events: List<CaseEvent>): ByteArray {
-        val writer = objectMapper.writerFor(CaseEvent::class.java)
-        return events.joinToString("") { writer.writeValueAsString(it) + "\n" }.toByteArray()
-    }
-
-    private fun zip(entries: Map<String, ByteArray>): ByteArray {
-        val bytes = ByteArrayOutputStream()
-        ZipOutputStream(bytes).use { zip ->
-            entries.forEach { (path, content) ->
-                zip.putNextEntry(ZipEntry(path))
-                zip.write(content)
-                zip.closeEntry()
-            }
-        }
-        return bytes.toByteArray()
-    }
+    private fun bytes(
+        path: String,
+        content: ByteArray,
+    ) = CaseDebugExport.Entry(path) { it.write(content) }
 
     /** File names made from config names: lower case, dashes, and a number when two names give the same one. */
     private class FileNames {

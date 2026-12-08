@@ -151,6 +151,26 @@ class CaseDebugTimelineUnitSpec :
             markdown shouldNotContain "x".repeat(11)
         }
 
+        "a message cut inside its own code block cannot swallow the entries after it" {
+            val message =
+                MessageEvent(
+                    namespaceId = namespaceId,
+                    caseId = case.id,
+                    timestamp = at,
+                    actor = user,
+                    content = listOf(MessageContent.Text("### Plan\n```kotlin\n" + "val x = 1\n".repeat(20) + "```")),
+                )
+            val warning = WarnEvent(namespaceId = namespaceId, caseId = case.id, timestamp = at, message = "Run aborted")
+
+            val markdown = CaseDebugTimeline.render(case, listOf(message, warning), maxTextChars = 40)
+
+            // The text sits in a fence longer than its own backticks, so the heading and the open block stay inside it.
+            markdown shouldContain "````text\n### Plan\n```kotlin"
+            markdown shouldContain "full text in events.jsonl]\n````"
+            markdown shouldContain "· **Warning**"
+            markdown.lines().count { it.startsWith("### $at") } shouldBe 2
+        }
+
         "a fence is longer than any run of backticks in its text" {
             CaseDebugTimeline.fence("a ``` b", "json") shouldBe "````json\na ``` b\n````"
             CaseDebugTimeline.fence("plain", "") shouldBe "```\nplain\n```"

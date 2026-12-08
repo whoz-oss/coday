@@ -6,6 +6,7 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.caseDebugExport.CaseDebugAnomalies.Kind
 import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.delegation.DelegationTool
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
@@ -96,6 +97,47 @@ class CaseDebugAnomaliesUnitSpec :
                 CaseDebugAnomalies.detect(case, listOf(started(timedOut), finished(timedOut, SubCaseOutcome.TIMEOUT), started(open)))
 
             anomalies.map { it.kind } shouldContainExactly listOf(Kind.SUB_CASE_NOT_SUCCESSFUL, Kind.SUB_CASE_WITHOUT_END)
+        }
+
+        "a delegation that failed without a sub-case end is reported, even when the call succeeded" {
+            val succeeded = UUID.randomUUID()
+            val failedToStart = UUID.randomUUID()
+            val timedOut = UUID.randomUUID()
+            val output =
+                """
+                [
+                  {"agentName": "Tester", "delegationId": "$succeeded", "success": true, "result": "ok"},
+                  {"agentName": "Reviewer", "delegationId": "$failedToStart", "success": false,
+                   "error": "Failed to start sub-case: no model", "errorType": "START_FAILED"},
+                  {"agentName": "Writer", "delegationId": "$timedOut", "success": false, "errorType": "TIMEOUT"}
+                ]
+                """.trimIndent()
+            val delegate =
+                ToolResponseEvent(
+                    namespaceId = namespaceId,
+                    caseId = case.id,
+                    toolRequestId = "delegate",
+                    toolName = DelegationTool.TOOL_NAME,
+                    output = MessageContent.Text(output),
+                    success = true,
+                )
+
+            val anomalies =
+                CaseDebugAnomalies.detect(
+                    case,
+                    listOf(
+                        started(succeeded),
+                        finished(succeeded, SubCaseOutcome.SUCCESS),
+                        started(timedOut),
+                        finished(timedOut, SubCaseOutcome.TIMEOUT),
+                        delegate,
+                    ),
+                )
+
+            // The timed-out delegation reports its own end; only the one that never started is added.
+            anomalies.map { it.kind } shouldContainExactly listOf(Kind.SUB_CASE_NOT_SUCCESSFUL, Kind.DELEGATION_FAILED)
+            anomalies.last().summary shouldBe "Reviewer: START_FAILED: Failed to start sub-case: no model"
+            anomalies.last().eventId shouldBe delegate.id
         }
 
         "a case in error is reported first" {
