@@ -132,6 +132,26 @@ function buttonByText(host: HTMLElement, text: string): HTMLButtonElement | unde
   )
 }
 
+/** What the menu helpers need of a fixture, whatever its component. */
+type SettlingFixture = Pick<ComponentFixture<unknown>, 'detectChanges' | 'whenStable'>
+
+/** Opens the ⋮ menu of the first run card. Its panel renders in the CDK overlay, i.e. in `document`. */
+async function openFirstMenu(host: HTMLElement, fixture: SettlingFixture): Promise<void> {
+  host.querySelector<HTMLButtonElement>('[data-run-menu]')?.click()
+  fixture.detectChanges()
+  await fixture.whenStable()
+  fixture.detectChanges()
+}
+
+/** Clicks the menu item whose text ends with `text` (its leading icon ligature is part of its textContent). */
+async function clickMenuItem(host: HTMLElement, fixture: SettlingFixture, text: string): Promise<void> {
+  await openFirstMenu(host, fixture)
+  const item = Array.from(document.querySelectorAll<HTMLElement>('.mat-mdc-menu-item')).find((candidate) =>
+    (candidate.textContent ?? '').trim().endsWith(text)
+  )
+  item?.click()
+}
+
 describe('WorkstreamsPageComponent', () => {
   let fixture: ComponentFixture<WorkstreamsPageComponent>
 
@@ -232,7 +252,9 @@ describe('WorkstreamsPageComponent', () => {
     const run = createRun()
     const store = createStore({ workstreams: [createWorkstream('ns-1', [run])] })
     const { host, dialog } = await setup(store)
-    host.querySelector<HTMLButtonElement>('[data-run-relaunch]')?.click()
+    // The fixture run is running: Relaunch lives in the ⋮ menu.
+    await openFirstMenu(host, fixture)
+    document.querySelector<HTMLElement>('[data-run-relaunch]')?.click()
     expect(dialog.open).toHaveBeenCalledWith(RelaunchRunDialogComponent, {
       width: '560px',
       data: { workflowId: run.id, namespaceId: run.namespaceId },
@@ -256,7 +278,7 @@ describe('WorkstreamsPageComponent', () => {
       const store = createStore({ workstreams: [createWorkstream('ns-1', [createRun({ id: 'wf-1' })])] })
       const { host, dialog } = await setup(store, true)
 
-      buttonByText(host, 'Remove')?.click()
+      await clickMenuItem(host, fixture, 'Remove')
 
       expect(dialog.open).toHaveBeenCalledTimes(1)
       const [component, config] = dialog.open.mock.calls[0] as [unknown, { data: Record<string, unknown> }]
@@ -269,7 +291,7 @@ describe('WorkstreamsPageComponent', () => {
       const store = createStore({ workstreams: [createWorkstream('ns-1', [createRun({ id: 'wf-1' })])] })
       const { host, dialog } = await setup(store, false)
 
-      buttonByText(host, 'Remove')?.click()
+      await clickMenuItem(host, fixture, 'Remove')
 
       expect(dialog.open).toHaveBeenCalledTimes(1)
       expect(store.remove).not.toHaveBeenCalled()

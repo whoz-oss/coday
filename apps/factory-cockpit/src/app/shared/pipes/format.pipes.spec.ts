@@ -1,4 +1,13 @@
-import { DurationPipe, TokensPipe, UsdPipe } from './format.pipes'
+import {
+  DurationPipe,
+  RelativeTimePipe,
+  TokensPipe,
+  UsdPipe,
+  formatDuration,
+  formatRelativeAge,
+  formatTokens,
+  formatUsd,
+} from './format.pipes'
 
 describe('UsdPipe', () => {
   const pipe = new UsdPipe()
@@ -18,6 +27,11 @@ describe('UsdPipe', () => {
     expect(pipe.transform(undefined, 2, 5)).toBe('—')
     expect(pipe.transform(1.25, 2, null)).toBe('? $1.25')
   })
+
+  it('delegates to formatUsd', () => {
+    expect(pipe.transform(2.5, 2, 1)).toBe(formatUsd(2.5, 2, 1))
+    expect(formatUsd(2.5, 2, 1)).toBe('≥ $2.50')
+  })
 })
 
 describe('DurationPipe', () => {
@@ -27,6 +41,11 @@ describe('DurationPipe', () => {
     expect(pipe.transform(12)).toBe('12.00s')
     expect(pipe.transform(732)).toBe('12m 12s')
     expect(pipe.transform(null)).toBe('—')
+  })
+
+  it('delegates to formatDuration', () => {
+    expect(pipe.transform(90)).toBe(formatDuration(90))
+    expect(formatDuration(90)).toBe('1m 30s')
   })
 })
 
@@ -48,5 +67,59 @@ describe('TokensPipe', () => {
     expect(pipe.transform(null)).toBe('—')
     expect(pipe.transform(undefined, 3)).toBe('—')
     expect(pipe.transform(42, null)).toBe('? 42')
+  })
+
+  it('delegates to formatTokens', () => {
+    expect(pipe.transform(1500, 1)).toBe(formatTokens(1500, 1))
+    expect(formatTokens(1500, 1)).toBe('≥ 1.5k')
+  })
+})
+
+describe('formatRelativeAge', () => {
+  const now = Date.parse('2026-03-20T12:00:00Z')
+  const ago = (ms: number): string => new Date(now - ms).toISOString()
+  const MIN = 60_000
+  const HOUR = 60 * MIN
+  const DAY = 24 * HOUR
+
+  it('reads just now below one minute', () => {
+    expect(formatRelativeAge(ago(0), now)).toBe('just now')
+    expect(formatRelativeAge(ago(MIN - 1), now)).toBe('just now')
+  })
+
+  it('counts minutes up to one hour', () => {
+    expect(formatRelativeAge(ago(MIN), now)).toBe('1 min')
+    expect(formatRelativeAge(ago(HOUR - 1), now)).toBe('59 min')
+  })
+
+  it('counts hours up to one day', () => {
+    expect(formatRelativeAge(ago(HOUR), now)).toBe('1 h')
+    expect(formatRelativeAge(ago(DAY - 1), now)).toBe('23 h')
+  })
+
+  it('counts days up to thirty days, then falls back to the calendar date', () => {
+    expect(formatRelativeAge(ago(DAY), now)).toBe('1 d')
+    expect(formatRelativeAge(ago(30 * DAY - 1), now)).toBe('29 d')
+    expect(formatRelativeAge(ago(30 * DAY), now)).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/)
+  })
+
+  it('returns an empty string for an unparseable date or a date well in the future', () => {
+    expect(formatRelativeAge('not a date', now)).toBe('')
+    expect(formatRelativeAge(ago(-2 * MIN), now)).toBe('')
+  })
+
+  it('tolerates a clock skew of up to one minute in the future', () => {
+    expect(formatRelativeAge(ago(-MIN), now)).toBe('just now')
+    expect(formatRelativeAge(ago(-30_000), now)).toBe('just now')
+  })
+})
+
+describe('RelativeTimePipe', () => {
+  const pipe = new RelativeTimePipe()
+
+  it('formats against the current time and tolerates an absent date', () => {
+    expect(pipe.transform(new Date(Date.now() - 5 * 60_000).toISOString())).toBe('5 min')
+    expect(pipe.transform(undefined)).toBe('')
+    expect(pipe.transform(null)).toBe('')
   })
 })
