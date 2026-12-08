@@ -44,6 +44,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  *     case-max-iterations: 100
  *     agent-max-iterations: 20
  *     agent-loop-max-items: 100
+ *     agent-loop-max-pages: 20
  *     run-cost-threshold: 10.0
  * ```
  */
@@ -88,6 +89,16 @@ data class LimitsConfigProperties(
      * Defaults to 50.
      */
     val agentLoopMaxItems: Int = 50,
+    /**
+     * Maximum number of search pages fetched by the SEARCH step of a single [io.whozoss.agentos.agent.AgentLoop] run.
+     *
+     * An anti-runaway guard against a search tool that returns cursors forever: the fetching also stops
+     * once [agentLoopMaxItems] items are collected, which bounds a normal run well before this limit. Reaching it
+     * is not an error: the items collected are processed and the loop summary reports that more results exist.
+     *
+     * Defaults to 20.
+     */
+    val agentLoopMaxPages: Int = 20,
     /**
      * Maximum amount AgentOS accepts to spend WITHOUT human verification, expressed in the
      * platform's single implicit currency unit (see [io.whozoss.agentos.usage.UsageRecord]).

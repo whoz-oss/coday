@@ -62,6 +62,14 @@ data class SearchResult(
 ) {
     companion object {
         /**
+         * Name of the input param of a search tool that takes the cursor of the previous page (the opaque
+         * [SearchResultMetadata.next]) to return the following one.
+         *
+         * Whoz-specific coupling (V0): the loop assumes every search tool names its cursor param like this.
+         */
+        const val NEXT_PARAM = "next"
+
+        /**
          * The `outputSchema` any search tool usable as the SEARCH step of an AgentLoop should declare.
          * Must stay aligned with the data classes of this file (nullability included).
          */

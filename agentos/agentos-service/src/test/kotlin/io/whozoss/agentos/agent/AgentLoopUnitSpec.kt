@@ -68,6 +68,7 @@ class AgentLoopUnitSpec :
             LoopRunOutcome.Completed(
                 searchTool = "SearchTalents",
                 returned = 1,
+                pages = 1,
                 totalCount = 1,
                 hasMorePages = false,
                 startedCaseIds = listOf(UUID.randomUUID()),
@@ -76,6 +77,7 @@ class AgentLoopUnitSpec :
                 failed = 0,
                 overLimit = 0,
                 maxItems = 50,
+                maxPages = 20,
                 targetAgent = "ProfileCaretaker",
                 interrupted = false,
             )

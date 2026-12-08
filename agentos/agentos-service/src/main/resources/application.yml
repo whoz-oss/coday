@@ -261,6 +261,10 @@ agentos:
   # immediately, so this bounds concurrent agent runs started by a single loop.
   # Override with env var: AGENTOS_LIMITS_AGENT_LOOP_MAX_ITEMS
   agent-loop-max-items: 100
+  # Maximum number of search pages fetched by one AgentLoop run (anti-runaway guard against a search
+  # tool returning cursors forever). The run then processes what was collected.
+  # Override with env var: AGENTOS_LIMITS_AGENT_LOOP_MAX_PAGES
+  # agent-loop-max-pages: 20
   # Maximum amount the platform accepts spending without a human check-in, in the platform's
   # currency unit. Unlike the iteration limits above, this is a NEGOTIABLE guard-rail: breaching
   # it triggers a human decision (continue or stop), never a CaseStatus.ERROR transition.

@@ -1,6 +1,7 @@
 package io.whozoss.agentos.workflow
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.casePlugin.CaseStarterOutput
 import io.whozoss.agentos.casePlugin.CaseStarterRefusal
 import io.whozoss.agentos.casePlugin.FreeCaseStarterForUserTool
@@ -30,9 +31,15 @@ import java.util.UUID
  *    search whose results it could not use. Whether the triggering user is an ADMIN of the namespace is not
  *    checked here: a loop whose end users are all the triggering user does not need it. Without it, every
  *    other end user is refused by the tool (`FORBIDDEN`) and counted as failed.
- * 3. SEARCH: call the Search tool with [AgentLoopSearch.params] (first page only) and
- *    parse its structured output as [SearchResult].
- * 4. ACT, for at most [LimitsConfigProperties.agentLoopMaxItems] entities:
+ * 3. SEARCH: a self-contained step that drains the pages of the Search tool and hands ACT ONE complete list. The tool
+ *    is first called with [AgentLoopSearch.params]; each next page is requested by sending the cursor of the previous
+ *    response back as the [SearchResult.NEXT_PARAM] param, the other params being preserved. Each output is parsed as
+ *    [SearchResult]. Fetching stops when the cursor is null or blank, when [LimitsConfigProperties.agentLoopMaxItems]
+ *    items are collected, when [LimitsConfigProperties.agentLoopMaxPages] pages are fetched, when a cursor repeats
+ *    one already received (a tool going round in circles), or when the run is interrupted. Any page failing
+ *    aborts the run: nothing has been acted on yet, so it is clean. A cursor left unused is reported as
+ *    [LoopRunOutcome.Completed.hasMorePages]. ACT is blind to pagination: it consumes the collected list.
+ * 4. ACT, once the search is complete, for at most [LimitsConfigProperties.agentLoopMaxItems] entities:
  *    a. resolve the end-user via [UserService.findByExternalId] — skip if unknown;
  *    b. call the `FreeCaseStarterForUser` tool, **as the triggering user**, naming the end-user as the target and handing the
  *       entity over as its `sessionContext` (`activeContext`). The start checks that the end-user has the agent
@@ -91,13 +98,13 @@ class LoopWorkflowRunnerService(
                 )
 
         val search =
-            when (val searchOutcome = search(payload, context, triggerUser)) {
-                is SearchOutcome.Failure -> return LoopRunOutcome.Aborted(searchOutcome.reason)
-                is SearchOutcome.Success -> searchOutcome.result
+            when (val searchOutcome = search(payload, context, triggerUser, shouldContinue)) {
+                is CollectOutcome.Failure -> return LoopRunOutcome.Aborted(searchOutcome.reason)
+                is CollectOutcome.Success -> searchOutcome.search
             }
 
         val maxItems = limitsConfig.agentLoopMaxItems
-        val items = search.data.tak(maxItems)
+        val items = search.items.tak(maxItems)
 
         val outcomes =
             buildList {
@@ -120,23 +127,25 @@ class LoopWorkflowRunnerService(
 
         return LoopRunOutcome.Completed(
             searchTool = payload.search.tool,
-            returned = search.data.size,
-            totalCount = search.metadata?.totalCount,
-            hasMorePages = search.metadata?.next != null,
+            returned = search.items.size,
+            pages = search.pages,
+            totalCount = search.totalCount,
+            hasMorePages = search.hasMorePages,
             startedCaseIds = startedCaseIds,
             unknownUser = countByFailureType[ItemOutcome.UnknownUser] ?: 0,
             noAgentAccess = countByFailureType[ItemOutcome.NoAgentAccess] ?: 0,
             failed = countByFailureType[ItemOutcome.Failed] ?: 0,
-            overLimit = (search.data.size - maxItems).coerceAtLeast(0),
+            overLimit = (search.items.size - maxItems).coerceAtLeast(0),
             maxItems = maxItems,
+            maxPages = limitsConfig.agentLoopMaxPages,
             targetAgent = payload.act.agentName,
             interrupted = !shouldContinue(),
         )
     }
 
     /**
-     * Executes the SEARCH phase: invokes the configured tool and parses its output as
-     * [SearchResult].
+     * Executes the SEARCH phase: invokes the configured tool page after page and collects the items of all the pages
+     * fetched into one [CollectedSearch]. See the class documentation for the stop conditions.
      *
      * The tool is found with [lookupTool], like `FreeCaseStarterForUser`: a payload can say `searchAgentUsers`
      * whatever the name of the integration config that provides it. When several tools match, the search is refused
@@ -151,12 +160,13 @@ class LoopWorkflowRunnerService(
         payload: AgentLoopPayload,
         context: LoopRunContext,
         triggerUser: User,
-    ): SearchOutcome {
+        shouldContinue: () -> Boolean,
+    ): CollectOutcome {
         val toolName = payload.search.tool
         val matches = lookupTool(context.tools, toolName)
         val searchTool =
             matches.singleOrNull()
-                ?: return SearchOutcome.Failure(
+                ?: return CollectOutcome.Failure(
                     if (matches.isEmpty()) {
                         "Search tool '$toolName' is not available to agent '${context.agentName}' " +
                             "(available: ${context.tools.map { it.name }}). Check the agent integrations."
@@ -165,8 +175,78 @@ class LoopWorkflowRunnerService(
                     },
                 )
         val toolContext = toolContext(context = context, triggerUser = triggerUser)
-        val paramsJson = objectMapper.writeValueAsString(payload.search.params)
-        logger.debug { "[LoopWorkflowRunner] Search params JSON: $paramsJson" }
+
+        // The pages after the first are requested with the cursor injected in a copy of the params, which
+        // therefore must be an object (or absent). Checked up front: no point fetching a first page we could not follow.
+        val params = payload.search.params
+        val baseParams: ObjectNode =
+            when {
+                params == null || params.isNull || params.isMissingNode -> objectMapper.createObjectNode()
+                params is ObjectNode -> params
+                else ->
+                    return CollectOutcome.Failure(
+                        "Search params of '$toolName' must be a JSON object to follow pagination, got ${params?.nodeType}.",
+                    )
+            }
+
+        val maxItems = limitsConfig.agentLoopMaxItems
+        val maxPages = limitsConfig.agentLoopMaxPages
+        val items = mutableListOf<SearchResultItem>()
+        val usedCursors = mutableSetOf<String>()
+        var totalCount: Long? = null
+        var cursor: String? = null
+        var pages = 0
+
+        while (true) {
+            // The first page is requested with the params of the payload, exactly as they are.
+            val paramsJson =
+                if (cursor == null) {
+                    objectMapper.writeValueAsString(params)
+                } else {
+                    objectMapper.writeValueAsString(baseParams.deepCopy().put(SearchResult.NEXT_PARAM, cursor))
+                }
+            logger.debug { "[LoopWorkflowRunner] Search params JSON (page ${pages + 1}): $paramsJson" }
+            val page =
+                when (val outcome = searchPage(searchTool, toolName, paramsJson, toolContext, context)) {
+                    is PageOutcome.Failure ->
+                        return CollectOutcome.Failure(if (pages == 0) outcome.reason else "Page ${pages + 1}: ${outcome.reason}")
+                    is PageOutcome.Success -> outcome.result
+                }
+            pages++
+            items += page.data
+            totalCount = page.metadata?.totalCount ?: totalCount
+            cursor = page.metadata?.next?.takeIf { it.isNotBlank() }
+
+            val next = cursor ?: break
+            if (items.size >= maxItems || pages >= maxPages) break
+            if (!shouldContinue()) break
+            if (!usedCursors.add(next)) {
+                logger.warn {
+                    "[LoopWorkflowRunner] Search tool '$toolName' returned the cursor '$next' twice, " +
+                        "stopping after $pages page(s) (caseId=${context.caseId})"
+                }
+                break
+            }
+        }
+
+        return CollectOutcome.Success(
+            CollectedSearch(
+                items = items,
+                pages = pages,
+                totalCount = totalCount,
+                hasMorePages = cursor != null,
+            ),
+        )
+    }
+
+    /** One call of the search tool, its output parsed as a [SearchResult]. */
+    private suspend fun searchPage(
+        searchTool: StandardTool<*>,
+        toolName: String,
+        paramsJson: String,
+        toolContext: ToolContext,
+        context: LoopRunContext,
+    ): PageOutcome {
         val result =
             try {
                 searchTool.executeWithJson(paramsJson, toolContext)
@@ -174,23 +254,23 @@ class LoopWorkflowRunnerService(
                 throw e
             } catch (e: Exception) {
                 logger.error(e) { "[LoopWorkflowRunner] Search tool '$toolName' threw (caseId=${context.caseId})" }
-                return SearchOutcome.Failure("Search tool '$toolName' failed: ${e.message}")
+                return PageOutcome.Failure("Search tool '$toolName' failed: ${e.message}")
             }
         if (!result.success) {
-            return SearchOutcome.Failure("Search tool '$toolName' returned a failure: ${result.output}")
+            return PageOutcome.Failure("Search tool '$toolName' returned a failure: ${result.output}")
         }
-        if (result.structuredOutput == null) {
+        val structured = result.structuredOutput
+        if (structured == null) {
             logger.warn { "[LoopWorkflowRunner] Search tool '$toolName' returned no structured output. Raw output: ${result.output}" }
-            return SearchOutcome.Failure(
+            return PageOutcome.Failure(
                 "Search tool '$toolName' returned no structured output. Check the tool's outputSchema(). Raw output: ${result.output}",
             )
         }
-        val structured = result.structuredOutput
         return try {
-            SearchOutcome.Success(objectMapper.treeToValue(structured, SearchResult::class.java))
+            PageOutcome.Success(objectMapper.treeToValue(structured, SearchResult::class.java))
         } catch (e: Exception) {
             logger.error(e) { "[LoopWorkflowRunner] Unparseable SearchResult from '$toolName' (caseId=${context.caseId})" }
-            SearchOutcome.Failure("Search tool '$toolName' output does not match the expected format: ${e.message}")
+            PageOutcome.Failure("Search tool '$toolName' output does not match the expected format: ${e.message}")
         }
     }
 
@@ -313,14 +393,35 @@ class LoopWorkflowRunnerService(
         data object Failed : ItemOutcome
     }
 
-    private sealed interface SearchOutcome {
+    /**
+     * What the SEARCH step hands to ACT: the items of all the pages fetched, untrimmed.
+     * [hasMorePages] is true when a cursor was left unused, whatever the reason (limits, interruption, repeated cursor).
+     */
+    private data class CollectedSearch(
+        val items: List<SearchResultItem>,
+        val pages: Int,
+        val totalCount: Long?,
+        val hasMorePages: Boolean,
+    )
+
+    private sealed interface CollectOutcome {
         data class Success(
-            val result: SearchResult,
-        ) : SearchOutcome
+            val search: CollectedSearch,
+        ) : CollectOutcome
 
         data class Failure(
             val reason: String,
-        ) : SearchOutcome
+        ) : CollectOutcome
+    }
+
+    private sealed interface PageOutcome {
+        data class Success(
+            val result: SearchResult,
+        ) : PageOutcome
+
+        data class Failure(
+            val reason: String,
+        ) : PageOutcome
     }
 
     companion object : KLogging()

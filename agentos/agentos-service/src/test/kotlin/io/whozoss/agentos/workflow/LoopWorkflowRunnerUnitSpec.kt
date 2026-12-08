@@ -77,6 +77,7 @@ class LoopWorkflowRunnerUnitSpec :
         class Fixture(
             objectMapper: ObjectMapper,
             maxItems: Int = 50,
+            maxPages: Int = 20,
         ) {
             val userService = mockk<UserService>()
             val calls = mutableListOf<Call>()
@@ -100,7 +101,7 @@ class LoopWorkflowRunnerUnitSpec :
                 LoopWorkflowRunnerService(
                     objectMapper = objectMapper,
                     userService = userService,
-                    limitsConfig = LimitsConfigProperties(agentLoopMaxItems = maxItems),
+                    limitsConfig = LimitsConfigProperties(agentLoopMaxItems = maxItems, agentLoopMaxPages = maxPages),
                 )
 
             fun success(id: UUID): ToolExecutionResult =
@@ -159,6 +160,47 @@ class LoopWorkflowRunnerUnitSpec :
                     )
             }
         }
+
+        /** A search page answer: one item per user external id, targeting that user, plus the cursor of the next page. */
+        fun pageResult(
+            userExternalIds: List<String>,
+            next: String?,
+        ): ToolExecutionResult =
+            ToolExecutionResult(
+                output = "page",
+                success = true,
+                structuredOutput =
+                    objectMapper.valueToTree(
+                        mapOf(
+                            "data" to
+                                userExternalIds.map {
+                                    mapOf(
+                                        "entityType" to "TALENT",
+                                        "entityId" to "task-$it",
+                                        "targets" to listOf(mapOf("entityType" to "User", "entityId" to it)),
+                                    )
+                                },
+                            "metadata" to mapOf("totalCount" to 100, "next" to next),
+                        ),
+                    ),
+            )
+
+        /**
+         * A search tool answering each call with [respond], given the cursor it received as `next` (null on the first
+         * page). Every JSON input received is appended to [received].
+         */
+        fun pagedSearchTool(
+            received: MutableList<JsonNode>,
+            respond: (cursor: String?) -> ToolExecutionResult,
+        ): StandardTool<*> =
+            mockk<StandardTool<*>>().also { tool ->
+                every { tool.name } returns "SearchTalents"
+                coEvery { tool.executeWithJson(any(), any()) } answers {
+                    val json = objectMapper.readTree(firstArg<String>())
+                    received.add(json)
+                    respond(json.get("next")?.takeIf { !it.isNull }?.asText())
+                }
+            }
 
         fun context(
             tools: Collection<StandardTool<*>>,
@@ -564,13 +606,213 @@ class LoopWorkflowRunnerUnitSpec :
             verify(exactly = 0) { f.userService.findByExternalId("c") }
         }
 
-        "reports that more pages exist" {
-            val f = Fixture(objectMapper)
+        "reports that more pages exist when the page limit stops the search" {
+            val f = Fixture(objectMapper, maxPages = 1)
 
             val outcome = f.run(searchTool(emptyList(), next = "cursor-2")).shouldBeInstanceOf<LoopRunOutcome.Completed>()
 
             outcome.hasMorePages shouldBe true
-            outcome.summary() shouldContain "only the first page"
+            outcome.pages shouldBe 1
+            outcome.summary() shouldContain "More results exist beyond what was fetched"
+            outcome.summary() shouldContain "maxPages=1"
+        }
+
+        // -------------------------------------------------------------------------
+        // Pagination of the SEARCH phase
+        // -------------------------------------------------------------------------
+
+        "collects every page, then acts on all the items" {
+            val f = Fixture(objectMapper)
+            listOf("a", "b", "c", "d").forEach { f.knownUser(it) }
+            val received = mutableListOf<JsonNode>()
+            val tool =
+                pagedSearchTool(received) {
+                    when (it) {
+                        null -> pageResult(listOf("a", "b"), next = "c1")
+                        "c1" -> pageResult(listOf("c"), next = "c2")
+                        else -> pageResult(listOf("d"), next = null)
+                    }
+                }
+
+            val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            received.size shouldBe 3
+            outcome.pages shouldBe 3
+            outcome.returned shouldBe 4
+            outcome.started shouldBe 4
+            outcome.hasMorePages shouldBe false
+            outcome.totalCount shouldBe 100L
+            f.calls.map { it.context["activeContext"].single()["data"]["id"].asText() } shouldBe
+                listOf("task-a", "task-b", "task-c", "task-d")
+            outcome.summary() shouldContain "over 3 page(s)"
+        }
+
+        "sends the previous cursor back as next, the other params being preserved" {
+            val f = Fixture(objectMapper)
+            listOf("a", "b").forEach { f.knownUser(it) }
+            val received = mutableListOf<JsonNode>()
+            val tool =
+                pagedSearchTool(received) {
+                    if (it == null) pageResult(listOf("a"), next = "c1") else pageResult(listOf("b"), next = null)
+                }
+
+            f.run(tool)
+
+            val params = payload.search.params!!
+            // first page: the params of the payload, as they are
+            received[0] shouldBe params
+            received[1][SearchResult.NEXT_PARAM].asText() shouldBe "c1"
+            received[1]["talentId"] shouldBe params["talentId"]
+            received[1]["resolveTargets"] shouldBe params["resolveTargets"]
+            // the payload itself is not modified
+            params[SearchResult.NEXT_PARAM].isNull shouldBe true
+        }
+
+        "stops fetching once agentLoopMaxItems are collected, and trims to it" {
+            val f = Fixture(objectMapper, maxItems = 3)
+            listOf("a", "b", "c").forEach { f.knownUser(it) }
+            val received = mutableListOf<JsonNode>()
+            val tool =
+                pagedSearchTool(received) {
+                    when (it) {
+                        null -> pageResult(listOf("a", "b"), next = "c1")
+                        "c1" -> pageResult(listOf("c", "d"), next = "c2")
+                        else -> error("page 3 must not be fetched")
+                    }
+                }
+
+            val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            received.size shouldBe 2
+            outcome.pages shouldBe 2
+            outcome.returned shouldBe 4
+            outcome.started shouldBe 3
+            outcome.overLimit shouldBe 1
+            outcome.hasMorePages shouldBe true
+            verify(exactly = 0) { f.userService.findByExternalId("d") }
+        }
+
+        "stops fetching at agentLoopMaxPages and reports that more pages exist" {
+            val f = Fixture(objectMapper, maxPages = 2)
+            listOf("u1", "u2").forEach { f.knownUser(it) }
+            val received = mutableListOf<JsonNode>()
+            var n = 0
+            val tool =
+                pagedSearchTool(received) {
+                    n++
+                    pageResult(listOf("u$n"), next = "c$n")
+                }
+
+            val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            received.size shouldBe 2
+            outcome.pages shouldBe 2
+            outcome.started shouldBe 2
+            outcome.hasMorePages shouldBe true
+            outcome.summary() shouldContain "maxPages=2"
+        }
+
+        "stops fetching when a cursor repeats" {
+            val f = Fixture(objectMapper)
+            listOf("a", "b").forEach { f.knownUser(it) }
+            val received = mutableListOf<JsonNode>()
+            var n = 0
+            val tool =
+                pagedSearchTool(received) {
+                    n++
+                    pageResult(listOf(if (n == 1) "a" else "b"), next = "same")
+                }
+
+            val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            // page 1 gave "same", page 2 gave it again: no page 3
+            received.size shouldBe 2
+            outcome.pages shouldBe 2
+            outcome.started shouldBe 2
+            outcome.hasMorePages shouldBe true
+        }
+
+        "a blank cursor ends the search" {
+            val f = Fixture(objectMapper)
+            val received = mutableListOf<JsonNode>()
+            val tool = pagedSearchTool(received) { pageResult(emptyList(), next = "  ") }
+
+            val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            received.size shouldBe 1
+            outcome.hasMorePages shouldBe false
+        }
+
+        "a failure on page 2 aborts the run, naming the page, before anything is started" {
+            val f = Fixture(objectMapper)
+            f.knownUser("a")
+            val received = mutableListOf<JsonNode>()
+            val tool =
+                pagedSearchTool(received) {
+                    if (it == null) {
+                        pageResult(listOf("a"), next = "c1")
+                    } else {
+                        ToolExecutionResult(output = "backend down", success = false)
+                    }
+                }
+
+            val reason = f.run(tool).reason()
+
+            reason shouldContain "Page 2"
+            reason shouldContain "backend down"
+            f.calls shouldBe emptyList()
+        }
+
+        "an interruption during the search stops fetching and starts nothing" {
+            val f = Fixture(objectMapper)
+            f.knownUser("a")
+            val received = mutableListOf<JsonNode>()
+            val tool = pagedSearchTool(received) { pageResult(listOf("a"), next = "c${received.size}") }
+
+            val outcome =
+                f.run(tool) { received.isEmpty() }.shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            received.size shouldBe 1
+            outcome.pages shouldBe 1
+            outcome.interrupted shouldBe true
+            outcome.hasMorePages shouldBe true
+            outcome.started shouldBe 0
+            f.calls shouldBe emptyList()
+        }
+
+        "null params still paginate, the cursor being the only param of the next pages" {
+            val f = Fixture(objectMapper)
+            listOf("a", "b").forEach { f.knownUser(it) }
+            val received = mutableListOf<JsonNode>()
+            val tool =
+                pagedSearchTool(received) {
+                    if (it == null) pageResult(listOf("a"), next = "c1") else pageResult(listOf("b"), next = null)
+                }
+            val nullParams = AgentLoopPayload(search = AgentLoopSearch(tool = "SearchTalents", params = null), act = payload.act)
+
+            val outcome =
+                f.runner
+                    .run(nullParams, context(listOf(tool, f.starterTool))) { true }
+                    .shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            received.size shouldBe 2
+            received[1] shouldBe objectMapper.readTree("""{"next": "c1"}""")
+            outcome.started shouldBe 2
+        }
+
+        "params that are not a JSON object abort the run before searching" {
+            val f = Fixture(objectMapper)
+            val tool = searchTool(listOf("a"))
+            val arrayParams =
+                AgentLoopPayload(
+                    search = AgentLoopSearch(tool = "SearchTalents", params = objectMapper.readTree("[1, 2]")),
+                    act = payload.act,
+                )
+
+            val reason = f.runner.run(arrayParams, context(listOf(tool, f.starterTool))) { true }.reason()
+
+            reason shouldContain "must be a JSON object"
+            coVerify(exactly = 0) { tool.executeWithJson(any(), any()) }
         }
 
         "stops starting cases when interrupted" {
