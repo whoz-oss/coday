@@ -2653,6 +2653,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+  /api/factory/workflows/{workflowId}/human-waits:
+    get:
+      tags:
+      - workflows
+      summary: "List the human-answer waits (AgentOS queryUser questions and their\
+        \ answers) of a workflow, for timeline observability."
+      operationId: listHumanWaitsWorkflow
+      parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: namespaceId
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeHumanWaitsResponseDto"
+        "503":
+          description: "HUMAN_WAITS_UNAVAILABLE: AgentOS case history could not be\
+            \ read"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows/{workflowId}/environment:
     get:
       tags:
@@ -4000,6 +4032,72 @@ components:
       - recentChanges
       - sourceRevision
       - workstreamId
+    HumanWaitDto:
+      type: object
+      properties:
+        questionEventId:
+          type: string
+        caseId:
+          type: string
+        attemptId:
+          type: string
+        attemptNumber:
+          type: integer
+          format: int32
+        stepId:
+          type: string
+        executionId:
+          type: string
+        agentName:
+          type: string
+        questionType:
+          type: string
+        question:
+          type: string
+        startedAt:
+          type: string
+        endedAt:
+          type: string
+        state:
+          type: string
+          enum:
+          - waiting
+          - answered
+          - interrupted
+        answerEventId:
+          type: string
+      required:
+      - agentName
+      - attemptId
+      - attemptNumber
+      - caseId
+      - question
+      - questionEventId
+      - questionType
+      - startedAt
+      - state
+      - stepId
+    HumanWaitsResponseDto:
+      type: object
+      properties:
+        waits:
+          type: array
+          items:
+            $ref: "#/components/schemas/HumanWaitDto"
+        unreadableCaseIds:
+          type: array
+          items:
+            type: string
+      required:
+      - unreadableCaseIds
+      - waits
+    WorkflowDataEnvelopeHumanWaitsResponseDto:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/HumanWaitsResponseDto"
+      required:
+      - data
     DurableAgentAttemptDto:
       type: object
       properties:

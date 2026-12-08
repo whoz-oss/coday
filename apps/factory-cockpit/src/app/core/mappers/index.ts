@@ -25,6 +25,7 @@ export type { RealCost } from './actions'
 export {
   extractRealCost,
   extractCaseCosts,
+  extractHumanWaits,
   extractInteractions,
   extractAttempts,
   extractAllowedActions,

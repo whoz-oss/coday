@@ -80,7 +80,7 @@ describe('FactoryStore', () => {
   let store: FactoryStore
   let http: HttpTestingController
 
-  beforeEach(() => {
+  function setupStore(): void {
     FakeEventSource.instances = []
     localStorage.clear()
     TestBed.configureTestingModule({
@@ -95,9 +95,15 @@ describe('FactoryStore', () => {
     })
     store = TestBed.inject(FactoryStore)
     http = TestBed.inject(HttpTestingController)
-  })
+  }
+
+  beforeEach(setupStore)
 
   afterEach(() => http.verify({ ignoreCancelled: true }))
+
+  function flushEmptyHumanWaits(id: string): void {
+    http.expectOne((r) => r.url.endsWith(`/${id}/human-waits`)).flush({ data: { waits: [], unreadableCaseIds: [] } })
+  }
 
   function flushNamespaces(items: unknown = []): void {
     http.expectOne((r) => r.url === '/api/agentos/api/namespaces').flush({ data: items })
@@ -492,7 +498,9 @@ describe('FactoryStore', () => {
       http.expectOne((r) => r.url.endsWith('/wf-1/attempts')).flush(attempts as unknown as any)
       http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: actions })
       http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
-      return metricsRequest.request.params.has('includeCaseCosts')
+      const detail = metricsRequest.request.params.has('includeCaseCosts')
+      if (detail) flushEmptyHumanWaits('wf-1')
+      return detail
     }
     if (!flushBatch()) expect(flushBatch()).toBe(true)
   }
@@ -510,7 +518,9 @@ describe('FactoryStore', () => {
       http.expectOne((r) => r.url.endsWith(`/${wfId}/attempts`)).flush({ data: [] })
       http.expectOne((r) => r.url.endsWith(`/${wfId}/actions`)).flush({ data: { allowedActions: [], blockers: [] } })
       http.expectOne((r) => r.url.endsWith(`/${wfId}/agent-questions`)).flush({ data: [] })
-      return metrics.request.params.has('includeCaseCosts')
+      const detail = metrics.request.params.has('includeCaseCosts')
+      if (detail) flushEmptyHumanWaits(wfId)
+      return detail
     }
     const detail = flushBatch()
     if (select && !detail) expect(flushBatch()).toBe(true)
@@ -822,9 +832,11 @@ describe('FactoryStore', () => {
     const overview = http.match((r) => r.url.includes('/wf-1/'))
     expect(overview.filter((req) => req.request.url.endsWith('/metrics'))).toHaveLength(1)
     expect(overview.every((req) => !req.request.params.has('includeCaseCosts'))).toBe(true)
+    expect(overview.some((req) => req.request.url.endsWith('/human-waits'))).toBe(false)
     overview.forEach((req) => req.flush({ data: [] }))
     const detail = http.match((r) => r.url.includes('/wf-1/'))
     expect(detail.filter((req) => req.request.params.get('includeCaseCosts') === 'true')).toHaveLength(1)
+    expect(detail.filter((req) => req.request.url.endsWith('/human-waits'))).toHaveLength(1)
     detail.forEach((req) => req.flush({ data: [] }))
     http.expectNone((request) => request.url.includes('/wf-1/'))
 
@@ -833,6 +845,96 @@ describe('FactoryStore', () => {
     http.expectNone((request) => request.url.includes('/wf-2/'))
 
     expect(store.session('wf-1')?.id).toBe('wf-1')
+  })
+
+  it.each([true, false])('bounds retries for a terminal run with cached open waits (recovers: %s)', (recovers) => {
+    http.match(() => true)
+    TestBed.resetTestingModule()
+    jest.useFakeTimers()
+    try {
+      setupStore()
+      const terminal = {
+        ...snapshot,
+        createdAt: startedAt,
+        projection: { ...snapshot.projection, status: 'completed', steps: [] },
+      }
+      flushInitialWorkflows([terminal])
+      const isWaits = (r: import('@angular/common/http').HttpRequest<unknown>) => r.url.endsWith('/wf-1/human-waits')
+      const wait = {
+        questionEventId: 'q',
+        caseId: 'case',
+        attemptId: 'a',
+        attemptNumber: 1,
+        stepId: 'plan',
+        agentName: 'Architect',
+        questionType: 'FREE_TEXT',
+        question: 'Choose',
+        startedAt,
+        state: 'waiting',
+      }
+      const flushOtherReads = () =>
+        http.match((r) => r.url.includes('/wf-1/') && !isWaits(r)).forEach((req) => req.flush({ data: [] }))
+      const respond = (waits: (typeof wait)[]) =>
+        http.expectOne(isWaits).flush({ data: { waits, unreadableCaseIds: [] } })
+      flushOtherReads()
+      store.selectSession('wf-1')
+      respond([wait])
+      flushOtherReads()
+      expect(store.session('wf-1')?.status).toBe('succeeded')
+      for (let i = 0; i < (recovers ? 2 : 15); i += 1) {
+        jest.advanceTimersByTime(4000)
+        http.expectOne(isWaits).flush({}, { status: 503, statusText: 'Unavailable' })
+        flushOtherReads()
+        expect(store.session('wf-1')?.humanWaits).toEqual([wait])
+      }
+      if (recovers) {
+        jest.advanceTimersByTime(4000)
+        respond([{ ...wait, state: 'interrupted' }])
+        flushOtherReads()
+        expect(store.session('wf-1')?.humanWaits?.[0]?.state).toBe('interrupted')
+      }
+      jest.advanceTimersByTime(8000)
+      http.expectNone(isWaits)
+    } finally {
+      store.ngOnDestroy()
+      jest.useRealTimers()
+    }
+  })
+
+  it('keeps and freezes the last known open wait when detail history fails', () => {
+    flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
+    const wait = {
+      questionEventId: 'q',
+      caseId: 'case',
+      attemptId: 'a',
+      attemptNumber: 1,
+      stepId: 'plan',
+      agentName: 'Architect',
+      questionType: 'FREE_TEXT',
+      question: 'Choose',
+      startedAt,
+      state: 'waiting',
+    }
+    const read = (failed: boolean): void => {
+      store.selectSession('wf-1')
+      const request = http.expectOne((r) => r.url.endsWith('/wf-1/human-waits'))
+      if (failed) request.flush({}, { status: 503, statusText: 'Unavailable' })
+      else request.flush({ data: { waits: [wait], unreadableCaseIds: [] } })
+      http.match((r) => r.url.includes('/wf-1/')).forEach((req) => req.flush({ data: [] }))
+    }
+    const block = () =>
+      store
+        .session('wf-1')
+        ?.lanes.flatMap((lane) => lane.blocks)
+        .find((b) => b.waitId === 'q')
+    read(false)
+    expect(block()?.waitUnconfirmed).toBeUndefined()
+    read(true)
+    expect(store.session('wf-1')?.humanWaits).toEqual([wait])
+    expect(block()?.waitUnconfirmed).toBe(true)
+    read(false)
+    expect(block()?.waitUnconfirmed).toBeUndefined()
   })
 
   it('retains detail case costs across unflagged metrics and failed detail reads', () => {
@@ -1231,6 +1333,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-1/attempts')).flush({ data: [] })
     http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
+    flushEmptyHumanWaits('wf-1')
     expect(store.session('wf-1')?.costUsd).toBe(1.5)
 
     store.refresh()
@@ -1246,6 +1349,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-1/attempts')).flush({ data: [] })
     http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
+    flushEmptyHumanWaits('wf-1')
     expect(store.session('wf-1')?.costUsd).toBeNull()
     expect(store.costs().costUsd).toBeNull()
   })
@@ -1485,6 +1589,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
 
+    flushEmptyHumanWaits('wf-1')
     const session = store.session('wf-1')
     expect(session?.id).toBe('wf-1')
     expect(session?.interactions).toEqual([])
@@ -1571,6 +1676,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
 
+    flushEmptyHumanWaits('wf-1')
     const session = store.session('wf-1')
     expect(session?.id).toBe('wf-1')
     expect(session?.attempts).toEqual([])
@@ -1645,6 +1751,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-1/attempts')).flush({ data: [] })
     http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
+    flushEmptyHumanWaits('wf-1')
   })
 
   it('purges enrichment for workflows that disappear from the snapshot set', () => {
@@ -1711,6 +1818,7 @@ describe('FactoryStore', () => {
     flushInitialWorkflows([snapshot])
     flushRunEnrichment('wf-1', false)
     store.selectSession('wf-1')
+    flushEmptyHumanWaits('wf-1')
 
     http
       .expectOne((r) => r.url.endsWith('/wf-1/agent-questions'))
@@ -1761,6 +1869,7 @@ describe('FactoryStore', () => {
         { status: 503, statusText: 'Unavailable' }
       )
 
+    flushEmptyHumanWaits('wf-1')
     expect(store.session('wf-1')?.agentQuestionsError).toEqual(
       expect.objectContaining({ code: 'AGENT_QUESTIONS_UNAVAILABLE', caseId: 'case-9', namespaceId: 'ns-1' })
     )
@@ -1805,6 +1914,7 @@ describe('FactoryStore', () => {
       .flush({ error: { code: 'BOOM' } }, { status: 500, statusText: 'Server Error' })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
 
+    flushEmptyHumanWaits('wf-1')
     const session = store.session('wf-1')
     expect(session?.id).toBe('wf-1')
     expect(session?.allowedActions).toEqual([])

@@ -2,6 +2,7 @@ import { signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
 import { FactoryStore } from '../../core/factory.store'
 import { SessionPageState } from './session-page.state'
+import { TimelineBlock } from '../../core/models'
 
 describe('SessionPageState', () => {
   const sessions = signal(new Map<string, any>())
@@ -122,6 +123,56 @@ describe('SessionPageState', () => {
     sessions.update((current) => new Map(current).set('run-1', session))
     state.reconcileSelection()
     expect(state.selection()?.executionId).toBeUndefined()
+  })
+
+  it('selects a wait by question id and falls back when it disappears', () => {
+    const wait: TimelineBlock = {
+      kind: 'human_wait',
+      label: 'Wait',
+      waitId: 'q1',
+      stepId: 'step',
+      attemptId: 'attempt',
+      caseId: 'case',
+      startSec: 1,
+      endSec: 2,
+      status: 'completed',
+    }
+    const step: TimelineBlock = {
+      label: 'Step',
+      stepId: 'step',
+      attemptId: 'attempt',
+      startSec: 0,
+      endSec: 3,
+      status: 'completed',
+    }
+    const detail = { name: 'Choose a branch' }
+    const project = (blocks: TimelineBlock[]) =>
+      sessions.set(
+        new Map([
+          [
+            'run-1',
+            {
+              lanes: [{ blocks }],
+              phaseByWaitId: new Map([['q1', detail]]),
+              routingSteps: [{ id: 'step' }],
+            },
+          ],
+        ])
+      )
+    project([wait, step])
+    const state = TestBed.inject(SessionPageState)
+    state.selectSession('run-1')
+    state.selectBlock(wait)
+    expect(state.selectedPhase()).toBe(detail)
+    expect(state.selectedEvents()).toEqual([])
+    expect(state.selectedAttemptCaseId()).toBe('case')
+    expect(state.selectedAttempt()).toBeNull()
+    project([{ ...wait }, step])
+    state.reconcileSelection()
+    expect(state.selection()?.waitId).toBe('q1')
+    project([step])
+    state.reconcileSelection()
+    expect(state.selection()).toEqual({ stepId: 'step', attemptId: 'attempt' })
   })
 
   it('shows request detail without leaking the active agent phase or events', () => {
