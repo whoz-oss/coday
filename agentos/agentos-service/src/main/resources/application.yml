@@ -428,22 +428,21 @@ agentos:
     # Override with env var: AGENTOS_OAUTH_FLOW_TIMEOUT_MINUTES
     # flow-timeout-minutes: 2
   chat-bridge:
-    # Entry point for a chat bridge (Slack, Teams, Google Chat -> a new case of the agent), at
-    # POST /api/integrations/chat-bridge/events. Off by default: without it the endpoint does not exist.
-    # Enabled, it refuses to start unless inbound-token, signing-secret (32 characters or more, different from the
-    # token), answer-url, namespace-id and agent-name are set. Secrets come from the environment only, never from a
-    # committed file. The user is found by the email of the message and is never created; the request cannot choose
-    # the namespace, the agent or the answer URL. Known limits and setup: agentos/docs/chat-bridge.md.
+    # Entry point for a chat bridge (Slack, Teams, Google Chat -> a new case), at POST /api/integrations/chat-bridge/events.
+    # Off by default: without it the endpoint does not exist. Enabled, it refuses to start unless inbound-token,
+    # signing-secret (32 characters or more, different from the token) and answer-url are set; secrets come from the
+    # environment only. The namespace is the one whose external id is the signed tenant.id of the event.
+    # Setup and known limits: agentos/docs/chat-bridge.md.
     # Override with env var: AGENTOS_CHAT_BRIDGE_ENABLED
     enabled: ${AGENTOS_CHAT_BRIDGE_ENABLED:false}
     inbound-token: ${AGENTOS_CHAT_BRIDGE_INBOUND_TOKEN:}
     signing-secret: ${AGENTOS_CHAT_BRIDGE_SIGNING_SECRET:}
     answer-url: ${AGENTOS_CHAT_BRIDGE_ANSWER_URL:}
-    # The user must read the namespace and have the agent deployed.
-    namespace-id: ${AGENTOS_CHAT_BRIDGE_NAMESPACE_ID:}
-    agent-name: ${AGENTOS_CHAT_BRIDGE_AGENT_NAME:}
-    # Origin of the web app: when set, answers that point to the web carry the case link.
-    web-base-url: ${AGENTOS_CHAT_BRIDGE_WEB_BASE_URL:}
+    # Names used in the texts written to the chat user.
+    product-name: ${AGENTOS_CHAT_BRIDGE_PRODUCT_NAME:Whoz}
+    assistant-name: ${AGENTOS_CHAT_BRIDGE_ASSISTANT_NAME:Astra}
+    # Link of a case on the web: an http(s) URL with {caseId}, optionally {namespaceId} and {namespaceExternalId}. Empty: no link.
+    case-link-template: ${AGENTOS_CHAT_BRIDGE_CASE_LINK_TEMPLATE:}
   bootstrap:
     # Enable bootstrap service to run on startup
     # Override with env var: AGENTOS_BOOTSTRAP_ENABLED

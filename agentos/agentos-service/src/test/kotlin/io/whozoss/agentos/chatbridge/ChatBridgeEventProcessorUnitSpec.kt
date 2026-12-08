@@ -5,14 +5,15 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.longs.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
-import io.whozoss.agentos.agentConfig.AgentConfig
-import io.whozoss.agentos.agentConfig.AgentConfigService
+import io.whozoss.agentos.agent.DefaultAgentResolution
+import io.whozoss.agentos.agent.DefaultAgentResolver
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRuntime
@@ -20,7 +21,9 @@ import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.caseFlow.SessionContextKeys
 import io.whozoss.agentos.config.ObjectMapperConfiguration
 import io.whozoss.agentos.context.UserSessionContextResolver
+import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
+import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
@@ -35,6 +38,7 @@ import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextProvider
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
+import io.whozoss.agentos.usage.RunCostService
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import kotlinx.coroutines.Dispatchers
@@ -57,14 +61,17 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Unit tests for [ChatBridgeEventProcessor], through `process` (the work of one event) and `accept` (the claim of its
- * id). No Spring context, no network. `Fixture` is the default world: one user who reads the namespace and has the
- * agent deployed, cases that end IDLE with an answer, and a client that records instead of posting. The user service
- * knows `findActiveByEmail` only, so any other way to resolve or create a user fails the event.
+ * id). No Spring context, no network. `Fixture` is the default world: one user who reads the namespace of tenant
+ * `acme-42` and has a usable default agent there, cases that end IDLE with an answer, and a client that records. The
+ * user service knows `findActiveByEmail` only, so any other way to resolve or create a user fails the event.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatBridgeEventProcessorUnitSpec :
     StringSpec({
+        val texts = ChatBridgeTexts(product = "Whoz", assistant = "Astra")
         val namespaceId: UUID = UUID.randomUUID()
+        val namespace = Namespace(metadata = EntityMetadata(id = namespaceId), name = "Acme", externalId = "acme-42")
+        val otherNamespace = Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "Beta", externalId = "beta-7")
         val jane = User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "jane-ext", email = "jane@acme.com", firstname = "Jane", lastname = "Doe")
 
         /** What a turn records when it ends with [answer] as the final message of the agent. */
@@ -116,8 +123,6 @@ class ChatBridgeEventProcessorUnitSpec :
                     inboundToken = "token",
                     signingSecret = "secret",
                     answerUrl = "https://bridge.example.com/product/answers",
-                    namespaceId = namespaceId,
-                    agentName = "Astra",
                     watchTimeoutSeconds = 4,
                 ),
             provider: UserContextProvider? = null,
@@ -130,7 +135,11 @@ class ChatBridgeEventProcessorUnitSpec :
             /** What the user service finds for an email: by default, jane. */
             var usersFound: List<User> = listOf(jane)
             var canReadNamespace = true
-            var deployedAgents: List<AgentConfig> = listOf(AgentConfig(namespaceId = namespaceId, name = "Astra"))
+
+            /** The namespaces the user reads, null for all of them (when [canReadNamespace]). */
+            var readable: Set<UUID>? = null
+            var namespacesByExternalId: Map<String, Namespace> = mapOf("acme-42" to namespace, "beta-7" to otherNamespace)
+            var defaultAgent: String? = "Astra"
             var grantFailure: Throwable? = null
             var sendFailure: Throwable? = null
 
@@ -146,12 +155,24 @@ class ChatBridgeEventProcessorUnitSpec :
                 }
             val permissionService =
                 mockk<PermissionService> {
-                    every { hasPermission(jane.id.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.READ) } answers { canReadNamespace }
+                    every { hasPermission(jane.id.toString(), EntityType.NAMESPACE, any(), Action.READ) } answers {
+                        canReadNamespace && readable?.contains(UUID.fromString(thirdArg())) != false
+                    }
                     every { grantPermission(any(), any(), any(), any()) } answers { grantFailure?.let { throw it } ?: Unit }
                 }
-            val agentConfigService =
-                mockk<AgentConfigService> {
-                    every { findDeployedByNamespaceIdAndUserIdAndName(namespaceId, jane.id, "Astra") } answers { deployedAgents }
+            val namespaceService =
+                mockk<NamespaceService> {
+                    every { findByExternalId(any()) } answers { namespacesByExternalId[firstArg()] }
+                }
+            val defaultAgentResolver =
+                mockk<DefaultAgentResolver> {
+                    every { resolve(any(), any()) } answers {
+                        DefaultAgentResolution(configuredName = "Astra", fromNamespace = true, agentName = defaultAgent)
+                    }
+                }
+            val runCostService =
+                mockk<RunCostService> {
+                    every { isPaused(any()) } answers { costPaused }
                 }
             val caseService =
                 mockk<CaseService>(relaxed = true) {
@@ -169,7 +190,6 @@ class ChatBridgeEventProcessorUnitSpec :
                     every { findById(any(), any()) } answers {
                         persistedStatus?.let { Case(metadata = EntityMetadata(id = firstArg()), namespaceId = namespaceId, status = it) }
                     }
-                    every { isCostPaused(any()) } answers { costPaused }
                 }
             val caseEventService =
                 mockk<CaseEventService>(relaxed = true) {
@@ -180,10 +200,12 @@ class ChatBridgeEventProcessorUnitSpec :
                 ChatBridgeEventProcessor(
                     userService = userService,
                     permissionService = permissionService,
-                    agentConfigService = agentConfigService,
+                    namespaceService = namespaceService,
+                    defaultAgentResolver = defaultAgentResolver,
                     userSessionContextResolver = UserSessionContextResolver(provider),
                     caseService = caseService,
                     caseEventService = caseEventService,
+                    runCostService = runCostService,
                     caseListUpdateBroadcaster = broadcaster,
                     answerClient = client,
                     properties = properties,
@@ -198,14 +220,16 @@ class ChatBridgeEventProcessorUnitSpec :
             eventId: String = "event-1",
             email: String? = "jane@acme.com",
             text: String = "What are my missions?",
+            tenantId: String? = "acme-42",
         ) = ChatBridgeEvent(
             eventId = eventId,
             type = ChatBridgeEvent.EventType.MESSAGE,
             identity = ChatBridgeEvent.Identity(email = email),
             input = ChatBridgeEvent.Input(type = ChatBridgeEvent.InputType.TEXT, text = text),
+            tenant = tenantId?.let { ChatBridgeEvent.Tenant(id = it) },
         )
 
-        "a message of a known user creates a case in the configured namespace, addressed to the agent, as that user" {
+        "a message of a known user creates a case in the namespace of the tenant, with the raw text, as that user" {
             runTest {
                 val f = Fixture()
                 val contentSlot = slot<List<MessageContent>>()
@@ -223,7 +247,7 @@ class ChatBridgeEventProcessorUnitSpec :
                     )
                 }
                 actorSlot.captured shouldBe Actor(id = jane.id.toString(), displayName = "Jane Doe", role = ActorRole.USER)
-                contentSlot.captured shouldBe listOf(MessageContent.Text("@Astra What are my missions?"))
+                contentSlot.captured shouldBe listOf(MessageContent.Text("What are my missions?"))
             }
         }
 
@@ -294,7 +318,7 @@ class ChatBridgeEventProcessorUnitSpec :
             }
         }
 
-        "the context of the context provider is resolved for the user in the configured namespace and sent with the message" {
+        "the context of the context provider is resolved for the user in the namespace of the tenant and sent with the message" {
             runTest {
                 val asked = mutableListOf<Pair<String, UUID>>()
                 val provider =
@@ -317,28 +341,29 @@ class ChatBridgeEventProcessorUnitSpec :
             }
         }
 
-        "the agent is addressed by its canonical name, whatever the case it is configured in" {
+        "the text is sent as written: a leading mention is passed on unchanged, and no agent is prefixed" {
             runTest {
-                val f =
-                    Fixture(
-                        properties =
-                            ChatBridgeProperties(
-                                enabled = true,
-                                inboundToken = "t",
-                                signingSecret = "s",
-                                answerUrl = "https://bridge.example.com/a",
-                                namespaceId = namespaceId,
-                                agentName = "astra",
-                            ),
-                    )
-                every { f.agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(namespaceId, jane.id, "astra") } returns
-                    listOf(AgentConfig(namespaceId = namespaceId, name = "Astra"))
+                val f = Fixture()
                 val contentSlot = slot<List<MessageContent>>()
 
-                f.processor.process(event(text = "hi"))
+                f.processor.process(event(text = "@Other what is my day?"))
 
                 verify(exactly = 1) { f.caseService.addMessage(caseId = any(), actor = any(), content = capture(contentSlot)) }
-                contentSlot.captured shouldBe listOf(MessageContent.Text("@Astra hi"))
+                contentSlot.captured shouldBe listOf(MessageContent.Text("@Other what is my day?"))
+            }
+        }
+
+        "the case is created in the namespace the tenant id designates, whichever the other namespaces" {
+            runTest {
+                val f = Fixture()
+
+                f.processor.process(event(eventId = "e1", tenantId = "acme-42"))
+                f.processor.process(event(eventId = "e2", tenantId = "beta-7"))
+
+                f.created.map { it.namespaceId } shouldContainExactly listOf(namespaceId, otherNamespace.id)
+                verify(exactly = 1) { f.broadcaster.publishCaseCreated(namespaceId) }
+                verify(exactly = 1) { f.broadcaster.publishCaseCreated(otherNamespace.id) }
+                verify(exactly = 1) { f.defaultAgentResolver.resolve(otherNamespace.id, jane.id) }
             }
         }
 
@@ -367,7 +392,7 @@ class ChatBridgeEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe ChatBridgeTexts.ACCOUNT_NOT_FOUND
+                f.markdown() shouldBe texts.accountNotFound
                 f.client.posted.single().answers.single().answerId shouldBe null
                 verify(exactly = 0) { f.userService.resolveOrCreateByExternalId(any()) }
                 verify(exactly = 0) { f.userService.createByExternalIds(any()) }
@@ -384,7 +409,7 @@ class ChatBridgeEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe ChatBridgeTexts.ACCOUNT_NOT_FOUND
+                f.markdown() shouldBe texts.accountNotFound
             }
         }
 
@@ -397,7 +422,7 @@ class ChatBridgeEventProcessorUnitSpec :
                 f.processor.process(event(eventId = "e3").copy(identity = null))
 
                 f.created shouldContainExactly emptyList()
-                f.client.posted.map { it.answers.single().markdown }.toSet() shouldBe setOf(ChatBridgeTexts.ACCOUNT_NOT_FOUND)
+                f.client.posted.map { it.answers.single().markdown }.toSet() shouldBe setOf(texts.accountNotFound)
                 f.client.posted.size shouldBe 3
                 verify(exactly = 0) { f.userService.findActiveByEmail(any()) }
             }
@@ -411,32 +436,119 @@ class ChatBridgeEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe ChatBridgeTexts.ACCESS_DENIED
+                f.markdown() shouldBe texts.accessDenied
                 verify(exactly = 0) { f.permissionService.grantPermission(any(), any(), any(), any()) }
             }
         }
 
-        "a user the agent is not deployed to gets the access-denied text and no case" {
+        "a user without a usable default agent in the namespace gets the no-agent text and no case" {
             runTest {
                 val f = Fixture()
-                f.deployedAgents = emptyList()
+                f.defaultAgent = null
 
                 f.processor.process(event())
 
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe ChatBridgeTexts.ACCESS_DENIED
+                f.markdown() shouldBe texts.noAgent
+                verify(exactly = 1) { f.defaultAgentResolver.resolve(namespaceId, jane.id) }
+                verify(exactly = 0) { f.permissionService.grantPermission(any(), any(), any(), any()) }
             }
         }
 
-        "an agent whose name merely starts with the configured one does not count as deployed" {
+        "a tenant id that is absent, blank or malformed is a misconfigured bridge: one message, no case, no lookup at all" {
             runTest {
                 val f = Fixture()
-                f.deployedAgents = listOf(AgentConfig(namespaceId = namespaceId, name = "Astra-v2"))
+                f.usersFound = emptyList()
+                val tenants =
+                    listOf(null, "", " ", " acme-42", "acme-42 ", "acme 42", "user:abc", "acme/42", "acme\n42", "é", "x".repeat(65))
+
+                tenants.forEachIndexed { index, tenant -> f.processor.process(event(eventId = "e$index", tenantId = tenant)) }
+
+                f.created shouldContainExactly emptyList()
+                f.client.posted.size shouldBe tenants.size
+                f.client.posted.map { it.answers.single().markdown }.toSet() shouldBe setOf(texts.bridgeMisconfigured)
+                f.client.posted.map { it.answers.single().answerId }.toSet() shouldBe setOf(null)
+                verify(exactly = 0) { f.namespaceService.findByExternalId(any()) }
+                verify(exactly = 0) { f.userService.findActiveByEmail(any()) }
+            }
+        }
+
+        "a tenant id of 1 to 64 letters, digits, dot, underscore and dash is looked up exactly as received" {
+            runTest {
+                val f = Fixture()
+                val tenants = listOf("a", "A-b_c.9", "x".repeat(64))
+
+                tenants.forEachIndexed { index, tenant -> f.processor.process(event(eventId = "e$index", tenantId = tenant)) }
+
+                tenants.forEach { verify(exactly = 1) { f.namespaceService.findByExternalId(it) } }
+                f.created shouldContainExactly emptyList()
+            }
+        }
+
+        "the user is looked up before the namespace: an unknown user never reaches the namespace lookup" {
+            runTest {
+                val f = Fixture()
+                f.usersFound = emptyList()
 
                 f.processor.process(event())
 
+                f.markdown() shouldBe texts.accountNotFound
+                verify(exactly = 1) { f.userService.findActiveByEmail(any()) }
+                verify(exactly = 0) { f.namespaceService.findByExternalId(any()) }
+            }
+        }
+
+        "an unknown tenant and a user without read access get the very same text, and no case" {
+            runTest {
+                val unknownTenant = Fixture()
+                val noRead = Fixture()
+                noRead.canReadNamespace = false
+
+                unknownTenant.processor.process(event(tenantId = "no-such-customer"))
+                noRead.processor.process(event())
+
+                unknownTenant.created shouldContainExactly emptyList()
+                noRead.created shouldContainExactly emptyList()
+                unknownTenant.markdown() shouldBe texts.accessDenied
+                unknownTenant.client.posted.single() shouldBe noRead.client.posted.single()
+                verify(exactly = 0) { unknownTenant.permissionService.hasPermission(any(), any(), any(), any()) }
+                verify(exactly = 0) { unknownTenant.defaultAgentResolver.resolve(any(), any()) }
+            }
+        }
+
+        "the read access is checked on the namespace of the tenant, not on another one" {
+            runTest {
+                val f = Fixture()
+                f.readable = setOf(namespaceId)
+
+                f.processor.process(event(eventId = "e1", tenantId = "acme-42"))
+                f.processor.process(event(eventId = "e2", tenantId = "beta-7"))
+
+                f.created.map { it.namespaceId } shouldContainExactly listOf(namespaceId)
+                f.markdown(1) shouldBe texts.accessDenied
+                verify(exactly = 1) { f.permissionService.hasPermission(jane.id.toString(), EntityType.NAMESPACE, otherNamespace.id.toString(), Action.READ) }
+            }
+        }
+
+        "each refusal posts exactly one message, in the order: tenant, user, namespace, read access, agent" {
+            runTest {
+                val f = Fixture()
+
+                f.usersFound = emptyList()
+                f.processor.process(event(eventId = "e1", tenantId = null))
+                f.processor.process(event(eventId = "e2"))
+                f.usersFound = listOf(jane)
+                f.processor.process(event(eventId = "e3", tenantId = "unknown"))
+                f.canReadNamespace = false
+                f.processor.process(event(eventId = "e4"))
+                f.canReadNamespace = true
+                f.defaultAgent = null
+                f.processor.process(event(eventId = "e5"))
+
+                f.client.posted.map { it.eventId } shouldContainExactly listOf("e1", "e2", "e3", "e4", "e5")
+                f.client.posted.map { it.answers.single().markdown } shouldContainExactly
+                    listOf(texts.bridgeMisconfigured, texts.accountNotFound, texts.accessDenied, texts.accessDenied, texts.noAgent)
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe ChatBridgeTexts.ACCESS_DENIED
             }
         }
 
@@ -543,7 +655,7 @@ class ChatBridgeEventProcessorUnitSpec :
                     f.processor.process(event())
 
                     f.created shouldContainExactly emptyList()
-                    f.markdown() shouldBe ChatBridgeTexts.ERROR
+                    f.markdown() shouldBe texts.error
                     f.markdown() shouldNotContain "secret"
                 }
             }
@@ -557,7 +669,7 @@ class ChatBridgeEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.created shouldContainExactly emptyList()
-                f.markdown() shouldBe ChatBridgeTexts.ERROR
+                f.markdown() shouldBe texts.error
             }
         }
 
@@ -570,7 +682,7 @@ class ChatBridgeEventProcessorUnitSpec :
 
                 f.deleted shouldContainExactly listOf(f.created.single().id)
                 verify(exactly = 0) { f.caseService.addMessage(any(), any(), any(), any(), any(), any(), any(), any()) }
-                f.markdown() shouldBe ChatBridgeTexts.ERROR
+                f.markdown() shouldBe texts.error
             }
         }
 
@@ -582,7 +694,7 @@ class ChatBridgeEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.deleted shouldContainExactly listOf(f.created.single().id)
-                f.markdown() shouldBe ChatBridgeTexts.ERROR
+                f.markdown() shouldBe texts.error
             }
         }
 
@@ -594,7 +706,7 @@ class ChatBridgeEventProcessorUnitSpec :
                 f.processor.process(event())
 
                 f.deleted shouldContainExactly emptyList()
-                f.markdown() shouldBe ChatBridgeTexts.ERROR
+                f.markdown() shouldBe texts.error
             }
         }
 
@@ -605,7 +717,7 @@ class ChatBridgeEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe ChatBridgeTexts.ERROR
+                f.markdown() shouldBe texts.error
                 f.markdown() shouldNotContain "jane@acme.com"
             }
         }
@@ -617,7 +729,7 @@ class ChatBridgeEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe ChatBridgeTexts.ERROR
+                f.markdown() shouldBe texts.error
                 f.client.posted.single().answers.single().answerId shouldBe f.created.single().id.toString()
             }
         }
@@ -629,7 +741,7 @@ class ChatBridgeEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe ChatBridgeTexts.ERROR
+                f.markdown() shouldBe texts.error
             }
         }
 
@@ -641,7 +753,7 @@ class ChatBridgeEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe ChatBridgeTexts.ERROR
+                f.markdown() shouldBe texts.error
             }
         }
 
@@ -653,7 +765,7 @@ class ChatBridgeEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe ChatBridgeTexts.ERROR
+                f.markdown() shouldBe texts.error
             }
         }
 
@@ -684,12 +796,12 @@ class ChatBridgeEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe ChatBridgeTexts.STILL_RUNNING
+                f.markdown() shouldBe texts.stillRunning
                 f.created.size shouldBe 1
             }
         }
 
-        "a run held at its cost threshold is told at once, without waiting for the end of the watch" {
+        "a run held at its cost threshold is told within the watch, with its own sentence and not the error" {
             runTest {
                 val f = Fixture()
                 f.runtime = mockk { every { statusFlow } returns MutableStateFlow(CaseStatus.RUNNING) }
@@ -697,14 +809,15 @@ class ChatBridgeEventProcessorUnitSpec :
 
                 f.processor.process(event())
 
-                f.markdown() shouldBe ChatBridgeTexts.ERROR
-                verify(exactly = 1) { f.caseService.isCostPaused(f.created.single().id) }
+                f.markdown() shouldBe texts.costLimit
+                f.markdown() shouldNotBe texts.error
+                verify(exactly = 1) { f.runCostService.isPaused(f.created.single().id) }
             }
         }
 
         "an unanswered question is posted with the invitation to continue on the web, and the link of the case when configured" {
             runTest {
-                val f = Fixture(properties = Fixture().properties.copy(webBaseUrl = "https://astra.example.com/"))
+                val f = Fixture(properties = Fixture().properties.copy(caseLinkTemplate = "https://astra.example.com/agentos/home?ns={namespaceId}&case={caseId}"))
                 f.events = { id ->
                     val agent = Actor(id = UUID.randomUUID().toString(), displayName = "Astra", role = ActorRole.AGENT)
                     val user = Actor(id = jane.id.toString(), displayName = "Jane", role = ActorRole.USER)
@@ -731,7 +844,7 @@ class ChatBridgeEventProcessorUnitSpec :
             }
         }
 
-        "an event body that carries a callback URL, a namespace and an agent is processed with the configured ones only" {
+        "an event body that carries a callback URL, a namespace and an agent is processed with the namespace of the tenant id only" {
             runTest {
                 val f = Fixture()
                 val hostile =
@@ -739,6 +852,7 @@ class ChatBridgeEventProcessorUnitSpec :
                     {"eventId":"hostile-1","type":"MESSAGE",
                      "answerUrl":"https://evil.example.com/steal","callbackUrl":"https://evil.example.com",
                      "namespaceId":"99999999-9999-9999-9999-999999999999","agentName":"Evil",
+                     "tenant":{"id":"acme-42","namespaceId":"99999999-9999-9999-9999-999999999999","agentName":"Evil"},
                      "identity":{"email":"jane@acme.com","namespaceId":"99999999-9999-9999-9999-999999999999"},
                      "input":{"type":"TEXT","text":"What are my missions?","agentName":"Evil"}}
                     """.trimIndent()
@@ -749,9 +863,9 @@ class ChatBridgeEventProcessorUnitSpec :
 
                 f.created.single().namespaceId shouldBe namespaceId
                 verify(exactly = 1) { f.caseService.addMessage(caseId = f.created.single().id, actor = any(), content = capture(contentSlot)) }
-                contentSlot.captured shouldBe listOf(MessageContent.Text("@Astra What are my missions?"))
-                verify(exactly = 0) { f.agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(not(namespaceId), any(), any()) }
-                verify(exactly = 0) { f.agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(any(), any(), not("Astra")) }
+                contentSlot.captured shouldBe listOf(MessageContent.Text("What are my missions?"))
+                verify(exactly = 0) { f.namespaceService.findByExternalId(not("acme-42")) }
+                verify(exactly = 0) { f.defaultAgentResolver.resolve(not(namespaceId), any()) }
                 f.client.posted.single().eventId shouldBe "hostile-1"
                 f.markdown() shouldBe "You have 3 missions."
             }
@@ -801,7 +915,7 @@ class ChatBridgeEventProcessorUnitSpec :
 
         "a watch that ends by timeout posts the still-running sentence and the link of the case on its own line, never silence" {
             runTest {
-                val f = Fixture(properties = Fixture().properties.copy(webBaseUrl = "https://astra.example.com"))
+                val f = Fixture(properties = Fixture().properties.copy(caseLinkTemplate = "https://astra.example.com/agentos/home?ns={namespaceId}&case={caseId}"))
                 f.runtime = mockk { every { statusFlow } returns MutableStateFlow(CaseStatus.RUNNING) }
 
                 f.processor.process(event())
@@ -815,7 +929,7 @@ class ChatBridgeEventProcessorUnitSpec :
 
         "a failure after the case exists posts the error sentence with the link of the case on its own line" {
             runTest {
-                val f = Fixture(properties = Fixture().properties.copy(webBaseUrl = "https://astra.example.com"))
+                val f = Fixture(properties = Fixture().properties.copy(caseLinkTemplate = "https://astra.example.com/agentos/home?ns={namespaceId}&case={caseId}"))
                 f.runtime = mockk { every { statusFlow } returns MutableStateFlow(CaseStatus.ERROR) }
 
                 f.processor.process(event())
@@ -823,6 +937,43 @@ class ChatBridgeEventProcessorUnitSpec :
                 f.markdown() shouldBe
                     "Astra couldn't process your request. Please try again, or find the conversation in Astra on Whoz.\n" +
                     "https://astra.example.com/agentos/home?ns=$namespaceId&case=${f.created.single().id}"
+            }
+        }
+
+        "the link template is filled with the case id, the namespace id and the namespace external id, each only where present" {
+            runTest {
+                val template = "https://app.example.com/{namespaceExternalId}/cases/{caseId}"
+                val f = Fixture(properties = Fixture().properties.copy(caseLinkTemplate = template))
+                f.runtime = mockk { every { statusFlow } returns MutableStateFlow(CaseStatus.RUNNING) }
+
+                f.processor.process(event())
+
+                f.markdown() shouldContain "\nhttps://app.example.com/acme-42/cases/${f.created.single().id}"
+                f.markdown() shouldNotContain "{"
+                f.markdown() shouldNotContain namespaceId.toString()
+            }
+        }
+
+        "without a link template no link is ever added" {
+            runTest {
+                val f = Fixture()
+                f.runtime = mockk { every { statusFlow } returns MutableStateFlow(CaseStatus.RUNNING) }
+
+                f.processor.process(event())
+
+                f.markdown() shouldBe "Astra is still working on your request. You'll find the answer in Astra on Whoz."
+            }
+        }
+
+        "the texts use the product and assistant names of the settings" {
+            runTest {
+                val f = Fixture(properties = Fixture().properties.copy(productName = "Acme", assistantName = "Max"))
+                f.usersFound = emptyList()
+
+                f.processor.process(event())
+
+                f.markdown() shouldBe ChatBridgeTexts(product = "Acme", assistant = "Max").accountNotFound
+                f.markdown() shouldContain "Open Max in Acme once"
             }
         }
 

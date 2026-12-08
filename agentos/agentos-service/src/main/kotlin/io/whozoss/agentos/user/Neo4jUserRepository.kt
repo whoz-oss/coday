@@ -14,8 +14,7 @@ import java.util.UUID
  * [findByParent] and [deleteByParent] ignore the actual value and operate on
  * all non-removed users.
  *
- * [findByExternalId] delegates to an indexed Cypher query rather than the
- * O(n) filesystem scan used by [io.whozoss.agentos.user.FilesystemUserRepository].
+ * [findByExternalId] delegates to an indexed Cypher query.
  */
 open class Neo4jUserRepository(
     private val userNodeNeo4jRepository: UserNodeNeo4jRepository,
@@ -54,7 +53,7 @@ open class Neo4jUserRepository(
             .trim()
             .lowercase()
             .takeIf { it.isNotEmpty() }
-            ?.let { userNodeNeo4jRepository.findActiveByEmailIgnoreCase(it) }
+            ?.let { userNodeNeo4jRepository.findActiveByEmail(it) }
             .orEmpty()
             .map { it.toDomain() }
 

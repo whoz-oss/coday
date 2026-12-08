@@ -45,8 +45,9 @@ interface UserService : EntityService<User, String> {
     ): List<User>
 
     /**
-     * Non-removed users whose email equals [email], ignoring case and whitespace; at most 2, enough to tell a unique
-     * match from an ambiguous one. Never creates a user. Reserved to the chat bridge: exposed by no controller.
+     * Non-removed users whose email equals [email] (trimmed, case-insensitive); at most 2, enough to tell a unique match
+     * from an ambiguous one. Never creates a user; used by the chat bridge only. Emails are stored trimmed and lower-cased
+     * on create and update: a user stored earlier with another casing is found only once saved again.
      */
     fun findActiveByEmail(email: String): List<User>
 

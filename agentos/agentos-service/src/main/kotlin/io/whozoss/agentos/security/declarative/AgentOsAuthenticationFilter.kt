@@ -77,11 +77,9 @@ class AgentOsAuthenticationFilter(
      * carry an [io.whozoss.agentos.security.AuthSecurityService.X_EXTERNAL_USER_ID_HEADER]
      * header and do not need a Spring Security principal.
      *
-     * Also skip the chat bridge endpoint ([ChatBridgePaths]): it authenticates the bridge itself and carries no user.
-     * Resolving a user there would auto-create one from an `X-External-User-Id` header (or the OS user) before the
-     * bridge is checked.
-     *
-     * The path is the decoded one, as Spring MVC maps it: the raw `requestURI` stays percent-encoded, so
+     * Also skip the chat bridge endpoint ([ChatBridgePaths]): it authenticates the bridge itself and carries no user, and
+     * resolving one there would auto-create it from an `X-External-User-Id` header (or the OS user) before the bridge is
+     * checked. The path is the decoded one, as Spring MVC maps it: the raw `requestURI` stays percent-encoded, so
      * `/api/integrations/%63hat-bridge/events` would miss the exemption yet still reach the controller.
      */
     override fun shouldNotFilter(request: HttpServletRequest): Boolean {

@@ -5,7 +5,6 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
-import java.util.UUID
 
 /** [ChatBridgeProperties]: what an enabled bridge needs to start, and what it never prints. */
 class ChatBridgePropertiesUnitSpec :
@@ -16,8 +15,6 @@ class ChatBridgePropertiesUnitSpec :
                 inboundToken = "inbound-token-value",
                 signingSecret = "signing-secret-value-0123456789abcdef",
                 answerUrl = "https://bridge.example.com/product/answers",
-                namespaceId = UUID.randomUUID(),
-                agentName = "Astra",
             )
 
         "the bridge is disabled by default" {
@@ -31,7 +28,7 @@ class ChatBridgePropertiesUnitSpec :
         "each missing setting is named in the failure, all of them at once" {
             val failure = shouldThrow<IllegalStateException> { ChatBridgeProperties(enabled = true).requireConfigured() }
 
-            listOf("inbound-token", "signing-secret", "answer-url", "namespace-id", "agent-name").forEach {
+            listOf("inbound-token", "signing-secret", "answer-url").forEach {
                 failure.message shouldContain it
             }
         }
@@ -73,12 +70,45 @@ class ChatBridgePropertiesUnitSpec :
         "the failure never prints a value" {
             val failure =
                 shouldThrow<IllegalStateException> {
-                    configured.copy(namespaceId = null, answerUrl = "not a url with a-secret-in-it").requireConfigured()
+                    configured.copy(caseLinkTemplate = "ftp://a-private-host/{x}", answerUrl = "not a url with a-secret-in-it").requireConfigured()
                 }
 
             failure.message shouldNotContain "inbound-token-value"
             failure.message shouldNotContain "signing-secret-value-0123456789abcdef"
             failure.message shouldNotContain "a-secret-in-it"
+            failure.message shouldNotContain "a-private-host"
+        }
+
+        "the product and assistant names default to Whoz and Astra and cannot be blank" {
+            ChatBridgeProperties().productName shouldBe "Whoz"
+            ChatBridgeProperties().assistantName shouldBe "Astra"
+            shouldThrow<IllegalStateException> { configured.copy(productName = " ").requireConfigured() }.message shouldContain "product-name is blank"
+            shouldThrow<IllegalStateException> { configured.copy(assistantName = "").requireConfigured() }.message shouldContain "assistant-name is blank"
+        }
+
+        "the case link is off by default, and a valid template starts the bridge" {
+            ChatBridgeProperties().caseLinkTemplate shouldBe ""
+            configured.requireConfigured()
+            listOf(
+                "https://app.example.com/agentos/home?ns={namespaceId}&case={caseId}",
+                "http://localhost:4200/c/{caseId}",
+                "https://app.example.com/{namespaceExternalId}/cases/{caseId}",
+                "https://app.example.com/cases/{caseId}",
+            ).forEach { configured.copy(caseLinkTemplate = it).requireConfigured() }
+        }
+
+        "a case link template without {caseId}, or not an http(s) URL, is refused without printing it" {
+            listOf(
+                "https://private-host.example.com/cases",
+                "https://private-host.example.com/{namespaceId}",
+                "private-host.example.com/{caseId}",
+                "ftp://private-host.example.com/{caseId}",
+                "https:///{caseId}",
+            ).forEach {
+                val failure = shouldThrow<IllegalStateException> { configured.copy(caseLinkTemplate = it).requireConfigured() }
+                failure.message shouldContain "case-link-template must be an http(s) URL containing {caseId}"
+                failure.message shouldNotContain "private-host"
+            }
         }
 
         "printing the properties hides the token, the secret and the answer URL" {
@@ -87,5 +117,6 @@ class ChatBridgePropertiesUnitSpec :
             printed shouldNotContain "inbound-token-value"
             printed shouldNotContain "signing-secret-value-0123456789abcdef"
             printed shouldNotContain "bridge.example.com"
+            configured.copy(caseLinkTemplate = "https://link-host.example.com/{caseId}").toString() shouldNotContain "link-host"
         }
     })

@@ -9,8 +9,8 @@ import com.fasterxml.jackson.annotation.JsonInclude
  * values of [EventType] and [InputType]: they read as null, like a missing field, because the bridge treats any
  * status other than 202/204 as an error and may add values later. Null is never a text message.
  *
- * No field for a callback URL, a namespace or an agent: they come from [ChatBridgeProperties] only, so nothing in a
- * request can redirect an answer or choose where a case is created.
+ * The namespace comes from the signed `tenant.id`. No field for a callback URL or an agent: nothing in a request can
+ * redirect an answer ([ChatBridgeProperties] holds the URL) or choose the agent (the namespace decides).
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class ChatBridgeEvent(
@@ -21,11 +21,18 @@ data class ChatBridgeEvent(
     val type: EventType? = null,
     val identity: Identity? = null,
     val input: Input? = null,
+    val tenant: Tenant? = null,
 ) {
     /** The email is the only thing used to find the user. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class Identity(
         val email: String? = null,
+    )
+
+    /** The customer's External ID typed in the bridge admin, absent when the installation is not linked to one. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class Tenant(
+        val id: String? = null,
     )
 
     /** Only a `TEXT` input is answered. */

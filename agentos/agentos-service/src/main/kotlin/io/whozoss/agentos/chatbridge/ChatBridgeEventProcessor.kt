@@ -2,13 +2,15 @@ package io.whozoss.agentos.chatbridge
 
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
-import io.whozoss.agentos.agentConfig.AgentConfigService
+import io.whozoss.agentos.agent.DefaultAgentResolver
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRuntime
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.context.UserSessionContextResolver
+import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
+import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
@@ -18,6 +20,7 @@ import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
+import io.whozoss.agentos.usage.RunCostService
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import jakarta.annotation.PostConstruct
@@ -40,22 +43,27 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Turns an event of the chat bridge into a new case as the user found by email, and posts the outcome back. Nobody is
- * ever created: the email must match exactly one user. Every refusal or failure ends in a message, never in silence.
+ * Turns a chat bridge event into a new case as the user found by email, in the namespace whose external id is the signed
+ * `tenant.id`, and posts the outcome back. Nobody is ever created. Every refusal or failure ends in a posted message.
  *
- * Known limits: see `agentos/docs/chat-bridge.md` (Known limits) for deduplication. A case still running when the watch
- * ends gets the still-running text; its real answer is never posted (the bridge closes the event after 5 minutes) and
- * stays on the web. Logs carry ids only: never message text, an email or a secret.
+ * Refusals come in this order: tenant id, user, namespace, READ, usable default agent. An unknown tenant and a missing
+ * READ share one text on purpose (no namespace enumeration); the agent check comes last, so its own text reveals nothing.
+ *
+ * A cost hold keeps the case RUNNING and writes no event, so [RunCostService] is the only way to tell it from a busy run;
+ * the watch asks after each 2 s slice. Known limits: `agentos/docs/chat-bridge.md`. Logs carry ids only: never message
+ * text, an email, a secret or a raw tenant id.
  */
 @Service
 @ConditionalOnProperty(prefix = "agentos.chat-bridge", name = ["enabled"], havingValue = "true")
 class ChatBridgeEventProcessor(
     private val userService: UserService,
     private val permissionService: PermissionService,
-    private val agentConfigService: AgentConfigService,
+    private val namespaceService: NamespaceService,
+    private val defaultAgentResolver: DefaultAgentResolver,
     private val userSessionContextResolver: UserSessionContextResolver,
     private val caseService: CaseService,
     private val caseEventService: CaseEventService,
+    private val runCostService: RunCostService,
     private val caseListUpdateBroadcaster: NamespaceCaseListUpdateBroadcaster,
     private val answerClient: ChatBridgeAnswerClient,
     private val properties: ChatBridgeProperties,
@@ -64,10 +72,9 @@ class ChatBridgeEventProcessor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
-    /**
-     * Event ids already accepted. Time comes from [clock], so that tests can move it. `internal` for the tests, which
-     * call `cleanUp()` to run the pending maintenance in their own thread.
-     */
+    private val texts = ChatBridgeTexts(properties.productName, properties.assistantName)
+
+    /** Event ids already accepted. Time comes from [clock] so that tests can move it; `internal` for their `cleanUp()`. */
     internal val seen: Cache<String, Boolean> =
         Caffeine
             .newBuilder()
@@ -99,7 +106,7 @@ class ChatBridgeEventProcessor(
         if (isNew) {
             scope.launch { process(event) }
         } else {
-            logger.info { "[ChatBridge] event ${loggableId(eventId)} already accepted, skipped" }
+            logger.debug { "[ChatBridge] event ${loggableId(eventId)} already accepted, skipped" }
         }
         return isNew
     }
@@ -107,31 +114,45 @@ class ChatBridgeEventProcessor(
     /** Does the work of one accepted event and posts exactly one answer. `internal` so that tests skip the launch. */
     internal suspend fun process(event: ChatBridgeEvent) {
         val eventId = event.eventId.orEmpty()
+        val id = loggableId(eventId)
         var startedCaseId: UUID? = null
+        var startedLink: String? = null
         try {
-            val user = findUsers(event).singleOrNull()
-            val agentName = user?.takeIf { readsNamespace(it) }?.let { deployedAgentName(it) }
-            when {
-                user == null -> post(eventId, null, ChatBridgeTexts.ACCOUNT_NOT_FOUND)
-                agentName == null -> post(eventId, null, ChatBridgeTexts.ACCESS_DENIED)
-                else -> {
-                    val context = resolveContext(user)
-                    when {
-                        context == null -> post(eventId, null, ChatBridgeTexts.ERROR)
-                        else -> {
-                            val case = createAndSend(user, agentName, event.input?.text.orEmpty(), context.sessionContext)
-                            startedCaseId = case.id
-                            post(eventId, case.id, ChatBridgeTexts.render(awaitOutcome(case.id), linkTo(case.id)))
-                        }
-                    }
-                }
+            // Before any lookup: it keeps a personal namespace ("user:<id>") out of reach and spares the database.
+            val tenantId = event.tenant?.id?.takeIf { TENANT_ID.matches(it) }
+            if (tenantId == null) {
+                logger.warn { "[ChatBridge] event $id refused: tenant" }
+                return post(eventId, null, texts.bridgeMisconfigured)
             }
+            val user = findUsers(event).singleOrNull()
+            if (user == null) {
+                logger.debug { "[ChatBridge] event $id refused: user" }
+                return post(eventId, null, texts.accountNotFound)
+            }
+            val namespace = namespaceService.findByExternalId(tenantId)
+            if (namespace == null) {
+                logger.warn { "[ChatBridge] event $id refused: unknown namespace" }
+                return post(eventId, null, texts.accessDenied)
+            }
+            if (!readsNamespace(user, namespace)) {
+                logger.debug { "[ChatBridge] event $id refused: no read access" }
+                return post(eventId, null, texts.accessDenied)
+            }
+            if (defaultAgentResolver.resolve(namespace.id, user.id).agentName == null) {
+                logger.warn { "[ChatBridge] event $id refused: no usable agent" }
+                return post(eventId, null, texts.noAgent)
+            }
+            val context = resolveContext(user, namespace.id) ?: return post(eventId, null, texts.error)
+            val case = createAndSend(user, namespace.id, event.input?.text.orEmpty(), context.sessionContext)
+            startedCaseId = case.id
+            startedLink = linkTo(namespace, case.id)
+            post(eventId, case.id, texts.render(awaitOutcome(case.id), startedLink))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.error { "[ChatBridge] event ${loggableId(eventId)} failed (${e::class.java.simpleName}), case=$startedCaseId" }
-            logger.debug(e) { "[ChatBridge] stack trace of the failure of event ${loggableId(eventId)}" }
-            post(eventId, startedCaseId, ChatBridgeTexts.withLink(ChatBridgeTexts.ERROR, startedCaseId?.let { linkTo(it) }))
+            logger.error { "[ChatBridge] event $id failed (${e::class.java.simpleName}), case=$startedCaseId" }
+            logger.debug(e) { "[ChatBridge] stack trace of the failure of event $id" }
+            post(eventId, startedCaseId, texts.withLink(texts.error, startedLink))
         }
     }
 
@@ -144,30 +165,23 @@ class ChatBridgeEventProcessor(
             ?.let { userService.findActiveByEmail(it) }
             .orEmpty()
 
-    private fun readsNamespace(user: User): Boolean =
+    private fun readsNamespace(
+        user: User,
+        namespace: Namespace,
+    ): Boolean =
         permissionService.hasPermission(
             userId = user.id.toString(),
             entityType = EntityType.NAMESPACE,
-            entityId = namespaceId().toString(),
+            entityId = namespace.id.toString(),
             action = Action.READ,
         )
 
-    /**
-     * The canonical name of the configured agent when it is deployed to [user]. The lookup is a prefix match, hence the
-     * exact filter.
-     */
-    private fun deployedAgentName(user: User): String? =
-        agentConfigService
-            .findDeployedByNamespaceIdAndUserIdAndName(
-                namespaceId = namespaceId(),
-                userId = user.id,
-                agentName = properties.agentName,
-            ).firstOrNull { it.name.equals(properties.agentName, ignoreCase = true) }
-            ?.name
-
     /** The session context of the user, or null on failure: no case is created then. */
-    private fun resolveContext(user: User): ResolvedContext? =
-        when (val result = userSessionContextResolver.resolve(user.externalId, namespaceId())) {
+    private fun resolveContext(
+        user: User,
+        namespaceId: UUID,
+    ): ResolvedContext? =
+        when (val result = userSessionContextResolver.resolve(user.externalId, namespaceId)) {
             is UserContextResult.Success ->
                 ResolvedContext(
                     userSessionContextResolver.mergePreferredLanguage(
@@ -195,19 +209,19 @@ class ChatBridgeEventProcessor(
      */
     private fun createAndSend(
         user: User,
-        agentName: String,
+        namespaceId: UUID,
         text: String,
         sessionContext: Map<String, Any?>?,
     ): Case {
         // Explicit: null would inherit the namespace's worktree automation, which a chat message must not.
-        val case = caseService.create(Case(namespaceId = namespaceId(), title = titleOf(text)), worktree = false)
+        val case = caseService.create(Case(namespaceId = namespaceId, title = titleOf(text)), worktree = false)
         try {
             permissionService.grantPermission(user.id.toString(), EntityType.CASE, case.id.toString(), PermissionRelation.ADMIN)
             caseListUpdateBroadcaster.publishCaseCreated(case.namespaceId)
             caseService.addMessage(
                 caseId = case.id,
                 actor = Actor(id = user.id.toString(), displayName = user.displayName(), role = ActorRole.USER),
-                content = listOf(MessageContent.Text("@$agentName $text")),
+                content = listOf(MessageContent.Text(text)),
                 sessionContext = sessionContext,
             )
         } catch (e: Exception) {
@@ -219,17 +233,15 @@ class ChatBridgeEventProcessor(
                 }
             throw e
         }
-        logger.info { "[ChatBridge] case ${case.id} started for user ${user.id}" }
+        logger.debug { "[ChatBridge] case ${case.id} started for user ${user.id}" }
         return case
     }
 
-    private fun titleOf(text: String): String = text.trim().replace(WHITESPACE, " ").take(MAX_TITLE_LENGTH)
+    private fun titleOf(text: String): String = text.trim().replace(SEVERAL_WHITESPACES, " ").take(MAX_TITLE_LENGTH)
 
     /**
-     * Waits for the first turn of [caseId] to hand back, then decides what to say ([decideOutcome]).
-     *
-     * Only IDLE or a terminal status ends the wait: CREATED and PENDING mean the turn has not started yet, since the
-     * run is launched asynchronously. A run held at its cost threshold ends the wait at once.
+     * Waits for the first turn of [caseId] to hand back, then decides what to say ([decideOutcome]). Only IDLE or a
+     * terminal status ends the wait: CREATED and PENDING mean the run, launched asynchronously, has not started yet.
      */
     private suspend fun awaitOutcome(caseId: UUID): Outcome {
         val runtime = caseService.findActiveRuntime(caseId)
@@ -255,18 +267,22 @@ class ChatBridgeEventProcessor(
             val slice = minOf(remainingMs, WATCH_SLICE_MS)
             handedBack = withTimeoutOrNull(slice) { runtime.statusFlow.first { it == CaseStatus.IDLE || it.isTerminal() } }
             remainingMs -= slice
-            if (handedBack == null) costPaused = caseService.isCostPaused(caseId)
+            if (handedBack == null) costPaused = runCostService.isPaused(caseId)
         }
         return (handedBack ?: runtime.statusFlow.value) to costPaused
     }
 
-    /** The link of the case on the web, or null without a web base URL. */
-    private fun linkTo(caseId: UUID): String? =
-        properties.webBaseUrl
+    /** The link of the case on the web, or null without a configured template. */
+    private fun linkTo(
+        namespace: Namespace,
+        caseId: UUID,
+    ): String? =
+        properties.caseLinkTemplate
             .trim()
-            .trimEnd('/')
             .takeIf { it.isNotEmpty() }
-            ?.let { "$it/agentos/home?ns=${namespaceId()}&case=$caseId" }
+            ?.replace(ChatBridgeProperties.CASE_ID_PLACEHOLDER, caseId.toString())
+            ?.replace(ChatBridgeProperties.NAMESPACE_ID_PLACEHOLDER, namespace.id.toString())
+            ?.replace(ChatBridgeProperties.NAMESPACE_EXTERNAL_ID_PLACEHOLDER, namespace.externalId.orEmpty())
 
     /** Posts one answer. Never throws: a failure of the bridge never reaches the case. */
     private fun post(
@@ -284,15 +300,15 @@ class ChatBridgeEventProcessor(
         }
     }
 
-    /** Validated at startup: an enabled bridge always has one. */
-    private fun namespaceId(): UUID = checkNotNull(properties.namespaceId) { "agentos.chat-bridge.namespace-id is not set" }
-
     companion object : KLogging() {
         private const val MAX_TITLE_LENGTH = 80
 
         /** The watch checks the cost pause this often. */
         private const val WATCH_SLICE_MS = 2_000L
 
-        private val WHITESPACE = Regex("\\s+")
+        private val SEVERAL_WHITESPACES = Regex("\\s+")
+
+        /** The tenant id of the bridge contract, matched whole and as received. */
+        private val TENANT_ID = Regex("^[A-Za-z0-9._-]{1,64}$")
     }
 }

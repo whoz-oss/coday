@@ -22,7 +22,7 @@ import java.util.UUID
  * controller; a filter that compares the raw URI would auto-create the user of `X-External-User-Id` first. MockMvc does
  * not reproduce this.
  *
- * Auth mode, where the header resolves and creates a user. The control (an ordinary endpoint does create its user)
+ * Auth mode, where the header resolves and creates a user; the control (an ordinary endpoint does create its user)
  * proves the harness reaches the filter.
  */
 @SpringBootTest(
@@ -33,8 +33,6 @@ import java.util.UUID
         "agentos.chat-bridge.inbound-token=path-test-inbound-token",
         "agentos.chat-bridge.signing-secret=path-test-signing-secret-0123456789abcdef",
         "agentos.chat-bridge.answer-url=http://localhost:9/product/answers",
-        "agentos.chat-bridge.namespace-id=10000000-0000-0000-0000-000000000002",
-        "agentos.chat-bridge.agent-name=Astra",
     ],
 )
 @ActiveProfiles("test", "embedded-neo4j")

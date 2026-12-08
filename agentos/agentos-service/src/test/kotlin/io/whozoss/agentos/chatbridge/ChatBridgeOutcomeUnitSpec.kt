@@ -2,6 +2,7 @@ package io.whozoss.agentos.chatbridge
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
@@ -29,6 +30,7 @@ import java.util.UUID
  */
 class ChatBridgeOutcomeUnitSpec :
     StringSpec({
+        val texts = ChatBridgeTexts(product = "Whoz", assistant = "Astra")
         val namespaceId = UUID.randomUUID()
         val caseId = UUID.randomUUID()
         val agentId = UUID.randomUUID()
@@ -158,7 +160,7 @@ class ChatBridgeOutcomeUnitSpec :
         "a pending confirmation with no agent text still asks, with a fixed sentence" {
             val outcome = idle(userMessage("delete the report"), selected, pending(), finished)
 
-            outcome shouldBe Outcome.Question(ChatBridgeTexts.CONFIRMATION_FALLBACK)
+            outcome shouldBe Outcome.Question(null)
         }
 
         "a resolved confirmation is not a question" {
@@ -236,8 +238,8 @@ class ChatBridgeOutcomeUnitSpec :
                 "Which room?\n\nAstra needs your answer to continue. You'll find this conversation in Astra on Whoz.\n" +
                     "Conversation history isn't available in chat yet: each message starts a new conversation."
 
-            ChatBridgeTexts.render(outcome, link = null) shouldBe sentence
-            ChatBridgeTexts.render(outcome, link = link) shouldBe "$sentence\n$link"
+            texts.render(outcome, link = null) shouldBe sentence
+            texts.render(outcome, link = link) shouldBe "$sentence\n$link"
         }
 
         "a case in error or killed is a failure, whatever it recorded" {
@@ -279,55 +281,92 @@ class ChatBridgeOutcomeUnitSpec :
                     Outcome.StillRunning,
                 )
 
-            outcomes.forEach { ChatBridgeTexts.render(it, link = null).isNotBlank() shouldBe true }
+            outcomes.forEach { texts.render(it, link = null).isNotBlank() shouldBe true }
         }
 
-        "a failure and a cost limit render the error sentence exactly, with the link on its own line after it" {
+        "a failure renders the error sentence exactly, with the link on its own line after it" {
             val link = "https://astra.example.com/agentos/home?ns=n&case=c"
             val sentence = "Astra couldn't process your request. Please try again, or find the conversation in Astra on Whoz."
 
-            listOf(Outcome.Failed, Outcome.CostLimit).forEach { outcome ->
-                ChatBridgeTexts.render(outcome, link = null) shouldBe sentence
-                ChatBridgeTexts.render(outcome, link = link) shouldBe "$sentence\n$link"
-            }
+            texts.render(Outcome.Failed, link = null) shouldBe sentence
+            texts.render(Outcome.Failed, link = link) shouldBe "$sentence\n$link"
+        }
+
+        "a cost limit renders its own derived sentence, not the error, with the link on its own line after it" {
+            val link = "https://astra.example.com/agentos/home?ns=n&case=c"
+            val sentence =
+                "Astra paused this request: it reached its cost limit. " +
+                    "You can continue it in Astra on Whoz, or send a new message to start a new conversation."
+
+            texts.render(Outcome.CostLimit, link = null) shouldBe sentence
+            texts.render(Outcome.CostLimit, link = link) shouldBe "$sentence\n$link"
+            texts.render(Outcome.CostLimit, link = null) shouldNotBe texts.render(Outcome.Failed, link = null)
         }
 
         "a case still running renders the derived still-running sentence exactly, with the link on its own line after it" {
             val link = "https://astra.example.com/agentos/home?ns=n&case=c"
             val sentence = "Astra is still working on your request. You'll find the answer in Astra on Whoz."
 
-            ChatBridgeTexts.render(Outcome.StillRunning, link = null) shouldBe sentence
-            ChatBridgeTexts.render(Outcome.StillRunning, link = link) shouldBe "$sentence\n$link"
+            texts.render(Outcome.StillRunning, link = null) shouldBe sentence
+            texts.render(Outcome.StillRunning, link = link) shouldBe "$sentence\n$link"
         }
 
         "the answer of the agent is posted as written, never with a link" {
-            ChatBridgeTexts.render(Outcome.Answer("You have 3 missions."), link = "https://astra.example.com/x") shouldBe
+            texts.render(Outcome.Answer("You have 3 missions."), link = "https://astra.example.com/x") shouldBe
                 "You have 3 missions."
         }
 
         "the confirmation fallback is derived, and is followed by the invitation to continue" {
-            ChatBridgeTexts.render(Outcome.Question(ChatBridgeTexts.CONFIRMATION_FALLBACK), link = null) shouldBe
+            texts.render(Outcome.Question(null), link = null) shouldBe
                 "Astra needs your confirmation to continue.\n\n" +
                 "Astra needs your answer to continue. You'll find this conversation in Astra on Whoz.\n" +
                 "Conversation history isn't available in chat yet: each message starts a new conversation."
         }
 
-        "the work-in-progress notice is a derived constant, and only a question carries it" {
-            ChatBridgeTexts.WIP_NOTICE shouldBe "Conversation history isn't available in chat yet: each message starts a new conversation."
+        "the work-in-progress notice is a derived text, and only a question carries it" {
+            texts.wipNotice shouldBe "Conversation history isn't available in chat yet: each message starts a new conversation."
             listOf(Outcome.Answer("a"), Outcome.Failed, Outcome.CostLimit, Outcome.StillRunning).forEach {
-                ChatBridgeTexts.render(it, link = "https://astra.example.com/x").contains(ChatBridgeTexts.WIP_NOTICE) shouldBe false
+                texts.render(it, link = "https://astra.example.com/x").contains(texts.wipNotice) shouldBe false
             }
         }
 
         // Literal copies of the sentences of WZ-36398: rewording one of them must fail the build, not pass silently.
-        "the four sentences of the ticket are unchanged, character for character" {
-            ChatBridgeTexts.ACCOUNT_NOT_FOUND shouldBe
-                "I couldn't find a Whoz account matching your email address. Open Astra in Whoz once, or contact your Whoz administrator."
-            ChatBridgeTexts.ACCESS_DENIED shouldBe
+        "the four sentences of the ticket are unchanged, character for character, with user for account" {
+            texts.accountNotFound shouldBe
+                "I couldn't find a Whoz user matching your email address. Open Astra in Whoz once, or contact your Whoz administrator."
+            texts.accessDenied shouldBe
                 "You don't have access to Astra in this Whoz workspace. Please contact your Whoz administrator."
-            ChatBridgeTexts.CONTINUE_ON_WEB shouldBe
+            texts.continueOnWeb shouldBe
                 "Astra needs your answer to continue. You'll find this conversation in Astra on Whoz."
-            ChatBridgeTexts.ERROR shouldBe
+            texts.error shouldBe
                 "Astra couldn't process your request. Please try again, or find the conversation in Astra on Whoz."
+            texts.bridgeMisconfigured shouldBe
+                "This chat integration is not configured correctly. Please contact your Whoz administrator."
+            texts.noAgent shouldBe
+                "No Astra agent is available for you in this Whoz workspace yet. Please contact your Whoz administrator."
+        }
+
+        "the product and assistant names are substituted in every sentence, and only there" {
+            val custom = ChatBridgeTexts(product = "Acme", assistant = "Max")
+
+            custom.accountNotFound shouldBe
+                "I couldn't find a Acme user matching your email address. Open Max in Acme once, or contact your Acme administrator."
+            custom.accessDenied shouldBe
+                "You don't have access to Max in this Acme workspace. Please contact your Acme administrator."
+            custom.costLimit shouldBe
+                "Max paused this request: it reached its cost limit. " +
+                "You can continue it in Max on Acme, or send a new message to start a new conversation."
+            custom.stillRunning shouldBe "Max is still working on your request. You'll find the answer in Max on Acme."
+            custom.noAgent shouldBe "No Max agent is available for you in this Acme workspace yet. Please contact your Acme administrator."
+            listOf(custom.accountNotFound, custom.accessDenied, custom.continueOnWeb, custom.error, custom.stillRunning, custom.costLimit, custom.noAgent)
+                .forEach { (it.contains("Whoz") || it.contains("Astra")) shouldBe false }
+        }
+
+        "a text written by the agent is never altered, whatever it contains" {
+            val custom = ChatBridgeTexts(product = "Acme", assistant = "Max")
+            val written = "Whoz and Astra say {product} {assistant} \$1"
+
+            custom.render(Outcome.Answer(written), link = null) shouldBe written
+            custom.render(Outcome.Question(written), link = null).startsWith(written) shouldBe true
         }
     })

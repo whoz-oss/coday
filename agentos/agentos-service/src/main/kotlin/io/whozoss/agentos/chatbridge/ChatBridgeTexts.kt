@@ -1,35 +1,46 @@
 package io.whozoss.agentos.chatbridge
 
 /**
- * The texts AgentOS itself writes to a chat user, English only for now.
+ * The texts AgentOS itself writes to a chat user, English only for now. [product] and [assistant] are substituted when
+ * the sentences are built, never over a final text, so that a text written by the agent is never altered.
  *
- * [ACCOUNT_NOT_FOUND], [ACCESS_DENIED], [CONTINUE_ON_WEB] and [ERROR] are the wording of WZ-36398, verbatim: do not
- * reword them. [STILL_RUNNING], [CONFIRMATION_FALLBACK] and [WIP_NOTICE] are derived (no ticket wording) and may be
- * replaced. A case link never changes a sentence: [withLink] adds it on its own line after the full sentence.
+ * [accountNotFound], [accessDenied], [continueOnWeb] and [error] are the wording of WZ-36398 (with "user" for
+ * "account"): do not reword them. The others are derived and may be replaced.
  */
-object ChatBridgeTexts {
-    const val ACCOUNT_NOT_FOUND =
-        "I couldn't find a Whoz account matching your email address. Open Astra in Whoz once, or contact your Whoz administrator."
+class ChatBridgeTexts(
+    product: String,
+    assistant: String,
+) {
+    val accountNotFound =
+        "I couldn't find a $product user matching your email address. Open $assistant in $product once, or contact your $product administrator."
 
-    const val ACCESS_DENIED = "You don't have access to Astra in this Whoz workspace. Please contact your Whoz administrator."
+    val accessDenied = "You don't have access to $assistant in this $product workspace. Please contact your $product administrator."
 
     /** Posted after the text of a question, separated by a blank line. */
-    const val CONTINUE_ON_WEB = "Astra needs your answer to continue. You'll find this conversation in Astra on Whoz."
+    val continueOnWeb = "$assistant needs your answer to continue. You'll find this conversation in $assistant on $product."
 
-    const val ERROR = "Astra couldn't process your request. Please try again, or find the conversation in Astra on Whoz."
+    val error = "$assistant couldn't process your request. Please try again, or find the conversation in $assistant on $product."
 
-    /**
-     * Derived. [ERROR] would be wrong here: "Please try again" would start a second case while the first still runs.
-     */
-    const val STILL_RUNNING = "Astra is still working on your request. You'll find the answer in Astra on Whoz."
+    val bridgeMisconfigured = "This chat integration is not configured correctly. Please contact your $product administrator."
 
-    /** Derived. Said when Astra waits for a confirmation and wrote no text to explain it. */
-    const val CONFIRMATION_FALLBACK = "Astra needs your confirmation to continue."
+    /** Derived. No default agent configured and not deployed to the user cannot be told apart. */
+    val noAgent = "No $assistant agent is available for you in this $product workspace yet. Please contact your $product administrator."
+
+    /** Derived. Not [error]: "Please try again" would start a second case while the first still runs. */
+    val stillRunning = "$assistant is still working on your request. You'll find the answer in $assistant on $product."
+
+    /** Derived. A new message starts a new case, hence the offer. */
+    val costLimit =
+        "$assistant paused this request: it reached its cost limit. " +
+            "You can continue it in $assistant on $product, or send a new message to start a new conversation."
+
+    /** Derived. Said when the assistant waits for a confirmation and wrote no text. */
+    val confirmationFallback = "$assistant needs your confirmation to continue."
 
     /** Derived and temporary: remove it once a chat thread can continue a conversation. */
-    const val WIP_NOTICE = "Conversation history isn't available in chat yet: each message starts a new conversation."
+    val wipNotice = "Conversation history isn't available in chat yet: each message starts a new conversation."
 
-    /** [sentence] as it is, then [link] on its own line when there is one. */
+    /** [sentence] as it is, then [link] on its own line: a link never changes a sentence. */
     fun withLink(
         sentence: String,
         link: String?,
@@ -42,9 +53,9 @@ object ChatBridgeTexts {
     ): String =
         when (outcome) {
             is Outcome.Answer -> outcome.markdown
-            is Outcome.Question -> withLink("${outcome.markdown}\n\n$CONTINUE_ON_WEB\n$WIP_NOTICE", link)
-            // The ticket has no wording for the cost limit: it reads as the error.
-            Outcome.Failed, Outcome.CostLimit -> withLink(ERROR, link)
-            Outcome.StillRunning -> withLink(STILL_RUNNING, link)
+            is Outcome.Question -> withLink("${outcome.markdown ?: confirmationFallback}\n\n$continueOnWeb\n$wipNotice", link)
+            Outcome.Failed -> withLink(error, link)
+            Outcome.CostLimit -> withLink(costLimit, link)
+            Outcome.StillRunning -> withLink(stillRunning, link)
         }
 }

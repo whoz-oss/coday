@@ -2,13 +2,11 @@ package io.whozoss.agentos.chatbridge
 
 import org.springframework.boot.context.properties.ConfigurationProperties
 import java.net.URI
-import java.util.UUID
 
 /**
  * Settings of the chat bridge, under `agentos.chat-bridge`; off by default. See agentos/docs/chat-bridge.md.
  *
- * The namespace, the agent and the answer URL live here and nowhere else: a request cannot choose them. [toString]
- * hides the secrets so that no log line leaks them.
+ * The answer URL lives here and nowhere else: a request cannot choose it. [toString] hides the secrets.
  */
 @ConfigurationProperties(prefix = "agentos.chat-bridge")
 data class ChatBridgeProperties(
@@ -16,10 +14,11 @@ data class ChatBridgeProperties(
     val inboundToken: String = "",
     val signingSecret: String = "",
     val answerUrl: String = "",
-    val namespaceId: UUID? = null,
-    val agentName: String = "",
-    /** Origin of the web app: when set, answers that point to the web carry the case link. */
-    val webBaseUrl: String = "",
+    /** Names used in the texts of [ChatBridgeTexts]. */
+    val productName: String = "Whoz",
+    val assistantName: String = "Astra",
+    /** Link of a case on the web: `{caseId}` required, `{namespaceId}` and `{namespaceExternalId}` optional. Empty: no link. */
+    val caseLinkTemplate: String = "",
     /** Must stay below the 300 s after which the bridge stops waiting for an answer. */
     val watchTimeoutSeconds: Long = 270,
     val answerTimeoutMs: Long = 5_000,
@@ -27,10 +26,7 @@ data class ChatBridgeProperties(
     val dedupTtlMinutes: Long = 60,
     val dedupMaxEntries: Int = 10_000,
 ) {
-    /**
-     * Fails fast, naming the missing or invalid settings. Never prints a value: a secret must not reach a log through
-     * this error.
-     */
+    /** Fails fast, naming the missing or invalid settings. Never prints a value: a secret must not reach a log. */
     fun requireConfigured() {
         val problems =
             buildList {
@@ -46,8 +42,12 @@ data class ChatBridgeProperties(
                     answerUrl.isBlank() -> add("answer-url is not set")
                     !isHttpUrl(answerUrl) -> add("answer-url is not an http(s) URL")
                 }
-                if (namespaceId == null) add("namespace-id is not set")
-                if (agentName.isBlank()) add("agent-name is not set")
+                if (productName.isBlank()) add("product-name is blank")
+                if (assistantName.isBlank()) add("assistant-name is blank")
+                // Not parsed as a URI: the braces of a placeholder are not legal URI characters.
+                if (caseLinkTemplate.isNotBlank() && !(HTTP_PREFIX.containsMatchIn(caseLinkTemplate) && CASE_ID_PLACEHOLDER in caseLinkTemplate)) {
+                    add("case-link-template must be an http(s) URL containing $CASE_ID_PLACEHOLDER")
+                }
                 if (watchTimeoutSeconds <= 0) add("watch-timeout-seconds must be positive")
             }
         check(problems.isEmpty()) {
@@ -62,10 +62,14 @@ data class ChatBridgeProperties(
 
     companion object {
         const val MIN_SIGNING_SECRET_LENGTH = 32
+        const val CASE_ID_PLACEHOLDER = "{caseId}"
+        private val HTTP_PREFIX = Regex("^https?://[^/\\s]", RegexOption.IGNORE_CASE)
+        const val NAMESPACE_ID_PLACEHOLDER = "{namespaceId}"
+        const val NAMESPACE_EXTERNAL_ID_PLACEHOLDER = "{namespaceExternalId}"
     }
 
-    /** Hides the token, the secret and the URL: this object is the one most likely to be printed by mistake. */
+    /** Hides the token, the secret and the URLs; the case link template is not printed either. */
     override fun toString(): String =
-        "ChatBridgeProperties(enabled=$enabled, namespaceId=$namespaceId, agentName=$agentName, " +
+        "ChatBridgeProperties(enabled=$enabled, productName=$productName, assistantName=$assistantName, " +
             "inboundToken=<hidden>, signingSecret=<hidden>, answerUrl=<hidden>)"
 }

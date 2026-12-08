@@ -12,7 +12,6 @@ import java.net.ServerSocket
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
-import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -64,8 +63,6 @@ class HttpChatBridgeAnswerClientUnitSpec :
                         inboundToken = "t",
                         signingSecret = secret,
                         answerUrl = url,
-                        namespaceId = UUID.randomUUID(),
-                        agentName = "Astra",
                         answerTimeoutMs = 2_000,
                     ),
                 objectMapper = objectMapper,

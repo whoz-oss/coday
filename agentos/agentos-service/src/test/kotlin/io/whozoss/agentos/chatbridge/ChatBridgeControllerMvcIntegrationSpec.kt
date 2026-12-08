@@ -28,8 +28,7 @@ import java.time.Instant
  * The endpoint of the chat bridge through the whole web stack (security chain, authentication filter, controller), with
  * the processor mocked: who is let in, what is acknowledged with which status, and what reaches the processor.
  *
- * A bridge request must not create a user. A control request to another endpoint shows the user count can move, so that
- * "no user" is not the vacuous result of a counter that never changes.
+ * A bridge request must not create a user; a control request to another endpoint shows the user count can move.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.MOCK,
@@ -38,8 +37,6 @@ import java.time.Instant
         "agentos.chat-bridge.inbound-token=test-inbound-token",
         "agentos.chat-bridge.signing-secret=test-signing-secret-0123456789abcdef",
         "agentos.chat-bridge.answer-url=http://localhost:9/product/answers",
-        "agentos.chat-bridge.namespace-id=10000000-0000-0000-0000-000000000001",
-        "agentos.chat-bridge.agent-name=Astra",
     ],
 )
 @AutoConfigureMockMvc
@@ -235,7 +232,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
 
             send(hostile).andExpect(status().isAccepted)
 
-            // The event type has no field for any of them, so the processor cannot see them.
+            // The event type has no such fields, so the processor cannot see them.
             ChatBridgeEvent::class.java.declaredFields.map { it.name }.toSet().intersect(
                 setOf("answerUrl", "callbackUrl", "namespaceId", "agentName"),
             ) shouldBe emptySet()
@@ -301,6 +298,18 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
         "the path of the bridge is the one of the exemption of the authentication filter" {
             ChatBridgePaths.EVENTS_PATH shouldBe "/api/integrations/chat-bridge/events"
             ChatBridgePaths.EVENTS_PATH.startsWith(ChatBridgePaths.BASE_PATH_PREFIX) shouldBe true
+        }
+
+        "the namespace is the signed tenant id: the unsigned External-Id header, whatever it says, changes nothing" {
+            val event = slot<ChatBridgeEvent>()
+            every { bridgeEventProcessor.accept(capture(event)) } returns true
+
+            send(
+                message(extra = ""","tenant":{"id":"acme-42"}"""),
+                extraHeaders = mapOf("X-Lumisdata-External-Id" to "other-customer"),
+            ).andExpect(status().isAccepted)
+
+            event.captured.tenant?.id shouldBe "acme-42"
         }
 
         "no id of user is invented: the processor receives the event as the bridge sent it, nothing else" {

@@ -21,8 +21,8 @@ import java.time.Instant
  * 401: bad or missing token or signature, stale timestamp, or a body over [MAX_BODY_BYTES] (checked first, before any
  * HMAC). 400: no `eventId`. 204: anything but a text `MESSAGE`. 202: otherwise, a repeat included.
  *
- * It authenticates the bridge, not a user: no `@PreAuthorize`, no identity header, no user ever created. The
- * authentication filter skips this path ([ChatBridgePaths]) for the same reason.
+ * It authenticates the bridge, not a user: no `@PreAuthorize`, no identity header, no user ever created.
+ * [ChatBridgePaths] exempts it from the authentication filter. `X-Lumisdata-External-Id` is unsigned and never read.
  */
 @RestController
 @RequestMapping(ChatBridgePaths.BASE_PATH)
@@ -51,7 +51,7 @@ class ChatBridgeController(
             }
         return when {
             rejection != null -> {
-                logger.info { "[ChatBridge] rejected: $rejection" }
+                logger.debug { "[ChatBridge] rejected: $rejection" }
                 ResponseEntity.status(HttpStatus.UNAUTHORIZED).build<Void>()
             }
 
@@ -95,7 +95,7 @@ class ChatBridgeController(
         try {
             objectMapper.readValue(rawBody, ChatBridgeEvent::class.java)
         } catch (e: Exception) {
-            logger.info { "[ChatBridge] unreadable body (${e::class.java.simpleName})" }
+            logger.debug { "[ChatBridge] unreadable body (${e::class.java.simpleName})" }
             null
         }
 

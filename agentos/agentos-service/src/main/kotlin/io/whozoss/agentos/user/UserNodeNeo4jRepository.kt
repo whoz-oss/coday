@@ -77,18 +77,18 @@ interface UserNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     ): List<UserNode>
 
     /**
-     * Non-removed users whose email equals [email], case-insensitively; at most 2, enough to tell a unique match from
-     * an ambiguous one. [email] must already be trimmed, lower-cased and non-blank.
+     * Non-removed users whose stored email equals [email], which must be trimmed, lower-cased and non-blank like the stored
+     * ones ([UserNode.fromDomain]); at most 2. No `toLower` here: it would keep the `user_email` index from being used.
      */
     @Query(
         $$"""
             MATCH (u:User)
             WHERE (u.removed IS NULL OR u.removed = false)
-              AND toLower(coalesce(u.email, '')) = $email
+              AND u.email = $email
             RETURN u LIMIT 2
             """,
     )
-    fun findActiveByEmailIgnoreCase(email: String): List<UserNode>
+    fun findActiveByEmail(email: String): List<UserNode>
 
     /**
      * Count all non-removed users.

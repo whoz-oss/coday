@@ -17,15 +17,21 @@ sealed interface Outcome {
         val markdown: String,
     ) : Outcome
 
-    /** The agent waits for the user. Never answered through the bridge. */
+    /** The agent waits for the user; never answered through the bridge. [markdown] is null when the agent wrote no wording. */
     data class Question(
-        val markdown: String,
+        val markdown: String?,
     ) : Outcome
 
     /** Error, killed, or ended without any message of the agent. */
     data object Failed : Outcome
 
-    /** Held at its cost threshold, waiting for a human decision on the web. */
+    /**
+     * Held at its cost threshold, waiting for a human decision on the web; noticed within a few seconds, not at once.
+     * Known limits (details in `agentos/docs/chat-bridge.md`): a held run has no timeout and keeps its case RUNNING until
+     * someone continues or stops it on the web, the bridge does not stop it; its confirmation cannot yet be forwarded to
+     * the chat; a new message starts a new case with the same threshold; a restart's effect is unverified; a hold that
+     * starts in the last slice before the watch times out reads as [StillRunning].
+     */
     data object CostLimit : Outcome
 
     /** The watch ended while the agent was still working; the case goes on, on the web. */
@@ -71,7 +77,7 @@ private fun outcomeOfHandedBackTurn(events: List<CaseEvent>): Outcome {
     return when {
         pendingAt >= 0 -> {
             val wording = turn.drop(pendingAt + 1).firstOrNull { it.isAgentMessage() }?.let(::textOf)
-            Outcome.Question(wording ?: ChatBridgeTexts.CONFIRMATION_FALLBACK)
+            Outcome.Question(wording)
         }
 
         question != null -> Outcome.Question(renderQuestion(question))
