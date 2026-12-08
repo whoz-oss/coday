@@ -224,6 +224,8 @@ These rules govern **only this plugin's tools**. The write scopes are wider than
 
 OAuth URL variants are closed: any Auth Setting with a Google endpoint is governed by the Google policy and refused unless it is the exact registered connection (see `provider-domains` in [connection-policies.md](connection-policies.md)), and a third-party discovery document or redirect leading to a Google OAuth endpoint is refused. Still open: a relay that replays the token exchange server-side under a third-party domain (use `STRICT`, or block unapproved OAuth applications in the Google Workspace admin console), and Google secrets in a setting without an endpoint (API key, bearer token).
 
+OAuth URL variants are closed: any Auth Setting with a Google endpoint is governed by the Google policy and refused unless it is the exact registered connection (see `provider-domains` in [connection-policies.md](connection-policies.md)), and a third-party discovery document or redirect leading to a Google OAuth endpoint is refused. Still open: a relay that replays the token exchange server-side under a third-party domain (use `STRICT`, or block unapproved OAuth applications in the Google Workspace admin console), and Google secrets in a setting without an endpoint (API key, bearer token).
+
 ## Build and deploy
 
 ```bash
