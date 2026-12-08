@@ -1,29 +1,78 @@
 .card {
-  padding: 20px 22px;
+  --tone: var(--color-neutral-500);
+  --tone-text: var(--color-text-secondary);
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 6px;
+  border-left: 3px solid var(--tone);
 }
-.card--working {
-  border-color: var(--color-accent);
-  box-shadow: 0 10px 40px -18px color-mix(in srgb, var(--color-accent) 45%, transparent);
+.card--accent {
+  --tone: var(--color-accent);
+  --tone-text: var(--color-accent-700);
+}
+.card--amber {
+  --tone: var(--color-warning);
+  --tone-text: var(--sf-warning-text);
+}
+.card--red {
+  --tone: var(--color-error);
+  --tone-text: var(--sf-error-text);
+}
+.card--green {
+  --tone: var(--color-success);
+  --tone-text: var(--sf-success-text);
+}
+.card--neutral {
+  --tone: var(--color-neutral-500);
+  --tone-text: var(--color-text-secondary);
 }
 .card--destroyed {
   opacity: 0.8;
 }
 
-.head {
+/* The state line is the only coloured text of the card. */
+.state {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  color: var(--tone-text);
+  font-size: 13px;
+  font-weight: 600;
 }
+.state-icon {
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+  flex: 0 0 auto;
+}
+.state-label {
+  white-space: nowrap;
+}
+.state-step {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.age {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+
 .name {
   margin: 0;
-  font-family: var(--sf-mono);
-  font-size: 19px;
-  font-weight: 700;
-  color: var(--color-accent-700);
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   a {
     color: inherit;
     text-decoration: none;
@@ -33,122 +82,25 @@
   }
 }
 
-.meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-family: var(--sf-mono);
-  font-size: 13px;
-  color: var(--sf-text-muted);
-}
-.branch-icon {
-  width: 16px;
-  height: 16px;
-  font-size: 16px;
-  color: var(--color-accent);
-}
-.service-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 26px;
-  padding: 0 11px;
-  border-radius: var(--radius-pill, 0);
-  border: 1px solid var(--color-divider);
-  font-family: var(--sf-font);
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--sf-text-2);
-  text-decoration: none;
-  .dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--color-accent);
-  }
-  &:hover {
-    border-color: var(--color-accent);
-    color: var(--sf-text);
-  }
-
-  &--disabled {
-    opacity: 0.45;
-    cursor: default;
-    pointer-events: none;
-    .dot {
-      background: var(--sf-text-muted);
-    }
-  }
-}
-
-.created-at {
-  margin: 0;
-  font-size: 12px;
-  color: var(--sf-text-muted);
-  font-family: var(--sf-mono);
-  letter-spacing: 0.01em;
-}
-
-.run {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--radius-md, 0);
-  background: var(--color-surface-muted);
-  border: 1px solid var(--color-divider);
-}
-.failure-reason {
+.reason {
   margin: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: 13px;
-  color: var(--sf-error-text);
-}
-.run-notice {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-
-  // Defensive: a long label must be truncated, never overflow the card.
-  sf-status-chip {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
-.run-details {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-width: 0;
-}
-.run-steps {
-  min-width: 0;
-}
-.run-metrics {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  flex: 0 0 auto;
-}
-.goal {
-  margin: 0;
-  font-size: 14px;
   color: var(--color-text);
 }
+.reason--alert {
+  color: var(--tone-text);
+}
 
-.final-cost {
+.meta {
   margin: 0;
-  font-family: var(--sf-mono);
-  font-size: 13px;
-  color: var(--sf-text-muted);
-  b {
-    color: var(--sf-text);
-  }
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--color-text-secondary);
 }
 
 .actions {
@@ -157,25 +109,31 @@
   gap: 8px;
   padding-top: 2px;
 }
+.conversation {
+  color: var(--color-text);
+  border-color: var(--sf-outline-strong);
+  font-weight: 600;
+  .external {
+    width: 14px;
+    height: 14px;
+    font-size: 14px;
+    margin: 0 0 0 4px;
+  }
+}
+.conversation-wrap {
+  display: inline-flex;
+}
+.cta {
+  --mat-button-filled-container-color: var(--tone);
+  --mat-button-filled-label-text-color: var(--color-text-on-accent);
+}
 
 @media (max-width: 760px) {
   .card {
-    padding: 16px;
+    padding: 12px;
   }
 
-  .meta,
   .actions {
-    flex-wrap: wrap;
-  }
-
-  .run-details {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .run-metrics {
-    justify-content: flex-start;
     flex-wrap: wrap;
   }
 }

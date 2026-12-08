@@ -1,155 +1,98 @@
 @let r = run();
+@let v = view();
 <mat-card
   appearance="outlined"
   class="card"
+  [class]="'card--' + v.tone"
   role="region"
   [attr.aria-label]="'Run ' + r.title"
   [attr.data-run-id]="r.id"
-  [class.card--working]="r.status === 'working'"
-  [class.card--destroyed]="r.status === 'destroyed'"
+  [class.card--destroyed]="v.statusKey === 'destroyed'"
 >
-  <!-- Header: title, status, workflow type -->
-  <header class="head">
-    <h3 class="name">
-      <a [routerLink]="['/sessions', r.id]" [queryParams]="{ namespaceId: r.namespaceId }">{{ r.title }}</a>
-    </h3>
-
-    @if (r.status === 'destroyed') {
-      <sf-status-chip tone="neutral" dot>destroyed</sf-status-chip>
-    } @else {
-      @switch (r.run?.cardState) {
-        @case ('failed') {
-          <sf-status-chip tone="red" icon="close">failed</sf-status-chip>
-        }
-        @case ('blocked') {
-          <sf-status-chip tone="amber" icon="block">blocked</sf-status-chip>
-        }
-        @case ('waiting_human') {
-          <sf-status-chip tone="amber" icon="person_alert">waiting for human</sf-status-chip>
-        }
-        @case ('running') {
-          <sf-status-chip tone="blue" icon="progress_activity" spin>running</sf-status-chip>
-        }
-        @case ('succeeded') {
-          <sf-status-chip tone="green" icon="check">completed</sf-status-chip>
-        }
-        @default {
-          <sf-status-chip tone="neutral" icon="pause">waiting</sf-status-chip>
-        }
-      }
-    }
-
-    <span class="sf-spacer"></span>
-    @if (r.workflowType) {
-      <sf-status-chip tone="cyan" icon="polyline">{{ r.workflowType }}</sf-status-chip>
-    }
-  </header>
-
-  <!-- Meta: project › branch · ticket + service links -->
-  <div class="meta">
-    <mat-icon class="branch-icon" aria-hidden="true">account_tree</mat-icon>
-    <span class="sf-workflow">{{ r.project }}</span>
-    @if (r.branch) {
-      <span>›</span><span class="sf-workflow">{{ r.branch }}</span>
-    }
-    @if (r.ticket) {
-      <span>·</span>
-      <span
-        >ticket <span class="sf-workflow">{{ r.ticket }}</span></span
-      >
+  <!-- 1. State: the only coloured text of the card -->
+  <div class="state">
+    <mat-icon class="state-icon" aria-hidden="true" [class.sf-spin]="v.spinning">{{ v.stateIcon }}</mat-icon>
+    <span class="state-label">{{ v.stateLabel }}</span>
+    @if (v.stepLabel) {
+      <span class="state-step">· {{ v.stepLabel }}</span>
     }
     <span class="sf-spacer"></span>
-    <a class="service-link" [routerLink]="['/sessions', r.id]" [queryParams]="{ namespaceId: r.namespaceId }"
-      ><span class="dot"></span>Factory trace</a
-    >
+    @if (v.createdAt) {
+      <time class="age" [dateTime]="v.createdAt" [matTooltip]="v.createdAtTitle ?? ''">{{
+        v.createdAt | relativeTime
+      }}</time>
+    }
   </div>
 
-  <!-- Creation date -->
-  @if (r.createdAt) {
-    <p class="created-at">
-      Created on
-      <time [dateTime]="r.createdAt">{{ r.createdAt | date: 'MMM d, yyyy' }} at {{ r.createdAt | date: 'HH:mm' }}</time>
+  <!-- 2. Title -->
+  <h3 class="name">
+    <a [routerLink]="['/sessions', r.id]" [queryParams]="{ namespaceId: r.namespaceId }">{{ r.title }}</a>
+  </h3>
+
+  <!-- 3. Progress -->
+  <sf-run-progress [segments]="v.segments" [label]="v.progressLabel" />
+
+  <!-- 4. Reason (stop feedback, failure, exhausted budget or agent question) -->
+  @if (v.reason; as reason) {
+    <p
+      class="reason"
+      [class.reason--alert]="reason.kind === 'stop'"
+      [attr.role]="reason.kind === 'stop' ? 'alert' : 'status'"
+      [attr.data-stop-feedback]="reason.kind === 'stop' ? '' : null"
+      [title]="reason.text"
+    >
+      {{ reason.text }}
     </p>
   }
 
-  <!-- Run summary -->
-  @if (r.run; as summary) {
-    <section class="run" aria-label="Run summary">
-      @if (summary.status === 'running') {
-        @if (summary.correctionExhausted; as c) {
-          <div class="run-notice">
-            <sf-status-chip tone="amber" size="sm" icon="rule">
-              Budget exhausted ({{ c.cycleNumber }}/{{ c.maxCycles }}) · decision required · {{ c.triggeringStepId }}
-            </sf-status-chip>
-          </div>
-        } @else if (summary.waitingHuman) {
-          <div class="run-notice">
-            <sf-status-chip tone="amber" size="sm" icon="person_alert">
-              Waiting for reply{{ summary.currentPhase ? ' · ' + summary.currentPhase : '' }}
-            </sf-status-chip>
-          </div>
-        } @else {
-          <div class="run-notice">
-            <sf-status-chip tone="blue" size="sm" icon="progress_activity" spin>
-              running{{ summary.currentPhase ? ' · ' + summary.currentPhase : '' }}
-            </sf-status-chip>
-          </div>
-        }
-      }
-      @if (summary.failureReason) {
-        <p class="failure-reason" role="status" [title]="summary.failureReason">
-          {{ summary.failureReason }}
-        </p>
-      }
-      <div class="run-details">
-        <div class="run-steps">
-          <sf-step-dots [phases]="summary.phases" />
-        </div>
-        <div class="run-metrics" aria-label="Run metrics">
-          <sf-metric icon="paid" label="Run cost" [unknownCostCount]="summary.unknownCostCount">{{
-            summary.costUsd | usd: 4 : summary.unknownCostCount
-          }}</sf-metric>
-          <sf-metric icon="timer" label="Active time">{{ summary.durationSec | duration }}</sf-metric>
-          <sf-metric icon="link" label="Tokens">{{ summary.tokens | tokens }}</sf-metric>
-        </div>
-      </div>
-    </section>
-  } @else if (r.status === 'destroyed') {
-    <p class="final-cost">
-      Final cost · workflows <b>{{ r.finalCostUsd | usd }}</b>
-    </p>
-  }
+  <!-- 5. Meta: ticket, workflow, cost, duration -->
+  <p class="meta" [title]="v.metaTitle">{{ v.meta.join(' · ') }}</p>
 
-  <!-- Actions: always at the RUN level, targeted by run id -->
-  @if (r.status !== 'destroyed') {
-    <footer class="actions">
-      @if (canStop) {
-        <button mat-stroked-button class="sf-secondary" (click)="action.emit('stop')">{{ stopLabel }}</button>
-      }
-
-      @if (conversationLink) {
+  <!-- 6. Actions: always at the RUN level, targeted by run id -->
+  <footer class="actions">
+    @if (v.statusKey !== 'destroyed') {
+      @if (v.conversationUrl; as url) {
         <a
           mat-stroked-button
-          class="sf-secondary"
-          [href]="conversationLink"
+          class="conversation"
+          [href]="url"
           target="_blank"
           rel="noopener"
           title="Open the main AgentOS case of this run"
         >
           <mat-icon aria-hidden="true">forum</mat-icon><span class="label">Conversation</span>
+          <mat-icon class="external" aria-hidden="true">open_in_new</mat-icon>
         </a>
       } @else {
-        <button
-          mat-stroked-button
-          class="sf-secondary"
-          disabled
+        <!-- A disabled button gets no hover: the tooltip sits on the wrapper (and on the button for assistive tech). -->
+        <span
+          class="conversation-wrap"
           title="Main AgentOS case not created yet (the first agent step of this run has not started)"
         >
-          <mat-icon aria-hidden="true">forum</mat-icon><span class="label">Conversation</span>
-        </button>
+          <button
+            mat-stroked-button
+            class="conversation"
+            disabled
+            title="Main AgentOS case not created yet (the first agent step of this run has not started)"
+          >
+            <mat-icon aria-hidden="true">forum</mat-icon><span class="label">Conversation</span>
+            <mat-icon class="external" aria-hidden="true">open_in_new</mat-icon>
+          </button>
+        </span>
       }
+    }
 
-      @if (r.governed && !r.parentRunId) {
+    @if (v.contextualAction; as contextual) {
+      @if (contextual.kind === 'attention') {
+        <a
+          mat-flat-button
+          class="cta"
+          [routerLink]="['/sessions', r.id]"
+          [queryParams]="{ namespaceId: r.namespaceId }"
+          data-run-attention
+          >{{ contextual.label }}</a
+        >
+      } @else if (contextual.action === 'relaunch') {
         <button
           mat-stroked-button
           class="sf-secondary"
@@ -157,23 +100,52 @@
           data-run-relaunch
           title="Start a new independent run with the same workflow, ticket and instructions"
         >
-          <mat-icon>replay</mat-icon>Relaunch
+          {{ contextual.label }}
+        </button>
+      } @else {
+        <button mat-stroked-button class="sf-secondary" (click)="action.emit(contextual.action)">
+          {{ contextual.label }}
         </button>
       }
-      <span class="sf-spacer"></span>
-      <button mat-stroked-button class="sf-danger" (click)="action.emit('remove')">Remove</button>
-    </footer>
-
-    <!-- Stop feedback: a refused, unreachable or unconfirmed Stop is told to the user, never swallowed -->
-    @if (stopFeedback; as feedback) {
-      <p class="supervisor-error" role="alert" data-stop-feedback>
-        <mat-icon class="supervisor-error__icon">error_outline</mat-icon>
-        {{ feedback.message }}
-      </p>
     }
-  } @else {
-    <footer class="actions">
-      <button mat-stroked-button class="sf-secondary" (click)="action.emit('restore')">Restore</button>
-    </footer>
-  }
+
+    <span class="sf-spacer"></span>
+
+    @if (v.menuItems.length > 0) {
+      <button mat-icon-button [matMenuTriggerFor]="menu" aria-label="More actions" data-run-menu>
+        <mat-icon aria-hidden="true">more_vert</mat-icon>
+      </button>
+      <mat-menu #menu="matMenu">
+        @for (item of v.menuItems; track item) {
+          @switch (item) {
+            @case ('trace') {
+              <a mat-menu-item [routerLink]="['/sessions', r.id]" [queryParams]="{ namespaceId: r.namespaceId }">
+                <mat-icon aria-hidden="true">monitoring</mat-icon>Factory trace
+              </a>
+            }
+            @case ('relaunch') {
+              <button
+                mat-menu-item
+                data-run-relaunch
+                title="Start a new independent run with the same workflow, ticket and instructions"
+                (click)="action.emit('relaunch')"
+              >
+                <mat-icon aria-hidden="true">replay</mat-icon>Relaunch
+              </button>
+            }
+            @case ('copy-id') {
+              <button mat-menu-item (click)="copyRunId()">
+                <mat-icon aria-hidden="true">content_copy</mat-icon>Copy run id
+              </button>
+            }
+            @case ('remove') {
+              <button mat-menu-item class="sf-menu-danger" (click)="action.emit('remove')">
+                <mat-icon aria-hidden="true">delete</mat-icon>Remove
+              </button>
+            }
+          }
+        }
+      </mat-menu>
+    }
+  </footer>
 </mat-card>
