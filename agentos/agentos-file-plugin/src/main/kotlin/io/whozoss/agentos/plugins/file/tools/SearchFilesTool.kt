@@ -32,7 +32,8 @@ import kotlin.io.path.pathString
  * - With `fileName` only: returns the matching paths, sorted, at most [MAX_PATHS]. Paths under a hidden directory or
  *   `node_modules` come after the others.
  *
- * Past either cap, a `[truncated]` notice gives the totals and how to narrow the search.
+ * Past either cap, a `[truncated]` notice gives the totals, the `offset` that shows the next results, and how to
+ * narrow the search instead.
  *
  * Content search uses ripgrep when available and falls back to Java NIO, with the same output. Both leave out hidden
  * files and directories and `node_modules`. ripgrep also skips git-ignored files, the fallback does not.
@@ -89,8 +90,8 @@ class SearchFilesTool(
         path, at most $MAX_MATCHES lines. Hidden files and node_modules are not searched. Read the code around a match
         with readFile and its startLine.
         With fileName only: returns the matching paths, at most $MAX_PATHS.
-        When results are cut, a [truncated] notice gives the totals and the files not shown: narrow the search with
-        path, fileTypes, fileName or a more specific fileContent.
+        When results are cut, a [truncated] notice gives the totals and the files not shown: pass "offset" to see the
+        next results, or narrow the search with path, fileTypes, fileName or a more specific fileContent.
         """.trimIndent()
 
     override val version: String = "1.1.0"
@@ -120,6 +121,11 @@ class SearchFilesTool(
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "Optional array of file extensions to restrict content search (e.g. [\"ts\", \"json\"])"
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Results to skip, as a [truncated] notice gives to see the next ones. Default 0."
                 }
             },
             "additionalProperties": false
@@ -131,6 +137,7 @@ class SearchFilesTool(
         val fileContent: String? = null,
         val path: String? = null,
         val fileTypes: List<String>? = null,
+        val offset: Int? = null,
     )
 
     override suspend fun execute(
@@ -145,6 +152,9 @@ class SearchFilesTool(
                     "At least one of fileName or fileContent must be provided",
                     errorType = "INVALID_INPUT",
                 )
+            }
+            require(params.offset == null || params.offset >= 0) {
+                "\"offset\" must be at least 0 (got ${params.offset})."
             }
 
             val result = runIOWithTimeout(IO_TIMEOUT) { searchFiles(params) }
@@ -175,12 +185,14 @@ class SearchFilesTool(
         val searchRoot = resolver.resolve(params.path?.takeUnless { it.isBlank() }.orEmpty(), createIntent = false)
         val pattern = params.fileContent?.takeUnless { it.isBlank() }
 
-        if (pattern == null) return pathList(candidates(searchRoot, params, resolver, forContent = false))
+        val offset = params.offset ?: 0
+
+        if (pattern == null) return pathList(candidates(searchRoot, params, resolver, forContent = false), offset)
 
         // Each search fills its own sink: a ripgrep reader still running after a timeout cannot touch the fallback's.
         val matches =
-            searchWithRipgrep(searchRoot, params, pattern, resolver)
-                ?: MatchSink(pattern).also { sink ->
+            searchWithRipgrep(searchRoot, params, pattern, resolver, offset)
+                ?: MatchSink(pattern, offset).also { sink ->
                     candidates(searchRoot, params, resolver, forContent = true).forEach { (file, relPath) ->
                         val content =
                             try {
@@ -206,6 +218,7 @@ class SearchFilesTool(
         params: Input,
         pattern: String,
         resolver: BoundaryPathResolver,
+        offset: Int,
     ): MatchSink? {
         val executable = ripgrep ?: return null
         // A line break cannot match a single line, ripgrep refuses it: the NIO search handles it.
@@ -254,7 +267,7 @@ class SearchFilesTool(
             // Nothing reads ripgrep's errors: a full stderr pipe would block it until the timeout.
             val started = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
             process = started
-            val sink = MatchSink(pattern)
+            val sink = MatchSink(pattern, offset)
 
             // Anti-deadlock pattern: read stdout asynchronously
             val stdout =
@@ -405,14 +418,22 @@ class SearchFilesTool(
 
     private fun relativePath(file: Path): String = projectRoot.toRealPath().relativize(file).pathString
 
-    private fun pathList(files: List<Pair<Path, String>>): String {
+    private fun pathList(
+        files: List<Pair<Path, String>>,
+        offset: Int,
+    ): String {
         if (files.isEmpty()) return NO_MATCH
-        val shown = files.take(MAX_PATHS).joinToString("\n") { it.second }
-        return if (files.size <= MAX_PATHS) {
-            shown
-        } else {
-            "$shown\n[truncated] ${files.size} matching files; the first $MAX_PATHS are shown. " +
-                "Narrow the search with path, fileTypes or a more specific fileName."
+        if (offset >= files.size) return "No matching files past offset $offset (${files.size} matching files)."
+        val window = files.drop(offset).take(MAX_PATHS)
+        val end = offset + window.size
+        val shown = window.joinToString("\n") { it.second }
+        return when {
+            end < files.size ->
+                "$shown\n[truncated] ${files.size} matching files; ${offset + 1}-$end are shown, " +
+                    "call again with offset=$end for the next ones, " +
+                    "or narrow the search with path, fileTypes or a more specific fileName."
+            offset > 0 -> "$shown\n[paths ${offset + 1}-$end of ${files.size}]"
+            else -> shown
         }
     }
 
@@ -444,11 +465,12 @@ class SearchFilesTool(
     }
 
     /**
-     * Collects the matching lines of every file, whatever the order they come in, and renders the first
-     * [MAX_MATCHES] in path then line order. A file keeps at most [MAX_MATCHES] lines and counts the others.
+     * Collects the matching lines of every file, whatever the order they come in, and renders the [MAX_MATCHES] that
+     * follow [offset] in path then line order. A file keeps the lines that window can need and counts the others.
      */
     private class MatchSink(
         pattern: String,
+        private val offset: Int,
     ) {
         private class FileMatches {
             val lines = mutableListOf<Pair<Int, String>>()
@@ -459,6 +481,9 @@ class SearchFilesTool(
         private val needle = pattern.substringBefore('\n').removeSuffix("\r")
         private val files = HashMap<String, FileMatches>()
 
+        /** No file needs more lines than the window can reach: the lines before [offset] and the window itself. */
+        private val kept = offset + MAX_MATCHES
+
         fun add(
             path: String,
             line: Int,
@@ -466,34 +491,52 @@ class SearchFilesTool(
         ) {
             val file = files.getOrPut(path) { FileMatches() }
             file.count++
-            if (file.lines.size < MAX_MATCHES) file.lines += line to text
+            if (file.lines.size < kept) file.lines += line to text
         }
 
         fun render(): String {
             if (files.isEmpty()) return NO_MATCH
-            val ordered = files.entries.sortedWith(compareBy(BY_PATH) { it.key })
-            val shown = mutableListOf<String>()
-            val notShown = mutableListOf<String>()
-            for ((path, file) in ordered) {
-                val room = MAX_MATCHES - shown.size
-                file.lines.sortedBy { it.first }.take(room.coerceAtLeast(0)).forEach { (line, text) ->
-                    shown += "$path:$line:${display(text)}"
-                }
-                val hidden = file.count - room.coerceIn(0, file.count)
-                if (hidden > 0) notShown += "$path: $hidden ${if (hidden < file.count) "more " else ""}${lines(hidden)}"
-            }
-            if (notShown.isEmpty()) return shown.joinToString("\n")
-
             val total = files.values.sumOf { it.count }
-            val listed = notShown.take(MAX_PATHS)
-            val more = if (notShown.size > MAX_PATHS) "\n... and ${notShown.size - MAX_PATHS} more files" else ""
+            if (offset >= total) {
+                return "No matching lines past offset $offset ($total matching lines in ${files.size} files)."
+            }
+
+            val shown = mutableListOf<String>()
+            val after = mutableListOf<String>()
+            var position = 0
+            for ((path, file) in files.entries.sortedWith(compareBy(BY_PATH) { it.key })) {
+                val sorted = file.lines.sortedBy { it.first }
+                var later = 0
+                // Positions past what the file kept are never shown: the window is full by then.
+                for (index in 0 until file.count) {
+                    when {
+                        position < offset -> Unit
+                        shown.size < MAX_MATCHES -> {
+                            val (line, text) = sorted[index]
+                            shown += "$path:$line:${display(text)}"
+                        }
+                        else -> later++
+                    }
+                    position++
+                }
+                if (later > 0) after += "$path: $later ${if (later < file.count) "more " else ""}${linesWord(later)}"
+            }
+            val end = offset + shown.size
+            if (after.isEmpty()) {
+                val where = if (offset > 0) "\n[lines ${offset + 1}-$end of $total matching lines]" else ""
+                return shown.joinToString("\n") + where
+            }
+
+            val listed = after.take(MAX_PATHS)
+            val more = if (after.size > MAX_PATHS) "\n... and ${after.size - MAX_PATHS} more files" else ""
             return shown.joinToString("\n") +
-                "\n[truncated] $total matching lines in ${files.size} files; the first ${shown.size} are shown. " +
-                "Not shown:\n" + listed.joinToString("\n") + more +
-                "\nNarrow the search with path, fileTypes, fileName or a more specific fileContent."
+                "\n[truncated] $total matching lines in ${files.size} files; ${offset + 1}-$end are shown, " +
+                "call again with offset=$end for the next ones. Files with lines after these:\n" +
+                listed.joinToString("\n") + more +
+                "\nOr narrow the search with path, fileTypes, fileName or a more specific fileContent."
         }
 
-        private fun lines(count: Int): String = if (count == 1) "line" else "lines"
+        private fun linesWord(count: Int): String = if (count == 1) "line" else "lines"
 
         /** The line, cut to [MAX_MATCH_LINE_CHARS] around the match when longer, without a final `\r`. */
         private fun display(text: String): String {

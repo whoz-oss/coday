@@ -22,7 +22,8 @@ import kotlin.io.path.fileSize
  *
  * - When the window holds several lines, a line longer than [MAX_LINE_CHARS] is cut, and its marker says how to
  *   read it whole: a window of that one line keeps it up to [MAX_OUTPUT_CHARS]. A one-line file (a JSON export,
- *   a minified bundle) is read whole in one call.
+ *   a minified bundle) is read whole in one call up to that budget. Past it, `startChar` reads the line in parts
+ *   of [MAX_OUTPUT_CHARS], each marker giving the next one, so that no part of a file is out of reach.
  * - When the cap or the budget stops the window before the end of the file, a `[truncated]` notice gives the next
  *   `startLine`. When the requested `lineCount` stops it, a plain `[lines a-b of n]` line says where the window
  *   is, without inviting the model to read on.
@@ -61,7 +62,8 @@ class ReadFileTool(
         Read a text file. Each line comes prefixed with its number and a tab ("12<tab>..."): the prefix is not part
         of the file, leave it out of any edit. At most $MAX_LINES lines or ~$MAX_OUTPUT_CHARS characters per call: pass
         "startLine" and "lineCount" to read another part, as instructed by the [truncated] notice. Among several
-        lines, one longer than $MAX_LINE_CHARS characters is cut: read it alone (lineCount 1) to get it whole.
+        lines, one longer than $MAX_LINE_CHARS characters is cut: read it alone (lineCount 1), and past
+        $MAX_OUTPUT_CHARS characters in parts with "startChar", as its marker says.
         When you know which part you need, read only that part.
         To find where something is, use searchFiles first.
         Text files only (UTF-8). For images and PDFs use readAsImage; for Word (.docx) use
@@ -92,6 +94,11 @@ class ReadFileTool(
                     "type": "integer",
                     "minimum": 1,
                     "description": "Number of lines to read, at most $MAX_LINES. Default: up to $MAX_LINES."
+                },
+                "startChar": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "1-based character of line startLine to read from, that line only. Default 1."
                 }
             },
             "required": ["filePath"],
@@ -103,6 +110,7 @@ class ReadFileTool(
         val filePath: String = "",
         val startLine: Int? = null,
         val lineCount: Int? = null,
+        val startChar: Int? = null,
     )
 
     override suspend fun execute(
@@ -117,6 +125,12 @@ class ReadFileTool(
             }
             require(params.lineCount == null || params.lineCount >= 1) {
                 "\"lineCount\" must be at least 1 (got ${params.lineCount})."
+            }
+            require(params.startChar == null || params.startChar >= 1) {
+                "\"startChar\" must be at least 1 (got ${params.startChar})."
+            }
+            require(params.startChar == null || params.lineCount == null || params.lineCount == 1) {
+                "\"startChar\" reads one line: pass lineCount 1 or leave it out."
             }
             val content = runIOWithTimeout(IO_TIMEOUT) { readFile(params) }
             ToolExecutionResult.success(content)
@@ -160,13 +174,50 @@ class ReadFileTool(
             } catch (e: MalformedInputException) {
                 return BINARY
             }
+        val startLine = params.startLine ?: 1
+        if (params.startChar != null) return lineSlice(content, params.filePath, startLine, params.startChar)
         return numberedWindow(
             content = content,
             filePath = params.filePath,
-            startLine = params.startLine ?: 1,
+            startLine = startLine,
             lineCount = minOf(params.lineCount ?: MAX_LINES, MAX_LINES),
             requestedCount = params.lineCount?.takeIf { it <= MAX_LINES },
         )
+    }
+
+    /** The lines of [content]: a final "\n" ends the last line, it does not start a new one. */
+    private fun linesOf(content: String): List<String> =
+        if (content.isEmpty()) emptyList() else content.removeSuffix("\n").split('\n')
+
+    /**
+     * Up to [MAX_OUTPUT_CHARS] characters of line [startLine], from its character [startChar] (1-based), numbered
+     * like a window. A leading `…` says the slice does not start the line, the marker after it how to read on.
+     */
+    private fun lineSlice(
+        content: String,
+        filePath: String,
+        startLine: Int,
+        startChar: Int,
+    ): String {
+        val lines = linesOf(content)
+        require(startLine <= lines.size) { "startLine $startLine out of range: $filePath has ${lines.size} line(s)." }
+        val line = lines[startLine - 1]
+        require(startChar <= line.length) {
+            "startChar $startChar past the end of line $startLine of $filePath (${line.length} characters)."
+        }
+        // Never start on the second half of a surrogate pair: the slice then begins one character earlier.
+        var from = startChar - 1
+        if (from > 0 && line[from].isLowSurrogate()) from--
+        val slice = line.substring(from).clampedToLength(MAX_OUTPUT_CHARS)
+        val end = from + slice.length
+        val lead = if (from > 0) "…" else ""
+        val rest =
+            if (end < line.length) {
+                "…[line truncated, ${line.length} characters: startLine=$startLine startChar=${end + 1} reads on]"
+            } else {
+                ""
+            }
+        return "$startLine\t$lead$slice$rest"
     }
 
     /**
@@ -180,8 +231,7 @@ class ReadFileTool(
         lineCount: Int,
         requestedCount: Int?,
     ): String {
-        // A final "\n" ends the last line, it does not start a new one.
-        val lines = if (content.isEmpty()) emptyList() else content.removeSuffix("\n").split('\n')
+        val lines = linesOf(content)
         if (lines.isEmpty() && startLine == 1) return EMPTY
         require(startLine <= lines.size) { "startLine $startLine out of range: $filePath has ${lines.size} line(s)." }
 
@@ -212,17 +262,24 @@ class ReadFileTool(
         return out.toString()
     }
 
-    /** [line] cut to [limit] characters, with a marker giving its length and how to read it whole. */
+    /** [line] cut to [limit] characters, with a marker giving its length and how to read on. */
     private fun shown(
         line: String,
         number: Int,
         limit: Int,
-    ): String =
-        when {
-            line.length <= limit -> line
-            limit < MAX_OUTPUT_CHARS ->
-                line.clampedToLength(limit) +
+    ): String {
+        if (line.length <= limit) return line
+        val kept = line.clampedToLength(limit)
+        return kept +
+            when {
+                limit < MAX_OUTPUT_CHARS && line.length <= MAX_OUTPUT_CHARS ->
                     "…[line truncated, ${line.length} characters: startLine=$number lineCount=1 reads it whole]"
-            else -> line.clampedToLength(limit) + "…[line truncated, ${line.length} characters]"
-        }
+                limit < MAX_OUTPUT_CHARS ->
+                    "…[line truncated, ${line.length} characters: startLine=$number lineCount=1 reads it in parts]"
+                else -> {
+                    val next = kept.length + 1
+                    "…[line truncated, ${line.length} characters: startLine=$number startChar=$next reads on]"
+                }
+            }
+    }
 }

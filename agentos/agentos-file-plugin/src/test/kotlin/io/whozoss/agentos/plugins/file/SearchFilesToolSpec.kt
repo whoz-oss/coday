@@ -118,7 +118,10 @@ class SearchFilesToolSpec : StringSpec() {
             lines.take(SearchFilesTool.MAX_PATHS) shouldBe
                 (1..SearchFilesTool.MAX_PATHS).map { "item-%03d.txt".format(it) }
             lines.last() shouldStartWith
-                "[truncated] 250 matching files; the first ${SearchFilesTool.MAX_PATHS} are shown."
+                "[truncated] 250 matching files; 1-200 are shown, call again with offset=200 for the next ones"
+
+            tool.execute(SearchFilesTool.Input(fileName = "item", offset = 200), ctx).output.lines() shouldBe
+                (201..250).map { "item-%03d.txt".format(it) } + "[paths 201-250 of 250]"
         }
 
         bothSearches("a content search returns each matching line as path:line:text, sorted by path then line") {
@@ -149,10 +152,42 @@ class SearchFilesToolSpec : StringSpec() {
             lines[SearchFilesTool.MAX_MATCHES - 1] shouldBe "b.txt:50:match 50"
             lines.drop(SearchFilesTool.MAX_MATCHES) shouldBe
                 listOf(
-                    "[truncated] 150 matching lines in 3 files; the first 100 are shown. Not shown:",
+                    "[truncated] 150 matching lines in 3 files; 1-100 are shown, call again with offset=100 for the " +
+                        "next ones. Files with lines after these:",
                     "c.txt: 50 lines",
-                    "Narrow the search with path, fileTypes, fileName or a more specific fileContent.",
+                    "Or narrow the search with path, fileTypes, fileName or a more specific fileContent.",
                 )
+        }
+
+        bothSearches("offset shows the matching lines after the first ones, and a plain line ends the last page") {
+            listOf("a.txt", "b.txt", "c.txt").forEach { name ->
+                tempDir.resolve(name).writeText((1..50).joinToString("\n") { "match $it" })
+            }
+
+            val result = it.execute(SearchFilesTool.Input(fileContent = "match", offset = 100), ctx)
+
+            result.output.lines() shouldBe
+                (1..50).map { n -> "c.txt:$n:match $n" } + "[lines 101-150 of 150 matching lines]"
+            it.execute(SearchFilesTool.Input(fileContent = "match", offset = 150), ctx).output shouldBe
+                "No matching lines past offset 150 (150 matching lines in 3 files)."
+        }
+
+        bothSearches("offset pages inside a file with more matches than one page") {
+            tempDir.resolve("big.kt").writeText((1..250).joinToString("\n") { "hit $it" })
+
+            val lines = it.execute(SearchFilesTool.Input(fileContent = "hit", offset = 100), ctx).output.lines()
+
+            lines.take(SearchFilesTool.MAX_MATCHES) shouldBe (101..200).map { n -> "big.kt:$n:hit $n" }
+            lines[SearchFilesTool.MAX_MATCHES] shouldStartWith
+                "[truncated] 250 matching lines in 1 files; 101-200 are shown"
+            lines[SearchFilesTool.MAX_MATCHES + 1] shouldBe "big.kt: 50 more lines"
+        }
+
+        "a negative offset is refused" {
+            val result = SearchFilesTool(tempDir).execute(SearchFilesTool.Input(fileContent = "x", offset = -1), ctx)
+
+            result.success shouldBe false
+            result.errorType shouldBe "INVALID_INPUT"
         }
 
         bothSearches("one file with many matches does not hide the others") {
@@ -168,11 +203,12 @@ class SearchFilesToolSpec : StringSpec() {
             lines.take(SearchFilesTool.MAX_MATCHES).all { it.startsWith("a/Generated.kt:") } shouldBe true
             lines.drop(SearchFilesTool.MAX_MATCHES) shouldBe
                 listOf(
-                    "[truncated] 153 matching lines in 3 files; the first 100 are shown. Not shown:",
+                    "[truncated] 153 matching lines in 3 files; 1-100 are shown, call again with offset=100 for the " +
+                        "next ones. Files with lines after these:",
                     "a/Generated.kt: 50 more lines",
                     "b.kt: 1 line",
                     "c.kt: 2 lines",
-                    "Narrow the search with path, fileTypes, fileName or a more specific fileContent.",
+                    "Or narrow the search with path, fileTypes, fileName or a more specific fileContent.",
                 )
         }
 

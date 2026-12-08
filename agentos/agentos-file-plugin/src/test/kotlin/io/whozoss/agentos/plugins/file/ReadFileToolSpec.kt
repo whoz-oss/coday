@@ -182,7 +182,7 @@ class ReadFileToolSpec : StringSpec() {
                 // One line of 5 MB, alone in its window: kept up to the whole budget, then cut.
                 result.output shouldBe
                     "1\t" + "x".repeat(ReadFileTool.MAX_OUTPUT_CHARS) +
-                    "…[line truncated, ${5 * 1024 * 1024} characters]"
+                    "…[line truncated, ${5 * 1024 * 1024} characters: startLine=1 startChar=100001 reads on]"
             } finally {
                 tempDir.toFile().deleteRecursively()
             }
@@ -298,6 +298,43 @@ class ReadFileToolSpec : StringSpec() {
             withFile(numbered(5)) { tool, _ ->
                 tool.executeWithJson("""{"filePath": "f.txt", "startLine": 2, "lineCount": 1}""", ctx).output shouldBe
                     "2\tline 2\n[lines 2-2 of 5]"
+            }
+        }
+        "startChar reads a line past the call budget in parts, which give the line back" {
+            // Distinct characters, so that a part read from the wrong place would not match.
+            val line = (0 until 250_000).joinToString("") { ('a' + it % 26).toString() }
+            withFile("$line\nnext") { tool, _ ->
+                val first = tool.execute(ReadFileTool.Input("f.txt", lineCount = 1), ctx).output
+                // The window of one line out of two ends with the plain line that situates it.
+                first shouldBe "1\t" + line.take(100_000) +
+                    "…[line truncated, 250000 characters: startLine=1 startChar=100001 reads on]\n[lines 1-1 of 2]"
+
+                val second = tool.execute(ReadFileTool.Input("f.txt", startChar = 100_001), ctx).output
+                second shouldBe "1\t…" + line.substring(100_000, 200_000) +
+                    "…[line truncated, 250000 characters: startLine=1 startChar=200001 reads on]"
+
+                val last = tool.execute(ReadFileTool.Input("f.txt", startLine = 1, startChar = 200_001), ctx).output
+                last shouldBe "1\t…" + line.substring(200_000)
+            }
+        }
+
+        "among several lines, a line past the call budget says it reads in parts" {
+            val line = "y".repeat(150_000)
+            withFile("short\n$line") { tool, _ ->
+                tool.execute(ReadFileTool.Input("f.txt"), ctx).output.lines()[1] shouldBe
+                    "2\t" + "y".repeat(ReadFileTool.MAX_LINE_CHARS) +
+                    "…[line truncated, 150000 characters: startLine=2 lineCount=1 reads it in parts]"
+            }
+        }
+
+        "startChar is refused under 1, past the end of its line, or with several lines" {
+            withFile("abc\ndef") { tool, _ ->
+                tool.execute(ReadFileTool.Input("f.txt", startChar = 0), ctx).errorType shouldBe "INVALID_INPUT"
+                tool.execute(ReadFileTool.Input("f.txt", startChar = 4), ctx).output shouldBe
+                    "startChar 4 past the end of line 1 of f.txt (3 characters)."
+                tool.execute(ReadFileTool.Input("f.txt", lineCount = 2, startChar = 2), ctx).errorType shouldBe
+                    "INVALID_INPUT"
+                tool.execute(ReadFileTool.Input("f.txt", startLine = 2, startChar = 2), ctx).output shouldBe "2\t…ef"
             }
         }
     }
