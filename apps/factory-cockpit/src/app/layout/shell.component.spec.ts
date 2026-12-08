@@ -26,7 +26,11 @@ async function createShell(matches: boolean): Promise<ComponentFixture<ShellComp
       breakpointObserverFake(matches),
       {
         provide: FactoryStore,
-        useValue: { costs: signal({ active: 0, totalUsd: 0, workflowsUsd: 0 }), showDestroyed: signal(false) },
+        useValue: {
+          costs: signal({ active: 0, totalUsd: 0, workflowsUsd: 0 }),
+          showDestroyed: signal(false),
+          setShowDestroyed: jest.fn(),
+        },
       },
     ],
   }).compileComponents()
@@ -57,6 +61,19 @@ describe('Factory navigation simplification', () => {
 })
 
 describe('responsive shell', () => {
+  it.each([
+    { handset: false, container: '.topbar' },
+    { handset: true, container: '.rail' },
+  ])(
+    'persists the destroyed toggle on handset=$handset',
+    async ({ handset, container }) => {
+      const fixture = await createShell(handset)
+      const host = fixture.nativeElement as HTMLElement
+      host.querySelector<HTMLButtonElement>(`${container} .destroyed-toggle button[role="switch"]`)!.click()
+      expect(TestBed.inject(FactoryStore).setShowDestroyed).toHaveBeenCalledWith(true)
+    }
+  )
+
   it('uses a closed overlay drawer opened by a menu button on handset', async () => {
     const fixture = await createShell(true)
     const host = fixture.nativeElement as HTMLElement

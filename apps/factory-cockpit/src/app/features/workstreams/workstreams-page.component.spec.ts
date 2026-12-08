@@ -16,6 +16,7 @@ import {
 import { ConfirmDialogComponent } from '../admin/confirm-dialog.component'
 import { RelaunchRunDialogComponent } from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { WorkstreamsPageComponent } from './workstreams-page.component'
+import { RunStatusKey, STATUS_FILTER_STORAGE_KEY } from './run-status-filter'
 
 interface StoreStub {
   runs: WritableSignal<FactoryRun[]>
@@ -155,6 +156,14 @@ async function clickMenuItem(host: HTMLElement, fixture: SettlingFixture, text: 
 describe('WorkstreamsPageComponent', () => {
   let fixture: ComponentFixture<WorkstreamsPageComponent>
 
+  beforeEach(() => localStorage.clear())
+
+  async function settle(): Promise<void> {
+    fixture.detectChanges()
+    await fixture.whenStable()
+    fixture.detectChanges()
+  }
+
   async function setup(store: StoreStub, confirm = true): Promise<{ host: HTMLElement; dialog: DialogStub }> {
     const dialog = createDialog(confirm)
     await TestBed.configureTestingModule({
@@ -166,7 +175,7 @@ describe('WorkstreamsPageComponent', () => {
       ],
     }).compileComponents()
     fixture = TestBed.createComponent(WorkstreamsPageComponent)
-    fixture.detectChanges()
+    await settle()
     return { host: fixture.nativeElement as HTMLElement, dialog }
   }
 
@@ -301,8 +310,8 @@ describe('WorkstreamsPageComponent', () => {
   describe('run status filter', () => {
     /** Accessor for the component's protected members, exercised directly by the tests. */
     interface PageInternals {
-      status: WritableSignal<string>
-      activeStatus: () => string
+      status: WritableSignal<RunStatusKey[]>
+      activeStatuses: () => RunStatusKey[]
       filteredWorkstreams: () => WorkstreamView[]
     }
 
@@ -319,6 +328,26 @@ describe('WorkstreamsPageComponent', () => {
       return Array.from(host.querySelectorAll('[data-workstreams-status-filter] mat-chip-option')).map((el) =>
         (el.textContent ?? '').replace(/\s+/g, ' ').trim()
       )
+    }
+
+    async function clickChip(host: HTMLElement, label: string): Promise<void> {
+      const option = Array.from(host.querySelectorAll<HTMLElement>('mat-chip-option')).find((el) =>
+        (el.textContent ?? '').trim().startsWith(`${label} ·`)
+      )
+      expect(option).toBeDefined()
+      option!.querySelector<HTMLButtonElement>('button')!.click()
+      await settle()
+    }
+
+    function selectedChipLabels(host: HTMLElement): string[] {
+      return Array.from(host.querySelectorAll<HTMLElement>('mat-chip-option'))
+        .filter(
+          (el) =>
+            el.getAttribute('aria-selected') === 'true' ||
+            el.classList.contains('mat-mdc-chip-selected') ||
+            el.querySelector('[aria-selected="true"]') !== null
+        )
+        .map((el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim().split(' · ')[0]!)
     }
 
     function runIds(host: HTMLElement): string[] {
@@ -362,6 +391,7 @@ describe('WorkstreamsPageComponent', () => {
         'Failed \u00b7 1',
         'Completed \u00b7 1',
       ])
+      expect(selectedChipLabels(host)).toEqual(['All'])
     })
 
     it('offers Destroyed only while the Destroyed toggle is on, and filters on it', async () => {
@@ -378,12 +408,11 @@ describe('WorkstreamsPageComponent', () => {
       expect(chipLabels(host).some((label) => label.startsWith('Destroyed'))).toBe(false)
 
       store.showDestroyed.set(true)
-      fixture.detectChanges()
+      await settle()
       expect(chipLabels(host)).toContain('Destroyed \u00b7 1')
       expect(chipLabels(host)).toContain('Running \u00b7 1')
 
-      internals().status.set('destroyed')
-      fixture.detectChanges()
+      await clickChip(host, 'Destroyed')
       expect(runIds(host)).toEqual(['run-gone'])
     })
 
@@ -399,24 +428,86 @@ describe('WorkstreamsPageComponent', () => {
       const { host } = await setup(createStore({ workstreams: twoWorkstreams(), costs }))
       const kpisBefore = kpiValues(host)
 
-      const failedChip = Array.from(
-        host.querySelectorAll<HTMLElement>('[data-workstreams-status-filter] mat-chip-option')
-      ).find((el) => el.textContent?.includes('Failed'))
-      failedChip?.querySelector<HTMLElement>('button')?.click()
-      fixture.detectChanges()
+      await clickChip(host, 'Running')
+      await clickChip(host, 'Failed')
 
-      expect(internals().activeStatus()).toBe('failed')
-      expect(runIds(host)).toEqual(['run-failed'])
+      expect(internals().activeStatuses()).toEqual(['running', 'failed'])
+      expect(selectedChipLabels(host)).toEqual(['Running', 'Failed'])
+      expect(runIds(host)).toEqual(['run-running', 'run-failed'])
       expect(host.querySelectorAll('sf-workstream-card')).toHaveLength(1)
       expect(kpiValues(host)).toEqual(kpisBefore)
       expect(kpiValues(host)).toContain('5')
     })
 
+    it('returns to All when All or the last selected status is clicked', async () => {
+      const { host } = await setup(createStore({ workstreams: twoWorkstreams() }))
+      await clickChip(host, 'All')
+      expect(selectedChipLabels(host)).toEqual(['All'])
+      expect(localStorage.getItem(STATUS_FILTER_STORAGE_KEY)).toBeNull()
+      await clickChip(host, 'Running')
+      await clickChip(host, 'Failed')
+      await clickChip(host, 'All')
+      expect(selectedChipLabels(host)).toEqual(['All'])
+      expect(runIds(host)).toHaveLength(5)
+      expect(localStorage.getItem(STATUS_FILTER_STORAGE_KEY)).toBeNull()
+      await clickChip(host, 'Running')
+      await clickChip(host, 'Running')
+      expect(selectedChipLabels(host)).toEqual(['All'])
+      expect(runIds(host)).toHaveLength(5)
+    })
+
+    it('restores multiple statuses after the page is recreated', async () => {
+      const store = createStore({ workstreams: twoWorkstreams() })
+      const { host } = await setup(store)
+      await clickChip(host, 'Running')
+      await clickChip(host, 'Waiting for human')
+      expect(localStorage.getItem(STATUS_FILTER_STORAGE_KEY)).toBe('["running","waiting_human"]')
+      fixture.destroy()
+      fixture = TestBed.createComponent(WorkstreamsPageComponent)
+      await settle()
+      const restored = fixture.nativeElement as HTMLElement
+      expect(selectedChipLabels(restored)).toEqual(['Running', 'Waiting for human'])
+      expect(runIds(restored)).toEqual(['run-running', 'run-human'])
+    })
+
+    it.each(['{oops', '["unknown"]'])('falls back to All for stored %s', async (raw) => {
+      localStorage.setItem(STATUS_FILTER_STORAGE_KEY, raw)
+      const { host } = await setup(createStore({ workstreams: twoWorkstreams() }))
+      expect(selectedChipLabels(host)).toEqual(['All'])
+      expect(runIds(host)).toHaveLength(5)
+    })
+
+    it('preserves hidden Destroyed while filtering and restores it when shown again', async () => {
+      const store = createStore({
+        workstreams: [
+          createWorkstream('ns-a', [
+            stateRun('run-running', 'ns-a', 'running'),
+            { ...stateRun('run-gone', 'ns-a', 'running'), status: 'destroyed' },
+          ]),
+        ],
+      })
+      store.showDestroyed.set(true)
+      const { host } = await setup(store)
+      await clickChip(host, 'Running')
+      await clickChip(host, 'Destroyed')
+      expect(localStorage.getItem(STATUS_FILTER_STORAGE_KEY)).toBe('["running","destroyed"]')
+      store.showDestroyed.set(false)
+      await settle()
+      expect(selectedChipLabels(host)).toEqual(['Running'])
+      expect(localStorage.getItem(STATUS_FILTER_STORAGE_KEY)).toBe('["running","destroyed"]')
+      await clickChip(host, 'Failed')
+      expect(localStorage.getItem(STATUS_FILTER_STORAGE_KEY)).toBe('["running","failed","destroyed"]')
+      await clickChip(host, 'Failed')
+      store.showDestroyed.set(true)
+      await settle()
+      expect(selectedChipLabels(host)).toEqual(['Running', 'Destroyed'])
+    })
+
     it('shows a dedicated empty state, not the neutral one, when no run matches', async () => {
       const { host } = await setup(createStore({ workstreams: twoWorkstreams() }))
 
-      internals().status.set('blocked')
-      fixture.detectChanges()
+      internals().status.set(['blocked'])
+      await settle()
 
       expect(host.querySelectorAll('sf-workstream-card')).toHaveLength(0)
       expect(host.textContent).toContain('No run matches the selected status filter.')
@@ -442,15 +533,19 @@ describe('WorkstreamsPageComponent', () => {
       store.showDestroyed.set(true)
       const { host } = await setup(store)
 
-      internals().status.set('destroyed')
-      fixture.detectChanges()
+      await clickChip(host, 'Destroyed')
       expect(runIds(host)).toEqual(['run-gone'])
 
       store.showDestroyed.set(false)
-      fixture.detectChanges()
+      await settle()
 
-      expect(internals().activeStatus()).toBe('all')
+      expect(internals().activeStatuses()).toEqual([])
+      expect(selectedChipLabels(host)).toEqual(['All'])
+      expect(localStorage.getItem(STATUS_FILTER_STORAGE_KEY)).toBe('["destroyed"]')
       expect(runIds(host).sort()).toEqual(['run-gone', 'run-running'])
+      await clickChip(host, 'All')
+      expect(selectedChipLabels(host)).toEqual(['All'])
+      expect(localStorage.getItem(STATUS_FILTER_STORAGE_KEY)).toBe('["destroyed"]')
     })
   })
 
