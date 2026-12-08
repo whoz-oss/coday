@@ -4,10 +4,11 @@ import { IconButtonComponent } from '@whoz-oss/design-system'
 import { ensureImageBlob } from '../../services/exchange-content.utils'
 import { ExchangeScope, ExchangeStateService } from '../../services/exchange-state.service'
 import { FileChipComponent } from '../file-chip/file-chip.component'
+import { ImageLightboxComponent } from '../image-lightbox/image-lightbox.component'
 
 /**
  * MessageImageComponent: an image a message carries, shown in the conversation as a thumbnail that opens full size on
- * click (Escape, the backdrop or the close button bring it back).
+ * click, in an <agentos-image-lightbox> (Escape, the backdrop or the close button bring it back).
  *
  * It reads the bytes of the file itself, from the case or the namespace it is in, so it does not depend on what the
  * file drawer is showing. When the image cannot be read (deleted, not allowed, too slow) it falls back on the file
@@ -21,11 +22,10 @@ import { FileChipComponent } from '../file-chip/file-chip.component'
  */
 @Component({
   selector: 'agentos-message-image',
-  imports: [FileChipComponent, IconButtonComponent],
+  imports: [FileChipComponent, IconButtonComponent, ImageLightboxComponent],
   templateUrl: './message-image.component.html',
   styleUrl: './message-image.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:keydown.escape)': 'close()' },
 })
 export class MessageImageComponent {
   private readonly state = inject(ExchangeStateService)
