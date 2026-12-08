@@ -49,7 +49,9 @@ internal class McpCalendarGateway(private val mcp: McpClient) : CalendarGateway 
         if (event.attendees.isNotEmpty()) args.putArray("attendees").apply { event.attendees.forEach { addObject().put("email", it) } }
         args.putObject("guestPermissions").put("guestsCanModify", false).put("guestsCanInviteOthers", false)
         args.put("notificationLevel", if (event.attendees.isEmpty()) "NONE" else "ALL")
-        // Default reminders and no Meet link are the defaults of create_event: nothing is sent for them.
+        // Default reminders are the default of create_event. A Meet link is not: Google adds one unless told otherwise,
+        // and the REST writes never create one.
+        args.put("addGoogleMeetUrl", false)
         val created = mcp.call("create_event", args)
         return runCatching { createdEventOf(created) }.getOrElse {
             throw Refusal("UPSTREAM_ERROR", reason = "create_event: unexpected answer, check the calendar")

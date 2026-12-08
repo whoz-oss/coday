@@ -4,11 +4,20 @@ import io.whozoss.agentos.plugins.google.mcp.McpTransport
 import io.whozoss.agentos.plugins.http.net.BoundedBodyReader
 import io.whozoss.agentos.plugins.http.net.OutboundUrlPolicy
 import io.whozoss.agentos.plugins.http.net.UrlCheck
+import mu.KotlinLogging
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
+
+/**
+ * Diagnostic only, off by default: at DEBUG, a refused MCP call is logged with the JSON-RPC request the plugin sent
+ * (never the token, which travels in a header) and the answer of Google. Both may hold user data (an event title, an
+ * address): enable it only to investigate, with
+ * `logging.level.io.whozoss.agentos.plugins.google.GoogleMcpHttpTransport=DEBUG`.
+ */
+private val logger = KotlinLogging.logger("io.whozoss.agentos.plugins.google.GoogleMcpHttpTransport")
 
 /**
  * The HTTP side of an MCP server of Google: a POST of one JSON-RPC message to [endpoint], read from the platform
@@ -38,14 +47,11 @@ internal class GoogleMcpHttpTransport(private val client: okhttp3.OkHttpClient, 
      * of `WWW-Authenticate`, the scopes it names, and the `reason` code of the error body. Every value is checked
      * against a fixed shape; the message of Google, the URL and the rest of the body are never kept.
      */
-    private fun refusalDetail(response: okhttp3.Response): String? {
+    private fun refusalDetail(response: okhttp3.Response, body: String): String? {
         if (response.code != 400 && response.code != 401 && response.code != 403) return null
         val header = response.header("WWW-Authenticate").orEmpty()
         val error = AUTH_ERROR.find(header)?.groupValues?.get(1)?.takeIf { it in AUTH_ERRORS }
         val scopes = SCOPES.find(header)?.groupValues?.get(1)?.split(' ')?.filter { SCOPE_NAME.matches(it) }.orEmpty()
-        val body = response.body?.let { answer ->
-            runCatching { String(BoundedBodyReader.read(answer.source(), ERROR_BODY_BYTES).bytes, Charsets.UTF_8) }.getOrNull()
-        }.orEmpty()
         val reason = REASON.find(body)?.groupValues?.get(1)
         // A refused request: the error status and the names of the fields Google refuses, never their description.
         val status = if (response.code == 400) STATUS.find(body)?.groupValues?.get(1) else null
@@ -67,7 +73,13 @@ internal class GoogleMcpHttpTransport(private val client: okhttp3.OkHttpClient, 
         val timeout = if (long) CONTENT_TIMEOUT_SECONDS else METADATA_TIMEOUT_SECONDS
         return client.newBuilder().callTimeout(timeout, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
             // Error bodies and redirect locations are not exposed: only the status and, for a refused token, its codes.
-            if (response.code != 200) return@use GoogleResponse(response.code, "", ByteArray(0), refusalDetail(response))
+            if (response.code != 200) {
+                val error = response.body?.let { answer ->
+                    runCatching { String(BoundedBodyReader.read(answer.source(), ERROR_BODY_BYTES).bytes, Charsets.UTF_8) }.getOrNull()
+                }.orEmpty()
+                logger.debug { "MCP call refused with HTTP ${response.code}. Request: $body Answer: $error" }
+                return@use GoogleResponse(response.code, "", ByteArray(0), refusalDetail(response, error))
+            }
             val answer = response.body ?: throw Refusal("UPSTREAM_ERROR")
             val bounded = BoundedBodyReader.read(answer.source(), maxBytes)
             requireGoverned(!bounded.truncated, "LIMIT_EXCEEDED", reason = if (long) "the file is larger than drive.maxDownloadBytes" else null)

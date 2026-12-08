@@ -60,6 +60,6 @@ class McpCalendarGatewayUnitSpec : StringSpec({
         alone.get("notificationLevel").textValue() shouldBe "NONE"
         alone.has("attendees") shouldBe false
         invited.has("calendarId") shouldBe false
-        invited.has("addGoogleMeetUrl") shouldBe false
+        invited.get("addGoogleMeetUrl").booleanValue() shouldBe false
     }
 })
