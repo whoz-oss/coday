@@ -37,10 +37,16 @@ import kotlin.io.path.invariantSeparatorsPathString
  * [fileDirectory] is the directory of the agent's file, when the model is rendered for a known file:
  * the repository resolves `docs` against it and stores absolute paths, so they are written back
  * relative to it. Without it (an export), `docs` are written as stored.
+ *
+ * [orderOf] is the agent read from that file. The integrations, sub-agents and skill selectors of
+ * [entity] are written in the order the file gives them, the ones the file lacks last: the agent form
+ * rebuilds them in its own order, which AgentOS ignores, so neither the differences nor a write show a
+ * move that nobody made.
  */
 internal fun agentFileModel(
     entity: AgentConfig,
     fileDirectory: Path? = null,
+    orderOf: AgentConfig? = null,
 ): Map<String, Any?> =
     buildMap {
         put("name", entity.name)
@@ -48,16 +54,28 @@ internal fun agentFileModel(
         entity.instructions?.takeIf { it.isNotBlank() }?.let { put("instructions", it) }
         entity.modelName?.takeIf { it.isNotBlank() }?.let { put("modelName", it) }
         entity.resolvedExecutionMode.takeIf { it != ExecutionMode.SIMPLE }?.let { put("executionMode", it.name) }
-        entity.integrations?.takeIf { it.isNotEmpty() }?.let { put("integrations", it) }
-        entity.subAgents?.takeIf { it.isNotEmpty() }?.let { put("subAgents", it) }
+        entity.integrations?.takeIf { it.isNotEmpty() }?.let { put("integrations", it.inKeyOrderOf(orderOf?.integrations)) }
+        entity.subAgents?.takeIf { it.isNotEmpty() }?.let { put("subAgents", it.inOrderOf(orderOf?.subAgents)) }
         entity.delegationModels?.takeIf { it.isNotEmpty() }?.let { put("delegationModels", it) }
         entity.delegationTimeoutSeconds?.let { put("delegationTimeoutSeconds", it) }
         entity.docs?.takeIf { it.isNotEmpty() }?.let { docs ->
             put("docs", if (fileDirectory == null) docs else docs.map { relativeDoc(it, fileDirectory) })
         }
-        entity.skillSelectors?.takeIf { it.isNotEmpty() }?.let { put("skillSelectors", it) }
+        entity.skillSelectors?.takeIf { it.isNotEmpty() }?.let { put("skillSelectors", it.inOrderOf(orderOf?.skillSelectors)) }
         entity.loopConfig?.let { put("loopConfig", it) }
     }
+
+/** This list with the items of [reference] first, in its order, then the others in their own order. */
+private fun <T> List<T>.inOrderOf(reference: List<T>?): List<T> {
+    if (reference.isNullOrEmpty()) return this
+    val rank = HashMap<T, Int>()
+    reference.forEachIndexed { index, item -> rank.putIfAbsent(item, index) }
+    return sortedBy { rank[it] ?: Int.MAX_VALUE }
+}
+
+/** This map with the keys of [reference] first, in its order, then the others in their own order. */
+private fun <V> Map<String, V>.inKeyOrderOf(reference: Map<String, *>?): Map<String, V> =
+    if (reference.isNullOrEmpty()) this else keys.toList().inOrderOf(reference.keys.toList()).associateWith { getValue(it) }
 
 /**
  * Writes an absolute `docs` entry relative to [fileDirectory], keeping the trailing slash or slash-star
@@ -163,6 +181,34 @@ internal fun skillFileContent(
         yamlMapper.writeValueAsString(mapOf("name" to entity.name, "description" to entity.description)) +
         "---\n\n" +
         entity.body
+
+// ---------------------------------------------------------------- compared with a file
+
+/*
+ * The forms trim the free texts of a config when they save it, while a YAML block keeps its final line
+ * break (`|`): a copy saved without touching them would differ from its file. The comparison with a file,
+ * and so the write, take both sides with these texts trimmed. The exports keep them as stored.
+ */
+
+/** [this] with its description, instructions and model name as the agent form saves them. */
+internal fun AgentConfig.withTrimmedTexts(): AgentConfig =
+    copy(description = description.trimmedText(), instructions = instructions.trimmedText(), modelName = modelName.trimmedText())
+
+/** [this] with its description as the integration form saves it. */
+internal fun IntegrationConfig.withTrimmedTexts(): IntegrationConfig = copy(description = description.trimmedText())
+
+/** [this] with its description, contents and parameters as the prompt form saves them. */
+internal fun Prompt.withTrimmedTexts(): Prompt =
+    copy(
+        description = description.trimmedText(),
+        content = content.map { it.trim() },
+        parameters = parameters.map { it.copy(description = it.description.trimmedText(), defaultValue = it.defaultValue.trim()) },
+    )
+
+/** [this] with its description as the skill form saves it. The body is saved as typed. */
+internal fun Skill.withTrimmedTexts(): Skill = copy(description = description.trim())
+
+private fun String?.trimmedText(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
 
 // ---------------------------------------------------------------- what AgentOS does not read
 
