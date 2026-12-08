@@ -254,7 +254,8 @@ class ReadFileToolSpec : StringSpec() {
                 shown.lines().forEach { it.substringAfter('\t') shouldBe "x".repeat(1000) }
                 val lastShown = shown.lines().size
                 notice shouldBe
-                    "[truncated] lines 1-$lastShown of 300 shown; call again with startLine=${lastShown + 1} to continue."
+                    "[truncated] lines 1-$lastShown of 300 shown; " +
+                    "call again with startLine=${lastShown + 1} to continue."
             }
         }
 
@@ -335,6 +336,21 @@ class ReadFileToolSpec : StringSpec() {
                 tool.execute(ReadFileTool.Input("f.txt", lineCount = 2, startChar = 2), ctx).errorType shouldBe
                     "INVALID_INPUT"
                 tool.execute(ReadFileTool.Input("f.txt", startLine = 2, startChar = 2), ctx).output shouldBe "2\t…ef"
+            }
+        }
+        "startChar 1 reads an empty line, and an empty file" {
+            withFile("a\n\nc") { tool, _ ->
+                tool.execute(ReadFileTool.Input("f.txt", startLine = 2, startChar = 1), ctx).output shouldBe "2\t"
+            }
+            withFile("") { tool, _ ->
+                tool.execute(ReadFileTool.Input("f.txt", startChar = 1), ctx).output shouldBe "[empty file]"
+            }
+        }
+
+        "a byte order mark is left out of the first line" {
+            withFile("\uFEFFabc\ndef") { tool, _ ->
+                tool.execute(ReadFileTool.Input("f.txt"), ctx).output shouldBe "1\tabc\n2\tdef"
+                tool.execute(ReadFileTool.Input("f.txt", startChar = 2), ctx).output shouldBe "1\t…bc"
             }
         }
     }

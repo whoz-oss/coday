@@ -185,9 +185,14 @@ class ReadFileTool(
         )
     }
 
-    /** The lines of [content]: a final "\n" ends the last line, it does not start a new one. */
-    private fun linesOf(content: String): List<String> =
-        if (content.isEmpty()) emptyList() else content.removeSuffix("\n").split('\n')
+    /**
+     * The lines of [content]: a final "\n" ends the last line, it does not start a new one. A byte order mark is
+     * left out, as ripgrep does, so that a position searchFiles gives on line 1 is the startChar to read it.
+     */
+    private fun linesOf(content: String): List<String> {
+        val text = content.removePrefix("\uFEFF")
+        return if (text.isEmpty()) emptyList() else text.removeSuffix("\n").split('\n')
+    }
 
     /**
      * Up to [MAX_OUTPUT_CHARS] characters of line [startLine], from its character [startChar] (1-based), numbered
@@ -200,9 +205,11 @@ class ReadFileTool(
         startChar: Int,
     ): String {
         val lines = linesOf(content)
+        if (lines.isEmpty() && startLine == 1 && startChar == 1) return EMPTY
         require(startLine <= lines.size) { "startLine $startLine out of range: $filePath has ${lines.size} line(s)." }
         val line = lines[startLine - 1]
-        require(startChar <= line.length) {
+        // The default startChar reads any line, an empty one included.
+        require(startChar == 1 || startChar <= line.length) {
             "startChar $startChar past the end of line $startLine of $filePath (${line.length} characters)."
         }
         // Never start on the second half of a surrogate pair: the slice then begins one character earlier.

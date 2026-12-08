@@ -4,8 +4,10 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
+import io.whozoss.agentos.plugins.file.tools.ReadFileTool
 import io.whozoss.agentos.plugins.file.tools.SearchFilesTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import java.nio.file.Files
@@ -274,6 +276,166 @@ class SearchFilesToolSpec : StringSpec() {
 
             it.execute(SearchFilesTool.Input(fileContent = "UserService"), ctx).output shouldBe
                 "src/user.service.ts:1:export class UserService {}"
+        }
+
+        bothSearches("a name or type filter does not bring back hidden files or node_modules") {
+            Files.createDirectories(tempDir.resolve("node_modules/x"))
+            Files.createDirectories(tempDir.resolve("src"))
+            tempDir.resolve("node_modules/x/module.js").writeText("imports")
+            tempDir.resolve(".hidden-module.js").writeText("imports")
+            tempDir.resolve("src/app.module.ts").writeText("imports")
+            tempDir.resolve("src/main.js").writeText("imports")
+
+            it.execute(SearchFilesTool.Input(fileName = "module", fileContent = "imports"), ctx).output shouldBe
+                "src/app.module.ts:1:imports"
+            it.execute(SearchFilesTool.Input(fileTypes = listOf("js"), fileContent = "imports"), ctx).output shouldBe
+                "src/main.js:1:imports"
+        }
+
+        "with ripgrep, a name filter does not bring back git-ignored files".config(enabled = RIPGREP_INSTALLED) {
+            Files.createDirectories(tempDir.resolve(".git"))
+            Files.createDirectories(tempDir.resolve("dist"))
+            Files.createDirectories(tempDir.resolve("src"))
+            tempDir.resolve(".gitignore").writeText("dist/\n")
+            tempDir.resolve("dist/app.module.js").writeText("imports")
+            tempDir.resolve("src/app.module.ts").writeText("imports")
+
+            val input = SearchFilesTool.Input(fileName = "module", fileContent = "imports")
+            SearchFilesTool(tempDir).execute(input, ctx).output shouldBe "src/app.module.ts:1:imports"
+        }
+
+        "a user's ripgrep configuration does not change the output".config(enabled = RIPGREP_INSTALLED) {
+            tempDir.resolve("a.txt").writeText("first\nthe needle\n")
+            val config = Files.createTempFile("ripgrep", ".config")
+            val wrapper = Files.createTempFile("rg-with-config", ".sh")
+            try {
+                config.writeText("--column\n--hidden\n")
+                wrapper.writeText("#!/bin/sh\nRIPGREP_CONFIG_PATH='$config' exec rg \"$@\"\n")
+                wrapper.toFile().setExecutable(true)
+                tempDir.resolve(".hidden.txt").writeText("needle")
+
+                SearchFilesTool(tempDir, ripgrep = wrapper.toString())
+                    .execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output shouldBe "a.txt:2:the needle"
+            } finally {
+                Files.deleteIfExists(config)
+                Files.deleteIfExists(wrapper)
+            }
+        }
+
+        bothSearches("a glob in fileName matches file names, for name and content searches") {
+            Files.createDirectories(tempDir.resolve("src"))
+            tempDir.resolve("src/a.spec.ts").writeText("describe")
+            tempDir.resolve("src/b.ts").writeText("describe")
+            tempDir.resolve("src/c.spec.js").writeText("describe")
+
+            it.execute(SearchFilesTool.Input(fileName = "*.spec.ts", fileContent = "describe"), ctx).output shouldBe
+                "src/a.spec.ts:1:describe"
+            it.execute(SearchFilesTool.Input(fileName = "*.spec.?s"), ctx).output shouldBe
+                "src/a.spec.ts\nsrc/c.spec.js"
+            it.execute(SearchFilesTool.Input(fileName = "[ab].*ts"), ctx).output shouldBe "src/a.spec.ts\nsrc/b.ts"
+        }
+
+        bothSearches("an empty list of types is no filter") {
+            tempDir.resolve("user.service.ts").writeText("class UserService")
+
+            val input = SearchFilesTool.Input(fileContent = "UserService", fileTypes = emptyList())
+            it.execute(input, ctx).output shouldBe "user.service.ts:1:class UserService"
+        }
+
+        bothSearches("a whitespace text is searched as such") {
+            tempDir.resolve("make.txt").writeText("a\tb\nab\n")
+
+            it.execute(SearchFilesTool.Input(fileContent = "\t"), ctx).output shouldBe "make.txt:1:a\tb"
+        }
+
+        bothSearches("an excerpt that starts the line has no leading ellipsis") {
+            val line = "b".repeat(50) + "a".repeat(280) + "c".repeat(100)
+            tempDir.resolve("f.txt").writeText(line)
+
+            it.execute(SearchFilesTool.Input(fileContent = "a".repeat(280)), ctx).output shouldBe
+                "f.txt:1:" + line.take(SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…" +
+                " [line of 430 characters, match at character 51]"
+        }
+
+        bothSearches("on a file starting with a byte order mark, the match position is readFile's startChar") {
+            val line = "\uFEFF" + "x".repeat(500) + "needle" + "y".repeat(500)
+            tempDir.resolve("bom.json").writeText(line)
+
+            val output = it.execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output
+            val position = Regex("match at character (\\d+)").find(output)!!.groupValues[1].toInt()
+            val read = ReadFileTool(tempDir).execute(ReadFileTool.Input("bom.json", startChar = position), ctx)
+            read.output shouldStartWith "1\t…needle"
+        }
+
+        bothSearches("many matching files arriving in any order still give the right pages") {
+            val tenHits = (1..10).joinToString("\n") { "hit $it" }
+            (1..60).shuffled().forEach { n -> tempDir.resolve("f%02d.txt".format(n)).writeText(tenHits) }
+            val expected = (1..60).flatMap { n -> (1..10).map { line -> "f%02d.txt:$line:hit $line".format(n) } }
+            suspend fun page(offset: Int) =
+                it.execute(SearchFilesTool.Input(fileContent = "hit", offset = offset), ctx).output
+
+            page(0).lines().take(100) shouldBe expected.take(100)
+            page(250).lines().take(100) shouldBe expected.drop(250).take(100)
+            page(550).lines() shouldBe expected.drop(550) + "[lines 551-600 of 600 matching lines]"
+        }
+
+        bothSearches("the last file keeps its lines while the files before it do not fill the page") {
+            // z.txt sorts last but its lines 1-70 are on the first page: they must not be dropped to save memory.
+            tempDir.resolve("z.txt").writeText((1..80).joinToString("\n") { "hit $it" })
+            tempDir.resolve("a.txt").writeText((1..30).joinToString("\n") { "hit $it" })
+
+            val lines = it.execute(SearchFilesTool.Input(fileContent = "hit"), ctx).output.lines()
+
+            lines.take(100) shouldBe (1..30).map { n -> "a.txt:$n:hit $n" } + (1..70).map { n -> "z.txt:$n:hit $n" }
+            lines[101] shouldBe "z.txt: 10 more lines"
+        }
+
+        "without ripgrep, a hidden file given as the path is searched" {
+            tempDir.resolve(".eslintrc.json").writeText("{\"-rule\": 1}")
+
+            // The leading '-' keeps ripgrep out: the NIO search runs.
+            val input = SearchFilesTool.Input(path = ".eslintrc.json", fileContent = "-rule")
+            SearchFilesTool(tempDir).execute(input, ctx).output shouldBe ".eslintrc.json:1:{\"-rule\": 1}"
+        }
+
+        "with ripgrep, a file too large to read again keeps the preview, its length given as a lower bound"
+            .config(enabled = RIPGREP_INSTALLED) {
+                tempDir.resolve("big.js").writeText("x".repeat(15_000) + "needle")
+
+                SearchFilesTool(tempDir, rereadMaxBytes = 1_000)
+                    .execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output shouldBe
+                    "big.js:1:" + "x".repeat(SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…" +
+                    " [line longer than 10000 characters]"
+            }
+
+        "with ripgrep, a long line in a file that is not UTF-8 shows no ripgrep marker"
+            .config(enabled = RIPGREP_INSTALLED) {
+            // Latin-1: "é" is the single byte 0xE9, which is not valid UTF-8.
+            val latin1 = ("é" + "x".repeat(15_000) + " needle").toByteArray(Charsets.ISO_8859_1)
+            tempDir.resolve("dump.sql").writeBytes(latin1)
+
+            val output = SearchFilesTool(tempDir).execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output
+            output shouldNotContain "omitted end of long line"
+            output shouldEndWith " [line longer than 10000 characters]"
+        }
+
+        "with ripgrep, an unreadable directory does not throw away what ripgrep found"
+            .config(enabled = RIPGREP_INSTALLED) {
+            Files.createDirectories(tempDir.resolve(".git"))
+            Files.createDirectories(tempDir.resolve("dist"))
+            Files.createDirectories(tempDir.resolve("locked"))
+            tempDir.resolve(".gitignore").writeText("dist/\n")
+            tempDir.resolve("dist/out.txt").writeText("needle")
+            tempDir.resolve("src.txt").writeText("needle")
+            tempDir.resolve("locked/x.txt").writeText("needle")
+            tempDir.resolve("locked").toFile().setReadable(false)
+            try {
+                // The NIO fallback would also list the git-ignored dist/out.txt: its absence shows ripgrep's result.
+                SearchFilesTool(tempDir).execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output shouldBe
+                    "src.txt:1:needle"
+            } finally {
+                tempDir.resolve("locked").toFile().setReadable(true)
+            }
         }
 
         "a name search keeps hidden directories and node_modules, after the other paths" {
