@@ -70,7 +70,7 @@ Boundary rules enforced in root `eslint.config.js`:
 ## CI Architecture
 
 Two GitHub Actions workflows in `.github/workflows/`:
-- **`validate.yml`**: PR validation — runs `nx affected --target="lint,test"` + `check-openapi-spec`.
+- **`validate.yml`**: PR validation — runs `nx affected --target="lint,test"`, builds the affected `platform:npm` packages, + `check-openapi-spec`.
   JVM projects are handled separately: affected names are resolved via
   `nx show projects --affected --projects="tag:platform:jvm-agentos"` and
   `nx show projects --affected --projects="tag:platform:jvm-factory"` independently,
