@@ -1031,7 +1031,6 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-2/attempts')).flush({ data: [] })
     http.expectOne((r) => r.url.endsWith('/wf-2/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-2/agent-questions')).flush({ data: [] })
-    flushEmptyHumanWaits('wf-2')
     flushRunEnrichment('wf-2', false)
     expect(store.session('wf-2')?.id).toBe('wf-2')
   })
