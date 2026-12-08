@@ -14,9 +14,11 @@ import {
   WorkstreamView,
 } from '../../core/models'
 import { ConfirmDialogComponent } from '../admin/confirm-dialog.component'
+import { RelaunchRunDialogComponent } from '../../shared/relaunch-run-dialog/relaunch-run-dialog.component'
 import { WorkstreamsPageComponent } from './workstreams-page.component'
 
 interface StoreStub {
+  runs: WritableSignal<FactoryRun[]>
   selectedNamespaceId: WritableSignal<string | null>
   namespaceOptions: WritableSignal<Array<{ namespaceId?: string; id?: string; name?: string }>>
   namespaceOptionsLoading: WritableSignal<boolean>
@@ -42,6 +44,7 @@ function createRun(overrides: Partial<FactoryRun> = {}): FactoryRun {
   const id = overrides.id ?? 'wf-1'
   return {
     id,
+    governed: true,
     title: `Run ${id}`,
     project: 'ns-1',
     namespaceId: 'ns-1',
@@ -83,6 +86,7 @@ function createStore(
     ? ({ id: sessionId, activeAttemptId: overrides.activeAttemptId } as SessionDetail)
     : undefined
   return {
+    runs: signal((overrides.workstreams ?? []).flatMap((group) => group.runs)),
     selectedNamespaceId: signal<string | null>('ns-1'),
     namespaceOptions: signal([{ namespaceId: 'ns-1', name: 'Namespace 1' }]),
     namespaceOptionsLoading: signal(false),
@@ -126,6 +130,26 @@ function buttonByText(host: HTMLElement, text: string): HTMLButtonElement | unde
   return (Array.from(host.querySelectorAll('.actions button')) as HTMLButtonElement[]).find(
     (button) => button.textContent?.trim() === text
   )
+}
+
+/** What the menu helpers need of a fixture, whatever its component. */
+type SettlingFixture = Pick<ComponentFixture<unknown>, 'detectChanges' | 'whenStable'>
+
+/** Opens the ⋮ menu of the first run card. Its panel renders in the CDK overlay, i.e. in `document`. */
+async function openFirstMenu(host: HTMLElement, fixture: SettlingFixture): Promise<void> {
+  host.querySelector<HTMLButtonElement>('[data-run-menu]')?.click()
+  fixture.detectChanges()
+  await fixture.whenStable()
+  fixture.detectChanges()
+}
+
+/** Clicks the menu item whose text ends with `text` (its leading icon ligature is part of its textContent). */
+async function clickMenuItem(host: HTMLElement, fixture: SettlingFixture, text: string): Promise<void> {
+  await openFirstMenu(host, fixture)
+  const item = Array.from(document.querySelectorAll<HTMLElement>('.mat-mdc-menu-item')).find((candidate) =>
+    (candidate.textContent ?? '').trim().endsWith(text)
+  )
+  item?.click()
 }
 
 describe('WorkstreamsPageComponent', () => {
@@ -224,6 +248,19 @@ describe('WorkstreamsPageComponent', () => {
     expect(store.stop).not.toHaveBeenCalledWith('Shared title')
   })
 
+  it('opens relaunch for the selected run without navigating', async () => {
+    const run = createRun()
+    const store = createStore({ workstreams: [createWorkstream('ns-1', [run])] })
+    const { host, dialog } = await setup(store)
+    // The fixture run is running: Relaunch lives in the ⋮ menu.
+    await openFirstMenu(host, fixture)
+    document.querySelector<HTMLElement>('[data-run-relaunch]')?.click()
+    expect(dialog.open).toHaveBeenCalledWith(RelaunchRunDialogComponent, {
+      width: '560px',
+      data: { workflowId: run.id, namespaceId: run.namespaceId },
+    })
+  })
+
   describe('lifecycle actions', () => {
     it('routes "stop" to store.stop(runId)', async () => {
       const store = createStore({
@@ -241,7 +278,7 @@ describe('WorkstreamsPageComponent', () => {
       const store = createStore({ workstreams: [createWorkstream('ns-1', [createRun({ id: 'wf-1' })])] })
       const { host, dialog } = await setup(store, true)
 
-      buttonByText(host, 'Remove')?.click()
+      await clickMenuItem(host, fixture, 'Remove')
 
       expect(dialog.open).toHaveBeenCalledTimes(1)
       const [component, config] = dialog.open.mock.calls[0] as [unknown, { data: Record<string, unknown> }]
@@ -254,7 +291,7 @@ describe('WorkstreamsPageComponent', () => {
       const store = createStore({ workstreams: [createWorkstream('ns-1', [createRun({ id: 'wf-1' })])] })
       const { host, dialog } = await setup(store, false)
 
-      buttonByText(host, 'Remove')?.click()
+      await clickMenuItem(host, fixture, 'Remove')
 
       expect(dialog.open).toHaveBeenCalledTimes(1)
       expect(store.remove).not.toHaveBeenCalled()

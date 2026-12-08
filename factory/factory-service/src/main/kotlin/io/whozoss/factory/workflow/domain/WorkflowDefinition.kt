@@ -42,7 +42,7 @@ private val EXECUTION_FIELDS = setOf("plugin")
 private val INPUT_FIELDS = setOf("name", "label", "type", "required", "help")
 private const val MAX_INPUTS = 20
 private val STEP_FIELDS = setOf("id", "name", "responsibility", "dependsOn", "entry", "mission", "exit", "decision", "join", "outcomeTransitions")
-private val RESPONSIBILITY_FIELDS = setOf("kind", "name")
+private val RESPONSIBILITY_FIELDS = setOf("kind", "name", "model")
 
 object WorkflowDefinitionValidator {
 
@@ -191,6 +191,19 @@ object WorkflowDefinitionValidator {
             val (responsibilityName, responsibilityNameError) =
                 text(responsibilityRecord["name"], "$base.responsibility.name")
             if (responsibilityNameError != null) return WorkflowDefinitionValidation.Invalid(responsibilityNameError)
+            // Optional model override: agent steps only, validated as a bounded identifier. Absent or null keeps
+            // the legacy shape (no key in the normalized definition, hence an unchanged canonical hash).
+            var responsibilityModel: String? = null
+            if (responsibilityRecord.containsKey("model") && responsibilityRecord["model"] != null) {
+                if (ResponsibilityKind.fromWire(responsibilityRecord["kind"] as? String) != ResponsibilityKind.AGENT) {
+                    return failure(WorkflowDefinitionErrorCodes.INVALID_RESPONSIBILITY, "$base.responsibility")
+                }
+                val model = responsibilityRecord["model"]
+                if (!ModelIdentifier.isValid(model)) {
+                    return failure(WorkflowDefinitionErrorCodes.INVALID_VALUE, "$base.responsibility.model")
+                }
+                responsibilityModel = model as String
+            }
             val rawDependencies = step["dependsOn"]
             if (rawDependencies !is List<*>) return failure(WorkflowDefinitionErrorCodes.INVALID_VALUE, "$base.dependsOn")
             val dependencies = ArrayList<String>()
@@ -244,6 +257,7 @@ object WorkflowDefinitionValidator {
                     responsibility = WorkflowStepResponsibility(
                         kind = ResponsibilityKind.fromWire(responsibilityRecord["kind"] as String)!!,
                         name = responsibilityName,
+                        model = responsibilityModel,
                     ),
                     dependsOn = dependencies,
                     contract = contract,

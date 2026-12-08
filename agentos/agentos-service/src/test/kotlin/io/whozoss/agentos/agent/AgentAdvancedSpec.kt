@@ -2628,12 +2628,37 @@ class AgentAdvancedSpec :
             val errorEvents = events.filterIsInstance<ErrorEvent>()
             errorEvents shouldHaveSize 1
             errorEvents[0].message shouldContain "AI provider rejected"
+            errorEvents[0].errorCode shouldBe "PROVIDER_CLIENT_ERROR"
+            errorEvents[0].httpStatus shouldBe 400
 
             // Must terminate cleanly with AgentFinishedEvent
             events.filterIsInstance<AgentFinishedEvent>() shouldHaveSize 1
 
             // The intention generator must have been called only once — no loop
             verify(exactly = 1) { mockGenerator.generate(any(), any(), any(), any(), any(), any()) }
+        }
+
+        "blocking transient provider error during parameter generation stops the run" {
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
+            val client = mockk<ChatClient>(relaxed = true)
+            every { client.prompt(any<Prompt>()).call().content() } throws org.springframework.ai.retry.TransientAiException("HTTP 503 - overloaded")
+            val tool = mockk<StandardTool<String>>(relaxed = true)
+            every { tool.name } returns "FILES__ReadFile"
+            val generator = mockk<AgentIntentionGenerator>()
+            every { generator.generate(any(), any(), any(), any(), any(), any()) } returns IntentionGeneratedEvent(
+                namespaceId = namespaceId, caseId = caseId, agentId = agentId, intention = "Read", toolName = "FILES__ReadFile",
+            )
+            val agent = AgentAdvanced(metadata = EntityMetadata(id = agentId), name = "TestAgent",
+                context = AgentAdvancedContext(chatClient = client, tools = listOf(tool), instructions = null, agentId = agentId, confirmationManager = mockk(relaxed = true)),
+                intentionGenerator = generator, objectMapper = testObjectMapper, llmProvider = "test", llmModel = "test")
+            val events = agent.run(makeInitialEvents(namespaceId, caseId)).toList()
+            events.filterIsInstance<ErrorEvent>().single().errorCode shouldBe "PROVIDER_SERVER_ERROR"
+            events.filterIsInstance<ErrorEvent>().single().httpStatus shouldBe 503
+            events.filterIsInstance<WarnEvent>() shouldHaveSize 0
+            events.filterIsInstance<AgentFinishedEvent>() shouldHaveSize 1
+            verify(exactly = 1) { generator.generate(any(), any(), any(), any(), any(), any()) }
         }
 
         // -------------------------------------------------------------------------

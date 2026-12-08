@@ -97,7 +97,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
     private fun agentStep(id: String, dependsOn: List<String> = emptyList()): WorkflowStepDefinition =
         WorkflowStepDefinition(id, "Step $id", WorkflowStepResponsibility(ResponsibilityKind.AGENT, "architect"), dependsOn)
 
-    private fun startSession(workflowType: String, workflowId: String, steps: List<Map<String, Any?>>, ticket: String? = null, caseTitleExplicit: Boolean? = null, instructions: String? = null, inputs: List<Map<String, Any?>>? = null, launchInputs: Map<String, Any?>? = null) {
+    private fun startSession(workflowType: String, workflowId: String, steps: List<Map<String, Any?>>, ticket: String? = null, caseTitleExplicit: Boolean? = null, instructions: String? = null, inputs: List<Map<String, Any?>>? = null, launchInputs: Map<String, Any?>? = null, title: String = "Session $workflowType") {
         val raw = linkedMapOf<String, Any?>(
             "schemaVersion" to "1",
             "workflowType" to workflowType,
@@ -119,7 +119,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
         workflowService.start(
             scope,
             namespace,
-            WorkflowStartCommand(workflowId = workflowId, workflowType = workflowType, title = "Session $workflowType", ticket = ticket, caseTitleExplicit = caseTitleExplicit, launchInputs = launchInputs,
+            WorkflowStartCommand(workflowId = workflowId, workflowType = workflowType, title = title, ticket = ticket, caseTitleExplicit = caseTitleExplicit, launchInputs = launchInputs,
                 controllerRequest = instructions?.let { io.whozoss.factory.workflow.domain.ControllerRequestInput(it, namespace, "2026-01-01T00:00:00Z", "alice", "test") }),
             ControllerExecutionInput(runtimeId = "test-runtime", kind = "agentos", agentId = "runner", namespaceId = namespace),
         )
@@ -153,6 +153,9 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
         /** caseId → optional title carried by the trusted binding. */
         val createdCaseTitles = CopyOnWriteArrayList<Pair<String, String?>>()
         val bindings = CopyOnWriteArrayList<TrustedCaseBinding>()
+        val newCases = CopyOnWriteArrayList<String>()
+        /** caseId → the title the case currently has in the fake AgentOS (creation title, then rename on reuse). */
+        val currentTitles = ConcurrentHashMap<String, String?>()
         private val knownCases = ConcurrentHashMap.newKeySet<String>()
 
         override fun createOrRecoverExecution(binding: TrustedCaseBinding, workflowId: String, stepId: String): CaseHandle {
@@ -160,6 +163,20 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
             bindings.add(binding)
             createdCaseTitles.add(binding.caseId to binding.title)
             val recovered = !knownCases.add(binding.caseId)
+            if (!recovered) {
+                newCases.add(binding.caseId)
+                currentTitles[binding.caseId] = binding.title
+            } else {
+                // Models the adapter rule on reuse: only a Factory-titled sub-case (its step name, optionally
+                // numbered) follows the new attempt title; anything else is left untouched.
+                val base = binding.stepTitleBase
+                val current = currentTitles[binding.caseId]
+                if (base != null && binding.title != null && current != null &&
+                    (current == base || Regex("^" + Regex.escape(base) + " #\\d+$").matches(current))
+                ) {
+                    currentTitles[binding.caseId] = binding.title
+                }
+            }
             return CaseHandle(caseId = binding.caseId, namespaceId = binding.namespaceId, recovered = recovered)
         }
 
@@ -240,6 +257,81 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
             .isEqualTo("Session case-concurrent")
     }
 
+    /**
+     * AC7: for a workflow with a code step, `prepareAgentWorkspace` creates the root case through `ensureReady`; its
+     * title must come from the same rule as the run title and the root binding (not `instance.title`).
+     */
+    @Test
+    fun `prepareAgentWorkspace hands the shared root title to ensureReady for a code step workflow`() {
+        val cases = listOf(
+            // ticket + explicit title, ticket only, nothing (entry step name)
+            Triple(Triple("WZ-35428", "Fix login", true), "WZ-35428 Fix login", "a"),
+            Triple(Triple("WZ-35428", "", false), "WZ-35428", "b"),
+            Triple(Triple(null, "", false), "Step A", "c"),
+        )
+        cases.forEach { (input, expected, label) ->
+            val (ticket, title, explicit) = input
+            val workflowId = isolatedWorkflowId("wf-prepare-$label")
+            startSession(
+                "prepare-$label", workflowId,
+                listOf(
+                    stepJson("A", "agent", "architect", emptyList()),
+                    stepJson("build", "code", "smoke", listOf("A")),
+                ),
+                ticket = ticket, caseTitleExplicit = explicit, instructions = "", title = title,
+            )
+            val provisioning = io.mockk.mockk<io.whozoss.factory.workspace.StandaloneWorkspaceProvisioningService>()
+            val captured = io.mockk.slot<String>()
+            io.mockk.every { provisioning.enabled } returns true
+            io.mockk.every {
+                provisioning.ensureReady(any(), any(), any(), any(), capture(captured), any(), any())
+            } returns Unit
+            val withProvisioning = CapabilityExecutionService(
+                CapabilityResolver(),
+                workflowRepository,
+                evidenceRepository,
+                interactionRepository,
+                attemptRepository,
+                durableAgentAttemptService = durableAgentAttemptService,
+                agentOsExecutionAdapter = CaseFamilyAdapter(),
+                transactionManager = transactionManager,
+                standaloneWorkspaceProvisioning = provisioning,
+            )
+
+            withProvisioning.prepareAgentWorkspace(scope, namespace, workflowId, agentStep("A"))
+
+            assertThat(captured.captured).describedAs(label).isEqualTo(expected)
+            val instance = workflowRepository.findInstance(scope, namespace, workflowId)!!.instance
+            assertThat(captured.captured).isEqualTo(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance, "Step A"))
+        }
+    }
+
+    @Test
+    fun `a run started with a blank title is named after its entry step and the root case follows`() {
+        val workflowId = isolatedWorkflowId("wf-blank-title")
+        startSession(
+            "blank-title", workflowId,
+            listOf(
+                stepJson("A", "agent", "architect", emptyList()) + ("name" to "Implement the change and write the tests"),
+                stepJson("B", "agent", "architect", listOf("A")),
+            ),
+            caseTitleExplicit = false, title = "",
+        )
+        val persisted = workflowRepository.findInstance(scope, namespace, workflowId)!!
+        // Cut to 30 characters, with an ellipsis (R2 + R4).
+        assertThat(persisted.instance["title"]).isEqualTo("Implement the change and write…")
+        val adapter = CaseFamilyAdapter()
+
+        service(adapter).resolveAndRecord(
+            scope, namespace, workflowId,
+            agentStep("A").copy(name = "Implement the change and write the tests"), repoRoot,
+        )
+
+        // R7: the run title and the root case title come from the same rule.
+        assertThat(adapter.bindings.single().title).isEqualTo(persisted.instance["title"])
+        assertThat(adapter.bindings.single().stepTitleBase).isNull()
+    }
+
     @Test
     fun `a new explicitly titled workflow prefixes its root case with the Jira key`() {
         val workflowId = isolatedWorkflowId("wf-titled-root")
@@ -268,7 +360,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
             service(adapter).resolveAndRecord(scope, namespace, workflowId, agentStep("A"), repoRoot)
             val binding = adapter.bindings.single()
             val expectedTitle = if (explicit) listOfNotNull(ticket, "Session naming-$index").joinToString(" ")
-                else listOfNotNull(ticket, instructions).joinToString(" ").ifEmpty { null }
+                else listOfNotNull(ticket, instructions).joinToString(" ").ifEmpty { "Step A" }
             assertThat(binding.title).isEqualTo(expectedTitle)
         }
     }
@@ -348,7 +440,112 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(b.caseId).isNotEqualTo(root)
         // The child sub-case reaches the AgentOS boundary with the root as parent.
         assertThat(adapter.createdCaseParents.firstOrNull { it.first == b.caseId }?.second).isEqualTo(root)
-        assertThat(adapter.createdCaseTitles.firstOrNull { it.first == b.caseId }?.second).isEqualTo("Step B #1")
+        // Adapted (#1954 R3): the first attempt of a sub-case carries the bare step name, never "#1".
+        assertThat(adapter.createdCaseTitles.firstOrNull { it.first == b.caseId }?.second).isEqualTo("Step B")
+        assertThat(adapter.bindings.first { it.caseId == b.caseId }.stepTitleBase).isEqualTo("Step B")
+        assertThat(adapter.bindings.first { it.caseId == root }.stepTitleBase).isNull()
+    }
+
+    @Test
+    fun `successive attempts reusing the same sub-case are renamed Step B then Step B #2 then Step B #3`() {
+        val workflowId = isolatedWorkflowId("wf-case-rename")
+        startSession(
+            "case-rename",
+            workflowId,
+            listOf(
+                stepJson("A", "agent", "architect", emptyList()),
+                stepJson("B", "agent", "architect", listOf("A")),
+            ),
+        )
+        val caseB = CapabilityExecutionService.stableCaseId(workflowId, "B")
+        val adapter = CaseFamilyAdapter { id ->
+            if (id == caseB) AgentOsExecutionVerdict.Failed("AGENT_FAILED", "boom") else AgentOsExecutionVerdict.Succeeded(emptyMap())
+        }
+        val service = service(adapter)
+        val stepB = agentStep("B", listOf("A"))
+        service.resolveAndRecord(scope, namespace, workflowId, agentStep("A"), repoRoot)
+        service.resolveAndRecord(scope, namespace, workflowId, stepB, repoRoot)
+        assertThat(adapter.currentTitles[caseB]).isEqualTo("Step B")
+
+        // Attempts 2 and 3 are successors of the same case (retry / poll / answer), never a new case.
+        var previous = attempt(workflowId, "B", CapabilityExecutionService.stableAttemptId(workflowId, "B"))!!
+        for (number in 2..3) {
+            previous = durableAgentAttemptService.registerRetry(scope, previous.copy(
+                attemptId = CapabilityExecutionService.retryAttemptId(workflowId, "B", number),
+                attemptNumber = number, status = AgentAttemptStatus.PENDING,
+                ownerToken = null, leaseExpiresAt = null, revision = 1,
+            ))
+            service.resolveAndRecord(scope, namespace, workflowId, stepB, repoRoot)
+            assertThat(adapter.currentTitles[caseB]).isEqualTo("Step B #$number")
+        }
+
+        assertThat(adapter.newCases.count { it == caseB }).isEqualTo(1)
+        assertThat(adapter.bindings.filter { it.caseId == caseB }.map { it.title })
+            .containsExactly("Step B", "Step B #2", "Step B #3")
+    }
+
+    @Test
+    fun `a sub-case renamed by hand keeps its name on the next attempt`() {
+        val workflowId = isolatedWorkflowId("wf-case-hand-renamed")
+        startSession(
+            "case-hand-renamed",
+            workflowId,
+            listOf(
+                stepJson("A", "agent", "architect", emptyList()),
+                stepJson("B", "agent", "architect", listOf("A")),
+            ),
+        )
+        val caseB = CapabilityExecutionService.stableCaseId(workflowId, "B")
+        val adapter = CaseFamilyAdapter { id ->
+            if (id == caseB) AgentOsExecutionVerdict.Failed("AGENT_FAILED", "boom") else AgentOsExecutionVerdict.Succeeded(emptyMap())
+        }
+        val service = service(adapter)
+        val stepB = agentStep("B", listOf("A"))
+        service.resolveAndRecord(scope, namespace, workflowId, agentStep("A"), repoRoot)
+        service.resolveAndRecord(scope, namespace, workflowId, stepB, repoRoot)
+        adapter.currentTitles[caseB] = "My notes"
+
+        val first = attempt(workflowId, "B", CapabilityExecutionService.stableAttemptId(workflowId, "B"))!!
+        durableAgentAttemptService.registerRetry(scope, first.copy(
+            attemptId = CapabilityExecutionService.retryAttemptId(workflowId, "B", 2),
+            attemptNumber = 2, status = AgentAttemptStatus.PENDING,
+            ownerToken = null, leaseExpiresAt = null, revision = 1,
+        ))
+        service.resolveAndRecord(scope, namespace, workflowId, stepB, repoRoot)
+
+        assertThat(adapter.currentTitles[caseB]).isEqualTo("My notes")
+    }
+
+    @Test
+    fun `step model is passed on initial creation and retry recovers the same case`() {
+        val workflowId = isolatedWorkflowId("wf-model")
+        val bJson = stepJson("B", "agent", "architect", listOf("A")) +
+            ("responsibility" to mapOf("kind" to "agent", "name" to "architect", "model" to "small"))
+        startSession("case-model", workflowId, listOf(stepJson("A", "agent", "architect", emptyList()), bJson))
+        val childCase = CapabilityExecutionService.stableCaseId(workflowId, "B")
+        val adapter = CaseFamilyAdapter { AgentOsExecutionVerdict.Failed("TEST_FAILURE", "failed") }
+        val service = service(adapter)
+        val firstStep = agentStep("A")
+        val secondStep = agentStep("B", listOf("A")).copy(
+            responsibility = WorkflowStepResponsibility(ResponsibilityKind.AGENT, "architect", "small"),
+        )
+        service.resolveAndRecord(scope, namespace, workflowId, firstStep, repoRoot)
+        service.resolveAndRecord(scope, namespace, workflowId, secondStep, repoRoot)
+        assertThat(adapter.bindings.first { it.caseId == rootCaseOf(workflowId) }.modelName).isNull()
+        assertThat(adapter.bindings.first { it.caseId == childCase }.modelName).isEqualTo("small")
+        val first = attempt(workflowId, "B", CapabilityExecutionService.stableAttemptId(workflowId, "B"))!!
+        durableAgentAttemptService.registerRetry(scope, first.copy(
+            attemptId = CapabilityExecutionService.retryAttemptId(workflowId, "B", 2),
+            attemptNumber = 2, status = AgentAttemptStatus.PENDING,
+            ownerToken = null, leaseExpiresAt = null, revision = 1,
+        ))
+        service.resolveAndRecord(scope, namespace, workflowId, secondStep, repoRoot)
+        assertThat(adapter.bindings.count { it.caseId == childCase }).isEqualTo(2)
+        assertThat(adapter.newCases.count { it == childCase }).isEqualTo(1)
+        // #1954: the second binding is the second attempt of the reused case.
+        val childBindings = adapter.bindings.filter { it.caseId == childCase }
+        assertThat(childBindings.map { it.title }).containsExactly("Step B", "Step B #2")
+        assertThat(childBindings.last().stepTitleBase).isEqualTo("Step B")
     }
 
     // ----- 4. Retry of a failed step ⇒ new sub-case, same worktree --------

@@ -74,20 +74,49 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         )
     }
 
-    private fun registerDefinition(version: String = "1.0.0", inputs: List<Map<String, Any?>>? = null, type: String = "wf-http") {
-        val raw = linkedMapOf<String, Any?>(
-            "schemaVersion" to "1",
-            "workflowType" to type,
-            "version" to version,
-            "title" to "HTTP workflow",
-            "steps" to listOf(
+    private fun registerDefinition(
+        version: String = "1.0.0",
+        inputs: List<Map<String, Any?>>? = null,
+        type: String = "wf-http",
+        /** When set, the entry step is an agent step of that name (else a human gate), optionally followed by a code step. */
+        agentEntryName: String? = null,
+        codeStep: Boolean = false,
+    ) {
+        val steps = if (agentEntryName == null) {
+            listOf(
                 linkedMapOf(
                     "id" to "gate",
                     "name" to "Gate",
                     "responsibility" to linkedMapOf("kind" to "human", "name" to "reviewer"),
                     "dependsOn" to emptyList<String>(),
                 ),
-            ),
+            )
+        } else {
+            listOfNotNull(
+                linkedMapOf(
+                    "id" to "design",
+                    "name" to agentEntryName,
+                    "responsibility" to linkedMapOf("kind" to "agent", "name" to "architect"),
+                    "dependsOn" to emptyList<String>(),
+                ),
+                if (codeStep) {
+                    linkedMapOf(
+                        "id" to "build",
+                        "name" to "Build",
+                        "responsibility" to linkedMapOf("kind" to "code", "name" to "smoke"),
+                        "dependsOn" to listOf("design"),
+                    )
+                } else {
+                    null
+                },
+            )
+        }
+        val raw = linkedMapOf<String, Any?>(
+            "schemaVersion" to "1",
+            "workflowType" to type,
+            "version" to version,
+            "title" to "HTTP workflow",
+            "steps" to steps,
         )
         if (inputs != null) raw["inputs"] = inputs
         val validated = WorkflowDefinitionValidator.validate(raw) as WorkflowDefinitionValidation.Valid
@@ -112,7 +141,7 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "reserved-evidence")
         assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
         val workflowId = data(created.body)["workflowId"] as String
-        for (kind in listOf("branch-preparation", "oracle-result", "human-decision")) {
+        for (kind in listOf("branch-preparation", "oracle-result", "human-decision", "sub-case-retry", "worktree-occupancy", "failed-step-retry")) {
             val response = restTemplate.exchange(
                 "/api/factory/workflows/$workflowId/evidence",
                 HttpMethod.POST,
@@ -129,6 +158,33 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         }
         val evidence = service.listEvidence(scope, namespace, workflowId, null).data as Map<*, *>
         assertThat(evidence["items"] as List<*>).isEmpty()
+    }
+
+    @Test
+    fun `public evidence keys do not collide with internal keys but repeated public keys still do`() {
+        registerWorkstream()
+        registerDefinition()
+        val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "public-evidence-key")
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        val workflowId = data(created.body)["workflowId"] as String
+        val key = "poll-timeout:$workflowId:ci:legacy"
+        val request = HttpEntity(mapOf(
+            "execution" to mapOf("namespaceId" to namespace, "runtimeId" to "factory-dashboard", "kind" to "agentos", "agentId" to "factory-agent"),
+            "evidence" to mapOf("workflowId" to workflowId, "kind" to "session-step", "outcome" to "failed", "idempotencyKey" to key),
+        ), headers())
+        val path = "/api/factory/workflows/$workflowId/evidence"
+        val first = restTemplate.exchange(path, HttpMethod.POST, request, jsonType())
+        assertThat(first.statusCode).isEqualTo(HttpStatus.CREATED)
+        val recorded = data(first.body)["evidence"] as Map<*, *>
+        assertThat(recorded["idempotencyKey"]).isEqualTo("public:$key")
+        val internal = io.whozoss.factory.workflow.domain.WorkflowEvidenceItem(
+            "trusted-timeout", namespace, workflowId, "ci", "session-step", "failed",
+            mapOf("kind" to "factory-session-sequencer"), mapOf("code" to "POLL_TIMEOUT_EXCEEDED"), key, null,
+        )
+        assertThat(service.appendEvidence(scope, namespace, workflowId, internal).status).isEqualTo(201)
+        val second = restTemplate.exchange(path, HttpMethod.POST, request, jsonType())
+        assertThat(second.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat((second.body?.get("error") as? Map<*, *>)?.get("code")).isEqualTo("IDEMPOTENCY_KEY_COLLISION")
     }
 
     @Test
@@ -380,6 +436,45 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         assertThat(data(replay.body)["idempotent"]).isEqualTo(true)
         val changed = createRun(base + ("parameters" to mapOf("ticket" to 1912, "area" to "sales")), "inputs-ok")
         assertThat(changed.statusCode).isEqualTo(HttpStatus.CONFLICT)
+    }
+
+    @Test
+    fun `create run on an agent entry definition names a blank launch after its short entry step and replays idempotently`() {
+        registerDefinition(type = "wf-http-agent", agentEntryName = "Design the change for the ticket carefully")
+        registerWorkstream()
+        val request = mapOf("namespaceId" to namespace, "workflowType" to "wf-http-agent")
+
+        val created = createRun(request, "blank-agent-entry")
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        // 30 characters then an ellipsis (R2 + R4).
+        assertThat(data(created.body)["title"]).isEqualTo("Design the change for the tick…")
+        assertThat((data(created.body)["instance"] as Map<*, *>)["title"]).isEqualTo("Design the change for the tick…")
+        assertThat((data(created.body)["instance"] as Map<*, *>)["caseTitleExplicit"]).isEqualTo(false)
+
+        val replay = createRun(request, "blank-agent-entry")
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("idempotent", true)
+            .containsEntry("workflowId", data(created.body)["workflowId"])
+            .containsEntry("title", "Design the change for the tick…")
+    }
+
+    @Test
+    fun `create run keeps an unrecognized ticket in the title and conflicts when it changes on replay`() {
+        registerDefinition(type = "wf-http-agent", agentEntryName = "Design the change for the ticket carefully")
+        registerWorkstream()
+        val base = mapOf("namespaceId" to namespace, "workflowType" to "wf-http-agent")
+        val request = base + ("parameters" to mapOf("ticket" to "github issue 1909"))
+
+        val created = createRun(request, "unrecognized-ticket")
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat(data(created.body)["title"]).isEqualTo("github issue 1909")
+
+        val replay = createRun(request, "unrecognized-ticket")
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("idempotent", true).containsEntry("title", "github issue 1909")
+
+        val changed = createRun(base + ("parameters" to mapOf("ticket" to "github issue 1910")), "unrecognized-ticket")
+        assertError(changed, HttpStatus.CONFLICT, "WORKFLOW_IDENTITY_CONFLICT")
     }
 
     @Test
@@ -639,6 +734,510 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
             HttpEntity(body, headers().apply { set("Idempotency-Key", key) }),
             jsonType(),
         )
+
+    private fun relaunch(
+        id: String,
+        key: String,
+        body: Map<String, Any?> = mapOf("namespaceId" to namespace),
+    ): ResponseEntity<Map<String, Any?>> = restTemplate.exchange(
+        "/api/factory/workflows/$id/relaunch",
+        HttpMethod.POST,
+        HttpEntity(body, headers().apply { set("Idempotency-Key", key) }),
+        jsonType(),
+    )
+
+    private fun createSource(
+        key: String = "source-key",
+        fields: Map<String, Any?> = emptyMap(),
+    ): String {
+        val body = mapOf("namespaceId" to namespace, "workflowType" to "wf-http") + fields
+        val response = createRun(body, key)
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        return data(response.body)["workflowId"] as String
+    }
+
+    private fun setupRelaunchSource(fields: Map<String, Any?> = emptyMap()): String {
+        registerWorkstream()
+        registerDefinition()
+        return createSource(fields = fields)
+    }
+
+    private fun assertError(response: ResponseEntity<Map<String, Any?>>, status: HttpStatus, code: String) {
+        assertThat(response.statusCode).isEqualTo(status)
+        assertThat((response.body?.get("error") as? Map<*, *>)?.get("code")).isEqualTo(code)
+    }
+
+    @Test
+    fun `relaunch inherits inputs without modifying the source`() {
+        registerWorkstream()
+        registerDefinition(
+            inputs = listOf(mapOf("name" to "area", "label" to "Area", "type" to "text", "required" to true)),
+        )
+        val source = createSource(
+            fields = mapOf("parameters" to mapOf("area" to "billing"), "initialRequest" to "Request"),
+        )
+        val sourceBefore = workflowRepository.findInstance(scope, namespace, source)!!
+        val projectionBefore = workflowRepository.findProjection(scope, namespace, source)!!
+        val first = relaunch(source, "relaunch-key")
+        assertThat(first.statusCode).isEqualTo(HttpStatus.CREATED)
+        val target = data(first.body)["workflowId"] as String
+        assertThat(target).isNotEqualTo(source)
+        assertThat(data(first.body)["sourceWorkflowId"]).isEqualTo(source)
+        assertThat((data(first.body)["instance"] as Map<*, *>)["launchInputs"]).isEqualTo(mapOf("area" to "billing"))
+        assertThat(workflowRepository.findInstance(scope, namespace, source)).isEqualTo(sourceBefore)
+        assertThat(workflowRepository.findProjection(scope, namespace, source)).isEqualTo(projectionBefore)
+        val targetInstance = data(first.body)["instance"] as Map<*, *>
+        assertThat(targetInstance["workflowType"]).isEqualTo(sourceBefore.instance["workflowType"])
+        assertThat(targetInstance["definitionVersion"]).isEqualTo(sourceBefore.instance["definitionVersion"])
+        assertThat(targetInstance["definitionHash"]).isEqualTo(sourceBefore.instance["definitionHash"])
+        assertThat((targetInstance["controllerRequest"] as Map<*, *>)["text"]).isEqualTo("Request")
+    }
+
+    @Test
+    fun `relaunch replays after the source is renamed`() {
+        val source = setupRelaunchSource()
+        val target = data(relaunch(source, "relaunch-key").body)["workflowId"] as String
+        rename(source, mapOf("namespaceId" to namespace, "title" to "Changed"))
+        val replay = relaunch(source, "relaunch-key")
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("workflowId", target).containsEntry("idempotent", true)
+    }
+
+    @Test
+    fun `relaunch replays after the source is removed`() {
+        val source = setupRelaunchSource()
+        val target = data(relaunch(source, "relaunch-key").body)["workflowId"] as String
+        service.remove(scope, namespace, source)
+        val replay = relaunch(source, "relaunch-key")
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("workflowId", target).containsEntry("idempotent", true)
+    }
+
+    @Test
+    fun `relaunch rejects a changed request for the same key`() {
+        val source = setupRelaunchSource()
+        assertThat(relaunch(source, "relaunch-key").statusCode).isEqualTo(HttpStatus.CREATED)
+
+        val response = relaunch(source, "relaunch-key", mapOf("namespaceId" to namespace, "title" to "Different"))
+        assertError(response, HttpStatus.CONFLICT, "WORKFLOW_IDENTITY_CONFLICT")
+    }
+
+    @Test
+    fun `relaunch applies overrides and creates independent relations`() {
+        val source = setupRelaunchSource(mapOf("title" to "Source", "initialRequest" to "Before"))
+        val body = mapOf("namespaceId" to namespace, "title" to "New title", "initialRequest" to "")
+        val response = relaunch(source, "domain-key", body)
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        val target = data(response.body)["workflowId"] as String
+        val instance = data(response.body)["instance"] as Map<*, *>
+        assertThat(instance["title"]).isEqualTo("New title")
+        assertThat((instance["controllerRequest"] as Map<*, *>)["text"]).isEqualTo("")
+        assertThat((instance["relations"] as Map<*, *>)["rootWorkflowId"]).isEqualTo(target)
+    }
+
+    @Test
+    fun `relaunch and ordinary create use independent identity domains`() {
+        val source = setupRelaunchSource()
+        val target = data(relaunch(source, "domain-key").body)["workflowId"] as String
+        val ordinary = createSource("domain-key")
+        val oldPrefix = createSource("relaunch:$source:domain-key")
+        assertThat(listOf(ordinary, oldPrefix)).doesNotContain(target)
+    }
+
+    @Test
+    fun `relaunch with a cleared title generates a new title`() {
+        val source = setupRelaunchSource(mapOf("title" to "Source"))
+        val response = relaunch(source, "clear-title", mapOf("namespaceId" to namespace, "title" to ""))
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat((data(response.body)["instance"] as Map<*, *>)["caseTitleExplicit"]).isEqualTo(false)
+    }
+
+    @Test
+    fun `relaunch rejects an oversized title`() {
+        val source = setupRelaunchSource()
+        val response = relaunch(source, "bad-title", mapOf("namespaceId" to namespace, "title" to "x".repeat(201)))
+        assertInvalidStart(response)
+    }
+
+    @Test
+    fun `relaunch refuses declarative projections`() {
+        registerWorkstream()
+        publish("declarative-source", namespace)
+        assertError(relaunch("declarative-source", "k"), HttpStatus.CONFLICT, "ACTION_NOT_ALLOWED")
+    }
+
+    @Test
+    fun `relaunch refuses an unknown source`() {
+        registerWorkstream()
+        assertError(relaunch("missing", "k"), HttpStatus.NOT_FOUND, "WORKFLOW_NOT_FOUND")
+    }
+
+    @Test
+    fun `relaunch rejects a non-string title`() {
+        registerWorkstream()
+        assertInvalidStart(relaunch("missing", "k", mapOf("namespaceId" to namespace, "title" to null)))
+    }
+
+    @Test
+    fun `relaunch rejects an unknown field`() {
+        registerWorkstream()
+        assertInvalidStart(relaunch("missing", "k", mapOf("namespaceId" to namespace, "unknown" to true)))
+    }
+
+    @Test
+    fun `relaunch replays its snapshot after the source instructions change`() {
+        val source = setupRelaunchSource(mapOf("initialRequest" to "Original request"))
+        val first = relaunch(source, "snapshot-key")
+        assertThat(first.statusCode).isEqualTo(HttpStatus.CREATED)
+        val target = data(first.body)["workflowId"] as String
+        assertThat((data(first.body)["instance"] as Map<*, *>)["caseTitleExplicit"]).isEqualTo(false)
+        mutateInstance(source) { instance ->
+            val controller = (instance["controllerRequest"] as Map<*, *>).entries
+                .associate { it.key.toString() to it.value } + ("text" to "Edited request")
+            instance + ("controllerRequest" to controller)
+        }
+        val replay = relaunch(source, "snapshot-key")
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("workflowId", target).containsEntry("title", "Original request")
+    }
+
+    @Test
+    fun `relaunch replays the original snapshot after the target is renamed`() {
+        val source = setupRelaunchSource(mapOf("initialRequest" to "Original request"))
+        val first = relaunch(source, "snapshot-key")
+        assertThat(first.statusCode).isEqualTo(HttpStatus.CREATED)
+        val target = data(first.body)["workflowId"] as String
+        rename(target, mapOf("namespaceId" to namespace, "title" to "New target title"))
+        val replay = relaunch(source, "snapshot-key")
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("workflowId", target).containsEntry("title", "Original request")
+    }
+
+    @Test
+    fun `relaunch of a renamed source keeps a single ticket reference in the case title`() {
+        val source = setupRelaunchSource(mapOf("parameters" to mapOf("ticket" to "WZ-9")))
+        rename(source, mapOf("namespaceId" to namespace, "title" to "WZ-9 Fix login v2"))
+
+        val response = relaunch(source, "renamed-with-reference")
+
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["title"]).isEqualTo("Fix login v2")
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo("WZ-9 Fix login v2")
+        // A replay of the same key still resolves the same run.
+        assertThat(relaunch(source, "renamed-with-reference").statusCode).isEqualTo(HttpStatus.OK)
+    }
+
+    @Test
+    fun `relaunch of a source renamed without the reference prefixes it once`() {
+        val source = setupRelaunchSource(mapOf("parameters" to mapOf("ticket" to "WZ-9")))
+        rename(source, mapOf("namespaceId" to namespace, "title" to "Fix login v2"))
+
+        val response = relaunch(source, "renamed-without-reference")
+
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["title"]).isEqualTo("Fix login v2")
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo("WZ-9 Fix login v2")
+    }
+
+    @Test
+    fun `relaunch of a source renamed to its reference alone regenerates the title`() {
+        val source = setupRelaunchSource(mapOf("parameters" to mapOf("ticket" to "WZ-9")))
+        rename(source, mapOf("namespaceId" to namespace, "title" to "WZ-9"))
+
+        val response = relaunch(source, "renamed-reference-only")
+
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["caseTitleExplicit"]).isEqualTo(false)
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo("WZ-9")
+    }
+
+    @Test
+    fun `relaunch of a legacy source without explicit title marker keeps a single ticket reference`() {
+        registerWorkstream()
+        registerDefinition()
+        listOf("WZ-7 Legacy fix" to "WZ-7 Legacy fix", "Legacy" to "WZ-7 Legacy").forEachIndexed { index, (stored, expected) ->
+            val sourceId = "legacy-ref-$index"
+            assertThat(startCompat(sourceId, "WZ-7", stored).statusCode).isEqualTo(HttpStatus.CREATED)
+            // Only removing the key reproduces a run created before explicit-title tracking.
+            mutateInstance(sourceId) { it - "caseTitleExplicit" }
+
+            val response = relaunch(sourceId, "legacy-ref-relaunch-$index")
+
+            assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+            val instance = data(response.body)["instance"] as Map<String, Any?>
+            assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo(expected)
+            assertThat(expected.split(" ").count { it == "WZ-7" }).isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `relaunch of a generated source regenerates its title with the same rules`() {
+        val source = setupRelaunchSource(
+            mapOf("parameters" to mapOf("ticket" to "WZ-9"), "initialRequest" to "Fix the login redirect"),
+        )
+
+        val response = relaunch(source, "generated-source")
+
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["caseTitleExplicit"]).isEqualTo(false)
+        assertThat(instance["title"]).isEqualTo("WZ-9 Fix the login redirect")
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo("WZ-9 Fix the login redirect")
+    }
+
+    @Test
+    fun `relaunch of a renamed source on a workflow with an agent entry and a code step keeps a single reference`() {
+        registerWorkstream()
+        registerDefinition(type = "wf-http-code", agentEntryName = "Design the change", codeStep = true)
+        val created = createRun(
+            mapOf("namespaceId" to namespace, "workflowType" to "wf-http-code", "parameters" to mapOf("ticket" to "WZ-9")),
+            "code-step-source",
+        )
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        val source = data(created.body)["workflowId"] as String
+        rename(source, mapOf("namespaceId" to namespace, "title" to "WZ-9 Fix login v2"))
+
+        val response = relaunch(source, "code-step-relaunch")
+
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["title"]).isEqualTo("Fix login v2")
+        // The value prepareAgentWorkspace hands to ensureReady for this workflow (entry step name "Design the change").
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance, "Design the change")).isEqualTo("WZ-9 Fix login v2")
+    }
+
+    @Test
+    fun `relaunch inherits a renamed source title as explicit`() {
+        val source = setupRelaunchSource()
+        rename(source, mapOf("namespaceId" to namespace, "title" to "New source title"))
+        val response = relaunch(source, "renamed-source")
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat(data(response.body)["title"]).isEqualTo("New source title")
+        assertThat((data(response.body)["instance"] as Map<*, *>)["caseTitleExplicit"]).isEqualTo(true)
+    }
+
+    @Test
+    fun `relaunch refuses a parent run fragment`() {
+        val source = setupRelaunchSource()
+        mutateInstance(source) { it + ("runId" to "parent") }
+        assertError(relaunch(source, "fragment-key"), HttpStatus.CONFLICT, "ACTION_NOT_ALLOWED")
+    }
+
+    private fun assertRelaunchFromStatus(status: String) {
+        val source = setupRelaunchSource()
+        mutateInstance(source) { it + ("status" to status) }
+        assertThat(relaunch(source, "state-$status").statusCode).isEqualTo(HttpStatus.CREATED)
+    }
+
+    @Test
+    fun `relaunch accepts a completed source`() = assertRelaunchFromStatus("completed")
+
+    @Test
+    fun `relaunch accepts a cancelled source`() = assertRelaunchFromStatus("cancelled")
+
+    @Test
+    fun `relaunch accepts a failed source`() = assertRelaunchFromStatus("failed")
+
+    @Test
+    fun `relaunch accepts a running source`() = assertRelaunchFromStatus("running")
+
+    @Test
+    fun `a new key creates a new relaunch after the original target is purged`() {
+        val source = setupRelaunchSource()
+        val target = data(relaunch(source, "purged-old").body)["workflowId"] as String
+        service.remove(scope, namespace, target)
+        service.purge(scope, namespace, target)
+        val fresh = relaunch(source, "purged-new")
+        assertThat(fresh.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat(data(fresh.body)["workflowId"]).isNotEqualTo(target)
+        assertThat(workflowRepository.findProjection(scope, namespace, target)!!.lifecycleState).isEqualTo("purged")
+    }
+
+    @Test
+    fun `relaunch requires recorded required inputs for compatibility starts`() {
+        registerWorkstream()
+        registerDefinition(
+            inputs = listOf(mapOf("name" to "area", "label" to "Area", "type" to "text", "required" to true)),
+        )
+        assertThat(startCompat("legacy-required").statusCode).isEqualTo(HttpStatus.CREATED)
+        val response = relaunch("legacy-required", "missing-required")
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat((response.body?.get("error") as Map<*, *>)["code"]).isEqualTo("RELAUNCH_INPUTS_INCOMPATIBLE")
+    }
+
+    @Test
+    fun `relaunch rejects incompatible historical inputs without creating a run`() {
+        registerWorkstream()
+        registerDefinition(inputs = emptyList())
+        val source = startCompat("legacy-input", "JIRA-7")
+        assertThat(source.statusCode).isEqualTo(HttpStatus.CREATED)
+        val before = workflowRepository.listInstances(scope, namespace).size
+        val rejected = relaunch("legacy-input", "incompatible")
+        assertThat(rejected.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat((rejected.body?.get("error") as Map<*, *>)["code"]).isEqualTo("RELAUNCH_INPUTS_INCOMPATIBLE")
+        assertThat(workflowRepository.listInstances(scope, namespace)).hasSize(before)
+    }
+
+    @Test
+    fun `relaunch validates title before looking up a removed source`() {
+        val source = setupRelaunchSource()
+        service.remove(scope, namespace, source)
+        val body = mapOf("namespaceId" to namespace, "title" to "x".repeat(201))
+        assertInvalidStart(relaunch(source, "long-title", body))
+    }
+
+    @Test
+    fun `relaunch validates instructions before looking up a removed source`() {
+        val source = setupRelaunchSource()
+        service.remove(scope, namespace, source)
+        val body = mapOf("namespaceId" to namespace, "initialRequest" to "x".repeat(4001))
+        assertInvalidStart(relaunch(source, "long-text", body))
+    }
+
+    @Test
+    fun `relaunch validates title before resolving a replay`() {
+        val source = setupRelaunchSource()
+        assertThat(relaunch(source, "long-replay").statusCode).isEqualTo(HttpStatus.CREATED)
+        val body = mapOf("namespaceId" to namespace, "title" to "x".repeat(201))
+        assertInvalidStart(relaunch(source, "long-replay", body))
+    }
+
+    @Test
+    fun `relaunch validates instructions before resolving a replay`() {
+        val source = setupRelaunchSource()
+        assertThat(relaunch(source, "long-replay").statusCode).isEqualTo(HttpStatus.CREATED)
+        val body = mapOf("namespaceId" to namespace, "initialRequest" to "x".repeat(4001))
+        assertInvalidStart(relaunch(source, "long-replay", body))
+    }
+
+    private fun startCompat(workflowId: String, ticket: String? = null, title: String = "Legacy"): ResponseEntity<Map<String, Any?>> {
+        val workflow = mapOf("workflowId" to workflowId, "workflowType" to "wf-http", "title" to title) +
+            (ticket?.let { mapOf("ticket" to it) } ?: emptyMap())
+        val execution = mapOf(
+            "namespaceId" to namespace,
+            "runtimeId" to "agentos-primary",
+            "kind" to "agentos",
+            "agentId" to "runner",
+        )
+        return restTemplate.exchange(
+            "/api/factory/workflows/$workflowId/start",
+            HttpMethod.POST,
+            HttpEntity(mapOf("workflow" to workflow, "execution" to execution), headers()),
+            jsonType(),
+        )
+    }
+
+    private fun mutateInstance(workflowId: String, transform: (Map<String, Any?>) -> Map<String, Any?>) {
+        val current = workflowRepository.findInstance(scope, namespace, workflowId)!!
+        val next = current.copy(revision = current.revision + 1, instance = transform(current.instance))
+        assertThat(workflowRepository.updateInstance(scope, namespace, workflowId, current.revision, next)).isTrue()
+    }
+
+    @Test
+    fun `relaunch inherits a ticket from a legacy definition`() {
+        registerWorkstream()
+        registerDefinition()
+        assertThat(startCompat("legacy-ticket", "WZ-7").statusCode).isEqualTo(HttpStatus.CREATED)
+        val response = relaunch("legacy-ticket", "legacy-ticket-relaunch")
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat((data(response.body)["instance"] as Map<*, *>)["ticket"]).isEqualTo("WZ-7")
+    }
+
+    @Test
+    fun `archived definition is refused before incompatible inputs`() {
+        registerWorkstream()
+        registerDefinition(inputs = emptyList())
+        assertThat(startCompat("legacy-archived", "WZ-7").statusCode).isEqualTo(HttpStatus.CREATED)
+        mutateInstance("legacy-archived") { it + ("status" to "failed") }
+        val projection = workflowRepository.findProjection(scope, namespace, "legacy-archived")!!
+        val failed = projection.projection + ("status" to "failed")
+        workflowRepository.publishProjection(
+            scope,
+            projection.copy(
+                revision = 0,
+                status = "failed",
+                projection = failed,
+                projectionHash = io.whozoss.factory.workflow.domain.CanonicalHash.workflowProjectionHash(failed),
+            ),
+            null,
+        )
+        assertThat(service.archiveDefinition(scope, "wf-http", "1.0.0")).isTrue()
+        val response = relaunch("legacy-archived", "archived-relaunch")
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat((response.body?.get("error") as Map<*, *>)["code"]).isEqualTo("WORKFLOW_DEFINITION_DEPRECATED")
+    }
+
+    @Test
+    fun `relaunch of an explicitly named source preserves the name`() {
+        registerWorkstream()
+        registerDefinition()
+        val original = createRun(
+            mapOf("namespaceId" to namespace, "workflowType" to "wf-http", "title" to "Explicit"),
+            "explicit-source",
+        )
+        val source = data(original.body)["workflowId"] as String
+        val response = relaunch(source, "explicit-relaunch")
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat(data(response.body)["title"]).isEqualTo("Explicit")
+        assertThat((data(response.body)["instance"] as Map<*, *>)["caseTitleExplicit"]).isEqualTo(true)
+    }
+
+    @Test
+    fun `relaunch refuses a removed source`() {
+        registerWorkstream()
+        registerDefinition()
+        val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "removed-source")
+        val source = data(created.body)["workflowId"] as String
+        service.remove(scope, namespace, source)
+        val response = relaunch(source, "removed-source-relaunch")
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat((response.body?.get("error") as Map<*, *>)["code"]).isEqualTo("WORKFLOW_REMOVED")
+    }
+
+    @Test
+    fun `relaunch refuses a purged source`() {
+        registerWorkstream()
+        registerDefinition()
+        val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "purged-source")
+        val source = data(created.body)["workflowId"] as String
+        service.remove(scope, namespace, source)
+        service.purge(scope, namespace, source)
+        val response = relaunch(source, "purged-source-relaunch")
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat((response.body?.get("error") as Map<*, *>)["code"]).isEqualTo("WORKFLOW_PURGED")
+    }
+
+    @Test
+    fun `relaunch without a mapped namespace never initializes it`() {
+        val response = relaunch("missing", "valid-key", mapOf("namespaceId" to secondNamespace))
+        assertThat(response.statusCode).isEqualTo(HttpStatus.NOT_FOUND)
+        assertThat((response.body?.get("error") as Map<*, *>)["code"]).isEqualTo("WORKFLOW_NOT_FOUND")
+        assertThat(workstreamRepository.findDomainsByNamespace(scope.organizationId, secondNamespace)).isEmpty()
+    }
+
+    private fun assertTargetTombstone(response: ResponseEntity<Map<String, Any?>>, target: String, code: String) {
+        assertError(response, HttpStatus.CONFLICT, code)
+        val error = response.body?.get("error") as Map<*, *>
+        assertThat((error["details"] as Map<*, *>)["workflowId"]).isEqualTo(target)
+    }
+
+    @Test
+    fun `relaunch reports a removed target tombstone`() {
+        val source = setupRelaunchSource()
+        val target = data(relaunch(source, "tomb-key").body)["workflowId"] as String
+        service.remove(scope, namespace, target)
+        assertTargetTombstone(relaunch(source, "tomb-key"), target, "WORKFLOW_REMOVED")
+    }
+
+    @Test
+    fun `relaunch reports a purged target tombstone without recreating it`() {
+        val source = setupRelaunchSource()
+        val target = data(relaunch(source, "tomb-key").body)["workflowId"] as String
+        service.remove(scope, namespace, target)
+        service.purge(scope, namespace, target)
+        assertTargetTombstone(relaunch(source, "tomb-key"), target, "WORKFLOW_PURGED")
+        assertThat(workflowRepository.findInstance(scope, namespace, target)).isNull()
+    }
 
     private fun assertInvalidStart(response: ResponseEntity<Map<String, Any?>>) {
         assertThat(response.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
@@ -1117,5 +1716,107 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         assertThat(response.statusCode).isEqualTo(HttpStatus.NOT_FOUND)
         val error = response.body?.get("error") as? Map<*, *>
         assertThat(error?.get("code")).isEqualTo("ATTEMPT_NOT_FOUND")
+    }
+
+    @Test
+    fun `correction-decisions route validates request shape and records an idempotent stop decision`() {
+        registerWorkstream()
+        registerDefinition()
+        val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "corr-http-run")
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        val workflowId = data(created.body)["workflowId"] as String
+
+        val current = workflowRepository.findInstance(scope, namespace, workflowId)!!
+        val correction = mapOf(
+            "cycleId" to "cycle-http",
+            "status" to "waiting_human",
+            "cycleNumber" to 2,
+            "maxCycles" to 2,
+            "triggeringStepId" to "gate",
+            "returnTargetStepId" to "gate",
+            "resultId" to "res-1",
+        )
+        val execution = mapOf("executionId" to "exec-gate-1", "stepId" to "gate", "executionNumber" to 1, "cycleNumber" to 0, "status" to "failed")
+        val seeded = current.copy(
+            revision = current.revision + 1,
+            instance = current.instance + ("status" to "waiting_human"),
+            projection = current.projection + mapOf(
+                "status" to "waiting_human",
+                "stepExecutions" to listOf(execution),
+                "correction" to correction,
+            ),
+        )
+        assertThat(workflowRepository.updateInstance(scope, namespace, workflowId, current.revision, seeded)).isTrue()
+        workflowRepository.upsertStepState(
+            scope,
+            io.whozoss.factory.workflow.domain.WorkflowStepStateRecord(
+                namespace, workflowId, "gate", 1, "failed", mapOf("execution" to execution),
+            ),
+        )
+        val interaction = io.whozoss.factory.workflow.domain.HumanInteractionRecord(
+            interactionId = "int-corr-http",
+            namespaceId = namespace,
+            workflowId = workflowId,
+            stepId = "gate",
+            interactionType = "correction_exhausted",
+            status = "waiting",
+            revision = 1,
+            payload = mapOf("executionId" to "exec-gate-1", "correction" to mapOf("cycleId" to "cycle-http")),
+        )
+        service.listInteractions(scope, namespace, workflowId, openOnly = true)
+        val interactionRepo = org.springframework.test.util.ReflectionTestUtils.getField(service, "interactionRepository")
+            as io.whozoss.factory.workflow.persistence.HumanInteractionRepository
+        interactionRepo.insert(scope, interaction)
+
+        val url = "/api/factory/workflows/$workflowId/correction-decisions"
+        val validBody = mapOf(
+            "namespaceId" to namespace,
+            "interactionId" to "int-corr-http",
+            "expectedRevision" to seeded.revision,
+            "decision" to "stop_correction",
+        )
+
+        // Missing Idempotency-Key -> 400 INVALID_REQUEST
+        val missingKey = restTemplate.exchange(url, HttpMethod.POST, HttpEntity(validBody, headers()), jsonType())
+        assertError(missingKey, HttpStatus.BAD_REQUEST, "INVALID_REQUEST")
+
+        // Unknown field -> 400 INVALID_REQUEST
+        val unknownField = restTemplate.exchange(
+            url,
+            HttpMethod.POST,
+            HttpEntity(validBody + ("unknown" to true), headers().apply { set("Idempotency-Key", "corr-k1") }),
+            jsonType(),
+        )
+        assertError(unknownField, HttpStatus.BAD_REQUEST, "INVALID_REQUEST")
+
+        // Unknown interaction -> 404 INTERACTION_NOT_FOUND
+        val unknownInteraction = restTemplate.exchange(
+            url,
+            HttpMethod.POST,
+            HttpEntity(validBody + ("interactionId" to "missing-int"), headers().apply { set("Idempotency-Key", "corr-k2") }),
+            jsonType(),
+        )
+        assertError(unknownInteraction, HttpStatus.NOT_FOUND, "INTERACTION_NOT_FOUND")
+
+        // Valid Stop decision -> 200 idempotent=false, then replay -> 200 idempotent=true
+        val first = restTemplate.exchange(
+            url,
+            HttpMethod.POST,
+            HttpEntity(validBody, headers().apply { set("Idempotency-Key", "corr-stop-key") }),
+            jsonType(),
+        )
+        assertThat(first.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(first.body)).containsEntry("decision", "stop_correction")
+            .containsEntry("status", "failed")
+            .containsEntry("idempotent", false)
+
+        val replay = restTemplate.exchange(
+            url,
+            HttpMethod.POST,
+            HttpEntity(validBody, headers().apply { set("Idempotency-Key", "corr-stop-key") }),
+            jsonType(),
+        )
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("idempotent", true)
     }
 }

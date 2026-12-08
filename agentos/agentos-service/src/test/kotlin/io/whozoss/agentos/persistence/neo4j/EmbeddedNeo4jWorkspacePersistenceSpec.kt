@@ -34,7 +34,7 @@ class EmbeddedNeo4jWorkspacePersistenceSpec : StringSpec() {
     @Autowired lateinit var bindings: CaseResourceBindingService
     @Autowired lateinit var caseService: CaseService
     @Autowired lateinit var driver: Driver
-    @Autowired lateinit var roots: GitExchangeRootResolver
+    @Autowired lateinit var roots: CaseWorkspaceResolver
     @Autowired lateinit var schema: CaseResourceBindingSchemaInitializer
 
     init {

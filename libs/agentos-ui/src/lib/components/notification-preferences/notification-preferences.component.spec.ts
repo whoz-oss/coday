@@ -90,6 +90,13 @@ describe('NotificationPreferencesComponent', () => {
 
   afterEach(() => TestBed.resetTestingModule())
 
+  it('is a section to embed: it draws no page frame and no page header', () => {
+    render()
+
+    expect(element().querySelector('ds-page')).toBeNull()
+    expect(element().querySelector('ds-section-header')).toBeNull()
+  })
+
   it('loads the catalog when it opens', () => {
     render(null)
 
@@ -112,21 +119,24 @@ describe('NotificationPreferencesComponent', () => {
     )
   })
 
-  it('says in words how an opt-out and an opt-in category are received', () => {
+  it('puts the definition of a category on the heading line, and says nothing of the default policy', () => {
     render()
 
     const text = element().textContent ?? ''
-    expect(text).toContain('You receive these by default. Turn off what you no longer want.')
-    expect(text).toContain('Turn on only what you need.')
+    expect(text).toContain('Shared cases: cases other people share with you')
+    expect(text).toContain('Quarterly reports: reports we generate')
+    expect(text).not.toContain('You receive these by default')
+    expect(text).not.toContain('Turn on only what you need.')
+    expect(text).not.toContain('Defaults differ by channel.')
   })
 
-  it('says that the defaults of a mixed category differ by channel', () => {
-    const mixed = catalog()
-    mixed.categories[0].policy = NotificationCategoryPolicyEnum.MIXED
+  it('keeps the capitals of an acronym at the start of a definition', () => {
+    const acronym = catalog()
+    acronym.categories[0].description = 'API calls made for you.'
 
-    render(mixed)
+    render(acronym)
 
-    expect(element().textContent).toContain('Defaults differ by channel.')
+    expect(element().textContent).toContain('Shared cases: API calls made for you')
   })
 
   it('draws a switch only where the type offers the channel, reflecting what applies', () => {

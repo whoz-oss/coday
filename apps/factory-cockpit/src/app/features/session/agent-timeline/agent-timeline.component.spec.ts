@@ -206,6 +206,30 @@ describe('AgentTimelineComponent', () => {
     })
   })
 
+  it('renders the sub-case badge with its case ID', () => {
+    render({
+      lanes: [
+        lane({
+          blocks: [
+            {
+              label: 'Build',
+              stepId: 'build',
+              startSec: 0,
+              endSec: 40,
+              status: 'failed',
+              caseId: 'child-case',
+              subCase: true,
+            },
+          ],
+        }),
+      ],
+      nowSec: 40,
+      activelyRunning: false,
+    })
+    const host = fixture.nativeElement as HTMLElement
+    expect(host.querySelector('.block-meta-item[title="child-case"]')?.textContent).toBe('sub-case')
+  })
+
   describe('isSelected', () => {
     it('returns false when nothing is selected', () => {
       const component = render({ lanes: [lane()], nowSec: 10, activelyRunning: false })

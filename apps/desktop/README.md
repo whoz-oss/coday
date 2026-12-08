@@ -184,12 +184,29 @@ The logs will show:
 
 Use `tail -f ~/Library/Application\ Support/Coday/coday-desktop.log` to easily access and monitor logs.
 
+## Updates
+
+The app proposes newer installers of its own channel, so there is no need to browse the GitHub release page:
+
+- **Menu entry**: `Coday → Check for Updates…` on macOS, `File → Check for Updates…` on Windows. A manual check always
+  reports a result (update available, up to date, or the error).
+- **Automatic check**: once per launch, about 5 seconds after the main window is shown. It is silent unless an update
+  is found.
+- **Channel**: a workstream build (`0.0.0-workstream-<slug>.<n>`) only sees the releases `workstream-<slug>-<m>` of
+  the same workstream with `m > n`; a stable build (`X.Y.Z`) only sees `release/X.Y.Z` releases with a higher version.
+- **Availability**: a release is proposed only when it carries the installer of the platform
+  (`Coday-<version>.pkg` on macOS, `Coday-Setup-<version>.exe` on Windows). CI attaches it after the npm package the
+  new app pins is published, so a release still being built is never proposed.
+- **Install**: on `Download and Install`, the installer is downloaded to the Downloads folder, opened, and the app
+  quits so the installer can replace it.
+- Unpackaged runs (`nx serve desktop`) and Linux make no check. The GitHub API is called unauthenticated (60
+  requests per hour per IP), which is plenty for one check per launch.
+
 ## Future Enhancements
 
 Potential features to add:
 - Menu bar integration
 - System tray support
-- Auto-update functionality
 - Native notifications
 - Custom protocol handlers
 - Window state persistence

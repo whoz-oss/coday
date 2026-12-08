@@ -10,6 +10,10 @@
 
 export interface NamespaceGitRequest {
   autoWorktreeForRootCases: boolean
+  /**
+   * Git root of the main clone of the repository on the server: an absolute path, or one starting with {{NAMESPACE_CONFIG_PATH}} (for example {{NAMESPACE_CONFIG_PATH}}/..). Entered by the admin, never computed. Must contain a .git, and contain the namespace\'s config path when it has one. Without it no new case gets a worktree, even with autoWorktreeForRootCases on.
+   */
+  gitRootPath?: string
   mainBranch?: string
   repositoryUrl: string
   /**
@@ -21,4 +25,8 @@ export interface NamespaceGitRequest {
    */
   serviceAuthSettingName?: string
   setupCommand?: string
+  /**
+   * Folder that holds the case worktrees, same syntax as gitRootPath, never inside the Git root. Defaults to \'<parent of the Git root>/<Git root folder name>-worktrees\'.
+   */
+  worktreesPath?: string
 }

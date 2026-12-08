@@ -26,6 +26,8 @@ data class NotificationNode(
     val expiresAt: Instant,
     val readAt: Instant? = null,
     val idempotencyKey: String,
+    val resolvedAt: Instant? = null,
+    val deletedAt: Instant? = null,
 ) {
     fun toDomain(objectMapper: ObjectMapper): Notification =
         Notification(
@@ -44,6 +46,8 @@ data class NotificationNode(
             expiresAt = expiresAt,
             readAt = readAt,
             idempotencyKey = idempotencyKey,
+            resolvedAt = resolvedAt,
+            deletedAt = deletedAt,
         )
 
     companion object {
@@ -63,6 +67,8 @@ data class NotificationNode(
                 expiresAt = notification.expiresAt,
                 readAt = notification.readAt,
                 idempotencyKey = notification.idempotencyKey,
+                resolvedAt = notification.resolvedAt,
+                deletedAt = notification.deletedAt,
             )
     }
 }

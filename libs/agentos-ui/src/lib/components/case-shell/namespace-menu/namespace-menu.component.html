@@ -52,7 +52,7 @@
   <p class="namespace-menu__empty" role="status">No namespace matches</p>
 }
 
-@if (canConfigure() && selectedId()) {
+@if (showConfigureEntry() && canConfigure() && selectedId()) {
   <div class="namespace-menu__separator" role="separator"></div>
   <button class="namespace-menu__item namespace-menu__item--config" type="button" (click)="configureRequested.emit()">
     <span class="material-icons namespace-menu__config-icon" aria-hidden="true">settings</span>

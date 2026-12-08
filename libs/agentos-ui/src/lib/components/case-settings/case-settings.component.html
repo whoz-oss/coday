@@ -3,20 +3,6 @@
        picker. Not focusable, hidden from assistive technologies. -->
   <div class="case-settings__backdrop" aria-hidden="true" (click)="closePickers()"></div>
 }
-@if (popoverOpen()) {
-  <!-- A mousedown on the sheet (padding, border) must not move the focus away; on its controls it must. -->
-  <div class="case-settings__picker case-settings__picker--popover" (mousedown)="onPopoverMousedown($event)">
-    <agentos-model-effort-popover
-      [idPrefix]="popoverIdPrefix"
-      [model]="model()"
-      [effort]="shownEffort()"
-      [models]="popoverModels()"
-      [(view)]="popoverView"
-      (effortChange)="onPopoverEffort($event)"
-      (modelChange)="onPopoverModel($event)"
-    />
-  </div>
-}
 @if (effortOpen()) {
   <!-- A mousedown on the sheet (padding, border) must not move the focus away from the textarea either. -->
   <div class="case-settings__picker" (mousedown)="$event.preventDefault()">
@@ -40,21 +26,52 @@
     />
   </div>
 }
-<!-- One chip for the effort and the model; it opens the popover (a dialog holding a slider and a list), hence a button
-     with aria-haspopup="dialog" rather than a combobox. The accessible name contains the visible text (WCAG 2.5.3). -->
-<button
-  #chip
-  type="button"
-  class="case-settings__chip case-settings__chip--settings"
-  [attr.title]="chipTitle()"
-  aria-haspopup="dialog"
-  [attr.aria-expanded]="popoverOpen()"
-  [attr.aria-controls]="popoverOpen() ? popoverDialogId : null"
-  [attr.aria-label]="'Model and reasoning effort: ' + chipText()"
-  [disabled]="disabled()"
-  (click)="togglePopover()"
-  (keydown)="onChipKeydown($event)"
-  (keyup)="onChipKeyup($event)"
->
-  <span class="case-settings__chip-value">{{ chipText() }}</span>
-</button>
+<!-- The anchor of the popover: it opens just above the chip, left-aligned with it. -->
+<span class="case-settings__anchor">
+  @if (popoverOpen()) {
+    <!-- A mousedown on the sheet (padding, border) must not move the focus away from what has it; on its controls it
+         must. -->
+    <div class="case-settings__picker case-settings__picker--popover" (mousedown)="onPopoverMousedown($event)">
+      <agentos-model-effort-popover
+        [idPrefix]="popoverIdPrefix"
+        [model]="model()"
+        [effort]="shownEffort()"
+        [models]="popoverModels()"
+        [recent]="recentModels.recent()"
+        [effortDisabled]="effortDisabled()"
+        (effortChange)="onPopoverEffort($event)"
+        (modelChange)="onPopoverModel($event)"
+      />
+    </div>
+  }
+  <!-- One chip for the effort and the model; it opens the popover (a dialog holding a search field, a list and a
+       slider), hence a button with aria-haspopup="dialog" rather than a combobox. The accessible name contains the
+       visible text (WCAG 2.5.3). -->
+  <button
+    #chip
+    type="button"
+    class="case-settings__chip case-settings__chip--settings"
+    [attr.title]="chipTitle()"
+    aria-haspopup="dialog"
+    [attr.aria-expanded]="popoverOpen()"
+    [attr.aria-controls]="popoverOpen() ? popoverDialogId : null"
+    [attr.aria-label]="'Model and reasoning effort: ' + chipText()"
+    [disabled]="disabled()"
+    (click)="togglePopover()"
+    (keydown)="onChipKeydown($event)"
+    (keyup)="onChipKeyup($event)"
+  >
+    <span class="material-icons case-settings__chip-icon" aria-hidden="true">psychology</span>
+    <span class="case-settings__chip-value">
+      @if (view().effort; as effortPart) {
+        <span class="case-settings__chip-part" [class.case-settings__chip-part--inherited]="effortPart.inherited">{{
+          effortPart.text
+        }}</span>
+        <span class="case-settings__chip-separator">{{ ' · ' }}</span>
+      }
+      <span class="case-settings__chip-part" [class.case-settings__chip-part--inherited]="view().model.inherited">{{
+        view().model.text
+      }}</span>
+    </span>
+  </button>
+</span>

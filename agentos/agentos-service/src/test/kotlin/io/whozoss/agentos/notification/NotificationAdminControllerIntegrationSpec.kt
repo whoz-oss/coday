@@ -172,13 +172,15 @@ class NotificationAdminControllerIntegrationSpec : StringSpec() {
                 .andExpect(jsonPath("""$.channels[?(@.id=='secret-test')].status""").value("NOT_CONFIGURED"))
                 .andExpect(jsonPath("""$.channels[?(@.id=='secret-test')].secrets[0].field""").value("token"))
                 .andExpect(jsonPath("""$.channels[?(@.id=='secret-test')].secrets[0].configured""").value(false))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].enabled""").value(true))
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].enabled""").value(true))
                 .andExpect(
-                    jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[?(@.channelId=='in-app')].effectiveDefault""")
-                        .value(true),
+                    jsonPath(
+                        """$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[?(@.channelId=='in-app')].effectiveDefault""",
+                    ).value(true),
                 ).andExpect(
-                    jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[?(@.channelId=='email')].registered""")
-                        .value(false),
+                    jsonPath(
+                        """$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[?(@.channelId=='email')].registered""",
+                    ).value(false),
                 )
         }
 
@@ -267,7 +269,7 @@ class NotificationAdminControllerIntegrationSpec : StringSpec() {
             actAs(admin)
             putType("case.added", """{"enabled":false}""")
                 .andExpect(status().isOk)
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].enabled""").value(false))
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].enabled""").value(false))
 
             actAs(bob)
             publishCaseAdded(bob)
@@ -275,7 +277,9 @@ class NotificationAdminControllerIntegrationSpec : StringSpec() {
             actAs(alice)
             mockMvc.perform(get("/api/notifications/catalog"))
                 .andExpect(status().isOk)
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')]""").isEmpty)
+                // case.mention stays enabled: the category remains, without the type the administrator turned off.
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')]""").isEmpty)
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.mention')].id""").value("case.mention"))
             mockMvc.perform(get("/api/notifications/inbox"))
                 .andExpect(jsonPath("""$.items.length()""").value(1))
                 .andExpect(jsonPath("""$.items[0].id""").value(before.toString()))
@@ -284,8 +288,32 @@ class NotificationAdminControllerIntegrationSpec : StringSpec() {
             putType("case.added", """{"enabled":true}""").andExpect(status().isOk)
             actAs(alice)
             mockMvc.perform(get("/api/notifications/catalog"))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[0].overridden""").value(true))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[0].enabled""").value(false))
+                .andExpect(
+                    jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[0].overridden""").value(true),
+                ).andExpect(
+                    jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[0].enabled""").value(false),
+                )
+        }
+
+        "an agent type an administrator turned off reaches nobody, and leaves the preferences" {
+            putType("agent.question", """{"enabled":false}""").andExpect(status().isOk)
+
+            listOf(alice, bob).forEach { recipient ->
+                actAs(recipient)
+                publisher.publish(
+                    NotificationEvent(
+                        typeId = NotificationIds.AGENT_QUESTION,
+                        recipientUserId = recipient.id,
+                        entity = NotificationEntityReference("Case", caseId),
+                        variables = objectMapper.createObjectNode().put("namespaceId", UUID.randomUUID().toString()),
+                        occurredAt = Instant.now(),
+                        idempotencyKey = "agent.question:${UUID.randomUUID()}",
+                    ),
+                )
+                mockMvc.perform(get("/api/notifications/inbox")).andExpect(jsonPath("""$.items.length()""").value(0))
+                mockMvc.perform(get("/api/notifications/catalog"))
+                    .andExpect(jsonPath("""$.categories[?(@.id=='my-agents')].types[?(@.id=='agent.question')]""").isEmpty)
+            }
         }
 
         "a disabled in-app channel creates no inbox entry and its column leaves the catalog" {
@@ -315,22 +343,29 @@ class NotificationAdminControllerIntegrationSpec : StringSpec() {
             putType("case.added", """{"defaults":[{"channelId":"in-app","enabled":false}]}""")
                 .andExpect(status().isOk)
                 .andExpect(
-                    jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[?(@.channelId=='in-app')].instanceDefault""")
-                        .value(false),
+                    jsonPath(
+                        """$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[?(@.channelId=='in-app')].instanceDefault""",
+                    ).value(false),
                 ).andExpect(
-                    jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[?(@.channelId=='in-app')].effectiveDefault""")
-                        .value(false),
+                    jsonPath(
+                        """$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[?(@.channelId=='in-app')].effectiveDefault""",
+                    ).value(false),
                 )
 
             actAs(alice)
             mockMvc.perform(get("/api/notifications/catalog"))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[0].enabled""").value(false))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[0].defaultEnabled""").value(false))
+                .andExpect(
+                    jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[0].enabled""").value(false),
+                ).andExpect(
+                    jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[0].defaultEnabled""").value(false),
+                )
             publishCaseAdded(alice)
             mockMvc.perform(get("/api/notifications/inbox")).andExpect(jsonPath("""$.items.length()""").value(0))
             actAs(bob)
             mockMvc.perform(get("/api/notifications/catalog"))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[0].enabled""").value(true))
+                .andExpect(
+                    jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[0].enabled""").value(true),
+                )
             publishCaseAdded(bob)
             mockMvc.perform(get("/api/notifications/inbox")).andExpect(jsonPath("""$.items.length()""").value(1))
 
@@ -338,7 +373,9 @@ class NotificationAdminControllerIntegrationSpec : StringSpec() {
             putType("case.added", """{"defaults":[{"channelId":"in-app","enabled":null}]}""").andExpect(status().isOk)
             actAs(alice)
             mockMvc.perform(get("/api/notifications/catalog"))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[0].enabled""").value(true))
+                .andExpect(
+                    jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[0].enabled""").value(true),
+                )
         }
 
         "a default for a channel the type does not allow or that is not registered is a 400, an unknown type a 404" {

@@ -14,7 +14,7 @@ const ns = (id: string, name: string, personal = false): NamespaceListItem => ({
   personal,
 })
 
-const TARGETS = [ns('me', 'My space', true), ns('a', 'Alpha'), ns('b', 'Bravo')]
+const TARGETS = [ns('cur', 'Current'), ns('me', 'My space', true), ns('a', 'Alpha'), ns('b', 'Bravo')]
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** Hosts the dialog the way the shell does: the open state and the lists belong to the host. */
@@ -24,6 +24,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
     [open]="open()"
     [caseId]="caseId()"
     [targets]="targets()"
+    [currentNamespaceId]="currentNamespaceId()"
     (continued)="continued.push($event)"
     (cancelled)="cancelled = cancelled + 1"
   />`,
@@ -32,6 +33,7 @@ class HostComponent {
   readonly open = signal(true)
   readonly caseId = signal<string | null>('source-1')
   readonly targets = signal<NamespaceListItem[]>(TARGETS)
+  readonly currentNamespaceId = signal<string | null>('cur')
   readonly continued: Case[] = []
   cancelled = 0
 }
@@ -82,10 +84,12 @@ describe('ContinueCaseDialogComponent', () => {
 
   afterEach(() => TestBed.resetTestingModule())
 
-  it('is a labelled modal dialog, and renders nothing while closed', async () => {
+  it('is a labelled modal dialog described by its lead sentence, and renders nothing while closed', async () => {
     expect(dialog()?.getAttribute('aria-modal')).toBe('true')
     expect(dialog()?.getAttribute('aria-labelledby')).toBeTruthy()
-    expect(text()).toContain('Continue in another namespace')
+    expect(root().querySelector('h2')?.textContent).toContain('Continue in a new case')
+    const lead = root().querySelector<HTMLElement>(`#${dialog()!.getAttribute('aria-describedby')}`)
+    expect(lead?.textContent).toContain('Start a fresh conversation that picks up where this one left off.')
 
     host.open.set(false)
     await settle()
@@ -93,22 +97,43 @@ describe('ContinueCaseDialogComponent', () => {
     expect(dialog()).toBeNull()
   })
 
-  it('lists the targets in the order given, with the first one selected and the personal one flagged', () => {
+  it('lists the targets in the order given, with the case namespace selected and flagged, and the personal one flagged', () => {
     const options = Array.from(select().options).map((o) => (o.textContent ?? '').trim())
 
-    expect(options).toEqual(['My space (personal)', 'Alpha', 'Bravo'])
-    expect(select().value).toBe('me')
+    expect(options).toEqual(['Current (this namespace)', 'My space (personal)', 'Alpha', 'Bravo'])
+    expect(select().value).toBe('cur')
   })
 
-  it('names the selected namespace in the notice, and follows a change', async () => {
-    expect(text()).toContain('A new case will be created in My space with the text of this conversation.')
-    expect(text()).toContain('Tool calls and tool outputs are not copied.')
-    expect(text()).toContain('If you copy the files, they are copied as they are.')
-    expect(text()).toContain('People with admin rights on that namespace can see the new case and its files.')
+  it('flags a personal case namespace as "this namespace" only', async () => {
+    host.currentNamespaceId.set('me')
+    await settle()
 
-    await pick('b')
+    const options = Array.from(select().options).map((o) => (o.textContent ?? '').trim())
+    expect(options).toContain('My space (this namespace)')
+    expect(options.some((o) => o.includes('(personal)'))).toBe(false)
+  })
 
-    expect(text()).toContain('A new case will be created in Bravo')
+  it('shows the short texts: namespace select, copy of the files and what is carried over', () => {
+    expect(text()).toContain('Namespace')
+    expect(text()).toContain('Copy the case files')
+    expect(text()).toContain('Only the messages are carried over, not the tool calls.')
+  })
+
+  it('warns that the admins can see the case only when the chosen namespace is not the one of the case', async () => {
+    expect(text()).not.toContain('Admins of')
+
+    await pick('a')
+    expect(text()).toContain('Admins of Alpha will be able to see it.')
+
+    await pick('cur')
+    expect(text()).not.toContain('Admins of')
+  })
+
+  it('continues on the preselected namespace, the one of the case', async () => {
+    button('Continue').click()
+    await settle()
+
+    expect(continueIn).toHaveBeenCalledWith('source-1', 'cur', expect.stringMatching(UUID), true)
   })
 
   it('continues once with the case, the chosen namespace and a new uuid, even on a double click', async () => {
@@ -124,7 +149,7 @@ describe('ContinueCaseDialogComponent', () => {
   })
 
   it('offers to copy the case files, checked, and sends false once it is unchecked', async () => {
-    expect(text()).toContain('Also copy the case files')
+    expect(text()).toContain('Copy the case files')
     expect(checkbox().checked).toBe(true)
 
     await toggleFiles()
@@ -132,7 +157,7 @@ describe('ContinueCaseDialogComponent', () => {
     await settle()
 
     expect(continueIn).toHaveBeenCalledTimes(1)
-    expect(continueIn).toHaveBeenCalledWith('source-1', 'me', expect.stringMatching(UUID), false)
+    expect(continueIn).toHaveBeenCalledWith('source-1', 'cur', expect.stringMatching(UUID), false)
   })
 
   it('checks the box again on every opening, even after it was unchecked', async () => {
@@ -194,7 +219,7 @@ describe('ContinueCaseDialogComponent', () => {
     button('Continue').click()
     await settle()
 
-    expect(root().querySelector('[role="status"]')?.textContent).toContain('Creating your case in My space...')
+    expect(root().querySelector('[role="status"]')?.textContent).toContain('Creating your case in Current...')
     expect(select().disabled).toBe(true)
     expect(button('Continue').disabled).toBe(true)
     expect(button('Cancel').disabled).toBe(true)
@@ -306,7 +331,7 @@ describe('ContinueCaseDialogComponent', () => {
     request = new Subject<Case>()
     continueIn.mockReturnValue(request)
 
-    expect(select().value).toBe('me')
+    expect(select().value).toBe('cur')
     expect(root().querySelector('[role="alert"]')).toBeNull()
     button('Continue').click()
     await settle()
@@ -329,11 +354,11 @@ describe('ContinueCaseDialogComponent', () => {
     expect(host.cancelled).toBe(0)
   })
 
-  it('says there is no other namespace, and cannot continue, when the list is empty', async () => {
+  it('says no namespace is available, and cannot continue, when the list is empty', async () => {
     host.targets.set([])
     await settle()
 
-    expect(text()).toContain('There is no other namespace to continue in.')
+    expect(text()).toContain('No namespace is available.')
     expect(root().querySelector('select')).toBeNull()
     expect(button('Continue').disabled).toBe(true)
     button('Continue').click()

@@ -220,16 +220,38 @@ class ExpressionEvaluatorUnitSpec :
 
         // --- bounds ---
 
-        "expression longer than 1000 characters" {
-            val tooLong = "1" + " + 1".repeat(250)
-            tooLong.length shouldBe 1001
-            shouldThrow<ExpressionException> { evaluate(tooLong) }.message shouldContain "too long"
+        "expression longer than the default limit of 10000 characters" {
+            val tooLong = "1" + "+1".repeat(4999) + "  "
+            tooLong.length shouldBe 10_001
+            val message = shouldThrow<ExpressionException> { evaluate(tooLong) }.message
+            message shouldContain "too long"
+            message shouldContain "max 10000"
         }
 
-        "expression of exactly 1000 characters is accepted" {
-            val atTheLimit = "1" + "+1".repeat(499) + " "
-            atTheLimit.length shouldBe 1000
-            evaluate(atTheLimit).compareTo(BigDecimal(500)) shouldBe 0
+        "expression of exactly 10000 characters is accepted" {
+            val atTheLimit = "1" + "+1".repeat(4999) + " "
+            atTheLimit.length shouldBe 10_000
+            evaluate(atTheLimit).compareTo(BigDecimal(5000)) shouldBe 0
+        }
+
+        "expression of about 6000 characters is accepted by default" {
+            val sixThousand = "1" + " + 1".repeat(1500)
+            sixThousand.length shouldBe 6001
+            evaluate(sixThousand).compareTo(BigDecimal(1501)) shouldBe 0
+        }
+
+        "custom limit accepts an expression of exactly that length" {
+            val atTheLimit = "1" + "+1".repeat(24) + " "
+            atTheLimit.length shouldBe 50
+            evaluate(atTheLimit, ExpressionEvaluator(maxLength = 50)).compareTo(BigDecimal(25)) shouldBe 0
+        }
+
+        "custom limit rejects an expression one character over and states the limit" {
+            val tooLong = "1" + "+1".repeat(24) + "  "
+            tooLong.length shouldBe 51
+            val message = shouldThrow<ExpressionException> { evaluate(tooLong, ExpressionEvaluator(maxLength = 50)) }.message
+            message shouldContain "too long"
+            message shouldContain "max 50"
         }
 
         "nesting beyond 100 levels" {

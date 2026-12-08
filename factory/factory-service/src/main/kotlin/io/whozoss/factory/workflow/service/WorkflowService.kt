@@ -2,6 +2,11 @@ package io.whozoss.factory.workflow.service
 
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.CaseEventView
+import io.whozoss.factory.adapter.agentos.TurnToken
+import io.whozoss.factory.adapter.agentos.VerdictDeriver
+import io.whozoss.factory.adapter.agentos.entryAgentStepName
+import io.whozoss.factory.adapter.agentos.shortStepName
+import io.whozoss.factory.adapter.agentos.isThreadInterruption
 import io.whozoss.factory.agentattempt.domain.toCheckedJsonObject
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
@@ -24,6 +29,10 @@ import io.whozoss.factory.workflow.domain.ProjectionValidation
 import io.whozoss.factory.workflow.domain.WorkflowException
 import io.whozoss.factory.workflow.domain.WorkflowStepContract
 import io.whozoss.factory.workflow.domain.WorkflowDecision
+import io.whozoss.factory.environment.domain.WorkEnvironmentState
+import io.whozoss.factory.capability.PREPARE_WORK_BRANCH
+import io.whozoss.factory.environment.persistence.WorkEnvironmentRepository
+import io.whozoss.factory.worktree.WorktreeExecutionOccupancyService
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.proxy.AgentOsUnavailableException
@@ -61,6 +70,7 @@ import io.whozoss.factory.workflow.domain.WorkflowStartCommand
 import io.whozoss.factory.workflow.domain.WorkflowStatuses
 import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
 import io.whozoss.factory.workflow.domain.WorkflowStepResponsibility
+import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
 import io.whozoss.factory.workflow.domain.WorkflowTransitionPolicy
 import io.whozoss.factory.workflow.domain.WorkflowTransitionRequest
 import io.whozoss.factory.workflow.domain.createWorkflowInstance
@@ -82,11 +92,19 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.client.RestClientException
 import java.nio.file.Path
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 
 /** An HTTP-shaped service result: status + payload. */
 data class WorkflowHttpResult(val status: Int, val data: Any?)
+
+object RetryChannels {
+    const val COCKPIT = "cockpit"
+    const val WORKSTREAM = "factory-workstream"
+}
 
 /**
  * Application service of the Workflow aggregate (A6).
@@ -140,6 +158,9 @@ class WorkflowService(
     private val needsResearchRouter: NeedsResearchRouter? = null,
     private val idempotencyRepository: IdempotencyRepository? = null,
     private val objectMapper: ObjectMapper? = null,
+    private val workEnvironmentRepository: WorkEnvironmentRepository? = null,
+    private val outcomeTransitionService: OutcomeTransitionService? = null,
+    private val worktreeExecutionOccupancyService: WorktreeExecutionOccupancyService? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -436,7 +457,7 @@ class WorkflowService(
         }
         // Create-run parameters are validated against the PINNED definition (new and replayed runs alike: the pin is
         // the same, so is the verdict). The normalized values replace the raw ones; `ticket` travels as `command.ticket`.
-        val effectiveCommand = command.launchInputs?.let { raw ->
+        val validatedCommand = command.launchInputs?.let { raw ->
             val declared = WorkflowLaunchInputs.declaredInputs(definitionRecord.definition)
             command.copy(launchInputs = WorkflowLaunchInputs.validate(declared, raw) - WorkflowLaunchInputs.TICKET)
         } ?: command
@@ -451,6 +472,16 @@ class WorkflowService(
             steps = definitionRecord.toPolicyDefinition().steps,
             executionPolicy = executionPolicy,
         )
+        // A run launched with nothing to name it (blank title) is named after its entry step, once the pinned
+        // definition is known, else after its type. Replays resolve the same pinned definition: same title, same hash.
+        val effectiveCommand = if (validatedCommand.title.isBlank()) {
+            validatedCommand.copy(
+                title = entryAgentStepName(definitionInput.steps)?.let(::shortStepName)?.takeIf { it.isNotBlank() }
+                    ?: readableFallbackTitle(definitionRecord.workflowType),
+            )
+        } else {
+            validatedCommand
+        }
         if (existing != null) {
             if (existing.status != "active") throw workflowException(WorkflowErrorCodes.WORKFLOW_REMOVED)
             // Historical instances have no explicit-title marker in their stored hash.
@@ -502,6 +533,12 @@ class WorkflowService(
             ) + publicInstanceSnapshot(record),
         )
     }
+
+    /** Last-resort run title when nothing names the run and its definition has no entry step name. */
+    private fun readableFallbackTitle(workflowType: String): String =
+        workflowType.replace('-', ' ').replace('_', ' ').trim()
+            .ifBlank { "workflow run" }
+            .replaceFirstChar { it.uppercase() }
 
     private fun submitCreatedWorkflow(
         scope: TenantScope,
@@ -885,6 +922,158 @@ class WorkflowService(
         )
     }
 
+    /**
+     * Continues an agent paused at its iteration limit by posting a plain message to its AgentOS case.
+     *
+     * The command is authenticated ([actorId]), carries an `Idempotency-Key` and is fenced on [pauseEventId] and on
+     * the attempt [expectedRevision]. It posts **at most one** Continue per pause: a process-local lock per step
+     * serialises concurrent requests whatever their keys, and the durable AgentOS history (a resume of the pause)
+     * catches a retry after a crash or a failed save. AgentOS persists the user message before answering the POST.
+     *
+     * Not `@Transactional`: it calls AgentOS, which must never run inside a Neo4j transaction.
+     *
+     * Answers: 202 `accepted`; 200 for an idempotent replay or for a pause already continued (`already_continued`);
+     * 409 stale / not allowed / revision conflict; 503 when AgentOS cannot be reached (nothing is saved).
+     */
+    fun continueAgent(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        pauseEventId: String,
+        expectedRevision: Int,
+        message: String?,
+        actorId: String,
+        idempotencyKey: String,
+    ): WorkflowHttpResult {
+        val idempotency = idempotencyRepository
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Agent continuation idempotency store is unavailable.")
+        val mapper = objectMapper
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Agent continuation serialization is unavailable.")
+        val attempts = durableAgentAttemptService
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The AgentOS execution bridge is unavailable.")
+        val adapter = agentOsExecutionAdapter
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The AgentOS execution bridge is unavailable.")
+        if (actorId.isBlank()) {
+            throw workflowException(WorkflowErrorCodes.AGENT_ACTOR_REQUIRED, "An authenticated user is required to continue an agent.")
+        }
+        val normalized = message?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_CONTINUATION_MESSAGE
+        if (normalized.length > MAX_AGENT_ANSWER_LENGTH) {
+            throw workflowException(
+                WorkflowErrorCodes.INVALID_AGENT_CONTINUATION,
+                "message must contain at most $MAX_AGENT_ANSWER_LENGTH characters.",
+            )
+        }
+        val scopedKey = "agent-continuation:${scope.workstreamId}:$namespaceId:$workflowId:$stepId:$idempotencyKey"
+        val requestHash = CanonicalHash.sha256Hex(
+            mapper.writeValueAsString(
+                linkedMapOf(
+                    "workflowId" to workflowId,
+                    "namespaceId" to namespaceId,
+                    "stepId" to stepId,
+                    "pauseEventId" to pauseEventId,
+                    "expectedRevision" to expectedRevision,
+                    "message" to normalized,
+                    "actorId" to actorId,
+                ),
+            ),
+        )
+        val lockKey = "continuation|${scope.organizationId}|${scope.workstreamId}|$namespaceId|$workflowId|$stepId"
+        val lock = continuationLocks.computeIfAbsent(lockKey) { ReentrantLock() }
+        lock.lock()
+        try {
+            idempotency.find(scope, scopedKey)?.let { cached ->
+                if (cached.requestHash != requestHash) throw IdempotencyKeyCollisionException()
+                val response = mapper.readValue(cached.responsePayload, Map::class.java)
+                    .entries.associate { it.key.toString() to it.value }
+                return WorkflowHttpResult(200, response + ("idempotent" to true))
+            }
+            assertNotSealed(activeInstance(scope, namespaceId, workflowId))
+            val attempt = attempts.findLatestForStep(scope, namespaceId, workflowId, stepId)
+                ?: throw workflowException(
+                    WorkflowErrorCodes.AGENT_ATTEMPT_NOT_FOUND,
+                    "No AgentOS attempt belongs to this workflow step.",
+                )
+            if (attempt.status != AgentAttemptStatus.WAITING_HUMAN) {
+                throw workflowException(WorkflowErrorCodes.AGENT_CONTINUATION_STALE, "The AgentOS attempt is not paused.")
+            }
+            if (attempt.revision != expectedRevision) {
+                throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "The expected revision is stale.")
+            }
+            val events = persistedTurnEventsOf(adapter, TurnToken.unbaselined(attempt.caseId, attempt.attemptId, scope))
+                ?: throw workflowException(
+                    WorkflowErrorCodes.AGENT_CONTINUATION_STALE,
+                    "The agent pause cannot be verified for this attempt.",
+                )
+            val identity = linkedMapOf<String, Any?>(
+                "workflowId" to workflowId,
+                "stepId" to stepId,
+                "attemptId" to attempt.attemptId,
+                "pauseEventId" to pauseEventId,
+            )
+            // A Continue (from any key, from AgentOS, or from a request that crashed after its post) already resumed
+            // this pause: never post a second one.
+            if (VerdictDeriver.resumeOf(events, pauseEventId, VerdictDeriver.WAIT_KIND_MAX_ITERATIONS) != null) {
+                val response = identity + mapOf("status" to ALREADY_CONTINUED, "idempotent" to true)
+                idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
+                return WorkflowHttpResult(200, response)
+            }
+            val wait = VerdictDeriver.pendingHumanWait(events)
+            if (wait == null || wait.ref != pauseEventId) {
+                throw workflowException(WorkflowErrorCodes.AGENT_CONTINUATION_STALE, "The agent pause is no longer active.")
+            }
+            when (wait.waitKind) {
+                VerdictDeriver.WAIT_KIND_MAX_ITERATIONS -> Unit
+                VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION -> throw workflowException(
+                    WorkflowErrorCodes.AGENT_CONTINUATION_NOT_ALLOWED,
+                    "A pending tool confirmation must be reviewed in AgentOS.",
+                )
+                else -> throw workflowException(
+                    WorkflowErrorCodes.AGENT_CONTINUATION_NOT_ALLOWED,
+                    "Answer the agent question instead.",
+                )
+            }
+            refreshResultCapabilityForAgentAnswer(scope, attempt, pauseEventId)
+            try {
+                adapter.postContinuation(attempt.caseId, normalized, actorId)
+            } catch (error: RestClientException) {
+                if (isThreadInterruption(error)) {
+                    Thread.currentThread().interrupt()
+                    throw error
+                }
+                throw continuationUnavailable(error)
+            }
+            val response = identity + mapOf("status" to "accepted", "idempotent" to false)
+            idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
+            return WorkflowHttpResult(202, response)
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /**
+     * The events of the attempt's own turn, null when no baseline scopes it. AgentOS being unreachable is a 503
+     * (`AGENT_CONTINUATION_UNAVAILABLE`), never a guess; an interruption keeps propagating.
+     */
+    private fun persistedTurnEventsOf(adapter: AgentOsExecutionAdapter, turn: TurnToken): List<CaseEventView>? =
+        try {
+            adapter.persistedTurnEvents(turn)
+        } catch (error: RestClientException) {
+            if (isThreadInterruption(error)) {
+                Thread.currentThread().interrupt()
+                throw error
+            }
+            throw continuationUnavailable(error)
+        }
+
+    private fun continuationUnavailable(error: RestClientException): WorkflowException {
+        logger.warn { "AgentOS unavailable for an agent continuation (${error.javaClass.simpleName})" }
+        return workflowException(
+            WorkflowErrorCodes.AGENT_CONTINUATION_UNAVAILABLE,
+            "AgentOS could not be reached; the agent was not continued. Retry later.",
+        )
+    }
+
     private fun refreshResultCapabilityForAgentAnswer(
         scope: TenantScope,
         attempt: DurableAgentAttempt,
@@ -1054,7 +1243,7 @@ class WorkflowService(
         val interaction = interactionRepository.find(scope, namespaceId, workflowId, interactionId)
             ?: throw workflowException(WorkflowErrorCodes.INTERACTION_NOT_FOUND)
         if (interaction.interactionType == "correction_exhausted") {
-            throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Correction budget exhausted; inspect evidence and create an explicitly authorized successor run. No automatic budget reset.")
+            throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Use POST /workflows/{id}/correction-decisions for a correction budget decision.")
         }
         val pinnedExecution = interaction.payload["executionId"]
         val currentExecution = repository.findStepStates(scope, namespaceId, workflowId)
@@ -1330,6 +1519,114 @@ class WorkflowService(
         return WorkflowHttpResult(201, mapOf("workflowId" to workflowId, "interaction" to interaction.toJson()))
     }
 
+    /**
+     * Governed human decision on an exhausted correction budget: continue with one more cycle, stop the run, or
+     * recheck CI. Idempotent on [idempotencyKey], fenced on the instance revision ([expectedRevision]) and audited
+     * by the router's evidence.
+     *
+     * Every validation and the repository root resolution happen BEFORE the first write. A lost race inside the
+     * router surfaces as a typed `409` [WorkflowException] and rolls the transaction back: nothing is saved in the
+     * idempotency store, so the operator decides again on the refreshed state.
+     */
+    @Transactional
+    fun decideCorrection(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        interactionId: String,
+        expectedRevision: Int,
+        decision: String,
+        guidance: String?,
+        actorId: String,
+        idempotencyKey: String,
+    ): WorkflowHttpResult {
+        val normalized = guidance.orEmpty().trim()
+        val idempotency = idempotencyRepository
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Correction decision idempotency store is unavailable.")
+        val mapper = objectMapper
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Correction decision serialization is unavailable.")
+        val scopedKey = "correction-decision:${scope.workstreamId}:$namespaceId:$workflowId:$interactionId:$idempotencyKey"
+        val requestHash = CanonicalHash.sha256Hex(
+            mapper.writeValueAsString(
+                linkedMapOf(
+                    "workflowId" to workflowId,
+                    "namespaceId" to namespaceId,
+                    "interactionId" to interactionId,
+                    "expectedRevision" to expectedRevision,
+                    "decision" to decision,
+                    "guidance" to normalized,
+                    "actorId" to actorId,
+                ),
+            ),
+        )
+        idempotency.find(scope, scopedKey)?.let { cached ->
+            if (cached.requestHash != requestHash) throw IdempotencyKeyCollisionException()
+            val response = mapper.readValue(cached.responsePayload, Map::class.java).entries.associate { it.key.toString() to it.value }
+            return WorkflowHttpResult(200, response + ("idempotent" to true))
+        }
+        val choice = OutcomeTransitionService.CorrectionDecision.entries.firstOrNull { it.wire == decision }
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Unknown correction decision.")
+        if (normalized.length > MAX_CORRECTION_GUIDANCE_LENGTH) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "guidance must not exceed $MAX_CORRECTION_GUIDANCE_LENGTH characters.")
+        }
+        if (choice != OutcomeTransitionService.CorrectionDecision.CONTINUE && normalized.isNotEmpty()) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "guidance is only accepted with continue_correction.")
+        }
+        val instance = activeInstance(scope, namespaceId, workflowId)
+        assertNotSealed(instance)
+        // Fast path only: the router fences on the very revision it saves against.
+        if (instance.revision != expectedRevision) {
+            throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "The expected revision is stale.")
+        }
+        if (parentRunIdOf(instance) != null || !instance.projection.containsKey("stepExecutions")) {
+            throw WorkflowException(
+                WorkflowErrorCodes.ACTION_NOT_ALLOWED,
+                "Only an outcome-managed run has a correction decision.",
+                statusCode = 409,
+            )
+        }
+        val interaction = interactionRepository.find(scope, namespaceId, workflowId, interactionId)
+            ?: throw workflowException(WorkflowErrorCodes.INTERACTION_NOT_FOUND)
+        val repoRoot = if (choice == OutcomeTransitionService.CorrectionDecision.STOP) {
+            ""
+        } else {
+            requireRepoRoot(namespaceId, actorId, "The namespace repository root could not be resolved; the decision was not queued.")
+        }
+        val ticket = (instance.instance["ticket"] as? String)
+            ?: ((instance.instance["relations"] as? Map<*, *>)?.get("ticket") as? String)
+        val router = outcomeTransitionService
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The correction router is unavailable.")
+        val outcome = router.decide(
+            scope = scope,
+            namespace = namespaceId,
+            workflow = workflowId,
+            steps = resolveDefinition(scope, instance).steps,
+            interaction = interaction,
+            expectedInstanceRevision = expectedRevision,
+            decision = choice,
+            guidance = normalized,
+            actorId = actorId,
+            repoRoot = repoRoot,
+            ticket = ticket,
+        )
+        val response = mutableMapOf<String, Any?>(
+            "workflowId" to workflowId,
+            "interactionId" to interactionId,
+            "decision" to decision,
+            "evidenceId" to outcome.evidenceId,
+            "revision" to outcome.revision,
+            "status" to outcome.runStatus,
+            "idempotent" to false,
+        )
+        outcome.submission?.let {
+            response["submissionId"] = it.submissionId
+            response["queued"] = it.queued
+        }
+        idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
+        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to outcome.revision))
+        return WorkflowHttpResult(200, response)
+    }
+
     @Transactional
     fun resumeResearch(
         scope: TenantScope,
@@ -1451,6 +1748,7 @@ class WorkflowService(
         repoRoot: String,
         operation: String,
         missingStateMessage: String,
+        retryExecution: OutcomeExecutionLedger.RetryExecution? = null,
     ): RearmedStep {
         val nextInstanceMap = instance.instance.toMutableMap()
         // Transitive dependants of the resumed step (breadth-first over the reverse dependsOn edges).
@@ -1478,7 +1776,13 @@ class WorkflowService(
         nextInstanceMap["steps"] = replaceResumedStatuses(nextInstanceMap["steps"])
         nextInstanceMap["status"] = WorkflowStatuses.PENDING
         val nextProjection = instance.projection.toMutableMap()
-        nextProjection["steps"] = replaceResumedStatuses(nextProjection["steps"])
+        nextProjection["steps"] = replaceResumedStatuses(nextProjection["steps"]).map { item ->
+            if (retryExecution != null && item["id"] == stepId) {
+                (item - setOf("startedAt", "completedAt", "durationMs", "routeDecision", "activation", "executed", "waitingQuestion", "poll")) +
+                    ("executionId" to retryExecution.executionId)
+            } else if (item["id"] == stepId) item - "poll" else item
+        }
+        retryExecution?.let { nextProjection["stepExecutions"] = it.stepExecutions }
         nextProjection["status"] = WorkflowStatuses.PENDING
         val next = instance.copy(revision = instance.revision + 1, instance = nextInstanceMap, projection = nextProjection)
         nextInstanceMap["revision"] = next.revision
@@ -1486,7 +1790,8 @@ class WorkflowService(
             throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "The expected revision is stale.")
         }
         val targetState = storedStates[stepId] ?: throw workflowException(WorkflowErrorCodes.INTERACTION_STALE, missingStateMessage)
-        repository.upsertStepState(scope, targetState.copy(status = WorkflowStatuses.READY, payload = targetState.payload - "completedAt"))
+        val targetPayload = retryExecution?.let { mapOf("execution" to it.execution) } ?: (targetState.payload - setOf("completedAt", "poll"))
+        repository.upsertStepState(scope, targetState.copy(status = WorkflowStatuses.READY, payload = targetPayload))
         resetIds.forEach { id -> storedStates[id]?.let { state -> repository.upsertStepState(scope, state.copy(status = WorkflowStatuses.PENDING, payload = state.payload - "completedAt")) } }
         val previousProjection = repository.findProjection(scope, namespaceId, workflowId)
         repository.publishProjection(scope, WorkflowProjectionRecord(
@@ -1510,15 +1815,17 @@ class WorkflowService(
             ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, message)
 
     /**
-     * Governed human retry of a FAILED agent step: the same step reruns in the same run and the same case as a
+     * Governed retry of a FAILED agent or code step. An agent reruns in the same case as a
      * new attempt `N+1` that carries the original brief, the previous attempt's result and the optional
      * [additionalContext] (0 to [MAX_RETRY_CONTEXT_LENGTH] characters). The rest of the run then continues normally.
      *
-     * This is the ONE governed exception to the terminal seal (see [assertNotSealed]): only a run whose status is
+     * This is a governed exception to the terminal seal (see [assertNotSealed]): only a run whose status is
      * `failed` can be reopened (the sequencer only marks a run `failed` once nothing else can progress), never a
      * `completed` or `cancelled` one, and never a run that is still active. It is fenced on the instance revision,
      * idempotent on [idempotencyKey], audited by the router's `failed-step-retry` evidence, and refused for
-     * non-agent steps, outcome-managed runs (`stepExecutions`) and parent-Run fragments. The predecessor attempt
+     * human steps and parent-Run fragments. Code retries audit the prior failure and do not create an agent attempt.
+     * Retained occupancies without trusted acquisition evidence are not released. Outcome-managed retries open a new execution in the same cycle,
+     * without consuming correction budget. Context overflow requires a sub-case retry. The predecessor attempt
      * and its evidence are never rewritten.
      *
      * Every validation and the repository root resolution happen BEFORE the first write; the writes then run in
@@ -1535,6 +1842,7 @@ class WorkflowService(
         additionalContext: String?,
         actorId: String,
         idempotencyKey: String,
+        channel: String = RetryChannels.COCKPIT,
     ): WorkflowHttpResult {
         val normalized = additionalContext.orEmpty().trim()
         val idempotency = idempotencyRepository ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Failed-step retry idempotency store is unavailable.")
@@ -1562,10 +1870,236 @@ class WorkflowService(
             throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "additionalContext must not exceed $MAX_RETRY_CONTEXT_LENGTH characters.")
         }
         val instance = activeInstance(scope, namespaceId, workflowId)
+        requireNotSealedForRetry(instance)
+        val (definition, step) = requireRetryableFailedStep(scope, stepId, expectedRevision, instance)
+        if (step.responsibility.kind == ResponsibilityKind.CODE) {
+            val response = retryFailedCodeStep(scope, namespaceId, workflowId, instance, definition, step, expectedRevision, normalized, actorId, channel)
+            idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
+            sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to response["revision"]))
+            return WorkflowHttpResult(201, response)
+        }
+        val predecessor = requireRetryableAgentAttempt(scope, namespaceId, workflowId, instance, step)
+        if (predecessor.failureCode == VerdictDeriver.CONTEXT_TOO_LARGE) {
+            throw WorkflowException(
+                WorkflowErrorCodes.ACTION_NOT_ALLOWED,
+                "A step that failed with CONTEXT_TOO_LARGE cannot be retried in the same case; use the sub-case retry.",
+                statusCode = 409,
+            )
+        }
+        val previousResult = previousResultOf(scope, namespaceId, workflowId, stepId, predecessor)
+        // A pure read, resolved before any write: an unresolvable root refuses the retry with nothing to undo.
+        val repoRoot = requireRepoRoot(namespaceId, actorId, "The namespace repository root could not be resolved; the retry was not queued.")
+        val retryExecution = OutcomeExecutionLedger.allocateRetry(instance.projection, workflowId, stepId)
+        val successorId = (needsResearchRouter ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Failed-step retry is unavailable."))
+            .retryFailed(
+                scope, namespaceId, workflowId, step, predecessor, previousResult, normalized, actorId,
+                stepExecutionId = retryExecution?.executionId,
+            )
+        val rearmed = rearmStepAndSubmit(
+            scope, namespaceId, workflowId, instance, definition, stepId, expectedRevision, repoRoot,
+            operation = "retry-failed-step:$successorId",
+            missingStateMessage = "The failed step state is missing.",
+            retryExecution = retryExecution,
+        )
+        val next = rearmed.next
+        val submission = rearmed.submission
+        val response = mapOf(
+            "workflowId" to workflowId,
+            "stepId" to stepId,
+            "stepKind" to "agent",
+            "attemptId" to successorId,
+            "previousAttemptId" to predecessor.attemptId,
+            "attemptNumber" to predecessor.attemptNumber + 1,
+            "revision" to next.revision,
+            "idempotent" to false,
+            "submissionId" to submission.submissionId,
+            "queued" to submission.queued,
+        ) + (retryExecution?.let { mapOf("executionId" to it.executionId) } ?: emptyMap())
+        idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
+        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to next.revision))
+        return WorkflowHttpResult(201, response)
+    }
+
+    private fun durableExecutionId(stepStates: List<WorkflowStepStateRecord>, stepId: String): Any? =
+        (stepStates.firstOrNull { it.stepId == stepId }?.payload?.get("execution") as? Map<*, *>)?.get("executionId")
+
+    private fun latestFailure(evidence: List<WorkflowEvidenceItem>, stepId: String, executionId: Any?): WorkflowEvidenceItem? =
+        evidence.lastOrNull {
+            it.stepId == stepId && it.kind == "session-step" && it.outcome == WorkflowStatuses.FAILED &&
+                it.source?.get("kind") == "factory-session-sequencer" && (executionId == null || it.facts["executionId"] == executionId)
+        }
+
+    private fun retryFailureCode(failure: WorkflowEvidenceItem?): String? =
+        (failure?.facts?.get("code") as? String)?.takeUnless { it in ORACLE_GATED_CODES }
+
+    private fun codeRetryRefusal(
+        instance: WorkflowInstanceRecord,
+        step: WorkflowStepDefinition,
+        stepStates: List<WorkflowStepStateRecord>,
+        evidence: List<WorkflowEvidenceItem>,
+    ): Pair<String, String>? {
+        correctionHalt(instance)?.let { return WorkflowErrorCodes.ACTION_NOT_ALLOWED to it }
+        if (step.responsibility.name == PREPARE_WORK_BRANCH) {
+            return WorkflowErrorCodes.ACTION_NOT_ALLOWED to "Branch preparation cannot be retried on its own."
+        }
+        if (stepStates.none { it.stepId == step.id && it.status == WorkflowStatuses.FAILED }) {
+            return WorkflowErrorCodes.INTERACTION_STALE to "The failed step state is missing or stale."
+        }
+        val durable = if (instance.projection.containsKey("stepExecutions")) {
+            val current = durableExecutionId(stepStates, step.id)
+            val ledger = OutcomeExecutionLedger.history(instance.projection).lastOrNull { it["stepId"] == step.id }?.get("executionId")
+            if (current == null || current != ledger) {
+                return WorkflowErrorCodes.INTERACTION_STALE to "The execution ledger of the step is inconsistent."
+            }
+            current
+        } else null
+        val failure = latestFailure(evidence, step.id, durable)
+            ?: return WorkflowErrorCodes.INTERACTION_STALE to "No failure of the current execution of the step is recorded."
+        val code = retryFailureCode(failure)
+        return when {
+            code == null -> WorkflowErrorCodes.ACTION_NOT_ALLOWED to "A step failed by an automatic oracle cannot be retried on its own."
+            code == "CI_CHECKS_FAILED" && step.outcomeTransitions?.fail?.action == "return" ->
+                WorkflowErrorCodes.ACTION_NOT_ALLOWED to "A red CI verdict routed by fail.return is never retried manually."
+            else -> null
+        }
+    }
+
+    private fun trustedOccupancy(item: WorkflowEvidenceItem): Boolean =
+        item.kind == CapabilityExecutionService.WORKTREE_OCCUPANCY_EVIDENCE_KIND && item.outcome == "acquired" &&
+            item.source?.get("kind") == "factory-code-occupancy" && item.facts["ownerKind"] == "code" &&
+            (item.facts["ownerId"] as? String)?.startsWith("code:") == true &&
+            item.facts["generation"] is Number && item.facts["resourceIdentity"] is String
+
+    private fun retryFailedCodeStep(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        instance: WorkflowInstanceRecord,
+        definition: WorkflowPolicyDefinition,
+        step: WorkflowStepDefinition,
+        expectedRevision: Int,
+        normalized: String,
+        actorId: String,
+        channel: String,
+    ): Map<String, Any?> {
+        if (normalized.isNotEmpty()) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "additionalContext is not accepted for a code step.")
+        }
+        val stepId = step.id
+        val stepStates = repository.findStepStates(scope, namespaceId, workflowId)
+        val evidence = evidenceRepository.list(scope, namespaceId, workflowId, stepId)
+        codeRetryRefusal(instance, step, stepStates, evidence)?.let { (code, message) ->
+            throw WorkflowException(code, message, statusCode = 409)
+        }
+        val repoRoot = requireRepoRoot(namespaceId, actorId, "The namespace repository root could not be resolved; the retry was not queued.")
+        val retryExecution = OutcomeExecutionLedger.allocateRetry(instance.projection, workflowId, stepId)
+        val durable = retryExecution?.execution?.get("retryOfExecutionId")
+        val failure = checkNotNull(latestFailure(evidence, stepId, durable))
+        val failureCode = checkNotNull(retryFailureCode(failure))
+        val auditKind = NeedsResearchRouter.FAILED_STEP_RETRY_EVIDENCE_KIND
+        val auditSource = "factory-failed-step-retry"
+        val ordinal = retryExecution?.executionId ?: (1 + evidence.count {
+            it.stepId == stepId && it.kind == auditKind && it.source?.get("kind") == auditSource && it.facts["stepKind"] == "code"
+        })
+        val occupancy = evidence.lastOrNull {
+            it.stepId == stepId && trustedOccupancy(it) && (durable == null || it.facts["executionId"] == durable)
+        }
+        val reconciliation = occupancy?.let {
+            val service = worktreeExecutionOccupancyService
+                ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The worktree occupancy service is unavailable.")
+            val ownerId = it.facts["ownerId"] as String
+            val identity = it.facts["resourceIdentity"] as String
+            val generation = (it.facts["generation"] as Number).toLong()
+            mapOf(
+                "ownerId" to ownerId, "generation" to generation, "resourceIdentity" to identity,
+                "released" to service.releaseCodeOwnerInCurrentTransaction(scope, identity, ownerId, generation),
+                "authorizedBy" to actorId, "channel" to channel, "reason" to "RETRY_AUTHORIZED_BY_CALLER",
+                "humanAttested" to false, "quiescenceProven" to false,
+            )
+        }
+        val audit = WorkflowEvidenceItem(
+            evidenceId = UUID.randomUUID().toString(), namespaceId = namespaceId, workflowId = workflowId,
+            stepId = stepId, kind = auditKind, outcome = "accepted",
+            source = mapOf("kind" to auditSource, "actorId" to actorId, "channel" to channel),
+            facts = mapOf(
+                "stepKind" to "code", "previousFailureCode" to failureCode, "previousFailureEvidenceId" to failure.evidenceId,
+                "stepExecutionId" to retryExecution?.executionId, "retryOfExecutionId" to durable,
+                "occupancyReconciliation" to reconciliation,
+            ).filterValues { it != null },
+            idempotencyKey = "failed-step-retry:code:$workflowId:$stepId:$ordinal", createdAt = null,
+        )
+        val recorded = when (val result = evidenceRepository.append(scope, namespaceId, workflowId, audit)) {
+            is EvidenceAppendResult.Created -> result.item
+            is EvidenceAppendResult.Idempotent -> result.item
+            is EvidenceAppendResult.Collision -> throw IdempotencyKeyCollisionException()
+        }
+        val rearmed = rearmStepAndSubmit(
+            scope, namespaceId, workflowId, instance, definition, stepId, expectedRevision, repoRoot,
+            operation = "retry-failed-code-step:${recorded.evidenceId}",
+            missingStateMessage = "The failed step state is missing.", retryExecution = retryExecution,
+        )
+        return mapOf(
+            "workflowId" to workflowId, "stepId" to stepId, "stepKind" to "code", "previousFailureCode" to failureCode,
+            "revision" to rearmed.next.revision, "idempotent" to false, "submissionId" to rearmed.submission.submissionId,
+            "queued" to rearmed.submission.queued, "executionId" to retryExecution?.executionId,
+        ).filterValues { it != null }
+    }
+
+    private fun pinnedExecutionOf(attempt: DurableAgentAttempt): Any? = attempt.contextEnvelope?.let {
+        runCatching { AttemptContextEnvelope.fromJson(it).inputs["stepExecutionId"] }.getOrNull()
+    }
+
+    /** The reason a human correction decision halted the run, or null when the correction is neither exhausted nor stopped. */
+    private fun correctionHalt(instance: WorkflowInstanceRecord): String? =
+        when ((instance.projection["correction"] as? Map<*, *>)?.get("status")) {
+            "waiting_human" -> CORRECTION_BUDGET_EXHAUSTED
+            "stopped" -> CORRECTION_STOPPED
+            else -> null
+        }
+
+    private fun outcomeRetryRefusal(
+        instance: WorkflowInstanceRecord,
+        step: WorkflowStepDefinition,
+        attempt: DurableAgentAttempt,
+        stepStates: List<WorkflowStepStateRecord>,
+    ): Pair<String, String>? {
+        correctionHalt(instance)?.let { return WorkflowErrorCodes.ACTION_NOT_ALLOWED to it }
+        if (attempt.brief == null || attempt.contextEnvelope == null) {
+            return WorkflowErrorCodes.INTERACTION_STALE to "The predecessor attempt has no frozen context and cannot be retried."
+        }
+        val durable = (stepStates.firstOrNull { it.stepId == step.id }?.payload?.get("execution") as? Map<*, *>)?.get("executionId")
+        val ledger = OutcomeExecutionLedger.history(instance.projection).lastOrNull { it["stepId"] == step.id }?.get("executionId")
+        return when {
+            durable == null || durable != ledger -> WorkflowErrorCodes.INTERACTION_STALE to "The execution ledger of the step is inconsistent."
+            attempt.status != AgentAttemptStatus.FAILED && attempt.status != AgentAttemptStatus.INDETERMINATE ->
+                WorkflowErrorCodes.ACTION_NOT_ALLOWED to "Only a failed or indeterminate attempt can be retried on an outcome-managed run."
+            pinnedExecutionOf(attempt) != durable ->
+                WorkflowErrorCodes.INTERACTION_STALE to "The latest attempt does not belong to the current execution of the step."
+            attempt.failureCode == "FACTORY_STEP_RESULT_FAILED" && step.outcomeTransitions?.fail?.action == "return" ->
+                WorkflowErrorCodes.ACTION_NOT_ALLOWED to "A business FAIL routed by fail.return is never retried manually."
+            else -> null
+        }
+    }
+
+    private fun requireNotSealedForRetry(instance: WorkflowInstanceRecord) {
+        val status = instance.instance["status"]
+        if (status == WorkflowStatuses.COMPLETED || status == WorkflowStatuses.CANCELLED) assertNotSealed(instance)
+    }
+
+    private fun requireRetryableFailedStep(
+        scope: TenantScope,
+        stepId: String,
+        expectedRevision: Int,
+        instance: WorkflowInstanceRecord,
+    ): Pair<WorkflowPolicyDefinition, WorkflowStepDefinition> {
         // The governed exception: ONLY a `failed` run is reopened by this command. `completed` and `cancelled`
         // stay sealed (WORKFLOW_SEALED); a run that is still active is refused, because re-arming a step in the
         // middle of a live run would overwrite its status and queue a second concurrent execution.
         val runStatus = instance.instance["status"] as? String
+        val outcomeManaged = instance.projection.containsKey("stepExecutions")
+        if (outcomeManaged && runStatus !in setOf(WorkflowStatuses.COMPLETED, WorkflowStatuses.CANCELLED)) {
+            correctionHalt(instance)?.let { throw WorkflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, it, statusCode = 409) }
+        }
         when {
             runStatus == WorkflowStatuses.FAILED -> Unit
             WorkflowStatuses.isTerminal(runStatus) -> assertNotSealed(instance)
@@ -1575,53 +2109,162 @@ class WorkflowService(
         val definition = resolveDefinition(scope, instance)
         val step = definition.steps.firstOrNull { it.id == stepId }
             ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Unknown stepId.")
-        if (step.responsibility.kind != ResponsibilityKind.AGENT) {
-            throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Only a failed agent step can be retried.")
-        }
-        if (instance.projection.containsKey("stepExecutions")) {
-            throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Outcome-managed executions route their failures automatically and cannot use a manual retry.")
-        }
         if (parentRunIdOf(instance) != null) {
             throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "A step of a parent Run fragment cannot be retried on its own.")
         }
         if (instance.toSnapshot().stepStatus(stepId) != WorkflowStatuses.FAILED) {
             throw workflowException(WorkflowErrorCodes.INTERACTION_STALE, "Only a failed step can be retried.")
         }
-        val predecessor = durableAgentAttemptService?.findLatestForStep(scope, namespaceId, workflowId, stepId)
+        if (step.responsibility.kind == ResponsibilityKind.HUMAN) {
+            throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Only a failed agent or code step can be retried.")
+        }
+        return definition to step
+    }
+
+    private fun requireRetryableFailedAgentStep(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        expectedRevision: Int,
+        instance: WorkflowInstanceRecord,
+    ): Triple<WorkflowPolicyDefinition, WorkflowStepDefinition, DurableAgentAttempt> {
+        val (definition, step) = requireRetryableFailedStep(scope, stepId, expectedRevision, instance)
+        if (step.responsibility.kind != ResponsibilityKind.AGENT) {
+            throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Only a failed agent step can be retried.")
+        }
+        return Triple(definition, step, requireRetryableAgentAttempt(scope, namespaceId, workflowId, instance, step))
+    }
+
+    private fun requireRetryableAgentAttempt(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        instance: WorkflowInstanceRecord,
+        step: WorkflowStepDefinition,
+    ): DurableAgentAttempt {
+        val predecessor = durableAgentAttemptService?.findLatestForStep(scope, namespaceId, workflowId, step.id)
             ?: throw workflowException(WorkflowErrorCodes.INTERACTION_STALE, "No durable predecessor attempt is available.")
         if (!predecessor.status.terminal || predecessor.status == AgentAttemptStatus.SUPERSEDED) {
             throw workflowException(WorkflowErrorCodes.INTERACTION_STALE, "The latest attempt of the step is not finished.")
         }
         // The retry replays the frozen brief/envelope pair of its predecessor (replay integrity); a legacy attempt
         // without that pair cannot be retried faithfully and is never silently re-derived.
-        if (predecessor.brief == null || predecessor.contextEnvelope == null) {
+        if (instance.projection.containsKey("stepExecutions")) {
+            outcomeRetryRefusal(instance, step, predecessor, repository.findStepStates(scope, namespaceId, workflowId))?.let { (code, message) ->
+                throw WorkflowException(code, message, statusCode = 409)
+            }
+        } else if (predecessor.brief == null || predecessor.contextEnvelope == null) {
             throw workflowException(WorkflowErrorCodes.INTERACTION_STALE, "The predecessor attempt has no frozen context and cannot be retried.")
         }
-        val previousResult = previousResultOf(scope, namespaceId, workflowId, stepId, predecessor)
-        // A pure read, resolved before any write: an unresolvable root refuses the retry with nothing to undo.
+        return predecessor
+    }
+
+    private fun trustedSubCaseRetryMarker(evidence: List<WorkflowEvidenceItem>, stepId: String): WorkflowEvidenceItem? =
+        evidence.firstOrNull {
+            it.stepId == stepId && it.kind == NeedsResearchRouter.SUB_CASE_RETRY_EVIDENCE_KIND &&
+                it.source?.get("kind") == NeedsResearchRouter.SUB_CASE_RETRY_SOURCE_KIND
+        }
+
+    /** Rearms a context-overflow failure once, with a fresh conversation in a child of the existing root case. */
+    @Transactional
+    fun retryFailedStepInSubCase(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        stepId: String,
+        expectedRevision: Int,
+        additionalContext: String?,
+        actorId: String,
+        idempotencyKey: String,
+        @Suppress("UNUSED_PARAMETER") channel: String = RetryChannels.COCKPIT,
+    ): WorkflowHttpResult {
+        val normalized = additionalContext.orEmpty().trim()
+        val idempotency = idempotencyRepository ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Sub-case retry idempotency store is unavailable.")
+        val mapper = objectMapper ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Sub-case retry serialization is unavailable.")
+        val scopedKey = "sub-case-retry:${scope.workstreamId}:$namespaceId:$workflowId:$stepId:$idempotencyKey"
+        val requestHash = CanonicalHash.sha256Hex(
+            mapper.writeValueAsString(
+                linkedMapOf(
+                    "workflowId" to workflowId,
+                    "namespaceId" to namespaceId,
+                    "stepId" to stepId,
+                    "expectedRevision" to expectedRevision,
+                    "additionalContext" to normalized,
+                    "actorId" to actorId,
+                ),
+            ),
+        )
+        idempotency.find(scope, scopedKey)?.let { cached ->
+            if (cached.requestHash != requestHash) throw IdempotencyKeyCollisionException()
+            val response = mapper.readValue(cached.responsePayload, Map::class.java).entries.associate { it.key.toString() to it.value }
+            return WorkflowHttpResult(200, response + ("idempotent" to true))
+        }
+        if (normalized.length > MAX_RETRY_CONTEXT_LENGTH) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "additionalContext must not exceed $MAX_RETRY_CONTEXT_LENGTH characters.")
+        }
+        val instance = activeInstance(scope, namespaceId, workflowId)
+        requireNotSealedForRetry(instance)
+        fun refuse(reason: String, attemptId: String?, rootStatus: String? = null): Nothing {
+            logger.warn { "Sub-case recovery refused: workflow=$workflowId step=$stepId attempt=$attemptId reason=$reason" }
+            val details = if (rootStatus == null) mapOf("reason" to reason) else mapOf("reason" to reason, "rootStatus" to rootStatus)
+            throw workflowException(WorkflowErrorCodes.SUB_CASE_RECOVERY_REFUSED, "Sub-case recovery refused; manual intervention is required.", details)
+        }
+        trustedSubCaseRetryMarker(evidenceRepository.list(scope, namespaceId, workflowId, stepId), stepId)?.let {
+            refuse("ALREADY_RECOVERED", it.facts["attemptId"] as? String)
+        }
+        val (definition, step, predecessor) = requireRetryableFailedAgentStep(scope, namespaceId, workflowId, stepId, expectedRevision, instance)
+        if (predecessor.status != AgentAttemptStatus.FAILED || predecessor.failureCode != VerdictDeriver.CONTEXT_TOO_LARGE) {
+            // The request is valid, but the predecessor's state conflicts with sub-case retry.
+            throw WorkflowException(
+                WorkflowErrorCodes.ACTION_NOT_ALLOWED,
+                "Only a step that failed with CONTEXT_TOO_LARGE can be retried in a new sub-case.",
+                statusCode = 409,
+            )
+        }
+        val root = predecessor.rootCaseId?.takeIf { it.isNotBlank() } ?: refuse("NO_ROOT_CASE", predecessor.attemptId)
+        predecessor.environmentRef?.let { ref ->
+            val environments = workEnvironmentRepository ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "The work environment repository is unavailable.")
+            val environment = environments.findByEnvironmentId(scope, ref)
+            if (environment == null || environment.lifecycleState != WorkEnvironmentState.READY) {
+                refuse("ENVIRONMENT_NOT_READY", predecessor.attemptId)
+            }
+            if (environment.revision != predecessor.expectedEnvironmentRevision) {
+                refuse("ENVIRONMENT_REVISION_MISMATCH", predecessor.attemptId)
+            }
+        }
         val repoRoot = requireRepoRoot(namespaceId, actorId, "The namespace repository root could not be resolved; the retry was not queued.")
-        val successorId = (needsResearchRouter ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Failed-step retry is unavailable."))
-            .retryFailed(scope, namespaceId, workflowId, step, predecessor, previousResult, normalized, actorId)
+        val rootStatus = agentOsExecutionAdapter?.caseStatus(root, actorId) ?: refuse("ROOT_STATUS_UNAVAILABLE", predecessor.attemptId)
+        if (rootStatus != "IDLE") refuse("ROOT_NOT_IDLE", predecessor.attemptId, rootStatus)
+        val retryExecution = OutcomeExecutionLedger.allocateRetry(instance.projection, workflowId, stepId)
+        val previousResult = previousResultOf(scope, namespaceId, workflowId, stepId, predecessor)
+        val retry = (needsResearchRouter ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Sub-case retry is unavailable."))
+            .retryFailedInSubCase(
+                scope, namespaceId, workflowId, step, predecessor, previousResult, normalized, actorId,
+                stepExecutionId = retryExecution?.executionId,
+            )
         val rearmed = rearmStepAndSubmit(
             scope, namespaceId, workflowId, instance, definition, stepId, expectedRevision, repoRoot,
-            operation = "retry-failed-step:$successorId",
+            operation = "retry-sub-case:${retry.attemptId}",
             missingStateMessage = "The failed step state is missing.",
+            retryExecution = retryExecution,
         )
-        val next = rearmed.next
-        val submission = rearmed.submission
         val response = mapOf(
             "workflowId" to workflowId,
             "stepId" to stepId,
-            "attemptId" to successorId,
+            "attemptId" to retry.attemptId,
             "previousAttemptId" to predecessor.attemptId,
             "attemptNumber" to predecessor.attemptNumber + 1,
-            "revision" to next.revision,
+            "caseId" to retry.caseId,
+            "previousCaseId" to retry.previousCaseId,
+            "rootCaseId" to retry.rootCaseId,
+            "revision" to rearmed.next.revision,
             "idempotent" to false,
-            "submissionId" to submission.submissionId,
-            "queued" to submission.queued,
-        )
+            "submissionId" to rearmed.submission.submissionId,
+            "queued" to rearmed.submission.queued,
+        ) + (retryExecution?.let { mapOf("executionId" to it.executionId) } ?: emptyMap())
         idempotency.save(scope, scopedKey, requestHash, mapper.writeValueAsString(response))
-        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to next.revision))
+        sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to rearmed.next.revision))
         return WorkflowHttpResult(201, response)
     }
 
@@ -1647,13 +2290,6 @@ class WorkflowService(
         val message = (evidence?.facts?.get("message") as? String) ?: (evidence?.facts?.get("reason") as? String)
         val summary = listOfNotNull(code, message).joinToString(": ").takeIf { it.isNotBlank() }
         return FailedAttemptSummary(resultId = null, failureCode = code, summary = summary)
-    }
-
-    /** The parent Run id of a fragment workflow instance, or null for a standalone workflow. */
-    private fun parentRunIdOf(instance: WorkflowInstanceRecord): String? {
-        (instance.instance["runId"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
-        val relations = instance.instance["relations"] as? Map<*, *>
-        return (relations?.get("runId") as? String)?.takeIf { it.isNotBlank() }
     }
 
     // ------------------------------------------------------------------
@@ -1871,7 +2507,8 @@ class WorkflowService(
      * Family semantics (see CapabilityExecutionService.resolveCaseFamily): the entry step of a standalone
      * workflow runs in the root case (which parents the other step cases), and a Run fragment's steps each
      * run in their own case. The durable attempts' own case ids are thus exactly the workflow-owned roots;
-     * retries share their predecessor's case and are deduplicated. The controller case is used only when no
+     * retries share their predecessor's case and are deduplicated, except sub-case recovery, whose new case is
+     * a child of the root and is aggregated through it. The controller case is used only when no
      * durable attempt exists yet (legacy/polling path) and the workflow is not a Run fragment.
      */
     private fun resolveWorkflowUsageCaseIds(scope: TenantScope, namespaceId: String, workflowId: String): List<String> {
@@ -1995,17 +2632,21 @@ class WorkflowService(
         val instanceRevision = governedInstance?.revision ?: revision
         val runStatus = governedInstance?.instance?.get("status") as? String
         val runSealed = WorkflowStatuses.isTerminal(runStatus)
-        // A failed agent step can be retried by the one governed exception to the seal: only a `failed` run
-        // (never `completed` / `cancelled`, never one that is still active) of a standalone, non-outcome-managed
-        // workflow.
-        val retryRunEligible = governedInstance != null &&
-            runStatus == WorkflowStatuses.FAILED &&
-            !governedInstance.projection.containsKey("stepExecutions") &&
-            parentRunIdOf(governedInstance) == null
-        val agentStepIds: Set<String>? = governedInstance?.let { current ->
-            runCatching { resolveDefinition(scope, current) }.getOrNull()
-                ?.steps?.filter { it.responsibility.kind == ResponsibilityKind.AGENT }?.map { it.id }?.toSet()
+        val retryRunEligible = governedInstance != null && runStatus == WorkflowStatuses.FAILED && parentRunIdOf(governedInstance) == null
+        val outcomeManaged = governedInstance?.projection?.containsKey("stepExecutions") == true
+        val definitionSteps = governedInstance?.let { current ->
+            runCatching { resolveDefinition(scope, current) }.getOrNull()?.steps?.associateBy { it.id }
         }
+        val stepStates by lazy { repository.findStepStates(scope, namespaceId, workflowId) }
+        fun outcomeAllowed(stepId: String, attempt: DurableAgentAttempt): Boolean {
+            if (governedInstance == null || !outcomeManaged) return true
+            val step = definitionSteps?.get(stepId) ?: return false
+            return outcomeRetryRefusal(governedInstance, step, attempt, stepStates) == null
+        }
+        // Factory routes or escalates needsResearch.return itself; no manual resume is offered.
+        val needsResearchReturnStepIds = definitionSteps.orEmpty().values.filter {
+            it.outcomeTransitions?.needsResearch?.action == "return"
+        }.map { it.id }.toSet()
         val steps = ((projectionState["projection"] as? Map<*, *>)?.get("steps") as? List<*>)
             .orEmpty()
             .mapNotNull { entry -> (entry as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } }
@@ -2022,13 +2663,44 @@ class WorkflowService(
         }
 
         // Open human interactions -> reply action (authorized callers only).
+        val correction = governedInstance?.projection?.get("correction") as? Map<*, *>
         interactions.forEach { interaction ->
+            if (interaction.interactionType == "correction_exhausted") {
+                val trigger = correction?.get("triggeringStepId")
+                val target = correction?.get("returnTargetStepId")
+                val ciRecheckable = (trigger as? String)?.let { definitionSteps?.get(it) }
+                    ?.let { OutcomeTransitionService.isCiRecheckable(it) } == true
+                blocker(
+                    WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION,
+                    interaction.stepId,
+                    "Correction budget exhausted (${correction?.get("cycleNumber")}/${correction?.get("maxCycles")} cycles) " +
+                        "on step '$trigger', which returns to '$target'. " +
+                        "Decide: continue one more cycle, stop the run" + if (ciRecheckable) " or re-check CI" else "",
+                    "CORRECTION_EXHAUSTED",
+                )
+                val decidable = canReply && !runSealed && correction?.get("status") == "waiting_human" &&
+                    correction["cycleId"] == (interaction.payload["correction"] as? Map<*, *>)?.get("cycleId")
+                if (decidable) {
+                    OutcomeTransitionService.exhaustionDecisions(ciRecheckable).forEach { choice ->
+                        actions.add(
+                            AllowedActionDto(
+                                type = choice.wire,
+                                interactionId = interaction.interactionId,
+                                stepId = interaction.stepId,
+                                expectedRevision = instanceRevision,
+                                label = OutcomeTransitionService.CORRECTION_ACTION_LABELS.getValue(choice),
+                            ),
+                        )
+                    }
+                }
+                return@forEach
+            }
             blocker(
                 WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION,
                 interaction.stepId,
                 "Waiting for a human decision on step '${interaction.stepId}'.",
             )
-            if (canReply && interaction.interactionType != "correction_exhausted") {
+            if (canReply) {
                 actions.add(
                     AllowedActionDto(
                         type = WorkflowActionTypes.REPLY,
@@ -2043,6 +2715,16 @@ class WorkflowService(
         }
 
         val latestAttempts = attempts.groupBy { it.stepId }.mapValues { (_, values) -> values.maxByOrNull { it.attemptNumber } }
+        val failureDetails = latestAttempts.mapNotNull { (stepId, attempt) ->
+            val code = attempt?.failureCode
+            if (attempt != null && (attempt.status == AgentAttemptStatus.FAILED || attempt.status == AgentAttemptStatus.INDETERMINATE) &&
+                code != null && code !in setOf("FACTORY_STEP_RESULT_FAILED", "AGENT_NEEDS_RESEARCH", CapabilityExecutionService.AGENT_IN_PROGRESS_CODE)
+            ) {
+                val facts = evidence.firstOrNull { it.evidenceId == attempt.resultEvidenceId }?.facts
+                val message = (facts?.get("message") as? String ?: facts?.get("reason") as? String)?.take(1_000)
+                stepId to (code to message)
+            } else null
+        }.toMap()
 
         // A blocked descendant is consequence, not a retry target. Retry belongs
         // only to authoritative root failures; blocked descendants stay blockers.
@@ -2052,16 +2734,26 @@ class WorkflowService(
                 WorkflowStatuses.BLOCKED ->
                     blocker(WorkflowBlockerCodes.STEP_BLOCKED, stepId, "Step '$stepId' is blocked by a dependency.")
 
-                WorkflowStatuses.WAITING_HUMAN -> blocker(
-                    WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION,
-                    stepId,
-                    "Waiting for a human decision on step '$stepId'.",
-                )
+                WorkflowStatuses.WAITING_HUMAN -> {
+                    val waiting = step["waitingQuestion"] as? Map<*, *>
+                    val kind = waiting?.get("waitKind") as? String
+                    val name = waiting?.get("agentName") as? String ?: "agent"
+                    val message = when (kind) {
+                        VerdictDeriver.WAIT_KIND_MAX_ITERATIONS -> {
+                            val count = waiting["maxIterationsReached"]?.let { " ($it iterations)" } ?: ""
+                            "Agent '$name' reached its tool-call limit$count on step '$stepId'. Continue execution to let it finish."
+                        }
+                        VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION -> "Agent '$name' is waiting for confirmation to run tool '${waiting["toolName"] ?: "tool"}' on step '$stepId'. Open the AgentOS case to review and confirm or decline."
+                        else -> "Waiting for a human decision on step '$stepId'."
+                    }
+                    blocker(WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION, stepId, message, kind)
+                }
 
                 WorkflowStatuses.NEEDS_RESEARCH -> {
                     blocker(WorkflowBlockerCodes.NEEDS_RESEARCH, stepId, "Step '$stepId' needs additional research or repository access.")
                     // A sealed (terminal) run is never reopened: the blocker stays visible, the action does not.
-                    if (!runSealed) {
+                    // A step that declares `needsResearch.return` is routed (or escalated) by Factory itself.
+                    if (!runSealed && stepId !in needsResearchReturnStepIds) {
                         actions.add(
                             AllowedActionDto(
                                 type = WorkflowActionTypes.RESUME_RESEARCH,
@@ -2074,14 +2766,41 @@ class WorkflowService(
                 }
 
                 WorkflowStatuses.FAILED -> {
-                    blocker(WorkflowBlockerCodes.ATTEMPT_FAILED, stepId, "Step '$stepId' failed.")
+                    val definedStep = definitionSteps?.get(stepId)
+                    val isCodeStep = definedStep?.responsibility?.kind?.let { it == ResponsibilityKind.CODE }
+                        ?: ((step["responsibility"] as? Map<*, *>)?.get("kind") == ResponsibilityKind.CODE.wire)
+                    val codeFailure = if (isCodeStep) {
+                        val executionId = if (outcomeManaged) durableExecutionId(stepStates, stepId) else null
+                        if (!outcomeManaged || executionId != null) latestFailure(evidence, stepId, executionId) else null
+                    } else null
+                    val failure = failureDetails[stepId]
+                    val codeFailureCode = retryFailureCode(codeFailure)
+                    if (failure != null) {
+                        val (code, message) = failure
+                        blocker(WorkflowBlockerCodes.ATTEMPT_FAILED, stepId, "Step '$stepId' failed ($code)" + (message?.let { ": $it" } ?: ""), code)
+                    } else if (codeFailureCode != null) {
+                        val message = (codeFailure?.facts?.get("message") as? String)?.let { ": $it" }.orEmpty()
+                        blocker(WorkflowBlockerCodes.ATTEMPT_FAILED, stepId, "Step '$stepId' failed ($codeFailureCode)$message".take(1000), codeFailureCode)
+                    } else {
+                        blocker(WorkflowBlockerCodes.ATTEMPT_FAILED, stepId, "Step '$stepId' failed.")
+                    }
                     // The retry command compares the INSTANCE revision (like resume_research), never the projection
                     // row revision. It needs an agent step whose latest durable attempt is finished.
+                    if (retryRunEligible && isCodeStep && governedInstance != null && definedStep != null &&
+                        governedInstance.toSnapshot().stepStatus(stepId) == WorkflowStatuses.FAILED &&
+                        codeRetryRefusal(governedInstance, definedStep, stepStates, evidence) == null
+                    ) {
+                        actions.add(AllowedActionDto(
+                            type = WorkflowActionTypes.RETRY, stepId = stepId, expectedRevision = instanceRevision,
+                            label = "Retry failed step '$stepId'", stepKind = "code",
+                        ))
+                    }
                     val latestAttempt = latestAttempts[stepId]
-                    val isAgentStep = agentStepIds?.contains(stepId)
+                    val isAgentStep = definitionSteps?.let { it[stepId]?.responsibility?.kind == ResponsibilityKind.AGENT }
                         ?: ((step["responsibility"] as? Map<*, *>)?.get("kind") == ResponsibilityKind.AGENT.wire)
                     if (retryRunEligible && isAgentStep && latestAttempt != null &&
-                        latestAttempt.status.terminal && latestAttempt.status != AgentAttemptStatus.SUPERSEDED
+                        latestAttempt.status.terminal && latestAttempt.status != AgentAttemptStatus.SUPERSEDED &&
+                        latestAttempt.failureCode != VerdictDeriver.CONTEXT_TOO_LARGE && outcomeAllowed(stepId, latestAttempt)
                     ) {
                         actions.add(
                             AllowedActionDto(
@@ -2089,6 +2808,24 @@ class WorkflowService(
                                 stepId = stepId,
                                 expectedRevision = instanceRevision,
                                 label = "Retry failed step '$stepId'",
+                                stepKind = "agent",
+                            ),
+                        )
+                    }
+                    if (retryRunEligible && isAgentStep && latestAttempt?.status == AgentAttemptStatus.FAILED &&
+                        latestAttempt.failureCode == VerdictDeriver.CONTEXT_TOO_LARGE && !latestAttempt.rootCaseId.isNullOrBlank() &&
+                        latestAttempt.brief != null && latestAttempt.contextEnvelope != null &&
+                        trustedSubCaseRetryMarker(evidence, stepId) == null && outcomeAllowed(stepId, latestAttempt)
+                    ) {
+                        actions.add(
+                            AllowedActionDto(
+                                type = WorkflowActionTypes.RETRY_IN_SUB_CASE,
+                                stepId = stepId,
+                                attemptId = latestAttempt.attemptId,
+                                caseId = latestAttempt.caseId,
+                                expectedRevision = instanceRevision,
+                                label = "Retry step '$stepId' in a new sub-case",
+                                stepKind = "agent",
                             ),
                         )
                     }
@@ -2099,7 +2836,6 @@ class WorkflowService(
         }
 
         // Durable attempts -> active attempts are cancellable, terminal ones are blockers.
-        val outcomeManaged = governedInstance?.projection?.containsKey("stepExecutions") == true
         val currentExecutionIds = steps.mapNotNull { step ->
             (step["id"] as? String)?.let { id -> (step["executionId"] as? String)?.let { id to it } }
         }.toMap()
@@ -2107,8 +2843,7 @@ class WorkflowService(
         // until the replayed step is claimed again, but it belongs to a previous execution and is history, not a blocker.
         fun pinnedToPreviousExecution(attempt: DurableAgentAttempt): Boolean {
             val current = currentExecutionIds[attempt.stepId]
-            val pinned = attempt.contextEnvelope
-                ?.let { runCatching { AttemptContextEnvelope.fromJson(it).inputs["stepExecutionId"] }.getOrNull() }
+            val pinned = pinnedExecutionOf(attempt)
             return outcomeManaged && current != null && pinned != null && pinned != current
         }
         attempts.forEach { attempt ->
@@ -2149,6 +2884,23 @@ class WorkflowService(
                     ),
                 )
             }
+            val waiting = (steps.firstOrNull { it["id"] == attempt.stepId }?.get("waitingQuestion") as? Map<*, *>)
+            val pauseRef = (waiting?.get("questionRef") as? String)?.takeIf { it.isNotBlank() }
+            if (!runSealed && attempt.status == AgentAttemptStatus.WAITING_HUMAN &&
+                waiting?.get("waitKind") == VerdictDeriver.WAIT_KIND_MAX_ITERATIONS && pauseRef != null
+            ) {
+                actions.add(
+                    AllowedActionDto(
+                        type = WorkflowActionTypes.CONTINUE_AGENT,
+                        stepId = attempt.stepId,
+                        attemptId = attempt.attemptId,
+                        caseId = attempt.caseId,
+                        pauseEventId = pauseRef,
+                        expectedRevision = attempt.revision,
+                        label = "Continue agent '${waiting["agentName"] ?: "agent"}'",
+                    ),
+                )
+            }
             when (attempt.status) {
                 AgentAttemptStatus.WAITING_HUMAN -> blocker(
                     WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION,
@@ -2156,14 +2908,22 @@ class WorkflowService(
                     "The agent is waiting for a human answer on step '${attempt.stepId}'.",
                 )
 
-                AgentAttemptStatus.FAILED -> if (!pinnedToPreviousExecution(attempt)) blocker(
-                    WorkflowBlockerCodes.ATTEMPT_FAILED,
-                    attempt.stepId,
-                    "Execution attempt '${attempt.attemptId}' failed (${attempt.failureCode ?: "unknown"}).",
-                )
+                AgentAttemptStatus.FAILED -> if (!pinnedToPreviousExecution(attempt)) {
+                    val failure = failureDetails[attempt.stepId]
+                    if (failure != null) {
+                        val (code, message) = failure
+                        blocker(WorkflowBlockerCodes.ATTEMPT_FAILED, attempt.stepId,
+                            "Execution attempt '${attempt.attemptId}' failed ($code)" + (message?.let { ": $it" } ?: ""), code)
+                    } else {
+                        blocker(WorkflowBlockerCodes.ATTEMPT_FAILED, attempt.stepId,
+                            "Execution attempt '${attempt.attemptId}' failed (${attempt.failureCode ?: "unknown"}).")
+                    }
+                }
 
                 AgentAttemptStatus.INDETERMINATE -> if (attempt.failureCode == "AGENT_NEEDS_RESEARCH") {
-                    blocker(
+                    // After a `needsResearch.return` replay, the rejected attempt stays the latest one until the
+                    // replayed step is claimed again: it is history, not a blocker.
+                    if (!pinnedToPreviousExecution(attempt)) blocker(
                         WorkflowBlockerCodes.NEEDS_RESEARCH,
                         attempt.stepId,
                         "Execution attempt '${attempt.attemptId}' needs additional research or corrected repository access.",
@@ -2236,12 +2996,7 @@ class WorkflowService(
                 blocker(WorkflowBlockerCodes.WORKSPACE_PRECHECK_FAILED, null, message, facts["code"] as? String)
             }
 
-        // Legacy retry is refused for outcome-managed executions; never advertise a command
-        // that would bypass the execution ledger or the persisted correction budget.
-        val permittedActions = if (governedInstance?.projection?.containsKey("stepExecutions") == true) {
-            actions.filterNot { it.type == WorkflowActionTypes.RETRY }
-        } else actions
-        return WorkflowActionsResponseDto(allowedActions = permittedActions, blockers = blockers)
+        return WorkflowActionsResponseDto(allowedActions = actions, blockers = blockers)
     }
 
     /**
@@ -2379,12 +3134,11 @@ class WorkflowService(
      * soft-deleted projection, it never reopens a terminal run — this guard
      * keeps rejecting transitions after any lifecycle recovery.
      *
-     * Governed exception (the only one): [retryFailedStep] reopens a run whose status is
-     * `failed`, and never one that is `completed`, `cancelled` or still active. It does not call this guard
-     * for a `failed` run, because it is a human-triggered command that requires an authenticated
-     * actor, is fenced on the instance revision, is idempotent, is audited by a dedicated
-     * `failed-step-retry` evidence item and is limited to agent steps. Every other mutation of a
-     * `failed` run is still rejected here.
+     * Governed exception: [retryFailedStep] and [retryFailedStepInSubCase] reopen a run whose status is
+     * `failed`, and never one that is `completed`, `cancelled` or still active. These authenticated commands
+     * are revision-fenced, idempotent and audited, and only re-arm failed agent or code steps. An outcome-managed
+     * retry opens a new execution in the same cycle without consuming correction budget. Context overflow
+     * requires the sub-case command. Every other mutation of a `failed` run is still rejected here.
      */
     private fun assertNotSealed(instance: WorkflowInstanceRecord) {
         val runStatus = instance.instance["status"] as? String
@@ -2412,17 +3166,37 @@ class WorkflowService(
     }
 
     private companion object {
+        val ORACLE_GATED_CODES = setOf("VERIFICATION_PASSED", "CI_CHECKS_PASSED")
+
         /** Interaction type of a DAG-owned human checkpoint (opened by the capability resolver). */
         const val CHECKPOINT_INTERACTION_TYPE = "checkpoint"
         const val MAX_AGENT_ANSWER_LENGTH = 2_000
+        const val DEFAULT_CONTINUATION_MESSAGE = "Continue"
+        const val ALREADY_CONTINUED = "already_continued"
+
+        /**
+         * Process-local locks serialising the continuation of one agent step. Factory runs as a single process, as
+         * the reservation and run locks of the sequencer already assume.
+         */
+        val continuationLocks = ConcurrentHashMap<String, ReentrantLock>()
         const val MAX_RESEARCH_CONTEXT_LENGTH = 4_000
         const val MAX_RETRY_CONTEXT_LENGTH = 4_000
+        const val MAX_CORRECTION_GUIDANCE_LENGTH = 4_000
+        const val CORRECTION_BUDGET_EXHAUSTED = "Correction budget exhausted; inspect evidence and create an explicitly authorized successor run. No automatic budget reset."
+        const val CORRECTION_STOPPED = "The run was stopped by a human correction decision; create an explicitly authorized successor run."
         const val MAX_RUN_TITLE_LENGTH = 200
         const val AGENTOS_RUNTIME_ID = "agentos-primary"
 
         /** Upper bound of the read-only `limit` filter of [listProjections] (contract §6.1). */
         const val MAX_LIST_LIMIT = 200
     }
+}
+
+/** The parent Run id of a fragment workflow instance, or null for a standalone workflow. */
+internal fun parentRunIdOf(instance: WorkflowInstanceRecord): String? {
+    (instance.instance["runId"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
+    val relations = instance.instance["relations"] as? Map<*, *>
+    return (relations?.get("runId") as? String)?.takeIf { it.isNotBlank() }
 }
 
 /** Parses a persisted definition into its policy projection. */
@@ -2432,11 +3206,11 @@ fun WorkflowDefinitionRecord.toPolicyDefinition(): WorkflowPolicyDefinition {
     val steps = rawSteps.mapNotNull { entry ->
         val step = (entry as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: return@mapNotNull null
         val responsibility = (step["responsibility"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
-        val kind = ResponsibilityKind.fromWire(responsibility?.get("kind") as? String) ?: return@mapNotNull null
+        if (ResponsibilityKind.fromWire(responsibility?.get("kind") as? String) == null) return@mapNotNull null
         WorkflowStepDefinition(
             id = step["id"] as String,
             name = step["name"] as String,
-            responsibility = WorkflowStepResponsibility(kind, responsibility?.get("name") as? String),
+            responsibility = WorkflowStepResponsibility.fromJson(responsibility)!!,
             dependsOn = (step["dependsOn"] as? List<*>)?.map { it as String } ?: emptyList(),
             contract = WorkflowStepContract.fromJson(step),
             decision = WorkflowDecision.parse(step["decision"]),

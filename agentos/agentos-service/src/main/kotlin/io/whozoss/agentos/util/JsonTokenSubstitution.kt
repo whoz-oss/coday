@@ -22,11 +22,11 @@ import tools.jackson.databind.node.StringNode
  * left alone; the exchange tokens expand to filesystem paths, which cannot contain a `{{TOKEN}}`
  * spelling unless the configured mount root does.
  *
- * Two independent callers use this with different lifecycles, and they must not be confused:
- * [io.whozoss.agentos.plugin.filesystem.substituteConfigPath] resolves `{{NAMESPACE_CONFIG_PATH}}`
- * once, when a filesystem YAML config is loaded, while
- * [io.whozoss.agentos.exchange.ExchangePathRunIntegration] resolves the exchange tokens per agent
- * run, for configs of every origin.
+ * Independent callers use this, all per agent run and for configs of every origin:
+ * [io.whozoss.agentos.integrationConfig.NamespaceConfigPathRunIntegration] resolves
+ * `{{NAMESPACE_CONFIG_PATH}}`, [io.whozoss.agentos.exchange.ExchangePathRunIntegration] resolves the
+ * exchange tokens and [io.whozoss.agentos.integrationConfig.EnvironmentTokenRunIntegration] the
+ * operator-declared ones.
  */
 fun substituteJsonTokens(
     node: JsonNode?,

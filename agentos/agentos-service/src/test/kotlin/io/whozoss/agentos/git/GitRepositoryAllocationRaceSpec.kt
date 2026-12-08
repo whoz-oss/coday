@@ -17,7 +17,10 @@ import io.whozoss.agentos.integrationConfig.IntegrationConfigPolicy
 import io.whozoss.agentos.integrationConfig.IntegrationConfigScopePolicy
 import io.whozoss.agentos.integrationConfig.IntegrationConfigServiceImpl
 import io.whozoss.agentos.integrationConfig.IntegrationsProperties
+import io.whozoss.agentos.namespace.Namespace
+import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.ScopedAccessPolicy
+import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -37,6 +40,8 @@ class GitRepositoryAllocationRaceSpec : StringSpec({
             val checkouts = InMemoryRepositoryCheckoutService()
             val bindings = InMemoryCaseResourceBindingService()
             val root = Files.createTempDirectory("git-allocation-race-")
+            // Automation equips nothing without a Git root, which must hold a .git to be saved.
+            val gitRoot = Files.createDirectories(root.resolve("clone")).also { Files.createDirectories(it.resolve(".git")) }
             val storage = mockk<ExchangeStorageService> {
                 every { namespaceGitDirectory(namespaceId) } returns root.resolve("repository.git")
             }
@@ -44,8 +49,12 @@ class GitRepositoryAllocationRaceSpec : StringSpec({
                 every { validate(any()) } returns Unit
             })
             val provisioner = RepositoryCheckoutProvisioner(mockk(), GitExecutionProperties(), storage, checkouts, mockk(), bindings)
+            val namespaces = mockk<NamespaceService> {
+                every { findById(namespaceId) } returns Namespace(metadata = EntityMetadata(id = namespaceId), name = "Race")
+            }
             val policy = GitRepositoryConfigPolicy(factory, checkouts, provisioner, mockk { every { isAvailable() } returns true },
-                mockk<org.springframework.beans.factory.ObjectProvider<CaseWorkspaceWorker>> { every { getIfAvailable() } returns mockk() })
+                mockk<org.springframework.beans.factory.ObjectProvider<CaseWorkspaceWorker>> { every { getIfAvailable() } returns mockk() },
+                GitWorkspaceLocationValidator(namespaces))
             val validated = CountDownLatch(1)
             val saveAllowed = CountDownLatch(1)
             val allocationStarted = CountDownLatch(1)
@@ -70,11 +79,12 @@ class GitRepositoryAllocationRaceSpec : StringSpec({
                 scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
             )
             val associations = GitRepositoryAssociationService(service, factory)
-            val allocation = GitCaseWorkspaceProvisioning(associations, bindings, mockk { every { isAvailable() } returns true }, workerOn())
+            val allocation = GitCaseWorkspaceProvisioning(associations, bindings, mockk { every { isAvailable() } returns true }, workerOn(), namespaces)
             val parameters = mapper.createObjectNode()
                 .put(GitRepositoryIntegration.PARAM_REPOSITORY_URL, oldUrl)
                 .put(GitRepositoryIntegration.PARAM_SERVICE_AUTH_SETTING_ID, UUID.randomUUID().toString())
                 .put(GitRepositoryIntegration.PARAM_AUTO_WORKTREE, true)
+                .put(GitRepositoryIntegration.PARAM_GIT_ROOT_PATH, gitRoot.toString())
             val original = service.create(IntegrationConfig(namespaceId = namespaceId, name = "git",
                 integrationType = GitRepositoryIntegration.TYPE, parameters = parameters))
             checkouts.markStatus(checkouts.findByNamespaceId(namespaceId)!!.id, RepositoryCheckoutStatus.FAILED, "First clone failed")

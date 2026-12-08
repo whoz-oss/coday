@@ -14,22 +14,65 @@ import { CaseShellComponent } from './case-shell.component'
 import { CaseStateService } from '../../services/case-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { UserStateService } from '../../services/user-state.service'
+import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
 import { THEME_PORT } from '../../services/theme.service'
+import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
+import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
+import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
+
+/** A stand-in for the unread state: the shell only reads its signals and marks a case read. */
+function makeUnreadStub() {
+  return {
+    unreadCaseIds: signal<ReadonlySet<string>>(new Set<string>()),
+    unreadNamespaceIds: signal<ReadonlySet<string>>(new Set<string>()),
+    start: jest.fn(),
+    markCaseRead: jest.fn(),
+  }
+}
+
+/** A stand-in for the sections service: the shell only drives it, the service has its own spec. */
+function makeSectionsStateStub() {
+  const overrides = signal<Record<string, boolean>>({})
+  return {
+    overrides,
+    setExpanded: jest.fn((id: string, expanded: boolean) =>
+      overrides.update((current) => ({ ...current, [id]: expanded }))
+    ),
+    casesOf: jest.fn().mockReturnValue(null),
+    listModeOf: jest.fn().mockReturnValue('mine'),
+    hold: jest.fn(),
+    seed: jest.fn(),
+    release: jest.fn(),
+    setListMode: jest.fn(),
+    setStarred: jest.fn().mockReturnValue(of(undefined)),
+    rename: jest.fn().mockReturnValue(of(undefined)),
+    delete: jest.fn().mockReturnValue(of(undefined)),
+    kill: jest.fn().mockReturnValue(of(undefined)),
+  }
+}
 
 /** Stands in for the chat in the rendered tests: it only counts how many instances the shell built and destroyed. */
 @Component({ selector: 'agentos-case-chat', template: '' })
 class StubCaseChatComponent implements OnDestroy {
   static constructed = 0
   static destroyed = 0
+  static last: StubCaseChatComponent | null = null
   readonly showToolCallsOverride = input(true)
   readonly canContinue = input(false)
+  readonly compactNav = input(false)
+  readonly navUnread = input(false)
+  readonly shareOffer = input<{ namespaceName: string } | null>(null)
   readonly starToggled = output<unknown>()
   readonly deleteRequested = output<string>()
   readonly continueRequested = output<string>()
+  readonly shareOfferClosed = output<void>()
   readonly updateRequested = output<unknown>()
+  readonly navRequested = output<void>()
+  readonly createRequested = output<void>()
 
   constructor() {
     StubCaseChatComponent.constructed++
+    StubCaseChatComponent.last = this
   }
 
   ngOnDestroy(): void {
@@ -47,6 +90,8 @@ describe('CaseShellComponent', () => {
   let casesMock: ReturnType<typeof signal<Case[]>>
   let caseStateMock: {
     cases: ReturnType<typeof signal<Case[]>>
+    /** The namespace whose list `cases` holds: null between a namespace switch and the answer. */
+    listedNamespaceId: ReturnType<typeof signal<string | null>>
     loadCases: jest.Mock
     refreshCases: jest.Mock
     deleteCase: jest.Mock
@@ -54,6 +99,7 @@ describe('CaseShellComponent', () => {
     renameCase: jest.Mock
     listMode: ReturnType<typeof signal<'mine' | 'all'>>
     setListMode: jest.Mock
+    resolveCaseNamespace: jest.Mock
   }
   let userStateMock: { currentUser: jest.Mock; loadMe: jest.Mock }
   let namespaceControllerMock: { listAllNamespace: jest.Mock; starNamespace: jest.Mock; unstarNamespace: jest.Mock }
@@ -61,6 +107,11 @@ describe('CaseShellComponent', () => {
   let connected$: Subject<void>
   let globalStreamMock: { caseListInvalidations$: Subject<string>; connected$: Subject<void> }
   let themeMock: { theme: jest.Mock; setTheme: jest.Mock }
+  /** The unread count of the notification bell, which the shell reads for the dot of the case bar. */
+  let unreadCount: ReturnType<typeof signal<number>>
+  let sectionsMock: ReturnType<typeof makeSectionsStateStub>
+  let unreadMock: ReturnType<typeof makeUnreadStub>
+  let allNamespacesPref: ReturnType<typeof signal<boolean>>
 
   function makeComponent(
     queryParams: Record<string, string> = {},
@@ -71,6 +122,10 @@ describe('CaseShellComponent', () => {
       namespacesError?: boolean
       adminCaseListingEffective?: AdminCaseListing
       listMode?: 'mine' | 'all'
+      /** Whether the user opted in to "All at once" (default: off). */
+      allNamespaces?: boolean
+      /** The namespace the server gives for the case of a link without `ns` (null: the case cannot be read). */
+      caseNamespace?: string | null
       /** Overrides the single namespace built from namespaceRole, to test a switch between namespaces. */
       namespaces?: Array<{
         id: string
@@ -87,6 +142,8 @@ describe('CaseShellComponent', () => {
     casesMock = signal(cases)
     caseStateMock = {
       cases: casesMock,
+      // The list of the namespace of the URL is there from the start, unless a test says otherwise.
+      listedNamespaceId: signal<string | null>(queryParams['ns'] ?? null),
       loadCases: jest.fn(),
       refreshCases: jest.fn(),
       deleteCase: jest.fn().mockReturnValue(of(undefined)),
@@ -94,6 +151,7 @@ describe('CaseShellComponent', () => {
       renameCase: jest.fn().mockReturnValue(of(undefined)),
       listMode: signal<'mine' | 'all'>(access.listMode ?? 'mine'),
       setListMode: jest.fn(),
+      resolveCaseNamespace: jest.fn().mockReturnValue(of(access.caseNamespace ?? null)),
     }
     userStateMock = {
       currentUser: jest.fn().mockReturnValue(access.isAdmin ? { isAdmin: true } : null),
@@ -127,9 +185,14 @@ describe('CaseShellComponent', () => {
       theme: jest.fn().mockReturnValue('light'),
       setTheme: jest.fn(),
     }
+    unreadCount = signal(0)
+    sectionsMock = makeSectionsStateStub()
+    unreadMock = makeUnreadStub()
+    allNamespacesPref = signal(access.allNamespaces ?? false)
 
     TestBed.configureTestingModule({
       providers: [
+        { provide: NotificationInboxStateService, useValue: { unreadCount, start: jest.fn() } },
         {
           provide: CaseWorkspaceService,
           useValue: { byRoot: signal({}), watchNamespace: () => EMPTY },
@@ -147,6 +210,9 @@ describe('CaseShellComponent', () => {
         { provide: NamespaceControllerService, useValue: namespaceControllerMock },
         { provide: GlobalStreamService, useValue: globalStreamMock },
         { provide: THEME_PORT, useValue: themeMock },
+        { provide: USER_PREFERENCES_PORT, useValue: { allNamespacesInSidebar: allNamespacesPref } },
+        { provide: NamespaceSectionsStateService, useValue: sectionsMock },
+        { provide: UnreadCasesStateService, useValue: unreadMock },
         { provide: ElementRef, useValue: { nativeElement: document.createElement('div') } },
       ],
     })
@@ -440,7 +506,7 @@ describe('CaseShellComponent', () => {
     })
   })
 
-  describe('Continue in…', () => {
+  describe('Continue in a new case…', () => {
     const R = NamespaceListItemRoleEnum
     const two = [
       { id: NS_ID, name: 'Source', role: R.ADMIN },
@@ -448,17 +514,26 @@ describe('CaseShellComponent', () => {
     ]
     const adminOfCase = [{ ...caseWith('c-1'), role: CaseRoleEnum.ADMIN } as Case]
 
-    it('is offered to who can write the case when another namespace exists, with the personal one first', () => {
+    it('lists the namespace of the case first, then the personal one, then the others alphabetically', () => {
       const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, {
         namespaces: [
-          ...two,
           { id: 'ns-z', name: 'Zulu', role: R.MEMBER },
+          ...two,
           { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
         ],
       })
 
-      expect(component['canContinueActiveCase']()).toBe(true)
-      expect(component['continueTargets']().map((target) => target.id)).toEqual(['ns-me', 'ns-a', 'ns-z'])
+      expect(component['canWriteActiveCase']()).toBe(true)
+      expect(component['continueTargets']().map((target) => target.id)).toEqual([NS_ID, 'ns-me', 'ns-a', 'ns-z'])
+    })
+
+    it('is offered with a single namespace: the targets hold the namespace of the case', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, {
+        namespaces: [{ id: NS_ID, name: 'Source', role: R.ADMIN }],
+      })
+
+      expect(component['canWriteActiveCase']()).toBe(true)
+      expect(component['continueTargets']().map((target) => target.id)).toEqual([NS_ID])
     })
 
     it('is not offered when the case cannot be written', () => {
@@ -470,17 +545,6 @@ describe('CaseShellComponent', () => {
       })
 
       expect(component['canWriteActiveCase']()).toBe(false)
-      expect(component['canContinueActiveCase']()).toBe(false)
-    })
-
-    it('is not offered when the namespace of the case is the only one', () => {
-      const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, {
-        namespaces: [{ id: NS_ID, name: 'Source', role: R.ADMIN }],
-      })
-
-      expect(component['canWriteActiveCase']()).toBe(true)
-      expect(component['continueTargets']()).toEqual([])
-      expect(component['canContinueActiveCase']()).toBe(false)
     })
 
     it('opens the dialog on the case the chat asks for, and closes it on cancel', () => {
@@ -505,6 +569,113 @@ describe('CaseShellComponent', () => {
         queryParams: { ns: 'ns-me', case: 'new-1' },
       })
     })
+
+    /**
+     * The offer to share the new case (#1902): in memory in the shell, given to the chat only while the case it was made
+     * for is on display, and spent when the user declines it, takes it, or leaves the case.
+     */
+    describe('offer to share the new case', () => {
+      const withAlpha = [...two, { id: 'ns-a', name: 'Alpha', role: R.MEMBER }]
+      const created = { id: 'new-1', namespaceId: 'ns-a' } as unknown as Case
+
+      /** Moves the route, the way the navigation of the shell does once it lands. */
+      function goTo(params: Record<string, string>): void {
+        queryParams$.next(params)
+        TestBed.flushEffects()
+      }
+
+      it('names the target namespace once the new case is on display', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+
+        component['onCaseContinued'](created)
+        goTo({ ns: 'ns-a', case: 'new-1' })
+
+        expect(component['activeShareOffer']()).toEqual({ namespaceName: 'Alpha' })
+      })
+
+      it('names the namespace of the case itself after a same-namespace continuation', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+
+        component['onCaseContinued']({ id: 'new-1', namespaceId: NS_ID } as unknown as Case)
+
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, case: 'new-1' },
+        })
+        goTo({ ns: NS_ID, case: 'new-1' })
+        expect(component['activeShareOffer']()).toEqual({ namespaceName: 'Source' })
+      })
+
+      it('makes no offer on the source case while the navigation has not landed', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+
+        component['onCaseContinued'](created)
+        TestBed.flushEffects()
+
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is spent when the user leaves the case, and does not come back with it', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+        component['onCaseContinued'](created)
+        goTo({ ns: 'ns-a', case: 'new-1' })
+
+        goTo({ ns: 'ns-a', case: 'other' })
+        expect(component['activeShareOffer']()).toBeNull()
+
+        goTo({ ns: 'ns-a', case: 'new-1' })
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is spent when the user goes back to the home of the namespace', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+        component['onCaseContinued'](created)
+        goTo({ ns: 'ns-a', case: 'new-1' })
+
+        goTo({ ns: 'ns-a' })
+        goTo({ ns: 'ns-a', case: 'new-1' })
+
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is spent when the chat says it was taken or declined', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+        component['onCaseContinued'](created)
+        goTo({ ns: 'ns-a', case: 'new-1' })
+        expect(component['activeShareOffer']()).not.toBeNull()
+
+        component['onShareOfferClosed']()
+
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is never made when the page opens on the case, as after a reload or a later visit', () => {
+        const component = makeComponent({ ns: 'ns-a', case: 'new-1' }, [], { namespaces: withAlpha })
+
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is never made for a case that was selected or created, only for one that was continued', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: withAlpha })
+
+        component['onCaseSelected']('c-9')
+        goTo({ ns: 'ns-a', case: 'c-9' })
+        expect(component['activeShareOffer']()).toBeNull()
+
+        component['onCreateRequested']()
+        goTo({ ns: 'ns-a' })
+        goTo({ ns: 'ns-a', case: 'new-1' })
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+
+      it('is not made when the name of the target namespace is unknown: no banner is better than a wrong one', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, adminOfCase, { namespaces: withAlpha })
+
+        component['onCaseContinued']({ id: 'new-2', namespaceId: 'ns-gone' } as unknown as Case)
+        goTo({ ns: 'ns-gone', case: 'new-2' })
+
+        expect(component['activeShareOffer']()).toBeNull()
+      })
+    })
   })
 
   /**
@@ -514,22 +685,27 @@ describe('CaseShellComponent', () => {
   describe('chat keyed on the namespace', () => {
     const R = NamespaceListItemRoleEnum
 
-    function render(): {
+    function render(allNamespaces = false): {
       fixture: ComponentFixture<CaseShellComponent>
       open: (params: Record<string, string>) => void
+      navigate: jest.Mock
     } {
       StubCaseChatComponent.constructed = 0
       StubCaseChatComponent.destroyed = 0
+      StubCaseChatComponent.last = null
       const params$ = new Subject<Record<string, string>>()
+      const routerNavigate = jest.fn()
       TestBed.configureTestingModule({
         providers: [
+          { provide: NotificationInboxStateService, useValue: { unreadCount, start: jest.fn() } },
           { provide: CaseWorkspaceService, useValue: { byRoot: signal({}), watchNamespace: () => EMPTY } },
-          { provide: Router, useValue: { navigate: jest.fn(), events: EMPTY } },
+          { provide: Router, useValue: { navigate: routerNavigate, events: EMPTY } },
           { provide: ActivatedRoute, useValue: { queryParams: params$.asObservable(), snapshot: { params: {} } } },
           {
             provide: CaseStateService,
             useValue: {
               cases: signal<Case[]>([]),
+              listedNamespaceId: signal<string | null>(null),
               loadCases: jest.fn(),
               refreshCases: jest.fn(),
               listMode: signal<'mine' | 'all'>('mine'),
@@ -555,15 +731,23 @@ describe('CaseShellComponent', () => {
             provide: THEME_PORT,
             useValue: { theme: () => ({ variant: 'industry', mode: 'light' }), setTheme: jest.fn() },
           },
+          { provide: USER_PREFERENCES_PORT, useValue: { allNamespacesInSidebar: signal(allNamespaces) } },
+          { provide: UnreadCasesStateService, useValue: makeUnreadStub() },
         ],
       })
-      // Every other child of the shell is out of the picture: only the chat is counted.
+      // Every other child of the shell is out of the picture: only the chat is counted. The sections service the shell
+      // provides itself is replaced too, as it needs the HTTP client.
       TestBed.overrideComponent(CaseShellComponent, {
-        set: { imports: [StubCaseChatComponent], schemas: [NO_ERRORS_SCHEMA] },
+        set: {
+          imports: [StubCaseChatComponent],
+          schemas: [NO_ERRORS_SCHEMA],
+          providers: [{ provide: NamespaceSectionsStateService, useValue: makeSectionsStateStub() }],
+        },
       })
       const fixture = TestBed.createComponent(CaseShellComponent)
       return {
         fixture,
+        navigate: routerNavigate,
         open: (params) => {
           params$.next(params)
           fixture.detectChanges()
@@ -589,6 +773,20 @@ describe('CaseShellComponent', () => {
       fixture.destroy()
     })
 
+    it('renders the avatar after the main area, so the case header drag region of the desktop app cannot cover it', () => {
+      const { fixture, open } = render(true)
+      open({ ns: 'ns-a', case: 'c-1' })
+      const host = fixture.nativeElement as HTMLElement
+      const main = host.querySelector('main.case-shell__main')!
+      const user = host.querySelector('.case-shell__user')
+
+      expect(user).not.toBeNull()
+      // Electron applies drag regions in document order: the avatar's no-drag box must come after the case header.
+      expect(main.compareDocumentPosition(user!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+      fixture.destroy()
+    })
+
     it('builds no chat on the home of a namespace, and one when a case opens', () => {
       const { fixture, open } = render()
 
@@ -599,6 +797,883 @@ describe('CaseShellComponent', () => {
       expect(StubCaseChatComponent.constructed).toBe(1)
 
       fixture.destroy()
+    })
+
+    it('shows the mobile top bar on the home only: with a case open the case bar of the chat replaces it', () => {
+      const { fixture, open } = render()
+      const topbar = () => (fixture.nativeElement as HTMLElement).querySelector('agentos-shell-topbar-mobile')
+
+      open({ ns: 'ns-a' })
+      expect(topbar()).not.toBeNull()
+
+      open({ ns: 'ns-a', case: 'c-1' })
+      expect(topbar()).toBeNull()
+
+      open({ ns: 'ns-a' })
+      expect(topbar()).not.toBeNull()
+
+      fixture.destroy()
+    })
+
+    it('lets the case bar carry the navigation: ☰ toggles the drawer, (+) opens the composer and closes it', () => {
+      const { fixture, open, navigate } = render()
+      open({ ns: 'ns-a', case: 'c-1' })
+      const chat = StubCaseChatComponent.last!
+      const component = fixture.componentInstance
+
+      expect(chat.compactNav()).toBe(true)
+
+      chat.navRequested.emit()
+      expect(component['mobileDrawerOpen']()).toBe(true)
+      chat.navRequested.emit()
+      expect(component['mobileDrawerOpen']()).toBe(false)
+
+      chat.navRequested.emit()
+      chat.createRequested.emit()
+      expect(component['mobileDrawerOpen']()).toBe(false)
+      expect(navigate).toHaveBeenCalledWith(['/agentos/home'], { queryParams: { ns: 'ns-a' } })
+
+      fixture.destroy()
+    })
+
+    it('gives the chat the dot of the unread notifications, from the state of the bell', () => {
+      const { fixture, open } = render()
+      open({ ns: 'ns-a', case: 'c-1' })
+      const chat = StubCaseChatComponent.last!
+      expect(chat.navUnread()).toBe(false)
+
+      unreadCount.set(2)
+      fixture.detectChanges()
+      expect(chat.navUnread()).toBe(true)
+
+      unreadCount.set(0)
+      fixture.detectChanges()
+      expect(chat.navUnread()).toBe(false)
+
+      fixture.destroy()
+    })
+
+    it('closes the drawer when the open case changes, and the namespace menu when the drawer is toggled', () => {
+      const { fixture, open } = render()
+      open({ ns: 'ns-a', case: 'c-1' })
+      const component = fixture.componentInstance
+
+      component['mobileDrawerOpen'].set(true)
+      open({ ns: 'ns-a', case: 'c-2' })
+      expect(component['mobileDrawerOpen']()).toBe(false)
+
+      // The same case again (a refresh of the params) leaves the drawer alone.
+      component['mobileDrawerOpen'].set(true)
+      open({ ns: 'ns-a', case: 'c-2' })
+      expect(component['mobileDrawerOpen']()).toBe(true)
+
+      component['nsMenuOpen'].set(true)
+      component['toggleMobileDrawer']()
+      expect(component['nsMenuOpen']()).toBe(false)
+
+      fixture.destroy()
+    })
+  })
+
+  describe('namespace sections (All at once)', () => {
+    const R = NamespaceListItemRoleEnum
+    // Alpha is the open namespace, Bravo is starred, Charlie is neither: order Bravo | Alpha, Charlie.
+    const three = [
+      { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+      { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+      { id: 'ns-c', name: 'Charlie', role: R.MEMBER },
+    ]
+    const two = three.slice(0, 2)
+    const one = three.slice(0, 1)
+    const idsOf = (component: CaseShellComponent): string[] => component['sections']().map((s) => s.namespace.id)
+    const section = (component: CaseShellComponent, id: string) =>
+      component['sections']().find((item) => item.namespace.id === id)!
+
+    describe('mode', () => {
+      it('is off by default, and then has no section', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: two })
+
+        expect(component['allNamespacesMode']()).toBe(false)
+        expect(component['sections']()).toEqual([])
+      })
+
+      it('is on when the user opted in and has two namespaces', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: two, allNamespaces: true })
+
+        expect(component['allNamespacesMode']()).toBe(true)
+      })
+
+      it('is off when the user opted in but has a single namespace and is not an admin', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: one, allNamespaces: true })
+
+        expect(component['allNamespacesMode']()).toBe(false)
+      })
+
+      it('is on for a platform admin with a single namespace who opted in', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: one, allNamespaces: true, isAdmin: true })
+
+        expect(component['allNamespacesMode']()).toBe(true)
+      })
+
+      it('follows the preference live', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: two })
+
+        allNamespacesPref.set(true)
+
+        expect(component['allNamespacesMode']()).toBe(true)
+        expect(idsOf(component)).toHaveLength(2)
+      })
+    })
+
+    describe('sections', () => {
+      it('lists every namespace: personal, then starred, then the others, a divider before each group but the first', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], {
+          namespaces: [...three, { id: 'ns-me', name: 'Me', role: R.ADMIN, personal: true }],
+          allNamespaces: true,
+        })
+
+        expect(idsOf(component)).toEqual(['ns-me', 'ns-b', 'ns-a', 'ns-c'])
+        expect(component['sections']().map((item) => item.separatorBefore)).toEqual([false, true, true, false])
+      })
+
+      it('expands the open, the starred and the personal namespaces, and collapses the others', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+
+        expect(section(component, 'ns-a').expanded).toBe(true)
+        expect(section(component, 'ns-b').expanded).toBe(true)
+        expect(section(component, 'ns-c').expanded).toBe(false)
+      })
+
+      it('marks the namespace of the URL as active, and follows a navigation', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+        expect(section(component, 'ns-a').active).toBe(true)
+
+        queryParams$.next({ ns: 'ns-c' })
+        TestBed.flushEffects()
+
+        expect(section(component, 'ns-c').active).toBe(true)
+        expect(section(component, 'ns-a').active).toBe(false)
+        expect(section(component, 'ns-c').expanded).toBe(true)
+      })
+
+      it('gives the active section the cases of the case state, and the others those of the sections service', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseWith('c-active')], {
+          namespaces: three,
+          allNamespaces: true,
+        })
+        const heldCase = { id: 'c-b' } as Case
+        sectionsMock.casesOf.mockImplementation((id: string) => (id === 'ns-b' ? [heldCase] : null))
+        sectionsMock.overrides.set({ ...sectionsMock.overrides() })
+
+        expect(section(component, 'ns-a').cases?.map((item) => item.id)).toEqual(['c-active'])
+        expect(section(component, 'ns-b').cases).toEqual([heldCase])
+      })
+
+      it('gives a collapsed section no cases', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+        sectionsMock.casesOf.mockReturnValue([{ id: 'x' } as Case])
+        sectionsMock.overrides.set({ ...sectionsMock.overrides() })
+
+        expect(section(component, 'ns-c').cases).toBeNull()
+      })
+
+      it('offers settings on the namespaces the caller administers, and on all of them to a platform admin', () => {
+        const mixed = [
+          { id: 'ns-a', name: 'Alpha', role: R.ADMIN },
+          { id: 'ns-b', name: 'Bravo', role: R.MEMBER },
+        ]
+        const member = makeComponent({ ns: 'ns-a' }, [], { namespaces: mixed, allNamespaces: true })
+        expect(section(member, 'ns-a').canConfigure).toBe(true)
+        expect(section(member, 'ns-b').canConfigure).toBe(false)
+
+        TestBed.resetTestingModule()
+        const admin = makeComponent({ ns: 'ns-a' }, [], { namespaces: mixed, allNamespaces: true, isAdmin: true })
+        expect(section(admin, 'ns-b').canConfigure).toBe(true)
+      })
+
+      it('offers the Mine / All switch only on the namespaces set to SWITCH for an administrator', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], {
+          namespaces: [
+            { id: 'ns-a', name: 'Alpha', role: R.ADMIN, adminCaseListingEffective: AdminCaseListing.SWITCH },
+            { id: 'ns-b', name: 'Bravo', role: R.ADMIN, adminCaseListingEffective: AdminCaseListing.ALL },
+            { id: 'ns-c', name: 'Charlie', role: R.MEMBER, adminCaseListingEffective: AdminCaseListing.SWITCH },
+          ],
+          allNamespaces: true,
+        })
+
+        expect(section(component, 'ns-a').canSwitchListMode).toBe(true)
+        expect(section(component, 'ns-b').canSwitchListMode).toBe(false)
+        expect(section(component, 'ns-c').canSwitchListMode).toBe(false)
+      })
+
+      it('shows the list in force: the active one from the case state, the others imposed or chosen', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], {
+          namespaces: [
+            { id: 'ns-a', name: 'Alpha', role: R.ADMIN, adminCaseListingEffective: AdminCaseListing.SWITCH },
+            { id: 'ns-b', name: 'Bravo', role: R.ADMIN, adminCaseListingEffective: AdminCaseListing.ALL },
+            { id: 'ns-c', name: 'Charlie', role: R.ADMIN, adminCaseListingEffective: AdminCaseListing.SWITCH },
+          ],
+          allNamespaces: true,
+          listMode: 'all',
+        })
+        sectionsMock.listModeOf.mockReturnValue('all')
+        sectionsMock.overrides.set({ ...sectionsMock.overrides() })
+
+        expect(section(component, 'ns-a').listMode).toBe('all')
+        expect(section(component, 'ns-b').listMode).toBe('all')
+        expect(section(component, 'ns-c').listMode).toBe('all')
+      })
+    })
+
+    describe('across a namespace switch', () => {
+      const starred = [
+        { id: 'ns-a', name: 'Alpha', role: R.MEMBER, favorite: true },
+        { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+      ]
+      const caseA = { id: 'c-a' } as Case
+      const caseB = { id: 'c-b' } as Case
+
+      /** Switches to ns-b the way the state service does: the list is cleared and its namespace unknown until the answer. */
+      function switchToB(): void {
+        caseStateMock.listedNamespaceId.set(null)
+        casesMock.set([])
+        queryParams$.next({ ns: 'ns-b' })
+        TestBed.flushEffects()
+      }
+
+      it('keeps showing the cached list of the namespace it switches to until its own list arrives', () => {
+        const cachedB = { id: 'c-cached' } as Case
+        const component = makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+        sectionsMock.casesOf.mockImplementation((id: string) => (id === 'ns-b' ? [cachedB] : null))
+
+        switchToB()
+
+        expect(section(component, 'ns-b').active).toBe(true)
+        expect(section(component, 'ns-b').cases).toEqual([cachedB])
+      })
+
+      it('shows the list of the new namespace as soon as the case state holds it', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+        sectionsMock.casesOf.mockImplementation((id: string) => (id === 'ns-b' ? [{ id: 'c-cached' } as Case] : null))
+        switchToB()
+
+        casesMock.set([caseB])
+        caseStateMock.listedNamespaceId.set('ns-b')
+
+        expect(section(component, 'ns-b').cases).toEqual([caseB])
+      })
+
+      it('loads (null) rather than shows an empty list when nothing is cached for the new namespace', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+
+        switchToB()
+
+        expect(section(component, 'ns-b').cases).toBeNull()
+      })
+
+      it('hands the list of the namespace it leaves to the sections service, before holding it', () => {
+        makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+        sectionsMock.hold.mockClear()
+
+        switchToB()
+
+        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [caseA], 'mine')
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-a', 'mine')
+        expect(sectionsMock.seed.mock.invocationCallOrder[0]).toBeLessThan(
+          sectionsMock.hold.mock.invocationCallOrder[sectionsMock.hold.mock.calls.length - 1]
+        )
+      })
+
+      it('hands over the list as the open chat left it, live patches included', () => {
+        makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+        const patched = { id: 'c-a', title: 'Renamed' } as Case
+        casesMock.set([patched])
+        TestBed.flushEffects()
+
+        switchToB()
+
+        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [patched], 'mine')
+      })
+
+      it('hands over the list mode the namespace was viewed in, so that its hold does not wipe the list', () => {
+        makeComponent({ ns: 'ns-a' }, [caseA], {
+          namespaces: [
+            {
+              id: 'ns-a',
+              name: 'Alpha',
+              role: R.ADMIN,
+              favorite: true,
+              adminCaseListingEffective: AdminCaseListing.ALL,
+            },
+            { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+          ],
+          allNamespaces: true,
+          listMode: 'all',
+        })
+        sectionsMock.hold.mockClear()
+
+        switchToB()
+
+        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [caseA], 'all')
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-a', 'all')
+      })
+
+      it('never seeds a namespace left collapsed, not even when it is expanded later', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseA], {
+          namespaces: [
+            { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+            { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+          ],
+          allNamespaces: true,
+        })
+
+        switchToB()
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-a' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.setExpanded).toHaveBeenCalledWith('ns-a', true)
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-a', 'mine')
+        expect(sectionsMock.seed).not.toHaveBeenCalled()
+      })
+
+      it('hands nothing over for a namespace that is not shown as a held section once left', () => {
+        makeComponent({ ns: 'ns-a' }, [caseA], {
+          namespaces: [
+            { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+            { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+          ],
+          allNamespaces: true,
+        })
+
+        switchToB()
+
+        expect(sectionsMock.seed).not.toHaveBeenCalled()
+      })
+
+      it('keeps the single list (menu mode, mobile drawer) on the cleared list of the case state', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseA], { namespaces: starred, allNamespaces: true })
+
+        switchToB()
+
+        expect(component['cases']()).toEqual([])
+      })
+    })
+
+    describe('which lists are held', () => {
+      it('holds the expanded namespaces that are not the active one, and nothing else', () => {
+        makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+
+        expect(sectionsMock.hold).toHaveBeenCalledTimes(1)
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-b', 'mine')
+      })
+
+      it('holds nothing when the mode is off', () => {
+        makeComponent({ ns: 'ns-a' }, [], { namespaces: three })
+
+        expect(sectionsMock.hold).not.toHaveBeenCalled()
+      })
+
+      it('holds a section once the user expands it', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-c' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.setExpanded).toHaveBeenCalledWith('ns-c', true)
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-c', 'mine')
+      })
+
+      it('releases a section the user collapses', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-b' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.setExpanded).toHaveBeenCalledWith('ns-b', false)
+        expect(sectionsMock.release).toHaveBeenCalledWith('ns-b')
+      })
+
+      it('releases the namespace that becomes active, and holds the one that stops being active when it stays expanded', () => {
+        const starred = [
+          { id: 'ns-a', name: 'Alpha', role: R.MEMBER, favorite: true },
+          { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+        ]
+        makeComponent({ ns: 'ns-a' }, [], { namespaces: starred, allNamespaces: true })
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-b', 'mine')
+        sectionsMock.hold.mockClear()
+
+        queryParams$.next({ ns: 'ns-b' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.release).toHaveBeenCalledWith('ns-b')
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-a', 'mine')
+      })
+
+      it('lets a namespace that was only expanded because it was active collapse once it is left', () => {
+        makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+        sectionsMock.hold.mockClear()
+
+        queryParams$.next({ ns: 'ns-b' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.hold).not.toHaveBeenCalledWith('ns-a', expect.anything())
+      })
+
+      it('releases everything when the mode is turned off', () => {
+        makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+
+        allNamespacesPref.set(false)
+        TestBed.flushEffects()
+
+        expect(sectionsMock.release).toHaveBeenCalledWith('ns-b')
+      })
+
+      it('imposes the list a namespace sets, and leaves a SWITCH one to the caller', () => {
+        makeComponent({ ns: 'ns-a' }, [], {
+          namespaces: [
+            { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+            {
+              id: 'ns-b',
+              name: 'Bravo',
+              role: R.ADMIN,
+              favorite: true,
+              adminCaseListingEffective: AdminCaseListing.ALL,
+            },
+            {
+              id: 'ns-c',
+              name: 'Charlie',
+              role: R.ADMIN,
+              favorite: true,
+              adminCaseListingEffective: AdminCaseListing.SWITCH,
+            },
+          ],
+          allNamespaces: true,
+        })
+
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-b', 'all')
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-c', null)
+      })
+    })
+
+    describe('actions', () => {
+      function makeSections() {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+        routerMock.navigate.mockClear()
+        return component
+      }
+
+      it('folds and unfolds the active namespace without navigating, and keeps its list', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [caseWith('c-1')], { namespaces: three, allNamespaces: true })
+        routerMock.navigate.mockClear()
+
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-a' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.setExpanded).toHaveBeenLastCalledWith('ns-a', false)
+        expect(section(component, 'ns-a').expanded).toBe(false)
+        expect(section(component, 'ns-a').active).toBe(true)
+        expect(section(component, 'ns-a').cases?.map((item) => item.id)).toEqual(['c-1'])
+
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-a' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.setExpanded).toHaveBeenLastCalledWith('ns-a', true)
+        expect(section(component, 'ns-a').expanded).toBe(true)
+        expect(routerMock.navigate).not.toHaveBeenCalled()
+        expect(sectionsMock.hold).not.toHaveBeenCalledWith('ns-a', expect.anything())
+      })
+
+      it('can fold every namespace at once', () => {
+        const component = makeSections()
+
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-a' })
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-b' })
+        TestBed.flushEffects()
+
+        expect(component['sections']().every((item) => !item.expanded)).toBe(true)
+      })
+
+      it('folds the active personal namespace too', () => {
+        const component = makeComponent({ ns: 'ns-me' }, [], {
+          namespaces: [{ id: 'ns-me', name: 'Me', role: R.ADMIN, personal: true }, ...three],
+          allNamespaces: true,
+        })
+
+        component['onSectionAction']({ kind: 'toggle', namespaceId: 'ns-me' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.setExpanded).toHaveBeenCalledWith('ns-me', false)
+        expect(section(component, 'ns-me').expanded).toBe(false)
+      })
+
+      it('opens the composer of the namespace a new case is asked in', () => {
+        const component = makeSections()
+
+        component['onSectionAction']({ kind: 'create', namespaceId: 'ns-b' })
+
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], { queryParams: { ns: 'ns-b' } })
+      })
+
+      it('opens the settings of the namespace it is asked for', () => {
+        const component = makeSections()
+
+        component['onSectionAction']({ kind: 'configure', namespaceId: 'ns-b' })
+
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos', 'ns-b', 'edit'])
+      })
+
+      it('stars a namespace through the existing handler', () => {
+        const component = makeSections()
+
+        component['onSectionAction']({ kind: 'star-namespace', namespaceId: 'ns-c', starred: true })
+
+        expect(namespaceControllerMock.starNamespace).toHaveBeenCalledWith('ns-c')
+        expect(component['namespaces']().find((item) => item.id === 'ns-c')?.favorite).toBe(true)
+      })
+
+      it('opens a case of the active namespace like the single list does', () => {
+        const component = makeSections()
+
+        component['onSectionAction']({ kind: 'select-case', namespaceId: 'ns-a', caseId: 'c-1' })
+
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: 'ns-a', case: 'c-1' },
+        })
+      })
+
+      it('opens a case of another namespace in that namespace, which becomes the active one', () => {
+        const component = makeSections()
+
+        component['onSectionAction']({ kind: 'select-case', namespaceId: 'ns-b', caseId: 'c-9' })
+
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: 'ns-b', case: 'c-9' },
+        })
+      })
+
+      it('opens the sub-case composer in the namespace of the parent', () => {
+        const component = makeSections()
+
+        component['onSectionAction']({ kind: 'create-sub-case', namespaceId: 'ns-b', parentCaseId: 'root' })
+        component['onSectionAction']({ kind: 'create-sub-case', namespaceId: 'ns-a', parentCaseId: 'root' })
+
+        expect(routerMock.navigate).toHaveBeenNthCalledWith(1, ['/agentos/home'], {
+          queryParams: { ns: 'ns-b', parentCase: 'root' },
+        })
+        expect(routerMock.navigate).toHaveBeenNthCalledWith(2, ['/agentos/home'], {
+          queryParams: { ns: 'ns-a', parentCase: 'root' },
+        })
+      })
+
+      describe('on a case of the active namespace', () => {
+        it('goes through the case state, never the sections service', () => {
+          const component = makeSections()
+
+          component['onSectionAction']({ kind: 'star-case', namespaceId: 'ns-a', caseId: 'c-1', starred: true })
+          component['onSectionAction']({ kind: 'rename-case', namespaceId: 'ns-a', caseId: 'c-1', title: 'New' })
+          component['onSectionAction']({ kind: 'delete-case', namespaceId: 'ns-a', caseId: 'c-1' })
+
+          expect(caseStateMock.setStarred).toHaveBeenCalledWith('c-1', true)
+          expect(caseStateMock.renameCase).toHaveBeenCalledWith('c-1', 'New')
+          expect(caseStateMock.deleteCase).toHaveBeenCalledWith('c-1')
+          expect(sectionsMock.setStarred).not.toHaveBeenCalled()
+          expect(sectionsMock.rename).not.toHaveBeenCalled()
+          expect(sectionsMock.delete).not.toHaveBeenCalled()
+        })
+
+        it('still leaves the open case when it is deleted', () => {
+          const component = makeComponent({ ns: 'ns-a', case: 'c-1' }, [caseWith('c-1')], {
+            namespaces: three,
+            allNamespaces: true,
+          })
+          routerMock.navigate.mockClear()
+
+          component['onSectionAction']({ kind: 'delete-case', namespaceId: 'ns-a', caseId: 'c-1' })
+
+          expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], { queryParams: { ns: 'ns-a' } })
+        })
+
+        it('follows the Mine / All pick of the active namespace through the case state', () => {
+          const component = makeComponent({ ns: 'ns-a' }, [], {
+            namespaces: [
+              { id: 'ns-a', name: 'Alpha', role: R.ADMIN, adminCaseListingEffective: AdminCaseListing.SWITCH },
+            ],
+            allNamespaces: true,
+            isAdmin: true,
+          })
+
+          component['onSectionAction']({ kind: 'list-mode', namespaceId: 'ns-a', mode: 'all' })
+
+          expect(caseStateMock.setListMode).toHaveBeenCalledWith('all')
+          expect(sectionsMock.setListMode).not.toHaveBeenCalled()
+        })
+      })
+
+      describe('on a case of another namespace', () => {
+        it('goes through the sections service, never the case state', () => {
+          const component = makeSections()
+
+          component['onSectionAction']({ kind: 'star-case', namespaceId: 'ns-b', caseId: 'c-9', starred: true })
+          component['onSectionAction']({ kind: 'rename-case', namespaceId: 'ns-b', caseId: 'c-9', title: 'New' })
+          component['onSectionAction']({ kind: 'delete-case', namespaceId: 'ns-b', caseId: 'c-9' })
+          component['onSectionAction']({ kind: 'kill-case', namespaceId: 'ns-b', caseId: 'c-9' })
+
+          expect(sectionsMock.setStarred).toHaveBeenCalledWith('ns-b', 'c-9', true)
+          expect(sectionsMock.rename).toHaveBeenCalledWith('ns-b', 'c-9', 'New')
+          expect(sectionsMock.delete).toHaveBeenCalledWith('ns-b', 'c-9')
+          expect(sectionsMock.kill).toHaveBeenCalledWith('ns-b', 'c-9')
+          expect(caseStateMock.setStarred).not.toHaveBeenCalled()
+          expect(caseStateMock.renameCase).not.toHaveBeenCalled()
+          expect(caseStateMock.deleteCase).not.toHaveBeenCalled()
+        })
+
+        it('does not navigate when a case is deleted there: the open case is in the active namespace', () => {
+          const component = makeComponent({ ns: 'ns-a', case: 'c-1' }, [caseWith('c-1')], {
+            namespaces: three,
+            allNamespaces: true,
+          })
+          routerMock.navigate.mockClear()
+
+          component['onSectionAction']({ kind: 'delete-case', namespaceId: 'ns-b', caseId: 'c-9' })
+
+          expect(routerMock.navigate).not.toHaveBeenCalled()
+        })
+
+        it.each([
+          { kind: 'star-case' as const, extra: { starred: true }, mock: 'setStarred' as const },
+          { kind: 'rename-case' as const, extra: { title: 'New' }, mock: 'rename' as const },
+          { kind: 'kill-case' as const, extra: {}, mock: 'kill' as const },
+        ])('logs and alerts when the server refuses ($kind)', ({ kind, extra, mock }) => {
+          const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+          const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => undefined)
+          const component = makeSections()
+          sectionsMock[mock].mockReturnValue(throwError(() => new Error('boom')))
+
+          component['onSectionAction']({ kind, namespaceId: 'ns-b', caseId: 'c-9', ...extra } as never)
+
+          expect(errorSpy).toHaveBeenCalled()
+          expect(alertSpy).toHaveBeenCalled()
+        })
+
+        it('applies the Mine / All pick only to a namespace set to SWITCH', () => {
+          const component = makeComponent({ ns: 'ns-a' }, [], {
+            namespaces: [
+              { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+              { id: 'ns-b', name: 'Bravo', role: R.ADMIN, adminCaseListingEffective: AdminCaseListing.SWITCH },
+              { id: 'ns-c', name: 'Charlie', role: R.ADMIN, adminCaseListingEffective: AdminCaseListing.ALL },
+            ],
+            allNamespaces: true,
+          })
+
+          component['onSectionAction']({ kind: 'list-mode', namespaceId: 'ns-b', mode: 'all' })
+          component['onSectionAction']({ kind: 'list-mode', namespaceId: 'ns-c', mode: 'mine' })
+
+          expect(sectionsMock.setListMode).toHaveBeenCalledTimes(1)
+          expect(sectionsMock.setListMode).toHaveBeenCalledWith('ns-b', 'all')
+        })
+      })
+    })
+
+    it('switches namespace like the menu does when a badge of the compact sidebar emits a pick', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: two, allNamespaces: true })
+      routerMock.navigate.mockClear()
+
+      component['onNamespaceSelected'](two[1] as never)
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], { queryParams: { ns: 'ns-b' } })
+      expect(component['selectedNamespace']()?.id).toBe('ns-b')
+    })
+
+    describe('search', () => {
+      const searchable = () => makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+
+      it('opens every section and holds every namespace once the text is long enough', () => {
+        const component = searchable()
+        sectionsMock.hold.mockClear()
+
+        component['sidebarFilter'].set('plan')
+        TestBed.flushEffects()
+
+        expect(component['sections']().every((item) => item.expanded)).toBe(true)
+        expect(sectionsMock.hold).toHaveBeenCalledWith('ns-c', 'mine')
+      })
+
+      it('does not search with a single letter: nothing more is opened or loaded', () => {
+        const component = searchable()
+        sectionsMock.hold.mockClear()
+
+        component['sidebarFilter'].set('p')
+        TestBed.flushEffects()
+
+        expect(section(component, 'ns-c').expanded).toBe(false)
+        expect(sectionsMock.hold).not.toHaveBeenCalled()
+      })
+
+      it('does not change what the user chose: the sections go back when the search ends', () => {
+        const component = searchable()
+        component['sidebarFilter'].set('plan')
+        TestBed.flushEffects()
+
+        component['sidebarFilter'].set('')
+        TestBed.flushEffects()
+
+        expect(section(component, 'ns-c').expanded).toBe(false)
+        expect(sectionsMock.release).toHaveBeenCalledWith('ns-c')
+        expect(sectionsMock.setExpanded).not.toHaveBeenCalled()
+      })
+
+      it('says it is still searching while the list of an opened namespace has not arrived', () => {
+        const component = searchable()
+        component['sidebarFilter'].set('plan')
+        TestBed.flushEffects()
+        expect(component['searchLoading']()).toBe(true)
+
+        sectionsMock.casesOf.mockReturnValue([])
+        sectionsMock.overrides.set({ ...sectionsMock.overrides() })
+
+        expect(component['searchLoading']()).toBe(false)
+      })
+
+      it('is not searching without a text, nor in the compact rail, nor with the sidebar closed', () => {
+        const component = searchable()
+        expect(component['searchLoading']()).toBe(false)
+
+        component['sidebarFilter'].set('plan')
+        component['sidebarCompact'].set(true)
+        TestBed.flushEffects()
+        expect(section(component, 'ns-c').expanded).toBe(false)
+
+        component['sidebarCompact'].set(false)
+        component['sidebarOpen'].set(false)
+        TestBed.flushEffects()
+        expect(section(component, 'ns-c').expanded).toBe(false)
+      })
+
+      it('is off in menu mode: nothing is loaded for the other namespaces', () => {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three })
+
+        component['sidebarFilter'].set('plan')
+        TestBed.flushEffects()
+
+        expect(sectionsMock.hold).not.toHaveBeenCalled()
+      })
+    })
+  })
+
+  describe('namespace sections for a platform admin', () => {
+    const S = NamespaceListItemRoleEnum.SUPER_ADMIN
+    const platform = [
+      { id: 'ns-me', name: 'Me', role: S, personal: true },
+      { id: 'ns-a', name: 'Alpha', role: S },
+      { id: 'ns-b', name: 'Bravo', role: S, favorite: true },
+      { id: 'ns-c', name: 'Charlie', role: S },
+      { id: 'ns-d', name: 'Delta team', role: S },
+    ]
+    const sectionIds = (component: CaseShellComponent): string[] =>
+      component['sections']().map((item) => item.namespace.id)
+
+    it('gets a section for the personal, starred and open namespaces only, the others counted as hidden', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: platform, allNamespaces: true, isAdmin: true })
+
+      expect(sectionIds(component)).toEqual(['ns-me', 'ns-b', 'ns-a'])
+      expect(component['hiddenNamespaces']().map((item) => item.id)).toEqual(['ns-c', 'ns-d'])
+    })
+
+    it('gets a section for a hidden namespace whose name is searched, and loads only what is shown', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: platform, allNamespaces: true, isAdmin: true })
+      sectionsMock.hold.mockClear()
+
+      component['sidebarFilter'].set('delta')
+      TestBed.flushEffects()
+
+      expect(sectionIds(component)).toContain('ns-d')
+      expect(sectionsMock.hold).not.toHaveBeenCalledWith('ns-c', expect.anything())
+    })
+
+    it('hides nothing for a regular user', () => {
+      const R = NamespaceListItemRoleEnum
+      const component = makeComponent({ ns: 'ns-a' }, [], {
+        namespaces: [
+          { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+          { id: 'ns-b', name: 'Bravo', role: R.ADMIN },
+        ],
+        allNamespaces: true,
+      })
+
+      expect(sectionIds(component)).toEqual(['ns-a', 'ns-b'])
+      expect(component['hiddenNamespaces']()).toEqual([])
+    })
+  })
+
+  describe('sidebar width', () => {
+    afterEach(() => localStorage.removeItem('agentos.sidebar.width'))
+
+    it('never starts narrower than 300px, even from an older stored width', () => {
+      localStorage.setItem('agentos.sidebar.width', '220')
+      const component = makeComponent({ ns: NS_ID })
+
+      expect(component['sidebarWidth']()).toBe(300)
+    })
+
+    it('keeps a stored width of 300px or more', () => {
+      localStorage.setItem('agentos.sidebar.width', '480')
+      const component = makeComponent({ ns: NS_ID })
+
+      expect(component['sidebarWidth']()).toBe(480)
+    })
+  })
+
+  describe('unread cases', () => {
+    it('starts the unread state, and hands its ids to the sidebar', () => {
+      const component = makeComponent({ ns: NS_ID })
+      unreadMock.unreadCaseIds.set(new Set(['c-9']))
+
+      expect(unreadMock.start).toHaveBeenCalledTimes(1)
+      expect(component['unreadCaseIds']().has('c-9')).toBe(true)
+    })
+
+    it('marks the case read when it is opened, so that its title stops being bold', () => {
+      unreadMock = makeUnreadStub()
+      makeComponent({ ns: NS_ID, case: 'c-1' })
+      unreadMock.unreadCaseIds.set(new Set(['c-1']))
+      TestBed.flushEffects()
+
+      expect(unreadMock.markCaseRead).toHaveBeenCalledWith('c-1')
+    })
+
+    it('leaves the unread cases that are not open alone', () => {
+      const component = makeComponent({ ns: NS_ID, case: 'c-1' })
+      unreadMock.unreadCaseIds.set(new Set(['c-2']))
+      TestBed.flushEffects()
+
+      expect(unreadMock.markCaseRead).not.toHaveBeenCalled()
+      expect(component['unreadCaseIds']().has('c-2')).toBe(true)
+    })
+  })
+
+  describe('user menu at the top right', () => {
+    const R = NamespaceListItemRoleEnum
+    const two = [
+      { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
+      { id: 'ns-b', name: 'Bravo', role: R.MEMBER },
+    ]
+
+    it('is the shell\'s own in "All at once", and only there', () => {
+      expect(makeComponent({ ns: 'ns-a' }, [], { namespaces: two, allNamespaces: true })['allNamespacesMode']()).toBe(
+        true
+      )
+      TestBed.resetTestingModule()
+      expect(makeComponent({ ns: 'ns-a' }, [], { namespaces: two })['allNamespacesMode']()).toBe(false)
+    })
+
+    it('opens and closes through the same handlers as the sidebar one', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: two, allNamespaces: true })
+
+      component['toggleMenu']()
+      expect(component['menuOpen']()).toBe(true)
+
+      component['closeMenu'](new Event('click'))
+      expect(component['menuOpen']()).toBe(false)
     })
   })
 
@@ -703,6 +1778,38 @@ describe('CaseShellComponent', () => {
       component['onDeleteRequested']('active-1')
 
       expect(routerMock.navigate).toHaveBeenCalled()
+    })
+
+    it('navigates away when the active case is a descendant of the deleted case', () => {
+      const parent = caseWith('parent')
+      const child = { ...caseWith('child'), parentCaseId: 'parent' } as Case
+      const grandchild = { ...caseWith('grandchild'), parentCaseId: 'child' } as Case
+      const component = makeComponent({ ns: NS_ID, case: 'grandchild' }, [parent, child, grandchild])
+
+      component['onDeleteRequested']('parent')
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], { queryParams: { ns: NS_ID } })
+    })
+
+    it('does not navigate when the active case is the parent of the deleted sub-case', () => {
+      const parent = caseWith('parent')
+      const child = { ...caseWith('child'), parentCaseId: 'parent' } as Case
+      const component = makeComponent({ ns: NS_ID, case: 'parent' }, [parent, child])
+
+      component['onDeleteRequested']('child')
+
+      expect(routerMock.navigate).not.toHaveBeenCalled()
+    })
+
+    it('does not navigate when the active case is a sibling of the deleted sub-case', () => {
+      const parent = caseWith('parent')
+      const child = { ...caseWith('child'), parentCaseId: 'parent' } as Case
+      const sibling = { ...caseWith('sibling'), parentCaseId: 'parent' } as Case
+      const component = makeComponent({ ns: NS_ID, case: 'sibling' }, [parent, child, sibling])
+
+      component['onDeleteRequested']('child')
+
+      expect(routerMock.navigate).not.toHaveBeenCalled()
     })
 
     it('does not navigate when the deleted case is not the active one', () => {
@@ -863,6 +1970,85 @@ describe('CaseShellComponent', () => {
 
       expect(component['selectedNamespace']()?.id).toBe('ns-z')
       expect(routerMock.navigate).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('a case opened without its namespace (a case reference: /home?case=<id>)', () => {
+    const R = NamespaceListItemRoleEnum
+    const list = [
+      { id: 'ns-z', name: 'Zulu', role: R.MEMBER },
+      { id: 'ns-me', name: 'Me', role: R.ADMIN, personal: true },
+    ]
+
+    it('is opened in the namespace of the case, the URL being rewritten with it', () => {
+      makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: 'ns-z' })
+
+      expect(caseStateMock.resolveCaseNamespace).toHaveBeenCalledWith('c-1')
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/home'], {
+        queryParams: { ns: 'ns-z', case: 'c-1' },
+        replaceUrl: true,
+      })
+      // Never through the legacy `/agentos` shim: its redirect would drop replaceUrl and leave a Back trap.
+      expect(routerMock.navigate).not.toHaveBeenCalledWith(['/agentos/home'], expect.anything())
+    })
+
+    it('is opened in the default namespace, the case being kept, when the case cannot be read', () => {
+      makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: null })
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/home'], {
+        queryParams: { ns: 'ns-me', case: 'c-1' },
+        replaceUrl: true,
+      })
+      expect(routerMock.navigate).not.toHaveBeenCalledWith(['/agentos/home'], expect.anything())
+    })
+
+    it('asks once for a case, however often the namespaces or the route change', () => {
+      makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: 'ns-z' })
+
+      queryParams$.next({ case: 'c-1' })
+      TestBed.flushEffects()
+      queryParams$.next({ case: 'c-1' })
+      TestBed.flushEffects()
+
+      expect(caseStateMock.resolveCaseNamespace).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not look anything up when the namespace is given: the behaviour is unchanged', () => {
+      makeComponent({ ns: 'ns-z', case: 'c-1' }, [], { namespaces: list })
+
+      expect(caseStateMock.resolveCaseNamespace).not.toHaveBeenCalled()
+      expect(routerMock.navigate).not.toHaveBeenCalled()
+    })
+
+    it('keeps the plain redirection to the default namespace when neither the namespace nor the case is given', () => {
+      makeComponent({}, [], { namespaces: list })
+
+      expect(caseStateMock.resolveCaseNamespace).not.toHaveBeenCalled()
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-me' },
+        replaceUrl: true,
+      })
+    })
+
+    it('does not loop: once the URL carries the namespace, nothing more is navigated', () => {
+      makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: 'ns-z' })
+      routerMock.navigate.mockClear()
+
+      queryParams$.next({ ns: 'ns-z', case: 'c-1' })
+      TestBed.flushEffects()
+
+      expect(routerMock.navigate).not.toHaveBeenCalled()
+      expect(caseStateMock.resolveCaseNamespace).toHaveBeenCalledTimes(1)
+    })
+
+    it('looks up the next case again when another case is opened without a namespace', () => {
+      makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: 'ns-z' })
+
+      queryParams$.next({ case: 'c-2' })
+      TestBed.flushEffects()
+
+      expect(caseStateMock.resolveCaseNamespace).toHaveBeenLastCalledWith('c-2')
+      expect(caseStateMock.resolveCaseNamespace).toHaveBeenCalledTimes(2)
     })
   })
 

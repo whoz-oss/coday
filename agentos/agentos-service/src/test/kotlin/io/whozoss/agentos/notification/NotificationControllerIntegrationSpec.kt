@@ -13,6 +13,7 @@ import io.whozoss.agentos.sdk.notification.NotificationEvent
 import io.whozoss.agentos.sdk.notification.NotificationEventPublisher
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import kotlinx.coroutines.launch
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
@@ -49,6 +50,10 @@ class NotificationControllerIntegrationSpec : StringSpec() {
 
     @Autowired lateinit var publisher: NotificationEventPublisher
 
+    @Autowired lateinit var resolver: NotificationResolver
+
+    @Autowired lateinit var broadcaster: NotificationBroadcaster
+
     @Autowired lateinit var objectMapper: ObjectMapper
 
     @MockkBean(relaxed = true) lateinit var userService: UserService
@@ -70,6 +75,7 @@ class NotificationControllerIntegrationSpec : StringSpec() {
     private fun publishCaseAdded(
         recipient: User,
         title: String = "Plan",
+        key: String = "case.added:$caseId:${recipient.id}:${UUID.randomUUID()}",
     ): UUID =
         publisher
             .publish(
@@ -79,7 +85,7 @@ class NotificationControllerIntegrationSpec : StringSpec() {
                     entity = NotificationEntityReference("Case", caseId),
                     variables = objectMapper.createObjectNode().put("caseTitle", title).put("namespaceId", UUID.randomUUID().toString()),
                     occurredAt = Instant.now(),
-                    idempotencyKey = "case.added:$caseId:${recipient.id}:${UUID.randomUUID()}",
+                    idempotencyKey = key,
                 ),
             ).notificationId
 
@@ -112,10 +118,27 @@ class NotificationControllerIntegrationSpec : StringSpec() {
                 .andExpect(jsonPath("""$.channels.length()""").value(1))
                 .andExpect(jsonPath("""$.channels[0].id""").value("in-app"))
                 .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].policy""").value("OPT_OUT"))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].id""").value("case.added"))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels.length()""").value(1))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[0].enabled""").value(true))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[0].overridden""").value(false))
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels.length()""").value(1))
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[0].enabled""").value(true))
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[0].overridden""").value(false))
+        }
+
+        "the migrated companion events are in the catalog, on the in-app column only, and on by default" {
+            mockMvc.perform(get("/api/notifications/catalog"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("""$.channels.length()""").value(1))
+                .andExpect(jsonPath("""$.categories[?(@.id=='my-agents')].policy""").value("OPT_OUT"))
+                .andExpect(jsonPath("""$.categories[?(@.id=='my-agents')].types.length()""").value(4))
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.mention')].channels.length()""").value(1))
+
+            listOf("agent.question", "agent.confirmation_required", "agent.finished", "agent.error").forEach { type ->
+                mockMvc.perform(get("/api/notifications/catalog"))
+                    .andExpect(jsonPath("""$.categories[?(@.id=='my-agents')].types[?(@.id=='$type')].channels.length()""").value(1))
+                    .andExpect(jsonPath("""$.categories[?(@.id=='my-agents')].types[?(@.id=='$type')].channels[0].channelId""").value("in-app"))
+                    .andExpect(jsonPath("""$.categories[?(@.id=='my-agents')].types[?(@.id=='$type')].channels[0].enabled""").value(true))
+            }
+            mockMvc.perform(get("/api/notifications/catalog"))
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.mention')].channels[0].enabled""").value(true))
         }
 
         "a type contributed by another provider appears in the catalog with its default, with no change of the code" {
@@ -167,6 +190,81 @@ class NotificationControllerIntegrationSpec : StringSpec() {
             mockMvc.perform(get("/api/notifications/inbox")).andExpect(jsonPath("""$.items[0].readAt""").exists())
         }
 
+        // ---------------------------------------------------------------------
+        // One notification, by id
+        // ---------------------------------------------------------------------
+
+        "one notification is read by id, with its variables, and the unread-count route still answers" {
+            val id = publishCaseAdded(alice, title = "Roadmap")
+
+            mockMvc.perform(get("/api/notifications/inbox/$id"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("""$.id""").value(id.toString()))
+                .andExpect(jsonPath("""$.variables.caseTitle""").value("Roadmap"))
+                .andExpect(jsonPath("""$.resolvedAt""").doesNotExist())
+            // The literal route keeps precedence over the {id} pattern.
+            mockMvc.perform(get("/api/notifications/inbox/unread-count"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("""$.count""").value(1))
+        }
+
+        "a resolved notification carries resolvedAt, keeps its id, and is read" {
+            val id = publishCaseAdded(alice, key = "resolvable-key")
+
+            resolver.resolve("resolvable-key") shouldBe 1
+            resolver.resolve("resolvable-key") shouldBe 0
+
+            mockMvc.perform(get("/api/notifications/inbox/$id"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("""$.resolvedAt""").exists())
+                .andExpect(jsonPath("""$.readAt""").exists())
+            mockMvc.perform(get("/api/notifications/inbox/unread-count")).andExpect(jsonPath("""$.count""").value(0))
+        }
+
+        "another user's id, an unknown id and an in-app-suppressed id are all a 404" {
+            val bobs = publishCaseAdded(bob)
+            setPreference("case.added", "in-app", false).andExpect(status().isOk)
+            val suppressed = publishCaseAdded(alice)
+
+            mockMvc.perform(get("/api/notifications/inbox/$bobs")).andExpect(status().isNotFound)
+            mockMvc.perform(get("/api/notifications/inbox/${UUID.randomUUID()}")).andExpect(status().isNotFound)
+            mockMvc.perform(get("/api/notifications/inbox/$suppressed")).andExpect(status().isNotFound)
+        }
+
+        "an item read by id whose case the user can no longer read has no entity and no variables" {
+            every { permissionService.hasPermission(alice.id.toString(), any(), caseId.toString(), any()) } returns false
+            val id = publishCaseAdded(alice, title = "Secret plan")
+
+            mockMvc.perform(get("/api/notifications/inbox/$id"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("""$.entity""").doesNotExist())
+                .andExpect(jsonPath("""$.variables.caseTitle""").doesNotExist())
+        }
+
+        "turning agent.finished off on in-app gives no inbox entry and no signal" {
+            setPreference("agent.finished", "in-app", false).andExpect(status().isOk)
+            val signals = mutableListOf<NotificationSignal>()
+            val subscription =
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch(
+                    start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED,
+                ) { broadcaster.events().collect { signals += it } }
+
+            publisher.publish(
+                NotificationEvent(
+                    typeId = NotificationIds.AGENT_FINISHED,
+                    recipientUserId = alice.id,
+                    entity = NotificationEntityReference("Case", caseId),
+                    variables = objectMapper.createObjectNode().put("namespaceId", UUID.randomUUID().toString()),
+                    occurredAt = Instant.now(),
+                    idempotencyKey = "agent.finished:$caseId:${UUID.randomUUID()}",
+                ),
+            )
+            subscription.cancel()
+
+            mockMvc.perform(get("/api/notifications/inbox")).andExpect(jsonPath("""$.items.length()""").value(0))
+            signals.isEmpty() shouldBe true
+        }
+
         "an item whose case the user can no longer read keeps its place but loses the entity and the variables" {
             every { permissionService.hasPermission(alice.id.toString(), any(), caseId.toString(), any()) } returns false
             publishCaseAdded(alice, title = "Secret plan")
@@ -190,6 +288,61 @@ class NotificationControllerIntegrationSpec : StringSpec() {
             mockMvc.perform(get("/api/notifications/inbox/unread-count")).andExpect(jsonPath("""$.count""").value(0))
             actAs(bob)
             mockMvc.perform(get("/api/notifications/inbox/unread-count")).andExpect(jsonPath("""$.count""").value(1))
+        }
+
+        // ---------------------------------------------------------------------
+        // Deletion
+        // ---------------------------------------------------------------------
+
+        fun deleteBody(ids: List<UUID>) = """{"ids":[${ids.joinToString(",") { "\"$it\"" }}]}"""
+
+        "deleting a notification removes it from the inbox, the unread count and the read by id" {
+            val id = publishCaseAdded(alice)
+            val kept = publishCaseAdded(alice)
+
+            mockMvc.perform(
+                post("/api/notifications/inbox/delete").contentType(MediaType.APPLICATION_JSON).content(deleteBody(listOf(id))),
+            ).andExpect(status().isOk).andExpect(jsonPath("""$.deleted""").value(1))
+
+            mockMvc.perform(get("/api/notifications/inbox"))
+                .andExpect(jsonPath("""$.items.length()""").value(1))
+                .andExpect(jsonPath("""$.items[0].id""").value(kept.toString()))
+                .andExpect(jsonPath("""$.unreadCount""").value(1))
+            mockMvc.perform(get("/api/notifications/inbox/unread-count")).andExpect(jsonPath("""$.count""").value(1))
+            mockMvc.perform(get("/api/notifications/inbox/$id")).andExpect(status().isNotFound)
+        }
+
+        "another user's id is ignored by a deletion and their notification stays intact" {
+            val bobs = publishCaseAdded(bob)
+
+            mockMvc.perform(
+                post("/api/notifications/inbox/delete").contentType(MediaType.APPLICATION_JSON).content(deleteBody(listOf(bobs))),
+            ).andExpect(status().isOk).andExpect(jsonPath("""$.deleted""").value(0))
+
+            actAs(bob)
+            mockMvc.perform(get("/api/notifications/inbox/$bobs")).andExpect(status().isOk)
+            mockMvc.perform(get("/api/notifications/inbox/unread-count")).andExpect(jsonPath("""$.count""").value(1))
+        }
+
+        "more than 100 ids in one deletion is a 400" {
+            mockMvc.perform(
+                post("/api/notifications/inbox/delete")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(deleteBody((1..101).map { UUID.randomUUID() })),
+            ).andExpect(status().isBadRequest)
+        }
+
+        "publishing again under the key of a deleted notification creates no new inbox entry" {
+            val key = "case.added:deleted-once"
+            val id = publishCaseAdded(alice, key = key)
+            mockMvc.perform(
+                post("/api/notifications/inbox/delete").contentType(MediaType.APPLICATION_JSON).content(deleteBody(listOf(id))),
+            ).andExpect(status().isOk)
+
+            publishCaseAdded(alice, key = key)
+
+            mockMvc.perform(get("/api/notifications/inbox")).andExpect(jsonPath("""$.items.length()""").value(0))
+            mockMvc.perform(get("/api/notifications/inbox/unread-count")).andExpect(jsonPath("""$.count""").value(0))
         }
 
         "the inbox page size is clamped and a negative offset is read as zero" {
@@ -232,8 +385,8 @@ class NotificationControllerIntegrationSpec : StringSpec() {
         "turning case.added off hides the next notification, turning it back on restores delivery" {
             setPreference("case.added", "in-app", false)
                 .andExpect(status().isOk)
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[0].enabled""").value(false))
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[0].overridden""").value(true))
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[0].enabled""").value(false))
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[0].overridden""").value(true))
 
             publishCaseAdded(alice)
             mockMvc.perform(get("/api/notifications/inbox")).andExpect(jsonPath("""$.items.length()""").value(0))
@@ -243,7 +396,7 @@ class NotificationControllerIntegrationSpec : StringSpec() {
 
             setPreference("case.added", "in-app", null)
                 .andExpect(status().isOk)
-                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[0].channels[0].overridden""").value(false))
+                .andExpect(jsonPath("""$.categories[?(@.id=='shared-cases')].types[?(@.id=='case.added')].channels[0].overridden""").value(false))
             publishCaseAdded(alice)
 
             // Only the event published after turning it back on: the suppressed one is not replayed.

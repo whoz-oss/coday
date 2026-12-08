@@ -16,9 +16,9 @@ export const NOTIFICATION_POLL_INTERVAL_MS = 60_000
 /**
  * State of the notification bell and its inbox panel.
  *
- * The unread count is fetched when the bell starts, when the global stream (re)connects, and when it signals a new
- * notification; a signal also reloads the list when the panel is open. The stream carries no content: everything shown
- * comes from the inbox endpoints. Errors are logged, never thrown at the view: a bell that fails shows what it had.
+ * The unread count is fetched when the bell starts, when the global stream (re)connects, and when it signals a new or
+ * a changed notification; a signal also reloads the list when the panel is open. The stream carries no content:
+ * everything shown comes from the inbox endpoints. Errors are logged, never thrown at the view: a bell that fails shows what it had.
  */
 @Injectable({ providedIn: 'root' })
 export class NotificationInboxStateService {
@@ -41,7 +41,7 @@ export class NotificationInboxStateService {
     this.started = true
 
     this.refreshCount()
-    merge(this.globalStream.connected$, this.globalStream.notificationSignals$)
+    merge(this.globalStream.connected$, this.globalStream.notificationSignals$, this.globalStream.notificationUpdates$)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => this.refresh())
   }
@@ -123,8 +123,26 @@ export class NotificationInboxStateService {
     })
   }
 
+  /**
+   * Removes entries from the list at once, lowering the count by the unread ones, then tells the server; refreshes to
+   * the server's truth if it refuses. The paging offset stays aligned: the server no longer counts what it deleted.
+   */
+  delete(ids: readonly string[]): void {
+    if (ids.length === 0) return
+    const removed = new Set(ids)
+    const unreadRemoved = this.items().filter((item) => removed.has(item.id) && !item.readAt).length
+    this.items.update((items) => items.filter((item) => !removed.has(item.id)))
+    this.unreadCount.update((count) => Math.max(0, count - unreadRemoved))
+    this.api.deleteNotifications({ ids: [...ids] }).subscribe({
+      error: (error: unknown) => {
+        console.warn('[NotificationInbox] could not delete', error)
+        this.refresh()
+      },
+    })
+  }
+
   /** The count, and the first page too while the panel is open. */
-  private refresh(): void {
+  refresh(): void {
     if (this.open()) {
       this.reload()
     } else {

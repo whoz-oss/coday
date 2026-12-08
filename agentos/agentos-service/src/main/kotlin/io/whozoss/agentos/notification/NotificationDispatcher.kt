@@ -30,6 +30,9 @@ import java.time.Instant
  *    There is no retry loop yet: no such channel exists in this lot. The channel receives the configuration the
  *    administrator stored for it (decrypted, never logged), or null when none is stored.
  * 4. When the inbox delivery was accepted, the recipient's stream is woken up.
+ *
+ * It is also the [NotificationResolver]: resolving a key marks the notifications recorded under it, and wakes the
+ * stream of the recipients who can see them with an update signal.
  */
 @Service
 @ConditionalOnExpression(NOTIFICATION_NEO4J_CONDITION)
@@ -42,7 +45,8 @@ class NotificationDispatcher(
     private val instancePolicy: NotificationInstancePolicy,
     private val broadcaster: NotificationBroadcaster,
     private val clock: Clock,
-) : NotificationEventPublisher {
+) : NotificationEventPublisher,
+    NotificationResolver {
     override fun publish(event: NotificationEvent): NotificationPublishReceipt {
         requireNotNull(catalog.type(event.typeId)) { "Unknown notification type '${event.typeId.value}'" }
         requireNotNull(userService.findByIds(listOf(event.recipientUserId)).firstOrNull()) {
@@ -75,6 +79,23 @@ class NotificationDispatcher(
             broadcaster.publish(NotificationSignal(event.recipientUserId, recorded.notification.id))
         }
         return NotificationPublishReceipt(recorded.notification.id, duplicate = false)
+    }
+
+    override fun resolve(idempotencyKey: String): Int {
+        val resolved = repository.resolveByIdempotencyKey(idempotencyKey, Instant.now(clock))
+        resolved.forEach { notification ->
+            // Same rule as the creation signal: only a notification the recipient can see is worth a wake-up.
+            val inApp =
+                repository
+                    .findDeliveries(notification.id)
+                    .any { it.channelId == NotificationIds.IN_APP && it.state == NotificationDeliveryState.ACCEPTED }
+            if (inApp) {
+                broadcaster.publish(
+                    NotificationSignal(notification.recipientUserId, notification.id, NotificationSignalKind.UPDATED),
+                )
+            }
+        }
+        return resolved.size
     }
 
     /** Attempts a delivery that was recorded as eligible and not yet tried; leaves every other one as recorded. */

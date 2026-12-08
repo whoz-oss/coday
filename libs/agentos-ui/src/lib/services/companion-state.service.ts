@@ -1,8 +1,10 @@
 import { DestroyRef, inject, Injectable, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
-import { Case, CaseControllerService, CaseEvent } from '@whoz-oss/agentos-api-client'
-import { Observable, of } from 'rxjs'
-import { catchError, map, switchMap } from 'rxjs/operators'
+import { Case, CaseControllerService, NotificationsService } from '@whoz-oss/agentos-api-client'
+import { EMPTY, Observable, of } from 'rxjs'
+import { catchError, map, mergeMap, switchMap } from 'rxjs/operators'
+import { toCompanionNotification } from '../utils/companion-notification-mapper'
+import type { NotificationContent, NotificationContentKind } from '../utils/notification-content'
 import { CaseStateService } from './case-state.service'
 import { BrowserNotificationService } from './browser-notification.service'
 import { CompanionPipService } from './companion-pip.service'
@@ -12,48 +14,34 @@ import { GlobalStreamService } from './global-stream.service'
 // Notification types (shared with CompanionComponent)
 // ---------------------------------------------------------------------------
 
-interface BaseNotification {
+/**
+ * `id` is the id of the in-app notification: the Companion card and the bell entry are the same record. What clears
+ * the card is that record being resolved.
+ */
+interface CardBase {
   id: string
   caseId: string
   namespaceId: string
 }
 
-export interface ConfirmationNotification extends BaseNotification {
-  kind: 'confirmation'
-  blocking: true
-  toolName: string
-  inputPreview: string
-}
+/** What a card says is the content of the notification, shared with the bell and the browser pop-up. */
+type ContentOf<K extends NotificationContentKind> = Extract<NotificationContent, { kind: K }>
 
-export interface QuestionNotification extends BaseNotification {
-  kind: 'question'
-  blocking: true
-  agentName: string
-  question: string
-  options: string[]
-}
+/**
+ * `sourceEventId` is the id of the pending confirmation event: what an approval or a denial is posted against.
+ */
+export type ConfirmationNotification = CardBase & ContentOf<'confirmation'> & { blocking: true; sourceEventId: string }
 
-export interface FinishedNotification extends BaseNotification {
-  kind: 'finished'
-  blocking: false
-  agentName: string
-}
+/** `sourceEventId` is the id of the question event: what an answer is posted against. */
+export type QuestionNotification = CardBase & ContentOf<'question'> & { blocking: true; sourceEventId: string }
 
-export interface ErrorNotification extends BaseNotification {
-  kind: 'error'
-  blocking: false
-  message: string
-}
+export type FinishedNotification = CardBase & ContentOf<'finished'> & { blocking: false }
+
+/** The agent that stopped on an error, when it is known. */
+export type ErrorNotification = CardBase & ContentOf<'error'> & { blocking: false }
 
 /** A teammate named the user with `@handle` in a message of a shared case. */
-export interface MentionNotification extends BaseNotification {
-  kind: 'mention'
-  blocking: false
-  /** Who wrote the message. */
-  byName: string
-  /** The start of the message. */
-  snippet: string
-}
+export type MentionNotification = CardBase & ContentOf<'mention'> & { blocking: false }
 
 export type CompanionNotification =
   | ConfirmationNotification
@@ -78,28 +66,32 @@ interface ResolvedRootTarget {
 
 // ---------------------------------------------------------------------------
 
-const INPUT_PREVIEW_MAX_CHARS = 160
 const MAX_ANCESTOR_HOPS = 10
-
-function truncate(text: string, maxChars: number): string {
-  return text.length > maxChars ? `${text.slice(0, maxChars)}\u2026` : text
-}
 
 /**
  * Singleton service that owns the companion notification state and runs in the
  * MAIN document context (not inside the PiP window).
  *
+ * The Companion is a presentation surface of the in-app notifications: it shows the very notifications the bell
+ * lists, and never creates one. A `notification-created` signal of the global stream is turned into a card by fetching
+ * the notification (`GET /api/notifications/inbox/{id}`), and a `notification-updated` signal clears the card once the
+ * notification is resolved (the question answered, the action approved or denied), wherever that was done.
+ *
  * Responsibilities:
- * - Subscribe to the global SSE stream
+ * - Fetch the notifications the global stream signals, and map them to cards
  * - Route sub-case blocking notifications to their root parent case group while
  *   filtering out non-blocking sub-case notifications
  * - Buffer and resolve root case titles
  * - Expose `groups` signal consumed by both the main app and the PiP CompanionComponent
  *
- * CompanionComponent becomes a pure renderer — it reads `groups` from this service
- * and calls back into it for dismiss/approve/deny actions.
+ * Alerts: the Companion beeps for a blocking card only while it is open. While it is closed, a browser popup is shown
+ * instead (which the user may have muted on this device, see [BrowserNotificationService]); the app plays no beep for
+ * a popup, the browser and the OS own that sound.
  *
- * This separation solves the chicken-and-egg problem where the SSE subscription
+ * CompanionComponent becomes a pure renderer — it reads `groups` from this service
+ * and calls back into it for dismiss/approve/deny actions. Dismissing a card is local: it resolves nothing.
+ *
+ * This separation solves the chicken-and-egg problem where the subscription
  * previously lived inside CompanionComponent (which only exists inside the PiP window
  * and therefore cannot trigger the initial window open).
  */
@@ -107,6 +99,7 @@ function truncate(text: string, maxChars: number): string {
 export class CompanionStateService {
   private readonly destroyRef = inject(DestroyRef)
   private readonly globalStream = inject(GlobalStreamService)
+  private readonly notificationsApi = inject(NotificationsService)
   private readonly caseController = inject(CaseControllerService)
   private readonly caseState = inject(CaseStateService)
   private readonly companionPip = inject(CompanionPipService)
@@ -122,93 +115,41 @@ export class CompanionStateService {
   private sseStarted = false
 
   /**
-   * Subscribe to the notifiable events of the aggregated stream. Idempotent — safe to call more
-   * than once. Called at app startup so notifications work whether the PiP window is open or not.
+   * Subscribe to the notification signals of the aggregated stream. Idempotent — safe to call more than once. Called at
+   * app startup so notifications work whether the PiP window is open or not.
    *
    * The stream itself belongs to [GlobalStreamService]: one connection for the whole browser,
-   * relayed to every tab (#1616).
+   * relayed to every tab (#1616). The raw case events it also carries are no longer read here: a card comes from a
+   * notification, never from the event that caused it, so that the bell and the Companion cannot disagree.
    */
   startSse(): void {
     if (this.sseStarted) return
     this.sseStarted = true
 
-    this.globalStream.caseEvents$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event) => this.onEvent(event))
-    this.globalStream.mentions$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((mention) =>
-      this.routeNotification({
-        id: mention.id,
-        caseId: mention.caseId,
-        namespaceId: mention.namespaceId,
-        kind: 'mention',
-        blocking: false,
-        byName: mention.byName,
-        snippet: truncate(mention.snippet, INPUT_PREVIEW_MAX_CHARS),
+    this.globalStream.notificationSignals$
+      .pipe(
+        mergeMap((id) => this.notificationsApi.getNotification(id).pipe(catchError(() => EMPTY))),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe((item) => {
+        const card = toCompanionNotification(item)
+        if (card) this.routeNotification(card)
       })
-    )
-  }
 
-  // ---------------------------------------------------------------------------
-  // Event handling
-  // ---------------------------------------------------------------------------
-
-  private onEvent(event: CaseEvent): void {
-    switch (event.type) {
-      case 'PendingConfirmationEvent':
-        this.routeNotification({
-          id: event.id,
-          caseId: event.caseId,
-          namespaceId: event.namespaceId,
-          kind: 'confirmation',
-          blocking: true,
-          toolName: event.toolName,
-          inputPreview: truncate(event.inputJson, INPUT_PREVIEW_MAX_CHARS),
-        })
-        this.companionPip.playAlertBeep()
-        break
-
-      case 'ConfirmationResolvedEvent':
-        this.removeNotificationByEvent(event.caseId, event.pendingEventId)
-        break
-
-      case 'QuestionEvent':
-        this.routeNotification({
-          id: event.id,
-          caseId: event.caseId,
-          namespaceId: event.namespaceId,
-          kind: 'question',
-          blocking: true,
-          agentName: event.agentName,
-          question: event.question,
-          options: event.questionType === 'FREE_TEXT' ? [] : (event.options ?? []),
-        })
-        this.companionPip.playAlertBeep()
-        break
-
-      case 'AnswerEvent':
-        this.removeNotificationByEvent(event.caseId, event.questionId)
-        break
-
-      case 'AgentFinishedEvent':
-        this.routeNotification({
-          id: event.id,
-          caseId: event.caseId,
-          namespaceId: event.namespaceId,
-          kind: 'finished',
-          blocking: false,
-          agentName: event.agentName,
-        })
-        break
-
-      case 'ErrorEvent':
-        this.routeNotification({
-          id: event.id,
-          caseId: event.caseId,
-          namespaceId: event.namespaceId,
-          kind: 'error',
-          blocking: false,
-          message: event.message,
-        })
-        break
-    }
+    this.globalStream.notificationUpdates$
+      .pipe(
+        mergeMap((id) =>
+          this.notificationsApi.getNotification(id).pipe(
+            map((item) => ({ id, resolved: !!item.resolvedAt })),
+            // Not found any more (access lost, expired): nothing to show, so nothing to keep.
+            catchError(() => of({ id, resolved: true }))
+          )
+        ),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(({ id, resolved }) => {
+        if (resolved) this.removeNotificationById(id)
+      })
   }
 
   // ---------------------------------------------------------------------------
@@ -336,25 +277,32 @@ export class CompanionStateService {
       return [...prev, { caseId: groupCaseId, namespaceId, caseTitle, notifications: [n] }]
     })
 
-    // When the Companion PiP window is closed, fall back to a native browser notification.
+    // The Companion beeps only for a blocking card, and only while it is open: no beep for a browser popup.
+    if (added && n.blocking && this.companionPip.isOpen()) {
+      this.companionPip.playAlertBeep()
+    }
+
+    // When the Companion PiP window is closed, fall back to a native browser notification (which the user may have
+    // muted on this device: the service checks the toggle and the permission). Its tag is the notification id.
     if (added && !this.companionPip.isOpen()) {
       this.browserNotifications.notify(groupCaseId, namespaceId, caseTitle, n)
     }
   }
 
-  removeNotificationByEvent(eventCaseId: string, notifId: string): void {
-    const pending = this.pendingByCase.get(eventCaseId)
-    if (pending) {
+  /**
+   * Drops the card of notification [notifId], wherever it is: its group, the buffer of a case whose root is still
+   * being resolved, and its browser popup. A notification is resolved by id, with no need to know its case.
+   */
+  removeNotificationById(notifId: string): void {
+    for (const [caseId, pending] of this.pendingByCase) {
       const filtered = pending.filter((x) => x.id !== notifId)
       if (filtered.length > 0) {
-        this.pendingByCase.set(eventCaseId, filtered)
+        this.pendingByCase.set(caseId, filtered)
       } else {
-        this.pendingByCase.delete(eventCaseId)
+        this.pendingByCase.delete(caseId)
       }
     }
-
-    const target = this.rootCache.get(eventCaseId)
-    this.removeNotification(target?.rootCaseId ?? eventCaseId, notifId)
+    this.removeNotification('', notifId)
   }
 
   removeNotification(caseId: string, notifId: string): void {

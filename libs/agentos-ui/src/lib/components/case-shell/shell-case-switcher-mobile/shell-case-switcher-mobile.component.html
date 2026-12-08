@@ -16,9 +16,56 @@
       (click)="$event.stopPropagation()"
       (keydown)="$event.stopPropagation()"
     >
-      <!-- Header -->
+      <!-- Header: namespace picker, notification bell, close -->
       <div class="mobile-drawer__header">
-        <span class="mobile-drawer__header-title">Cases</span>
+        <div class="mobile-drawer__ns-wrap">
+          <button
+            class="mobile-drawer__ns-btn"
+            type="button"
+            [class.mobile-drawer__ns-btn--open]="nsMenuOpen()"
+            (click)="nsMenuToggled.emit($event)"
+          >
+            <span class="mobile-drawer__ns-mark">{{ (selectedNamespace()?.name ?? 'N').charAt(0).toUpperCase() }}</span>
+            <span class="mobile-drawer__ns-name">{{ selectedNamespace()?.name ?? '' }}</span>
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="mobile-drawer__ns-chevron"
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+
+          @if (nsMenuOpen()) {
+            <div
+              class="mobile-drawer__ns-backdrop"
+              role="presentation"
+              tabindex="-1"
+              (click)="nsMenuClosed.emit($event)"
+              (keyup.escape)="nsMenuClosed.emit($event)"
+            ></div>
+            <div class="mobile-drawer__ns-menu">
+              <agentos-namespace-menu
+                [namespaces]="namespaces()"
+                [selectedId]="selectedNamespace()?.id ?? null"
+                [selectedName]="selectedNamespace()?.name ?? null"
+                [canConfigure]="canConfigureNamespace()"
+                (namespaceSelected)="namespaceSelected.emit($event)"
+                (starToggled)="namespaceStarToggled.emit($event)"
+                (configureRequested)="configureNamespaceRequested.emit()"
+                (closeRequested)="closeNsMenu()"
+              />
+            </div>
+          }
+        </div>
+        <agentos-notification-bell variant="topbar" />
         <button class="mobile-drawer__close-btn" type="button" title="Close" (click)="closed.emit()">
           <svg
             width="17"
@@ -80,7 +127,9 @@
           [workspaces]="workspaces()"
           [activeCaseId]="activeCaseId()"
           [compact]="false"
+          [mobile]="true"
           [filterQuery]="filterQuery()"
+          [unreadCaseIds]="unreadCaseIds()"
           (caseSelected)="caseSelected.emit($event)"
           (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
           (deleteRequested)="deleteRequested.emit($event)"
@@ -101,7 +150,7 @@
           ></button>
           <div class="mobile-drawer__user-menu">
             <div class="mobile-drawer__user-menu-section">
-              <button class="mobile-drawer__user-menu-item" type="button" (click)="onMenuNavigate('/agentos/profile')">
+              <button class="mobile-drawer__user-menu-item" type="button" (click)="onMenuNavigate('/agentos/user')">
                 <svg
                   width="16"
                   height="16"

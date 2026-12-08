@@ -82,7 +82,11 @@ class DelegationTool(
     private val timeoutMs: Long,
     private val eventLoadTimeoutMs: Long = EVENT_LOAD_TIMEOUT_MS,
     private val agentDescriptions: Map<String, String?> = emptyMap(),
+    allowedModels: List<String> = emptyList(),
 ) : StandardTool<DelegationTool.Args> {
+    private val models = allowedModels.map { it.trim() }.filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase(java.util.Locale.ROOT) }
+
     /**
      * A single delegation within the batch.
      *
@@ -90,11 +94,14 @@ class DelegationTool(
      * @param task       Full, self-contained task description for the sub-agent.
      * @param subCaseId  Optional UUID of an existing IDLE sub-case to resume instead of
      *                   creating a new one.
+     * @param model      Optional AI model (alias or API model name) for a NEW sub-case. Ignored when resuming:
+     *                   a sub-case keeps the model it was created with.
      */
     data class Delegation(
         val agentName: String,
         val task: String,
         val subCaseId: UUID? = null,
+        val model: String? = null,
     )
 
     data class Args(
@@ -123,7 +130,8 @@ class DelegationTool(
                 To continue work a sub-agent has already started, resume its subCaseId: it keeps the files it read. Start a new delegation when the old context would mislead, for example for an independent review of work another agent just did. 
                 A sub-agent's result says what it meant to do, not always what it did: check the actual changes before telling the user that work is done.
                 Available agents:
-                """.trimIndent() + "\n" + agentList()
+                """.trimIndent() + "\n" + agentList() +
+                    if (models.isNotEmpty()) "\nModels you may choose for a new sub-case: ${models.joinToString(", ")}." else ""
             }
         }
     override val version = "1.0.0"
@@ -166,6 +174,13 @@ class DelegationTool(
                                             "When provided, the task is injected as a new message instead of creating a new sub-case.",
                                     )
                                 }
+                                if (models.isNotEmpty()) {
+                                    putObject("model").apply {
+                                        put("type", "string")
+                                        put("description", "Optional model for a new sub-case; ignored when resuming.")
+                                        putArray("enum").also { arr -> models.forEach(arr::add) }
+                                    }
+                                }
                             }
                             putArray("required").add("agentName").add("task")
                         }
@@ -203,6 +218,17 @@ class DelegationTool(
                     }) are not in the delegation allowlist. " +
                         "Allowed agents: ${allowedAgents.joinToString(", ")}.",
                 errorType = "UNAUTHORIZED_AGENT",
+            )
+        }
+
+        val invalidModels = input.delegations.filter { delegation ->
+            delegation.subCaseId == null && delegation.model != null &&
+                models.none { it.equals(delegation.model.trim(), ignoreCase = true) }
+        }
+        if (invalidModels.isNotEmpty()) {
+            return ToolExecutionResult.error(
+                output = "Model is not in the delegation model allowlist.",
+                errorType = "UNAUTHORIZED_MODEL",
             )
         }
 
@@ -269,7 +295,10 @@ class DelegationTool(
             runCatching {
                 delegation.subCaseId?.let { subCaseId ->
                     subCaseManager.resumeSubCase(subCaseId, parentCaseId, agentName, delegation.task, userId, allowedAgents)
-                } ?: subCaseManager.startSubCase(parentCaseId, namespaceId, agentName, delegation.task, userId)
+                } ?: subCaseManager.startSubCase(
+                parentCaseId, namespaceId, agentName, delegation.task, userId,
+                delegation.model?.let { requested -> models.firstOrNull { it.equals(requested.trim(), ignoreCase = true) } },
+            )
             }.getOrElse { error ->
                 logger.warn(error) { "[DelegationTool] Failed to start sub-case for '$agentName'" }
                 return DelegationResult(

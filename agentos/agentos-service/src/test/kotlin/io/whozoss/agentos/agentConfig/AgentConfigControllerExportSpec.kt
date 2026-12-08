@@ -15,6 +15,7 @@ import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.testutil.yamlExportMapper
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.UserService
 import org.springframework.http.HttpHeaders
@@ -374,6 +375,7 @@ class AgentConfigControllerExportSpec : StringSpec({
         body shouldNotContain "modelName:"
         body shouldNotContain "integrations:"
         body shouldNotContain "subAgents:"
+        body shouldNotContain "delegationModels:"
         body shouldNotContain "docs:"
     }
 
@@ -438,6 +440,7 @@ class AgentConfigControllerExportSpec : StringSpec({
               ## Rules
               - Answer in French
               - Be brief
+            executionMode: ADVANCED
             integrations:
               FILES:
               PROJECT_SCRIPTS:
@@ -464,7 +467,7 @@ class AgentConfigControllerExportSpec : StringSpec({
                         "RESTRICTED" to listOf("GetIssue", "true", "*star"),
                     ),
                 subAgents = listOf("*Fixer", "Reviewer"),
-            ).copy(delegationTimeoutSeconds = 3600, skillSelectors = listOf("core/**", "2024-01-01"))
+            ).copy(delegationTimeoutSeconds = 3600, delegationModels = listOf("small", "Large"), skillSelectors = listOf("core/**", "2024-01-01"))
         every { service.findById(source.metadata.id) } returns source
 
         val body = controller.export(source.metadata.id).body!!
@@ -490,7 +493,19 @@ class AgentConfigControllerExportSpec : StringSpec({
         imported.integrations shouldBe source.integrations
         imported.subAgents shouldBe source.subAgents
         imported.delegationTimeoutSeconds shouldBe source.delegationTimeoutSeconds
+        imported.delegationModels shouldBe source.delegationModels
         imported.skillSelectors shouldBe source.skillSelectors
     }
 
+
+    "export writes the resolved execution mode, and omits the default SIMPLE" {
+        val legacyAdvanced = config()
+        val loop = config().copy(executionMode = ExecutionMode.LOOP)
+        val simple = config().copy(advancedExecution = false)
+        listOf(legacyAdvanced, loop, simple).forEach { every { service.findById(it.metadata.id) } returns it }
+
+        controller.export(legacyAdvanced.metadata.id).body!! shouldContain Regex("executionMode: \"?ADVANCED")
+        controller.export(loop.metadata.id).body!! shouldContain Regex("executionMode: \"?LOOP")
+        controller.export(simple.metadata.id).body!! shouldNotContain "executionMode"
+    }
 })

@@ -6,8 +6,9 @@ import org.springframework.context.annotation.Configuration
 
 /**
  * Spring configuration for the CASE internal integration ([CaseToolPlugin]: `ReadCase`,
- * `FreeCaseStarter`, `FreeCaseStarterForUser`, `ShareCase`, `ClearContext` and `CompactContext`).
- * The two context tools are stateless and need no service.
+ * `FreeCaseStarter`, `FreeCaseStarterForUser`, `ShareCase`, `ClearContext`, `CompactContext`, `CurrentCase`,
+ * `GetCase`, `ListCases` and `SearchCases`).
+ * The two context tools and `CurrentCase` are stateless and need no service.
  *
  * Declared in a dedicated `@Configuration` class (mirroring
  * [io.whozoss.agentos.redirect.RedirectConfiguration] and
@@ -17,18 +18,21 @@ import org.springframework.context.annotation.Configuration
  *
  * All functional logic lives in services, injected here and wired into the plugin. This class contains no
  * business logic, it only binds dependencies:
- * - [CaseToolService]: the read side (`ReadCase`): existence, namespace isolation and Case READ. It injects
+ * - [CaseToolService]: the read side (`ReadCase`, `GetCase`): existence, namespace isolation and Case READ. It injects
  *   repositories rather than `CaseService`, which would close the cycle.
  * - [CaseStarterService]: the start side. It is safe to inject: it reaches `CaseService` through a `@Lazy`
  *   proxy.
  * - [CaseSharingService]: the share side (`ShareCase`). Like [CaseToolService], it injects repositories rather than
  *   `CaseService`.
+ * - [CaseHistoryService]: the past cases (`ListCases`, `SearchCases`). Like [CaseToolService], it injects
+ *   repositories and services rather than `CaseService`.
  */
 @Configuration
 class CasePluginConfiguration(
     private val caseToolService: CaseToolService,
     private val caseStarterService: CaseStarterService,
     private val caseSharingService: CaseSharingService,
+    private val caseHistoryService: CaseHistoryService,
 ) {
     @Bean
     fun caseToolPlugin(): ToolPlugin =
@@ -36,5 +40,7 @@ class CasePluginConfiguration(
             caseEventsLoader = caseToolService::findCaseEvents,
             caseStarterService = caseStarterService,
             caseSharingService = caseSharingService,
+            caseHistoryService = caseHistoryService,
+            caseToolService = caseToolService,
         )
 }

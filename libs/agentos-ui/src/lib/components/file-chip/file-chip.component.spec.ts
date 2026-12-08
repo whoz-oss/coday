@@ -78,6 +78,25 @@ describe('FileChipComponent', () => {
     expect(removed).toHaveBeenCalledTimes(1)
   })
 
+  it('lets the host name what the end button does: another icon and verb, the same event', () => {
+    const ref = makeComponent({
+      name: 'a.pdf',
+      scope: ExchangeFileEntryScopeEnum.CASE,
+      removable: true,
+      removeIcon: 'delete',
+      removeLabel: 'Delete',
+    })
+    const removed = jest.fn()
+    ref.instance.removed.subscribe(removed)
+    const button = host(ref).querySelector<HTMLButtonElement>('button')!
+
+    expect(button.title).toBe('Delete a.pdf')
+    expect(button.textContent).toContain('delete')
+    button.click()
+
+    expect(removed).toHaveBeenCalledTimes(1)
+  })
+
   it('disables its remove button when disabled', () => {
     const ref = makeComponent({
       name: 'a.pdf',

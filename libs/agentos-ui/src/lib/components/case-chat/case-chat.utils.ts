@@ -8,6 +8,27 @@ import {
   MessageEventAllOfContent,
   QuestionEvent,
 } from '@whoz-oss/agentos-api-client'
+import { HandRaiseContext } from '../../services/case-agent-room.models'
+
+/**
+ * What a message says about the hand an agent raised, when it is the message that gave that agent the floor
+ * (`sessionContext.handRaise`, written by the server), or null for any other message.
+ *
+ * Only a user message that starts an agent turn is one: the server writes the marker on exactly that message, so a
+ * passive message to the room (`startsAgentTurn: false`), or one of an agent, that happens to carry the same context is
+ * shown as the plain message it is.
+ *
+ * The shape is checked rather than trusted: the context is an opaque map, and a message that carries a `handRaise`
+ * without an agent name and a reason is shown as a plain message rather than as a marker with holes in it.
+ */
+export function handRaiseContextOf(message: CaseMessageEvent): HandRaiseContext | null {
+  if (message.actor.role !== ActorRoleEnum.USER || message.startsAgentTurn === false) return null
+  const raw: unknown = message.sessionContext?.['handRaise']
+  if (!raw || typeof raw !== 'object') return null
+  const { agentName, reason, invitedBy } = raw as Record<string, unknown>
+  if (typeof agentName !== 'string' || !agentName || typeof reason !== 'string') return null
+  return { agentName, reason, ...(typeof invitedBy === 'string' && invitedBy ? { invitedBy } : {}) }
+}
 
 /**
  * Id of the message a user message re-runs, or null when the event is not a re-run.
@@ -92,6 +113,21 @@ export function rerunErrorMessage(status: number | undefined): string {
       return 'A run is in progress, or this message is no longer part of the conversation. Try again once the case is idle.'
     default:
       return 'The message could not be sent. Try again.'
+  }
+}
+
+/**
+ * What the user is told when the server refuses to delete a message, by the HTTP status it answered. The server
+ * refuses with 403 the message of someone else, and with 409 a case that is not idle (or that has ended).
+ */
+export function deleteMessageErrorMessage(status: number | undefined): string {
+  switch (status) {
+    case 403:
+      return 'You can only delete your own messages.'
+    case 409:
+      return 'Wait for the agent to finish before deleting a message.'
+    default:
+      return 'The message could not be deleted.'
   }
 }
 

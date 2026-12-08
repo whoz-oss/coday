@@ -55,7 +55,15 @@ class InMemoryCaseRepository : CaseRepository {
      * active, non-terminal descendants leaves-first (deepest level first).
      * Used in unit tests that exercise [io.whozoss.agentos.caseFlow.CaseServiceImpl.killSingleCase].
      */
-    override fun findActiveDescendants(caseId: UUID): List<Case> {
+    override fun findActiveDescendants(caseId: UUID): List<Case> = collectDescendants(caseId, includeTerminal = false)
+
+    /** Same BFS as [findActiveDescendants] but terminal (KILLED, ERROR) descendants are kept. */
+    override fun findDescendants(caseId: UUID): List<Case> = collectDescendants(caseId, includeTerminal = true)
+
+    private fun collectDescendants(
+        caseId: UUID,
+        includeTerminal: Boolean,
+    ): List<Case> {
         val all = delegate.findAll()
         val result = mutableListOf<List<Case>>()
         var frontier = listOf(caseId)
@@ -64,8 +72,13 @@ class InMemoryCaseRepository : CaseRepository {
                 all.filter { c ->
                     c.parentCaseId in frontier &&
                         !c.metadata.removed &&
-                        c.status != io.whozoss.agentos.sdk.caseFlow.CaseStatus.KILLED &&
-                        c.status != io.whozoss.agentos.sdk.caseFlow.CaseStatus.ERROR
+                        (
+                            includeTerminal ||
+                                (
+                                    c.status != io.whozoss.agentos.sdk.caseFlow.CaseStatus.KILLED &&
+                                    c.status != io.whozoss.agentos.sdk.caseFlow.CaseStatus.ERROR
+                                )
+                        )
                 }
             if (nextLevel.isEmpty()) return@repeat
             result.add(0, nextLevel) // prepend so deeper levels come first

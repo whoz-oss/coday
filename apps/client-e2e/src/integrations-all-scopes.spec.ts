@@ -114,7 +114,7 @@ test.fixme('story 6.5 — Integrations all-scopes golden path', async ({ page })
 
   // 3 — switch radio to userOnNs and submit → new row appears in the USER × NS section
   await page.getByLabel('Pour moi sur ce namespace').click()
-  await page.getByLabel('Name').fill('Slack mine forked')
+  await page.getByLabel('Integration name').fill('Slack mine forked')
   await page.getByRole('button', { name: /create/i }).click()
   await expect(page.getByText('Mes overrides sur ce namespace')).toBeVisible()
 

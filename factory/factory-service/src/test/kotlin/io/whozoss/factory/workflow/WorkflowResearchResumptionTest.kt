@@ -7,6 +7,7 @@ import io.mockk.verify
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepResultStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepResultSubmitted
+import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.domain.IdempotencyKeyCollisionException
 import io.whozoss.factory.agentattempt.persistence.IdempotencyRecord
@@ -470,5 +471,87 @@ class WorkflowResearchResumptionTest {
         assertThat(response.blockers.map { it.code }).doesNotContain(WorkflowBlockerCodes.NEEDS_RESEARCH)
         assertThat(response.allowedActions.map { it.type }).doesNotContain(WorkflowActionTypes.RESUME_RESEARCH)
         assertThat(response.allowedActions.single { it.type == WorkflowActionTypes.CANCEL_ATTEMPT }.attemptId).isEqualTo("att-2")
+    }
+
+    // ------------------------------------------------------------------
+    // outcome-managed runs (needsResearch.return, #1929)
+    // ------------------------------------------------------------------
+
+    private val outcomeDefinition = WorkflowDefinitionRecord(
+        workflowType = "wf-type",
+        version = "1",
+        definitionHash = "hash-1",
+        definition = mapOf(
+            "steps" to listOf(
+                step("A"),
+                step("B", "A") + ("outcomeTransitions" to mapOf("needsResearch" to mapOf("action" to "return", "target" to "A"))),
+            ),
+        ),
+    )
+
+    /** Outcome-managed run (it carries `stepExecutions`) whose steps are in [statuses] and run the given executions. */
+    private fun outcomeInstance(statuses: Map<String, String>, executions: Map<String, String>): WorkflowInstanceRecord {
+        val steps = statuses.map { (id, status) -> mapOf("id" to id, "status" to status, "executionId" to executions.getValue(id)) }
+        return WorkflowInstanceRecord(
+            namespaceId = namespace, workflowId = workflowId, revision = 7, status = "active", creationCommandHash = "h",
+            instance = mapOf(
+                "workflowType" to "wf-type", "definitionVersion" to "1", "definitionHash" to "hash-1",
+                "status" to WorkflowStatuses.RUNNING, "steps" to steps.map { mapOf("id" to it["id"], "status" to it["status"]) },
+            ),
+            projection = mapOf(
+                "status" to WorkflowStatuses.RUNNING, "schemaVersion" to "2", "steps" to steps,
+                "stepExecutions" to executions.map { (id, executionId) -> mapOf("stepId" to id, "executionId" to executionId) },
+            ),
+        )
+    }
+
+    private fun attemptPinnedTo(stepId: String, executionId: String, failureCode: String = "AGENT_NEEDS_RESEARCH") = predecessor.copy(
+        attemptId = "att-$stepId", stepId = stepId, agentName = "Persona$stepId", failureCode = failureCode,
+        contextEnvelope = AttemptContextEnvelope(
+            organizationId = "org", workstreamId = "ws", namespaceId = namespace, workflowId = workflowId,
+            stepId = stepId, attemptNumber = 1, agentName = "Persona$stepId", briefHash = "brief",
+            inputs = mapOf("stepExecutionId" to executionId),
+        ).toJson(),
+    )
+
+    @Test
+    fun `a NEEDS_RESEARCH attempt pinned to a previous execution is history, not a blocker, on a replayed run`() {
+        // After a needsResearch.return replay, builder B runs a NEW execution while its rejected attempt (pinned to the
+        // old one) is still its latest attempt: it must not surface a NEEDS_RESEARCH blocker while A runs again.
+        val replayed = outcomeInstance(
+            statuses = mapOf("A" to WorkflowStatuses.RUNNING, "B" to WorkflowStatuses.PENDING),
+            executions = mapOf("A" to "exec-A-2", "B" to "exec-B-2"),
+        )
+        stubActions(replayed, listOf(attemptPinnedTo("B", "exec-B-1")))
+        every { repository.findDefinition(scope, "wf-type", "1") } returns outcomeDefinition
+
+        val response = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = "reader-1")
+
+        assertThat(response.blockers.map { it.code }).doesNotContain(WorkflowBlockerCodes.NEEDS_RESEARCH)
+        assertThat(response.allowedActions.map { it.type }).doesNotContain(WorkflowActionTypes.RESUME_RESEARCH)
+
+        // The same attempt pinned to the CURRENT execution is still the live blocker.
+        stubActions(replayed, listOf(attemptPinnedTo("B", "exec-B-2")))
+        val current = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = "reader-1")
+        assertThat(current.blockers.map { it.code }).contains(WorkflowBlockerCodes.NEEDS_RESEARCH)
+    }
+
+    @Test
+    fun `resume_research is not advertised on a step that declares needsResearch return, but is on the others`() {
+        val parked = outcomeInstance(
+            statuses = mapOf("A" to WorkflowStatuses.NEEDS_RESEARCH, "B" to WorkflowStatuses.NEEDS_RESEARCH),
+            executions = mapOf("A" to "exec-A-1", "B" to "exec-B-1"),
+        )
+        stubActions(parked, listOf(attemptPinnedTo("B", "exec-B-1")))
+        every { repository.findDefinition(scope, "wf-type", "1") } returns outcomeDefinition
+
+        val response = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = "reader-1")
+
+        // B declares needsResearch.return: Factory returns or escalates it, so no human resumption is offered...
+        assertThat(response.allowedActions.filter { it.type == WorkflowActionTypes.RESUME_RESEARCH }.map { it.stepId })
+            .containsExactly("A")
+        // ...but the blocker stays visible for both parked steps.
+        assertThat(response.blockers.filter { it.code == WorkflowBlockerCodes.NEEDS_RESEARCH }.map { it.stepId })
+            .contains("A", "B")
     }
 }

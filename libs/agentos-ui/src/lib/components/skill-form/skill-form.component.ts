@@ -2,9 +2,13 @@ import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, inject, signal 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
-import { Skill } from '@whoz-oss/agentos-api-client'
+import { ConfigFileKindEnum, Skill } from '@whoz-oss/agentos-api-client'
 import { DS_PAGE_KIT, TagComponent } from '@whoz-oss/design-system'
 import { SkillStateService } from '../../services/skill-state.service'
+import { injectConfigFile } from '../../services/config-files.service'
+import { ConfigFilePanelComponent } from '../config-file-status/config-file-panel.component'
+import { ConfigFileTagComponent } from '../config-file-status/config-file-tag.component'
+import { downloadTextFile } from '../../utils/download-text-file'
 
 /** One editable resource file: a relative path and its text content. */
 interface ResourceRow {
@@ -25,7 +29,14 @@ interface ResourceRow {
  */
 @Component({
   selector: 'agentos-skill-form',
-  imports: [ReactiveFormsModule, RouterLink, DS_PAGE_KIT, TagComponent],
+  imports: [
+    ConfigFilePanelComponent,
+    ConfigFileTagComponent,
+    ReactiveFormsModule,
+    RouterLink,
+    DS_PAGE_KIT,
+    TagComponent,
+  ],
   templateUrl: './skill-form.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -36,6 +47,12 @@ export class SkillFormComponent implements OnInit {
   private readonly skillState = inject(SkillStateService)
 
   protected readonly namespaceId: string | undefined = this.route.snapshot.params['namespaceId'] as string | undefined
+  /** Where the edited config comes from: its file, a database copy that masks its file, or neither. */
+  protected readonly configFile = injectConfigFile(
+    this.namespaceId,
+    ConfigFileKindEnum.SKILL,
+    this.route.snapshot.paramMap.get('skillId') ?? undefined
+  )
 
   /** True when editing a platform-level skill (no namespaceId in route). */
   protected readonly isPlatformMode = !this.namespaceId
@@ -43,6 +60,7 @@ export class SkillFormComponent implements OnInit {
   protected readonly isEditMode = signal(false)
   protected readonly isLoading = signal(false)
   protected readonly isSubmitting = signal(false)
+  protected readonly isExporting = signal(false)
   protected readonly errorMessage = signal<string | null>(null)
 
   /** Kept for the update payload, so server-managed fields survive a save. */
@@ -189,6 +207,28 @@ export class SkillFormComponent implements OnInit {
 
   protected cancel(): void {
     this.navigateBack()
+  }
+
+  /** Downloads the skill as a YAML file, the same file the read-only view offers. */
+  protected exportYaml(): void {
+    const id = this.existingSkill?.id
+    if (!id || this.isExporting()) return
+
+    this.isExporting.set(true)
+    this.errorMessage.set(null)
+    this.skillState
+      .exportAsYaml(id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (yaml) => {
+          downloadTextFile(yaml, `${this.existingSkill?.name ?? 'skill'}.yaml`)
+          this.isExporting.set(false)
+        },
+        error: () => {
+          this.isExporting.set(false)
+          this.errorMessage.set('Exporting the skill as YAML failed. Try again.')
+        },
+      })
   }
 
   /** Route to the read-only view — only valid in edit mode. */

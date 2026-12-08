@@ -11,7 +11,7 @@ class GitWorkspaceMonitorConditionSpec :
         val runner =
             ApplicationContextRunner()
                 .withBean(CaseResourceBindingService::class.java, { mockk<CaseResourceBindingService>() })
-                .withBean(GitExchangeRootResolver::class.java, { mockk<GitExchangeRootResolver>() })
+                .withBean(CaseWorkspaceResolver::class.java, { mockk<CaseWorkspaceResolver>() })
                 .withBean(GitWorkspaceStatusService::class.java, { mockk<GitWorkspaceStatusService>() })
                 .withUserConfiguration(GitWorkspaceMonitor::class.java)
 

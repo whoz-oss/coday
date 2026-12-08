@@ -13,7 +13,9 @@ category. Nothing is stored until an administrator changes something.
 
 ## Channels
 
-Each registered channel is listed with a status:
+Each registered channel is listed with its title and a one-sentence description. The in-app channel is titled **In-app**: it always
+reaches the inbox, and may also be shown in the Companion and as a device alert. The status is **not shown as a badge**: a channel that
+cannot deliver shows a sentence instead ("Not sent and hidden from user preferences while ..."). The statuses behind those sentences:
 
 | Status | Meaning |
 |---|---|
@@ -42,13 +44,18 @@ Each type is listed under its category, with an **Enabled** switch and, for each
 
 - **Enabled off**: the type is not sent and is hidden from the preferences of users. A notification published meanwhile is not delivered, and
   is not replayed when you turn the type back on. The choices users had made are kept and apply again.
-- **Default** `Default (On|Off)`, `On`, `Off`: what applies to a user who made no choice for this type on this channel. `Default` is the
-  default of the category. A user who made their own choice is not affected.
+- **Default** On/Off switch: what applies to a user who made no choice for this type on this channel. Until you change it, it shows the
+  default of the category (On for every built-in type). Once you set it, it applies to every user who has not made their own choice, new
+  users included. A user who made their own choice is not affected.
 
 ## What users see
 
 A user's preferences and the notification catalog list only the types that are enabled and the channels that are available. A user cannot
 save a choice for a type that is disabled or a channel that is not available (the server refuses it).
+
+Disabling a type that the Companion shows (a question, a confirmation, the end of a run, an error, a mention) removes it from the inbox
+**and** from the Companion for everyone: the Companion and the browser pop-up only show what the in-app inbox received. The "Alerts on
+this device" toggle of a user is that user's own device setting (it mutes the browser pop-ups of one browser), not an instance setting.
 
 ## Audit
 

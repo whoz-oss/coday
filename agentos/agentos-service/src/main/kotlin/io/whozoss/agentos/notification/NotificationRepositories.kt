@@ -6,9 +6,9 @@ import java.util.UUID
 /**
  * Persistence of notifications and their deliveries.
  *
- * Every read made for a user is keyed on that user, leaves out what expired, and lists only the notifications whose
- * in-app delivery was accepted. [findByIdempotencyKey] is the exception: idempotency must see a notification even when
- * it is not shown.
+ * Every read made for a user is keyed on that user, leaves out what expired or was deleted by the user, and lists only
+ * the notifications whose in-app delivery was accepted. [findByIdempotencyKey] is the exception: idempotency must see a
+ * notification even when it is not shown or was deleted.
  */
 interface NotificationRepository {
     fun findByIdempotencyKey(
@@ -23,6 +23,22 @@ interface NotificationRepository {
     fun updateDelivery(delivery: NotificationDelivery): NotificationDelivery
 
     fun findDeliveries(notificationId: UUID): List<NotificationDelivery>
+
+    /** The caller's notification, when it is not expired and its in-app delivery was accepted; null otherwise. */
+    fun findVisible(
+        userId: UUID,
+        id: UUID,
+        now: Instant,
+    ): Notification?
+
+    /**
+     * Marks resolved (and read, when it was not) every unresolved notification recorded under [idempotencyKey], for
+     * any recipient, and returns them as they are after the update. Visibility is not applied: it is the caller's call.
+     */
+    fun resolveByIdempotencyKey(
+        idempotencyKey: String,
+        now: Instant,
+    ): List<Notification>
 
     /** Unread first, then newest first. */
     fun findInbox(
@@ -53,6 +69,13 @@ interface NotificationRepository {
         userId: UUID,
         now: Instant,
     ): Int
+
+    /** Marks deleted the caller's notifications among [ids] that are visible in the inbox; returns the ids actually deleted. */
+    fun softDelete(
+        userId: UUID,
+        ids: Collection<UUID>,
+        now: Instant,
+    ): List<UUID>
 
     /** Deletes up to [batch] expired notifications and their deliveries. */
     fun deleteExpired(

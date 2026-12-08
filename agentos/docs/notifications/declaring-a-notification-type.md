@@ -75,15 +75,33 @@ publisher.publish(
   They are read by the inbox to render the entry and, for a case, are dropped when the recipient can no longer read it.
 - **Failure.** `publish` throws on an unknown type or recipient. A producer that has already done something irreversible (a permission
   grant) catches it and logs ids only, as `CaseAddedNotifier` does: an alert must never turn a success into a failure.
-- Producers of `caseFlow`, `caseEvent` and `casePlugin` must not import `io.whozoss.agentos.sdk.notification.channel`
-  (`NotificationProducerBoundarySpec` guards it).
+- Producers of `caseFlow`, `caseEvent` and `casePlugin` must not import `io.whozoss.agentos.sdk.notification.channel`, and may import
+  from `io.whozoss.agentos.notification` only `NotificationIds` and `NotificationResolver`: not a broadcaster, the recorder, a repository
+  or the dispatcher (`NotificationProducerBoundarySpec` guards it).
+
+### Actionable types
+
+A type that asks for an action (a question to answer, an action to approve) can be closed once the action is done. Keep the idempotency
+key **derivable from the source event** (`agent.question:{questionEventId}`), and call the service-side `NotificationResolver`:
+
+```kotlin
+resolver.resolve("agent.question:$questionId")
+```
+
+It sets `resolvedAt` (and `readAt`, if it was not) on the notification recorded under that key, keeps its id and its place in the inbox,
+and sends a `notification-updated` hint with the id to the recipient's stream when the recipient can see it, so that a client refetches
+it (`GET /api/notifications/inbox/{id}`). It returns how many notifications it resolved. The resolver is **not part of the SDK**: no
+plugin needs it yet. A producer under `caseFlow`, `caseEvent` or `casePlugin` may use it, and nothing else of the subsystem.
 
 ## 3. What the user gets, with no further work
 
-- A row in the preferences screen (`/notifications`), built from `GET /api/notifications/catalog`: category, optional subgroup, the type
+- A row in the notification preferences of the user settings (`/user`), built from `GET /api/notifications/catalog`: category, optional subgroup, the type
   label and description, one switch per available channel. Nothing in the client names a type.
 - Delivery to the persisted inbox when the in-app channel is on for them, a `notification-created` hint on their stream, and the unread
-  count of the bell.
+  count of the bell. When the in-app delivery is accepted, the Companion and the browser pop-up of the user's device show it too: they
+  are presentation surfaces of the same notification, not channels, so a type needs nothing for them. A new type is shown in the bell
+  with its catalog `title` until the client gives it a wording in `notification-content.ts` (`presentNotification`, shared by the bell,
+  the Companion and the pop-up); the Companion shows a card only for the kinds of `companion-notification-mapper.ts`.
 - An expiry of 30 days, read or not, and the cleanup that goes with it.
 
 ## 4. What is stored

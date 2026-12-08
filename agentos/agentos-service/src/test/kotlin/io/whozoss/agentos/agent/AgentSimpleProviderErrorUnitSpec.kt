@@ -119,7 +119,9 @@ class AgentSimpleProviderErrorUnitSpec :
             // Must emit ErrorEvent (not WarnEvent) so the case lifecycle terminates correctly
             val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
             errorEvent shouldNotBe null
-            errorEvent!!.message shouldContain "AI provider"
+            errorEvent!!.errorCode shouldBe "PROVIDER_CLIENT_ERROR"
+        errorEvent.httpStatus shouldBe 400
+        errorEvent.message shouldContain "AI provider"
             errorEvent.message shouldContain "400 BAD_REQUEST"
             errorEvent.message shouldNotContain body
             errorEvent.message shouldNotContain "tools.9.custom.name"
@@ -190,7 +192,8 @@ class AgentSimpleProviderErrorUnitSpec :
             val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
             errorEvent shouldNotBe null
             errorEvent!!.message shouldContain "AI provider"
-            errorEvent.message shouldContain "transient error"
+            errorEvent.errorCode shouldBe "PROVIDER_SERVER_ERROR"
+        errorEvent.httpStatus shouldBe 503errorEvent.message shouldContain "transient error"
             errorEvent.message shouldContain "503 SERVICE_UNAVAILABLE"
             errorEvent.message shouldNotContain body
             errorEvent.message shouldNotContain "service unavailable"

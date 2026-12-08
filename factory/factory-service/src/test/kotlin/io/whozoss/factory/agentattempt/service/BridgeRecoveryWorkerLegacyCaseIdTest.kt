@@ -117,7 +117,7 @@ class BridgeRecoveryWorkerLegacyCaseIdTest {
             AgentOsExecutionVerdict.Indeterminate(reason = "not quiescent", evidence = emptyMap()),
             null,
         )
-        every { adapter.observeTurnResult(match { it.caseId == validCaseId }, any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
+        every { adapter.observeTurnResult(match { it.caseId == validCaseId }, any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
             AgentOsExecutionVerdict.Indeterminate(reason = "still not quiescent", evidence = emptyMap()),
             null,
         )
@@ -129,7 +129,7 @@ class BridgeRecoveryWorkerLegacyCaseIdTest {
         assertThat(report.conflicted).isZero()
         verify(exactly = 1) { attempts.claim(scope, namespace, workflowId, validAttempt.stepId, validAttempt.attemptId, any(), leaseTtlMs = 0L, now = any()) }
         verify(exactly = 1) { adapter.reconcileResult(match { it.caseId == validCaseId }) }
-        verify(exactly = 1) { adapter.observeTurnResult(match { it.caseId == validCaseId }, any()) }
+        verify(exactly = 1) { adapter.observeTurnResult(match { it.caseId == validCaseId }, any(), any(), any(), any()) }
     }
 
     @Test
@@ -148,7 +148,7 @@ class BridgeRecoveryWorkerLegacyCaseIdTest {
             AgentOsExecutionVerdict.Indeterminate("not quiescent", emptyMap()),
             null,
         )
-        every { adapter.observeTurnResult(match { it.caseId == validCaseId }, any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
+        every { adapter.observeTurnResult(match { it.caseId == validCaseId }, any(), any(), any(), any()) } returns io.whozoss.factory.adapter.agentos.AgentOsObservationResult(
             AgentOsExecutionVerdict.Indeterminate("still not quiescent", emptyMap()),
             null,
         )
@@ -161,7 +161,7 @@ class BridgeRecoveryWorkerLegacyCaseIdTest {
         assertThat(report.conflicted).isZero()
         verify(exactly = 0) { adapter.reconcileResult(match { it.caseId == "case:wf-99" }) }
         verify(exactly = 1) { adapter.reconcileResult(match { it.caseId == validCaseId }) }
-        verify(exactly = 1) { adapter.observeTurnResult(match { it.caseId == validCaseId }, any()) }
+        verify(exactly = 1) { adapter.observeTurnResult(match { it.caseId == validCaseId }, any(), any(), any(), any()) }
         verify(exactly = 1) { attempts.claim(scope, namespace, workflowId, validAttempt.stepId, validAttempt.attemptId, any(), leaseTtlMs = 0L, now = any()) }
     }
 

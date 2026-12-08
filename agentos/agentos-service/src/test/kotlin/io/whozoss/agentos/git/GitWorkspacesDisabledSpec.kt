@@ -3,6 +3,7 @@ package io.whozoss.agentos.git
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.whozoss.agentos.agent.RunIntegrationCustomizer
 import io.whozoss.agentos.caseFlow.CaseLaunchGate
@@ -11,6 +12,9 @@ import io.whozoss.agentos.exchange.DefaultExchangeRootResolver
 import io.whozoss.agentos.exchange.ExchangePathRunIntegration
 import io.whozoss.agentos.exchange.ExchangeRootResolver
 import io.whozoss.agentos.integrationConfig.EnvironmentTokenRunIntegration
+import io.whozoss.agentos.integrationConfig.DefaultNamespaceConfigPathResolver
+import io.whozoss.agentos.integrationConfig.NamespaceConfigPathResolver
+import io.whozoss.agentos.integrationConfig.NamespaceConfigPathRunIntegration
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
 import io.whozoss.agentos.security.SuperAdminCallerSpec
 import org.springframework.beans.factory.annotation.Autowired
@@ -67,7 +71,9 @@ class GitWorkspacesDisabledSpec : SuperAdminCallerSpec() {
         "without agentos.git.workspaces.enabled no workspace provisioning, cleanup or status bean is loaded" {
             listOf(
                 CaseWorkspaceProvisioning::class,
-                GitExchangeRootResolver::class,
+                CaseWorkspaceResolver::class,
+                CaseWorkspaceAccess::class,
+                CaseWorkspaceConfigPathResolver::class,
                 CaseWorkspaceController::class,
                 CaseWorktreeProvisioner::class,
                 CaseWorkspaceSweep::class,
@@ -84,12 +90,20 @@ class GitWorkspacesDisabledSpec : SuperAdminCallerSpec() {
             context.getBeanNamesForType(GitToolsRunIntegration::class.java).toList().shouldBeEmpty()
         }
 
-        "without agentos.git.workspaces.enabled the exchange path and environment tokens still resolve, and nothing else" {
+        "without agentos.git.workspaces.enabled the config path token means the namespace configPath" {
+            // The Git resolver, which makes the token follow a case worktree, is not installed: the default one answers.
+            context.getBeansOfType(NamespaceConfigPathResolver::class.java).values.map { it::class } shouldBe
+                listOf(DefaultNamespaceConfigPathResolver::class)
+        }
+
+        "without agentos.git.workspaces.enabled the config path, exchange path and environment tokens still resolve, and nothing else" {
             // {{CASE_EXCHANGE}} answers through ExchangeRootResolver, which DefaultExchangeRootResolver
-            // serves on an instance without Git workspaces. Pointing a BASH integration at the case's
-            // own directory must not require equipping anything.
+            // serves with or without Git workspaces: pointing a BASH integration at the case's own
+            // directory must not require equipping anything.
             context.getBeanNamesForType(ExchangePathRunIntegration::class.java).toList().shouldHaveSize(1)
-            // The environment tokens ({{FACTORY_URL}}...) are operator-declared values with no relation
+            // The {{NAMESPACE_CONFIG_PATH}} token means the namespace's configPath with or without Git
+            // (NamespaceConfigPathRunIntegration), so it resolves on such an instance too.
+            // The environment tokens ({{FACTORY_URL}}...)) are operator-declared values with no relation
             // to Git, so they resolve on such an instance too.
             // The assertion this replaced was shouldBeEmpty() on every RunIntegrationCustomizer.
             // Pinning the whole set, by class, is what notices another unconditional customizer
@@ -99,7 +113,11 @@ class GitWorkspacesDisabledSpec : SuperAdminCallerSpec() {
                 .getBeansOfType(RunIntegrationCustomizer::class.java)
                 .values
                 .map { it::class } shouldContainExactlyInAnyOrder
-                listOf(ExchangePathRunIntegration::class, EnvironmentTokenRunIntegration::class)
+                listOf(
+                    NamespaceConfigPathRunIntegration::class,
+                    ExchangePathRunIntegration::class,
+                    EnvironmentTokenRunIntegration::class,
+                )
         }
 
         "without agentos.git.workspaces.enabled the workspace routes answer 404" {

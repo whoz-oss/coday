@@ -47,6 +47,7 @@ class RunWorktreeResolver(
         requireBranch: Boolean = true,
         expectedCaseId: String? = null,
         branchExpectation: (String?) -> String? = { null },
+        allowUnmountedWorktree: Boolean = false,
     ): CodeWorkspaceBinding {
         if (!properties.enabled) return fallback(workflowId, fallbackRepoRoot, "workspace-disabled")
         val facts = checkNotNull(waiter.awaitWorkspaceReady(scope, workflowId)) {
@@ -54,6 +55,11 @@ class RunWorktreeResolver(
         }
         check(expectedCaseId == null || facts.caseId == expectedCaseId) { "CODE_WORKSPACE_INVALID: root case mismatch for '$workflowId'." }
         val path = Path.of(facts.worktreePath)
+        if (allowUnmountedWorktree && path.isAbsolute && !Files.isDirectory(path)) {
+            check(namespaceId == null || facts.namespaceId == namespaceId) { "CODE_WORKSPACE_INVALID: namespace mismatch for '$path'." }
+            val expectedBranch = branchExpectation(facts.environmentId)?.takeIf { it.isNotBlank() }
+            return CodeWorkspaceBinding(path.normalize(), REMOTE_PROVENANCE, workflowId, caseId = facts.caseId, expectedBranch = expectedBranch)
+        }
         check(path.isAbsolute && Files.isDirectory(path)) { "CODE_WORKSPACE_INVALID: unavailable absolute worktree '$path'." }
         val root = path.toRealPath()
         check(Files.exists(root.resolve(".git"))) { "CODE_WORKSPACE_INVALID: '$root' is not an exact Git root." }
@@ -69,10 +75,10 @@ class RunWorktreeResolver(
         check(!requireBranch || (!branch.isNullOrBlank() && (expectedBranch == null || branch == expectedBranch))) {
             "CODE_WORKSPACE_BRANCH_MISMATCH: '$root' expected '${expectedBranch ?: "attached branch (no reliable expectation)"}', observed '$branch' at '$head'."
         }
-        // baseCommit is a baseline, NOT the expected current HEAD: agents may have committed since provisioning.
+        // baseCommit is a reference point, not a mandatory ancestor: existing ticket branches may fork earlier.
         facts.baseCommit?.let { base ->
-            check(SHA.matches(base) && git.run(root, listOf("merge-base", "--is-ancestor", base, head)).exitCode == 0) {
-                "CODE_WORKSPACE_HEAD_MISMATCH: '$head' at '$root' does not descend from '$base'."
+            check(SHA.matches(base) && git.run(root, listOf("merge-base", base, head)).exitCode == 0) {
+                "CODE_WORKSPACE_HEAD_MISMATCH: '$head' at '$root' shares no history with '$base'."
             }
         }
         return CodeWorkspaceBinding(root, "run-environment", workflowId, branch, head, facts.caseId, expectedBranch)
@@ -87,5 +93,8 @@ class RunWorktreeResolver(
         return result.stdout.trim()
     }
 
-    private companion object { val SHA = Regex("^[0-9a-fA-F]{40}$") }
+    companion object {
+        const val REMOTE_PROVENANCE = "run-environment-remote"
+        private val SHA = Regex("^[0-9a-fA-F]{40}$")
+    }
 }

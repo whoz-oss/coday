@@ -5,13 +5,16 @@ modelName: BIGGEST
 integrations:
   FACTORY_WORKER:
   FILES:
-  FILES_NAMESPACE:
   AI:
   MEMORY:
   FETCH:
   GITHUB:
     - gh
   GIT:
+  CASE:
+    - ListCases
+    - SearchCases
+    - ReadCase
   ATLASSIAN_JIRA:
   ATLASSIAN_CONFLUENCE:
     - getSpaces

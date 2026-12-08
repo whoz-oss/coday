@@ -47,12 +47,15 @@ class GitRepositoryConfigPolicySpec :
             every { availability.isAvailable() } returns true
         }
         val workerEnabled = mockk<org.springframework.beans.factory.ObjectProvider<CaseWorkspaceWorker>> { every { getIfAvailable() } returns mockk() }
+        // A namespace without a config path: an absolute Git root is then accepted with no inclusion check.
+        val locationValidator = GitWorkspaceLocationValidator(mockk<NamespaceService> { every { findById(any()) } returns null })
         val policy = GitRepositoryConfigPolicy(
             GitRepositorySettingsFactory(GitRemoteUrlValidator(GitExecutionProperties())),
             checkouts,
             provisioner,
             availability,
             workerEnabled,
+            locationValidator,
         )
 
         fun newService(): IntegrationConfigServiceImpl =
@@ -106,6 +109,7 @@ class GitRepositoryConfigPolicySpec :
             val workerOff = mockk<org.springframework.beans.factory.ObjectProvider<CaseWorkspaceWorker>> { every { getIfAvailable() } returns null }
             val withoutWorker = GitRepositoryConfigPolicy(
                 GitRepositorySettingsFactory(GitRemoteUrlValidator(GitExecutionProperties())), checkouts, provisioner, availability, workerOff,
+                locationValidator,
             )
             shouldThrow<io.whozoss.agentos.exception.ConflictException> { withoutWorker.validate(config(validParameters())) }
         }
@@ -133,7 +137,7 @@ class GitRepositoryConfigPolicySpec :
             val service = IntegrationConfigServiceImpl(
                 InMemoryIntegrationConfigRepository(),
                 IntegrationConfigMergeStrategy(),
-                listOf(GitRepositoryConfigPolicy(factory, checkoutStore, actualProvisioner, availability, workerEnabled)),
+                listOf(GitRepositoryConfigPolicy(factory, checkoutStore, actualProvisioner, availability, workerEnabled, locationValidator)),
                 namespaceService = mockk(relaxed = true),
                 scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
                 scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
@@ -293,7 +297,7 @@ class GitRepositoryConfigPolicySpec :
             val service = IntegrationConfigServiceImpl(
                 InMemoryIntegrationConfigRepository(),
                 IntegrationConfigMergeStrategy(),
-                listOf(GitRepositoryConfigPolicy(factory, checkoutStore, actualProvisioner, availability, workerEnabled)),
+                listOf(GitRepositoryConfigPolicy(factory, checkoutStore, actualProvisioner, availability, workerEnabled, locationValidator)),
                 namespaceService = mockk(relaxed = true),
                 scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
                 scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),

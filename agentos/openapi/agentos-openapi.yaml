@@ -346,6 +346,27 @@ paths:
           description: OK
       tags:
       - agent-config-controller
+  /api/agent-configs/{id}/discard-copy:
+    post:
+      operationId: agentConfigDiscardCopyConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileWriteResult"
+          description: OK
+      summary: "Delete the database copy of an agent that overrides a file: AgentOS\
+        \ reads the file again"
+      tags:
+      - config-file-controller
   /api/agent-configs/{id}/enable:
     post:
       operationId: enableAgentConfig
@@ -393,6 +414,74 @@ paths:
       summary: Export an AgentConfig as a YAML file
       tags:
       - agent-config-controller
+  /api/agent-configs/{id}/file:
+    get:
+      operationId: agentConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: byte
+          description: OK
+      summary: "Download an agent that overrides a file, as that file"
+      tags:
+      - config-file-controller
+  /api/agent-configs/{id}/file-diff:
+    get:
+      operationId: agentConfigFileDiff
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileDiff"
+          description: OK
+      summary: Compare an agent that overrides a file with that file
+      tags:
+      - config-file-controller
+  /api/agent-configs/{id}/write-to-file:
+    post:
+      operationId: agentConfigWriteToFileConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfigFileWriteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileWriteResult"
+          description: OK
+      summary: "Write an agent that overrides a file to that file, then delete the\
+        \ database copy"
+      tags:
+      - config-file-controller
   /api/ai-models:
     post:
       operationId: createAiModel
@@ -997,6 +1086,7 @@ paths:
                   - $ref: "#/components/schemas/ConfirmationResolvedEvent"
                   - $ref: "#/components/schemas/ErrorEvent"
                   - $ref: "#/components/schemas/IntentionGeneratedEvent"
+                  - $ref: "#/components/schemas/MessageDeletedEvent"
                   - $ref: "#/components/schemas/MessageEvent"
                   - $ref: "#/components/schemas/PendingConfirmationEvent"
                   - $ref: "#/components/schemas/QuestionEvent"
@@ -1038,6 +1128,7 @@ paths:
                   - $ref: "#/components/schemas/ConfirmationResolvedEvent"
                   - $ref: "#/components/schemas/ErrorEvent"
                   - $ref: "#/components/schemas/IntentionGeneratedEvent"
+                  - $ref: "#/components/schemas/MessageDeletedEvent"
                   - $ref: "#/components/schemas/MessageEvent"
                   - $ref: "#/components/schemas/PendingConfirmationEvent"
                   - $ref: "#/components/schemas/QuestionEvent"
@@ -1077,6 +1168,7 @@ paths:
                 - $ref: "#/components/schemas/ConfirmationResolvedEvent"
                 - $ref: "#/components/schemas/ErrorEvent"
                 - $ref: "#/components/schemas/IntentionGeneratedEvent"
+                - $ref: "#/components/schemas/MessageDeletedEvent"
                 - $ref: "#/components/schemas/MessageEvent"
                 - $ref: "#/components/schemas/PendingConfirmationEvent"
                 - $ref: "#/components/schemas/QuestionEvent"
@@ -1296,6 +1388,63 @@ paths:
       summary: Count unread cases
       tags:
       - case-controller
+  /api/cases/{caseId}/agents:
+    get:
+      description: "GET /api/cases/{caseId}/agents: the agents invited as silent observers,\
+        \ each with the description of its configuration (null when it has none or\
+        \ is no longer available in the namespace)."
+      operationId: listAgentsCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseInvitedAgentItem"
+          description: OK
+      summary: List the agents invited into a case
+      tags:
+      - case-agent-room-controller
+    put:
+      description: "PUT /api/cases/{caseId}/agents: replaces the invited agents with\
+        \ the given names (an empty list empties the room). Duplicates are ignored.\
+        \ 400 when an agent is not available to the caller in the namespace of the\
+        \ case, or when more than 10 agents are given. The hands of the agents that\
+        \ leave the room are lowered."
+      operationId: updateAgentsCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCaseAgentsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseInvitedAgentItem"
+          description: OK
+      summary: Replace the agents invited into a case
+      tags:
+      - case-agent-room-controller
   /api/cases/{caseId}/config-changes/{questionId}:
     get:
       operationId: viewConfigChange
@@ -1724,6 +1873,89 @@ paths:
           description: OK
       tags:
       - exchange-controller
+  /api/cases/{caseId}/hand-raises:
+    get:
+      description: "GET /api/cases/{caseId}/hand-raises: the invited agents that currently\
+        \ have their hand up, oldest first. The same list is pushed on the `case-hand-raises`\
+        \ frame of the collaborative event stream."
+      operationId: listHandRaisesCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseHandRaiseItem"
+          description: OK
+      summary: List the hands raised in a case
+      tags:
+      - case-agent-room-controller
+  /api/cases/{caseId}/hand-raises/{agentName}:
+    delete:
+      description: "DELETE /api/cases/{caseId}/hand-raises/{agentName}: lowers the\
+        \ hand without hearing the agent. The observer does not raise the same point\
+        \ again unless something new contradicts it. Idempotent: 204 whether the hand\
+        \ was up or not."
+      operationId: dismissHandRaiseCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: agentName
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+      summary: Dismiss a raised hand
+      tags:
+      - case-agent-room-controller
+  /api/cases/{caseId}/hand-raises/{agentName}/yield-floor:
+    post:
+      description: "POST /api/cases/{caseId}/hand-raises/{agentName}/yield-floor:\
+        \ starts a normal agent turn, under the identity and the cost budget of the\
+        \ caller, on the point the agent raised. The message that opens the turn carries\
+        \ `sessionContext.handRaise` ({agentName, reason, invitedBy, instructions}).\
+        \ Needs Case WRITE (404 otherwise). 409 when the agent has no hand up, when\
+        \ the case is terminated or when a turn is already active (the hand then stays\
+        \ up), 400 when the agent is not available to the caller."
+      operationId: yieldFloorCaseAgentRoom
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: agentName
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/YieldFloorRequest"
+      responses:
+        "202":
+          description: Accepted
+      summary: Give the floor to the agent that raised its hand
+      tags:
+      - case-agent-room-controller
   /api/cases/{caseId}/interrupt:
     post:
       description: "POST /api/cases/{caseId}/interrupt — interrupt the current agent\
@@ -1781,6 +2013,29 @@ paths:
         "200":
           description: OK
       summary: Add a message
+      tags:
+      - case-controller
+  /api/cases/{caseId}/messages/{eventId}:
+    delete:
+      description: Hard-deletes one message of an idle case.
+      operationId: deleteMessageCase
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: eventId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      summary: Delete a message
       tags:
       - case-controller
   /api/cases/{caseId}/read:
@@ -2274,15 +2529,16 @@ paths:
   /api/cases/{id}/continue:
     post:
       description: "POST /api/cases/{id}/continue: creates a new case in the target\
-        \ namespace that holds the conversation of this one as transcript.md and starts\
-        \ with a handoff message answered by the default agent of that namespace.\
-        \ The source case is not modified. 400 when the target is the namespace of\
-        \ the case, 403 without write access to the case, as a guest of it or without\
-        \ read access to the target, 404 for an unknown target namespace, 409 when\
-        \ caseId designates another case or, with includeFiles, when the files of\
-        \ the case are not available right now, 422 when the files to copy exceed\
-        \ the 50 MB limit (nothing is created). With includeFiles the files of the\
-        \ case (never repo/) are copied and listed in transcript.md."
+        \ namespace (the namespace of the case or another one the caller can read)\
+        \ that holds the conversation of this one as transcript.md and starts with\
+        \ a handoff message answered by the default agent of that namespace. The source\
+        \ case is not modified. 400 for an invalid body, 403 without write access\
+        \ to the case, as a guest of it or without read access to the target, 404\
+        \ for an unknown target namespace, 409 when caseId designates another case\
+        \ or, with includeFiles, when the files of the case are not available right\
+        \ now, 422 when the files to copy exceed the 50 MB limit (nothing is created).\
+        \ With includeFiles the files of the case (never repo/) are copied and listed\
+        \ in transcript.md."
       operationId: continueCaseCaseContinuation
       parameters:
       - in: path
@@ -2304,7 +2560,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Case"
           description: OK
-      summary: Continue a case in another namespace
+      summary: Continue a case in a new case
       tags:
       - case-continuation-controller
   /api/cases/{id}/model:
@@ -2624,6 +2880,27 @@ paths:
           description: OK
       tags:
       - integration-config-controller
+  /api/integration-configs/{id}/discard-copy:
+    post:
+      operationId: integrationConfigDiscardCopyConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileWriteResult"
+          description: OK
+      summary: "Delete the database copy of an integration that overrides a file:\
+        \ AgentOS reads the file again"
+      tags:
+      - config-file-controller
   /api/integration-configs/{id}/export:
     get:
       description: "Returns the integration config as a downloadable YAML file, ready\
@@ -2653,6 +2930,74 @@ paths:
       summary: Export an IntegrationConfig as a YAML file
       tags:
       - integration-config-controller
+  /api/integration-configs/{id}/file:
+    get:
+      operationId: integrationConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: byte
+          description: OK
+      summary: "Download an integration that overrides a file, as that file"
+      tags:
+      - config-file-controller
+  /api/integration-configs/{id}/file-diff:
+    get:
+      operationId: integrationConfigFileDiff
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileDiff"
+          description: OK
+      summary: Compare an integration that overrides a file with that file
+      tags:
+      - config-file-controller
+  /api/integration-configs/{id}/write-to-file:
+    post:
+      operationId: integrationConfigWriteToFileConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfigFileWriteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileWriteResult"
+          description: OK
+      summary: "Write an integration that overrides a file to that file, then delete\
+        \ the database copy"
+      tags:
+      - config-file-controller
   /api/integration-types:
     get:
       operationId: listTypesIntegrationType
@@ -3001,6 +3346,43 @@ paths:
       summary: Stream namespace case-list updates via SSE
       tags:
       - sse
+  /api/namespaces/{namespaceId}/config-files:
+    get:
+      description: "One entry per agent, integration, skill and prompt file of the\
+        \ namespace's configPath, with whether AgentOS reads the file (FILE) or a\
+        \ database copy of the same name that masks it (OVERRIDDEN). Empty when the\
+        \ namespace has no configPath."
+      operationId: listConfigFiles
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Only the files of this kind. Every kind when omitted.
+        in: query
+        name: kind
+        required: false
+        schema:
+          type: string
+          enum:
+          - AGENT
+          - PROMPT
+          - INTEGRATION
+          - SKILL
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ConfigFile"
+          description: OK
+      summary: List the config files of a namespace
+      tags:
+      - config-file-controller
   /api/namespaces/{namespaceId}/default-agent:
     get:
       operationId: getNamespaceDefaultAgent
@@ -3041,6 +3423,40 @@ paths:
           description: No Content
       tags:
       - namespace-controller
+  /api/namespaces/{namespaceId}/effective-settings:
+    get:
+      operationId: getNamespaceEffectiveSettings
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: agentName
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: modelName
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: reasoningEffort
+        required: false
+        schema:
+          $ref: "#/components/schemas/ReasoningEffort"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EffectiveSettings"
+          description: OK
+      tags:
+      - namespace-effective-settings-controller
   /api/namespaces/{namespaceId}/files:
     delete:
       description: "DELETE /api/namespaces/{namespaceId}/files — delete a file from\
@@ -3531,6 +3947,25 @@ paths:
       summary: "The caller's inbox: unread first, then newest first"
       tags:
       - notifications
+  /api/notifications/inbox/delete:
+    post:
+      operationId: deleteNotifications
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationDeleteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationDeleteResult"
+          description: OK
+      summary: Deletes notifications of the caller; ids of anyone else are ignored
+      tags:
+      - notifications
   /api/notifications/inbox/read-all:
     post:
       operationId: markAllNotificationsRead
@@ -3555,6 +3990,26 @@ paths:
                 $ref: "#/components/schemas/NotificationUnreadCount"
           description: OK
       summary: "Number of unread, unexpired notifications of the caller"
+      tags:
+      - notifications
+  /api/notifications/inbox/{id}:
+    get:
+      operationId: getNotification
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationItem"
+          description: OK
+      summary: One of the caller's notifications; 404 for anyone else's
       tags:
       - notifications
   /api/notifications/inbox/{id}/read:
@@ -3994,6 +4449,27 @@ paths:
           description: OK
       tags:
       - prompt-controller
+  /api/prompts/{id}/discard-copy:
+    post:
+      operationId: promptDiscardCopyConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileWriteResult"
+          description: OK
+      summary: "Delete the database copy of a prompt that overrides a file: AgentOS\
+        \ reads the file again"
+      tags:
+      - config-file-controller
   /api/prompts/{id}/export:
     get:
       description: "Returns the prompt as a downloadable YAML file, ready to be placed\
@@ -4028,6 +4504,47 @@ paths:
       summary: Export a Prompt as a YAML file
       tags:
       - prompt-controller
+  /api/prompts/{id}/file:
+    get:
+      operationId: promptFileConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: byte
+          description: OK
+      summary: "Download a prompt that overrides a file, as that file"
+      tags:
+      - config-file-controller
+  /api/prompts/{id}/file-diff:
+    get:
+      operationId: promptFileDiffConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileDiff"
+          description: OK
+      summary: Compare a prompt that overrides a file with that file
+      tags:
+      - config-file-controller
   /api/prompts/{id}/translations/{languageCode}:
     post:
       description: "Returns the translated content list (same indices as `content`).\
@@ -4067,6 +4584,33 @@ paths:
       summary: Translate prompt content into a target language
       tags:
       - prompt-controller
+  /api/prompts/{id}/write-to-file:
+    post:
+      operationId: promptWriteToFileConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfigFileWriteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileWriteResult"
+          description: OK
+      summary: "Write a prompt that overrides a file to that file, then delete the\
+        \ database copy"
+      tags:
+      - config-file-controller
   /api/scheduled-prompts:
     post:
       operationId: createScheduledPrompt
@@ -4244,6 +4788,26 @@ paths:
       summary: Enable a scheduled prompt (idempotent)
       tags:
       - scheduled-prompt-controller
+  /api/scheduled-prompts/{id}/run:
+    post:
+      operationId: runNowScheduledPrompt
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledPromptRun"
+          description: Accepted
+      summary: "Start one run of a scheduled prompt now, outside its schedule"
+      tags:
+      - scheduled-prompt-controller
   /api/skills:
     post:
       operationId: createSkill
@@ -4403,6 +4967,121 @@ paths:
       summary: Update a Skill
       tags:
       - skill-controller
+  /api/skills/{id}/discard-copy:
+    post:
+      operationId: skillDiscardCopyConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileWriteResult"
+          description: OK
+      summary: "Delete the database copy of a skill that overrides a file: AgentOS\
+        \ reads the file again"
+      tags:
+      - config-file-controller
+  /api/skills/{id}/export:
+    get:
+      description: "Returns the skill (persisted or filesystem-backed) as a downloadable\
+        \ YAML file with its name, description, body and resources. Requires READ\
+        \ on the skill."
+      operationId: exportSkill
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+            application/yaml:
+              schema:
+                type: string
+          description: OK
+      summary: Export a Skill as a YAML file
+      tags:
+      - skill-controller
+  /api/skills/{id}/file:
+    get:
+      operationId: skillFileConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: byte
+          description: OK
+      summary: "Download a skill that overrides a file, as a zip of its folder"
+      tags:
+      - config-file-controller
+  /api/skills/{id}/file-diff:
+    get:
+      operationId: skillFileDiffConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileDiff"
+          description: OK
+      summary: Compare a skill that overrides a file with that file
+      tags:
+      - config-file-controller
+  /api/skills/{id}/write-to-file:
+    post:
+      operationId: skillWriteToFileConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfigFileWriteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileWriteResult"
+          description: OK
+      summary: "Write a skill that overrides a file to its folder, then delete the\
+        \ database copy"
+      tags:
+      - config-file-controller
   /api/tools:
     get:
       operationId: listToolInvoke
@@ -5043,6 +5722,10 @@ components:
         createdOn:
           type: string
           format: date-time
+        delegationModels:
+          type: array
+          items:
+            type: string
         delegationTimeoutSeconds:
           type: integer
           format: int32
@@ -5585,6 +6268,14 @@ components:
         id:
           type: string
           format: uuid
+        invitedAgentNames:
+          type: array
+          description: "Names of the agents invited into the case as silent observers,\
+            \ who raise their hand when they spot a risk. Empty when nobody is invited.\
+            \ Read-only: ignored on create and update, changed through PUT /api/cases/{caseId}/agents\
+            \ only."
+          items:
+            type: string
         lastMessageAt:
           type: string
           format: date-time
@@ -5704,6 +6395,7 @@ components:
           - CaseUpdatedEvent
           - SubCaseStartedEvent
           - SubCaseFinishedEvent
+          - MessageDeletedEvent
       required:
       - caseId
       - id
@@ -5746,6 +6438,37 @@ components:
       required:
       - acknowledgedNamespaceRisk
       - externalId
+    CaseHandRaiseItem:
+      type: object
+      properties:
+        agentName:
+          type: string
+          description: Exact name of the agent that raised its hand.
+        raisedAt:
+          type: string
+          format: date-time
+          description: When the hand was first raised.
+        reason:
+          type: string
+          description: "One concise sentence, in the language of the conversation,\
+            \ saying why."
+      required:
+      - agentName
+      - raisedAt
+      - reason
+    CaseInvitedAgentItem:
+      type: object
+      properties:
+        description:
+          type: string
+          description: "Description of the agent, read from its configuration. Null\
+            \ when the agent has none, or when it is no longer available in the namespace\
+            \ of the case."
+        name:
+          type: string
+          description: "Exact name of the agent, as in its configuration."
+      required:
+      - name
     CaseModelRequest:
       type: object
       properties:
@@ -5955,6 +6678,174 @@ components:
       required:
       - path
       - remove
+    ConfigFile:
+      type: object
+      description: A config file of a namespace's configPath. A config of the namespace
+        that appears in no entry lives only in the database.
+      properties:
+        configId:
+          type: string
+          format: uuid
+          description: "Id of the config AgentOS uses under this name, as the lists\
+            \ return it: the file's own id when the state is FILE, the database copy's\
+            \ when it is OVERRIDDEN."
+        kind:
+          type: string
+          enum:
+          - AGENT
+          - PROMPT
+          - INTEGRATION
+          - SKILL
+        modified:
+          type: boolean
+          description: "OVERRIDDEN only: true when the database copy differs from\
+            \ the file, compared field by field in the file format (formatting and\
+            \ comments of the file are not compared)."
+        name:
+          type: string
+          description: Name of the config the file defines.
+        path:
+          type: string
+          description: "Path of the file relative to the namespace's configPath, with\
+            \ '/' separators."
+          example: agents/coday.yaml
+        state:
+          type: string
+          enum:
+          - FILE
+          - OVERRIDDEN
+      required:
+      - configId
+      - kind
+      - name
+      - path
+      - state
+    ConfigFileDiff:
+      type: object
+      description: "A database copy and the file it masks, both rendered in the file\
+        \ format, so that only the differences AgentOS acts on show."
+      properties:
+        alsoReadBy:
+          type: array
+          description: "Names of the other namespaces that read the same configPath:\
+            \ writing the file changes them too."
+          items:
+            type: string
+        cannotDiscard:
+          type: array
+          description: "Why the copy cannot be discarded now: what deleting it would\
+            \ delete with it. Empty when it can."
+          items:
+            type: string
+        cannotWrite:
+          type: array
+          description: "Why the copy cannot be written to its file now, in words for\
+            \ the user: the notes, a credential in clear, and what deleting the copy\
+            \ would delete with it. Empty when write-to-file is possible."
+          items:
+            type: string
+        configId:
+          type: string
+          format: uuid
+          description: Id of the database copy.
+        files:
+          type: array
+          description: "One entry per file: the file itself, plus the resources of\
+            \ a skill."
+          items:
+            $ref: "#/components/schemas/ConfigFileDiffEntry"
+        hash:
+          type: string
+          description: "Hash of the file as AgentOS read it and of the copy, to send\
+            \ back with write-to-file: the write is refused when either changed since."
+        kind:
+          type: string
+          enum:
+          - AGENT
+          - PROMPT
+          - INTEGRATION
+          - SKILL
+        modified:
+          type: boolean
+        name:
+          type: string
+        notes:
+          type: array
+          description: "What of the database copy its file cannot hold, in words for\
+            \ the user."
+          items:
+            type: string
+        path:
+          type: string
+          description: Path of the masked file relative to the namespace's configPath.
+        unread:
+          type: array
+          description: "Fields of the file that AgentOS does not read (a key of another\
+            \ tool, a frontmatter field, a description AgentOS shortens): writing\
+            \ the copy over the file removes them."
+          items:
+            type: string
+      required:
+      - alsoReadBy
+      - cannotDiscard
+      - cannotWrite
+      - configId
+      - files
+      - hash
+      - kind
+      - modified
+      - name
+      - notes
+      - path
+      - unread
+    ConfigFileDiffEntry:
+      type: object
+      properties:
+        configContent:
+          type: string
+          description: The database copy in the file format. Null when the copy has
+            no such file.
+        fileContent:
+          type: string
+          description: "The file as AgentOS reads it, in the file format. Null when\
+            \ there is no such file."
+        path:
+          type: string
+          description: Path relative to the namespace's configPath.
+      required:
+      - path
+    ConfigFileWriteRequest:
+      type: object
+      properties:
+        expectedHash:
+          type: string
+          description: "The hash of the diff the user looked at: the write is refused\
+            \ if the file or the copy changed since."
+          minLength: 1
+      required:
+      - expectedHash
+    ConfigFileWriteResult:
+      type: object
+      properties:
+        copyDeleted:
+          type: boolean
+          description: "True when the database copy is deleted, so that AgentOS reads\
+            \ the file again."
+        message:
+          type: string
+          description: "When the copy could not be deleted: what happened, in words\
+            \ for the user."
+        path:
+          type: string
+          description: Path of the file relative to the namespace's configPath.
+        written:
+          type: boolean
+          description: "False when nothing had to be written: the copy already said\
+            \ the same as its file, or it was discarded."
+      required:
+      - copyDeleted
+      - path
+      - written
     ConfigOperationResultDto:
       type: object
       properties:
@@ -6211,6 +7102,33 @@ components:
       - outputTokens
       - totalTokens
       - unknownCostCount
+    EffectiveSettings:
+      type: object
+      description: The settings the next message runs with; every field is null when
+        it does not resolve.
+      properties:
+        agentName:
+          type: string
+          description: The agent that answers.
+        apiModelName:
+          type: string
+          description: The API name of the model; null when no model resolves.
+        effortApplies:
+          type: boolean
+          description: "False when the provider takes no reasoning effort (Anthropic,\
+            \ Gemini)."
+        modelAlias:
+          type: string
+          description: "The alias of the model, when it has one."
+        reasoningEffort:
+          $ref: "#/components/schemas/ReasoningEffort"
+          description: The level the provider receives; null when none is sent.
+        requestedReasoningEffort:
+          $ref: "#/components/schemas/ReasoningEffort"
+          description: "The level asked, the case's else the model's; null for the\
+            \ provider default."
+      required:
+      - effortApplies
     EnrichmentPhaseTrace:
       type: object
       properties:
@@ -6258,6 +7176,11 @@ components:
       - $ref: "#/components/schemas/CaseEvent"
       - type: object
         properties:
+          errorCode:
+            type: string
+          httpStatus:
+            type: integer
+            format: int32
           message:
             type: string
       required:
@@ -6917,6 +7840,28 @@ components:
           type: string
       required:
       - type
+    MessageDeletedEvent:
+      allOf:
+      - $ref: "#/components/schemas/CaseEvent"
+      - type: object
+        properties:
+          deletedEventIds:
+            type: array
+            items:
+              type: string
+              format: uuid
+          messageId:
+            type: string
+            format: uuid
+      required:
+      - caseId
+      - deletedEventIds
+      - id
+      - messageId
+      - metadata
+      - namespaceId
+      - timestamp
+      - type
     MessageEvent:
       allOf:
       - $ref: "#/components/schemas/CaseEvent"
@@ -7058,6 +8003,9 @@ components:
           - PREPARING
           - READY
           - FAILED
+        gitRootPath:
+          type: string
+          description: "Git root expression as saved, possibly starting with {{NAMESPACE_CONFIG_PATH}}"
         lastFetchedAt:
           type: string
           format: date-time
@@ -7065,6 +8013,14 @@ components:
           type: string
         repositoryUrl:
           type: string
+        resolvedGitRootPath:
+          type: string
+          description: Absolute Git root the expression resolves to now. Null when
+            none is set or it cannot be resolved
+        resolvedWorktreesPath:
+          type: string
+          description: Absolute folder that holds the case worktrees (the default
+            when worktreesPath is not set). Null when it cannot be resolved
         serviceAuthSettingId:
           type: string
           format: uuid
@@ -7072,6 +8028,10 @@ components:
           type: string
         setupCommand:
           type: string
+        worktreesPath:
+          type: string
+          description: Worktrees folder expression as saved. Null when the default
+            is used
       required:
       - associated
       - autoWorktreeForRootCases
@@ -7080,6 +8040,14 @@ components:
       properties:
         autoWorktreeForRootCases:
           type: boolean
+        gitRootPath:
+          type: string
+          description: "Git root of the main clone of the repository on the server:\
+            \ an absolute path, or one starting with {{NAMESPACE_CONFIG_PATH}} (for\
+            \ example {{NAMESPACE_CONFIG_PATH}}/..). Entered by the admin, never computed.\
+            \ Must contain a .git, and contain the namespace's config path when it\
+            \ has one. Without it no new case gets a worktree, even with autoWorktreeForRootCases\
+            \ on."
         mainBranch:
           type: string
         repositoryUrl:
@@ -7098,6 +8066,11 @@ components:
             \ sent. Wins when both are sent."
         setupCommand:
           type: string
+        worktreesPath:
+          type: string
+          description: "Folder that holds the case worktrees, same syntax as gitRootPath,\
+            \ never inside the Git root. Defaults to '<parent of the Git root>/<Git\
+            \ root folder name>-worktrees'."
       required:
       - autoWorktreeForRootCases
       - repositoryUrl
@@ -7401,6 +8374,24 @@ components:
       - code
       - field
       - message
+    NotificationDeleteRequest:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - ids
+    NotificationDeleteResult:
+      type: object
+      properties:
+        deleted:
+          type: integer
+          format: int32
+      required:
+      - deleted
     NotificationEntity:
       type: object
       properties:
@@ -7430,6 +8421,10 @@ components:
         readAt:
           type: string
           format: date-time
+        resolvedAt:
+          type: string
+          format: date-time
+          description: Set when the action asked for was done.
         title:
           type: string
           description: Label of the type; the type id when the type is no longer registered.
@@ -8076,15 +9071,22 @@ components:
             - FRIDAY
             - SATURDAY
             - SUNDAY
+        interval:
+          type: integer
+          format: int32
         timeUtc:
           type: string
         unit:
           type: string
           enum:
+          - MINUTE
+          - HOUR
+          - DAY
           - WEEK
           - MONTH
       required:
       - days
+      - interval
       - timeUtc
       - unit
     RewindCaseRequest:
@@ -8218,6 +9220,28 @@ components:
           - string
           - "null"
           format: uuid
+    ScheduledPromptRun:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        scheduledFor:
+          type: string
+          format: date-time
+        scheduledPromptId:
+          type: string
+          format: uuid
+        status:
+          type: string
+        trigger:
+          type: string
+      required:
+      - id
+      - scheduledFor
+      - scheduledPromptId
+      - status
+      - trigger
     ScheduledPromptSearchRequest:
       type: object
       properties:
@@ -8613,6 +9637,19 @@ components:
           format: int64
       required:
       - unreadCount
+    UpdateCaseAgentsRequest:
+      type: object
+      properties:
+        agentNames:
+          type: array
+          description: "The complete list of invited agents, by exact name. Replaces\
+            \ the current one: an empty list empties the room. Duplicates are ignored,\
+            \ at most 10 agents, each of them must be available to the caller in the\
+            \ namespace of the case."
+          items:
+            type: string
+      required:
+      - agentNames
     UsageAggregate:
       type: object
       properties:
@@ -8975,3 +10012,10 @@ components:
           type: boolean
       required:
       - acknowledgeSetupReplay
+    YieldFloorRequest:
+      type: object
+      properties:
+        guidance:
+          type: string
+          description: "Optional guidance of the person giving the floor, appended\
+            \ to the message that invites the agent."

@@ -1,5 +1,6 @@
 package io.whozoss.factory.workspace
 
+import io.whozoss.factory.environment.port.BoundedGitCommandRunner
 import io.whozoss.factory.environment.port.GitCommandResult
 import io.whozoss.factory.environment.port.GitCommandRunner
 import io.whozoss.factory.persistence.TenantScope
@@ -14,6 +15,12 @@ class RunWorktreeResolverTest {
     @TempDir lateinit var temp: Path
     private val scope = TenantScope("org", "ws")
     private val head = "a".repeat(40)
+    private fun git(vararg args: String): String {
+        val process = ProcessBuilder(listOf("git", "-C", temp.toString()) + args).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() == 0) { output }
+        return output.trim()
+    }
     private fun resolver(
         snapshot: WorkspaceSnapshot?, branch: String = "factory/ticket", enabled: Boolean = true,
         ancestor: Boolean = true,
@@ -98,6 +105,30 @@ class RunWorktreeResolverTest {
         assertThatThrownBy { resolver(snapshot.copy(worktreePath = temp.resolve("missing").toString())).resolve(scope, "run", temp) }
             .hasMessageContaining("CODE_WORKSPACE_INVALID")
     }
+    @Test fun `existing branch forked before baseCommit binds but unrelated history is refused`() {
+        git("init", "-b", "main")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "fork")
+        git("branch", "work/forge/1948-x")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "advance")
+        val base = git("rev-parse", "HEAD")
+        git("switch", "work/forge/1948-x")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "agent work")
+        val agentHead = git("rev-parse", "HEAD")
+        val snapshot = WorkspaceSnapshot(WorkspaceStatus.READY, temp.toString(), environmentId = "env", namespaceId = "ns", caseId = "case", baseCommit = base)
+        val port = object : WorkspaceStatePort {
+            override fun latestForWorkflow(scope: TenantScope, workflowId: String) = snapshot
+        }
+        val properties = WorkspaceProperties()
+        val resolver = RunWorktreeResolver(WorkspaceStateWaiter(port, properties), BoundedGitCommandRunner(), properties)
+        val binding = resolver.resolveBinding(scope, "wf", temp)
+        assertThat(binding.branch).isEqualTo("work/forge/1948-x")
+        assertThat(binding.head).isEqualTo(agentHead)
+
+        git("switch", "--orphan", "foreign")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "unrelated")
+        assertThatThrownBy { resolver.resolveBinding(scope, "wf", temp) }
+            .hasMessageContaining("CODE_WORKSPACE_HEAD_MISMATCH")
+    }
     @Test fun `workspace preparation is waited for before binding`() {
         val snapshot = ready()
         var polls = 0
@@ -108,6 +139,21 @@ class RunWorktreeResolverTest {
         val waiter = WorkspaceStateWaiter(port, WorkspaceProperties(readyPollIntervalMs = 1))
         assertThat(waiter.awaitWorkspaceReady(scope, "run")?.worktreePath).isEqualTo(snapshot.worktreePath)
         assertThat(polls).isEqualTo(2)
+    }
+    @Test fun `unmounted worktree binds remotely only for read only checks`() {
+        val path = temp.resolve("missing/tree")
+        val snapshot = WorkspaceSnapshot(WorkspaceStatus.READY, path.toString(), environmentId = "env", namespaceId = "ns", caseId = "case")
+        val port = object : WorkspaceStatePort { override fun latestForWorkflow(scope: TenantScope, workflowId: String) = snapshot }
+        val remoteResolver = RunWorktreeResolver(WorkspaceStateWaiter(port), GitCommandRunner { _, _ -> error("git must not run") })
+        val binding = remoteResolver.resolveBinding(scope, "wf", temp, "ns", expectedCaseId = "case", allowUnmountedWorktree = true)
+        assertThat(binding.provenance).isEqualTo(RunWorktreeResolver.REMOTE_PROVENANCE)
+        assertThat(binding.root).isEqualTo(path)
+        assertThat(binding.branch).isNull()
+        assertThat(binding.head).isNull()
+        assertThatThrownBy { remoteResolver.resolveBinding(scope, "wf", temp) }.hasMessageContaining("CODE_WORKSPACE_INVALID")
+        assertThatThrownBy { remoteResolver.resolveBinding(scope, "wf", temp, "other", allowUnmountedWorktree = true) }.hasMessageContaining("namespace mismatch")
+        val mounted = ready()
+        assertThat(resolver(mounted).resolveBinding(scope, "wf", temp, allowUnmountedWorktree = true).branch).isEqualTo("factory/ticket")
     }
     @Test fun `failed workspace never falls back`() {
         assertThatThrownBy { resolver(WorkspaceSnapshot(WorkspaceStatus.FAILED)).resolve(scope, "run", temp) }

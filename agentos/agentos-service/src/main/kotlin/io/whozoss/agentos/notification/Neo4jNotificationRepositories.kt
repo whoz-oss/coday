@@ -52,6 +52,20 @@ open class Neo4jNotificationRepository(
     override fun findDeliveries(notificationId: UUID): List<NotificationDelivery> =
         deliveryNodeRepository.findByNotificationId(notificationId.toString()).map { it.toDomain() }
 
+    override fun findVisible(
+        userId: UUID,
+        id: UUID,
+        now: Instant,
+    ): Notification? =
+        notificationNodeRepository.findVisible(userId.toString(), id.toString(), now)?.toDomain(objectMapper)
+
+    @Transactional
+    override fun resolveByIdempotencyKey(
+        idempotencyKey: String,
+        now: Instant,
+    ): List<Notification> =
+        notificationNodeRepository.resolveByIdempotencyKey(idempotencyKey, now).map { it.toDomain(objectMapper) }
+
     override fun findInbox(
         userId: UUID,
         now: Instant,
@@ -81,6 +95,20 @@ open class Neo4jNotificationRepository(
         userId: UUID,
         now: Instant,
     ): Int = notificationNodeRepository.markAllRead(userId.toString(), now)
+
+    @Transactional
+    override fun softDelete(
+        userId: UUID,
+        ids: Collection<UUID>,
+        now: Instant,
+    ): List<UUID> =
+        when {
+            ids.isEmpty() -> emptyList()
+            else ->
+                notificationNodeRepository
+                    .softDelete(userId.toString(), ids.map { it.toString() }, now)
+                    .map { UUID.fromString(it) }
+        }
 
     @Transactional
     override fun deleteExpired(

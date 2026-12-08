@@ -157,6 +157,30 @@ class Neo4jWorktreeExecutionOccupancyRepository(
         }
     }
 
+    /** Compare ownership under the lock and commit any release with the retry. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun releaseIfOwnedJoiningTransaction(
+        scope: TenantScope,
+        resourceIdentity: String,
+        ownerKind: String,
+        ownerId: String,
+        generation: Long,
+    ): Boolean {
+        requireUniqueConstraint()
+        requireNoActiveLegacyOccupancy()
+        val id = occupancyId(resourceIdentity)
+        if (!tryLockExisting(id)) return false
+        val current = readRequired(id)
+        if (current.status != WorktreeExecutionOccupancyStatus.ACTIVE || current.ownerScope != scope ||
+            current.ownerKind != ownerKind || current.ownerId != ownerId || current.generation != generation
+        ) return false
+        client.query(
+            "MATCH (o:WorktreeExecutionOccupancy {id: \$id}) " +
+                "SET o.status='released' RETURN o.id AS id",
+        ).bind(id).to("id").fetch().one().orElseThrow()
+        return true
+    }
+
     fun find(resourceIdentity: String): WorktreeExecutionOccupancy? = readById(occupancyId(resourceIdentity))
 
     private fun requireNoActiveLegacyOccupancy() {
@@ -212,14 +236,15 @@ class Neo4jWorktreeExecutionOccupancyRepository(
     }
 
     private fun lockExisting(id: String) {
+        if (!tryLockExisting(id)) throw WorktreeExecutionOccupancyStaleRelease("No worktree occupancy exists")
+    }
+
+    private fun tryLockExisting(id: String): Boolean =
         client.query(
             "MATCH (o:WorktreeExecutionOccupancy {id:\$id}) " +
                 "SET o.technicalLock=coalesce(o.technicalLock,0)+1 " +
                 "RETURN o.technicalLock AS technicalLock",
-        ).bind(id).to("id").fetch().one().orElseThrow {
-            WorktreeExecutionOccupancyStaleRelease("No worktree occupancy exists")
-        }
-    }
+        ).bind(id).to("id").fetch().one().isPresent
 
     private fun readRequired(id: String): WorktreeExecutionOccupancy =
         readById(id) ?: error("Occupancy disappeared after lock")

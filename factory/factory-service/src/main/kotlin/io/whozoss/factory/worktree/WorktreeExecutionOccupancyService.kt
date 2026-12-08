@@ -23,7 +23,7 @@ data class WorktreeExecutionOccupancyHandle(
     val generation: Long,
 )
 
-/** Resolves one persisted local environment and acquires its physical-worktree occupation before side effects. */
+/** Resolves one persisted environment, mounted or remote, and acquires its worktree occupation before side effects. */
 @Service
 class WorktreeExecutionOccupancyService(
     private val environments: WorkEnvironmentRepository,
@@ -145,6 +145,13 @@ class WorktreeExecutionOccupancyService(
             handle.generation,
         )
     }
+
+    fun releaseCodeOwnerInCurrentTransaction(
+        scope: TenantScope,
+        resourceIdentity: String,
+        ownerId: String,
+        generation: Long,
+    ): Boolean = occupations.releaseIfOwnedJoiningTransaction(scope, resourceIdentity, "code", ownerId, generation)
 
     /** Releases only the exact durable acquisition captured by an attempt. */
     fun releaseOwned(handle: WorktreeExecutionOccupancyHandle): Boolean = try {

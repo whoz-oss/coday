@@ -8,103 +8,114 @@
   box-sizing: border-box;
   width: min(20rem, 100%);
   max-width: 100%;
-  padding: 0.75rem 0.75rem 0.5rem;
+  padding: 0.5rem 0 0.5rem;
   color: var(--color-text);
   font-family: var(--font-body);
 }
 
-.model-effort__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.5rem;
+.model-effort__search-box {
+  position: relative;
+  margin: 0 0.75rem 0.5rem;
 }
 
-.model-effort__titles {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-width: 0;
-}
-
-// The effort, large, in the accent colour: it is what the slider sets.
-.model-effort__title {
-  font-size: t.$text-title;
-  font-weight: 600;
-  line-height: 1.2;
-  color: var(--color-accent);
-}
-
-// The model, under it, is a button: it opens the list.
-.model-effort__model {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.15rem;
-  max-width: 100%;
-  min-height: 24px;
-  margin: 0;
-  padding: 0 0.25rem 0 0;
-  border: 0;
-  border-radius: var(--radius-sm, 0);
-  background: transparent;
+.model-effort__search-icon {
+  position: absolute;
+  top: 50%;
+  left: 0.5rem;
+  transform: translateY(-50%);
+  font-size: 18px;
   color: var(--color-text-secondary);
-  cursor: pointer;
+  pointer-events: none;
+}
+
+// The field: full width, 40px tall, the accent on focus.
+.model-effort__search {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  margin: 0;
+  padding: 0 0.75rem 0 2rem;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-sm, 0);
+  background: var(--color-surface);
+  color: var(--color-text);
   font: inherit;
   font-size: t.$text-body;
 
-  &:hover {
-    color: var(--color-text);
+  &::placeholder {
+    color: var(--color-text-secondary);
+    opacity: 1;
   }
 
+  &:focus,
   &:focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 1px;
+    outline: none;
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 1px var(--color-accent);
   }
 }
 
-.model-effort__model-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.model-effort__empty {
+  margin: 0;
+  padding: 0.75rem;
+  color: var(--color-text-secondary);
+  font-size: t.$text-body;
+  text-align: center;
 }
 
-.model-effort__chevron {
-  flex: none;
-  font-size: 18px;
+// The effort block, under the list: the head (name, level) and the reset share the first row; the reset follows the
+// slider in the DOM so that Tab reaches the slider first.
+.model-effort__effort {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    'head reset'
+    'slider slider'
+    'scale scale';
+  align-items: center;
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.75rem 0;
+  border-top: 1px solid var(--color-divider);
+
+  &--disabled {
+    opacity: 0.4;
+  }
+}
+
+.model-effort__effort-head {
+  grid-area: head;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.model-effort__effort-name {
+  color: var(--color-text-secondary);
+  font-size: t.$text-body;
+}
+
+// The effort in use, in the accent colour: it is what the slider sets.
+.model-effort__level {
+  color: var(--color-accent);
+  font-size: t.$text-heading;
+  font-weight: 600;
+}
+
+.model-effort__reset {
+  grid-area: reset;
 }
 
 .model-effort__slider {
-  margin-top: 0.5rem;
+  grid-area: slider;
+  margin-top: 0.25rem;
 }
 
 .model-effort__scale {
+  grid-area: scale;
   display: flex;
   justify-content: space-between;
   padding: 0 0.25rem;
   color: var(--color-text-secondary);
   font-size: t.$text-micro;
-}
-
-.model-effort__note {
-  margin: 0.5rem 0 0;
-  color: var(--color-text-secondary);
-  font-size: t.$text-small;
-}
-
-.model-effort__models-head {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  margin: -0.25rem 0 0.25rem -0.25rem;
-}
-
-.model-effort__models-title {
-  font-size: t.$text-heading;
-  font-weight: 600;
-}
-
-// The list owns its scrolling: its height follows the host (a bottom sheet is taller than a popover).
-ds-option-list {
-  margin: 0 -0.75rem -0.5rem;
 }

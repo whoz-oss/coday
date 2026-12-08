@@ -10,7 +10,7 @@ The existing message endpoint supports explicit, opt-in team discussion without 
 {"content":"Let's agree on the proposal first.","mode":"HUMAN"}
 ```
 
-HUMAN persists the authenticated user's MessageEvent and broadcasts it on the case event stream. It does not resolve prompts, select an agent, launch a run, generate an AI title, answer a pending agent question, or interrupt an active agent. A recognized person mention in the message still emits the existing best-effort live mention signal; it does not turn the message into an agent invocation.
+HUMAN persists the authenticated user's MessageEvent and broadcasts it on the case event stream. It does not resolve prompts, select an agent, launch a run, generate an AI title, answer a pending agent question, or interrupt an active agent. A person mentioned with `@handle` gets a `case.mention` notification in their inbox (shown by the Companion when it is open); it does not turn the message into an agent invocation.
 
 ```json
 {"content":"@researcher Summarize our discussion.","mode":"AGENT","agentName":"researcher"}
@@ -35,6 +35,8 @@ Posting a `HUMAN` message requires Case READ (a direct ADMIN or MEMBER relation 
 ### Guests
 
 A case can be shared with a user who holds no role on its namespace (`POST /api/cases/{caseId}/guests`, after an explicit acknowledgement of the namespace risk). That user is a *guest*: computed, not stored (no relation on the namespace, and not a super-admin; `MemberItem.guest`). A guest is always a case MEMBER, never ADMIN, so they never hold Case WRITE: they can read the conversation and the case files and post `HUMAN` messages, but cannot start an agent turn, answer an agent question, re-run, rewind, upload, or ask a side question (`/btw`, refused with 403). Namespace files stay out of reach (Namespace READ is required). Anything the agents took from the namespace files and wrote into the conversation or the case files is visible to a guest: this is the risk the invitation warns about.
+
+An agent can invite a guest with the `ShareCase` tool of the `CASE` integration. The tool shares nothing at first: it suspends the run on a question to the requesting user, written by the server, that names the case and the guest and states the same risk. Only that user's "Share with guest" answer, followed by the agent's identical call (within 30 minutes and before the user's next message), grants the MEMBER role.
 
 ## Compatibility limits
 

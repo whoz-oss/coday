@@ -35,6 +35,8 @@ data class ScheduledPromptRunNode(
     val attempt: Int = 0,
     val finishedAt: Instant? = null,
     val error: String? = null,
+    /** Null on nodes written before manual runs existed: read as SCHEDULE. */
+    val trigger: String? = null,
     @Version val version: Long? = null,
     @CreatedDate val created: Instant = Instant.now(),
     @CreatedBy val createdBy: String? = null,
@@ -60,6 +62,7 @@ data class ScheduledPromptRunNode(
             attempt = attempt,
             finishedAt = finishedAt,
             error = error,
+            trigger = trigger?.let { RunTrigger.valueOf(it) } ?: RunTrigger.SCHEDULE,
         )
 
     companion object {
@@ -73,6 +76,7 @@ data class ScheduledPromptRunNode(
                 attempt = run.attempt,
                 finishedAt = run.finishedAt,
                 error = run.error,
+                trigger = run.trigger.name,
                 version = run.metadata.version,
                 created = run.metadata.created,
                 createdBy = run.metadata.createdBy,

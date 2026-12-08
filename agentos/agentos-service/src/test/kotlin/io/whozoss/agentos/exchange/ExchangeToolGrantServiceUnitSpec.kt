@@ -480,5 +480,33 @@ class ExchangeToolGrantServiceUnitSpec : StringSpec() {
                 allowedTools = emptyList(),
             ) shouldBe false
         }
+
+        // -------------------------------------------------------------------------
+        // grantsRemovingTool: a cross-scope move takes its source away, so it needs more than a write tool
+        // -------------------------------------------------------------------------
+
+        "a null allowlist leaves the scope a way to remove" {
+            serviceWithRealMatcher().grantsRemovingTool(
+                ExchangeIntegrationTypes.CASE_CONFIG_NAME,
+                allowedTools = null,
+            ) shouldBe true
+        }
+
+        "an allowlist that writes but cannot remove or move leaves no way to remove" {
+            serviceWithRealMatcher().grantsRemovingTool(
+                ExchangeIntegrationTypes.CASE_CONFIG_NAME,
+                allowedTools = listOf("readFile", "editFiles"),
+            ) shouldBe false
+        }
+
+        "remove and moveFile each leave a way to remove, bare or prefixed" {
+            val service = serviceWithRealMatcher()
+
+            service.grantsRemovingTool(ExchangeIntegrationTypes.CASE_CONFIG_NAME, listOf("remove")) shouldBe true
+            service.grantsRemovingTool(
+                ExchangeIntegrationTypes.CASE_CONFIG_NAME,
+                listOf("case-exchange__moveFile"),
+            ) shouldBe true
+        }
     }
 }

@@ -1,6 +1,7 @@
 package io.whozoss.agentos.caseEvent
 
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
+import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import mu.KLogging
 import org.springframework.stereotype.Service
 import java.time.Instant
@@ -56,10 +57,21 @@ class CaseEventServiceImpl(
     override fun findLastMessageTimestamps(caseIds: Collection<UUID>): Map<UUID, Instant> =
         repository.findLastMessageTimestamps(caseIds)
 
+    override fun searchMessages(
+        caseIds: Collection<UUID>,
+        term: String,
+        maxRows: Int,
+    ): List<MessageEvent> = repository.searchMessages(caseIds, term, maxRows)
+
     override fun deleteFrom(
         caseId: UUID,
         eventId: UUID,
     ): Int = repository.deleteFrom(caseId, eventId)
+
+    override fun hardDelete(
+        caseId: UUID,
+        eventIds: Collection<UUID>,
+    ): Int = repository.hardDelete(caseId, eventIds)
 
     companion object : KLogging()
 }

@@ -132,7 +132,7 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andReturn()
                 .response.contentAsString.let {
                     it shouldContain "Where do we stand?"
-                    it shouldContain "/agentos/home?ns=${source.id}"
+                    it shouldContain "(agentos://case/${case.id})"
                     it shouldNotContain "SECRET-OUTPUT"
                 }
 
@@ -184,13 +184,31 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(status().isNotFound)
         }
 
-        "the namespace of the case itself is a 400" {
-            val source = namespace("continue-400-source")
+        "the namespace of the case itself gets a new case" {
+            val source = namespace("continue-same-source")
             val case = sourceCase(source)
+            val eventsBefore = caseEventService.findByParent(case.id).size
+            val statusBefore = caseService.getById(case.id).status
 
+            val newId =
+                idOf(
+                    mockMvc
+                        .perform(post("/api/cases/${case.id}/continue").contentType(MediaType.APPLICATION_JSON).content(continueBody(source.id)))
+                        .andExpect(status().isOk)
+                        .andExpect(jsonPath("$.namespaceId").value(source.id.toString()))
+                        .andExpect(jsonPath("$.role").value("ADMIN"))
+                        .andReturn()
+                        .response.contentAsString,
+                )
+
+            newId shouldNotBe case.id
             mockMvc
-                .perform(post("/api/cases/${case.id}/continue").contentType(MediaType.APPLICATION_JSON).content(continueBody(source.id)))
-                .andExpect(status().isBadRequest)
+                .perform(get("/api/cases/by-parentId/${source.id}"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize<Any>(2)))
+            caseService.getById(case.id).title shouldBe "Billing migration"
+            caseService.getById(case.id).status shouldBe statusBefore
+            caseEventService.findByParent(case.id).size shouldBe eventsBefore
         }
 
         "a body without targetNamespaceId is a 400" {
@@ -201,7 +219,7 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(status().isBadRequest)
         }
 
-        "a second POST with the same caseId returns the same case, and the target holds one case only" {
+        "a second POST with the same caseId returns the same case, and creates only one continuation" {
             val source = namespace("continue-idem-source")
             val target = namespace("continue-idem-target")
             val case = sourceCase(source)
@@ -219,10 +237,8 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
 
             idOf(first) shouldBe requested
             idOf(second) shouldBe requested
-            mockMvc
-                .perform(get("/api/cases/by-parentId/${target.id}"))
-                .andExpect(status().isOk)
-                .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize<Any>(1)))
+            caseService.findByParent(target.id)
+                .count { it.continuedFromCaseId == case.id } shouldBe 1
             caseEventService.findByParent(requested).filterIsInstance<MessageEvent>().first().actor.role shouldBe ActorRole.USER
             caseEventService.findByParent(requested).filterIsInstance<MessageEvent>().count { it.actor.role == ActorRole.USER } shouldBe 1
         }

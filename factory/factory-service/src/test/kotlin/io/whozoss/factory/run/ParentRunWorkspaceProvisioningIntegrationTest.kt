@@ -371,8 +371,9 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
         every { proxy.ensureRunRootCase(run.rootCaseId!!, "ns", "Title", "alice") } returns Unit
         every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "FAILED")
         assertThatThrownBy { service.ensureReady(scope, run, command, null, "alice") }.hasMessageContaining("preparation failed")
-        every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "READY", "path" to root.resolve("missing").toString())
-        assertThatThrownBy { service.ensureReady(scope, run, command, null, "alice") }
+        val notDirectory = java.nio.file.Files.createFile(root.resolve("not-directory"))
+        every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "READY", "path" to notDirectory.toString())
+        assertThatThrownBy { service.ensureReady(scope, run, command, null, "alice") }.hasMessageContaining("not a directory")
         every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
         service.ensureReady(scope, run, command, null, "alice")
         assertThat(environments.findLatestByWorkflowId(scope, command.runId)!!.parentCaseId).isEqualTo(run.rootCaseId)

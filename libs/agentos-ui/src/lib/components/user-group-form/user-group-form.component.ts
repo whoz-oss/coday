@@ -8,7 +8,7 @@ import { AgentConfig, UserGroupMemberRoleEnum, UserGroupSearchResult } from '@wh
 import { DS_PAGE_KIT, MemberRoleOption, MemberRowComponent } from '@whoz-oss/design-system'
 import { Observable } from 'rxjs'
 import { UserGroupStateService } from '../../services/user-group-state.service'
-import { computeMemberDiff, memberLabel } from './user-group-form.util'
+import { computeMemberDiff, memberLabel, orderAgentsForGroup } from './user-group-form.util'
 
 /** A user currently selected as a member, with a display label and their role in the group. */
 interface SelectedMember {
@@ -73,8 +73,12 @@ export class UserGroupFormComponent implements OnInit {
   }
 
   // --- Deployed agents ---
+  /** Agents of each block, ordered once the group is known: the ones already added first, then A to Z. */
   protected readonly platformAgents = signal<AgentConfig[]>([])
   protected readonly namespaceAgents = signal<AgentConfig[]>([])
+  /** The agents as loaded, before ordering; the order is recomputed from these on each load. */
+  private loadedPlatformAgents: AgentConfig[] = []
+  private loadedNamespaceAgents: AgentConfig[] = []
   protected readonly selectedAgentIds = signal<Set<string>>(new Set())
 
   // --- Members ---
@@ -99,8 +103,10 @@ export class UserGroupFormComponent implements OnInit {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: ({ namespaceAgents, platformAgents }) => {
-          this.namespaceAgents.set(namespaceAgents)
-          this.platformAgents.set(platformAgents)
+          this.loadedNamespaceAgents = namespaceAgents
+          this.loadedPlatformAgents = platformAgents
+          // Create mode: nothing is added yet, so each block is simply A to Z.
+          this.orderAgentBlocks(new Set())
           if (this.userGroupId) {
             this.loadExistingGroup(this.userGroupId)
           } else {
@@ -125,6 +131,9 @@ export class UserGroupFormComponent implements OnInit {
         next: ({ group, members }) => {
           this.nameControl.setValue(group.name)
           this.selectedAgentIds.set(new Set(group.agentIds))
+          // Edit mode: the agents already deployed to the group lead each block. Set before isLoading turns
+          // false, so the first render is already in its final order.
+          this.orderAgentBlocks(new Set(group.agentIds))
           this.originalMemberExternalIds = members.map((member) => member.externalId)
           this.selectedMembers.set(
             members.map((member) => ({
@@ -149,6 +158,15 @@ export class UserGroupFormComponent implements OnInit {
   // ---------------------------------------------------------------------------
   // Agent selection
   // ---------------------------------------------------------------------------
+
+  /**
+   * Sets both agent blocks from the loaded lists, with the agents in [addedIds] first. Called once per
+   * load, never on a tick, so the rows keep their place while the user works on them.
+   */
+  private orderAgentBlocks(addedIds: ReadonlySet<string>): void {
+    this.platformAgents.set(orderAgentsForGroup(this.loadedPlatformAgents, addedIds))
+    this.namespaceAgents.set(orderAgentsForGroup(this.loadedNamespaceAgents, addedIds))
+  }
 
   protected isAgentSelected(agent: AgentConfig): boolean {
     return this.selectedAgentIds().has(agent.id ?? '')

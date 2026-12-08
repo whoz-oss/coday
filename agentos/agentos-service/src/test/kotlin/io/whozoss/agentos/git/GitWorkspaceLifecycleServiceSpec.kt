@@ -23,6 +23,7 @@ import io.whozoss.agentos.git.GitWorktreeTestKit.rawGit
 import io.whozoss.agentos.git.GitWorktreeTestKit.rootCase
 import io.whozoss.agentos.git.GitWorktreeTestKit.runner
 import io.whozoss.agentos.git.GitWorktreeTestKit.settings
+import io.whozoss.agentos.git.GitWorktreeTestKit.worktreePath
 import io.whozoss.agentos.git.core.GitCommandException
 import io.whozoss.agentos.git.core.GitCommandRunner
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -143,7 +144,7 @@ class GitWorkspaceLifecycleServiceSpec :
                     every { findByIds(any(), any()) } answers { listOf(root) }
                     every { findByParent(any()) } answers { listOf(root).filter { !it.metadata.removed } }
                 }
-                val roots = GitExchangeRootResolver(cases, f.bindings, f.storage)
+                val roots = CaseWorkspaceResolver(cases, f.bindings, f.storage)
                 val runtime = mockk<io.whozoss.agentos.caseFlow.CaseService> { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() }
                 path.parent.resolve("attachment.txt").writeText("Keep this document")
                 val lifecycle = GitWorkspaceLifecycleService(f.bindings, cases,
@@ -176,7 +177,7 @@ class GitWorkspaceLifecycleServiceSpec :
                 every { findByIds(any(), any()) } answers { listOf(root, child).filter { it.id in firstArg<Collection<UUID>>() } }
                 every { findByParent(any()) } answers { listOf(root, child).filter { !it.metadata.removed } }
             }
-            val roots = GitExchangeRootResolver(cases, f.bindings, f.storage)
+            val roots = CaseWorkspaceResolver(cases, f.bindings, f.storage)
             var running = false
             val childRuntime = mockk<io.whozoss.agentos.caseFlow.CaseRuntime> {
                 every { id } returns child.id
@@ -190,7 +191,7 @@ class GitWorkspaceLifecycleServiceSpec :
                 mockk { every { getObject() } returns runtime }, roots, f.storage, runner)
             root = root.copy(metadata = root.metadata.copy(removed = true))
             lifecycle.cleanupDeleted(root.id).status shouldBe CaseResourceStatus.READY
-            roots.resolveGit(child).also { it.requireUsable() }.repositoryPath shouldBe path
+            roots.resolve(child)!!.also { it.requireUsable() }.worktreePath shouldBe path.toAbsolutePath().normalize()
             child = child.copy(metadata = child.metadata.copy(removed = true))
             running = true
             lifecycle.cleanupDeleted(root.id).status shouldBe CaseResourceStatus.DELETING
@@ -295,7 +296,7 @@ class GitWorkspaceLifecycleServiceSpec :
             }
             val lifecycle = GitWorkspaceLifecycleService(f.bindings, cases,
                 mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },
-                GitExchangeRootResolver(cases, f.bindings, f.storage), f.storage, runner)
+                CaseWorkspaceResolver(cases, f.bindings, f.storage), f.storage, runner)
             root = root.copy(metadata = root.metadata.copy(removed = true))
             val retained = lifecycle.cleanupDeleted(root.id)
             retained.status shouldBe CaseResourceStatus.DELETING
@@ -321,7 +322,7 @@ class GitWorkspaceLifecycleServiceSpec :
                     every { hasRunningExecutions(any()) } throws IllegalStateException("synthetic-secret")
                     every { getAllActiveCases() } returns emptyList()
                 } },
-                GitExchangeRootResolver(cases, f.bindings, f.storage), f.storage, runner)
+                CaseWorkspaceResolver(cases, f.bindings, f.storage), f.storage, runner)
             val retained = lifecycle.cleanupDeleted(root.id)
             retained.status shouldBe CaseResourceStatus.DELETING
             retained.cleanupReason shouldBe "Cannot confirm that the deleted case has stopped its execution."
@@ -346,7 +347,7 @@ class GitWorkspaceLifecycleServiceSpec :
             }
             val lifecycle = GitWorkspaceLifecycleService(f.bindings, cases,
                 mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },
-                GitExchangeRootResolver(cases, f.bindings, f.storage), f.storage, runner)
+                CaseWorkspaceResolver(cases, f.bindings, f.storage), f.storage, runner)
             root = root.copy(metadata = root.metadata.copy(removed = true))
             lifecycle.cleanupDeleted(root.id).status shouldBe CaseResourceStatus.REMOVED
             path.exists() shouldBe false
@@ -402,7 +403,7 @@ class GitWorkspaceLifecycleServiceSpec :
                         }
                         val lifecycle = GitWorkspaceLifecycleService(f.bindings, cases,
                             mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },
-                            GitExchangeRootResolver(cases, f.bindings, f.storage), f.storage, runner)
+                            CaseWorkspaceResolver(cases, f.bindings, f.storage), f.storage, runner)
                         lifecycle.cleanupDeleted(second.id).status shouldBe CaseResourceStatus.REMOVED
                         common.resolve("worktrees/${second.id}").exists() shouldBe false
                         rawGit(common, "rev-parse", "refs/agentos/retained/${second.id}").trim() shouldBe

@@ -94,7 +94,7 @@ class KtlintToolProvider : ToolPlugin {
                         "projectDirectory": {
                             "type": "string",
                             "title": "Project Directory",
-                            "description": "Absolute path of the project whose Kotlin files the tools may check and format; no file outside it can be reached. Write {{CASE_EXCHANGE}} to use the current case's own directory; in a Git workspace the worktree is {{CASE_EXCHANGE}}/repo. In a filesystem integration config, {{NAMESPACE_CONFIG_PATH}} resolves to the namespace config path (e.g. {{NAMESPACE_CONFIG_PATH}}/../..)."
+                            "description": "Absolute path of the project whose Kotlin files the tools may check and format; no file outside it can be reached. Write {{NAMESPACE_CONFIG_PATH}} (e.g. {{NAMESPACE_CONFIG_PATH}}/../..) to use the namespace config path, which follows the case's Git worktree when the case has one: this is the token to use to check the code of the case. Write {{CASE_EXCHANGE}} to use the current case's own files directory."
                         }
                     },
                     "required": ["projectDirectory"],
