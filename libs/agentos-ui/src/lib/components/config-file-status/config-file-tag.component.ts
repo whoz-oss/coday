@@ -3,10 +3,10 @@ import { ConfigFile, ConfigFileStateEnum } from '@whoz-oss/agentos-api-client'
 import { TagComponent } from '@whoz-oss/design-system'
 
 /**
- * Where a config of a namespace comes from, in short tags next to its scope:
+ * Where AgentOS reads a config of a namespace from, in short tags next to its scope:
  * - its file: `YAML` (or `SKILL.md`);
- * - a database copy that masks its file: the file's tag, then `Out of sync` when the copy differs from the
- *   file, or `Overridden` when both say the same;
+ * - a database copy that masks its file: `Database`, then `Out of sync` when the copy differs from the
+ *   file, or `Masks YAML` when both say the same;
  * - the database alone: `Database`, only said when the namespace has config files.
  */
 @Component({
@@ -20,25 +20,31 @@ import { TagComponent } from '@whoz-oss/design-system'
   `,
   template: `
     @if (file(); as entry) {
-      <ds-tag variant="neutral" [attr.title]="entry.path">{{ fileLabel() }}</ds-tag>
-      @if (entry.state !== fileState) {
+      @if (entry.state === fileState) {
+        <ds-tag variant="neutral" [attr.title]="'AgentOS uses ' + entry.path">{{ fileLabel() }}</ds-tag>
+      } @else {
+        <ds-tag variant="neutral" [attr.title]="'AgentOS uses this database copy and ignores ' + entry.path">
+          Database
+        </ds-tag>
         @if (entry.modified) {
           <ds-tag
             variant="warning"
             [attr.title]="
-              'This database copy differs from ' + entry.path + ' and masks it. Edit it to see the differences.'
+              'This database copy differs from ' +
+              entry.path +
+              '. Edit it to see the differences, then write it to the file or discard it.'
             "
           >
             Out of sync
           </ds-tag>
         } @else {
-          <ds-tag variant="outline" [attr.title]="'This database copy masks ' + entry.path + ', which says the same'">
-            Overridden
+          <ds-tag variant="outline" [attr.title]="entry.path + ' says the same as this database copy, which masks it'">
+            Masks {{ fileLabel() }}
           </ds-tag>
         }
       }
     } @else if (showDatabase()) {
-      <ds-tag variant="outline" title="Stored in the database only: no file of this namespace defines it">
+      <ds-tag variant="neutral" title="Stored in the database only: no file of this namespace defines it">
         Database
       </ds-tag>
     }
