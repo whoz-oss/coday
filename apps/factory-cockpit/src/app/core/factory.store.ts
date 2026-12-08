@@ -76,6 +76,13 @@ export function buildAgentOsCaseUrl(caseId: string, namespaceId: string | undefi
   return `/agentos/home?${params.toString()}`
 }
 
+/** Relative AgentOS URL of a namespace home (`/agentos/home?ns=…`), listing its cases. */
+export function buildAgentOsNamespaceUrl(namespaceId: string): string {
+  const params = new URLSearchParams()
+  params.set('ns', namespaceId)
+  return `/agentos/home?${params.toString()}`
+}
+
 /**
  * @deprecated Use {@link buildAgentOsCaseUrl} directly.
  * Kept for backwards-compat with the supervisor-case flow; will be removed

@@ -60,17 +60,48 @@ describe('WorkstreamCardComponent', () => {
     return fixture.nativeElement as HTMLElement
   }
 
-  it('renders the workstream title, namespaceId, run count and total cost', async () => {
+  it('renders the workstream title, run count and total cost, without the namespace id', async () => {
     const host = await setup({
-      namespaceId: 'ns-a',
+      namespaceId: '0f8c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f',
       title: 'Alpha',
       runs: [createRun({ id: 'wf-1', costUsd: 1.5 }), createRun({ id: 'wf-2', costUsd: 2.5 })],
     })
 
     expect(host.querySelector('.title')?.textContent?.trim()).toBe('Alpha')
-    expect(host.querySelector('.namespace-id')?.textContent?.trim()).toBe('ns-a')
+    expect(host.querySelector('.namespace-id')).toBeNull()
+    expect(host.textContent).not.toContain('0f8c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f')
     expect(host.querySelector('.count')?.textContent).toContain('2 runs')
     expect(host.querySelector('.cost')?.textContent).toContain('$4.00')
+  })
+
+  it('links the title to the AgentOS namespace home in a new tab', async () => {
+    const host = await setup({ namespaceId: 'ns-a', title: 'Alpha', runs: [createRun()] })
+
+    const link = host.querySelector<HTMLAnchorElement>('.title a.title-link')
+    expect(link?.getAttribute('href')).toBe('/agentos/home?ns=ns-a')
+    expect(link?.getAttribute('target')).toBe('_blank')
+    expect(link?.getAttribute('rel')).toContain('noopener')
+  })
+
+  it('renders the unassigned group title as plain text, without link', async () => {
+    const host = await setup({ namespaceId: 'unassigned', title: 'No namespace', runs: [createRun()] })
+
+    expect(host.querySelector('.title')?.textContent?.trim()).toBe('No namespace')
+    expect(host.querySelector('.title a')).toBeNull()
+  })
+
+  it('hides the heading but keeps the runs when showHeader is false', async () => {
+    const host = await setup({
+      namespaceId: 'ns-a',
+      title: 'Alpha',
+      runs: [createRun({ id: 'wf-1' }), createRun({ id: 'wf-2' })],
+    })
+    fixture.componentRef.setInput('showHeader', false)
+    fixture.detectChanges()
+
+    expect(host.querySelector('.workstream-head')).toBeNull()
+    expect(host.querySelectorAll('sf-run-card').length).toBe(2)
+    expect(host.querySelector('.workstream')?.getAttribute('role')).toBe('region')
   })
 
   it('keeps the workstream total lower-bound when one run analytics are unavailable, never collapsing to —', async () => {

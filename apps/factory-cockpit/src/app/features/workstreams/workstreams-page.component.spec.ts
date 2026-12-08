@@ -214,6 +214,26 @@ describe('WorkstreamsPageComponent', () => {
     expect(host.querySelector('[data-workstreams-kpi-scope]')?.textContent).toContain('Namespace 1')
   })
 
+  it('hides the workstream heading when a single workstream is selected, and shows one per group otherwise', async () => {
+    const store = createStore({
+      workstreams: [
+        createWorkstream('ns-a', [createRun({ id: 'wf-a', namespaceId: 'ns-a' })], 'Alpha'),
+        createWorkstream('ns-b', [createRun({ id: 'wf-b', namespaceId: 'ns-b' })], 'Beta'),
+      ],
+    })
+    const { host } = await setup(store)
+
+    // The stub selects 'ns-1': single-workstream mode, runs listed directly.
+    expect(host.querySelectorAll('.workstream-head')).toHaveLength(0)
+    expect(host.querySelectorAll('sf-run-card')).toHaveLength(2)
+
+    store.selectedNamespaceId.set(null)
+    await settle()
+
+    expect(host.querySelectorAll('.workstream-head')).toHaveLength(2)
+    expect(host.querySelectorAll('sf-run-card')).toHaveLength(2)
+  })
+
   it('renders the total tokens KPI from the aggregated costs', async () => {
     const { host } = await setup(
       createStore({

@@ -318,14 +318,28 @@ describe('toRunCardView', () => {
   })
 
   describe('meta line', () => {
-    it('lists ticket, workflow type, cost and duration, and puts the details in the tooltip', () => {
+    it('lists ticket › branch, workflow type, cost and duration, and keeps only tokens in the tooltip', () => {
       const view = toRunCardView(createRun('running'))
-      expect(view.meta).toEqual(['ABC-1', 'adw_simple_sdlc', '$1.50', '1m 30s'])
-      expect(view.metaTitle).toBe('Tokens: 1.0k · ns-1 › feat-x · Namespace: ns-uuid-1')
+      expect(view.meta).toEqual(['ABC-1 › feat-x', 'adw_simple_sdlc', '$1.50', '1m 30s'])
+      expect(view.metaTitle).toBe('Tokens: 1.0k')
+      expect(view.metaTitle).not.toContain('ns-1')
+      expect(view.metaTitle).not.toContain('ns-uuid-1')
     })
 
-    it('omits a missing ticket and workflow type', () => {
-      const view = toRunCardView(createRun('running', { ticket: undefined, workflowType: undefined }))
+    it('shows the ticket alone when the branch equals the ticket', () => {
+      const view = toRunCardView(createRun('running', { ticket: 'ABC-1', branch: 'ABC-1' }))
+      expect(view.meta[0]).toBe('ABC-1')
+    })
+
+    it('shows the branch alone when there is no ticket', () => {
+      const view = toRunCardView(createRun('running', { ticket: undefined, branch: 'feat-x' }))
+      expect(view.meta[0]).toBe('feat-x')
+    })
+
+    it('omits a missing ticket, branch and workflow type', () => {
+      const view = toRunCardView(
+        createRun('running', { ticket: undefined, branch: undefined, workflowType: undefined })
+      )
       expect(view.meta).toEqual(['$1.50', '1m 30s'])
     })
 
@@ -343,7 +357,7 @@ describe('toRunCardView', () => {
 
     it('reads the run figures when there is no summary', () => {
       const view = toRunCardView({ ...createRun('running'), run: undefined, costUsd: 4, durationSec: 12 })
-      expect(view.meta).toEqual(['ABC-1', 'adw_simple_sdlc', '$4.00', '12.00s'])
+      expect(view.meta).toEqual(['ABC-1 › feat-x', 'adw_simple_sdlc', '$4.00', '12.00s'])
     })
   })
 

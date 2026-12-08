@@ -84,7 +84,7 @@
   <!-- Workstreams → runs -->
   <section class="cards" aria-label="Workstreams">
     @for (ws of filteredWorkstreams(); track ws.namespaceId) {
-      <sf-workstream-card [workstream]="ws" (action)="onAction($event)" />
+      <sf-workstream-card [workstream]="ws" [showHeader]="!store.selectedNamespaceId()" (action)="onAction($event)" />
     } @empty {
       @if (activeStatuses().length > 0 && store.workstreams().length > 0) {
         <p class="empty sf-panel sf-muted" data-workstreams-status-empty>No run matches the selected status filter.</p>
