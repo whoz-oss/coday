@@ -114,9 +114,10 @@ export function visibleCases<T extends VisibilityNode>(
 
   const kept = new Set([...pinnedIds, ...candidates.slice(0, visibleCount).map((root) => root.id)])
   const hidden = candidates.slice(visibleCount)
+  const [latestHidden] = hidden
   return {
     shown: roots.filter((root) => kept.has(root.id)),
     hidden,
-    latestHiddenAt: hidden.length > 0 ? (modifiedAt.get(hidden[0].id) ?? null) : null,
+    latestHiddenAt: latestHidden ? (modifiedAt.get(latestHidden.id) ?? null) : null,
   }
 }

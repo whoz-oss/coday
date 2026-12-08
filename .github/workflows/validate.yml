@@ -40,6 +40,24 @@ jobs:
       - name: Lint and test TypeScript projects
         run: npx nx affected --base=origin/${GITHUB_BASE_REF} --head=HEAD --target="lint,test" --exclude="tag:platform:jvm-agentos,tag:platform:jvm-factory" --parallel=$NX_MAX_WORKERS --verbose
 
+      # Build the affected npm packages (tag platform:npm: client, factory-cockpit, server, desktop; web has no build
+      # target and is skipped by run-many) with the same `build` target the workstream build and the release run.
+      # lint and test do not catch everything a build catches: jest only transpiles (isolatedModules) and the shared
+      # libs (e.g. libs/agentos-ui) are only compiled, strict, inside the apps' production builds. Without this step a
+      # PR could be merged and only fail afterwards, in workstream-build.yml publish-npm (#2083).
+      # Names are resolved first and passed to run-many, as for the JVM projects below: a plain `nx affected -t build`
+      # would also pick agentos-plugins-filesystem (Gradle build target, no platform:jvm-* tag) and there is no JDK here.
+      # No `|| true`: if the project resolution fails, the step must fail (fail closed).
+      - name: Build affected npm packages
+        run: |
+          AFFECTED_NPM=$(npx nx show projects --affected --base=origin/${GITHUB_BASE_REF} --head=HEAD --projects="tag:platform:npm" --json --quiet | jq -r '.[]' | paste -sd ',' -)
+          if [ -n "$AFFECTED_NPM" ]; then
+            echo "Building affected npm packages: $AFFECTED_NPM"
+            npx nx run-many --targets=build --projects="$AFFECTED_NPM" --parallel=$NX_MAX_WORKERS --outputStyle=static --verbose
+          else
+            echo "No affected npm package"
+          fi
+
   validate-jvm:
     runs-on: ubuntu-latest
     if: ${{ !github.event.pull_request.draft }}
