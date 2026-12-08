@@ -221,10 +221,22 @@ class SearchFilesToolSpec : StringSpec() {
 
             result.success shouldBe true
             val lines = result.output.lines()
-            lines[0] shouldBe "min.js:1:" + start.take(SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…"
+            lines[0] shouldBe "min.js:1:" + start.take(SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…" +
+                " [line of 5006 characters, match at character 1]"
             lines[1] shouldBe "min.js:2:needle again"
             // The excerpt starts 100 characters before the match.
-            lines[2] shouldBe "min.js:3:…" + far.substring(500, 500 + SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…"
+            lines[2] shouldBe "min.js:3:…" + far.substring(500, 500 + SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…" +
+                " [line of 1206 characters, match at character 601]"
+        }
+
+        bothSearches("a match past the part of a giant line ripgrep prints is still shown, with its position") {
+            // ripgrep prints the first 10000 columns of a line: the match at 20001 is past them.
+            val line = "x".repeat(20_000) + "NEEDLE" + "y".repeat(1_000)
+            tempDir.resolve("bundle.js").writeText("first\n$line\n")
+
+            it.execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output shouldBe
+                "bundle.js:2:…" + line.substring(19_900, 19_900 + SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…" +
+                " [line of 21006 characters, match at character 20001]"
         }
 
         bothSearches("a lone carriage return does not cut a matching line") {

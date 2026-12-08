@@ -25,10 +25,11 @@ import kotlin.io.path.pathString
  * Search files by name and/or content.
  *
  * - With `fileContent`: returns each matching line as `path:line:text`, sorted by path then line, at most
- *   [MAX_MATCHES] lines of at most [MAX_MATCH_LINE_CHARS] characters (a longer line is cut around the match). The
- *   model gets where the text is, and reads around it with [ReadFileTool] and its `startLine`, instead of receiving
- *   whole files. Past the cap, the files whose lines are not all shown are listed with their count, so that one
- *   file with many matches cannot hide the others.
+ *   [MAX_MATCHES] lines of at most [MAX_MATCH_LINE_CHARS] characters. A longer line is cut around the match,
+ *   then followed by its length and the match's position, for [ReadFileTool]'s `startChar` to go straight there.
+ *   The model gets where the text is, and reads around it with [ReadFileTool] and its `startLine`, instead of
+ *   receiving whole files. Past the cap, the files whose lines are not all shown are listed with their count, so
+ *   that one file with many matches cannot hide the others.
  * - With `fileName` only: returns the matching paths, sorted, at most [MAX_PATHS]. Paths under a hidden directory or
  *   `node_modules` come after the others.
  *
@@ -61,6 +62,9 @@ class SearchFilesTool(
         /** Characters kept before the match when a long line is cut around it. */
         private const val MATCH_LEAD_CHARS = 100
 
+        /** What ripgrep prints instead of the end of a line past `--max-columns`. */
+        private const val RIPGREP_OMITTED = " [... omitted end of long line]"
+
         /** Directories left out of a content search and ranked last in a name search, besides the hidden ones. */
         private val DEPENDENCY_DIRECTORIES = setOf("node_modules")
 
@@ -87,8 +91,8 @@ class SearchFilesTool(
         Search files by name and/or content. At least one of fileName or fileContent must be provided; with both,
         only the files whose name matches fileName are searched for fileContent.
         With fileContent: returns each matching line as "path:line:text" (literal text, case-insensitive), sorted by
-        path, at most $MAX_MATCHES lines. Hidden files and node_modules are not searched. Read the code around a match
-        with readFile and its startLine.
+        path, at most $MAX_MATCHES lines. A long line is cut around the match, with its length and the match position
+        for readFile's startChar. Hidden files and node_modules are not searched. Read around a match with readFile.
         With fileName only: returns the matching paths, at most $MAX_PATHS.
         When results are cut, a [truncated] notice gives the totals and the files not shown: pass "offset" to see the
         next results, or narrow the search with path, fileTypes, fileName or a more specific fileContent.
@@ -276,6 +280,7 @@ class SearchFilesTool(
                     // the scope: every file ripgrep reports is resolved, once.
                     var lastFile: String? = null
                     var lastRelPath: String? = null
+                    var lastLines: List<String>? = null
                     forEachLine(started.inputStream) { output ->
                         val separator = output.indexOf('\u0000')
                         if (separator < 0) return@forEachLine
@@ -285,13 +290,21 @@ class SearchFilesTool(
                         val line = rest.substring(0, colon.coerceAtLeast(0)).toIntOrNull() ?: return@forEachLine
                         if (file != lastFile) {
                             lastFile = file
+                            lastLines = null
                             val path = Path.of(file)
                             lastRelPath =
                                 path.takeIf { matchesFilters(it, params) }
                                     ?.let { resolveAllowed(it, resolver) }
                                     ?.let { relativePath(path) }
                         }
-                        lastRelPath?.let { sink.add(it, line, rest.substring(colon + 1)) }
+                        val relPath = lastRelPath ?: return@forEachLine
+                        var text = rest.substring(colon + 1)
+                        // ripgrep cut the line: the match and the line's length are in the file, read once.
+                        if (text.endsWith(RIPGREP_OMITTED)) {
+                            val lines = lastLines ?: linesOf(Path.of(file)).also { lastLines = it }
+                            lines?.getOrNull(line - 1)?.let { text = it }
+                        }
+                        sink.add(relPath, line, text)
                     }
                 }
 
@@ -342,6 +355,15 @@ class SearchFilesTool(
             if (line.isNotEmpty()) consumer(line.toString())
         }
     }
+
+    /** The lines of [file] split on `\n` only, or null when it cannot be read as text. */
+    private fun linesOf(file: Path): List<String>? =
+        try {
+            Files.readString(file).split('\n')
+        } catch (e: Exception) {
+            logger.debug { "Cannot read ${file.name} again for its long line: ${e.message}" }
+            null
+        }
 
     private fun matchesFilters(
         file: Path,
@@ -484,6 +506,7 @@ class SearchFilesTool(
         /** No file needs more lines than the window can reach: the lines before [offset] and the window itself. */
         private val kept = offset + MAX_MATCHES
 
+        /** Keeps the line as it will be shown: a giant minified line is not held whole until the end. */
         fun add(
             path: String,
             line: Int,
@@ -491,7 +514,7 @@ class SearchFilesTool(
         ) {
             val file = files.getOrPut(path) { FileMatches() }
             file.count++
-            if (file.lines.size < kept) file.lines += line to text
+            if (file.lines.size < kept) file.lines += line to display(text)
         }
 
         fun render(): String {
@@ -513,7 +536,7 @@ class SearchFilesTool(
                         position < offset -> Unit
                         shown.size < MAX_MATCHES -> {
                             val (line, text) = sorted[index]
-                            shown += "$path:$line:${display(text)}"
+                            shown += "$path:$line:$text"
                         }
                         else -> later++
                     }
@@ -538,19 +561,25 @@ class SearchFilesTool(
 
         private fun linesWord(count: Int): String = if (count == 1) "line" else "lines"
 
-        /** The line, cut to [MAX_MATCH_LINE_CHARS] around the match when longer, without a final `\r`. */
+        /**
+         * The line without a final `\r`. Past [MAX_MATCH_LINE_CHARS], cut around the match and followed by its length
+         * and the match's 1-based position, which `readFile` takes as `startChar`.
+         */
         private fun display(text: String): String {
             val line = text.removeSuffix("\r")
             if (line.length <= MAX_MATCH_LINE_CHARS) return line
             val at = line.indexOf(needle, ignoreCase = true)
+            val where =
+                if (at < 0) " [line of ${line.length} characters]"
+                else " [line of ${line.length} characters, match at character ${at + 1}]"
             if (at < 0 || at + needle.length <= MAX_MATCH_LINE_CHARS) {
-                return line.clampedToLength(MAX_MATCH_LINE_CHARS) + "…"
+                return line.clampedToLength(MAX_MATCH_LINE_CHARS) + "…" + where
             }
             // Never start on the second half of a surrogate pair.
             var start = (at - MATCH_LEAD_CHARS).coerceAtLeast(0)
             if (line[start].isLowSurrogate()) start++
             val excerpt = line.substring(start).clampedToLength(MAX_MATCH_LINE_CHARS)
-            return "…" + excerpt + if (start + excerpt.length < line.length) "…" else ""
+            return "…" + excerpt + (if (start + excerpt.length < line.length) "…" else "") + where
         }
     }
 }
