@@ -202,6 +202,11 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 )
 
             newId shouldNotBe case.id
+            // The runtime of the new case settles in the background, and each of its status saves rewrites the case
+            // node: list once it is no longer starting or running, as the test of a target without agent does.
+            withTimeout(10_000) {
+                while (caseService.getById(newId).status in setOf(CaseStatus.PENDING, CaseStatus.RUNNING)) delay(50)
+            }
             mockMvc
                 .perform(get("/api/cases/by-parentId/${source.id}"))
                 .andExpect(status().isOk)

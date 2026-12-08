@@ -107,7 +107,7 @@ class CaseEventNotifierSpec :
             event.variables["initiatorName"].asText() shouldBe "Dev"
             event.variables["question"].asText() shouldBe "Which branch?"
             event.variables["questionType"].asText() shouldBe "FREE_TEXT"
-            event.variables["options"].map { it.asText() } shouldBe listOf("main", "dev")
+            event.variables["options"].values().map { it.asText() } shouldBe listOf("main", "dev")
             event.variables["caseTitle"].asText() shouldBe "Roadmap"
             event.variables["rootCaseId"].asText() shouldBe case.id.toString()
         }

@@ -78,7 +78,7 @@ object ProviderCostCapture : KLogging() {
 
                     type?.type == "application" && type.subtype == "json" -> {
                         val bytes = body.bytes()
-                        extractCost(bytes)?.let(sink::report)
+                        report(bytes, sink)
                         response.newBuilder().body(bytes.toResponseBody(type)).build()
                     }
 

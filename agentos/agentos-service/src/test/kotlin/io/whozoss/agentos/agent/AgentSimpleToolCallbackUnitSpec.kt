@@ -264,7 +264,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val mockChatClient = mockk<ChatClient>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbackSlot = slot<List<ToolCallback>>()
-            every { mockChatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
+            every { mockChatClient.prompt(any<Prompt>()).tools(capture(toolCallbackSlot)).toolContext(any()).stream() } answers {
                 toolCallbackSlot.captured.first { it.toolDefinition.name() == "CASE__probe" }.call("{}")
                 mockStreamSpec
             }

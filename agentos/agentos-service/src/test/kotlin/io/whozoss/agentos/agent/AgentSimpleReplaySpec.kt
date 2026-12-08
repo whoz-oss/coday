@@ -23,7 +23,6 @@ import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.flow.toList
-import org.springframework.ai.chat.client.ChatClient
 import org.springframework.ai.chat.messages.AssistantMessage
 import org.springframework.ai.chat.messages.Message
 import org.springframework.ai.chat.messages.ToolResponseMessage
@@ -140,7 +139,7 @@ class AgentSimpleReplaySpec :
             reply: (Int) -> ChatResponse,
         ): AgentSimple {
             val raw = mockk<ChatModel>()
-            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.options } returns ToolCallingChatOptions.builder().build()
             every { raw.stream(any<Prompt>()) } answers {
                 val prompt = firstArg<Prompt>()
                 requests += prompt
@@ -151,7 +150,8 @@ class AgentSimpleReplaySpec :
             return AgentSimple(
                 metadata = EntityMetadata(id = id),
                 name = name,
-                chatClient = ChatClient.builder(tracked).build(),
+                // As in production (ChatClientProvider): the tracked model owns the tool loop, the advisor must not run it.
+                chatClient = tracked.chatClient(),
                 tools = tools,
                 llmProvider = "test",
                 llmModel = "test",

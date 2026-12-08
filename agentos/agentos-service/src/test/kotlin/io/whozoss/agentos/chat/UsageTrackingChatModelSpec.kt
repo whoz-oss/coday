@@ -138,7 +138,7 @@ class UsageTrackingChatModelSpec :
 
         "the cost split of a priced call adds up to the estimate" {
             val raw = mockk<ChatModel>()
-            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.options } returns ToolCallingChatOptions.builder().build()
             every { raw.call(any<Prompt>()) } returns response()
             val accumulator = UsageAccumulator()
             UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).call(Prompt("Hello"))
@@ -150,7 +150,7 @@ class UsageTrackingChatModelSpec :
         "with a provider-reported cost the split keeps the estimate's proportions and adds up to the provider cost" {
             val reported = ProviderReportedCost()
             val raw = mockk<ChatModel>()
-            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.options } returns ToolCallingChatOptions.builder().build()
             every { raw.call(any<Prompt>()) } answers {
                 reported.report(30.0)
                 response()
@@ -168,7 +168,7 @@ class UsageTrackingChatModelSpec :
         "cache writes the provider reported outside the standard usage are counted as such, not as input" {
             val reported = ProviderReportedCost()
             val raw = mockk<ChatModel>()
-            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.options } returns ToolCallingChatOptions.builder().build()
             every { raw.call(any<Prompt>()) } answers {
                 // Requesty's caching_tokens: 6 of the 10 prompt tokens were written to the cache.
                 reported.reportCacheWrites(6)
@@ -190,7 +190,7 @@ class UsageTrackingChatModelSpec :
         "reported cache writes are ignored when the standard usage already counts them" {
             val reported = ProviderReportedCost()
             val raw = mockk<ChatModel>()
-            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.options } returns ToolCallingChatOptions.builder().build()
             val accumulator = UsageAccumulator()
             // Anthropic counts its cache writes in the standard usage: 4 plain input tokens, 3 written to the cache.
             every { raw.call(any<Prompt>()) } answers {
@@ -209,7 +209,7 @@ class UsageTrackingChatModelSpec :
         "a provider-reported cost without pricing is a known cost with no attribution" {
             val reported = ProviderReportedCost()
             val raw = mockk<ChatModel>()
-            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.options } returns ToolCallingChatOptions.builder().build()
             every { raw.call(any<Prompt>()) } answers {
                 reported.report(7.0)
                 response()
@@ -224,7 +224,7 @@ class UsageTrackingChatModelSpec :
 
         "the cost split of a streamed call is recorded with the last usage" {
             val raw = mockk<ChatModel>()
-            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.options } returns ToolCallingChatOptions.builder().build()
             every { raw.stream(any<Prompt>()) } returns Flux.just(response(), response(withUsage = false))
             val accumulator = UsageAccumulator()
             UsageTrackingChatModel(raw, accumulator, AiApiType.OpenAI, model).stream(Prompt("Hello")).blockLast(Duration.ofSeconds(2))

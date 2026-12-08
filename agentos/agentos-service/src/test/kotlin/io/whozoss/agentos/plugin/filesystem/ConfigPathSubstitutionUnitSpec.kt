@@ -25,7 +25,7 @@ class ConfigPathSubstitutionUnitSpec :
             result.get("workingDirectory").textValue() shouldBe "{{NAMESPACE_CONFIG_PATH}}"
             result.get("command").textValue() shouldBe
                 "{{NAMESPACE_CONFIG_PATH}}/scripts/build.sh --config={{NAMESPACE_CONFIG_PATH}}/x.json"
-            result.get("args").map { it.textValue() } shouldBe listOf("{{NAMESPACE_CONFIG_PATH}}/../repo", "unrelated")
+            result.get("args").values().map { it.textValue() } shouldBe listOf("{{NAMESPACE_CONFIG_PATH}}/../repo", "unrelated")
             result.get("timeout").intValue() shouldBe 30
             substituteJsonTokens(result, mapOf(NAMESPACE_CONFIG_PATH_TOKEN to configPath)) shouldBe input
         }

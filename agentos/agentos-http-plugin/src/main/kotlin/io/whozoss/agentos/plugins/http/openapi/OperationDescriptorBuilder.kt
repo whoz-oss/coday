@@ -56,6 +56,6 @@ object OperationDescriptorBuilder {
     /** True when the schema declares [type], either as its single `type` or inside a 3.1 type array. */
     private fun typeIncludes(schema: JsonNode, type: String): Boolean {
         val declared = schema.path("type")
-        return if (declared.isArray) declared.any { it.asText() == type } else declared.asText() == type
+        return if (declared.isArray) declared.values().any { it.asText() == type } else declared.asText() == type
     }
 }

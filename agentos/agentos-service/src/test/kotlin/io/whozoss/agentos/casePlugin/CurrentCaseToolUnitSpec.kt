@@ -78,6 +78,6 @@ class CurrentCaseToolUnitSpec :
             input["type"].asText() shouldBe "object"
             input["properties"].size() shouldBe 0
             input["additionalProperties"].asBoolean() shouldBe false
-            tool.outputSchema()!!["required"].map { it.asText() } shouldBe listOf("caseId", "namespaceId")
+            tool.outputSchema()!!["required"].values().map { it.asText() } shouldBe listOf("caseId", "namespaceId")
         }
     })

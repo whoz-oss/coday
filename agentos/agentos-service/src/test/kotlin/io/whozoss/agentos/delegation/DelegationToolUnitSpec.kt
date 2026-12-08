@@ -409,7 +409,7 @@ class DelegationToolUnitSpec :
             val runtime = idleRuntime()
             val tool = makeTool(launcher, listOf(agentMessage("done")), allowedModels = listOf("small", "Large", "large", " "))
             val schema = jacksonObjectMapper().readTree(tool.inputSchema)["properties"]["delegations"]["items"]
-            schema["properties"]["model"]["enum"].map { it.asText() } shouldBe listOf("small", "Large")
+            schema["properties"]["model"]["enum"].values().map { it.asText() } shouldBe listOf("small", "Large")
             tool.description shouldContain "Models you may choose for a new sub-case: small, Large"
 
             every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId, "small") } returns runtime
@@ -432,7 +432,7 @@ class DelegationToolUnitSpec :
             val tool = makeTool(launcher)
             val item = jacksonObjectMapper().readTree(tool.inputSchema)["properties"]["delegations"]["items"]
             item["properties"].has("model") shouldBe false
-            item["required"].map { it.asText() } shouldBe listOf("agentName", "task")
+            item["required"].values().map { it.asText() } shouldBe listOf("agentName", "task")
             tool.description shouldNotContain "Models you may choose"
             val result = tool.execute(DelegationTool.Args(listOf(DelegationTool.Delegation("sub-agent", "do X", model = "small"))), toolContext)
             result.success shouldBe false

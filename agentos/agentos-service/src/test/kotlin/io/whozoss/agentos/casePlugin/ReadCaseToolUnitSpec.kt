@@ -381,7 +381,7 @@ class ReadCaseToolUnitSpec : StringSpec({
 
         schema["properties"].propertyNames().toList() shouldContainExactlyInAnyOrder
             listOf("caseId", "aroundEventId", "offset", "limit", "includeTechnicalEvents")
-        schema["required"].map { it.asText() } shouldBe listOf("caseId")
+        schema["required"].values().map { it.asText() } shouldBe listOf("caseId")
         schema["additionalProperties"].asBoolean() shouldBe false
     }
 

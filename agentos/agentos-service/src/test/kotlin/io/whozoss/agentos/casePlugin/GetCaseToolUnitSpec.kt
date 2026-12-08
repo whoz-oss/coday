@@ -90,7 +90,7 @@ class GetCaseToolUnitSpec :
             val schema = mapper.readTree(GetCaseTool.INPUT_SCHEMA)
 
             schema["properties"].propertyNames().toList() shouldBe listOf("case")
-            schema["required"].map { it.asText() } shouldBe listOf("case")
+            schema["required"].values().map { it.asText() } shouldBe listOf("case")
             schema["additionalProperties"].asBoolean() shouldBe false
         }
 
