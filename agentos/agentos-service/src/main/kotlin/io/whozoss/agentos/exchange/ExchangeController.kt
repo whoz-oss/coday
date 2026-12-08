@@ -311,7 +311,7 @@ class ExchangeController(
         if (!exchangeStorageService.isUploadAllowed(relativePath)) {
             throw BadRequestException("File type not allowed for upload: '$relativePath'")
         }
-        logger.info { "Uploading file '$relativePath' to $logTarget" }
+        logger.debug { "Uploading file '$relativePath' to $logTarget" }
         return mapStorageErrors { exchangeStorageService.writeNew(root, relativePath, file.bytes, scope) }
     }
 
@@ -322,7 +322,7 @@ class ExchangeController(
         logTarget: String,
     ): ExchangeDeleteResponse {
         mapStorageErrors { exchangeStorageService.delete(root, path) }
-        logger.info { "Deleted file '$path' from $logTarget" }
+        logger.debug { "Deleted file '$path' from $logTarget" }
         return ExchangeDeleteResponse(true, "Deleted $path")
     }
 
@@ -388,12 +388,12 @@ class ExchangeController(
         try {
             block()
         } catch (e: FileExistsException) {
-            logger.info(e) { "Exchange conflict (FileExistsException): ${e.message}" }
+            logger.debug(e) { "Exchange conflict (FileExistsException): ${e.message}" }
             throw ConflictException(e.message ?: "File already exists", e)
         } catch (e: FileAlreadyExistsException) {
             // Generic message on purpose: a raw FileAlreadyExistsException carries the absolute server
             // path and must not leak in the 409 body.
-            logger.info(e) { "Exchange conflict (FileAlreadyExistsException): ${e.message}" }
+            logger.debug(e) { "Exchange conflict (FileAlreadyExistsException): ${e.message}" }
             throw ConflictException("File already exists", e)
         } catch (e: NoSuchFileException) {
             // Generic message on purpose: NoSuchFileException.message is the absolute server path.

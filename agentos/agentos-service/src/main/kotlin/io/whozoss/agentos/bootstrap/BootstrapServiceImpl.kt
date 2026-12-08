@@ -83,15 +83,17 @@ class BootstrapServiceImpl(
 
     private fun createDefaultAdmin() {
         val externalId = effectiveAdminExternalId
-        logger.info { "[Bootstrap] No users found. Creating default admin (externalId='$externalId')" }
-        userService.create(
-            User(
-                metadata = EntityMetadata(),
-                externalId = externalId,
-                email = if (externalId.contains("@")) externalId else "",
-                isAdmin = true,
-            ),
-        )
+        logger.info { "[Bootstrap] No users found. Creating default admin" }
+        val admin =
+            userService.create(
+                User(
+                    metadata = EntityMetadata(),
+                    externalId = externalId,
+                    email = if (externalId.contains("@")) externalId else "",
+                    isAdmin = true,
+                ),
+            )
+        logger.info { "[Bootstrap] Default admin created: user ${admin.id}" }
     }
 
     private fun promoteSingleUserIfNeeded() {
@@ -100,10 +102,10 @@ class BootstrapServiceImpl(
             return
         }
         if (user.isAdmin) {
-            logger.info { "[Bootstrap] Single user '${user.externalId}' is already admin, no migration needed." }
+            logger.info { "[Bootstrap] Single user ${user.id} is already admin, no migration needed." }
             return
         }
-        logger.info { "[Bootstrap] Migrating single user '${user.externalId}' to super-admin" }
+        logger.info { "[Bootstrap] Migrating single user ${user.id} to super-admin" }
         userService.update(user.copy(isAdmin = true))
     }
 

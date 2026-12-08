@@ -69,7 +69,7 @@ class AgentConfigServiceImpl(
         val user =
             userService.findByExternalId(userExternalId)
                 ?: run {
-                    logger.warn { "[AgentConfigService] User not found for externalId: $userExternalId" }
+                    logger.warn { "[AgentConfigService] User not found for the given externalId (namespace $namespaceId)" }
                     throw ResourceNotFoundException("User not found for externalId: $userExternalId")
                 }
         return findDeployedByNamespaceIdAndUserIdAndName(
