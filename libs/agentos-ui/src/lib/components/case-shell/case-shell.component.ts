@@ -462,9 +462,10 @@ export class CaseShellComponent {
           untracked(() => this.lookUpNamespaceOf(caseId))
           return
         }
-        // Found: no need to wait for the namespace list.
+        // Found: no need to wait for the namespace list. Straight to `/home`: the `/agentos` shim redirects through a
+        // UrlTree, which does not carry `replaceUrl` and would leave a history entry (a Back trap).
         if (answered?.namespaceId) {
-          this.router.navigate(['/agentos/home'], {
+          this.router.navigate(['/home'], {
             queryParams: { ns: answered.namespaceId, case: caseId },
             replaceUrl: true,
           })
@@ -487,7 +488,7 @@ export class CaseShellComponent {
       } else if (caseId) {
         // Not found: the default namespace, with the case kept. Nothing to do while the lookup has not answered.
         if (answered && defaultNamespace?.id) {
-          this.router.navigate(['/agentos/home'], {
+          this.router.navigate(['/home'], {
             queryParams: { ns: defaultNamespace.id, case: caseId },
             replaceUrl: true,
           })

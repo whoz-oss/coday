@@ -14,7 +14,7 @@ import {
   WritableSignal,
 } from '@angular/core'
 import { fakeAsync, TestBed, tick } from '@angular/core/testing'
-import { ActivatedRoute } from '@angular/router'
+import { ActivatedRoute, Router } from '@angular/router'
 import {
   ActorRoleEnum,
   AgentFinishedEvent,
@@ -40,6 +40,7 @@ import {
 } from '@whoz-oss/agentos-api-client'
 import { BehaviorSubject, of, Observable, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
+import { CaseTitle, CaseTitleStateService } from '../../services/case-title-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
@@ -4510,6 +4511,191 @@ describe('CaseChatComponent — submit with attachments', () => {
         const group = expectNeutralGroup(host)
         expect(group.querySelector('.case-chat__tool-group-header')?.textContent).not.toContain('check_circle')
         expect(group.querySelector('.case-chat__tool-group-count')?.textContent).not.toContain('failed')
+      } finally {
+        ref.destroy()
+      }
+    })
+  })
+
+  /**
+   * The markdown hosts of the timeline carry `[agentosCaseRefs]`: a case reference in a message is labelled with the title
+   * the reader may see, and opens the case on a click. Each assertion is on the title, which only the directive writes:
+   * without it the anchor keeps the placeholder `Case <8 characters>`.
+   */
+  describe('case references in the timeline', () => {
+    const ID = '0b6f3f5e-3c1a-4a43-9a6e-7d0c5b1f2a11'
+    const metadata = { id: '', created: '', modified: '', removed: false }
+    const message = (id: string, role: ActorRoleEnum, text: string): CaseMessageEvent =>
+      ({
+        id,
+        type: 'MessageEvent',
+        caseId: 'c-1',
+        namespaceId: 'ns-1',
+        timestamp: '2026-01-01T10:00:00Z',
+        metadata,
+        actor: { id: role === ActorRoleEnum.USER ? 'u-1' : 'a-1', role, displayName: id },
+        content: [{ type: 'Text', content: text }],
+      }) as unknown as CaseMessageEvent
+    let navigateByUrl: jest.Mock
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      navigateByUrl = jest.fn().mockResolvedValue(true)
+      TestBed.overrideProvider(Router, { useValue: { navigateByUrl, navigate: jest.fn() } })
+      TestBed.overrideProvider(CaseTitleStateService, {
+        useValue: { titleOf: jest.fn(() => signal<CaseTitle>({ state: 'known', title: 'Billing migration' })) },
+      })
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+      jest.restoreAllMocks()
+    })
+
+    /** Renders the chat; the markdown of each message is cached as it is when the stream delivers it. */
+    function render(events: CaseMessageEvent[] = []): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      const ref = makeComponent()
+      for (const event of events) {
+        const text = ref.instance['bodyOf'](event) as string
+        ref.instance['messageHtmlCache'].set(event.id, ref.instance['renderMarkdown'](text))
+      }
+      ref.instance['events'].set(events as never)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    /** Lets the observer and the effects of the directive settle. */
+    async function settle(ref: ComponentRef<CaseChatComponent>): Promise<void> {
+      ref.changeDetectorRef.detectChanges()
+      await Promise.resolve()
+      await new Promise((resolve) => setTimeout(resolve))
+      ref.changeDetectorRef.detectChanges()
+    }
+
+    const anchorIn = (scope: Element | null): HTMLAnchorElement | null =>
+      scope?.querySelector<HTMLAnchorElement>(`a[data-case-ref="${ID}"]`) ?? null
+    const text = `See agentos://case/${ID} for the details`
+
+    it('labels the reference of an answer of the agent with the title, and keeps its href at the root of the app', async () => {
+      const { ref, host } = render([message('m-agent', ActorRoleEnum.AGENT, text)])
+      try {
+        await settle(ref)
+
+        const anchor = anchorIn(host.querySelector('[data-message-id="m-agent"]'))
+        expect(anchor?.getAttribute('href')).toBe(`/home?case=${ID}`)
+        expect(anchor?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('opens the case in the app on a plain click, and leaves a Ctrl-click to the browser', async () => {
+      const { ref, host } = render([message('m-agent', ActorRoleEnum.AGENT, text)])
+      try {
+        await settle(ref)
+        const anchor = anchorIn(host)!
+
+        const plain = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+        anchor.dispatchEvent(plain)
+        expect(plain.defaultPrevented).toBe(true)
+        expect(navigateByUrl).toHaveBeenCalledWith(`/home?case=${ID}`)
+
+        navigateByUrl.mockClear()
+        const ctrl = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: true })
+        anchor.dispatchEvent(ctrl)
+        expect(ctrl.defaultPrevented).toBe(false)
+        expect(navigateByUrl).not.toHaveBeenCalled()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of a message of the user too, in its bubble', async () => {
+      const { ref, host } = render([message('m-user', ActorRoleEnum.USER, text)])
+      try {
+        await settle(ref)
+
+        const anchor = anchorIn(host.querySelector('.case-chat__turn--user'))
+        expect(anchor?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of a user message that also carries files, whose text has its own host', async () => {
+      const withFile = message(
+        'm-user',
+        ActorRoleEnum.USER,
+        `${text}\n\n[Files attached to the case exchange: report.pdf]`
+      )
+      const { ref, host } = render([withFile])
+      try {
+        await settle(ref)
+
+        expect(host.querySelector('.case-chat__bubble--with-files')).not.toBeNull()
+        expect(anchorIn(host.querySelector('.case-chat__bubble--with-files'))?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of the streaming answer, again on every chunk', async () => {
+      const { ref, host } = render()
+      try {
+        ref.instance['streamingText'].set(`Looking at agentos://case/${ID}`)
+        await settle(ref)
+        const streaming = (): Element | null => host.querySelector('.case-chat__turn--streaming')
+        expect(anchorIn(streaming())?.textContent).toBe('Billing migration')
+
+        // The stream replaces the whole HTML on each chunk: the new anchor is labelled again.
+        ref.instance['streamingText'].set(`Looking at agentos://case/${ID} and going on`)
+        await settle(ref)
+        expect(anchorIn(streaming())?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of the answer of the /btw aside', async () => {
+      const answer = new Subject<{ answer: string }>()
+      TestBed.overrideProvider(SideQuestionApiService, { useValue: { ask: jest.fn().mockReturnValue(answer) } })
+      const { ref, host } = render()
+      try {
+        ref.instance['sideQuestions'].ask('c-1', 'which case?')
+        answer.next({ answer: `It is agentos://case/${ID}` })
+        await settle(ref)
+
+        expect(anchorIn(host.querySelector('.case-chat__aside-answer'))?.textContent).toBe('Billing migration')
       } finally {
         ref.destroy()
       }

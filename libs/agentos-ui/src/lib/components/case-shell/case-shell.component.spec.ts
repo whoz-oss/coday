@@ -1984,19 +1984,22 @@ describe('CaseShellComponent', () => {
       makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: 'ns-z' })
 
       expect(caseStateMock.resolveCaseNamespace).toHaveBeenCalledWith('c-1')
-      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/home'], {
         queryParams: { ns: 'ns-z', case: 'c-1' },
         replaceUrl: true,
       })
+      // Never through the legacy `/agentos` shim: its redirect would drop replaceUrl and leave a Back trap.
+      expect(routerMock.navigate).not.toHaveBeenCalledWith(['/agentos/home'], expect.anything())
     })
 
     it('is opened in the default namespace, the case being kept, when the case cannot be read', () => {
       makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: null })
 
-      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/home'], {
         queryParams: { ns: 'ns-me', case: 'c-1' },
         replaceUrl: true,
       })
+      expect(routerMock.navigate).not.toHaveBeenCalledWith(['/agentos/home'], expect.anything())
     })
 
     it('asks once for a case, however often the namespaces or the route change', () => {
