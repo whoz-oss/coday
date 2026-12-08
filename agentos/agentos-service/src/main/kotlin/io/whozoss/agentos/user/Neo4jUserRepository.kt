@@ -28,7 +28,7 @@ open class Neo4jUserRepository(
             .save(UserNode.fromDomain(entity))
             .also { if (!entity.metadata.removed) userNodeNeo4jRepository.setActive(it.id) }
             .toDomain()
-            .also { logger.debug { "[Neo4jUserRepository] Saved user ${it.id} (${entity.email})" } }
+            .also { logger.debug { "[Neo4jUserRepository] Saved user ${it.id}" } }
 
     override fun findByIds(ids: Collection<UUID>, withRemoved: Boolean): List<User> =
         userNodeNeo4jRepository

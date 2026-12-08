@@ -84,7 +84,7 @@ class CaseEventSseController(
         @PathVariable caseId: UUID,
         @RequestParam(defaultValue = "true") includePreviousEvents: Boolean = true,
     ): SseEmitter {
-        logger.info { "Client connecting to event stream for case: $caseId" }
+        logger.debug { "Client connecting to event stream for case: $caseId" }
 
         val emitter = SseEmitter(0L) // Infinite timeout
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -115,7 +115,7 @@ class CaseEventSseController(
             scope.cancel()
         }
 
-        logger.info { "SSE connection established for case: $caseId" }
+        logger.debug { "SSE connection established for case: $caseId" }
         return emitter
     }
 

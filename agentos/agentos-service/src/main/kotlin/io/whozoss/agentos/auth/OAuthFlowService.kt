@@ -627,7 +627,10 @@ private data class OAuthEndpoints(
 data class PkceParams(
     val codeVerifier: String,
     val codeChallenge: String,
-)
+) {
+    /** Never prints [codeVerifier]: it is the proof of possession of the authorization flow. */
+    override fun toString(): String = "PkceParams(codeVerifier=***, codeChallenge=$codeChallenge)"
+}
 
 private data class TokenResponse(
     val accessToken: String,
@@ -635,9 +638,17 @@ private data class TokenResponse(
     val expiresIn: Long?,
     val tokenType: String?,
     val scope: String?,
-)
+) {
+    /** Never prints the tokens. */
+    override fun toString(): String =
+        "TokenResponse(accessToken=***, refreshToken=${if (refreshToken == null) "null" else "***"}, " +
+            "expiresIn=$expiresIn, tokenType=$tokenType, scope=$scope)"
+}
 
 private data class DynamicClientInfo(
     val clientId: String,
     val clientSecret: String,
-)
+) {
+    /** Never prints [clientSecret]. */
+    override fun toString(): String = "DynamicClientInfo(clientId=$clientId, clientSecret=***)"
+}

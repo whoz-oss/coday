@@ -53,4 +53,10 @@ data class IntegrationConfigDto(
      * HTTP 422. Defaults to `false`.
      */
     val autoGrant: Boolean = false,
-)
+) {
+    /** Never prints the content of [parameters] (may hold credentials), only its top-level keys. */
+    override fun toString(): String =
+        "IntegrationConfigDto(id=$id, namespaceId=$namespaceId, userId=$userId, name=$name, integrationType=$integrationType, " +
+            "authSettingName=$authSettingName, autoGrant=$autoGrant, " +
+            "parameters=${parameters?.fieldNames()?.asSequence()?.toList() ?: "null"})"
+}

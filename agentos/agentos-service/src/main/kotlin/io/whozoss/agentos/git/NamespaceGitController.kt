@@ -126,7 +126,7 @@ class NamespaceGitController(
             null -> integrationConfigService.create(config)
             else -> integrationConfigService.update(config)
         }
-        logger.info { "Namespace $namespaceId associated with ${request.repositoryUrl}" }
+        logger.info { "Namespace $namespaceId associated with a repository" }
 
         return getAssociation(namespaceId)
     }
