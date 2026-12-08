@@ -308,6 +308,19 @@
     white-space: nowrap;
   }
 
+  &__item-detail {
+    color: var(--color-text-secondary, var(--color-neutral-600));
+    font-size: 12px;
+    // Two lines at most, like the Companion card.
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    word-break: break-word;
+    white-space: pre-wrap;
+  }
+
   &__item-meta {
     color: var(--color-text-secondary, var(--color-neutral-600));
     font-size: 11px;

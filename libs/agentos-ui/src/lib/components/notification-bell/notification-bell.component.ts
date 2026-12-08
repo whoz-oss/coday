@@ -15,6 +15,7 @@ import { NotificationItem } from '@whoz-oss/agentos-api-client'
 import { CompanionNavigationService } from '../../services/companion-navigation.service'
 import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
 import { groupNotifications, NotificationGroup } from '../../utils/notification-inbox-groups'
+import { presentNotification, toNotificationContent } from '../../utils/notification-content'
 import { relativeTime } from '../../utils/relative-time'
 
 /** Where the bell sits, which only changes how its button and its panel are anchored. */
@@ -23,8 +24,10 @@ export type NotificationBellVariant = 'sidebar' | 'rail' | 'topbar'
 /** What an inbox entry says about itself, read from the semantic variables of its type. */
 interface NotificationView {
   readonly item: NotificationItem
+  /** What the entry says, worded like the Companion and the browser pop-up (see `presentNotification`). */
+  readonly title: string
+  readonly detail: string | null
   readonly caseTitle: string | null
-  readonly initiatorName: string | null
   readonly when: string
   readonly unread: boolean
   /** The action the entry asked for was done (a question answered, an action approved or denied). */
@@ -179,10 +182,12 @@ function toView(item: NotificationItem): NotificationView {
   }
   const namespaceId = text('namespaceId')
   const caseId = item.entity?.type === 'Case' ? item.entity.id : null
+  const { title, detail } = presentNotification(toNotificationContent(item))
   return {
     item,
+    title,
+    detail,
     caseTitle: text('caseTitle'),
-    initiatorName: text('initiatorName'),
     when: relativeTime(item.createdAt),
     unread: !item.readAt,
     resolved: !!item.resolvedAt,

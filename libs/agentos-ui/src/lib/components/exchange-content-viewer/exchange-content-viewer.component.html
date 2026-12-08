@@ -189,6 +189,7 @@
         [attr.aria-multiline]="editMode() === 'markdown' ? 'true' : null"
         [attr.aria-label]="editMode() === 'markdown' ? 'Edit ' + filename() : null"
         [attr.tabindex]="editMode() === 'markdown' ? 0 : null"
+        [agentosCaseRefs]="editMode() !== 'markdown'"
         [innerHTML]="mdHtml()"
         (input)="onMarkdownInput($event)"
         (paste)="onMarkdownPaste($event)"

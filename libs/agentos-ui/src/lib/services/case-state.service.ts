@@ -15,6 +15,7 @@ import {
   endWith,
   finalize,
   ignoreElements,
+  map,
   Observable,
   of,
   shareReplay,
@@ -407,6 +408,18 @@ export class CaseStateService {
    */
   private patchTitle(caseId: string, title: string | undefined): void {
     this.cases.update((list) => list.map((c) => (c.id === caseId ? { ...c, title } : c)))
+  }
+
+  /**
+   * The namespace a case lives in, for a link that names the case only (`/home?case=<uuid>`): `GET /api/cases/{id}`.
+   * Null when the reader cannot get the case (404: missing, or not readable by them), when it was removed, and on any
+   * other failure, so that the caller falls back on its default.
+   */
+  resolveCaseNamespace(caseId: string): Observable<string | null> {
+    return this.caseController.getByIdCase(caseId).pipe(
+      map((found) => (found.removed ? null : (found.namespaceId ?? null))),
+      catchError(() => of(null))
+    )
   }
 
   /** Reload the currently held namespace (no-op before the first load). */
