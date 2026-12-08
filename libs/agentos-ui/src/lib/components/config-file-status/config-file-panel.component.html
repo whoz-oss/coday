@@ -32,15 +32,27 @@
               >@for (row of view.rows; track $index) {<span [class]="'config-file-panel__row config-file-panel__row--' + row.kind">{{ prefix(row) }}{{ row.text }}</span>}</pre>
             </ds-disclosure>
           }
-          <p class="ds-hint">Lines marked − are in the file, lines marked + in this copy.</p>
+          <p class="ds-hint">
+            Lines marked − are in the file now, lines marked + are what Write to file puts in it. Write to file only
+            changes the fields this copy changes.
+          </p>
         } @else {
           <p class="ds-hint">This copy says the same as the file.</p>
         }
 
-        @if (result.modified && unread().length > 0) {
-          <p class="ds-hint ds-hint--warning">
-            Writing the file also removes what AgentOS does not read in it: {{ unread().join(', ') }}.
-          </p>
+        @if (ignored().length > 0) {
+          <section class="config-file-panel__ignored" aria-label="Ignored by Write to file">
+            <p class="ds-strong">Ignored by Write to file</p>
+            <dl dsDefinitionList>
+              @for (group of ignored(); track group.reason) {
+                <dt>{{ group.label }}</dt>
+                <dd [class.ds-hint--warning]="group.lost">
+                  <span class="ds-mono">{{ group.fields.join(', ') }}</span>
+                  <span class="ds-hint config-file-panel__reason">{{ group.reason }}</span>
+                </dd>
+              }
+            </dl>
+          </section>
         }
         @for (reason of result.cannotWrite; track reason) {
           <p class="ds-hint ds-hint--warning">{{ reason }}</p>

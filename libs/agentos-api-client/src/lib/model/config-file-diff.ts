@@ -10,7 +10,7 @@
 import { ConfigFileDiffEntry } from './config-file-diff-entry'
 
 /**
- * A database copy and the file it masks, both rendered in the file format, so that only the differences AgentOS acts on show.
+ * A database copy and the file it masks. The copy is modified when it differs from the file in the fields they share; the files show the file as it is and as write-to-file would leave it.
  */
 export interface ConfigFileDiff {
   /**
@@ -22,13 +22,17 @@ export interface ConfigFileDiff {
    */
   cannotDiscard: Array<string>
   /**
-   * Why the copy cannot be written to its file now, in words for the user: the notes, a credential in clear, and what deleting the copy would delete with it. Empty when write-to-file is possible.
+   * Why the copy cannot be written to its file now, in words for the user: the notes, a file AgentOS cannot edit field by field, a credential in clear, and what deleting the copy would delete with it. Empty when write-to-file is possible.
    */
   cannotWrite: Array<string>
   /**
    * Id of the database copy.
    */
   configId: string
+  /**
+   * Fields of the file that a database copy cannot hold, such as the docs of an agent: the copy runs without them, and write-to-file keeps them in the file.
+   */
+  fileOnly: Array<string>
   /**
    * One entry per file: the file itself, plus the resources of a skill.
    */
@@ -38,6 +42,10 @@ export interface ConfigFileDiff {
    */
   hash: string
   kind: ConfigFileDiffKindEnum
+  /**
+   * Fields of the file that AgentOS does not read and that write-to-file removes: they sit inside a field that the copy changes, such as an extra key of a prompt parameter.
+   */
+  lostOnWrite: Array<string>
   modified: boolean
   name: string
   /**
@@ -49,7 +57,7 @@ export interface ConfigFileDiff {
    */
   path: string
   /**
-   * Fields of the file that AgentOS does not read (a key of another tool, a frontmatter field, a description AgentOS shortens): writing the copy over the file removes them.
+   * Fields of the file that AgentOS does not read (a key of another tool, a frontmatter field, a description AgentOS shortens): write-to-file keeps them in the file.
    */
   unread: Array<string>
 }

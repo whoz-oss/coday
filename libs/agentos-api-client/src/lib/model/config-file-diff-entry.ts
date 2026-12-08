@@ -10,11 +10,11 @@
 
 export interface ConfigFileDiffEntry {
   /**
-   * The database copy in the file format. Null when the copy has no such file.
+   * The file as write-to-file would leave it: only the fields that the copy changes differ. Null when the write removes it (a resource the copy dropped).
    */
   configContent?: string
   /**
-   * The file as AgentOS reads it, in the file format. Null when there is no such file.
+   * The file as it is on disk. Null when there is no such file.
    */
   fileContent?: string
   /**

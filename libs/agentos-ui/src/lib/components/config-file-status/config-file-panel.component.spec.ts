@@ -36,6 +36,8 @@ describe('ConfigFilePanelComponent', () => {
     notes: [],
     hash: 'hash',
     unread: [],
+    fileOnly: [],
+    lostOnWrite: [],
     alsoReadBy: [],
     cannotWrite: [],
     cannotDiscard: [],
@@ -183,16 +185,50 @@ describe('ConfigFilePanelComponent', () => {
     expect(settled).toHaveBeenCalled()
   })
 
-  it('says, before the write and in its confirmation, what the file holds that AgentOS does not read', async () => {
+  it('lists what Write to file leaves in the file, and says in its confirmation what it removes', async () => {
     const { fixture, element, button } = await render(entry(ConfigFileStateEnum.OVERRIDDEN, true), {
-      diff: jest.fn().mockReturnValue(of(diff({ unread: ['aiProvider', 'mandatoryDocs'] }))),
+      diff: jest
+        .fn()
+        .mockReturnValue(
+          of(diff({ unread: ['aiProvider', 'mandatoryDocs'], fileOnly: ['docs'], lostOnWrite: ['parameters[0].hint'] }))
+        ),
     })
 
-    expect(element.textContent).toContain(
-      'Writing the file also removes what AgentOS does not read in it: aiProvider, mandatoryDocs.'
-    )
+    const section = element.querySelector('.config-file-panel__ignored') as HTMLElement
+    expect(section.textContent).toContain('Ignored by Write to file')
+    const rows = Array.from(section.querySelectorAll('dd')).map((dd, index) => [
+      section.querySelectorAll('dt')[index].textContent?.trim(),
+      dd.querySelector('.ds-mono')?.textContent?.trim(),
+      dd.querySelector('.config-file-panel__reason')?.textContent?.trim(),
+    ])
+    expect(rows).toEqual([
+      ['Kept in the file', 'aiProvider, mandatoryDocs', 'AgentOS does not read them: another tool may.'],
+      ['Kept in the file', 'docs', 'Only a file holds them: this database copy runs without them.'],
+      [
+        'Removed from the file',
+        'parameters[0].hint',
+        'AgentOS does not read them, and they sit inside a field this copy changes.',
+      ],
+    ])
     button('Write to file').click()
     fixture.detectChanges()
-    expect(element.querySelector('[role="dialog"]')?.textContent).toContain('aiProvider, mandatoryDocs')
+    const dialog = element.querySelector('[role="dialog"]')?.textContent
+    expect(dialog).toContain('Only the fields this copy changes are written')
+    expect(dialog).toContain('It removes parameters[0].hint')
+  })
+
+  it('says what only the file holds even when the copy says the same as the file', async () => {
+    const { element } = await render(entry(ConfigFileStateEnum.OVERRIDDEN, false), {
+      diff: jest.fn().mockReturnValue(of(diff({ modified: false, files: [], fileOnly: ['docs'] }))),
+    })
+
+    expect(element.textContent).toContain('This copy says the same as the file.')
+    expect(element.textContent).toContain('this database copy runs without them')
+  })
+
+  it('shows no ignored section when the write takes everything from the copy', async () => {
+    const { element } = await render(entry(ConfigFileStateEnum.OVERRIDDEN, true))
+
+    expect(element.querySelector('.config-file-panel__ignored')).toBeNull()
   })
 })
