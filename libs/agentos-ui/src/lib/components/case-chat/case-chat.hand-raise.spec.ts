@@ -132,12 +132,9 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
           },
         },
         { provide: PromptStateService, useValue: { listEffective: jest.fn().mockReturnValue(of([])) } },
-        {
+                {
           provide: AiModelStateService,
-          useValue: {
-            listAvailable: jest.fn().mockReturnValue(of([])),
-            listProvidersOf: jest.fn().mockReturnValue(of([])),
-          },
+          useValue: { listAvailable: jest.fn().mockReturnValue(of([])), listProvidersOf: jest.fn().mockReturnValue(of([])) },
         },
         { provide: CaseMemberStateService, useValue: { listMembers: jest.fn(() => of(members)) } },
         { provide: UserStateService, useValue: { currentUser } },

@@ -54,10 +54,7 @@ export function estimateCardHeight(name: string, lines: string[]): number {
 }
 
 /** Deterministic DAG layout; definition order breaks ties, never changes dependency data. */
-export function layoutDefinition(
-  steps: FullWorkflowStep[],
-  context: DiagramRunContext = {}
-): {
+export function layoutDefinition(steps: FullWorkflowStep[], context: DiagramRunContext = {}): {
   nodes: { step: FullWorkflowStep; x: number; y: number }[]
   edges: {
     from: string

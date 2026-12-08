@@ -171,20 +171,11 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     const session = sessionBase()
     session.routingSteps = [
       { id: 'design', name: 'Design' },
-      {
-        id: 'build',
-        name: 'Build',
-        dependsOn: ['design'],
-        outcomeTransitions: { fail: { action: 'return', target: 'design' } },
-      },
+      { id: 'build', name: 'Build', dependsOn: ['design'], outcomeTransitions: { fail: { action: 'return', target: 'design' } } },
     ]
     session.correction = {
-      cycleId: 'c',
-      cycleNumber: 1,
-      maxCycles: 2,
-      status: 'running',
-      triggeringStepId: 'build',
-      returnTargetStepId: 'design',
+      cycleId: 'c', cycleNumber: 1, maxCycles: 2, status: 'running',
+      triggeringStepId: 'build', returnTargetStepId: 'design',
     }
     const store = {
       ...makeStore([runWithNs('ns-1')], session),
@@ -206,10 +197,7 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
       providers: [
         provideRouter([]),
         { provide: FactoryStore, useValue: store },
-        {
-          provide: ActivatedRoute,
-          useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) },
-        },
+        { provide: ActivatedRoute, useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) } },
       ],
     })
     const fixture = TestBed.createComponent(SessionPageComponent)

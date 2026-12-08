@@ -137,7 +137,9 @@
             <p class="action-prompt">{{ label }}</p>
           }
           @if (group.actions[0]; as first) {
-            <label class="context-label" [for]="'guidance-' + group.id"> Guidance for the next cycle (optional) </label>
+            <label class="context-label" [for]="'guidance-' + group.id">
+              Guidance for the next cycle (optional)
+            </label>
             <textarea
               class="context-field"
               [id]="'guidance-' + group.id"
@@ -342,8 +344,8 @@
             }
             <p class="action-prompt sf-muted">
               Reruns this code step alone in the same run. Upstream steps are not rerun; a polling step gets a new
-              30-minute window. If the previous run still holds the worktree, retrying releases it under your name: make
-              sure nothing from that run is still writing.
+              30-minute window. If the previous run still holds the worktree, retrying releases it under your name:
+              make sure nothing from that run is still writing.
             </p>
             <div class="action-row">
               <button

@@ -203,20 +203,17 @@ describe('CaseSettingsComponent', () => {
       expect(chip(rendered.host).hasAttribute('aria-controls')).toBe(false)
     })
 
-    it.each(['ArrowDown', 'Enter', ' '])(
-      'opens on %j without a click, and moves the focus to the search field',
-      (name) => {
-        const rendered = render()
-        chip(rendered.host).focus()
+    it.each(['ArrowDown', 'Enter', ' '])('opens on %j without a click, and moves the focus to the search field', (name) => {
+      const rendered = render()
+      chip(rendered.host).focus()
 
-        const event = keydown(chip(rendered.host), name)
-        rendered.settle()
+      const event = keydown(chip(rendered.host), name)
+      rendered.settle()
 
-        expect(event.defaultPrevented).toBe(true)
-        expect(popover(rendered.host)).not.toBeNull()
-        expect(document.activeElement).toBe(search(rendered.host))
-      }
-    )
+      expect(event.defaultPrevented).toBe(true)
+      expect(popover(rendered.host)).not.toBeNull()
+      expect(document.activeElement).toBe(search(rendered.host))
+    })
 
     it('moves the focus to the search field when opened by a click', () => {
       const rendered = render()

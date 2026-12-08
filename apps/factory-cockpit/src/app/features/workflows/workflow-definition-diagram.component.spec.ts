@@ -13,12 +13,8 @@ describe('WorkflowDefinitionDiagramComponent', () => {
       { executionId: 'e', stepId: 'build', executionNumber: 1, status: 'running' },
     ])
     fixture.componentRef.setInput('correction', {
-      cycleId: 'c',
-      cycleNumber: 1,
-      maxCycles: 2,
-      status: 'running',
-      triggeringStepId: 'build',
-      returnTargetStepId: 'design',
+      cycleId: 'c', cycleNumber: 1, maxCycles: 2, status: 'running',
+      triggeringStepId: 'build', returnTargetStepId: 'design',
     })
     fixture.componentRef.setInput('selectedId', 'design')
     const selected = jest.fn()
