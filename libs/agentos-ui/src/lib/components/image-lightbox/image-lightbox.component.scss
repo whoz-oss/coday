@@ -1,0 +1,71 @@
+:host {
+  // No box in the chip row / bubble that hosts it.
+  display: contents;
+}
+
+.image-lightbox {
+  // Reset of the UA dialog box: the dialog is the full-viewport overlay itself.
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 2rem;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  box-sizing: border-box;
+
+  &[open] {
+    display: grid;
+    // One cell exactly the size of the content box: max-width/max-height of the image resolve against it (#2070).
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: center;
+  }
+
+  // The backdrop button paints the scrim, with the theme tokens.
+  &::backdrop {
+    background: transparent;
+  }
+
+  @media (max-width: 600px) {
+    padding: 0.75rem;
+  }
+
+  &__backdrop {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    background: color-mix(in srgb, var(--color-text) 75%, transparent);
+    cursor: zoom-out;
+  }
+
+  &__full {
+    // Above the backdrop button.
+    position: relative;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    // Natural size when smaller: no upscaling.
+    height: auto;
+    object-fit: contain;
+    background: var(--color-surface);
+    box-shadow: var(--shadow-lg);
+  }
+
+  &__close {
+    position: absolute;
+    top: 1rem;
+    right: 1rem;
+    background: var(--color-surface);
+
+    @media (max-width: 600px) {
+      top: 0.5rem;
+      right: 0.5rem;
+    }
+  }
+}
