@@ -14,7 +14,9 @@
     @for (crumb of shell.crumbs(); track $index; let last = $last) {
       <mat-icon class="sep" aria-hidden="true">chevron_right</mat-icon>
       @if (crumb.link && !last) {
-        <a [routerLink]="crumb.link" [class.sf-mono]="crumb.mono">{{ crumb.label }}</a>
+        <a [routerLink]="crumb.link" [queryParams]="crumb.queryParams ?? null" [class.sf-mono]="crumb.mono">{{
+          crumb.label
+        }}</a>
       } @else {
         <span [class.sf-mono]="crumb.mono" [class.current]="last" [attr.aria-current]="last ? 'page' : null">
           {{ crumb.label }}
@@ -28,14 +30,12 @@
   @let c = store.costs();
   <div class="cost-pill" aria-label="Cost summary">
     <span class="live-dot" aria-hidden="true"></span>
-    <span class="strong">{{ c.active }} active workflows</span>
-    <span>&middot;</span
-    ><span [attr.title]="c.unknownCostCount ? c.unknownCostCount + ' round(s) with unknown cost' : null"
-      >workflows <b>{{ c.workflowsUsd | usd: 2 : c.unknownCostCount }}</b></span
-    >
-    <span>&middot;</span
-    ><span
-      >total <b class="total">{{ c.totalUsd | usd: 2 : c.unknownCostCount }}</b></span
+    <span class="strong" data-cost-scope>{{ store.costScopeLabel() }}</span>
+    <span>&middot;</span>
+    <span>{{ c.inProgress }} in progress</span>
+    <span>&middot;</span>
+    <span [attr.title]="c.unknownCostCount ? c.unknownCostCount + ' round(s) with unknown cost' : null"
+      >cost <b>{{ c.costUsd | usd: 2 : c.unknownCostCount }}</b></span
     >
     <span>&middot;</span
     ><span [attr.title]="c.unknownTokenCount ? c.unknownTokenCount + ' run(s) with unknown tokens' : null"

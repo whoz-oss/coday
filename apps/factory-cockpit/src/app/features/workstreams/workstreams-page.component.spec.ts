@@ -1,7 +1,8 @@
 import { signal, WritableSignal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { MatDialog } from '@angular/material/dialog'
-import { provideRouter } from '@angular/router'
+import { Router, provideRouter } from '@angular/router'
+import { RouterTestingHarness } from '@angular/router/testing'
 import { of } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
 import {
@@ -28,6 +29,9 @@ interface StoreStub {
   workstreamMappingMissing: WritableSignal<boolean>
   overviewError: WritableSignal<unknown>
   selectNamespace: jest.Mock
+  namespaces: WritableSignal<Map<string, string>>
+  destroyedRuns: WritableSignal<FactoryRun[]>
+  enrichRemovedRunsUsage: jest.Mock
   costs: WritableSignal<CostSummary>
   workstreams: WritableSignal<WorkstreamView[]>
   recentTasks: WritableSignal<RecentTask[]>
@@ -58,6 +62,7 @@ function createRun(overrides: Partial<FactoryRun> = {}): FactoryRun {
       id,
       workflow: `wf-${id}`,
       status: 'running',
+      cardState: 'running',
       goal: 'Do the real thing',
       costUsd: 1.5,
       unknownCostCount: 0,
@@ -96,11 +101,15 @@ function createStore(
     workstreamMappingMissing: signal(false),
     overviewError: signal(null),
     selectNamespace: jest.fn(),
+    namespaces: signal(new Map([['ns-1', 'Namespace 1']])),
+    destroyedRuns: signal(
+      (overrides.workstreams ?? []).flatMap((group) => group.runs).filter((run) => run.status === 'destroyed')
+    ),
+    enrichRemovedRunsUsage: jest.fn(),
     costs: signal<CostSummary>(
       overrides.costs ?? {
-        active: 0,
-        workflowsUsd: 0,
-        totalUsd: 0,
+        inProgress: 0,
+        costUsd: 0,
         unknownCostCount: 0,
         totalTokens: 0,
         unknownTokenCount: 0,
@@ -189,7 +198,6 @@ describe('WorkstreamsPageComponent', () => {
   it('renders the real cost KPIs and one workstream card per workstream', async () => {
     const { host } = await setup(
       createStore({
-        costs: { active: 2, workflowsUsd: 3, totalUsd: 3, unknownCostCount: 0, totalTokens: 0, unknownTokenCount: 0 },
         workstreams: [
           createWorkstream('ns-a', [createRun({ id: 'wf-a', namespaceId: 'ns-a' })], 'Alpha'),
           createWorkstream('ns-b', [createRun({ id: 'wf-b', namespaceId: 'ns-b' })], 'Beta'),
@@ -201,22 +209,21 @@ describe('WorkstreamsPageComponent', () => {
     // Two workstreams with homonym-sized run counts exist independently.
     expect(host.querySelectorAll('sf-run-card')).toHaveLength(2)
     const values = Array.from(host.querySelectorAll('.kpi-value')).map((el) => el.textContent?.trim())
-    expect(values).toContain('2')
-    expect(values).toContain('$3.00')
+    expect(values).toEqual(['2', '$3.00', '2.0k'])
+    expect(host.querySelectorAll('.kpi')).toHaveLength(3)
+    expect(host.querySelector('[data-workstreams-kpi-scope]')?.textContent).toContain('Namespace 1')
   })
 
   it('renders the total tokens KPI from the aggregated costs', async () => {
     const { host } = await setup(
       createStore({
-        costs: {
-          active: 1,
-          workflowsUsd: 1,
-          totalUsd: 1,
-          unknownCostCount: 0,
-          totalTokens: 606_500,
-          unknownTokenCount: 0,
-        },
-        workstreams: [createWorkstream('ns-a', [createRun({ id: 'wf-a', namespaceId: 'ns-a' })], 'Alpha')],
+        workstreams: [
+          createWorkstream(
+            'ns-a',
+            [createRun({ id: 'wf-a', namespaceId: 'ns-a', run: undefined, tokens: 606_500 })],
+            'Alpha'
+          ),
+        ],
       })
     )
 
@@ -409,6 +416,8 @@ describe('WorkstreamsPageComponent', () => {
 
       store.showDestroyed.set(true)
       await settle()
+      expect(store.enrichRemovedRunsUsage).toHaveBeenCalled()
+      expect(host.querySelector('[data-workstreams-kpi-scope]')?.textContent).toContain('destroyed runs included')
       expect(chipLabels(host)).toContain('Destroyed \u00b7 1')
       expect(chipLabels(host)).toContain('Running \u00b7 1')
 
@@ -417,16 +426,9 @@ describe('WorkstreamsPageComponent', () => {
     })
 
     it('selecting a status chip renders only the matching runs and hides workstreams without any', async () => {
-      const costs = {
-        active: 5,
-        workflowsUsd: 7.5,
-        totalUsd: 7.5,
-        unknownCostCount: 0,
-        totalTokens: 0,
-        unknownTokenCount: 0,
-      }
-      const { host } = await setup(createStore({ workstreams: twoWorkstreams(), costs }))
-      const kpisBefore = kpiValues(host)
+      const { host } = await setup(createStore({ workstreams: twoWorkstreams() }))
+      expect(kpiValues(host)[0]).toBe('2')
+      expect(kpiValues(host)[1]).toBe('$7.50')
 
       await clickChip(host, 'Running')
       await clickChip(host, 'Failed')
@@ -435,8 +437,9 @@ describe('WorkstreamsPageComponent', () => {
       expect(selectedChipLabels(host)).toEqual(['Running', 'Failed'])
       expect(runIds(host)).toEqual(['run-running', 'run-failed'])
       expect(host.querySelectorAll('sf-workstream-card')).toHaveLength(1)
-      expect(kpiValues(host)).toEqual(kpisBefore)
-      expect(kpiValues(host)).toContain('5')
+      expect(kpiValues(host)[0]).toBe('1')
+      expect(kpiValues(host)[1]).toBe('$3.00')
+      expect(host.querySelector('[data-workstreams-kpi-scope]')?.textContent).toContain('filtered by status')
     })
 
     it('returns to All when All or the last selected status is clicked', async () => {
@@ -554,11 +557,35 @@ describe('WorkstreamsPageComponent', () => {
     await setup(store)
     const page = fixture.componentInstance as unknown as { selectNamespace(id: string): void }
 
+    const navigate = jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
     page.selectNamespace('ns-9')
     expect(store.selectNamespace).toHaveBeenLastCalledWith('ns-9', { remember: true })
+    expect(navigate).toHaveBeenLastCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: { namespaceId: 'ns-9' },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      })
+    )
 
     page.selectNamespace('')
     expect(store.selectNamespace).toHaveBeenLastCalledWith(null, { remember: true })
+  })
+
+  it('selects the workstream from the URL without remembering it', async () => {
+    const store = createStore()
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([{ path: 'workstreams', component: WorkstreamsPageComponent }]),
+        { provide: FactoryStore, useValue: store },
+        { provide: MatDialog, useValue: createDialog(true) },
+      ],
+    })
+    const harness = await RouterTestingHarness.create()
+    await harness.navigateByUrl('/workstreams?namespaceId=ns-b', WorkstreamsPageComponent)
+    expect(store.selectNamespace.mock.calls).toEqual([['ns-b']])
+    expect(localStorage.getItem('factory-cockpit.selected-namespace')).toBeNull()
   })
 
   it('sets the Workstreams breadcrumb pointing at /workstreams', async () => {

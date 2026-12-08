@@ -28,6 +28,7 @@ import {
 import { SupervisorCaseFacade } from './supervisor-case.facade'
 import {
   extractAttempts,
+  extractCaseCosts,
   mapProjectionToFactoryRun,
   mapSnapshotToRelaunchContext,
   RelaunchContext,
@@ -38,6 +39,7 @@ import {
 } from './mappers'
 import {
   AgentQuestion,
+  CaseCost,
   CostSummary,
   CorrectionDecision,
   FactoryRun,
@@ -54,7 +56,7 @@ import {
 import { SESSION_872641A8 } from './mock-data'
 import { SseService } from './sse.service'
 import { StepFeedback, stepCommandFeedback } from './step-command-feedback'
-import { aggregateRuns } from './cost-aggregation'
+import { summarizeRuns } from './cost-aggregation'
 
 /**
  * Build a relative AgentOS deep-link URL (`/agentos/home?ns=…&case=…`) for a case.
@@ -202,19 +204,17 @@ export class FactoryStore implements OnDestroy {
     return this.workstreamViews
   })
 
+  private readonly viewedNamespaceId = signal<string | null>(null)
+  readonly costScopeNamespaceId = computed(() => this.selectedNamespaceId() ?? this.viewedNamespaceId())
+  readonly costScopeLabel = computed(() => {
+    const id = this.costScopeNamespaceId()
+    return id ? (this.namespaces().get(id) ?? id) : 'All workstreams'
+  })
   readonly costs = computed<CostSummary>(
     () => {
-      // Each run contributes its own known figure: one unavailable run is a lower bound, never a collapse of the
-      // whole dashboard into —. A wholly empty dashboard legitimately totals 0.
-      const aggregate = aggregateRuns(this.activeRuns())
-      return {
-        active: this.activeRuns().length,
-        workflowsUsd: aggregate.workflowsUsd,
-        totalUsd: aggregate.workflowsUsd,
-        unknownCostCount: aggregate.unknownCostCount,
-        totalTokens: aggregate.totalTokens,
-        unknownTokenCount: aggregate.unknownTokenCount,
-      }
+      const scope = this.costScopeNamespaceId()
+      const runs = this.activeRuns()
+      return summarizeRuns(scope ? runs.filter((run) => run.namespaceId === scope) : runs)
     },
     { equal: sameCardData }
   )
@@ -424,6 +424,7 @@ export class FactoryStore implements OnDestroy {
       this.clearSessionSelection()
       return
     }
+    if (namespace) this.viewedNamespaceId.set(namespace)
     if (id === this.selectedWorkflowId) {
       if (namespace && namespace !== this.detailNamespaceId) {
         this.detailNamespaceId = namespace
@@ -445,6 +446,7 @@ export class FactoryStore implements OnDestroy {
     if (workflowId && workflowId !== this.selectedWorkflowId) return
     this.selectedWorkflowId = null
     this.detailNamespaceId = null
+    this.viewedNamespaceId.set(null)
     this.cancelDetailRequest()
   }
 
@@ -714,6 +716,7 @@ export class FactoryStore implements OnDestroy {
         existing?.agentQuestions,
         existing?.attemptsLoadError
       )
+      detail.caseCostsByCaseId = caseCostsOf(existing)
       if (existing?.agentQuestionsError) detail.agentQuestionsError = existing.agentQuestionsError
       sessionMap.set(detail.id, detail)
     }
@@ -785,19 +788,21 @@ export class FactoryStore implements OnDestroy {
     // very same endpoints: adopt it as the detail request instead of issuing a
     // duplicate set. Cancelling the detail then cancels it (see
     // queueOverviewEnrichment's finalize for the trailing-refresh hand-over).
+    const snapshot = this.workflowSnapshot(workflowId)
+    const namespaceId = snapshot ? namespaceOf(snapshot) : this.detailNamespaceId
+    if (namespaceId) this.viewedNamespaceId.set(namespaceId)
     const inFlight = this.overviewEnrichmentRequests.get(workflowId)
     if (inFlight) {
       this.detailRequest = inFlight
+      this.detailRefreshPending = true
       return
     }
-    const snapshot = this.workflowSnapshot(workflowId)
-    const namespaceId = snapshot ? namespaceOf(snapshot) : this.detailNamespaceId
     // A copied legacy URL may not carry namespaceId. In that case wait for the
     // authorized overview to resolve the workflow; never issue an unscoped detail GET.
     if (!snapshot && !namespaceId) return
     let request: Subscription | null = null
     const detailLoad = snapshot
-      ? this.enrichSession(snapshot)
+      ? this.enrichSession(snapshot, true)
       : this.loadSelectedWorkflow(workflowId, namespaceId as string)
     request = detailLoad
       .pipe(
@@ -838,6 +843,7 @@ export class FactoryStore implements OnDestroy {
         )
           return of(undefined)
         if (workflowIdOf(snapshot) !== workflowId) return of(undefined)
+        this.viewedNamespaceId.set(namespaceOf(snapshot) ?? namespaceId)
         const current = this.workflows()
         if (!current.some((item) => workflowIdOf(item) === workflowId)) {
           this.workflows.set([...current, snapshot])
@@ -845,13 +851,13 @@ export class FactoryStore implements OnDestroy {
           const detail = mapProjectionToSessionDetail(snapshot)
           this.sessions.update((sessions) => new Map(sessions).set(detail.id, detail))
         }
-        return this.enrichSession(snapshot)
+        return this.enrichSession(snapshot, true)
       }),
       catchError(() => of(undefined))
     )
   }
 
-  private enrichSession(snapshot: unknown): Observable<void> {
+  private enrichSession(snapshot: unknown, detail = false): Observable<void> {
     const id = workflowIdOf(snapshot)
     if (!id) return of(undefined)
     const namespaceId = namespaceOf(snapshot)
@@ -864,10 +870,18 @@ export class FactoryStore implements OnDestroy {
     const optional = <T>(request: Observable<T>): Observable<T | undefined> =>
       request.pipe(catchError(() => of(undefined)))
 
+    const metrics = this.api.getMetrics(id, namespaceId, { includeCaseCosts: detail })
+    const metricsPartial: Observable<EnrichmentPartial> = detail
+      ? metrics.pipe(
+          map((payload) => ({ metrics: payload, caseCosts: extractCaseCosts(payload) ?? null, caseCostsError: false })),
+          catchError(() => of({ caseCostsError: true }))
+        )
+      : optional(metrics).pipe(map((payload) => (payload === undefined ? {} : { metrics: payload })))
+
     return forkJoin({
       timing: optional(this.api.getTiming(id, namespaceId)),
       evidence: optional(this.api.getEvidence(id, namespaceId)),
-      metrics: optional(this.api.getMetrics(id, namespaceId)),
+      metricsPartial,
       interactions: optional(this.api.getInteractions(id, namespaceId)),
       attempts: this.api.getAttempts(id, namespaceId).pipe(
         map((attempts) => ({ attempts })),
@@ -888,8 +902,11 @@ export class FactoryStore implements OnDestroy {
         // outer switchMap guarantees an obsolete A request cannot overwrite B.
         const attemptResult = result.attempts as { attempts?: unknown; attemptsLoadError?: string } | undefined
         const partial = Object.fromEntries(
-          Object.entries(result).filter(([key, value]) => key !== 'attempts' && value !== undefined)
+          Object.entries(result).filter(
+            ([key, value]) => key !== 'attempts' && key !== 'metricsPartial' && value !== undefined
+          )
         ) as Parameters<typeof merge>[0]
+        Object.assign(partial, result.metricsPartial)
         if (attemptResult?.attempts !== undefined) {
           partial.attempts = attemptResult.attempts
           // A successful retry clears a previous stale-attempt warning.
@@ -934,6 +951,7 @@ export class FactoryStore implements OnDestroy {
       next.agentQuestions,
       next.attemptsLoadError
     )
+    detail.caseCostsByCaseId = caseCostsOf(next)
     if (next.agentQuestionsError) detail.agentQuestionsError = next.agentQuestionsError
     this.sessions.update((map) => {
       const updated = new Map(map)
@@ -1010,6 +1028,7 @@ export class FactoryStore implements OnDestroy {
     if (this.detailNamespaceId !== this.selectedNamespaceId()) {
       this.selectedWorkflowId = null
       this.detailNamespaceId = null
+      this.viewedNamespaceId.set(null)
     }
   }
 
@@ -1632,6 +1651,7 @@ function withRemovedUsage(run: FactoryRun, usage: CumulativeUsage): FactoryRun {
   return {
     ...run,
     costUsd: usage.cost,
+    unknownCostCount: usage.unknownCostCount,
     finalCostUsd: usage.cost,
     tokens,
     ...(run.run ? { run: { ...run.run, costUsd: usage.cost, unknownCostCount: usage.unknownCostCount, tokens } } : {}),
@@ -1662,8 +1682,16 @@ function sameCardData(left: unknown, right: unknown): boolean {
   )
 }
 
+/** Keep the last detail result, or report a first failed read as unavailable. */
+function caseCostsOf(enrichment: EnrichmentPartial | undefined): Record<string, CaseCost> | null | undefined {
+  if (enrichment?.caseCosts !== undefined) return enrichment.caseCosts
+  return enrichment?.caseCostsError ? null : undefined
+}
+
 /** Parts of a run's enrichment that a single read can update. */
 interface EnrichmentPartial {
+  caseCosts?: Record<string, CaseCost> | null
+  caseCostsError?: boolean
   timing?: unknown
   evidence?: unknown
   metrics?: unknown

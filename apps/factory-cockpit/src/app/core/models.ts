@@ -75,6 +75,7 @@ export interface RunSummary {
 export interface FactoryRun {
   /** Unique run identity (workflow id). */
   id: string
+  unknownCostCount?: number | null
   /** Workflow type (e.g. `adw_simple_sdlc`), when known. */
   workflowType?: string
   governed: boolean
@@ -151,22 +152,9 @@ export interface RecentTask {
 }
 
 export interface CostSummary {
-  /** Number of active workflows (= number of derived sandbox cards). */
-  active: number
-  /** Sum of real workflow costs; null when any active run is unavailable. */
-  workflowsUsd: number | null
-  /** Real total: currently equal to `workflowsUsd` (no other real source). */
-  totalUsd: number | null
-  /** @deprecated no real source: was a mocked Archay orchestrator cost. */
-  archayUsd?: number
-  /** @deprecated no real source: was a mocked destroyed-sandbox total. */
-  destroyedUsd?: number
-  /**
-   * Sum of the {@link RunSummary.unknownCostCount} of the active runs. When
-   * > 0 the aggregated `workflowsUsd`/`totalUsd` are lower bounds; null means
-   * completeness cannot be established because analytics are unavailable.
-   */
-  unknownCostCount?: number | null
+  inProgress: number
+  costUsd: number | null
+  unknownCostCount: number | null
   /** Sum of the known run token totals; null when no active run has known tokens. */
   totalTokens: number | null
   /**
@@ -609,7 +597,15 @@ export interface ParentRunDetail {
   activeEscalation?: ParentRunEscalation | null
 }
 
+export interface CaseCost {
+  cost: number | null
+  unknownCostCount: number | null
+  totalTokens: number | null
+}
+
 export interface SessionDetail {
+  /** Undefined before the detail read; null when unavailable. */
+  caseCostsByCaseId?: Record<string, CaseCost> | null
   /** Authoritative routing diagram including inactive never-executed steps. */
   routingSteps?: import('./factory-api.service').FullWorkflowStep[]
   id: string

@@ -223,16 +223,19 @@ class RunCostService(
      * double-counted or partial figure. Ancestor reduction and accumulator identity dedup prevent
      * parent/child overlap.
      */
-    fun cumulativeUsage(caseIds: Collection<UUID>): io.whozoss.agentos.sdk.api.usageRecord.CumulativeUsageDto {
+    fun cumulativeUsage(caseIds: Collection<UUID>, includeBreakdown: Boolean = false): io.whozoss.agentos.sdk.api.usageRecord.CumulativeUsageDto {
         requireEnabled()
         val requested = caseIds.toSet()
         val roots = requested.filter { id -> ancestors(id).drop(1).none { it.id in requested } }
         repeat(CUMULATIVE_READ_ATTEMPTS) {
             val generation = synchronized(this) { handoffGeneration }
-            val history = roots.map { records.aggregateByCaseTree(it) }
+            val history = if (includeBreakdown) emptyList() else roots.map { records.aggregateByCaseTree(it) }
+            val slices = if (includeBreakdown) roots.flatMap { records.aggregateSlicesByCaseTree(it) } else emptyList()
             val dto = synchronized(this) {
                 if (handoffGeneration != generation) {
                     null
+                } else if (includeBreakdown) {
+                    cumulativeBreakdown(requested, roots, slices)
                 } else {
                     val live = sessions.values.filter { session -> roots.any { it in session.ancestorIds } }
                         .flatMap { it.live }.distinct().map { it.snapshot() }
@@ -254,6 +257,46 @@ class RunCostService(
         throw ResponseStatusException(
             HttpStatus.SERVICE_UNAVAILABLE,
             "Cumulative usage could not be read consistently while runs were finishing; retry",
+        )
+    }
+
+    /** Assign each persisted slice and live accumulator to its nearest requested ancestor. */
+    private fun cumulativeBreakdown(
+        requested: Set<UUID>,
+        roots: List<UUID>,
+        slices: List<CaseUsageSlice>,
+    ): io.whozoss.agentos.sdk.api.usageRecord.CumulativeUsageDto {
+        val persistedByOwner = slices.groupBy { slice -> slice.lineage.last { it in requested } }
+        val liveByOwner = sessions.values.filter { session -> roots.any { it in session.ancestorIds } }
+            .flatMap { it.live }.distinct().groupBy { accumulator ->
+                sessions.values.filter { it.caseId in requested && accumulator in it.live }
+                    .maxBy { it.ancestorIds.size }.caseId
+            }
+        val byCaseId = requested.associateWith { id ->
+            val history = persistedByOwner[id].orEmpty().map { it.aggregate }
+            val live = liveByOwner[id].orEmpty().map { it.snapshot() }
+            io.whozoss.agentos.sdk.api.usageRecord.CumulativeUsageDto(
+                cost = history.sumOf { it.cost } + live.sumOf { it.knownCost },
+                unknownCostCount = history.sumOf { it.unknownCostCount } + live.count { it.unknownCalls > 0 },
+                totalTokens = history.sumOf { it.totalTokens } + live.sumOf { it.usage.totalTokens },
+                inputTokens = history.sumOf { it.inputTokens } + live.sumOf { it.usage.inputTokens },
+                outputTokens = history.sumOf { it.outputTokens } + live.sumOf { it.usage.outputTokens },
+                cacheReadTokens = history.sumOf { it.cacheReadTokens } + live.sumOf { it.usage.cacheReadTokens },
+                cacheWriteTokens = history.sumOf { it.cacheWriteTokens } + live.sumOf { it.usage.cacheWriteTokens },
+                liveTokens = live.sumOf { it.usage.totalTokens },
+            )
+        }
+        val entries = byCaseId.values
+        return io.whozoss.agentos.sdk.api.usageRecord.CumulativeUsageDto(
+            cost = entries.sumOf { it.cost },
+            unknownCostCount = entries.sumOf { it.unknownCostCount },
+            totalTokens = entries.sumOf { it.totalTokens },
+            inputTokens = entries.sumOf { it.inputTokens },
+            outputTokens = entries.sumOf { it.outputTokens },
+            cacheReadTokens = entries.sumOf { it.cacheReadTokens },
+            cacheWriteTokens = entries.sumOf { it.cacheWriteTokens },
+            liveTokens = entries.sumOf { it.liveTokens },
+            byCaseId = byCaseId,
         )
     }
 

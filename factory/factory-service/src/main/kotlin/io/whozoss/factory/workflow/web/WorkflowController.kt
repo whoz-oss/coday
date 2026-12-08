@@ -1084,6 +1084,7 @@ class WorkflowController(
         @PathVariable workflowId: String,
         @RequestParam(name = "namespaceId", required = false) namespaceId: String?,
         @RequestParam(name = "scope", required = false) scope: String?,
+        @RequestParam(name = "includeCaseCosts", required = false) includeCaseCosts: Boolean?,
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): WorkflowDataEnvelope<Map<String, Any?>> {
         val caller = resolveWorkflowCaller(user, namespaceId, workstreamService = workstreamService)
@@ -1091,7 +1092,9 @@ class WorkflowController(
         if (resolvedScope !in setOf("self", "descendants")) {
             throw workflowException("INVALID_METRICS_SCOPE", "scope must be self or descendants.")
         }
-        return WorkflowDataEnvelope(service.metrics(caller.scope, caller.namespaceId, workflowId, resolvedScope, caller.actorId))
+        return WorkflowDataEnvelope(
+            service.metrics(caller.scope, caller.namespaceId, workflowId, resolvedScope, caller.actorId, includeCaseCosts == true),
+        )
     }
 
     // ----- evidence ------------------------------------------------------
