@@ -192,6 +192,22 @@ class FileToolProviderSpec : StringSpec() {
             result.output shouldContain "exceeds maximum size"
         }
 
+        "readMaxSizeMb propagation to SearchFilesTool".config(
+            enabled = runCatching { ProcessBuilder("rg", "--version").start().waitFor() == 0 }.getOrDefault(false),
+        ) {
+            // A 2 MB line, its match past the 10000 columns ripgrep prints: read again only within the limit.
+            tempDir.resolve("bundle.js").writeText("x".repeat(2 * 1024 * 1024) + "needle")
+            val search = { limitMb: Int ->
+                val config =
+                    jacksonObjectMapper().readTree("""{"rootPath": "${tempDir.pathString}", "readMaxSizeMb": $limitMb}""")
+                FileToolProvider().provideTools(config, "TEST").first { it.name.contains("searchFiles") }
+            }
+
+            val query = """{"fileContent": "needle"}"""
+            search(1).executeWithJson(query, ctx).output shouldContain "line longer than 10000 bytes"
+            search(10).executeWithJson(query, ctx).output shouldContain "match at character 2097153"
+        }
+
         "extraDenyPatterns propagation to tools" {
             val secretFile = tempDir.resolve("data.custom-secret")
             secretFile.writeText("secret data")

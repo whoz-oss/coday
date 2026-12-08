@@ -10,9 +10,11 @@ import mu.KLogging
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.FileVisitOption
+import java.nio.file.FileSystems
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.PathMatcher
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.CompletableFuture
@@ -40,14 +42,15 @@ import kotlin.io.path.pathString
  * files and directories and `node_modules`. ripgrep also skips git-ignored files, the fallback does not.
  *
  * @param ripgrep the ripgrep executable, or null to always use the NIO search (for tests).
- * @param rereadMaxBytes the largest file read again for a line ripgrep cut, readFile's default size limit.
+ * @param readMaxSizeBytes the largest file read whole, the `readMaxSizeMb` of [ReadFileTool]: to recover a line
+ *   ripgrep cut, and by the NIO search, which skips larger files.
  */
 class SearchFilesTool(
     private val projectRoot: Path,
     private val configName: String? = null,
     private val denyPatterns: List<String> = SensitiveFilePatterns.DEFAULT_PATTERNS,
     private val ripgrep: String? = "rg",
-    private val rereadMaxBytes: Long = REREAD_MAX_BYTES,
+    private val readMaxSizeBytes: Long = DEFAULT_READ_MAX_SIZE,
 ) : StandardTool<SearchFilesTool.Input> {
     companion object : KLogging() {
         private const val IO_TIMEOUT = 30L
@@ -70,8 +73,11 @@ class SearchFilesTool(
         /** Columns of a line ripgrep prints: past them, the line is read again from its file. */
         private const val RIPGREP_COLUMNS = 10_000
 
-        /** The largest file read again for a line ripgrep cut, the default size limit of [ReadFileTool]. */
-        const val REREAD_MAX_BYTES = 10L * 1024 * 1024
+        /** The largest file read whole by default, as [ReadFileTool]. */
+        const val DEFAULT_READ_MAX_SIZE = 10L * 1024 * 1024
+
+        /** The largest offset: past it, a search is too broad to page through, and is better narrowed. */
+        const val MAX_OFFSET = 10_000
 
         /** A byte order mark: ripgrep drops it from the first line, and so does every read of this plugin. */
         private const val BOM = "\uFEFF"
@@ -80,6 +86,11 @@ class SearchFilesTool(
         private val DEPENDENCY_DIRECTORIES = setOf("node_modules")
 
         private const val NO_MATCH = "No matching files found."
+
+        /** Said after an empty content search, so that an absence is not concluded from files that were not read. */
+        private const val NOT_SEARCHED =
+            " Hidden files and directories and node_modules were not searched: pass a path inside them, or a " +
+                "fileName starting with \".\", to search them."
 
         /** Orders paths directory by directory, then by name. */
         private val BY_PATH: Comparator<String> =
@@ -100,10 +111,12 @@ class SearchFilesTool(
     override val description: String =
         """
         Search files by name and/or content. At least one of fileName or fileContent must be provided; with both,
-        only the files whose name matches fileName are searched for fileContent.
+        only the files whose name matches fileName are searched for fileContent. fileName is part of the name, or a
+        glob on the whole name ("*.spec.ts", "*.{ts,tsx}").
         With fileContent: returns each matching line as "path:line:text" (literal text, case-insensitive), sorted by
         path, at most $MAX_MATCHES lines. A long line is cut around the match, with its length and the match position
-        for readFile's startChar. Hidden files and node_modules are not searched. Read around a match with readFile.
+        for readFile's startChar. Hidden files and node_modules are searched only for a fileName starting with "."
+        or a path inside them. Read around a match with readFile.
         With fileName only: returns the matching paths, at most $MAX_PATHS.
         When results are cut, a [truncated] notice gives the totals and the files not shown: pass "offset" to see the
         next results, or narrow the search with path, fileTypes, fileName or a more specific fileContent.
@@ -122,7 +135,7 @@ class SearchFilesTool(
             "properties": {
                 "fileName": {
                     "type": "string",
-                    "description": "Partial file name or pattern to match against file names (e.g. \"config\", \"user.service\")"
+                    "description": "Part of the name, or a glob on the whole name (\"user.service\", \"*.spec.ts\")"
                 },
                 "fileContent": {
                     "type": "string",
@@ -135,11 +148,12 @@ class SearchFilesTool(
                 "fileTypes": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Optional array of file extensions to restrict content search (e.g. [\"ts\", \"json\"])"
+                    "description": "Optional file extensions to restrict the search to (e.g. [\"ts\", \"d.ts\"])"
                 },
                 "offset": {
                     "type": "integer",
                     "minimum": 0,
+                    "maximum": $MAX_OFFSET,
                     "description": "Results to skip, as a [truncated] notice gives to see the next ones. Default 0."
                 }
             },
@@ -170,6 +184,10 @@ class SearchFilesTool(
             }
             require(params.offset == null || params.offset >= 0) {
                 "\"offset\" must be at least 0 (got ${params.offset})."
+            }
+            require(params.offset == null || params.offset <= MAX_OFFSET) {
+                "\"offset\" must be at most $MAX_OFFSET (got ${params.offset}): narrow the search with path, " +
+                    "fileTypes, fileName or a more specific fileContent."
             }
 
             val result = runIOWithTimeout(IO_TIMEOUT) { searchFiles(params) }
@@ -212,6 +230,8 @@ class SearchFilesTool(
                     candidates(searchRoot, filters, resolver, forContent = true).forEach { (file, relPath) ->
                         val content =
                             try {
+                                // A file larger than readFile reads would not fit in memory whole: skipped.
+                                if (Files.size(file) > readMaxSizeBytes) return@forEach
                                 Files.readString(file).removePrefix(BOM)
                             } catch (e: Exception) {
                                 logger.debug { "Skipping unreadable file $relPath: ${e.message}" }
@@ -220,64 +240,52 @@ class SearchFilesTool(
                         matchingLines(content, pattern).forEach { (line, text) -> sink.add(relPath, line, text) }
                     }
                 }
-        return matches.render()
+        val rendered = matches.render()
+        return if (rendered == NO_MATCH && !filters.includesHidden) rendered + NOT_SEARCHED else rendered
     }
 
     /**
      * The name and type filters, applied in Kotlin on both searches. Given to ripgrep as globs, they would whitelist
      * what they match, and bring back hidden files, node_modules and git-ignored files.
      *
-     * A name with `*`, `?` or `[` is a glob matched anywhere in the file name, as ripgrep's `--iglob "*name*"` did,
-     * otherwise a text the name contains, both ignoring case. An empty list of types is no filter.
+     * - `fileName`: kept when the name contains it as a text, or, when it holds `*`, `?`, `[` or `{`, when the whole
+     *   name matches it as a java.nio glob, both ignoring case. So "*.js" is a name ending in ".js" (not
+     *   "package.json"), "*.{ts,tsx}" either extension, and a name with brackets such as "[id].tsx" is still found
+     *   as a text. A `fileName` starting with "." asks for hidden files: [includesHidden].
+     * - `fileTypes`: kept when the name ends with "." and one of them, ignoring case ("ts", "d.ts", ".ts"). An empty
+     *   list is no filter.
      */
     private class Filters(
-        private val name: ((String) -> Boolean)?,
-        private val types: Set<String>?,
+        private val name: String?,
+        private val glob: PathMatcher?,
+        private val suffixes: List<String>?,
     ) {
+        val includesHidden: Boolean = name?.startsWith(".") == true
+
         fun accept(file: Path): Boolean {
             val fileName = file.name
-            if (name != null && !name(fileName)) return false
-            return types == null || fileName.substringAfterLast('.', "") in types
+            if (name != null && !fileName.contains(name, ignoreCase = true) &&
+                glob?.matches(Path.of(fileName.lowercase())) != true
+            ) {
+                return false
+            }
+            return suffixes == null || suffixes.any { fileName.endsWith(it, ignoreCase = true) }
         }
 
         companion object {
             fun of(params: Input): Filters {
                 val name = params.fileName?.takeUnless { it.isBlank() }
-                val matcher: ((String) -> Boolean)? =
-                    if (name == null) {
-                        null
-                    } else if (name.any { it in "*?[" }) {
-                        val regex = globRegex(name)
-                        val byGlob: (String) -> Boolean = { fileName -> regex.containsMatchIn(fileName) }
-                        byGlob
-                    } else {
-                        val byText: (String) -> Boolean = { fileName -> fileName.contains(name, ignoreCase = true) }
-                        byText
+                // An invalid glob ("[a") is only a text.
+                val glob =
+                    name?.takeIf { it.any { c -> c in "*?[{" } }?.let {
+                        runCatching { FileSystems.getDefault().getPathMatcher("glob:" + it.lowercase()) }.getOrNull()
                     }
-                return Filters(matcher, params.fileTypes?.takeUnless { it.isEmpty() }?.toSet())
-            }
-
-            private fun globRegex(glob: String): Regex {
-                val regex = StringBuilder()
-                var i = 0
-                while (i < glob.length) {
-                    val c = glob[i]
-                    val close = if (c == '[') glob.indexOf(']', i + 2) else -1
-                    when {
-                        c == '*' -> regex.append(".*")
-                        c == '?' -> regex.append('.')
-                        close > 0 -> {
-                            val body = glob.substring(i + 1, close)
-                            regex.append(if (body.startsWith("!")) "[^" else "[")
-                            body.removePrefix("!").forEach { ch -> regex.append(if (ch in "\\^[") "\\$ch" else ch) }
-                            regex.append(']')
-                            i = close
-                        }
-                        else -> regex.append(Regex.escape(c.toString()))
-                    }
-                    i++
-                }
-                return Regex(regex.toString(), RegexOption.IGNORE_CASE)
+                val suffixes =
+                    params.fileTypes
+                        ?.map { "." + it.trim().removePrefix(".") }
+                        ?.filter { it.length > 1 }
+                        ?.takeUnless { it.isEmpty() }
+                return Filters(name, glob, suffixes)
             }
         }
     }
@@ -321,7 +329,12 @@ class SearchFilesTool(
                 add("--fixed-strings")
                 add("--ignore-case")
                 add("--color=never")
-                // ripgrep skips hidden files itself, and node_modules only where a .gitignore says so.
+                // ripgrep skips hidden files itself, and node_modules only where a .gitignore says so. A fileName
+                // starting with "." asks for hidden files, but never for the repository's own .git.
+                if (filters.includesHidden) {
+                    add("--hidden")
+                    add("--glob=!.git")
+                }
                 DEPENDENCY_DIRECTORIES.forEach { add("--glob=!$it") }
                 add("--")
                 add(pattern)
@@ -343,6 +356,7 @@ class SearchFilesTool(
                     var lastFile: String? = null
                     var lastRelPath: String? = null
                     var lastLines: List<String>? = null
+                    var lastLinesRead = false
                     forEachLine(started.inputStream) { output ->
                         val separator = output.indexOf('\u0000')
                         if (separator < 0) return@forEachLine
@@ -353,6 +367,7 @@ class SearchFilesTool(
                         if (file != lastFile) {
                             lastFile = file
                             lastLines = null
+                            lastLinesRead = false
                             val path = Path.of(file)
                             lastRelPath =
                                 path.takeIf { filters.accept(it) }
@@ -365,9 +380,17 @@ class SearchFilesTool(
                             sink.add(relPath, line, text)
                             return@forEachLine
                         }
-                        // ripgrep cut the line: the match and the line's length are in the file, read once.
-                        val lines = lastLines ?: linesOf(Path.of(file)).also { lastLines = it }
-                        val whole = lines?.getOrNull(line - 1)
+                        // ripgrep cut the line: the match and the line's length are in the file, read once per file,
+                        // failure included, and only for a line that can still be shown.
+                        if (!sink.wants(relPath)) {
+                            sink.add(relPath, line, text.removeSuffix(RIPGREP_OMITTED), cutAt = RIPGREP_COLUMNS)
+                            return@forEachLine
+                        }
+                        if (!lastLinesRead) {
+                            lastLines = linesOf(Path.of(file))
+                            lastLinesRead = true
+                        }
+                        val whole = lastLines?.getOrNull(line - 1)
                         if (whole != null) {
                             sink.add(relPath, line, whole)
                         } else {
@@ -432,12 +455,12 @@ class SearchFilesTool(
     }
 
     /**
-     * The lines of [file] split on `\n` only, or null when it is larger than [rereadMaxBytes] or cannot be read as
+     * The lines of [file] split on `\n` only, or null when it is larger than [readMaxSizeBytes] or cannot be read as
      * UTF-8 text (ripgrep searches other encodings too).
      */
     private fun linesOf(file: Path): List<String>? =
         try {
-            if (Files.size(file) > rereadMaxBytes) null else Files.readString(file).removePrefix(BOM).split('\n')
+            if (Files.size(file) > readMaxSizeBytes) null else Files.readString(file).removePrefix(BOM).split('\n')
         } catch (e: Exception) {
             logger.debug { "Cannot read ${file.name} again for its long line: ${e.message}" }
             null
@@ -467,7 +490,7 @@ class SearchFilesTool(
                     dir: Path,
                     attrs: BasicFileAttributes,
                 ): FileVisitResult =
-                    if (forContent && dir != searchRoot && isSkippedSegment(dir.name)) {
+                    if (forContent && dir != searchRoot && skipped(dir.name, filters)) {
                         FileVisitResult.SKIP_SUBTREE
                     } else {
                         FileVisitResult.CONTINUE
@@ -479,7 +502,7 @@ class SearchFilesTool(
                 ): FileVisitResult {
                     if (!Files.isRegularFile(file)) return FileVisitResult.CONTINUE
                     // The search root itself is searched even when hidden, as ripgrep searches a file it is given.
-                    if (forContent && file != searchRoot && isSkippedSegment(file.name)) return FileVisitResult.CONTINUE
+                    if (forContent && file != searchRoot && skipped(file.name, filters)) return FileVisitResult.CONTINUE
                     if (!filters.accept(file)) return FileVisitResult.CONTINUE
                     // Validate parents and symlink targets before reading a candidate.
                     val allowed = resolveAllowed(file, resolver) ?: return FileVisitResult.CONTINUE
@@ -497,6 +520,16 @@ class SearchFilesTool(
         val skippedLast = compareBy<String> { relPath -> relPath.split('/').dropLast(1).any(::isSkippedSegment) }
         return results.sortedWith(compareBy(skippedLast.then(BY_PATH)) { it.second })
     }
+
+    /**
+     * A segment a content search leaves out: node_modules and the repository's .git always, a hidden one unless the
+     * filters ask for it.
+     */
+    private fun skipped(
+        segment: String,
+        filters: Filters,
+    ): Boolean =
+        segment in DEPENDENCY_DIRECTORIES || segment == ".git" || (!filters.includesHidden && segment.startsWith("."))
 
     private fun resolveAllowed(
         file: Path,
@@ -587,6 +620,9 @@ class SearchFilesTool(
 
         val hasMatches: Boolean get() = files.isNotEmpty()
 
+        /** False once [path] can no longer reach the window: its next lines would only be counted. */
+        fun wants(path: String): Boolean = files[path]?.let { !it.dropped && it.lines.size < kept } ?: true
+
         /** Adds a matching line. [cutAt] is set when [text] is only the first [cutAt] characters of the line. */
         fun add(
             path: String,
@@ -657,8 +693,8 @@ class SearchFilesTool(
 
         /**
          * The line without a final `\r`. Past [MAX_MATCH_LINE_CHARS], cut around the match and followed by its length
-         * and the match's 1-based position, which `readFile` takes as `startChar`. When only the first [cutAt]
-         * characters of the line are known, the length is given as more than [cutAt].
+         * and the match's 1-based position, which `readFile` takes as `startChar`. When only the first [cutAt] bytes
+         * of the line are known (ripgrep counts columns in bytes), the length is given as more than [cutAt] bytes.
          */
         private fun display(
             text: String,
@@ -668,7 +704,7 @@ class SearchFilesTool(
             if (cutAt == null && line.length <= MAX_MATCH_LINE_CHARS) return line
             val at = line.indexOf(needle, ignoreCase = true)
             val length =
-                if (cutAt == null) "line of ${line.length} characters" else "line longer than $cutAt characters"
+                if (cutAt == null) "line of ${line.length} characters" else "line longer than $cutAt bytes"
             val where = if (at < 0) " [$length]" else " [$length, match at character ${at + 1}]"
             if (at < 0 || at + needle.length <= MAX_MATCH_LINE_CHARS) {
                 return line.clampedToLength(MAX_MATCH_LINE_CHARS) + "…" + where

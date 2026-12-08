@@ -402,10 +402,10 @@ class SearchFilesToolSpec : StringSpec() {
             .config(enabled = RIPGREP_INSTALLED) {
                 tempDir.resolve("big.js").writeText("x".repeat(15_000) + "needle")
 
-                SearchFilesTool(tempDir, rereadMaxBytes = 1_000)
+                SearchFilesTool(tempDir, readMaxSizeBytes = 1_000)
                     .execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output shouldBe
                     "big.js:1:" + "x".repeat(SearchFilesTool.MAX_MATCH_LINE_CHARS) + "…" +
-                    " [line longer than 10000 characters]"
+                    " [line longer than 10000 bytes]"
             }
 
         "with ripgrep, a long line in a file that is not UTF-8 shows no ripgrep marker"
@@ -416,11 +416,12 @@ class SearchFilesToolSpec : StringSpec() {
 
             val output = SearchFilesTool(tempDir).execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output
             output shouldNotContain "omitted end of long line"
-            output shouldEndWith " [line longer than 10000 characters]"
+            output shouldEndWith " [line longer than 10000 bytes]"
         }
 
+        // Root reads a directory whatever its permissions: the test needs one ripgrep cannot read.
         "with ripgrep, an unreadable directory does not throw away what ripgrep found"
-            .config(enabled = RIPGREP_INSTALLED) {
+            .config(enabled = RIPGREP_INSTALLED && System.getProperty("user.name") != "root") {
             Files.createDirectories(tempDir.resolve(".git"))
             Files.createDirectories(tempDir.resolve("dist"))
             Files.createDirectories(tempDir.resolve("locked"))
@@ -436,6 +437,68 @@ class SearchFilesToolSpec : StringSpec() {
             } finally {
                 tempDir.resolve("locked").toFile().setReadable(true)
             }
+        }
+
+        bothSearches("a type with several dots, or given with its dot, is matched on the end of the name") {
+            tempDir.resolve("foo.d.ts").writeText("declare")
+            tempDir.resolve("bar.ts").writeText("declare")
+
+            it.execute(SearchFilesTool.Input(fileContent = "declare", fileTypes = listOf("d.ts")), ctx).output shouldBe
+                "foo.d.ts:1:declare"
+            it.execute(SearchFilesTool.Input(fileContent = "declare", fileTypes = listOf(".ts")), ctx).output shouldBe
+                "bar.ts:1:declare\nfoo.d.ts:1:declare"
+        }
+
+        bothSearches("a glob is matched on the whole name, braces included") {
+            listOf("a.ts", "b.tsx", "c.js", "package.json").forEach { tempDir.resolve(it).writeText("needle") }
+
+            val input = SearchFilesTool.Input(fileName = "*.{ts,tsx}", fileContent = "needle")
+            it.execute(input, ctx).output shouldBe "a.ts:1:needle\nb.tsx:1:needle"
+            // "*.js" is a name ending in .js: package.json is not one.
+            it.execute(SearchFilesTool.Input(fileName = "*.js"), ctx).output shouldBe "c.js"
+        }
+
+        bothSearches("a name with brackets is still found as a text") {
+            Files.createDirectories(tempDir.resolve("pages"))
+            listOf("[id].tsx", "grid.tsx", "card.tsx").forEach { tempDir.resolve("pages/$it").writeText("page") }
+
+            it.execute(SearchFilesTool.Input(fileName = "[id].tsx"), ctx).output shouldBe "pages/[id].tsx"
+            it.execute(SearchFilesTool.Input(fileName = "[id].tsx", fileContent = "page"), ctx).output shouldBe
+                "pages/[id].tsx:1:page"
+        }
+
+        bothSearches("a fileName starting with a dot searches hidden files, never .git") {
+            Files.createDirectories(tempDir.resolve(".git"))
+            tempDir.resolve(".eslintrc.json").writeText("{\"rule\": 1}")
+            tempDir.resolve(".git/.eslintrc-copy").writeText("rule")
+
+            it.execute(SearchFilesTool.Input(fileName = ".eslintrc", fileContent = "rule"), ctx).output shouldBe
+                ".eslintrc.json:1:{\"rule\": 1}"
+        }
+
+        bothSearches("an empty content search says what was not searched") {
+            tempDir.resolve(".env.example").writeText("TOKEN=")
+
+            it.execute(SearchFilesTool.Input(fileContent = "TOKEN"), ctx).output shouldBe
+                "No matching files found. Hidden files and directories and node_modules were not searched: pass a " +
+                "path inside them, or a fileName starting with \".\", to search them."
+        }
+
+        "without ripgrep, a file larger than the read limit is skipped" {
+            tempDir.resolve("small.txt").writeText("needle")
+            tempDir.resolve("big.txt").writeText("x".repeat(200) + "needle")
+
+            SearchFilesTool(tempDir, ripgrep = null, readMaxSizeBytes = 100)
+                .execute(SearchFilesTool.Input(fileContent = "needle"), ctx).output shouldBe "small.txt:1:needle"
+        }
+
+        "an offset past MAX_OFFSET is refused" {
+            val input = SearchFilesTool.Input(fileContent = "x", offset = SearchFilesTool.MAX_OFFSET + 1)
+            val result = SearchFilesTool(tempDir).execute(input, ctx)
+
+            result.success shouldBe false
+            result.errorType shouldBe "INVALID_INPUT"
+            result.output shouldContain "narrow the search"
         }
 
         "a name search keeps hidden directories and node_modules, after the other paths" {
@@ -562,7 +625,7 @@ class SearchFilesToolSpec : StringSpec() {
             val result = tool.execute(SearchFilesTool.Input(fileContent = "test\u0000injection"), ctx)
 
             result.success shouldBe true
-            result.output shouldBe "No matching files found."
+            result.output shouldStartWith "No matching files found."
         }
 
         "pattern exceeding 1000 chars should fallback to NIO" {
