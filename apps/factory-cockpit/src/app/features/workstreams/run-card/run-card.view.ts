@@ -38,9 +38,9 @@ export interface RunCardView {
   /** Accessible name of the progress bar. */
   progressLabel: string
   reason?: RunCardReason
-  /** [ticket, workflow type, cost, duration]; a missing ticket or workflow type is omitted. */
+  /** [ticket › branch, workflow type, cost, duration]; a missing ticket/branch or workflow type is omitted. */
   meta: string[]
-  /** Tooltip of the meta line: tokens, project › branch, namespace id. */
+  /** Tooltip of the meta line: tokens (never the namespace id). */
   metaTitle: string
   conversationUrl: string | null
   contextualAction?: RunCardContextualAction
@@ -142,6 +142,14 @@ function unansweredQuestion(session: SessionDetail | undefined): string | undefi
   return session?.agentQuestions?.find((candidate) => !candidate.answered && candidate.question)?.question
 }
 
+/** Ticket, then the branch only when it differs from the ticket (the mapper defaults branch to the ticket). */
+function ticketAndBranch(run: FactoryRun): string | undefined {
+  const ticket = run.ticket?.trim() || undefined
+  const branch = run.branch?.trim() || undefined
+  if (ticket && branch && branch !== ticket) return `${ticket} › ${branch}`
+  return ticket ?? branch
+}
+
 function computeMeta(run: FactoryRun, statusKey: RunStatusKey): string[] {
   const summary = run.run
   const knownCost = summary ? summary.costUsd : run.costUsd
@@ -150,8 +158,9 @@ function computeMeta(run: FactoryRun, statusKey: RunStatusKey): string[] {
   // `null` (completeness unknown) must reach the formatter unchanged so the `?` marker survives.
   const unknownCostCount = summary ? summary.unknownCostCount : 0
   const durationSec = summary?.durationSec ?? run.durationSec
+  const location = ticketAndBranch(run)
   return [
-    ...(run.ticket ? [run.ticket] : []),
+    ...(location ? [location] : []),
     ...(run.workflowType ? [run.workflowType] : []),
     formatUsd(cost, 2, unknownCostCount),
     formatDuration(durationSec),
@@ -160,12 +169,7 @@ function computeMeta(run: FactoryRun, statusKey: RunStatusKey): string[] {
 
 function computeMetaTitle(run: FactoryRun): string {
   const tokens = run.run ? run.run.tokens : run.tokens
-  const location = run.branch ? `${run.project} › ${run.branch}` : run.project
-  return [
-    `Tokens: ${formatTokens(tokens)}`,
-    ...(location ? [location] : []),
-    ...(run.namespaceId ? [`Namespace: ${run.namespaceId}`] : []),
-  ].join(' · ')
+  return `Tokens: ${formatTokens(tokens)}`
 }
 
 function isKillUnconfirmed(session: SessionDetail | undefined): boolean {
