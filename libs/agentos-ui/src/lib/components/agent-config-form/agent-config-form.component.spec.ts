@@ -7,6 +7,7 @@ import {
   BASE_PATH,
   AgentConfigControllerService,
   AgentConfigDefaultsControllerService,
+  AgentConfigExecutionModeEnum,
   AgentConfigExportService,
   AiModel,
   IntegrationTypeControllerService,
@@ -77,6 +78,7 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       useDefaultDelegationTimeout: () => void
       defaultDelegationTimeoutSeconds: () => number | null
       nameControl: { setValue: (v: string) => void }
+      descriptionControl: { setValue: (v: string | null) => void }
       enabledControl: { setValue: (v: boolean) => void; value: boolean }
       modelNameControl: { setValue: (v: string | null) => void; invalid: boolean; hasError: (e: string) => boolean }
       builtInRows: () => Array<{
@@ -669,6 +671,71 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       internals().submit()
 
       expect(controller.updateAgentConfig.mock.calls[0][1].integrations).toEqual({ [QUERY_USER]: null })
+    })
+  })
+
+  describe('round trip', () => {
+    // Saving an agent sends the whole agent back: what the form did not touch must come back as it was
+    // loaded, or the saved copy runs differently from its file (see ConfigFileRoundTripIntegrationSpec
+    // for the server side). The agent below carries the values a careless form turns into others.
+    const loaded = editConfig({
+      name: 'reviewer',
+      description: 'Reviews the changes of a case.',
+      instructions: 'Review the changes.\n\nAnswer in French.',
+      modelName: 'BIG',
+      enabled: true,
+      executionMode: AgentConfigExecutionModeEnum.SIMPLE,
+      integrations: {
+        QUERY_USER: [], // an opt-out of an integration granted to every agent
+        CASE: ['ReadCase'], // an allowlist
+        JIRA: null as unknown as string[], // every tool
+        GONE: ['search'], // an integration this namespace no longer has
+        [CASE]: [], // a built-in opt-out
+        [NAMESPACE]: null as unknown as string[], // a built-in grant
+      },
+      subAgents: ['helper', 'review-*'],
+      skillSelectors: ['ux-review'],
+      delegationTimeoutSeconds: 600,
+    })
+
+    /** The agent as the server reads it: absent and null top-level fields mean the same. */
+    const asSaved = (config: AgentConfig): Record<string, unknown> =>
+      Object.fromEntries(
+        Object.entries(config).filter(
+          // advancedExecution is the legacy twin of executionMode, which the server reads first.
+          ([key, value]) => value !== undefined && value !== null && key !== 'advancedExecution'
+        )
+      )
+
+    beforeEach(() => {
+      integrationState.loadNamespaceConfigs.mockReturnValue(
+        of([
+          { id: 'i-1', name: 'QUERY_USER', integrationType: 'QUERY_USER', autoGrant: true },
+          { id: 'i-2', name: 'CASE', integrationType: 'CASE', autoGrant: false },
+          { id: 'i-3', name: 'JIRA', integrationType: 'JIRA', autoGrant: false },
+        ])
+      )
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(loaded))
+    })
+
+    it('sends back the agent it loaded when nothing is changed', () => {
+      fixture.detectChanges()
+
+      internals().submit()
+
+      expect(asSaved(controller.updateAgentConfig.mock.calls[0][1])).toEqual(asSaved(loaded))
+    })
+
+    it('sends back the agent it loaded with only the description changed', () => {
+      fixture.detectChanges()
+
+      internals().descriptionControl.setValue('Reviews the changes of a case, carefully.')
+      internals().submit()
+
+      expect(asSaved(controller.updateAgentConfig.mock.calls[0][1])).toEqual(
+        asSaved({ ...loaded, description: 'Reviews the changes of a case, carefully.' })
+      )
     })
   })
 
