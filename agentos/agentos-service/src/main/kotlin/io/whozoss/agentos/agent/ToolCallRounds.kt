@@ -13,9 +13,9 @@ import org.springframework.ai.chat.model.ToolContext as SpringToolContext
  * context carries the response itself as the last message of [SpringToolContext.TOOL_CALL_HISTORY] when the prompt
  * declares a tool context. A new context is therefore a new response.
  *
- * A call is matched to its entry in the response by tool name and arguments, then by name alone, so a call Spring
- * AI skipped (an unknown tool) cannot shift the others. Without the response (no tool context), [roundOf] answers
- * null and the call is recorded as before.
+ * A call is matched to its entry in the response by tool name and arguments, then by name alone, so a call that is
+ * not run cannot shift the others. A call to a tool the request does not declare is matched too, as an [UnknownTool].
+ * Without the response (no tool context), [roundOf] answers null and the call is recorded as before.
  */
 internal class ToolCallRounds {
     /** What [roundOf] records on a tool request. */

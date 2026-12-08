@@ -14,7 +14,6 @@ import org.springframework.ai.anthropic.api.AnthropicCacheStrategy
 import org.springframework.ai.chat.model.ChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions
-import org.springframework.ai.model.tool.DefaultToolCallingManager
 import org.springframework.ai.model.tool.DefaultToolExecutionEligibilityPredicate
 import org.springframework.ai.ollama.OllamaChatModel
 import org.springframework.ai.ollama.api.OllamaApi
@@ -198,7 +197,7 @@ class ChatModelFactory internal constructor(
         return OpenAiChatModel(
             api,
             options,
-            DefaultToolCallingManager.builder().build(),
+            agentToolCallingManager(),
             RetryUtils.DEFAULT_RETRY_TEMPLATE,
             observationRegistry,
             DefaultToolExecutionEligibilityPredicate(),
@@ -240,7 +239,7 @@ class ChatModelFactory internal constructor(
         return OpenAiChatModel(
             api,
             options,
-            DefaultToolCallingManager.builder().build(),
+            agentToolCallingManager(),
             RetryUtils.DEFAULT_RETRY_TEMPLATE,
             observationRegistry,
             DefaultToolExecutionEligibilityPredicate(),
@@ -279,7 +278,7 @@ class ChatModelFactory internal constructor(
         return AnthropicChatModel(
             api,
             options.build(),
-            DefaultToolCallingManager.builder().build(),
+            agentToolCallingManager(),
             RetryUtils.DEFAULT_RETRY_TEMPLATE,
             observationRegistry,
         )
@@ -306,7 +305,7 @@ class ChatModelFactory internal constructor(
         return GoogleGenAiChatModel(
             api,
             options,
-            DefaultToolCallingManager.builder().build(),
+            agentToolCallingManager(),
             RetryUtils.DEFAULT_RETRY_TEMPLATE,
             observationRegistry,
         )
@@ -334,7 +333,7 @@ class ChatModelFactory internal constructor(
         return OllamaChatModel(
             api,
             options,
-            DefaultToolCallingManager.builder().build(),
+            agentToolCallingManager(),
             observationRegistry,
             ModelManagementOptions
                 .builder()
