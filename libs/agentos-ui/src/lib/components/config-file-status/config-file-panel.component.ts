@@ -68,7 +68,9 @@ const PREFIX: Record<ConfigFileDiffRow['kind'], string> = { same: '  ', removed:
  * - a database copy that masks its file: shows what Write to file would change in the file (only the
  *   fields the copy changes) and what it leaves alone, and lets the user write the copy to the file or
  *   discard the changes made in AgentOS. The form's Export as YAML is the way to keep them by hand. Once
- *   the copy is gone it emits [settled], for the form to leave a page whose config no longer exists.
+ *   the copy is gone it emits [settled], for the form to leave a page whose config no longer exists;
+ * - a file AgentOS cannot edit field by field: shows the copy in the file format instead, and what of the
+ *   file the copy does not hold, for the user to carry the changes over by hand.
  */
 @Component({
   selector: 'agentos-config-file-panel',
@@ -119,11 +121,21 @@ export class ConfigFilePanelComponent {
       .map((entry) => ({
         path: entry.path,
         // A single file is already named by the card; a skill's files need their own names.
-        heading: result.files.length > 1 ? `${entry.path} · ${this.statusOf(entry)}` : 'What Write to file changes',
+        heading:
+          result.files.length > 1
+            ? `${entry.path} · ${this.statusOf(entry)}`
+            : result.editByHand
+              ? 'What this copy changes'
+              : 'What Write to file changes',
         rows: rows(entry.fileContent ?? '', entry.configContent ?? ''),
       }))
   })
   protected readonly canWrite = computed(() => (this.diff()?.cannotWrite ?? []).length === 0)
+  /** AgentOS cannot edit the file field by field: the diff shows the copy, to carry over by hand. */
+  protected readonly editByHand = computed(() => this.diff()?.editByHand === true)
+  protected readonly ignoredTitle = computed(() =>
+    this.editByHand() ? 'Not in this copy' : 'Ignored by Write to file'
+  )
   protected readonly canDiscard = computed(() => (this.diff()?.cannotDiscard ?? []).length === 0)
   protected readonly confirmation = computed(() => this.confirmationOf(this.pending()))
   /** The forms of agents, integrations and prompts end with Export as YAML; a skill's form has none. */
@@ -209,21 +221,29 @@ export class ConfigFilePanelComponent {
     )
   }
 
-  /** What of the file the write leaves alone, or removes with a field the copy changes. */
+  /**
+   * What of the file the write leaves alone, or removes with a field the copy changes. For a file to edit
+   * by hand, what of the file the copy does not hold, for the user to keep.
+   */
   protected readonly ignored = computed<IgnoredFields[]>(() => {
     const result = this.diff()
     if (!result) return []
+    const byHand = result.editByHand === true
     const groups: IgnoredFields[] = [
       {
-        label: 'Kept in the file',
+        label: byHand ? 'Not read by AgentOS' : 'Kept in the file',
         fields: result.unread,
-        reason: 'AgentOS does not read them: another tool may.',
+        reason: byHand
+          ? 'Keep them when you edit the file: another tool may read them.'
+          : 'AgentOS does not read them: another tool may.',
         lost: false,
       },
       {
-        label: 'Kept in the file',
+        label: byHand ? 'Only in a file' : 'Kept in the file',
         fields: result.fileOnly ?? [],
-        reason: 'Only a file holds them: this database copy runs without them.',
+        reason: byHand
+          ? 'Keep them when you edit the file: this database copy runs without them.'
+          : 'Only a file holds them: this database copy runs without them.',
         lost: false,
       },
       {

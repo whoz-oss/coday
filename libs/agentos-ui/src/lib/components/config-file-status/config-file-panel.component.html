@@ -33,16 +33,21 @@
             </ds-disclosure>
           }
           <p class="ds-hint">
-            Lines marked − are in the file now, lines marked + are what Write to file puts in it. Write to file only
-            changes the fields this copy changes.
+            @if (editByHand()) {
+              Lines marked − are in the file now, lines marked + are this copy in the file format, for you to carry over
+              by hand.
+            } @else {
+              Lines marked − are in the file now, lines marked + are what Write to file puts in it. Write to file only
+              changes the fields this copy changes.
+            }
           </p>
         } @else {
           <p class="ds-hint">This copy says the same as the file.</p>
         }
 
         @if (ignored().length > 0) {
-          <section class="config-file-panel__ignored" aria-label="Ignored by Write to file">
-            <p class="ds-strong">Ignored by Write to file</p>
+          <section class="config-file-panel__ignored" [attr.aria-label]="ignoredTitle()">
+            <p class="ds-strong">{{ ignoredTitle() }}</p>
             <dl dsDefinitionList>
               @for (group of ignored(); track group.reason) {
                 <dt>{{ group.label }}</dt>

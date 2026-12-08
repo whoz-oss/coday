@@ -6756,6 +6756,13 @@ components:
           type: string
           format: uuid
           description: Id of the database copy.
+        editByHand:
+          type: boolean
+          description: "True when AgentOS cannot edit the file field by field (anchors,\
+            \ several documents, a flow style): write-to-file is refused, and the\
+            \ files show the copy alone in the file format, without the fields of\
+            \ the file it does not hold (unread, fileOnly), for the user to carry\
+            \ the changes over by hand."
         fileOnly:
           type: array
           description: "Fields of the file that a database copy cannot hold, such\
@@ -6812,6 +6819,7 @@ components:
       - cannotDiscard
       - cannotWrite
       - configId
+      - editByHand
       - fileOnly
       - files
       - hash
@@ -6829,7 +6837,8 @@ components:
           type: string
           description: "The file as write-to-file would leave it: only the fields\
             \ that the copy changes differ. Null when the write removes it (a resource\
-            \ the copy dropped)."
+            \ the copy dropped). When the diff is to edit by hand, the copy alone\
+            \ in the file format."
         fileContent:
           type: string
           description: The file as it is on disk. Null when there is no such file.

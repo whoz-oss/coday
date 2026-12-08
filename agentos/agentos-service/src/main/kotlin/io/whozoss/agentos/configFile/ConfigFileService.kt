@@ -177,7 +177,11 @@ class ConfigFileService(
         configId: UUID,
     ): ConfigFileDiffDto = support(kind).diff(configId)
 
-    /** The database copy [configId] in its file format: the file that [writeToFile] would write. */
+    /**
+     * The database copy [configId] in its file format: the file that [writeToFile] would write, or the copy
+     * alone, without the fields of the file it does not hold, when the file is to edit by hand
+     * ([ConfigFileDiffDto.editByHand]).
+     */
     fun download(
         kind: FilesystemEntityKind,
         configId: UUID,
@@ -271,6 +275,7 @@ class ConfigFileService(
                 path = override.file.relativePath,
                 modified = override.modified,
                 files = paths.map { ConfigFileDiffEntryDto(it, override.onDisk[it], override.planned[it]) },
+                editByHand = override.refusal != null,
                 notes = override.copySide.notes,
                 unread = override.unread,
                 fileOnly = override.fileOnly,
@@ -449,8 +454,14 @@ class ConfigFileService(
                 }
             val unread = unread(file, content)
             // What AgentOS does not read inside a field that the copy changes goes with that field. A
-            // description AgentOS reads shortened is no longer kept once the copy gives a new one.
-            val lost = unread.filter { topLevelField(it) in plannedMain.replaced }
+            // description AgentOS reads shortened is no longer kept once the copy gives a new one. A file
+            // to edit by hand loses nothing: nothing is written.
+            val lost =
+                if (plannedMain.refusal != null) {
+                    emptyList()
+                } else {
+                    unread.filter { topLevelField(it) in plannedMain.replaced }
+                }
             return Override(
                 copy = copy,
                 file = file,

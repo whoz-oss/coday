@@ -30,6 +30,10 @@ export interface ConfigFileDiff {
    */
   configId: string
   /**
+   * True when AgentOS cannot edit the file field by field (anchors, several documents, a flow style): write-to-file is refused, and the files show the copy alone in the file format, without the fields of the file it does not hold (unread, fileOnly), for the user to carry the changes over by hand.
+   */
+  editByHand: boolean
+  /**
    * Fields of the file that a database copy cannot hold, such as the docs of an agent: the copy runs without them, and write-to-file keeps them in the file.
    */
   fileOnly: Array<string>

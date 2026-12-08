@@ -68,7 +68,9 @@ internal fun planYamlFile(
                     else -> Decision.REMOVE
                 }
         }
-    val added = copyTree.properties().map { it.key }.filter { !rawTree.has(it) }
+    // A field the file already holds, under its own key or an alias it keeps, is not added again.
+    val held = decisions.filterValues { it != Decision.REMOVE }.keys.map { aliases[it] ?: it }.toSet()
+    val added = copyTree.properties().map { it.key }.filter { it !in held }
     val replaced = decisions.filterValues { it != Decision.KEEP }.keys
     if (replaced.isEmpty() && added.isEmpty()) return PlannedFile(raw, emptySet())
     val blocks = blocksOf(raw) ?: return PlannedFile(copyModel, replaced, NOT_PLAIN)
@@ -102,7 +104,7 @@ private const val NOT_PLAIN =
 /**
  * The `SKILL.md` [raw] with its frontmatter planned as [planYamlFile] does, and its body replaced only
  * when [bodyChanged]. [fileContent] and [copyContent] are the file and the copy in the `SKILL.md` format
- * ([skillFileContent]).
+ * ([skillFileContent]). A file with Windows line breaks keeps them.
  */
 internal fun planSkillFile(
     raw: String,
@@ -111,6 +113,10 @@ internal fun planSkillFile(
     bodyChanged: Boolean,
     yamlMapper: ObjectMapper,
 ): PlannedFile {
+    if ("\r\n" in raw) {
+        val planned = planSkillFile(raw.replace("\r\n", "\n"), fileContent, copyContent, bodyChanged, yamlMapper)
+        return if (planned.refusal == null) planned.copy(content = planned.content.replace("\n", "\r\n")) else planned
+    }
     val rawParts = frontmatterOf(raw)
     val fileParts = frontmatterOf(fileContent)
     val copyParts = frontmatterOf(copyContent)

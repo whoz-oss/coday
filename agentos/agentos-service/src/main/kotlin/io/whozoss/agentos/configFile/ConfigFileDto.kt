@@ -61,6 +61,14 @@ data class ConfigFileDiffDto(
     val modified: Boolean,
     @field:Schema(description = "One entry per file: the file itself, plus the resources of a skill.")
     val files: List<ConfigFileDiffEntryDto>,
+    @field:Schema(
+        description =
+            "True when AgentOS cannot edit the file field by field (anchors, several documents, a flow style): " +
+                "write-to-file is refused, and the files show the copy alone in the file format, without the " +
+                "fields of the file it does not hold (unread, fileOnly), for the user to carry the changes over " +
+                "by hand.",
+    )
+    val editByHand: Boolean = false,
     @field:Schema(description = "What of the database copy its file cannot hold, in words for the user.")
     val notes: List<String> = emptyList(),
     @field:Schema(
@@ -128,7 +136,8 @@ data class ConfigFileDiffEntryDto(
     @field:Schema(
         description =
             "The file as write-to-file would leave it: only the fields that the copy changes differ. Null when " +
-                "the write removes it (a resource the copy dropped).",
+                "the write removes it (a resource the copy dropped). When the diff is to edit by hand, the copy " +
+                "alone in the file format.",
         nullable = true,
     )
     val configContent: String?,

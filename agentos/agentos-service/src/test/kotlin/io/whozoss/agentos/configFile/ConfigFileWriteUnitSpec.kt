@@ -100,6 +100,40 @@ class ConfigFileWriteUnitSpec :
             plan.content shouldBe "name: coder\nmodelName: BIG\n"
         }
 
+        "the legacy advancedExecution flag stays alone when the copy keeps the mode" {
+            val raw = "name: coder\nadvancedExecution: true\ndescription: Writes code\n"
+            val mode = "executionMode" to "ADVANCED"
+
+            val plan =
+                planYamlFile(
+                    raw = raw,
+                    fileModel = model("name" to "coder", "description" to "Writes code", mode),
+                    copyModel = model("name" to "coder", "description" to "Writes tests", mode),
+                    written = agentFields,
+                    yamlMapper = mapper,
+                    aliases = AGENT_FILE_ALIASES,
+                )
+
+            plan.content shouldBe "name: coder\nadvancedExecution: true\ndescription: Writes tests\n"
+            plan.replaced shouldBe setOf("description")
+        }
+
+        "the mode a copy sets replaces the legacy advancedExecution flag" {
+            val raw = "name: coder\nadvancedExecution: false\nmodelName: BIG\n"
+
+            val plan =
+                planYamlFile(
+                    raw = raw,
+                    fileModel = model("name" to "coder", "modelName" to "BIG"),
+                    copyModel = model("name" to "coder", "modelName" to "BIG", "executionMode" to "ADVANCED"),
+                    written = agentFields,
+                    yamlMapper = mapper,
+                    aliases = AGENT_FILE_ALIASES,
+                )
+
+            plan.content shouldBe "name: coder\nmodelName: BIG\nexecutionMode: ADVANCED\n"
+        }
+
         "a file with anchors is not edited: parsing it again would change what other tools read in it" {
             val raw = "name: coder\nbase: &base shared\nother: *base\nmodelName: BIG\n"
 
@@ -144,6 +178,17 @@ class ConfigFileWriteUnitSpec :
 
             plan.content shouldBe raw.replace("Review code", "Review a pull request")
             plan.replaced shouldBe setOf("description")
+        }
+
+        "a SKILL.md with Windows line breaks keeps them" {
+            val raw = "---\r\nname: review\r\ndescription: Review code\r\n---\r\n\r\nRead the diff.\r\n"
+            val file = skill(description = "Review code", body = "Read the diff.\n")
+            val copy = file.copy(description = "Review a pull request")
+
+            val plan = planSkillFile(raw, skillFileContent(file, mapper), skillFileContent(copy, mapper), false, mapper)
+
+            plan.refusal.shouldBeNull()
+            plan.content shouldBe raw.replace("Review code", "Review a pull request")
         }
 
         "every field of the agent file model is a key the agent repository reads" {

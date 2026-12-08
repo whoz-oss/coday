@@ -735,10 +735,33 @@ class ConfigFileServiceUnitSpec :
             val diff = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id)
 
             diff.cannotWrite.single() shouldContain "anchors"
+            diff.editByHand shouldBe true
             shouldThrow<UnprocessableEntityException> { service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, diff.hash) }
 
             Files.readString(root.resolve("agents/coday.yaml")) shouldBe "name: coday\nmodelName: &model BIG\nfallbackModel: *model\n"
             verify(exactly = 0) { agentService.delete(any()) }
+        }
+
+        "a file to edit by hand loses nothing: what AgentOS does not read is left for the user to keep" {
+            val anchored = "name: plan\ncontent: &content\n  - Plan {{STORY}}\n"
+            write("prompts/plan.yaml", "${anchored}parameters:\n  - name: STORY\n    hint: a Jira key\n")
+            val copy =
+                Prompt(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "plan",
+                    content = listOf("Plan {{STORY}}"),
+                    parameters = listOf(PromptParameter(name = "STORY", description = "The story", defaultValue = "")),
+                )
+            every { prompts.findByParent(namespaceId) } returns listOf(copy)
+            every { prompts.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
+
+            val diff = service.diff(FilesystemEntityKind.PROMPT, copy.metadata.id)
+
+            diff.editByHand shouldBe true
+            diff.lostOnWrite.shouldBeEmpty()
+            diff.unread shouldBe listOf("parameters[0].hint")
+            diff.files.single().configContent shouldNotContain "hint"
         }
 
         "a copy is kept when AgentOS does not read the written file back as the copy" {
