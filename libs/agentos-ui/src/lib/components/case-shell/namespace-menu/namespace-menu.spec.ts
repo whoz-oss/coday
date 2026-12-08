@@ -1,5 +1,5 @@
 import { NamespaceListItem, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
-import { buildNamespaceMenu, compareNamespaceNames } from './namespace-menu'
+import { buildNamespaceMenu, compareNamespaceNames, isPlatformAdminList, pinnedNamespaces } from './namespace-menu'
 
 const ns = (id: string, name: string, extra: Partial<NamespaceListItem> = {}): NamespaceListItem => ({
   id,
@@ -157,5 +157,51 @@ describe('buildNamespaceMenu', () => {
     it('finds nothing when nothing matches', () => {
       expect(buildNamespaceMenu(all, 'zzz', null)).toEqual({ personal: null, others: [] })
     })
+  })
+})
+
+describe('platform admin lists', () => {
+  const SUPER = NamespaceListItemRoleEnum.SUPER_ADMIN
+
+  it('tells a platform admin list by the SUPER-ADMIN role', () => {
+    expect(isPlatformAdminList([ns('a', 'Alpha')])).toBe(false)
+    expect(isPlatformAdminList([ns('a', 'Alpha'), ns('b', 'Bravo', { role: SUPER })])).toBe(true)
+    expect(isPlatformAdminList([])).toBe(false)
+  })
+
+  it('gives a platform admin who starred nothing the personal and the open namespace only, not the platform', () => {
+    const menu = buildNamespaceMenu(
+      [
+        ns('me', 'Me', { personal: true, role: SUPER }),
+        ns('a', 'Alpha', { role: SUPER }),
+        ns('b', 'Bravo', { role: SUPER }),
+      ],
+      '',
+      'b'
+    )
+
+    expect(menu.personal?.id).toBe('me')
+    expect(names(menu.others)).toEqual(['Bravo'])
+  })
+
+  it('still finds any namespace by name for a platform admin', () => {
+    const menu = buildNamespaceMenu([ns('a', 'Alpha', { role: SUPER }), ns('b', 'Bravo', { role: SUPER })], 'alp', null)
+
+    expect(names(menu.others)).toEqual(['Alpha'])
+  })
+})
+
+describe('pinnedNamespaces', () => {
+  it('gives the personal namespace first, then the starred and the open one, alphabetically', () => {
+    const pinned = pinnedNamespaces(
+      [ns('c', 'Charlie', { favorite: true }), ns('b', 'Bravo'), ns('me', 'Me', { personal: true }), ns('a', 'Alpha')],
+      'a'
+    )
+
+    expect(names(pinned)).toEqual(['Me', 'Alpha', 'Charlie'])
+  })
+
+  it('gives a regular user who starred nothing every namespace', () => {
+    expect(names(pinnedNamespaces([ns('b', 'Bravo'), ns('a', 'Alpha')], null))).toEqual(['Alpha', 'Bravo'])
   })
 })

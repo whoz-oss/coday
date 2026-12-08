@@ -9,14 +9,17 @@ import { NotificationPreferencesStateService } from '../../services/notification
  */
 function definitionOf(description: string): string {
   const text = description.trim().replace(/\.$/, '')
-  return text.length > 1 && text[0] === text[0].toUpperCase() && text[1] === text[1].toLowerCase()
-    ? text[0].toLowerCase() + text.slice(1)
+  const first = text.charAt(0)
+  const second = text.charAt(1)
+  return text.length > 1 && first === first.toUpperCase() && second === second.toLowerCase()
+    ? first.toLowerCase() + text.slice(1)
     : text
 }
 
 /**
- * The notification preferences screen: one table per category, one row per type, one column per channel.
+ * The notification preferences: one table per category, one row per type, one column per channel.
  * A category heading carries its definition on the same line ("Shared cases: cases other people share with you").
+ * Embedded in the user settings page (`UserProfileComponent`); it has no page or route of its own (#2016).
  *
  * Built from the catalog the server describes and nothing else: it names no type, no category and no channel, so a type
  * added on the server (by the service or by a plugin) appears here with its default, with no change on this side.

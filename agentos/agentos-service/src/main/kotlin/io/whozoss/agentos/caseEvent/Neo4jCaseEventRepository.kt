@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseEvent
 
 import io.whozoss.agentos.persistence.Neo4jChildLinkService
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
+import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import mu.KLogging
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.transaction.annotation.Transactional
@@ -104,6 +105,20 @@ open class Neo4jCaseEventRepository(
                 (row["lastMessageAt"] as java.time.ZonedDateTime).toInstant()
         }
     }
+
+    override fun searchMessages(
+        caseIds: Collection<UUID>,
+        term: String,
+        maxRows: Int,
+    ): List<MessageEvent> =
+        when {
+            caseIds.isEmpty() || term.isBlank() || maxRows <= 0 -> emptyList()
+            else ->
+                caseEventNodeNeo4jRepository
+                    .searchMessages(caseIds.map { it.toString() }, term, maxRows.toLong())
+                    .map { mapper.toDomain(it) }
+                    .filterIsInstance<MessageEvent>()
+        }
 
     companion object : KLogging()
 }

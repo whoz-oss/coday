@@ -17,6 +17,7 @@ api/case-membership-controller.service.ts
 api/case-side-question-controller.service.ts
 api/case-workspace-controller.service.ts
 api/config-change-controller.service.ts
+api/config-file-controller.service.ts
 api/cumulative-usage-controller.service.ts
 api/effective-configuration-controller.service.ts
 api/exchange-controller.service.ts
@@ -27,6 +28,7 @@ api/integration-config-controller.service.ts
 api/integration-type-controller.service.ts
 api/namespace-controller.service.ts
 api/namespace-default-agent-controller.service.ts
+api/namespace-effective-settings-controller.service.ts
 api/namespace-git-controller.service.ts
 api/namespace-membership-controller.service.ts
 api/namespace-permission-endpoints.service.ts
@@ -87,6 +89,11 @@ model/config-change-reject-request.ts
 model/config-change-report-dto.ts
 model/config-change-view-dto.ts
 model/config-field-change-dto.ts
+model/config-file-diff-entry.ts
+model/config-file-diff.ts
+model/config-file-write-request.ts
+model/config-file-write-result.ts
+model/config-file.ts
 model/config-operation-result-dto.ts
 model/config-operation-view-dto.ts
 model/config-secret-input-dto.ts
@@ -96,6 +103,7 @@ model/continue-case-request.ts
 model/continue-cost-request.ts
 model/cost-breakdown-dto.ts
 model/cumulative-usage-dto.ts
+model/effective-settings.ts
 model/enrichment-phase-trace.ts
 model/entity-metadata.ts
 model/error-event.ts

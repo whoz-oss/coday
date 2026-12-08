@@ -1,4 +1,5 @@
 @use 'libs/design-system/src/styles' as ds;
+@use '../../../layout/breakpoints' as bp;
 
 :host {
   display: none;
@@ -188,7 +189,7 @@
 
 // ── Media query — show on mobile ──────────────────────────────────────────────
 
-@media (max-width: 900px) {
+@media #{bp.$mobile-shell-query} {
   :host {
     display: flex;
     align-items: center;

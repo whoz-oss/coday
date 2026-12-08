@@ -6,6 +6,7 @@ import {
   EnvironmentInjector,
   input,
   output,
+  Signal,
   signal,
   WritableSignal,
 } from '@angular/core'
@@ -14,8 +15,10 @@ import { ActivatedRoute, Router } from '@angular/router'
 import {
   CaseControllerService,
   CaseWorkspaceViewStatusEnum,
+  EffectiveSettings,
   ExchangeFileEntryScopeEnum,
   IntegrationTypeControllerService,
+  NamespaceEffectiveSettingsControllerService,
   NamespaceGitControllerService,
   ReasoningEffort,
   VoiceMessageControllerService,
@@ -23,13 +26,20 @@ import {
 import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
+import { RECENT_MODELS_KEY } from '../../services/recent-models.service'
 import { DefaultAgentStateService } from '../../services/default-agent-state.service'
+import {
+  EFFECTIVE_SETTINGS_DEBOUNCE_MS,
+  EffectiveSettingsQuery,
+  EffectiveSettingsStateService,
+} from '../../services/effective-settings-state.service'
 import { ExchangeFileRef, ExchangeStateService } from '../../services/exchange-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { ComposerAttachmentsService } from '../composer-attachments/composer-attachments.service'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
 import { EFFORT_OPTIONS } from '../composer-autocomplete/effort-command'
+import { AGENT_MODEL_CHOICE } from '../composer-autocomplete/model-command'
 import { VOICE_MEDIA_PORT } from '../voice-recorder/voice-media.port'
 import { VOICE_ERRORS } from '../voice-recorder/voice-recorder.utils'
 import { CaseHomeComponent } from './case-home.component'
@@ -70,8 +80,11 @@ describe('CaseHomeComponent — first message with attachments', () => {
     canWriteNamespace: ReturnType<typeof signal<boolean>>
   }
   let queryParams$: Subject<Record<string, string>>
-  let aiModels: { listAvailable: jest.Mock }
+  let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
   let defaultAgents: { resolve: jest.Mock }
+  /** What the chip is told the server resolved, and the query the host asked it to follow. */
+  let effectiveResult: WritableSignal<EffectiveSettings | null>
+  let effectiveQuery: Signal<EffectiveSettingsQuery | null>
   let calls: string[]
   let voiceApi: { postVoiceMessage: jest.Mock; capabilityVoiceMessage: jest.Mock }
   const track = { stop: jest.fn() }
@@ -86,6 +99,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
   }
 
   beforeEach(() => {
+    localStorage.clear()
     calls = []
     queryParams$ = new Subject<Record<string, string>>()
     workspaces = { watch: jest.fn().mockReturnValue(of({ view: { equipped: false } })), enabled$: of(true) }
@@ -103,6 +117,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
     }
     router = { navigate: jest.fn() }
     aiModels = {
+      listProvidersOf: jest.fn().mockReturnValue(of([])),
       listAvailable: jest.fn().mockReturnValue(
         of([
           { aiProviderId: 'p', apiModelName: 'claude-opus', alias: 'BIG', priority: 0 },
@@ -113,6 +128,13 @@ describe('CaseHomeComponent — first message with attachments', () => {
     }
     track.stop.mockClear()
     defaultAgents = { resolve: jest.fn().mockReturnValue(of(null)) }
+    effectiveResult = signal<EffectiveSettings | null>(null)
+    const effectiveSettingsState = {
+      follow: jest.fn().mockImplementation((query: Signal<EffectiveSettingsQuery | null>) => {
+        effectiveQuery = query
+        return effectiveResult
+      }),
+    }
     voiceApi = {
       postVoiceMessage: jest.fn().mockImplementation(() => {
         calls.push('post-voice')
@@ -159,6 +181,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
         { provide: IntegrationTypeControllerService, useValue: integrationTypes },
         { provide: AiModelStateService, useValue: aiModels },
         { provide: DefaultAgentStateService, useValue: defaultAgents },
+        { provide: EffectiveSettingsStateService, useValue: effectiveSettingsState },
         { provide: Router, useValue: router },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParams: { ns: 'ns-1' } }, queryParams: queryParams$ } },
         { provide: ExchangeStateService, useValue: exchangeState },
@@ -177,7 +200,10 @@ describe('CaseHomeComponent — first message with attachments', () => {
     })
   })
 
-  afterEach(() => TestBed.resetTestingModule())
+  afterEach(() => {
+    TestBed.resetTestingModule()
+    localStorage.clear()
+  })
 
   describe('placeholder naming the default agent (#1793)', () => {
     const GENERIC = 'Describe your task or ask a question…'
@@ -259,6 +285,22 @@ describe('CaseHomeComponent — first message with attachments', () => {
     const ref = makeComponent()
     ref.instance.ngOnInit()
     expect(exchangeState.initializeForNamespace).toHaveBeenCalledWith('ns-1')
+  })
+
+  it('shows the paperclip icon on the Attach files button, before the Browse namespace files one (#2037)', () => {
+    const ref = makeComponent()
+    TestBed.inject(ApplicationRef).attachView(ref.hostView)
+    ref.changeDetectorRef.detectChanges()
+    const host = ref.location.nativeElement as HTMLElement
+
+    const attach = host.querySelector<HTMLButtonElement>('button[title="Attach files"]')!
+    expect(attach.querySelector('mat-icon')!.textContent!.trim()).toBe('attach_file')
+    const footerButtons = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('.case-home__footer-left > ds-icon-button button')
+    )
+    expect(footerButtons[0]).toBe(attach)
+    expect(footerButtons[1]).toBe(host.querySelector('button[title="Browse namespace files"]'))
+    ref.destroy()
   })
 
   describe('unsent prompt (#1788)', () => {
@@ -1155,12 +1197,14 @@ describe('CaseHomeComponent — first message with attachments', () => {
       }
       const chip = (host: HTMLElement): HTMLButtonElement =>
         host.querySelector<HTMLButtonElement>('.case-settings__chip--settings')!
+      const chipText = (host: HTMLElement): string =>
+        chip(host).querySelector('.case-settings__chip-value')?.textContent?.trim() ?? ''
 
       it('shows one chip, with the agent defaults, and no select', () => {
         const { ref, host } = render()
 
         expect(host.querySelectorAll('.case-settings__chip')).toHaveLength(1)
-        expect(chip(host).textContent?.trim()).toBe('default · agent default')
+        expect(chipText(host)).toBe('default · agent default')
         expect(host.querySelector('select')).toBeNull()
         ref.destroy()
       })
@@ -1171,9 +1215,92 @@ describe('CaseHomeComponent — first message with attachments', () => {
         await submitText(ref, '/effort xhigh')
         ref.changeDetectorRef.detectChanges()
 
-        expect(chip(host).textContent?.trim()).toBe('xhigh · BIG')
+        expect(chipText(host)).toBe('xhigh · BIG')
         ref.destroy()
       })
+
+      it('asks the server for the settings of the default agent with the held choices, and follows them', async () => {
+        const { ref } = render()
+        expect(effectiveQuery()).toEqual({ namespaceId: 'ns-1', modelName: null, reasoningEffort: null })
+
+        await submitText(ref, '/model BIG')
+        await submitText(ref, '/effort high')
+
+        expect(effectiveQuery()).toEqual({
+          namespaceId: 'ns-1',
+          modelName: 'BIG',
+          reasoningEffort: ReasoningEffort.HIGH,
+        })
+        expect(effectiveQuery()).not.toHaveProperty('agentName')
+        ref.destroy()
+      })
+
+      it('follows the namespace when the composer switches', () => {
+        const { ref } = render()
+
+        queryParams$.next({ ns: 'ns-2' })
+
+        expect(effectiveQuery()?.namespaceId).toBe('ns-2')
+        ref.destroy()
+      })
+
+      it('shows the effective model and effort of the default agent instead of the agent default', () => {
+        const { ref, host } = render()
+
+        effectiveResult.set({ agentName: 'Archay', apiModelName: 'claude-opus-4-5', effortApplies: true })
+        ref.changeDetectorRef.detectChanges()
+
+        expect(chipText(host)).toBe('auto · claude-opus-4-5')
+        expect(chip(host).title).toContain('Archay')
+        ref.destroy()
+      })
+
+      it('never pairs the previous effective settings with a new choice, going to a model and back to Default', fakeAsync(() => {
+        // The real state service, over a server that answers per model: what the chip shows must follow the query.
+        const effectiveApi = {
+          getNamespaceEffectiveSettings: jest.fn().mockImplementation((_ns: string, _agent?: string, model?: string) =>
+            of({
+              agentName: 'Archay',
+              apiModelName: model ? 'claude-haiku-4-5' : 'claude-opus-4-5',
+              effortApplies: true,
+            })
+          ),
+        }
+        TestBed.overrideProvider(NamespaceEffectiveSettingsControllerService, { useValue: effectiveApi })
+        TestBed.overrideProvider(EffectiveSettingsStateService, {
+          useFactory: () => new EffectiveSettingsStateService(),
+        })
+        const { ref, host } = render()
+        const settle = (): void => {
+          TestBed.tick()
+          tick(EFFECTIVE_SETTINGS_DEBOUNCE_MS)
+          ref.changeDetectorRef.detectChanges()
+        }
+        settle()
+        expect(chipText(host)).toBe('auto · claude-opus-4-5')
+
+        ref.instance['onModelSelected']({ model: 'SMALL', label: 'SMALL', description: '' })
+        ref.changeDetectorRef.detectChanges()
+
+        // Right after the choice, before the new answer: what is chosen, never the previous model name.
+        expect(chipText(host)).toBe('default · SMALL')
+        expect(chip(host).title).not.toContain('Chosen for this case')
+        expect(chip(host).title).not.toContain('claude-opus-4-5')
+
+        settle()
+        expect(chipText(host)).toBe('auto · claude-haiku-4-5')
+        expect(chip(host).title).toContain('Chosen for this case: SMALL')
+
+        ref.instance['onModelSelected'](AGENT_MODEL_CHOICE)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(chipText(host)).toBe('default · agent default')
+        expect(chip(host).title).not.toContain('claude-haiku-4-5')
+
+        settle()
+        expect(chipText(host)).toBe('auto · claude-opus-4-5')
+        ref.destroy()
+      }))
 
       it('opens the popover, with the same models as the command, the way back to the default first', () => {
         const { ref, host } = render()
@@ -1183,8 +1310,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
         expect(host.querySelector('agentos-model-effort-popover')).not.toBeNull()
         expect(chip(host).getAttribute('aria-expanded')).toBe('true')
 
-        host.querySelector<HTMLButtonElement>('.model-effort__model')!.click()
-        ref.changeDetectorRef.detectChanges()
+        // The models are there on opening: no second click to reach them.
         const labels = Array.from(host.querySelectorAll('agentos-model-effort-popover [role="option"]')).map((o) =>
           o.querySelector('.ds-option-list__label')?.textContent?.trim()
         )
@@ -1192,24 +1318,52 @@ describe('CaseHomeComponent — first message with attachments', () => {
         ref.destroy()
       })
 
-      it('holds the entry picked from the popover list, the way back included', () => {
+      it('holds the entry picked from the popover list, the way back included, and closes the popover', () => {
         const { ref, host } = render()
         const pick = (index: number): void => {
           chip(host).click()
           ref.changeDetectorRef.detectChanges()
-          host.querySelector<HTMLButtonElement>('.model-effort__model')!.click()
-          ref.changeDetectorRef.detectChanges()
           host.querySelectorAll<HTMLElement>('agentos-model-effort-popover [role="option"]')[index]!.click()
           ref.changeDetectorRef.detectChanges()
-          // Done with the popover: the next pick opens it again from the chip.
-          chip(host).click()
-          ref.changeDetectorRef.detectChanges()
+          // A pick closes the popover by itself: nothing to close here.
+          expect(host.querySelector('agentos-model-effort-popover')).toBeNull()
         }
 
         pick(1)
         expect(ref.instance['modelName']()).toBe('BIG')
+        // BIG is now the model in use, so it is no recent one: the list is plain again, Default first.
         pick(0)
         expect(ref.instance['modelName']()).toBeNull()
+        ref.destroy()
+      })
+
+      it('greys out the slider when the held model runs on a provider that takes no effort', async () => {
+        aiModels.listAvailable.mockReturnValue(
+          of([{ aiProviderId: 'p-claude', apiModelName: 'claude-opus', alias: 'BIG', priority: 0 }])
+        )
+        aiModels.listProvidersOf.mockReturnValue(of([{ id: 'p-claude', name: 'Claude', apiType: 'Anthropic' }]))
+        const { ref, host } = render()
+        await submitText(ref, '/model BIG')
+
+        chip(host).click()
+        ref.changeDetectorRef.detectChanges()
+
+        const slider = host.querySelector('agentos-model-effort-popover [role="slider"]')!
+        expect(slider.getAttribute('aria-disabled')).toBe('true')
+        expect(slider.getAttribute('tabindex')).toBe('-1')
+        ref.destroy()
+      })
+
+      it('keeps the slider usable while the providers are unknown', async () => {
+        const { ref, host } = render()
+        await submitText(ref, '/model BIG')
+
+        chip(host).click()
+        ref.changeDetectorRef.detectChanges()
+
+        const slider = host.querySelector('agentos-model-effort-popover [role="slider"]')!
+        expect(slider.hasAttribute('aria-disabled')).toBe(false)
+        expect(localStorage.getItem(RECENT_MODELS_KEY)).toBeNull()
         ref.destroy()
       })
 

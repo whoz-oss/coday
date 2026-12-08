@@ -1,4 +1,5 @@
 @use 'libs/design-system/src/styles' as ds;
+@use '../../layout/breakpoints' as bp;
 
 :host {
   display: flex;
@@ -37,6 +38,8 @@
   height: 54px;
   flex: none;
   padding: 0 12px;
+  // "All at once": the user avatar of the shell sits over the top right corner, where the actions are.
+  padding-right: max(12px, var(--shell-avatar-gutter, 0px));
   border-bottom: 1px solid var(--color-divider);
   background: var(--color-bg);
   min-width: 0;
@@ -44,51 +47,56 @@
 
   @media (min-width: 600px) {
     padding: 0 20px;
+    padding-right: max(20px, var(--shell-avatar-gutter, 0px));
   }
+
+  // Phone: this bar is the only one over the conversation (the shell drops its own top bar while a case is open).
+  @media #{bp.$mobile-shell-query} {
+    height: 52px;
+    gap: 8px;
+    padding: 0 10px;
+  }
+}
+
+// ☰ of the phone bar, with the dot of the unread notifications.
+.case-chat__header-nav-wrap {
+  position: relative;
+  flex: none;
+}
+
+.case-chat__header-nav-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-bg);
+  pointer-events: none;
+}
+
+.case-chat__header-new {
+  flex: none;
+}
+
+// Visually hidden, read by assistive technologies (the live region of "Copy case ID").
+.case-chat__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 // Star active state — ds-icon-button doesn't have a built-in active variant.
 // We override the color token consumed by variant-default directly on the host tag.
 .case-chat__header-star--active {
   --color-text-secondary: var(--color-accent);
-}
-
-// Inline delete confirmation
-.case-chat__header-confirm {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.case-chat__header-confirm-label {
-  font-size: 11px;
-  color: var(--red-deep);
-  font-family: var(--font-heading);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.case-chat__header-confirm-yes {
-  @include ds.confirm-btn-danger(30px);
-
-  gap: 6px;
-  padding: 0 12px;
-  font-size: 12px;
-}
-
-.case-chat__header-confirm-no {
-  @include ds.icon-button(30px);
-
-  border: 1px solid var(--color-divider);
-  color: var(--color-neutral-600);
-
-  &:hover {
-    color: var(--color-text);
-    border-color: var(--color-neutral-500);
-    background: var(--color-bg-hover);
-  }
 }
 
 // Title + badge wrapper — flex:1 pushes actions to the right
@@ -574,6 +582,20 @@
   position: relative;
   background: var(--color-bg);
 
+  // Conversation typography: desktop values here, phone values in the single mobile block below (#2045).
+  --chat-font-size: 16px;
+  --chat-line-height: 1.6;
+  --chat-font-weight: normal;
+  --chat-text-color: var(--color-text);
+  --chat-message-padding: 16px 18px 28px;
+
+  @media #{bp.$mobile-shell-query} {
+    --chat-font-size: 18px;
+    --chat-font-weight: 450; // the 500 face with static fonts, 450 with a variable one
+    --chat-message-padding: 0 0 22px; // no card: plain text, room left at the bottom for the timestamp
+    --chat-paragraph-spacing: 1em;
+  }
+
   @media (min-width: 900px) {
     padding: 1.5rem;
   }
@@ -695,6 +717,14 @@
       color: var(--color-text-tertiary);
       text-transform: none;
       letter-spacing: normal;
+    }
+  }
+
+  // Phone (#2045): the agent's name only; the model is in the message's actions menu (MessageActions `detail`).
+  @media #{bp.$mobile-shell-query} {
+    &__agent-author &__agent-avatar,
+    &__agent-author &__role-model {
+      display: none;
     }
   }
 
@@ -894,9 +924,10 @@
   }
 
   &__bubble {
-    padding: 16px 18px 28px;
-    font-size: 16px;
-    line-height: 1.6;
+    padding: var(--chat-message-padding);
+    font-size: var(--chat-font-size);
+    line-height: var(--chat-line-height);
+    font-weight: var(--chat-font-weight);
     width: 100%;
     min-width: 0;
     max-width: 100%;
@@ -905,14 +936,7 @@
     background: var(--color-neutral-100);
     border-left: 2px solid var(--color-accent-300);
     border-radius: var(--radius-md, 0);
-    color: var(--color-text);
-
-    @media (max-width: 600px) {
-      font-size: 14px;
-      padding: 12px 14px 26px;
-      width: 100%;
-      box-sizing: border-box;
-    }
+    color: var(--chat-text-color);
 
     .case-chat__turn--user & {
       background: var(--color-accent-200);
@@ -957,6 +981,25 @@
       flex-direction: column;
       align-items: stretch;
       gap: 0.5rem;
+    }
+  }
+
+  // Phone (#2045): agent answers are plain text, every bubble reads in the conversation size and colour.
+  @media #{bp.$mobile-shell-query} {
+    .case-chat__turn--ai &__bubble {
+      background: transparent;
+      border-left: none;
+      border-radius: 0;
+    }
+
+    .case-chat__turn--user &__bubble {
+      color: var(--chat-text-color);
+    }
+
+    .case-chat__turn--teammate &__bubble,
+    .case-chat__turn--team &__bubble {
+      font-size: var(--chat-font-size);
+      line-height: var(--chat-line-height);
     }
   }
 
@@ -1756,8 +1799,18 @@
     // iOS Safari zooms the page when a field under 16px takes the focus.
     @include ds.touch-input-font-size;
 
+    // One line by default (rows=1), auto-grown by resizeComposer() up to four lines, then it scrolls.
+    @media (max-width: 600px), (pointer: coarse) {
+      min-height: calc(1.55 * 16px + 17px);
+      max-height: calc(4 * 1.55 * 16px + 17px);
+    }
+
+    // The placeholder stays on one line; the ellipsis is a last resort.
     &::placeholder {
       color: var(--color-neutral-700);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     &:disabled {
       opacity: 0.5;
@@ -1861,6 +1914,54 @@
   &__attachments {
     display: block;
     padding: 0.75rem 0.75rem 0;
+  }
+}
+
+// Rendered markdown of the messages, on phones only (#2045). innerHTML carries no component attribute: only ::ng-deep
+// reaches it. Desktop keeps what it shows today (the block in .case-chat never matches the markdown, see
+// docs/plans/2045.md, 4.1).
+@media #{bp.$mobile-shell-query} {
+  :host ::ng-deep .case-chat__message-text--markdown {
+    p,
+    ul,
+    ol,
+    blockquote {
+      margin: 0 0 var(--chat-paragraph-spacing, 1em);
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6 {
+      margin: 1.1em 0 0.4em;
+      font-size: 1em;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+
+    h1 {
+      font-size: 1.2em;
+    }
+
+    h2 {
+      font-size: 1.1em;
+    }
+
+    blockquote {
+      padding-left: 0.8em;
+      border-left: 2px solid var(--color-divider);
+      color: inherit;
+    }
+
+    > :first-child {
+      margin-top: 0;
+    }
+
+    > :last-child {
+      margin-bottom: 0;
+    }
   }
 }
 

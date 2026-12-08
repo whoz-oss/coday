@@ -5,6 +5,7 @@ import {
   computed,
   ElementRef,
   input,
+  model,
   output,
   signal,
   viewChild,
@@ -16,6 +17,12 @@ import { AvatarComponent, BlueprintDirective, SegmentedComponent, SegmentedOptio
 import { CaseListMode } from '../../../services/case-state.service'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
+import { NamespaceBadgesComponent } from '../namespace-badges/namespace-badges.component'
+import {
+  NamespaceSectionAction,
+  NamespaceSectionsComponent,
+  NamespaceSectionView,
+} from '../namespace-sections/namespace-sections.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
 
 /** Source of the ids of the expanded filter input, for the aria-controls of its toggle. */
@@ -27,7 +34,8 @@ let nextSearchInputId = 0
  * Presentational component responsible for:
  * - Logo + home navigation
  * - User context menu (delegates to ShellUserMenuComponent)
- * - Namespace picker
+ * - Namespace picker, or, in "All at once" mode, every namespace as a section listing its cases (expanded) or as a
+ *   badge (compact)
  * - Case list (delegates to CaseDrawerComponent)
  *
  * All state and navigation logic stays in CaseShellComponent.
@@ -46,6 +54,8 @@ let nextSearchInputId = 0
     AvatarComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
+    NamespaceBadgesComponent,
+    NamespaceSectionsComponent,
     NotificationBellComponent,
   ],
   templateUrl: './shell-sidebar.component.html',
@@ -57,14 +67,23 @@ export class ShellSidebarComponent {
 
   private static readonly COMPACT_WIDTH = 64
 
-  /** Whether the case drawer is in compact (icons-only) mode. */
-  protected readonly isCompact = signal(false)
-  /** Filter text for the case list — driven by the search input in the top bar. */
-  protected readonly caseFilter = signal('')
+  /**
+   * Whether the case drawer is in compact (icons-only) mode. A model, so that the shell knows when the sections are not
+   * on screen: a search then has no reason to load every namespace.
+   */
+  readonly isCompact = model(false)
+  /**
+   * Filter text for the case list — driven by the search input of the top bar. A model, so that the shell knows what is
+   * searched: in "All at once" mode a search reaches the namespaces that are not open too, and the shell loads them.
+   */
+  readonly caseFilter = model('')
   /** Expanded sidebar: whether the filter input is open (it also stays visible while a filter is active). */
   protected readonly searchOpen = signal(false)
-  /** The expanded filter input is shown while open or while a filter is active. */
-  protected readonly searchVisible = computed(() => this.searchOpen() || !!this.caseFilter())
+  /**
+   * The expanded filter input is shown while open or while a filter is active. In "All at once" mode it is always
+   * there: the search is the way to reach a case of a namespace that is not open.
+   */
+  protected readonly searchVisible = computed(() => this.allNamespaces() || this.searchOpen() || !!this.caseFilter())
   /** Id of the expanded filter input, for the aria-controls of its toggle. */
   protected readonly searchInputId = `shell-sidebar-search-${nextSearchInputId++}`
 
@@ -99,6 +118,11 @@ export class ShellSidebarComponent {
   protected closeSearch(): void {
     this.caseFilter.set('')
     this.searchOpen.set(false)
+  }
+
+  /** "N more namespaces": a hidden namespace is reached by its name, so the search takes the focus. */
+  protected focusSearch(): void {
+    this.searchInputRef()?.nativeElement.focus()
   }
 
   protected onCompactSearchBtnClick(event: MouseEvent): void {
@@ -183,6 +207,21 @@ export class ShellSidebarComponent {
   readonly nsMenuOpen = input.required<boolean>()
   /** Whether the current user may open the settings of the selected namespace. */
   readonly canConfigureNamespace = input(false)
+  /**
+   * "All at once" mode: no namespace picker, every namespace is a section of the case list (a badge when compact).
+   * Off: today's picker and single case list.
+   */
+  readonly allNamespaces = input(false)
+  /** The sections of the "All at once" mode, already ordered and built by the shell. */
+  readonly sections = input<NamespaceSectionView[]>([])
+  /** The namespaces left out of the sections (a platform admin's), for the "N more namespaces" line. */
+  readonly hiddenNamespaces = input<NamespaceListItem[]>([])
+  /** Ids of the cases with an unread notification: their title is shown in bold. */
+  readonly unreadCaseIds = input<ReadonlySet<string>>(new Set<string>())
+  /** Ids of the namespaces with an unread case: their section name is shown in bold. */
+  readonly unreadNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
+  /** A search is waiting for the cases of the namespaces it reaches. */
+  readonly searching = input(false)
 
   // Cases
   readonly workspaces = input<Record<string, WorkspaceView>>({})
@@ -193,6 +232,13 @@ export class ShellSidebarComponent {
   readonly listMode = input<CaseListMode>('mine')
   /** Disables the New case buttons: the shell already shows the new case composer. */
   readonly newCaseDisabled = input(false)
+
+  /** Tooltip of the New case buttons. In "All at once" mode it says which namespace the case is created in. */
+  protected readonly newCaseTitle = computed(() => {
+    if (this.newCaseDisabled()) return 'Already on a new case'
+    const name = this.selectedNamespace()?.name
+    return this.allNamespaces() && name ? `New case in ${name}` : 'New case'
+  })
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
@@ -216,6 +262,8 @@ export class ShellSidebarComponent {
   readonly homeClicked = output<void>()
   readonly namespaceSelected = output<NamespaceListItem>()
   readonly namespaceStarToggled = output<{ id: string; starred: boolean }>()
+  /** Every click of a namespace section of the "All at once" mode. */
+  readonly sectionAction = output<NamespaceSectionAction>()
   readonly nsMenuToggled = output<void>()
   readonly nsMenuClosed = output<Event>()
   readonly configureNamespaceRequested = output<void>()

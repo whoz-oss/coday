@@ -154,9 +154,37 @@ describe('BrowserNotificationService', () => {
       'case-1',
       'ns-1',
       'Main Case',
-      card('n-e', { kind: 'error', message: 'The run stopped on an error.' } as Partial<CompanionNotification>)
+      card('n-e', { kind: 'error', agentName: null } as Partial<CompanionNotification>)
     )
 
-    expect(created[0]?.options.body).toBe('Error: The run stopped on an error.')
+    expect(created[0]?.options.body).toBe('Error\nThe run stopped on an error.')
+  })
+
+  it('words a question like the Companion: the title, then the question on the next line', () => {
+    const service = configure('granted')
+
+    service.notify(
+      'case-1',
+      'ns-1',
+      'Main Case',
+      card('n-q', {
+        kind: 'question',
+        blocking: true,
+        sourceEventId: 'q-1',
+        agentName: 'Archay',
+        question: 'Proceed?',
+        options: [],
+      } as Partial<CompanionNotification>)
+    )
+
+    expect(created[0]?.options.body).toBe('Archay asks\nProceed?')
+  })
+
+  it('has no second line for a notification without a detail', () => {
+    const service = configure('granted')
+
+    service.notify('case-1', 'ns-1', 'Main Case', card('n-f'))
+
+    expect(created[0]?.options.body).toBe('Archay finished')
   })
 })

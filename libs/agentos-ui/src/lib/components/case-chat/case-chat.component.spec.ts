@@ -1,4 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http'
+import { BreakpointObserver } from '@angular/cdk/layout'
 import {
   ApplicationRef,
   Component,
@@ -8,11 +9,12 @@ import {
   input,
   model,
   output,
+  Signal,
   signal,
   WritableSignal,
 } from '@angular/core'
-import { TestBed } from '@angular/core/testing'
-import { ActivatedRoute } from '@angular/router'
+import { fakeAsync, TestBed, tick } from '@angular/core/testing'
+import { ActivatedRoute, Router } from '@angular/router'
 import {
   ActorRoleEnum,
   AgentFinishedEvent,
@@ -24,6 +26,7 @@ import {
   ExchangeFileEntryScopeEnum,
   MemberItem,
   MessageEvent as CaseMessageEvent,
+  NamespaceEffectiveSettingsControllerService,
   QuestionEvent,
   QuestionEventQuestionTypeEnum,
   ReasoningEffort,
@@ -35,12 +38,18 @@ import {
   VoiceMessageControllerService,
   WarnEvent,
 } from '@whoz-oss/agentos-api-client'
-import { of, Observable, Subject, throwError } from 'rxjs'
+import { BehaviorSubject, of, Observable, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
+import { CaseTitle, CaseTitleStateService } from '../../services/case-title-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
+import {
+  EFFECTIVE_SETTINGS_DEBOUNCE_MS,
+  EffectiveSettingsQuery,
+  EffectiveSettingsStateService,
+} from '../../services/effective-settings-state.service'
 import { VoiceCapabilityStateService } from '../../services/voice-capability-state.service'
 import { VOICE_MEDIA_PORT } from '../voice-recorder/voice-media.port'
 import { VoiceRecorderService } from '../voice-recorder/voice-recorder.service'
@@ -119,6 +128,8 @@ class StubKebabMenuComponent {
 // eslint-disable-next-line @angular-eslint/component-selector
 @Component({ selector: 'ds-confirm-dialog', template: '' })
 class StubConfirmDialogComponent {
+  /** The dialogs created since a test cleared the list, so that a test can drive the one it is about. */
+  static readonly instances: StubConfirmDialogComponent[] = []
   readonly open = input(false)
   readonly title = input('')
   readonly message = input('')
@@ -126,6 +137,10 @@ class StubConfirmDialogComponent {
   readonly cancelLabel = input('')
   readonly confirmed = output<void>()
   readonly cancelled = output<void>()
+
+  constructor() {
+    StubConfirmDialogComponent.instances.push(this)
+  }
 }
 
 @Component({ selector: 'agentos-composer-attachments', template: '' })
@@ -187,7 +202,12 @@ describe('CaseChatComponent — submit with attachments', () => {
   /** Stand-in of the changed-files count of the Files button: the real one reads the Git workspace of the case. */
   let gitChanges: { count: WritableSignal<number | null>; bind: jest.Mock }
   let showTechnical: ReturnType<typeof signal<boolean>>
-  let aiModels: { listAvailable: jest.Mock }
+  /** The usage strip preference the chat reads, and the setter the menu calls. */
+  let showUsage: WritableSignal<boolean>
+  let setShowUsage: jest.Mock
+  let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
+  /** The query the chat asked the effective settings to follow: the stand-in keeps it for the tests to read. */
+  let effectiveQuery: Signal<EffectiveSettingsQuery | null>
   /** Who the case is shared with: a case only its owner is on is a plain conversation, not a team chat. */
   let memberState: { listMembers: jest.Mock }
   /** Every chat created by [makeComponent], destroyed after each test. */
@@ -215,7 +235,10 @@ describe('CaseChatComponent — submit with attachments', () => {
     calls = []
     gitChanges = { count: signal<number | null>(null), bind: jest.fn() }
     showTechnical = signal(true)
+    showUsage = signal(true)
+    setShowUsage = jest.fn()
     aiModels = {
+      listProvidersOf: jest.fn().mockReturnValue(of([])),
       listAvailable: jest.fn().mockReturnValue(
         of([
           { aiProviderId: 'p', apiModelName: 'claude-opus', alias: 'BIG', priority: 0 },
@@ -274,6 +297,15 @@ describe('CaseChatComponent — submit with attachments', () => {
           },
         },
         { provide: AiModelStateService, useValue: aiModels },
+        {
+          provide: EffectiveSettingsStateService,
+          useValue: {
+            follow: jest.fn().mockImplementation((query: Signal<EffectiveSettingsQuery | null>) => {
+              effectiveQuery = query
+              return signal(null)
+            }),
+          },
+        },
         { provide: CaseMemberStateService, useValue: memberState },
         {
           provide: VoiceMessageControllerService,
@@ -287,6 +319,8 @@ describe('CaseChatComponent — submit with attachments', () => {
             shouldSend: jest.fn().mockReturnValue(false),
             composerHint: () => 'hint',
             showTechnical,
+            showUsage,
+            setShowUsage,
             enterKeyBehavior: signal('send'),
           },
         },
@@ -696,12 +730,17 @@ describe('CaseChatComponent — submit with attachments', () => {
         const control = (host: HTMLElement, title: string): Element | null =>
           host.querySelector(`ds-icon-button[title="${title}"]`)
 
-        it('hides the Share button, the Interrupt button and the overflow menu from a guest', () => {
+        it('hides the Share button and the Interrupt button from a guest, whose menu only holds the harmless items', () => {
           const { ref, host } = render(true)
           try {
             expect(control(host, 'Share case')).toBeNull()
             expect(control(host, 'Interrupt')).toBeNull()
-            expect(host.querySelector('ds-kebab-menu')).toBeNull()
+            // The menu is there, with usage only on a wide screen: no Continue, Stop nor Delete.
+            expect(host.querySelector('ds-kebab-menu')).not.toBeNull()
+            expect(ref.instance['caseMenuItems']().map((item: { key: string }) => item.key)).toEqual([
+              'usage',
+              'copyId',
+            ])
           } finally {
             ref.destroy()
           }
@@ -2320,7 +2359,7 @@ describe('CaseChatComponent — submit with attachments', () => {
   })
 
   /**
-   * The chat reads its namespace once; the shell builds a new chat when the namespace changes ("Continue in…" opens a
+   * The chat reads its namespace once; the shell builds a new chat when the namespace changes ("Continue in a new case…" can open a
    * case of another namespace). Until then an old instance must not act on a case of the other namespace (#1887).
    */
   describe('namespace of the chat', () => {
@@ -2401,6 +2440,241 @@ describe('CaseChatComponent — submit with attachments', () => {
       } finally {
         ref.destroy()
       }
+    })
+  })
+
+  describe('model and effort of the next message', () => {
+    const loadCase = (extra: Partial<Case> = {}): void => {
+      TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE', ...extra } as Case])
+    }
+    const selected = (id: string, agentName: string) =>
+      ({
+        id,
+        type: 'AgentSelectedEvent',
+        caseId: 'c-1',
+        namespaceId: 'ns-1',
+        timestamp: '2026-01-01T00:00:00Z',
+        agentId: `agent-${agentName}`,
+        agentName,
+      }) as unknown as import('@whoz-oss/agentos-api-client').CaseEvent
+
+    it('asks nothing while the case is not in the loaded list', () => {
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toBeNull()
+      ref.destroy()
+    })
+
+    it('asks for the namespace default agent in a new case, with the choices of the case', () => {
+      loadCase({ modelName: 'BIG', reasoningEffort: ReasoningEffort.HIGH })
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toEqual({
+        namespaceId: 'ns-1',
+        agentName: null,
+        modelName: 'BIG',
+        reasoningEffort: ReasoningEffort.HIGH,
+      })
+      ref.destroy()
+    })
+
+    it('sends no model nor effort when the case chose none', () => {
+      loadCase()
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toEqual({
+        namespaceId: 'ns-1',
+        agentName: null,
+        modelName: null,
+        reasoningEffort: null,
+      })
+      ref.destroy()
+    })
+
+    it('follows the agent of the last agent selection of the conversation', () => {
+      loadCase()
+      const ref = makeComponent()
+
+      ref.instance['events'].set([selected('s-1', 'Archay'), selected('s-2', 'Sway')])
+
+      expect(effectiveQuery()?.agentName).toBe('Sway')
+      ref.destroy()
+    })
+
+    it('follows an agent typed with a leading @mention before the last selection', () => {
+      loadCase()
+      const ref = makeComponent()
+      ref.instance['events'].set([selected('s-1', 'Sway')])
+
+      ref.instance['inputValue'].set('@Archay hello')
+      expect(effectiveQuery()?.agentName).toBe('Archay')
+
+      ref.instance['inputValue'].set('hello @Archay')
+      expect(effectiveQuery()?.agentName).toBe('Sway')
+      ref.destroy()
+    })
+
+    it('follows the case when its model or effort change', () => {
+      loadCase()
+      const ref = makeComponent()
+      expect(effectiveQuery()?.modelName).toBeNull()
+
+      loadCase({ modelName: 'SMALL', reasoningEffort: ReasoningEffort.LOW })
+
+      expect(effectiveQuery()).toEqual(
+        expect.objectContaining({ modelName: 'SMALL', reasoningEffort: ReasoningEffort.LOW })
+      )
+      ref.destroy()
+    })
+
+    describe('as rendered, with the real state service', () => {
+      let originalEventSource: typeof EventSource
+
+      beforeEach(() => {
+        originalEventSource = globalThis.EventSource
+        globalThis.EventSource = jest.fn(() =>
+          Object.assign(new EventTarget(), { close: jest.fn() })
+        ) as unknown as typeof EventSource
+        jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      })
+
+      afterEach(() => {
+        globalThis.EventSource = originalEventSource
+        jest.restoreAllMocks()
+      })
+
+      /** The server answers per agent and model: the API model name says which query it was resolved for. */
+      const answerFor = (_ns: string, agent?: string, model?: string) =>
+        of({
+          agentName: agent ?? 'Archay',
+          apiModelName: `${agent ?? 'default-agent'}/${model ?? 'own-model'}`,
+          effortApplies: true,
+        })
+
+      function render(): { ref: ComponentRef<CaseChatComponent>; chip: () => HTMLButtonElement } {
+        TestBed.overrideProvider(NamespaceEffectiveSettingsControllerService, {
+          useValue: { getNamespaceEffectiveSettings: jest.fn().mockImplementation(answerFor) },
+        })
+        TestBed.overrideProvider(EffectiveSettingsStateService, {
+          useFactory: () => new EffectiveSettingsStateService(),
+        })
+        TestBed.overrideComponent(CaseChatComponent, {
+          remove: {
+            imports: [
+              DrawerComponent,
+              ExchangeShellComponent,
+              CaseUsageComponent,
+              KebabMenuComponent,
+              ConfirmDialogComponent,
+              ComposerAttachmentsComponent,
+              VoiceRecorderComponent,
+            ],
+          },
+          add: {
+            imports: [
+              StubDrawerComponent,
+              StubExchangeShellComponent,
+              StubCaseUsageComponent,
+              StubKebabMenuComponent,
+              StubConfirmDialogComponent,
+              StubComposerAttachmentsComponent,
+              StubVoiceRecorderComponent,
+            ],
+          },
+        })
+        TestBed.inject(CaseStateService).cases.set([
+          { id: 'c-1', namespaceId: 'ns-1', status: 'IDLE' } as Case,
+          { id: 'c-2', namespaceId: 'ns-1', status: 'IDLE', modelName: 'SMALL' } as Case,
+        ])
+        const ref = makeComponent()
+        TestBed.inject(ApplicationRef).attachView(ref.hostView)
+        ref.changeDetectorRef.detectChanges()
+        const host = ref.location.nativeElement as HTMLElement
+        return { ref, chip: () => host.querySelector<HTMLButtonElement>('button.case-settings__chip')! }
+      }
+
+      const text = (chip: HTMLButtonElement): string =>
+        chip.querySelector('.case-settings__chip-value')?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+      const settle = (ref: ComponentRef<CaseChatComponent>): void => {
+        TestBed.tick()
+        tick(EFFECTIVE_SETTINGS_DEBOUNCE_MS)
+        ref.changeDetectorRef.detectChanges()
+      }
+
+      it('never shows the model of the previous agent when a typed @mention changes', fakeAsync(() => {
+        const { ref, chip } = render()
+        ref.instance['inputValue'].set('@Archay hi')
+        settle(ref)
+        expect(text(chip())).toBe('auto · Archay/own-model')
+
+        ref.instance['inputValue'].set('@Sway hi')
+        ref.changeDetectorRef.detectChanges()
+
+        expect(text(chip())).toBe('default · agent default')
+        expect(chip().title).not.toContain('Archay/own-model')
+
+        settle(ref)
+        expect(text(chip())).toBe('auto · Sway/own-model')
+        ref.destroy()
+      }))
+
+      it('never shows the settings of the previous case, with another model, when the case switches', fakeAsync(() => {
+        const { ref, chip } = render()
+        settle(ref)
+        expect(text(chip())).toBe('auto · default-agent/own-model')
+
+        ref.instance['_activeCaseId'].set('c-2')
+        ref.changeDetectorRef.detectChanges()
+
+        // The new case chose SMALL: until its answer, the chip says so, with no model name of the other case.
+        expect(text(chip())).toBe('default · SMALL')
+        expect(chip().title).not.toContain('own-model')
+
+        settle(ref)
+        expect(text(chip())).toBe('auto · default-agent/SMALL')
+        ref.destroy()
+      }))
+    })
+
+    describe('in a shared case', () => {
+      const members = (guest = false): MemberItem[] => [
+        { id: 'u-0', email: 'me@example.com', role: 'MEMBER', guest } as MemberItem,
+        { id: 'u-1', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
+      ]
+      const sharedChat = (guest = false): ComponentRef<CaseChatComponent> => {
+        loadCase()
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        const ref = makeComponent()
+        ref.instance['memberDirectory'].set(members(guest))
+        shareCase(ref, 2)
+        return ref
+      }
+
+      it('asks nothing while no agent is addressed', () => {
+        const ref = sharedChat()
+
+        expect(effectiveQuery()).toBeNull()
+        ref.destroy()
+      })
+
+      it('asks for the agent addressed, ignoring the last selection', () => {
+        const ref = sharedChat()
+        ref.instance['events'].set([selected('s-1', 'Archay')])
+
+        ref.instance['inputValue'].set('@code')
+        ref.instance['onAgentSelected']({ name: 'code-review' } as import('@whoz-oss/agentos-api-client').AgentConfig)
+
+        expect(effectiveQuery()?.agentName).toBe('code-review')
+        ref.destroy()
+      })
+
+      it('asks nothing for a guest, who addresses no agent', () => {
+        const ref = sharedChat(true)
+
+        expect(effectiveQuery()).toBeNull()
+        ref.destroy()
+      })
     })
   })
 
@@ -2878,24 +3152,40 @@ describe('CaseChatComponent — submit with attachments', () => {
   })
 
   describe('case header overflow menu', () => {
-    it('offers labelled danger items for stop and delete', () => {
+    /** Keys of the menu, a separator being told as `sep`. */
+    const keysOf = (ref: ComponentRef<CaseChatComponent>): string[] =>
+      ref.instance['caseMenuItems']().map((i: { key: string; variant?: string }) =>
+        i.variant === 'separator' ? 'sep' : i.key
+      )
+
+    it('offers usage, Copy case ID, then labelled danger items for stop and delete', () => {
       const ref = makeComponent()
       const items = ref.instance['caseMenuItems']()
-      expect(items.map((i: { key: string; label: string }) => [i.key, i.label])).toEqual([
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'sep', 'stop', 'delete'])
+      expect(
+        items
+          .filter((i: { variant?: string }) => i.variant !== 'separator')
+          .map((i: { key: string; label: string }) => [i.key, i.label])
+      ).toEqual([
+        ['usage', 'Hide usage'],
+        ['copyId', 'Copy case ID'],
         ['stop', 'Stop case'],
         ['delete', 'Delete case'],
       ])
-      expect(items.every((i: { variant?: string }) => i.variant === 'danger')).toBe(true)
+      expect(items.filter((i: { key: string }) => ['stop', 'delete'].includes(i.key))).toEqual([
+        expect.objectContaining({ variant: 'danger' }),
+        expect.objectContaining({ variant: 'danger' }),
+      ])
     })
 
-    it('offers Continue in… first, and not as a danger item, when the shell allows it', () => {
+    it('offers Continue in a new case… after usage, and not as a danger item, when the shell allows it', () => {
       const ref = makeComponent()
       ref.setInput('canContinue', true)
 
       const items = ref.instance['caseMenuItems']()
 
-      expect(items.map((i: { key: string }) => i.key)).toEqual(['continue', 'stop', 'delete'])
-      expect(items[0]).toEqual({ key: 'continue', label: 'Continue in…', icon: 'drive_file_move' })
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'continue', 'sep', 'stop', 'delete'])
+      expect(items[2]).toEqual({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
     })
 
     it('does not offer it by default, nor when the shell does not allow it', () => {
@@ -2907,7 +3197,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.instance['caseMenuItems']().map((i: { key: string }) => i.key)).not.toContain('continue')
     })
 
-    it('does not offer it to a guest, who has no menu', () => {
+    it('does not offer it to a guest, who only gets the harmless items', () => {
       const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
       userState.currentUser.set({ id: 'u-0' } as User)
       const ref = makeComponent()
@@ -2941,6 +3231,70 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(http.post).not.toHaveBeenCalled()
     })
 
+    it('says Show usage when the strip is hidden, and toggles the preference from the menu', () => {
+      const ref = makeComponent()
+      expect(ref.instance['caseMenuItems']()[0]).toEqual(expect.objectContaining({ key: 'usage', label: 'Hide usage' }))
+
+      ref.instance['onCaseMenuAction']('usage')
+      expect(setShowUsage).toHaveBeenLastCalledWith(false)
+
+      showUsage.set(false)
+      expect(ref.instance['caseMenuItems']()[0]).toEqual(expect.objectContaining({ key: 'usage', label: 'Show usage' }))
+      ref.instance['onCaseMenuAction']('usage')
+      expect(setShowUsage).toHaveBeenLastCalledWith(true)
+    })
+
+    it('offers a guest the usage and Copy case ID items only: no Continue, Stop nor Delete', () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.setInput('canContinue', true)
+      ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
+
+      expect(keysOf(ref)).toEqual(['usage', 'copyId'])
+    })
+
+    describe('Copy case ID', () => {
+      let writeText: jest.Mock
+
+      beforeEach(() => {
+        writeText = jest.fn().mockResolvedValue(undefined)
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      })
+
+      afterEach(() => jest.useRealTimers())
+
+      it('copies the reference of the case and announces it, then clears the announcement', async () => {
+        jest.useFakeTimers()
+        const ref = makeComponent()
+
+        ref.instance['onCaseMenuAction']('copyId')
+        for (let i = 0; i < 10; i++) await Promise.resolve()
+
+        expect(writeText).toHaveBeenCalledWith('agentos://case/c-1')
+        expect(ref.instance['copyAnnouncement']()).toBe('Case ID copied')
+        // Nothing else happened: no confirmation, no request.
+        expect(ref.instance['confirmingKill']()).toBe(false)
+        expect(ref.instance['confirmingDelete']()).toBe(false)
+        expect(http.post).not.toHaveBeenCalled()
+
+        jest.advanceTimersByTime(2000)
+        expect(ref.instance['copyAnnouncement']()).toBe('')
+      })
+
+      it('is available to a guest', async () => {
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        const ref = makeComponent()
+        ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
+
+        ref.instance['onCaseMenuAction']('copyId')
+        await Promise.resolve()
+
+        expect(writeText).toHaveBeenCalledWith('agentos://case/c-1')
+      })
+    })
+
     it('disables stop once the case has ended', () => {
       const ref = makeComponent()
       ref.instance['_sseStatus'].set('KILLED')
@@ -2948,6 +3302,391 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(stop?.disabled).toBe(true)
       ref.instance['onCaseMenuAction']('stop')
       expect(ref.instance['confirmingKill']()).toBe(false)
+    })
+  })
+
+  describe('phone layout of the case bar', () => {
+    let phone$: BehaviorSubject<{ matches: boolean }>
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      phone$ = new BehaviorSubject({ matches: true })
+      TestBed.overrideProvider(BreakpointObserver, { useValue: { observe: () => phone$ } })
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+      jest.restoreAllMocks()
+    })
+
+    const keysOf = (ref: ComponentRef<CaseChatComponent>): string[] =>
+      ref.instance['caseMenuItems']().map((i: { key: string; variant?: string }) =>
+        i.variant === 'separator' ? 'sep' : i.key
+      )
+
+    /** Renders the chat of the current user (u-0) on a case whose members are [members], the heavy children stubbed. */
+    function render(members: MemberItem[] = [{ id: 'u-0', role: 'ADMIN', guest: false } as MemberItem]): {
+      ref: ComponentRef<CaseChatComponent>
+      host: HTMLElement
+    } {
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      memberState.listMembers.mockReturnValue(of(members))
+      const ref = makeComponent()
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    // The title is bound (not a static attribute) on some icon buttons: it is read on their native button.
+    const button = (host: HTMLElement, title: string): HTMLButtonElement | null =>
+      host.querySelector<HTMLButtonElement>(`ds-icon-button button[title="${title}"]`)
+    const control = button
+
+    it('shows no ☰ nor (+) without compactNav, and none on a wide screen with it', () => {
+      const { ref, host } = render()
+      try {
+        expect(control(host, 'Cases')).toBeNull()
+        expect(control(host, 'New case')).toBeNull()
+
+        ref.setInput('compactNav', true)
+        phone$.next({ matches: false })
+        ref.changeDetectorRef.detectChanges()
+
+        expect(control(host, 'Cases')).toBeNull()
+        expect(control(host, 'New case')).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows ☰ and (+) with compactNav on a phone, and they ask the shell', () => {
+      const { ref, host } = render()
+      try {
+        ref.setInput('compactNav', true)
+        ref.changeDetectorRef.detectChanges()
+        const navigations: string[] = []
+        ref.instance.navRequested.subscribe(() => navigations.push('nav'))
+        ref.instance.createRequested.subscribe(() => navigations.push('create'))
+
+        button(host, 'Cases')!.click()
+        button(host, 'New case')!.click()
+
+        expect(navigations).toEqual(['nav', 'create'])
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows the dot on ☰ only while there are unread notifications', () => {
+      const { ref, host } = render()
+      try {
+        ref.setInput('compactNav', true)
+        ref.changeDetectorRef.detectChanges()
+        expect(host.querySelector('.case-chat__header-nav-dot')).toBeNull()
+
+        ref.setInput('navUnread', true)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(host.querySelector('.case-chat__header-nav-dot')).not.toBeNull()
+        expect(control(host, 'Cases, unread notifications')).not.toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('keeps only the glyph, the title, (+) and the menu on a phone', () => {
+      const members = [
+        { id: 'u-0', role: 'ADMIN', guest: false } as MemberItem,
+        { id: 'u-1', role: 'MEMBER', guest: false } as MemberItem,
+      ]
+      const { ref, host } = render(members)
+      try {
+        ref.setInput('compactNav', true)
+        ref.instance['presentUserIds'].set(['u-1'])
+        ref.instance['invitedAgents'].set([{ name: 'Architect' } as never])
+        ref.changeDetectorRef.detectChanges()
+
+        expect(host.querySelector('agentos-case-status-glyph')).not.toBeNull()
+        expect(host.querySelector('.case-chat__header-title')).not.toBeNull()
+        expect(host.querySelector('ds-kebab-menu')).not.toBeNull()
+        expect(control(host, 'New case')).not.toBeNull()
+        expect(host.querySelector('.case-chat__header-badge')).toBeNull()
+        expect(host.querySelector('.case-chat__header-mode')).toBeNull()
+        expect(host.querySelector('.case-chat__header-agents')).toBeNull()
+        expect(host.querySelector('.case-chat__presence')).toBeNull()
+        expect(host.querySelector('.case-chat__header-sep')).toBeNull()
+        expect(control(host, 'Share case')).toBeNull()
+        expect(host.querySelector('.case-chat__header-star')).toBeNull()
+        expect(host.querySelector('.case-chat__header-exchange')).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('keeps the whole header on a wide screen', () => {
+      phone$.next({ matches: false })
+      const { ref, host } = render()
+      try {
+        expect(host.querySelector('.case-chat__header-badge')).not.toBeNull()
+        expect(host.querySelector('.case-chat__header-exchange')).not.toBeNull()
+        expect(host.querySelector('.case-chat__header-star')).not.toBeNull()
+        expect(control(host, 'Share case')).not.toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('lists on a phone Files, Share, favorites and the mode, then usage, Continue, then Stop and Delete', () => {
+      const { ref } = render()
+      try {
+        ref.setInput('canContinue', true)
+        ref.instance['invitedAgents'].set([{ name: 'Architect' } as never])
+        ref.instance['memberCount'].set(1)
+        gitChanges.count.set(3)
+
+        expect(keysOf(ref)).toEqual([
+          'files',
+          'share',
+          'favorite',
+          'mode',
+          'sep',
+          'usage',
+          'copyId',
+          'continue',
+          'sep',
+          'stop',
+          'delete',
+        ])
+        const labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
+        expect(labels).toContain('Files (3 changed)')
+        expect(labels).toContain('Room conversation · 1 agent')
+        expect(labels).toContain('Add to favorites')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('says Files alone when nothing changed, and the mode without agents', () => {
+      const { ref } = render()
+      try {
+        ref.instance['memberCount'].set(1)
+
+        const labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
+
+        expect(labels).toContain('Files')
+        expect(labels).toContain('Solo conversation')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('offers a guest on a phone Files, favorites and usage only', () => {
+      const { ref } = render([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
+      try {
+        ref.setInput('canContinue', true)
+        ref.instance['memberCount'].set(2)
+
+        expect(ref.instance['isGuest']()).toBe(true)
+        expect(keysOf(ref)).toEqual(['files', 'favorite', 'sep', 'usage', 'copyId'])
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('runs the phone items: Files and the mode open their panel, favorites toggles the star', () => {
+      const { ref } = render()
+      try {
+        const stars: Array<{ id: string; starred: boolean }> = []
+        ref.instance.starToggled.subscribe((event) => stars.push(event))
+
+        ref.instance['onCaseMenuAction']('files')
+        expect(ref.instance['drawerPanel']()).toBe('files')
+        expect(ref.instance['exchangeOpen']()).toBe(true)
+
+        ref.instance['exchangeOpen'].set(false)
+        ref.instance['onCaseMenuAction']('mode')
+        expect(ref.instance['drawerPanel']()).toBe('members')
+        expect(ref.instance['exchangeOpen']()).toBe(true)
+
+        ref.instance['drawerPanel'].set('files')
+        ref.instance['exchangeOpen'].set(false)
+        ref.instance['onCaseMenuAction']('share')
+        expect(ref.instance['drawerPanel']()).toBe('members')
+
+        ref.instance['onCaseMenuAction']('favorite')
+        expect(stars).toEqual([{ id: 'c-1', starred: true }])
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('hides the usage strip when the preference says so, and shows it otherwise', () => {
+      const { ref, host } = render()
+      try {
+        expect(host.querySelector('agentos-case-usage')).not.toBeNull()
+
+        showUsage.set(false)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(host.querySelector('agentos-case-usage')).toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('confirms the deletion in a dialog: confirm emits the case id and closes, cancel emits nothing', () => {
+      StubConfirmDialogComponent.instances.length = 0
+      const { ref, host } = render()
+      try {
+        const deleted: string[] = []
+        ref.instance.deleteRequested.subscribe((id) => deleted.push(id))
+        const dialog = () =>
+          StubConfirmDialogComponent.instances.find((candidate) => candidate.title() === 'Delete this case?')!
+
+        ref.instance['onCaseMenuAction']('delete')
+        ref.changeDetectorRef.detectChanges()
+        expect(ref.instance['confirmingDelete']()).toBe(true)
+        expect(dialog().open()).toBe(true)
+        // No inline confirmation any more.
+        expect(host.querySelector('.case-chat__header-confirm')).toBeNull()
+
+        dialog().cancelled.emit()
+        expect(deleted).toEqual([])
+        expect(ref.instance['confirmingDelete']()).toBe(false)
+
+        ref.instance['onCaseMenuAction']('delete')
+        dialog().confirmed.emit()
+        expect(deleted).toEqual(['c-1'])
+        expect(ref.instance['confirmingDelete']()).toBe(false)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('starts the composer on one line', () => {
+      const { ref, host } = render()
+      try {
+        expect(host.querySelector('textarea.case-chat__input')?.getAttribute('rows')).toBe('1')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    describe('actions under the messages (#2045)', () => {
+      const conversation = [
+        {
+          id: 'm-user',
+          type: 'MessageEvent',
+          caseId: 'c-1',
+          namespaceId: 'ns-1',
+          timestamp: '2026-01-01T10:00:00Z',
+          metadata: { id: '', created: '', modified: '', removed: false },
+          actor: { id: 'u-0', role: ActorRoleEnum.USER, displayName: 'Me' },
+          content: [{ type: 'Text', content: 'hello' }],
+        },
+        {
+          id: 'm-agent',
+          type: 'MessageEvent',
+          caseId: 'c-1',
+          namespaceId: 'ns-1',
+          timestamp: '2026-01-01T10:00:05Z',
+          metadata: { id: '', created: '', modified: '', removed: false },
+          actor: { id: 'a-1', role: ActorRoleEnum.AGENT, displayName: 'Dev' },
+          content: [{ type: 'Text', content: 'hi there' }],
+          llmProvider: 'anthropic',
+          llmModel: 'claude-opus',
+        },
+      ]
+
+      const bars = (host: HTMLElement): HTMLElement[] =>
+        Array.from(host.querySelectorAll<HTMLElement>('agentos-message-actions'))
+
+      it('makes the actions of every message one menu on a phone', () => {
+        const { ref, host } = render()
+        try {
+          ref.instance['events'].set(conversation as never)
+          ref.changeDetectorRef.detectChanges()
+
+          expect(bars(host)).toHaveLength(2)
+          for (const bar of bars(host)) {
+            expect(bar.querySelector('ds-kebab-menu')).not.toBeNull()
+            expect(bar.querySelector('ds-copy-button')).toBeNull()
+          }
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('puts the model of an agent answer first in its menu, and none in the one of a user message', () => {
+        const { ref, host } = render()
+        try {
+          ref.instance['events'].set(conversation as never)
+          ref.changeDetectorRef.detectChanges()
+          const items = (bar: HTMLElement): string[] => {
+            bar.querySelector<HTMLButtonElement>('ds-kebab-menu ds-icon-button button')!.click()
+            ref.changeDetectorRef.detectChanges()
+            const labels = Array.from(document.querySelectorAll<HTMLButtonElement>('button[mat-menu-item]')).map(
+              (item) => item.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+            )
+            document.body.querySelectorAll('.cdk-overlay-container').forEach((overlay) => (overlay.innerHTML = ''))
+            return labels
+          }
+
+          expect(items(bars(host)[1]!)[0]).toContain('anthropic · claude-opus')
+          expect(items(bars(host)[0]!).some((label) => label.includes('claude-opus'))).toBe(false)
+          expect(ref.instance['agentModelAttribution'](conversation[1] as never)).toBe('anthropic · claude-opus')
+          expect(ref.instance['agentModelAttribution'](conversation[0] as never)).toBeNull()
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('keeps the row of buttons on a wide screen', () => {
+        phone$.next({ matches: false })
+        const { ref, host } = render()
+        try {
+          ref.instance['events'].set(conversation as never)
+          ref.changeDetectorRef.detectChanges()
+
+          expect(bars(host)).toHaveLength(2)
+          for (const bar of bars(host)) {
+            expect(bar.querySelector('ds-kebab-menu')).toBeNull()
+            expect(bar.querySelector('ds-copy-button')).not.toBeNull()
+          }
+        } finally {
+          ref.destroy()
+        }
+      })
     })
   })
 
@@ -3859,6 +4598,191 @@ describe('CaseChatComponent — submit with attachments', () => {
         const group = expectNeutralGroup(host)
         expect(group.querySelector('.case-chat__tool-group-header')?.textContent).not.toContain('check_circle')
         expect(group.querySelector('.case-chat__tool-group-count')?.textContent).not.toContain('failed')
+      } finally {
+        ref.destroy()
+      }
+    })
+  })
+
+  /**
+   * The markdown hosts of the timeline carry `[agentosCaseRefs]`: a case reference in a message is labelled with the title
+   * the reader may see, and opens the case on a click. Each assertion is on the title, which only the directive writes:
+   * without it the anchor keeps the placeholder `Case <8 characters>`.
+   */
+  describe('case references in the timeline', () => {
+    const ID = '0b6f3f5e-3c1a-4a43-9a6e-7d0c5b1f2a11'
+    const metadata = { id: '', created: '', modified: '', removed: false }
+    const message = (id: string, role: ActorRoleEnum, text: string): CaseMessageEvent =>
+      ({
+        id,
+        type: 'MessageEvent',
+        caseId: 'c-1',
+        namespaceId: 'ns-1',
+        timestamp: '2026-01-01T10:00:00Z',
+        metadata,
+        actor: { id: role === ActorRoleEnum.USER ? 'u-1' : 'a-1', role, displayName: id },
+        content: [{ type: 'Text', content: text }],
+      }) as unknown as CaseMessageEvent
+    let navigateByUrl: jest.Mock
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      navigateByUrl = jest.fn().mockResolvedValue(true)
+      TestBed.overrideProvider(Router, { useValue: { navigateByUrl, navigate: jest.fn() } })
+      TestBed.overrideProvider(CaseTitleStateService, {
+        useValue: { titleOf: jest.fn(() => signal<CaseTitle>({ state: 'known', title: 'Billing migration' })) },
+      })
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+      jest.restoreAllMocks()
+    })
+
+    /** Renders the chat; the markdown of each message is cached as it is when the stream delivers it. */
+    function render(events: CaseMessageEvent[] = []): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      const ref = makeComponent()
+      for (const event of events) {
+        const text = ref.instance['bodyOf'](event) as string
+        ref.instance['messageHtmlCache'].set(event.id, ref.instance['renderMarkdown'](text))
+      }
+      ref.instance['events'].set(events as never)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    /** Lets the observer and the effects of the directive settle. */
+    async function settle(ref: ComponentRef<CaseChatComponent>): Promise<void> {
+      ref.changeDetectorRef.detectChanges()
+      await Promise.resolve()
+      await new Promise((resolve) => setTimeout(resolve))
+      ref.changeDetectorRef.detectChanges()
+    }
+
+    const anchorIn = (scope: Element | null): HTMLAnchorElement | null =>
+      scope?.querySelector<HTMLAnchorElement>(`a[data-case-ref="${ID}"]`) ?? null
+    const text = `See agentos://case/${ID} for the details`
+
+    it('labels the reference of an answer of the agent with the title, and keeps its href at the root of the app', async () => {
+      const { ref, host } = render([message('m-agent', ActorRoleEnum.AGENT, text)])
+      try {
+        await settle(ref)
+
+        const anchor = anchorIn(host.querySelector('[data-message-id="m-agent"]'))
+        expect(anchor?.getAttribute('href')).toBe(`/home?case=${ID}`)
+        expect(anchor?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('opens the case in the app on a plain click, and leaves a Ctrl-click to the browser', async () => {
+      const { ref, host } = render([message('m-agent', ActorRoleEnum.AGENT, text)])
+      try {
+        await settle(ref)
+        const anchor = anchorIn(host)!
+
+        const plain = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+        anchor.dispatchEvent(plain)
+        expect(plain.defaultPrevented).toBe(true)
+        expect(navigateByUrl).toHaveBeenCalledWith(`/home?case=${ID}`)
+
+        navigateByUrl.mockClear()
+        const ctrl = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: true })
+        anchor.dispatchEvent(ctrl)
+        expect(ctrl.defaultPrevented).toBe(false)
+        expect(navigateByUrl).not.toHaveBeenCalled()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of a message of the user too, in its bubble', async () => {
+      const { ref, host } = render([message('m-user', ActorRoleEnum.USER, text)])
+      try {
+        await settle(ref)
+
+        const anchor = anchorIn(host.querySelector('.case-chat__turn--user'))
+        expect(anchor?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of a user message that also carries files, whose text has its own host', async () => {
+      const withFile = message(
+        'm-user',
+        ActorRoleEnum.USER,
+        `${text}\n\n[Files attached to the case exchange: report.pdf]`
+      )
+      const { ref, host } = render([withFile])
+      try {
+        await settle(ref)
+
+        expect(host.querySelector('.case-chat__bubble--with-files')).not.toBeNull()
+        expect(anchorIn(host.querySelector('.case-chat__bubble--with-files'))?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of the streaming answer, again on every chunk', async () => {
+      const { ref, host } = render()
+      try {
+        ref.instance['streamingText'].set(`Looking at agentos://case/${ID}`)
+        await settle(ref)
+        const streaming = (): Element | null => host.querySelector('.case-chat__turn--streaming')
+        expect(anchorIn(streaming())?.textContent).toBe('Billing migration')
+
+        // The stream replaces the whole HTML on each chunk: the new anchor is labelled again.
+        ref.instance['streamingText'].set(`Looking at agentos://case/${ID} and going on`)
+        await settle(ref)
+        expect(anchorIn(streaming())?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of the answer of the /btw aside', async () => {
+      const answer = new Subject<{ answer: string }>()
+      TestBed.overrideProvider(SideQuestionApiService, { useValue: { ask: jest.fn().mockReturnValue(answer) } })
+      const { ref, host } = render()
+      try {
+        ref.instance['sideQuestions'].ask('c-1', 'which case?')
+        answer.next({ answer: `It is agentos://case/${ID}` })
+        await settle(ref)
+
+        expect(anchorIn(host.querySelector('.case-chat__aside-answer'))?.textContent).toBe('Billing migration')
       } finally {
         ref.destroy()
       }

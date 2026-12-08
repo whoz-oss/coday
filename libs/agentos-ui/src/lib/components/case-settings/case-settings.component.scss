@@ -1,7 +1,14 @@
-// No box of its own: the chips join the actions row of the composer, and the pickers are positioned against the
-// composer itself (the nearest positioned ancestor).
+// No box of its own: the chip joins the actions row of the composer, and the pickers of the typed commands are
+// positioned against the composer itself (the nearest positioned ancestor). Only the popover is anchored on the chip.
 :host {
   display: contents;
+}
+
+// The chip and its popover: the popover is positioned against this box, so that it opens just above the chip.
+.case-settings__anchor {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
 }
 
 .case-settings__picker {
@@ -27,12 +34,12 @@
   display: none;
 }
 
-// The popover of the chip: anchored on the left above the composer, as wide as its content (the inline pickers of
+// The popover of the chip: just above the chip, left-aligned with it, as wide as its content (the inline pickers of
 // the typed commands span the composer). The list of models scrolls inside it.
 .case-settings__picker--popover {
   right: auto;
-  width: min(20rem, 100%);
-  --ds-option-list-max-height: min(320px, 50dvh);
+  width: min(20rem, calc(100vw - 2rem));
+  --ds-option-list-max-height: min(240px, 40dvh);
 }
 
 .case-settings__chip {
@@ -42,6 +49,7 @@
   // middle of a taller chip.
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   box-sizing: border-box;
   min-height: 24px;
   padding: 2px 6px;
@@ -75,11 +83,25 @@
   }
 }
 
+// The brain pictogram, the size of the other icons of the composer.
+.case-settings__chip-icon {
+  flex: none;
+  font-size: 16px;
+  line-height: 1;
+}
+
 // The chip is a flex container, which cannot ellipsize its own text: the value does.
 .case-settings__chip-value {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+// A value the case did not choose (the agent's own): italic and a softer colour, so it reads as inherited. The colour
+// is not the only cue: the italic and the tooltip say it too.
+.case-settings__chip-part--inherited {
+  font-style: italic;
+  color: var(--color-neutral-500);
 }
 
 // ── Mobile: the picker is a bottom sheet ───────────────────────────────────────
@@ -114,10 +136,11 @@
     animation-name: case-settings-sheet-in;
   }
 
-  // The popover is the sheet: full width, its list as tall as the sheet allows (minus the header and the safe area).
+  // The popover is the sheet: full width, its list as tall as the sheet allows (minus the search field, the effort
+  // block and the safe area).
   .case-settings__picker--popover {
     width: auto;
-    --ds-option-list-max-height: calc(70dvh - 4rem - env(safe-area-inset-bottom));
+    --ds-option-list-max-height: calc(70dvh - 12rem - env(safe-area-inset-bottom));
     --ds-option-list-item-min-height: 44px;
   }
 

@@ -3,6 +3,7 @@ package io.whozoss.factory.ci
 import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.factory.capability.CapabilityOutcome
 import io.whozoss.factory.capability.GITHUB_PR_CHECKS
+import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.verification.redaction.SecretRedaction
 import java.nio.file.Path
 import org.springframework.stereotype.Component
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Component
 /**
  * Deterministic CI-check capability: reads the GitHub checks of the pull request opened for the run branch and
  * answers PASS / FAIL / still-pending WITHOUT any LLM call and without spawning a process.
+ * Repository and branch come from local Git, or AgentOS, with repository configuration as a final fallback.
  *
  * Only a real CI verdict is a [CapabilityOutcome.CiChecksCompleted]. Everything else is either
  * [CapabilityOutcome.ExternalPending] (the condition may settle: checks still running or not conclusive, head not
@@ -26,9 +28,10 @@ import org.springframework.stereotype.Component
 class PullRequestChecksCapability(
     private val properties: GitHubChecksProperties,
     private val client: GitHubChecksClient,
+    private val proxy: AgentOsProxyClient? = null,
 ) {
 
-    fun check(stepId: String, repoRoot: Path): CapabilityOutcome {
+    fun check(stepId: String, repoRoot: Path, context: PullRequestChecksContext? = null): CapabilityOutcome {
         if (!properties.configured) {
             return refused(
                 stepId, "CI_GITHUB_NOT_CONFIGURED",
@@ -36,14 +39,34 @@ class PullRequestChecksCapability(
             )
         }
         val fromOrigin = GitWorktreeReader.githubOrigin(repoRoot)
-        val (owner, repo) = fromOrigin
+        val remoteRepository = if (fromOrigin == null && proxy != null && context?.namespaceId != null) {
+            try {
+                (proxy.fetchNamespaceGit(context.namespaceId, context.actorId)?.get("repositoryUrl") as? String)
+                    ?.let(GitWorktreeReader::parseGithubRemote)
+            } catch (_: Exception) {
+                return pending(stepId, "CI_AGENTOS_TRANSIENT", "AgentOS is temporarily unavailable to resolve the run workspace.")
+            }
+        } else null
+        val (owner, repo) = fromOrigin ?: remoteRepository
             ?: properties.repository.split('/').takeIf { it.size == 2 && it.all(String::isNotBlank) }?.let { it[0] to it[1] }
             ?: return refused(stepId, "CI_REPOSITORY_UNRESOLVED", "The GitHub repository of the run worktree could not be resolved.")
         val allowed = properties.effectiveAllowedRepositories
         if (allowed.isNotEmpty() && allowed.none { it.equals("$owner/$repo", ignoreCase = true) }) {
             return refused(stepId, "CI_REPOSITORY_NOT_ALLOWED", "The repository of the run worktree is not allowed for CI checks.")
         }
-        val branch = GitWorktreeReader.branch(repoRoot)
+        val localBranch = GitWorktreeReader.branch(repoRoot)
+        val workspace = if (localBranch == null && proxy != null && context?.rootCaseId != null) {
+            try {
+                proxy.fetchWorkspaceChanges(context.rootCaseId, context.actorId)
+            } catch (_: Exception) {
+                return pending(stepId, "CI_AGENTOS_TRANSIENT", "AgentOS is temporarily unavailable to resolve the run workspace.")
+            }
+        } else null
+        if (workspace?.get("error") != null) {
+            return pending(stepId, "CI_AGENTOS_TRANSIENT", "AgentOS is temporarily unavailable to resolve the run workspace.")
+        }
+        val branch = localBranch ?: workspace?.takeIf { it["equipped"] == true && it["status"] == "READY" }
+            ?.get("branch")?.let { it as? String }?.takeIf { it.isNotBlank() }
             ?: return refused(stepId, "CI_BRANCH_UNRESOLVED", "The run worktree has no attached branch.")
 
         val pullRequest = when (val found = client.findOpenPullRequest(owner, repo, branch)) {

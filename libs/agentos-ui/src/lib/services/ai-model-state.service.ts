@@ -1,5 +1,5 @@
 import { inject, Injectable } from '@angular/core'
-import { AiModel, AiModelControllerService } from '@whoz-oss/agentos-api-client'
+import { AiModel, AiModelControllerService, AiProvider, AiProviderControllerService } from '@whoz-oss/agentos-api-client'
 import { catchError, forkJoin, map, Observable, of } from 'rxjs'
 
 /**
@@ -9,6 +9,7 @@ import { catchError, forkJoin, map, Observable, of } from 'rxjs'
 @Injectable({ providedIn: 'root' })
 export class AiModelStateService {
   private readonly aiModelController = inject(AiModelControllerService)
+  private readonly aiProviderController = inject(AiProviderControllerService)
 
   /**
    * The models an agent of this scope can name in `AgentConfig.modelName`: the platform models, plus
@@ -27,6 +28,36 @@ export class AiModelStateService {
     return forkJoin({ platform: platform$, namespace: namespace$ }).pipe(
       map(({ platform, namespace }) => [...platform, ...namespace])
     )
+  }
+
+  /**
+   * The providers of [models], read for their API type (does the model take a reasoning effort?): the ones the caller
+   * may read by id, plus the platform ones. Nothing is called when there is no model.
+   *
+   * Fail-safe per call, like [listAvailable]: a refused call is logged and read as empty, so that an API type that
+   * cannot be read stays unknown, and the effort is then left enabled, as it was before this was asked.
+   */
+  listProvidersOf(models: AiModel[]): Observable<AiProvider[]> {
+    const ids = [...new Set(models.map((model) => model.aiProviderId))]
+    if (ids.length === 0) return of([])
+    const byIds$ = this.aiProviderController
+      .getByIdsAiProvider({ ids, withRemoved: false })
+      .pipe(this.providersOrEmpty('readable'))
+    const platform$ = this.aiProviderController.listAiProvider('none').pipe(this.providersOrEmpty('platform'))
+    return forkJoin([byIds$, platform$]).pipe(
+      map(([readable, platform]) => {
+        const byId = new Map<string | undefined, AiProvider>()
+        for (const provider of [...platform, ...readable]) byId.set(provider.id, provider)
+        return [...byId.values()]
+      })
+    )
+  }
+
+  private providersOrEmpty(scope: string): (source: Observable<AiProvider[]>) => Observable<AiProvider[]> {
+    return catchError((err) => {
+      console.error(`[ai-model-state] failed to load the ${scope} AI providers`, err)
+      return of([] as AiProvider[])
+    })
   }
 
   private orEmpty(scope: string): (source: Observable<AiModel[]>) => Observable<AiModel[]> {

@@ -4,15 +4,18 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Resolves a worktree identity within one local, co-located filesystem.
+ * Resolves mounted paths by real path and absent absolute AgentOS paths lexically.
  *
- * `toRealPath` makes ordinary path aliases and symbolic links converge. This
- * does not identify equivalent bind mounts or remote/multi-host filesystems and
- * does not prevent the path being replaced after resolution (TOCTOU).
+ * `toRealPath` makes local aliases and symbolic links converge; remote lexical
+ * aliases do not converge. Equivalent bind mounts and path replacement (TOCTOU)
+ * are not detected.
  */
 class LocalWorktreeResourceIdentityResolver {
     fun resolve(path: Path): String {
-        require(Files.exists(path)) { "Worktree path does not exist: $path" }
+        if (!Files.exists(path)) {
+            require(path.isAbsolute) { "Worktree path must be absolute: $path" }
+            return "$PREFIX${path.toAbsolutePath().normalize()}"
+        }
         require(Files.isDirectory(path)) { "Worktree path is not a directory: $path" }
         val canonical = try {
             path.toRealPath()
@@ -22,6 +25,9 @@ class LocalWorktreeResourceIdentityResolver {
         require(Files.isDirectory(canonical)) { "Canonical worktree path is not a directory: $canonical" }
         return "$PREFIX$canonical"
     }
+
+    /** Whether the worktree is mounted on this Factory filesystem. */
+    fun isMounted(path: Path): Boolean = Files.isDirectory(path)
 
     companion object {
         const val PREFIX = "local-worktree:"

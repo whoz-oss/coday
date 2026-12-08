@@ -1,9 +1,10 @@
 @use 'libs/design-system/src/styles' as ds;
+@use '../../../layout/breakpoints' as bp;
 
 :host {
   display: contents;
 
-  @media (max-width: 900px) {
+  @media #{bp.$mobile-shell-query} {
     display: none !important;
   }
 }
@@ -357,6 +358,16 @@
       padding: 2px 0;
       width: 100%;
       align-items: center;
+    }
+
+    // "All at once": the namespace sections share the height (each scrolls inside its own body), so this container
+    // gives them a bounded flex column. It keeps overflow-y: auto as the fallback when more sections are expanded
+    // than fit.
+    &--sections {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding-bottom: 0;
     }
 
     &::-webkit-scrollbar {

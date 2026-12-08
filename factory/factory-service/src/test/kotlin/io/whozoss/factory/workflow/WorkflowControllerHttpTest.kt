@@ -74,20 +74,49 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         )
     }
 
-    private fun registerDefinition(version: String = "1.0.0", inputs: List<Map<String, Any?>>? = null, type: String = "wf-http") {
-        val raw = linkedMapOf<String, Any?>(
-            "schemaVersion" to "1",
-            "workflowType" to type,
-            "version" to version,
-            "title" to "HTTP workflow",
-            "steps" to listOf(
+    private fun registerDefinition(
+        version: String = "1.0.0",
+        inputs: List<Map<String, Any?>>? = null,
+        type: String = "wf-http",
+        /** When set, the entry step is an agent step of that name (else a human gate), optionally followed by a code step. */
+        agentEntryName: String? = null,
+        codeStep: Boolean = false,
+    ) {
+        val steps = if (agentEntryName == null) {
+            listOf(
                 linkedMapOf(
                     "id" to "gate",
                     "name" to "Gate",
                     "responsibility" to linkedMapOf("kind" to "human", "name" to "reviewer"),
                     "dependsOn" to emptyList<String>(),
                 ),
-            ),
+            )
+        } else {
+            listOfNotNull(
+                linkedMapOf(
+                    "id" to "design",
+                    "name" to agentEntryName,
+                    "responsibility" to linkedMapOf("kind" to "agent", "name" to "architect"),
+                    "dependsOn" to emptyList<String>(),
+                ),
+                if (codeStep) {
+                    linkedMapOf(
+                        "id" to "build",
+                        "name" to "Build",
+                        "responsibility" to linkedMapOf("kind" to "code", "name" to "smoke"),
+                        "dependsOn" to listOf("design"),
+                    )
+                } else {
+                    null
+                },
+            )
+        }
+        val raw = linkedMapOf<String, Any?>(
+            "schemaVersion" to "1",
+            "workflowType" to type,
+            "version" to version,
+            "title" to "HTTP workflow",
+            "steps" to steps,
         )
         if (inputs != null) raw["inputs"] = inputs
         val validated = WorkflowDefinitionValidator.validate(raw) as WorkflowDefinitionValidation.Valid
@@ -407,6 +436,45 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         assertThat(data(replay.body)["idempotent"]).isEqualTo(true)
         val changed = createRun(base + ("parameters" to mapOf("ticket" to 1912, "area" to "sales")), "inputs-ok")
         assertThat(changed.statusCode).isEqualTo(HttpStatus.CONFLICT)
+    }
+
+    @Test
+    fun `create run on an agent entry definition names a blank launch after its short entry step and replays idempotently`() {
+        registerDefinition(type = "wf-http-agent", agentEntryName = "Design the change for the ticket carefully")
+        registerWorkstream()
+        val request = mapOf("namespaceId" to namespace, "workflowType" to "wf-http-agent")
+
+        val created = createRun(request, "blank-agent-entry")
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        // 30 characters then an ellipsis (R2 + R4).
+        assertThat(data(created.body)["title"]).isEqualTo("Design the change for the tick…")
+        assertThat((data(created.body)["instance"] as Map<*, *>)["title"]).isEqualTo("Design the change for the tick…")
+        assertThat((data(created.body)["instance"] as Map<*, *>)["caseTitleExplicit"]).isEqualTo(false)
+
+        val replay = createRun(request, "blank-agent-entry")
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("idempotent", true)
+            .containsEntry("workflowId", data(created.body)["workflowId"])
+            .containsEntry("title", "Design the change for the tick…")
+    }
+
+    @Test
+    fun `create run keeps an unrecognized ticket in the title and conflicts when it changes on replay`() {
+        registerDefinition(type = "wf-http-agent", agentEntryName = "Design the change for the ticket carefully")
+        registerWorkstream()
+        val base = mapOf("namespaceId" to namespace, "workflowType" to "wf-http-agent")
+        val request = base + ("parameters" to mapOf("ticket" to "github issue 1909"))
+
+        val created = createRun(request, "unrecognized-ticket")
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat(data(created.body)["title"]).isEqualTo("github issue 1909")
+
+        val replay = createRun(request, "unrecognized-ticket")
+        assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
+        assertThat(data(replay.body)).containsEntry("idempotent", true).containsEntry("title", "github issue 1909")
+
+        val changed = createRun(base + ("parameters" to mapOf("ticket" to "github issue 1910")), "unrecognized-ticket")
+        assertError(changed, HttpStatus.CONFLICT, "WORKFLOW_IDENTITY_CONFLICT")
     }
 
     @Test
@@ -846,6 +914,99 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
+    fun `relaunch of a renamed source keeps a single ticket reference in the case title`() {
+        val source = setupRelaunchSource(mapOf("parameters" to mapOf("ticket" to "WZ-9")))
+        rename(source, mapOf("namespaceId" to namespace, "title" to "WZ-9 Fix login v2"))
+
+        val response = relaunch(source, "renamed-with-reference")
+
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["title"]).isEqualTo("Fix login v2")
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo("WZ-9 Fix login v2")
+        // A replay of the same key still resolves the same run.
+        assertThat(relaunch(source, "renamed-with-reference").statusCode).isEqualTo(HttpStatus.OK)
+    }
+
+    @Test
+    fun `relaunch of a source renamed without the reference prefixes it once`() {
+        val source = setupRelaunchSource(mapOf("parameters" to mapOf("ticket" to "WZ-9")))
+        rename(source, mapOf("namespaceId" to namespace, "title" to "Fix login v2"))
+
+        val response = relaunch(source, "renamed-without-reference")
+
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["title"]).isEqualTo("Fix login v2")
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo("WZ-9 Fix login v2")
+    }
+
+    @Test
+    fun `relaunch of a source renamed to its reference alone regenerates the title`() {
+        val source = setupRelaunchSource(mapOf("parameters" to mapOf("ticket" to "WZ-9")))
+        rename(source, mapOf("namespaceId" to namespace, "title" to "WZ-9"))
+
+        val response = relaunch(source, "renamed-reference-only")
+
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["caseTitleExplicit"]).isEqualTo(false)
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo("WZ-9")
+    }
+
+    @Test
+    fun `relaunch of a legacy source without explicit title marker keeps a single ticket reference`() {
+        registerWorkstream()
+        registerDefinition()
+        listOf("WZ-7 Legacy fix" to "WZ-7 Legacy fix", "Legacy" to "WZ-7 Legacy").forEachIndexed { index, (stored, expected) ->
+            val sourceId = "legacy-ref-$index"
+            assertThat(startCompat(sourceId, "WZ-7", stored).statusCode).isEqualTo(HttpStatus.CREATED)
+            // Only removing the key reproduces a run created before explicit-title tracking.
+            mutateInstance(sourceId) { it - "caseTitleExplicit" }
+
+            val response = relaunch(sourceId, "legacy-ref-relaunch-$index")
+
+            assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+            val instance = data(response.body)["instance"] as Map<String, Any?>
+            assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo(expected)
+            assertThat(expected.split(" ").count { it == "WZ-7" }).isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `relaunch of a generated source regenerates its title with the same rules`() {
+        val source = setupRelaunchSource(
+            mapOf("parameters" to mapOf("ticket" to "WZ-9"), "initialRequest" to "Fix the login redirect"),
+        )
+
+        val response = relaunch(source, "generated-source")
+
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["caseTitleExplicit"]).isEqualTo(false)
+        assertThat(instance["title"]).isEqualTo("WZ-9 Fix the login redirect")
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance)).isEqualTo("WZ-9 Fix the login redirect")
+    }
+
+    @Test
+    fun `relaunch of a renamed source on a workflow with an agent entry and a code step keeps a single reference`() {
+        registerWorkstream()
+        registerDefinition(type = "wf-http-code", agentEntryName = "Design the change", codeStep = true)
+        val created = createRun(
+            mapOf("namespaceId" to namespace, "workflowType" to "wf-http-code", "parameters" to mapOf("ticket" to "WZ-9")),
+            "code-step-source",
+        )
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        val source = data(created.body)["workflowId"] as String
+        rename(source, mapOf("namespaceId" to namespace, "title" to "WZ-9 Fix login v2"))
+
+        val response = relaunch(source, "code-step-relaunch")
+
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
+        val instance = data(response.body)["instance"] as Map<String, Any?>
+        assertThat(instance["title"]).isEqualTo("Fix login v2")
+        // The value prepareAgentWorkspace hands to ensureReady for this workflow (entry step name "Design the change").
+        assertThat(io.whozoss.factory.adapter.agentos.rootCaseTitle(instance, "Design the change")).isEqualTo("WZ-9 Fix login v2")
+    }
+
+    @Test
     fun `relaunch inherits a renamed source title as explicit`() {
         val source = setupRelaunchSource()
         rename(source, mapOf("namespaceId" to namespace, "title" to "New source title"))
@@ -949,8 +1110,8 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         assertInvalidStart(relaunch(source, "long-replay", body))
     }
 
-    private fun startCompat(workflowId: String, ticket: String? = null): ResponseEntity<Map<String, Any?>> {
-        val workflow = mapOf("workflowId" to workflowId, "workflowType" to "wf-http", "title" to "Legacy") +
+    private fun startCompat(workflowId: String, ticket: String? = null, title: String = "Legacy"): ResponseEntity<Map<String, Any?>> {
+        val workflow = mapOf("workflowId" to workflowId, "workflowType" to "wf-http", "title" to title) +
             (ticket?.let { mapOf("ticket" to it) } ?: emptyMap())
         val execution = mapOf(
             "namespaceId" to namespace,

@@ -67,7 +67,8 @@ object CaseTranscriptMarkdown {
     /**
      * What the header says about the source case.
      *
-     * @param link Relative app link to the source case, resolved by the reader against the origin of the app.
+     * @param link Reference to the source case (`agentos://case/<uuid>`, see [CaseReference]), which the UI renders as
+     *   a link that opens the case.
      * @param guestIds Lower-case ids of the authors of the source that are guests of it; their name gets a suffix.
      * @param files What happened to the files of the source case.
      */
