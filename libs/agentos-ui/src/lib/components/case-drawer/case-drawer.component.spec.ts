@@ -1519,4 +1519,135 @@ describe('CaseDrawerComponent', () => {
       expect(ref.instance['editingCaseId']()).toBe('a')
     }))
   })
+
+  describe('recency limit', () => {
+    // Monday 9 June 2025, noon. The window starts on the previous day of activity: Friday 6 June.
+    const NOW = new Date(2025, 5, 9, 12)
+    const WINDOW_START = new Date(2025, 5, 6)
+    const mk = (id: string, modified: Date, extra: Partial<Case> = {}): Case =>
+      ({
+        id,
+        namespaceId: 'ns',
+        title: id,
+        status: 'IDLE',
+        modified: modified.toISOString(),
+        ...extra,
+      }) as unknown as Case
+    const friday = (id: string): Case => mk(id, new Date(2025, 5, 6, 10))
+    const stale = (id: string): Case => mk(id, new Date(2025, 4, 1, 10))
+
+    const names = (ref: ComponentRef<CaseDrawerComponent>): string[] =>
+      Array.from(host(ref).querySelectorAll('.case-tree-node__name')).map((n) => n.textContent?.trim() ?? '')
+    const more = (ref: ComponentRef<CaseDrawerComponent>): HTMLButtonElement[] =>
+      Array.from(host(ref).querySelectorAll<HTMLButtonElement>('.case-drawer-list__more-btn'))
+    const limited = (cases: Case[], inputs: Record<string, unknown> = { recencyWindowStart: WINDOW_START }) => {
+      const ref = makeComponentRef(cases)
+      Object.entries(inputs).forEach(([key, value]) => ref.setInput(key, value))
+      render(ref)
+      return ref
+    }
+
+    beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
+    afterEach(() => jest.useRealTimers())
+
+    it('lists every root without a recency window (menu mode, mobile switcher)', () => {
+      const ref = limited([friday('f'), stale('s')], {})
+
+      expect(names(ref).sort()).toEqual(['f', 's'])
+      expect(more(ref)).toHaveLength(0)
+    })
+
+    it('hides the roots older than the window, and offers to show them with the size of the next batch', () => {
+      const ref = limited([friday('f'), stale('s1'), stale('s2')])
+      const requested = jest.fn()
+      ref.instance.showMoreRequested.subscribe(requested)
+
+      expect(names(ref)).toEqual(['f'])
+      expect(more(ref).map((b) => b.textContent?.trim())).toEqual(['Show 2 more'])
+      more(ref)[0].click()
+      expect(requested).toHaveBeenCalledTimes(1)
+    })
+
+    it('caps the size of the next batch at ten', () => {
+      const ref = limited([friday('f'), ...Array.from({ length: 14 }, (_, i) => stale(`s${i}`))])
+
+      expect(more(ref)[0].textContent?.trim()).toBe('Show 10 more')
+    })
+
+    it('renders the revealed batches and offers Show less, which asks to fold', () => {
+      const ref = limited([friday('f'), stale('s1'), stale('s2')], {
+        recencyWindowStart: WINDOW_START,
+        revealedBatches: 1,
+      })
+      const requested = jest.fn()
+      ref.instance.showLessRequested.subscribe(requested)
+
+      expect(names(ref).sort()).toEqual(['f', 's1', 's2'])
+      expect(more(ref).map((b) => b.textContent?.trim())).toEqual(['Show less'])
+      more(ref)[0].click()
+      expect(requested).toHaveBeenCalledTimes(1)
+    })
+
+    it('shows a dormant section as one line, not as an empty list', () => {
+      const ref = limited([stale('s1'), stale('s2')])
+      const requested = jest.fn()
+      ref.instance.showMoreRequested.subscribe(requested)
+
+      expect(host(ref).querySelectorAll('.case-tree-node')).toHaveLength(0)
+      expect(host(ref).querySelector('.case-drawer-list__empty')).toBeNull()
+      const line = more(ref)[0].textContent?.replace(/\s+/g, ' ').trim() ?? ''
+      expect(line).toMatch(/^2 older · last activity .+/)
+      more(ref)[0].click()
+      expect(requested).toHaveBeenCalledTimes(1)
+    })
+
+    it('still says there is no case in a section that has none', () => {
+      const ref = limited([])
+
+      expect(host(ref).querySelector('.case-drawer-list__empty')).not.toBeNull()
+      expect(more(ref)).toHaveLength(0)
+    })
+
+    it('lists at least the floor in the active namespace', () => {
+      const ref = limited(
+        Array.from({ length: 7 }, (_, i) => stale(`s${i}`)),
+        {
+          recencyWindowStart: WINDOW_START,
+          isActiveNamespace: true,
+        }
+      )
+
+      expect(names(ref)).toHaveLength(5)
+      expect(more(ref)[0].textContent?.trim()).toBe('Show 2 more')
+    })
+
+    it('keeps an old unread case and the open case in view', () => {
+      const ref = limited([stale('u'), stale('o'), stale('x')], {
+        recencyWindowStart: WINDOW_START,
+        unreadCaseIds: new Set(['u']),
+        activeCaseId: 'o',
+      })
+
+      expect(names(ref).sort()).toEqual(['o', 'u'])
+    })
+
+    it('lists the matching hidden roots while searching, and offers no footer', () => {
+      const ref = limited([friday('f'), stale('old-one'), stale('old-two')], {
+        recencyWindowStart: WINDOW_START,
+        filterQuery: 'old-',
+      })
+
+      expect(names(ref).sort()).toEqual(['old-one', 'old-two'])
+      expect(more(ref)).toHaveLength(0)
+    })
+
+    it('keeps the group labels of the shown rows: Friday reads Previous 7 days on a Monday', () => {
+      const ref = limited([friday('f'), stale('s')])
+      const labels = Array.from(host(ref).querySelectorAll('.case-drawer-list__group-label')).map((l) =>
+        l.textContent?.trim()
+      )
+
+      expect(labels).toEqual(['Previous 7 days'])
+    })
+  })
 })

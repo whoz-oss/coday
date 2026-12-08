@@ -39,6 +39,35 @@
     text-align: center;
     margin: 0;
   }
+
+  // "Show N more" / "Show less": reveals or folds the cases behind the recency limit.
+  &__more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 6px 12px 0;
+  }
+
+  &__more-btn {
+    @include ds.button-reset;
+
+    padding: 4px 10px;
+    background: transparent;
+    color: var(--color-neutral-500);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--color-bg-hover);
+      color: var(--color-text);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
+  }
 }
 
 // ── Compact / icons mode ─────────────────────────────────────────────
