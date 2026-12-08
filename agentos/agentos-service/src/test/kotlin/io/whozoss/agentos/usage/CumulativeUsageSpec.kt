@@ -22,11 +22,11 @@ import java.util.concurrent.TimeUnit
 class CumulativeUsageSpec : StringSpec({
     class Fixture {
         val root = Case(namespaceId = UUID.randomUUID())
+        val cases = mockk<CaseRepository>()
         val records = mockk<UsageRecordService>()
         val service: RunCostService
 
         init {
-            val cases = mockk<CaseRepository>()
             every { cases.findById(root.id) } returns root
             val events = mockk<CaseEventService>()
             every { events.findByParent(any()) } returns emptyList()
@@ -83,6 +83,75 @@ class CumulativeUsageSpec : StringSpec({
         result.totalTokens shouldBe 10
         result.cost shouldBe 2.0
         result.liveTokens shouldBe 0
+    }
+
+    "breakdown partitions persisted and live delegation usage and includes idle requests" {
+        val f = Fixture()
+        val root = f.root.id
+        val step = Case(namespaceId = f.root.namespaceId, parentCaseId = root)
+        val delegation = Case(namespaceId = f.root.namespaceId, parentCaseId = step.id)
+        val idle = Case(namespaceId = f.root.namespaceId, parentCaseId = root)
+        every { f.cases.findById(step.id) } returns step
+        every { f.cases.findById(delegation.id) } returns delegation
+        every { f.cases.findById(idle.id) } returns idle
+        val fact = UsageAggregate(1, 4, 6, 0, 0, 10, 2.0, 0)
+        every { f.records.aggregateSlicesByCaseTree(root) } returns listOf(
+            CaseUsageSlice(root, listOf(root), fact),
+            CaseUsageSlice(step.id, listOf(root, step.id), fact),
+            CaseUsageSlice(delegation.id, listOf(root, step.id, delegation.id), fact),
+        )
+        val rootLive = UsageAccumulator()
+        val delegationLive = UsageAccumulator()
+        f.service.register(root, rootLive)
+        f.service.register(delegation.id, delegationLive)
+        rootLive.record(LlmUsage(totalTokens = 3, estimatedCostUsd = 1.0))
+        delegationLive.record(LlmUsage(totalTokens = 7, estimatedCostUsd = null))
+
+        val total = f.service.cumulativeUsage(listOf(root, step.id, idle.id, root), includeBreakdown = true)
+        val breakdown = checkNotNull(total.byCaseId)
+        breakdown.keys shouldBe setOf(root, step.id, idle.id)
+        breakdown.getValue(root).let {
+            it.cost shouldBe 3.0
+            it.liveTokens shouldBe 3L
+        }
+        breakdown.getValue(step.id).let {
+            it.cost shouldBe 4.0
+            it.liveTokens shouldBe 7L
+            it.unknownCostCount shouldBe 1L
+        }
+        breakdown.getValue(idle.id).let {
+            it.cost shouldBe 0.0
+            it.totalTokens shouldBe 0L
+        }
+        breakdown.values.sumOf { it.cost } shouldBe total.cost
+        breakdown.values.sumOf { it.totalTokens } shouldBe total.totalTokens
+        total.totalTokens shouldBe 40L
+    }
+
+    "breakdown retries a handoff during the slice read and the default never reads slices" {
+        val f = Fixture()
+        val id = f.root.id
+        val accumulator = UsageAccumulator()
+        val registration = f.service.register(id, accumulator)
+        accumulator.record(LlmUsage(totalTokens = 10, estimatedCostUsd = 2.0))
+        val fact = UsageAggregate(1, 0, 0, 0, 0, 10, 2.0, 0)
+        every { f.records.aggregateByCaseTree(id) } returns UsageAggregate.EMPTY
+        f.service.cumulativeUsage(listOf(id)).byCaseId shouldBe null
+        verify(exactly = 0) { f.records.aggregateSlicesByCaseTree(any()) }
+        var reads = 0
+        every { f.records.aggregateSlicesByCaseTree(id) } answers {
+            if (++reads == 1) {
+                registration.finish { }
+                emptyList()
+            } else {
+                listOf(CaseUsageSlice(id, listOf(id), fact))
+            }
+        }
+        val total = f.service.cumulativeUsage(listOf(id), includeBreakdown = true)
+        reads shouldBe 2
+        total.totalTokens shouldBe 10L
+        total.liveTokens shouldBe 0L
+        total.byCaseId?.get(id) shouldBe total.copy(byCaseId = null)
     }
 
     "a read that never settles ends in an explicit 503 instead of a partial figure" {

@@ -5292,6 +5292,12 @@ paths:
           items:
             type: string
             format: uuid
+      - in: query
+        name: includeBreakdown
+        required: false
+        schema:
+          type: boolean
+          default: false
       responses:
         "200":
           content:
@@ -7069,6 +7075,10 @@ components:
     CumulativeUsageDto:
       type: object
       properties:
+        byCaseId:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/CumulativeUsageDto"
         cacheReadTokens:
           type: integer
           format: int64

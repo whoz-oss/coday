@@ -35,6 +35,32 @@ describe('SessionPageState', () => {
     expect(store.clearSessionSelection).toHaveBeenLastCalledWith('run-2')
   })
 
+  it('keeps a scoped selection when the same run is selected without its namespace', () => {
+    const state = TestBed.inject(SessionPageState)
+    state.selectSession('run-1', 'ns-b')
+    state.selectSession('run-1')
+    expect(store.selectSession.mock.calls).toEqual([['run-1', 'ns-b']])
+    expect(store.clearSessionSelection).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes not loaded, unavailable, missing, and known costs for the selected case', () => {
+    const state = TestBed.inject(SessionPageState)
+    state.selectSession('run-1')
+    expect(state.selectedCaseCost()).toBeUndefined()
+    state.selection.set({ stepId: 'step-1', caseId: 'case-1' })
+    expect(state.selectedCaseCost()).toBeUndefined()
+    const cost = { cost: 0, unknownCostCount: 0, totalTokens: 0 }
+    const update = (caseCostsByCaseId: Record<string, typeof cost> | null) => {
+      sessions.set(new Map([['run-1', { caseCostsByCaseId }]]))
+    }
+    update(null)
+    expect(state.selectedCaseCost()).toBeNull()
+    update({ 'other-case': cost })
+    expect(state.selectedCaseCost()).toBeNull()
+    update({ 'case-1': cost })
+    expect(state.selectedCaseCost()).toBe(cost)
+  })
+
   it('keeps attempt detail and events scoped to the clicked retry', () => {
     const event = { id: 'event-1' }
     sessions.update((current) =>

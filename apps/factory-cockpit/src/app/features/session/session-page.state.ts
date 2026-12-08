@@ -1,6 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core'
 import { FactoryStore, buildAgentOsCaseUrl } from '../../core/factory.store'
-import { BlockSelection, TimelineBlock } from '../../core/models'
+import { BlockSelection, CaseCost, TimelineBlock } from '../../core/models'
 
 /** Page-scoped selection and derived presentation model for one session. */
 @Injectable()
@@ -32,6 +32,12 @@ export class SessionPageState {
     return session.phaseByStepId?.get(selection.stepId)
   })
   readonly selectedAttemptCaseId = computed(() => this.selection()?.caseId ?? this.selectedPhase()?.caseId)
+  readonly selectedCaseCost = computed<CaseCost | null | undefined>(() => {
+    const id = this.selectedAttemptCaseId()
+    const costs = this.session()?.caseCostsByCaseId
+    if (!id || costs === undefined) return undefined
+    return costs && Object.hasOwn(costs, id) ? costs[id] : null
+  })
   readonly selectedAttempt = computed(() => {
     const session = this.session()
     const attemptId = this.selection()?.attemptId
@@ -63,17 +69,18 @@ export class SessionPageState {
   })
 
   selectSession(runId: string, namespaceId?: string): void {
-    if (runId === this.runId() && namespaceId === this.namespace()) return
+    const ns = namespaceId ?? (runId === this.runId() ? this.namespace() : undefined)
+    if (runId === this.runId() && ns === this.namespace()) return
     const previous = this.runId()
     if (previous) this.store.clearSessionSelection(previous)
     this.runId.set(runId)
-    this.namespace.set(namespaceId)
+    this.namespace.set(ns)
     this.selection.set(null)
     this.selectionPinnedByUser.set(false)
     if (runId) {
-      this.store.selectSession(runId, namespaceId)
+      this.store.selectSession(runId, ns)
       if (runId.includes('__f')) {
-        this.store.loadParentRun(runId, namespaceId)
+        this.store.loadParentRun(runId, ns)
       }
     }
   }

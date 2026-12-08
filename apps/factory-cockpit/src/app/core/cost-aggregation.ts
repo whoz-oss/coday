@@ -1,4 +1,4 @@
-import { FactoryRun } from './models'
+import { CostSummary, FactoryRun } from './models'
 
 /** The cost and token figures of one run, as shown on a cost surface. Null means unavailable, never zero. */
 export interface RunCostFigures {
@@ -29,7 +29,7 @@ export interface AggregatedCosts {
 export function figuresOf(run: FactoryRun): RunCostFigures {
   return run.run
     ? { cost: run.run.costUsd, unknownCostCount: run.run.unknownCostCount ?? null, tokens: run.run.tokens }
-    : { cost: run.costUsd, unknownCostCount: null, tokens: run.tokens }
+    : { cost: run.costUsd, unknownCostCount: run.unknownCostCount ?? null, tokens: run.tokens }
 }
 
 /**
@@ -64,4 +64,13 @@ export function aggregateCosts(figures: readonly RunCostFigures[]): AggregatedCo
 /** Aggregate the cards of a set of runs on the same rule as every other cost surface. */
 export function aggregateRuns(runs: readonly FactoryRun[]): AggregatedCosts {
   return aggregateCosts(runs.map(figuresOf))
+}
+
+export function isRunInProgress(run: FactoryRun): boolean {
+  return run.status !== 'destroyed' && (run.run?.cardState === 'running' || run.run?.cardState === 'waiting_human')
+}
+
+export function summarizeRuns(runs: readonly FactoryRun[]): CostSummary {
+  const { workflowsUsd, ...usage } = aggregateRuns(runs)
+  return { inProgress: runs.filter(isRunInProgress).length, costUsd: workflowsUsd, ...usage }
 }

@@ -12,6 +12,27 @@ import {
   WorkflowBlocker,
 } from '../models'
 import { asObject, getString, getNumber, getBoolean, asList } from './utils'
+import type { CaseCost } from '../models'
+
+export function extractCaseCosts(metrics: unknown): Record<string, CaseCost> | null | undefined {
+  const payload = asObject(metrics)
+  if (!payload || !Object.hasOwn(payload, 'caseCosts')) return undefined
+  const cases = asObject(payload['caseCosts'])
+  if (!cases) return null
+  return Object.fromEntries(
+    Object.entries(cases).map(([id, value]) => {
+      const entry = asObject(value)
+      return [
+        id,
+        {
+          cost: getNumber(entry, 'cost') ?? null,
+          unknownCostCount: getNumber(entry, 'unknownCostCount') ?? null,
+          totalTokens: getNumber(entry, 'totalTokens') ?? null,
+        },
+      ]
+    })
+  )
+}
 
 // ---------------------------------------------------------------------------
 // Real cost

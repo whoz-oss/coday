@@ -1,6 +1,8 @@
 import { signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { ActivatedRoute, Router, provideRouter } from '@angular/router'
+import { ActivatedRoute, Router, provideRouter, withComponentInputBinding } from '@angular/router'
+import { RouterTestingHarness } from '@angular/router/testing'
+import { routes } from '../../app.routes'
 import { MatDialog } from '@angular/material/dialog'
 import { BehaviorSubject, of } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
@@ -347,6 +349,21 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
 
     const link = component['caseLink']('case-xyz')
     expect(link).toBe('/agentos/home?case=case-xyz')
+  })
+
+  it('keeps a deep link scoped with real router input binding', async () => {
+    const store = { ...makeStore([runWithNs('ns-b')]), selectedNamespaceId: signal(null) }
+    TestBed.configureTestingModule({
+      providers: [provideRouter(routes, withComponentInputBinding()), { provide: FactoryStore, useValue: store }],
+    })
+    const harness = await RouterTestingHarness.create()
+    await harness.navigateByUrl('/sessions/wf-1?namespaceId=ns-b', SessionPageComponent)
+    expect(store.selectSession.mock.calls).toEqual([['wf-1', 'ns-b']])
+    expect(store.clearSessionSelection).not.toHaveBeenCalled()
+    expect(TestBed.inject(ShellState).crumbs()[1]).toMatchObject({
+      link: '/workstreams',
+      queryParams: { namespaceId: 'ns-b' },
+    })
   })
 
   it('switches scoped store selection from route A to B and clears on destroy', () => {

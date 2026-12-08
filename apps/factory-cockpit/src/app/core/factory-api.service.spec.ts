@@ -67,6 +67,18 @@ describe('FactoryApiService', () => {
     request.flush({ data: { items: [] } })
   })
 
+  it('only opts into case costs when requested', () => {
+    service.getMetrics('wf-1', 'ns-1').subscribe()
+    const overview = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+    expect(overview.request.params.has('includeCaseCosts')).toBe(false)
+    overview.flush({ data: {} })
+    service.getMetrics('wf-1', 'ns-1', { includeCaseCosts: true }).subscribe()
+    const detail = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+    expect(detail.request.params.get('includeCaseCosts')).toBe('true')
+    expect(detail.request.params.get('namespaceId')).toBe('ns-1')
+    detail.flush({ data: { caseCosts: {} } })
+  })
+
   it('normalizes HTTP failures into a structured error', () => {
     let error: FactoryApiError | undefined
     service.getMetrics('missing').subscribe({ error: (e: FactoryApiError) => (error = e) })

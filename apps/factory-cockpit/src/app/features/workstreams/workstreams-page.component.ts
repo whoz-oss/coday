@@ -1,5 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core'
-import { RouterLink } from '@angular/router'
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core'
+import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { summarizeRuns } from '../../core/cost-aggregation'
 import { MatButtonModule } from '@angular/material/button'
 import { MatChipsModule } from '@angular/material/chips'
 import { MatDialog } from '@angular/material/dialog'
@@ -43,6 +45,9 @@ import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-car
 export class WorkstreamsPageComponent {
   protected readonly store = inject(FactoryStore)
   private readonly dialog = inject(MatDialog)
+  private readonly route = inject(ActivatedRoute)
+  private readonly router = inject(Router)
+  private readonly destroyRef = inject(DestroyRef)
 
   /** Stored selection can include a hidden Destroyed status. */
   protected readonly status = signal<RunStatusKey[]>(readStoredStatusFilter())
@@ -93,8 +98,24 @@ export class WorkstreamsPageComponent {
       .filter((workstream) => workstream.runs.length > 0)
   })
 
+  protected readonly kpis = computed(() => summarizeRuns(this.filteredWorkstreams().flatMap((ws) => ws.runs)))
+  protected readonly kpiScope = computed(() => {
+    const id = this.store.selectedNamespaceId()
+    const name = id ? (this.store.namespaces().get(id) ?? id) : 'All workstreams'
+    const statusScope = this.activeStatuses().length ? ' · filtered by status' : ''
+    const destroyedScope = this.store.showDestroyed() ? ' · destroyed runs included' : ''
+    return name + statusScope + destroyedScope
+  })
+
   constructor() {
     inject(ShellState).crumbs.set([{ label: 'Workstreams', link: '/workstreams' }])
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
+      const namespaceId = params.get('namespaceId')?.trim()
+      if (namespaceId && namespaceId !== this.store.selectedNamespaceId()) this.store.selectNamespace(namespaceId)
+    })
+    effect(() => {
+      if (this.store.showDestroyed() && this.store.destroyedRuns().length > 0) this.store.enrichRemovedRunsUsage()
+    })
   }
 
   /** Persist user changes and always re-synchronise the listbox. */
@@ -107,6 +128,12 @@ export class WorkstreamsPageComponent {
 
   protected selectNamespace(namespaceId: string): void {
     this.store.selectNamespace(namespaceId || null, { remember: true })
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { namespaceId: namespaceId || null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    })
   }
 
   /** Actions are always targeted by the exact run identity, never a display name. */

@@ -474,8 +474,16 @@ export class FactoryApiService {
   }
 
   /** GET `/api/factory/workflows/:id/metrics[?namespaceId=…]`. */
-  getMetrics(workflowId: string, namespaceId?: string): Observable<unknown> {
-    return this.request<unknown>(`/api/factory/workflows/${encodeURIComponent(workflowId)}/metrics`, {}, namespaceId)
+  getMetrics(
+    workflowId: string,
+    namespaceId?: string,
+    options: { includeCaseCosts?: boolean } = {}
+  ): Observable<unknown> {
+    return this.request<unknown>(
+      `/api/factory/workflows/${encodeURIComponent(workflowId)}/metrics`,
+      { includeCaseCosts: options.includeCaseCosts ? 'true' : undefined },
+      namespaceId
+    )
   }
 
   /**
