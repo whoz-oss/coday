@@ -1,18 +1,20 @@
 package io.whozoss.agentos.agentConfig
 
-import tools.jackson.databind.ObjectMapper
-import tools.jackson.dataformat.yaml.YAMLMapper
-import tools.jackson.module.kotlin.KotlinModule
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.plugin.filesystem.ConfigFile
-import io.whozoss.agentos.plugin.filesystem.configPathOf
 import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
 import io.whozoss.agentos.plugin.filesystem.FilesystemYamlCacheRegistry
+import io.whozoss.agentos.plugin.filesystem.configPathOf
 import io.whozoss.agentos.plugin.filesystem.filesystemEntityId
 import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.util.StringUtils.nullOrNotBlankItems
 import mu.KLogging
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.dataformat.yaml.YAMLMapper
+import tools.jackson.module.kotlin.KotlinModule
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
@@ -84,7 +86,12 @@ class FilesystemAgentConfigRepository(
     ): List<AgentConfig> {
         val persisted = delegate.findByParent(parentId, withDisabled)
         val fromFilesystem =
-            parentId?.let { filesystemAgents(parentId, excludeNames = persisted.mapTo(HashSet()) { it.name.lowercase() }) } ?: emptyList()
+            parentId?.let {
+                filesystemAgents(
+                    parentId,
+                    excludeNames = persisted.mapTo(HashSet()) { it.name.lowercase() },
+                )
+            } ?: emptyList()
         val merged = persisted + fromFilesystem
         logger.debug {
             "[FilesystemAgentConfigRepository] namespace=$parentId: ${persisted.size} persisted + ${fromFilesystem.size} filesystem = ${merged.size} total"
@@ -133,8 +140,14 @@ class FilesystemAgentConfigRepository(
         if (entries.isEmpty()) return emptyList()
         val persisted = delegate.findByParent(namespaceId, withDisabled = true).associateBy { it.name.lowercase() }
         return entries
-            .map { ConfigFile(it.value.inNamespace(namespaceId), Path.of(configPath), it.file, persisted[it.value.name.lowercase()]) }
-            .sortedBy { it.entity.name }
+            .map {
+                ConfigFile(
+                    it.value.inNamespace(namespaceId),
+                    Path.of(configPath),
+                    it.file,
+                    persisted[it.value.name.lowercase()],
+                )
+            }.sortedBy { it.entity.name }
     }
 
     override fun reloadConfigFiles(namespaceId: UUID) {

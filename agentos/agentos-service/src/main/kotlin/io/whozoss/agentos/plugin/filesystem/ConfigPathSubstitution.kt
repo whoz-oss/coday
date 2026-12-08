@@ -1,6 +1,10 @@
 package io.whozoss.agentos.plugin.filesystem
 
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.databind.node.StringNode
 
 /**
  * Token an `IntegrationConfig`'s parameters may carry to stand for the namespace's configuration
@@ -41,15 +45,26 @@ fun tokenizeConfigPath(
     configPath: String,
 ): JsonNode? {
     val occurrence = Regex("(?<![A-Za-z0-9._/-])" + Regex.escape(configPath) + "(?![A-Za-z0-9._-])")
+
     fun walk(current: JsonNode?): JsonNode? =
         when (current) {
-            is TextNode -> TextNode.valueOf(current.textValue().replace(occurrence) { NAMESPACE_CONFIG_PATH_TOKEN })
-            is ObjectNode ->
+            is StringNode -> {
+                StringNode.valueOf(current.textValue().replace(occurrence) { NAMESPACE_CONFIG_PATH_TOKEN })
+            }
+
+            is ObjectNode -> {
                 JsonNodeFactory.instance.objectNode().also { result ->
-                    current.properties().forEach { (key, value) -> result.set<JsonNode>(key, walk(value)) }
+                    current.properties().forEach { (key, value) -> result.set(key, walk(value)) }
                 }
-            is ArrayNode -> JsonNodeFactory.instance.arrayNode().also { result -> current.forEach { result.add(walk(it)) } }
-            else -> current
+            }
+
+            is ArrayNode -> {
+                JsonNodeFactory.instance.arrayNode().also { result -> current.forEach { result.add(walk(it)) } }
+            }
+
+            else -> {
+                current
+            }
         }
     return if (configPath.isEmpty()) node else walk(node)
 }

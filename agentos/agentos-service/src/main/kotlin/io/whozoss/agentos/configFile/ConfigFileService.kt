@@ -1,6 +1,5 @@
 package io.whozoss.agentos.configFile
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.agentConfig.AgentConfigRepository
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.exception.ConflictException
@@ -22,6 +21,7 @@ import io.whozoss.agentos.skill.SkillService
 import mu.KLogging
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.stereotype.Service
+import tools.jackson.databind.ObjectMapper
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.AccessDeniedException
@@ -233,7 +233,12 @@ class ConfigFileService(
 
         fun diff(configId: UUID): ConfigFileDiffDto {
             val override = resolve(configId)
-            val paths = (listOf(override.file.relativePath) + (override.fileSide.files.keys + override.copySide.files.keys).sorted()).distinct()
+            val paths =
+                (
+                    listOf(
+                        override.file.relativePath,
+                    ) + (override.fileSide.files.keys + override.copySide.files.keys).sorted()
+                ).distinct()
             val cannotDiscard = deleteBlockers(override.copy)
             return ConfigFileDiffDto(
                 kind = kind,
@@ -241,7 +246,14 @@ class ConfigFileService(
                 configId = configId,
                 path = override.file.relativePath,
                 modified = override.modified,
-                files = paths.map { ConfigFileDiffEntryDto(it, override.fileSide.files[it], override.copySide.files[it]) },
+                files =
+                    paths.map {
+                        ConfigFileDiffEntryDto(
+                            it,
+                            override.fileSide.files[it],
+                            override.copySide.files[it],
+                        )
+                    },
                 notes = override.copySide.notes,
                 unread = override.unread,
                 hash = override.hash,
@@ -255,7 +267,10 @@ class ConfigFileService(
             val override = resolve(configId)
             val files = override.copySide.files
             if (kind != FilesystemEntityKind.SKILL) {
-                return ConfigFileDownload(override.file.file.name, files.getValue(override.file.relativePath).toByteArray())
+                return ConfigFileDownload(
+                    override.file.file.name,
+                    files.getValue(override.file.relativePath).toByteArray(),
+                )
             }
             // A skill is a folder: hand it out as a zip of that folder, to unpack under skills/.
             val skillsFolder = override.file.root.resolve(FilesystemSkillRepository.SKILLS_SUBDIR)
@@ -319,12 +334,21 @@ class ConfigFileService(
          * nothing; then each one is moved over its target.
          */
         private fun write(override: Override<T>) {
-            val root = override.file.root.toAbsolutePath().normalize()
+            val root =
+                override.file.root
+                    .toAbsolutePath()
+                    .normalize()
             // The folder this config owns: the skill's folder, or the kind's folder of a single file.
-            val owned = override.file.file.toAbsolutePath().normalize().parent
+            val owned =
+                override.file.file
+                    .toAbsolutePath()
+                    .normalize()
+                    .parent
             val folder = root.relativize(owned).invariantSeparatorsPathString
             val targets = override.copySide.files.mapKeys { (path, _) -> root.resolve(path).normalize() }
-            val old = override.fileSide.files.keys.map { root.resolve(it).normalize() }
+            val old =
+                override.fileSide.files.keys
+                    .map { root.resolve(it).normalize() }
             requireInside(owned, targets.keys + old, root)
             val staged = mutableMapOf<Path, Path>()
             try {
@@ -335,8 +359,17 @@ class ConfigFileService(
                 // Compared once the new files exist, so that a resource whose path only differs by `./` or by
                 // case (on a case-insensitive disk) is not taken for an old one and deleted.
                 old
-                    .filter { previous -> targets.keys.none { it == previous || (Files.exists(previous) && Files.isSameFile(it, previous)) } }
-                    .forEach(Files::deleteIfExists)
+                    .filter { previous ->
+                        targets.keys.none {
+                            it == previous || (
+                                Files.exists(previous) &&
+                                    Files.isSameFile(
+                                        it,
+                                        previous,
+                                    )
+                            )
+                        }
+                    }.forEach(Files::deleteIfExists)
             } catch (e: IOException) {
                 logger.warn(e) { "[ConfigFileService] Cannot write ${override.file.file}" }
                 throw ConfigFileWriteException(writeFailure(e, folder))
@@ -359,7 +392,12 @@ class ConfigFileService(
                 try {
                     owned.toRealPath()
                 } catch (e: IOException) {
-                    throw ConfigFileWriteException(writeFailure(e, root.relativize(owned).invariantSeparatorsPathString))
+                    throw ConfigFileWriteException(
+                        writeFailure(
+                            e,
+                            root.relativize(owned).invariantSeparatorsPathString,
+                        ),
+                    )
                 }
             paths.firstOrNull { Files.isSymbolicLink(it) || !realLocation(it).startsWith(ownedReal) }?.let {
                 throw UnprocessableEntityException(
@@ -397,7 +435,9 @@ class ConfigFileService(
         /** The copy [configId] and the file it masks, read again from disk. */
         private fun resolve(configId: UUID): Override<T> {
             val copy = find(configId) ?: throw ResourceNotFoundException("${kind.label} not found: $configId")
-            val namespaceId = sharedNamespaceOf(copy) ?: throw ResourceNotFoundException("${kind.label} $configId does not override a file")
+            val namespaceId =
+                sharedNamespaceOf(copy)
+                    ?: throw ResourceNotFoundException("${kind.label} $configId does not override a file")
             source.reloadConfigFiles(namespaceId)
             val file =
                 source.configFiles(namespaceId).firstOrNull { it.overriddenBy?.metadata?.id == configId }
@@ -405,7 +445,15 @@ class ConfigFileService(
             val fileSide = render(file.entity, file)
             val copySide = render(copy, file)
             val content = runCatching { Files.readString(file.file) }.getOrDefault("")
-            return Override(copy, file, namespaceId, fileSide, copySide, unread(file, content), hashOf(file, fileSide, copySide))
+            return Override(
+                copy,
+                file,
+                namespaceId,
+                fileSide,
+                copySide,
+                unread(file, content),
+                hashOf(file, fileSide, copySide),
+            )
         }
     }
 
@@ -489,10 +537,22 @@ class ConfigFileService(
             folder: String,
         ): String =
             when {
-                e is AccessDeniedException || (e is FileSystemException && e.reason?.contains("read-only", ignoreCase = true) == true) ->
+                e is AccessDeniedException || (
+                    e is FileSystemException && e.reason?.contains(
+                        "read-only",
+                        ignoreCase = true,
+                    ) == true
+                ) -> {
                     "AgentOS is not allowed to write in $folder of this namespace's config folder."
-                e is NoSuchFileException -> "The folder $folder no longer exists in this namespace's config folder."
-                else -> "The file could not be written (${e.javaClass.simpleName})."
+                }
+
+                e is NoSuchFileException -> {
+                    "The folder $folder no longer exists in this namespace's config folder."
+                }
+
+                else -> {
+                    "The file could not be written (${e.javaClass.simpleName})."
+                }
             }
 
         private fun attachedMessage(

@@ -1,5 +1,6 @@
 package io.whozoss.agentos.casePlugin
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.whozoss.agentos.agent.AgentInterrupt
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
