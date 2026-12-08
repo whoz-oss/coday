@@ -10,4 +10,5 @@ data class CumulativeUsageDto(
     val cacheReadTokens: Long,
     val cacheWriteTokens: Long,
     val liveTokens: Long? = null,
+    val byCaseId: Map<String, CumulativeUsageDto>? = null,
 )

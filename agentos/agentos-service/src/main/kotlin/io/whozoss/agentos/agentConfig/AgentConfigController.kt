@@ -160,7 +160,7 @@ class AgentConfigController(
     override fun enable(
         @PathVariable id: UUID,
     ): AgentConfigDto {
-        logger.info { "[AgentConfig] Enabling agent config $id" }
+        logger.debug { "[AgentConfig] Enabling agent config $id" }
         return toDto(agentConfigService.enable(id))
     }
 
@@ -169,7 +169,7 @@ class AgentConfigController(
     override fun disable(
         @PathVariable id: UUID,
     ): AgentConfigDto {
-        logger.info { "[AgentConfig] Disabling agent config $id" }
+        logger.debug { "[AgentConfig] Disabling agent config $id" }
         return toDto(agentConfigService.disable(id))
     }
 

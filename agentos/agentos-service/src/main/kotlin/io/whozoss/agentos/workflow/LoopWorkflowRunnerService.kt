@@ -197,14 +197,14 @@ class LoopWorkflowRunnerService(
         if (userTarget == null) {
             logger.warn {
                 "[LoopWorkflowRunner] No target with entityType='User' found for entity='${item.entityId}' " +
-                    "(available targets: ${item.targets?.map { "${it.entityType}:${it.entityId}" }}) — skipping"
+                    "(${item.targets?.size ?: 0} target(s), none of type 'User') — skipping"
             }
             return ItemOutcome.UnknownUser
         }
         val userExternalId = userTarget.entityId
         val endUser = userService.findByExternalId(userExternalId)
         if (endUser == null) {
-            logger.warn { "[LoopWorkflowRunner] No user found for userExternalId='$userExternalId' (entity='${item.entityId}') — skipping" }
+            logger.warn { "[LoopWorkflowRunner] No user found for the target of entity='${item.entityId}' — skipping" }
             return ItemOutcome.UnknownUser
         }
         val endUserId = endUser.metadata.id

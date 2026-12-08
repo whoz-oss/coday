@@ -188,6 +188,30 @@ abstract class AbstractUsageRecordPersistenceSpec : StringSpec() {
             agg.unknownCostCount shouldBe 1L
         }
 
+        "aggregateSlicesByCaseTree returns active usage per case with ordered lineage" {
+            val ns = namespaceRepo.save(namespace())
+            val root = caseRepo.save(case(ns.id))
+            val child = caseRepo.save(case(ns.id).copy(parentCaseId = root.id))
+            val grandchild = caseRepo.save(case(ns.id).copy(parentCaseId = child.id))
+            val unrelated = caseRepo.save(case(ns.id))
+            caseRepo.linkParentToChild(root.id, child.id)
+            caseRepo.linkParentToChild(child.id, grandchild.id)
+            repo.save(record(root.id, ns.id, totalTokens = 100L))
+            repo.save(record(child.id, ns.id, totalTokens = 200L))
+            repo.save(record(grandchild.id, ns.id, totalTokens = 300L, cost = null))
+            repo.save(record(unrelated.id, ns.id, totalTokens = 999L))
+            val removed = record(grandchild.id, ns.id, totalTokens = 999L)
+            repo.save(removed.copy(metadata = removed.metadata.copy(removed = true)))
+
+            val slices = repo.aggregateSlicesByCaseTree(root.id).associateBy { it.caseId }
+            slices.keys shouldBe setOf(root.id, child.id, grandchild.id)
+            slices.getValue(root.id).lineage shouldBe listOf(root.id)
+            slices.getValue(child.id).lineage shouldBe listOf(root.id, child.id)
+            slices.getValue(grandchild.id).lineage shouldBe listOf(root.id, child.id, grandchild.id)
+            slices.getValue(grandchild.id).aggregate.totalTokens shouldBe 300L
+            slices.getValue(grandchild.id).aggregate.unknownCostCount shouldBe 1L
+        }
+
         "aggregateByCaseTree does not include unrelated cases" {
             val ns = namespaceRepo.save(namespace())
             val root = caseRepo.save(case(ns.id))

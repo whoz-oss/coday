@@ -68,4 +68,10 @@ data class IntegrationConfig(
      * deployment sees no change.
      */
     val autoGrant: Boolean = false,
-) : ScopedEntity
+) : ScopedEntity {
+    /** Never prints the content of [parameters] (may hold credentials), only its top-level keys. */
+    override fun toString(): String =
+        "IntegrationConfig(id=$id, namespaceId=$namespaceId, userId=$userId, name=$name, integrationType=$integrationType, " +
+            "authSettingName=$authSettingName, source=$source, autoGrant=$autoGrant, " +
+            "parameters=${parameters?.propertyNames()?.toList() ?: "null"})"
+}

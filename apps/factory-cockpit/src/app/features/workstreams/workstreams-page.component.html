@@ -35,10 +35,11 @@
   <!-- Status filter -->
   <div class="filters">
     <mat-chip-listbox
+      multiple
       aria-label="Filter runs by status"
       data-workstreams-status-filter
-      [value]="activeStatus()"
-      (change)="selectStatus($event.value)"
+      [value]="chipValue()"
+      (change)="selectStatuses($event.value)"
     >
       <mat-chip-option value="all">All · {{ statusCounts().all }}</mat-chip-option>
       @for (option of statusOptions(); track option.value) {
@@ -60,27 +61,23 @@
   }
 
   <!-- KPIs -->
-  @let c = store.costs();
+  @let k = kpis();
+  <p class="kpi-scope sf-muted" data-workstreams-kpi-scope>Scope: {{ kpiScope() }}</p>
   <section class="kpis" aria-label="Key metrics">
     <article class="kpi sf-panel">
-      <h2 class="sf-overline">Active workflows</h2>
-      <span class="kpi-value">{{ c.active }}</span>
-      <span class="kpi-sub"><span class="ok-dot"></span>real runs in progress</span>
+      <h2 class="sf-overline">In progress</h2>
+      <span class="kpi-value">{{ k.inProgress }}</span>
+      <span class="kpi-sub"><span class="ok-dot"></span>running or waiting</span>
     </article>
     <article class="kpi sf-panel">
-      <h2 class="sf-overline">Workflow cost</h2>
-      <span class="kpi-value kpi-value--cyan">{{ c.workflowsUsd | usd: 2 : c.unknownCostCount }}</span>
+      <h2 class="sf-overline">Total cost</h2>
+      <span class="kpi-value kpi-value--cyan">{{ k.costUsd | usd: 2 : k.unknownCostCount }}</span>
       <span class="kpi-sub">cumulative real cost</span>
-    </article>
-    <article class="kpi sf-panel kpi--total">
-      <h2 class="sf-overline">Total</h2>
-      <span class="kpi-value kpi-value--violet">{{ c.totalUsd | usd: 2 : c.unknownCostCount }}</span>
-      <span class="kpi-sub">real cost of active workflows</span>
     </article>
     <article class="kpi sf-panel">
       <h2 class="sf-overline">Total tokens</h2>
-      <span class="kpi-value">{{ c.totalTokens | tokens: c.unknownTokenCount }}</span>
-      <span class="kpi-sub">tokens of active workflows</span>
+      <span class="kpi-value">{{ k.totalTokens | tokens: k.unknownTokenCount }}</span>
+      <span class="kpi-sub">cumulative tokens</span>
     </article>
   </section>
 
@@ -89,7 +86,7 @@
     @for (ws of filteredWorkstreams(); track ws.namespaceId) {
       <sf-workstream-card [workstream]="ws" (action)="onAction($event)" />
     } @empty {
-      @if (activeStatus() !== 'all' && store.workstreams().length > 0) {
+      @if (activeStatuses().length > 0 && store.workstreams().length > 0) {
         <p class="empty sf-panel sf-muted" data-workstreams-status-empty>No run matches the selected status filter.</p>
       } @else if (store.workstreamMappingMissing()) {
         <p class="empty sf-panel sf-muted" data-workstreams-no-mapping>

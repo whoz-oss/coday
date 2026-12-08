@@ -462,7 +462,7 @@ class ExchangeController(
         if (!exchangeStorageService.isUploadAllowed(filename)) {
             throw BadRequestException("File type not allowed for upload: '$filename'")
         }
-        logger.info { "Uploading file '$filename' to '$directory' of $logTarget" }
+        logger.debug { "Uploading file '$filename' to '$directory' of $logTarget" }
         return mapStorageErrors { exchangeStorageService.writeNewIn(root, directory, filename, file.bytes, scope) }
     }
 
@@ -471,7 +471,7 @@ class ExchangeController(
         request: ExchangeFolderCreateRequest,
         logTarget: String,
     ): ExchangeDirectoryEntry {
-        logger.info { "Creating folder '${request.path}' in $logTarget" }
+        logger.debug { "Creating folder '${request.path}' in $logTarget" }
         return mapStorageErrors { exchangeStorageService.createDirectory(root, request.path) }
     }
 
@@ -480,7 +480,7 @@ class ExchangeController(
         request: ExchangeMoveRequest,
         logTarget: String,
     ): ExchangeDirectoryEntry {
-        logger.info { "Moving '${request.from}' to '${request.to}' in $logTarget" }
+        logger.debug { "Moving '${request.from}' to '${request.to}' in $logTarget" }
         return mapStorageErrors { exchangeStorageService.move(root, request.from, request.to) }
     }
 
@@ -495,7 +495,7 @@ class ExchangeController(
         logTarget: String,
     ): ExchangeDeleteResponse {
         val count = mapStorageErrors { exchangeStorageService.deleteDirectory(root, path) }
-        logger.info { "Deleted folder '$path' ($count items) from $logTarget" }
+        logger.debug { "Deleted folder '$path' ($count items) from $logTarget" }
         return ExchangeDeleteResponse(true, "Deleted $count items")
     }
 
@@ -506,7 +506,7 @@ class ExchangeController(
         logTarget: String,
     ): ExchangeDeleteResponse {
         mapStorageErrors { exchangeStorageService.delete(root, path) }
-        logger.info { "Deleted file '$path' from $logTarget" }
+        logger.debug { "Deleted file '$path' from $logTarget" }
         return ExchangeDeleteResponse(true, "Deleted $path")
     }
 
@@ -516,7 +516,7 @@ class ExchangeController(
         request: ExchangeFileUpdateRequest,
         logTarget: String,
     ): ExchangeFileContent {
-        logger.info { "Updating file '${request.path}' in $logTarget" }
+        logger.debug { "Updating file '${request.path}' in $logTarget" }
         return mapStorageErrors {
             exchangeStorageService.writeContent(root, request.path, request.content, request.etag)
         }
@@ -584,15 +584,15 @@ class ExchangeController(
         try {
             block()
         } catch (e: FileExistsException) {
-            logger.info(e) { "Exchange conflict (FileExistsException): ${e.message}" }
+            logger.debug(e) { "Exchange conflict (FileExistsException): ${e.message}" }
             throw ConflictException(e.message ?: "File already exists", e)
         } catch (e: ExchangeEditConflictException) {
-            logger.info(e) { "Exchange edit conflict: ${e.message}" }
+            logger.debug(e) { "Exchange edit conflict: ${e.message}" }
             throw ConflictException(e.message ?: "The file was modified since it was opened", e)
         } catch (e: FileAlreadyExistsException) {
             // Generic message on purpose: a raw FileAlreadyExistsException carries the absolute server
             // path and must not leak in the 409 body.
-            logger.info(e) { "Exchange conflict (FileAlreadyExistsException): ${e.message}" }
+            logger.debug(e) { "Exchange conflict (FileAlreadyExistsException): ${e.message}" }
             throw ConflictException("File already exists", e)
         } catch (e: NoSuchFileException) {
             // Generic message on purpose: NoSuchFileException.message is the absolute server path.

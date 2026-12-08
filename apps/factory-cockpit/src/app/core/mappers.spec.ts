@@ -6,6 +6,7 @@ import {
   extractBlockers,
   extractInteractions,
   extractRealCost,
+  extractCaseCosts,
   filterEventsForSelection,
   mapProjectionToFactoryRun,
   mapSnapshotToRelaunchContext,
@@ -305,6 +306,16 @@ describe('mappers', () => {
     it('does not inject a user request segment when there is no controllerRequest', () => {
       const run = mapProjectionToRunSummary(snapshot)
       expect(run.phases.map((p) => p.key)).toEqual(['request', 'plan', 'build'])
+    })
+  })
+
+  it('maps absent, unavailable, empty and partial case-cost payloads', () => {
+    expect(extractCaseCosts({})).toBeUndefined()
+    expect(extractCaseCosts({ caseCosts: null })).toBeNull()
+    expect(extractCaseCosts({ caseCosts: [] })).toBeNull()
+    expect(extractCaseCosts({ caseCosts: {} })).toEqual({})
+    expect(extractCaseCosts({ caseCosts: { a: { cost: 0, unknownCostCount: 1 } } })).toEqual({
+      a: { cost: 0, unknownCostCount: 1, totalTokens: null },
     })
   })
 

@@ -7,6 +7,7 @@ import { BreakpointObserver } from '@angular/cdk/layout'
 import { MatSidenav } from '@angular/material/sidenav'
 import { of } from 'rxjs'
 import { FactoryStore } from '../core/factory.store'
+import { ShellState } from '../core/shell-state'
 import { routes } from '../app.routes'
 import { HANDSET_QUERY, ShellComponent } from './shell.component'
 
@@ -26,7 +27,12 @@ async function createShell(matches: boolean): Promise<ComponentFixture<ShellComp
       breakpointObserverFake(matches),
       {
         provide: FactoryStore,
-        useValue: { costs: signal({ active: 0, totalUsd: 0, workflowsUsd: 0 }), showDestroyed: signal(false) },
+        useValue: {
+          costs: signal({ inProgress: 1, costUsd: 2.5, unknownCostCount: 0, totalTokens: 100, unknownTokenCount: 0 }),
+          costScopeLabel: signal('Alpha'),
+          showDestroyed: signal(false),
+          setShowDestroyed: jest.fn(),
+        },
       },
     ],
   }).compileComponents()
@@ -38,6 +44,20 @@ async function createShell(matches: boolean): Promise<ComponentFixture<ShellComp
 }
 
 describe('Factory navigation simplification', () => {
+  it('shows the scoped cost only once', async () => {
+    const fixture = await createShell(false)
+    const pill: HTMLElement = fixture.nativeElement.querySelector('.cost-pill')
+    expect(pill.querySelector('[data-cost-scope]')?.textContent).toBe('Alpha')
+    expect(pill.textContent).toContain('1 in progress')
+    expect(pill.textContent?.match(/\$2\.50/g)).toHaveLength(1)
+    TestBed.inject(ShellState).crumbs.set([
+      { label: 'Alpha', link: '/workstreams', queryParams: { namespaceId: 'ns-a' } },
+      { label: 'Run' },
+    ])
+    fixture.detectChanges()
+    expect(fixture.nativeElement.querySelector('.crumbs a').getAttribute('href')).toBe('/workstreams?namespaceId=ns-a')
+  })
+
   it('redirects old Settings bookmarks to workflows without loading the obsolete import page', () => {
     expect(routes.find((route) => route.path === 'reglages')).toEqual({
       path: 'reglages',
@@ -57,6 +77,16 @@ describe('Factory navigation simplification', () => {
 })
 
 describe('responsive shell', () => {
+  it.each([
+    { handset: false, container: '.topbar' },
+    { handset: true, container: '.rail' },
+  ])('persists the destroyed toggle on handset=$handset', async ({ handset, container }) => {
+    const fixture = await createShell(handset)
+    const host = fixture.nativeElement as HTMLElement
+    host.querySelector<HTMLButtonElement>(`${container} .destroyed-toggle button[role="switch"]`)!.click()
+    expect(TestBed.inject(FactoryStore).setShowDestroyed).toHaveBeenCalledWith(true)
+  })
+
   it('uses a closed overlay drawer opened by a menu button on handset', async () => {
     const fixture = await createShell(true)
     const host = fixture.nativeElement as HTMLElement

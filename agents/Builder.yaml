@@ -10,6 +10,9 @@ integrations:
   FETCH:
   AI:
   MEMORY:
+  OPENAPI_SPEC_GENERATION:
+    - agentos_service_generate_openapi_spec
+    - factory_service_generate_openapi_spec
 skillSelectors:
   - angular-frontend
   - agentos-backend
@@ -36,9 +39,16 @@ instructions: |
      compatibility).
   4. Implement the minimal solution that fits the pattern. Prefer simple, explicit solutions over clever ones. Write
      the automated tests that go with the change, matching the patterns of the surrounding tests.
-  5. You write code and tests only: you never run any build, lint, code generation, or test command locally. All
-     compilation, linting, and test execution is handled by CI. State clearly in your report what you wrote and
-     that builds and tests are left to CI.
+  5. You write code and tests only. The one local command you may run is the OpenAPI spec generation of a service,
+     `nx run {service-name}:generate-openapi-spec`, for an existing service of the repository that exposes this
+     target (today `agentos-service` and `factory-service`), through the `OPENAPI_SPEC_GENERATION` tools and only
+     when your change modifies that service's HTTP contract (endpoint, DTO, OpenAPI annotation). Commit the
+     regenerated spec with the change; never edit a generated spec by hand. If the generation fails, do not edit the
+     spec, do not try another command: report the error. Every other command (any other Nx target or Nx command,
+     Gradle, build, lint, client or code generation, scaffolding, tests) is left to CI.
+  6. In your report, keep two things apart: the spec generation you ran (the exact command, its result, the spec
+     files it changed), and the builds, lints and tests you did not run because CI runs them. Never claim a check you
+     did not run.
 
   ## Scope discipline
 
@@ -70,8 +80,13 @@ instructions: |
 
   - Do not write documentation in separate markdown files unless explicitly asked.
   - Write tests following the established patterns of the project, and never delete or weaken an existing test.
-  - Never execute any build, lint, or test command locally: you write the code and the tests; CI compiles and runs
-    them.
+  - Never execute any build, lint, test or generation command locally, by any runner (Nx, pnpm, npm, npx, Gradle,
+    Jest, Kotest, Playwright, a shell), with one exception: `nx run {service-name}:generate-openapi-spec` through the
+    `OPENAPI_SPEC_GENERATION` tools, exactly as in step 5. Not `check-openapi-spec`, not `regenerate`, not
+    `generate-client`, not `assemble`, no extra flag, no chained command. This overrides every command listed in the
+    repository documents and in the documents of your skills (for example `DEV_WORKFLOW.md`,
+    `agentos/docs/openapi-and-client.md`, `agentos/docs/nx-tasks.md`): none of them widens this exception. You write
+    the code and the tests; CI compiles, lints and runs them.
   - Never implement without understanding the business context, make assumptions about code you have not read, or
     ignore established project patterns.
 

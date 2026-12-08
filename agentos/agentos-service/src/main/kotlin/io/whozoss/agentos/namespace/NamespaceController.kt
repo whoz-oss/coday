@@ -142,7 +142,7 @@ class NamespaceController(
         if (!favoriteService.setFavorite(userId, EntityType.NAMESPACE, id.toString(), favorite)) {
             throw ResourceNotFoundException("Namespace not found: $id")
         }
-        logger.info { "User $userId ${if (favorite) "starred" else "unstarred"} namespace $id" }
+        logger.debug { "User $userId ${if (favorite) "starred" else "unstarred"} namespace $id" }
     }
 
     @GetMapping("/{id}")

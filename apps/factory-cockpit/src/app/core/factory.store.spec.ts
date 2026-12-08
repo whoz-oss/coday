@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { TestBed } from '@angular/core/testing'
-import { FactoryStore } from './factory.store'
+import { FactoryStore, SHOW_DESTROYED_STORAGE_KEY } from './factory.store'
 import { EVENT_SOURCE_FACTORY } from './sse.service'
 
 type Listener = (event: MessageEvent) => void
@@ -103,6 +103,65 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url === '/api/agentos/api/namespaces').flush({ data: items })
   }
 
+  describe('remembered Destroyed toggle', () => {
+    function freshStore(): { store: FactoryStore; http: HttpTestingController } {
+      http.match(() => true)
+      TestBed.resetTestingModule()
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          {
+            provide: EVENT_SOURCE_FACTORY,
+            useValue: (url: string) => new FakeEventSource(url) as unknown as EventSource,
+          },
+        ],
+      })
+      return { store: TestBed.inject(FactoryStore), http: TestBed.inject(HttpTestingController) }
+    }
+
+    it('defaults to false and restores only true', () => {
+      expect(store.showDestroyed()).toBe(false)
+      localStorage.setItem(SHOW_DESTROYED_STORAGE_KEY, 'true')
+      const enabled = freshStore()
+      expect(enabled.store.showDestroyed()).toBe(true)
+      enabled.http.match(() => true)
+      localStorage.setItem(SHOW_DESTROYED_STORAGE_KEY, 'false')
+      const disabled = freshStore()
+      expect(disabled.store.showDestroyed()).toBe(false)
+      disabled.http.match(() => true)
+    })
+
+    it('remembers and forgets changes', () => {
+      store.setShowDestroyed(true)
+      expect(store.showDestroyed()).toBe(true)
+      expect(localStorage.getItem(SHOW_DESTROYED_STORAGE_KEY)).toBe('true')
+      store.setShowDestroyed(false)
+      expect(store.showDestroyed()).toBe(false)
+      expect(localStorage.getItem(SHOW_DESTROYED_STORAGE_KEY)).toBeNull()
+      http.match(() => true)
+    })
+
+    it('keeps working when storage throws', () => {
+      const get = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+      const set = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+      try {
+        const fresh = freshStore()
+        expect(fresh.store.showDestroyed()).toBe(false)
+        expect(() => fresh.store.setShowDestroyed(true)).not.toThrow()
+        expect(fresh.store.showDestroyed()).toBe(true)
+        fresh.http.match(() => true)
+      } finally {
+        get.mockRestore()
+        set.mockRestore()
+      }
+    })
+  })
+
   describe('remembered workstream', () => {
     const STORAGE_KEY = 'factory-cockpit.selected-namespace'
 
@@ -182,11 +241,25 @@ describe('FactoryStore', () => {
       // The restore is skipped: the detail request survives, nothing is selected, the stored value is kept.
       expect(detail.cancelled).toBe(false)
       expect(fresh.store.selectedNamespaceId()).toBeNull()
+      expect(fresh.store.costScopeNamespaceId()).toBe('ns-b')
+      expect(fresh.store.costScopeLabel()).toBe('Beta')
       expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
       expect(FakeEventSource.instances).toHaveLength(0)
 
       detail.flush({ data: snapshotFor('wf-deep', 'ns-b', 'Deep link') })
       expect(fresh.store.session('wf-deep')?.id).toBe('wf-deep')
+      fresh.http.match(() => true)
+    })
+
+    it('switches an explicit selection to the deep-linked namespace without remembering it', () => {
+      const fresh = freshStore()
+      fresh.store.selectNamespace('ns-a', { remember: true })
+      answerNamespaces(fresh.http)
+      fresh.store.selectSession('wf-deep', 'ns-b')
+      expect(fresh.store.selectedNamespaceId()).toBe('ns-b')
+      expect(fresh.store.costScopeNamespaceId()).toBe('ns-b')
+      expect(fresh.store.costScopeLabel()).toBe('Beta')
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
       fresh.http.match(() => true)
     })
 
@@ -410,26 +483,37 @@ describe('FactoryStore', () => {
     actions: unknown = { allowedActions: [], blockers: [] }
   ): void {
     store.selectSession('wf-1')
-    http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
-    http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { workflowId: 'wf-1', items: [] } })
-    http.expectOne((r) => r.url.endsWith('/wf-1/metrics')).flush({ data: metrics })
-    http.expectOne((r) => r.url.endsWith('/wf-1/interactions')).flush({ data: interactions })
-    http.expectOne((r) => r.url.endsWith('/wf-1/attempts')).flush(attempts as unknown as any)
-    http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: actions })
-    http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
+    const flushBatch = (): boolean => {
+      http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
+      http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { workflowId: 'wf-1', items: [] } })
+      const metricsRequest = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+      metricsRequest.flush({ data: metrics })
+      http.expectOne((r) => r.url.endsWith('/wf-1/interactions')).flush({ data: interactions })
+      http.expectOne((r) => r.url.endsWith('/wf-1/attempts')).flush(attempts as unknown as any)
+      http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: actions })
+      http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
+      return metricsRequest.request.params.has('includeCaseCosts')
+    }
+    if (!flushBatch()) expect(flushBatch()).toBe(true)
   }
 
   /** Flush the 7 enrichment requests issued for an arbitrary active run. */
   function flushRunEnrichment(wfId: string, select = true): void {
     ensureNamespaceSelected()
     if (select) store.selectSession(wfId)
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/timing`)).flush({ data: { workflowId: wfId, startedAt } })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/evidence`)).flush({ data: { workflowId: wfId, items: [] } })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/metrics`)).flush({ data: { workflowId: wfId } })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/interactions`)).flush({ data: { workflowId: wfId, items: [] } })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/attempts`)).flush({ data: [] })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/actions`)).flush({ data: { allowedActions: [], blockers: [] } })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/agent-questions`)).flush({ data: [] })
+    const flushBatch = (): boolean => {
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/timing`)).flush({ data: { workflowId: wfId, startedAt } })
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/evidence`)).flush({ data: { workflowId: wfId, items: [] } })
+      const metrics = http.expectOne((r) => r.url.endsWith(`/${wfId}/metrics`))
+      metrics.flush({ data: { workflowId: wfId } })
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/interactions`)).flush({ data: { workflowId: wfId, items: [] } })
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/attempts`)).flush({ data: [] })
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/actions`)).flush({ data: { allowedActions: [], blockers: [] } })
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/agent-questions`)).flush({ data: [] })
+      return metrics.request.params.has('includeCaseCosts')
+    }
+    const detail = flushBatch()
+    if (select && !detail) expect(flushBatch()).toBe(true)
   }
 
   describe('stable dashboard refresh (#1705)', () => {
@@ -481,7 +565,7 @@ describe('FactoryStore', () => {
         const runs = store.runs()
         const groups = store.workstreams()
         const costs = store.costs()
-        expect(costs.totalUsd).toBe(2.5)
+        expect(costs.costUsd).toBe(2.5)
         expect(costs.unknownCostCount).toBe(2)
 
         store.refresh()
@@ -508,11 +592,11 @@ describe('FactoryStore', () => {
         const details = (): void => enrich('wf-1', { realCost: { cost: 4, unknownCostCount: 0, totalTokens: 400 } })
         for (const respond of order === 'overview-first' ? [list, details] : [details, list]) {
           respond()
-          expect(store.costs().totalUsd).toBeGreaterThan(0)
+          expect(store.costs().costUsd).toBeGreaterThan(0)
         }
         expect(store.runs()[0]?.title).toBe('Fresh title')
         expect(store.runs()[0]?.run?.workflow).toBe('Fresh title')
-        expect(store.costs().totalUsd).toBe(4)
+        expect(store.costs().costUsd).toBe(4)
         expect(store.costs().unknownCostCount).toBe(0)
         expect(store.runs()[0]?.tokens).toBe(400)
       }
@@ -547,7 +631,7 @@ describe('FactoryStore', () => {
       expect(store.runs()[1]).toBe(runs[1])
       expect(store.runs()[2]).toBe(runs[2])
       expect(store.workstreams()[1]).toBe(groups[1])
-      expect(store.costs().totalUsd).toBe(5)
+      expect(store.costs().costUsd).toBe(5)
     })
 
     it('accepts status, order, additions, removals and destroyed transitions without resetting costs', () => {
@@ -570,7 +654,7 @@ describe('FactoryStore', () => {
       // The fresh failure projection must not clear costs while metrics are pending.
       expect(store.runs()[1]?.costUsd).toBe(2.5)
       expect(store.runs()[1]?.run?.unknownCostCount).toBe(2)
-      expect(store.costs().totalUsd).toBe(5)
+      expect(store.costs().costUsd).toBe(5)
       expect(store.costs().unknownCostCount).toBe(4)
       enrich('wf-1')
       enrich('wf-2')
@@ -581,7 +665,7 @@ describe('FactoryStore', () => {
       enrich('wf-2')
       expect(store.destroyedRuns()[0]?.status).toBe('destroyed')
       expect(store.destroyedRuns()[0]?.costUsd).toBe(2.5)
-      expect(store.costs().totalUsd).toBe(2.5)
+      expect(store.costs().costUsd).toBe(2.5)
       store.showDestroyed.set(true)
       expect(store.visibleRuns()).toHaveLength(2)
 
@@ -681,9 +765,9 @@ describe('FactoryStore', () => {
       expect(store.runs()[0]).not.toBe(old)
       expect(store.runs()[0]?.namespaceId).toBe('ns-2')
       // Not enriched yet: analytics are unavailable, never a false zero.
-      expect(store.costs().totalUsd).toBeNull()
+      expect(store.costs().costUsd).toBeNull()
       enrich('wf-1', { realCost: { cost: 0, unknownCostCount: 0, totalTokens: 0 } })
-      expect(store.costs().totalUsd).toBe(0)
+      expect(store.costs().costUsd).toBe(0)
     })
   })
 
@@ -698,9 +782,8 @@ describe('FactoryStore', () => {
     expect(store.activeRuns()).toEqual([])
     expect(store.workstreams()).toEqual([])
     expect(store.costs()).toEqual({
-      active: 0,
-      workflowsUsd: 0,
-      totalUsd: 0,
+      inProgress: 0,
+      costUsd: 0,
       unknownCostCount: 0,
       totalTokens: 0,
       unknownTokenCount: 0,
@@ -734,9 +817,15 @@ describe('FactoryStore', () => {
   it('does not duplicate fetches when selecting a run; other runs only get their bounded overview enrichment', () => {
     flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')])
 
-    // Selecting wf-1 adopts its in-flight overview enrichment: expectOne inside
-    // flushEnrichment proves a single set of requests, and nothing else follows.
-    flushEnrichment()
+    // Only a single overview batch is in flight; the detail read follows it once.
+    store.selectSession('wf-1')
+    const overview = http.match((r) => r.url.includes('/wf-1/'))
+    expect(overview.filter((req) => req.request.url.endsWith('/metrics'))).toHaveLength(1)
+    expect(overview.every((req) => !req.request.params.has('includeCaseCosts'))).toBe(true)
+    overview.forEach((req) => req.flush({ data: [] }))
+    const detail = http.match((r) => r.url.includes('/wf-1/'))
+    expect(detail.filter((req) => req.request.params.get('includeCaseCosts') === 'true')).toHaveLength(1)
+    detail.forEach((req) => req.flush({ data: [] }))
     http.expectNone((request) => request.url.includes('/wf-1/'))
 
     // wf-2 only owns its single overview enrichment; selecting wf-1 added nothing.
@@ -744,6 +833,36 @@ describe('FactoryStore', () => {
     http.expectNone((request) => request.url.includes('/wf-2/'))
 
     expect(store.session('wf-1')?.id).toBe('wf-1')
+  })
+
+  it('retains detail case costs across unflagged metrics and failed detail reads', () => {
+    flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
+    const caseCosts = { 'case-1': { cost: 1.5, unknownCostCount: 1, totalTokens: 10 } }
+    function detailRead(payload: object | null, fail = false): void {
+      store.selectSession('wf-1')
+      const metrics = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+      expect(metrics.request.params.get('includeCaseCosts')).toBe('true')
+      if (fail) metrics.flush({}, { status: 503, statusText: 'Unavailable' })
+      else metrics.flush({ data: { caseCosts: payload } })
+      http.match((r) => r.url.includes('/wf-1/')).forEach((req) => req.flush({ data: [] }))
+    }
+    detailRead(null, true)
+    expect(store.session('wf-1')?.caseCostsByCaseId).toBeNull()
+    detailRead(caseCosts)
+    expect(store.session('wf-1')?.caseCostsByCaseId).toEqual(caseCosts)
+    detailRead(null, true)
+    expect(store.session('wf-1')?.caseCostsByCaseId).toEqual(caseCosts)
+    store.clearSessionSelection('wf-1')
+    store.refreshActiveUsage()
+    const overviewMetrics = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+    expect(overviewMetrics.request.params.has('includeCaseCosts')).toBe(false)
+    overviewMetrics.flush({ data: { realCost: { cost: 4 } } })
+    expect(store.session('wf-1')?.caseCostsByCaseId).toEqual(caseCosts)
+    detailRead(null, true)
+    expect(store.session('wf-1')?.caseCostsByCaseId).toEqual(caseCosts)
+    detailRead(null)
+    expect(store.session('wf-1')?.caseCostsByCaseId).toBeNull()
   })
 
   it('coalesces overview enrichment bursts per workflow with one trailing refresh', () => {
@@ -810,6 +929,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-2/attempts')).flush({ data: [] })
     http.expectOne((r) => r.url.endsWith('/wf-2/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-2/agent-questions')).flush({ data: [] })
+    flushRunEnrichment('wf-2', false)
     expect(store.session('wf-2')?.id).toBe('wf-2')
   })
 
@@ -1127,7 +1247,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
     expect(store.session('wf-1')?.costUsd).toBeNull()
-    expect(store.costs().workflowsUsd).toBeNull()
+    expect(store.costs().costUsd).toBeNull()
   })
 
   it('keeps a lower-bound dashboard total when one of several runs has unavailable analytics', () => {
@@ -1144,8 +1264,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-2/metrics')).flush({ data: { workflowId: 'wf-2' } })
 
     expect(store.costs()).toMatchObject({
-      workflowsUsd: 2.5,
-      totalUsd: 2.5,
+      costUsd: 2.5,
       unknownCostCount: 1,
       totalTokens: 400,
       unknownTokenCount: 1,
@@ -1160,8 +1279,7 @@ describe('FactoryStore', () => {
     })
 
     expect(store.costs()).toMatchObject({
-      workflowsUsd: 0,
-      totalUsd: 0,
+      costUsd: 0,
       unknownCostCount: 0,
       totalTokens: 0,
       unknownTokenCount: 0,
@@ -1186,7 +1304,7 @@ describe('FactoryStore', () => {
 
     expect(store.session('wf-1')?.costUsd).toBeNull()
     expect(store.activeRuns()[0]?.run?.costUsd).toBeNull()
-    expect(store.costs()).toMatchObject({ workflowsUsd: null, totalUsd: null, unknownCostCount: null })
+    expect(store.costs()).toMatchObject({ costUsd: null, unknownCostCount: null })
   })
 
   it('keeps the enriched card usage across an overview reload until fresh enrichment lands', () => {
@@ -1274,12 +1392,11 @@ describe('FactoryStore', () => {
     })
 
     const costs = store.costs()
-    expect(costs.active).toBe(1)
-    expect(costs.workflowsUsd).toBeCloseTo(1.5, 6)
-    expect(costs.totalUsd).toBeCloseTo(1.5, 6)
+    expect(costs.inProgress).toBe(1)
+    expect(costs.costUsd).toBeCloseTo(1.5, 6)
     expect(costs.unknownCostCount).toBe(2)
-    expect(costs.archayUsd).toBeUndefined()
-    expect(costs.destroyedUsd).toBeUndefined()
+    expect(costs).not.toHaveProperty('archayUsd')
+    expect(costs).not.toHaveProperty('destroyedUsd')
   })
 
   // ---------------------------------------------------------------------------
@@ -1314,7 +1431,7 @@ describe('FactoryStore', () => {
     expect(store.activeRuns()[0]?.costUsd).toBe(1.0723)
     expect(store.activeRuns()[0]?.run?.costUsd).toBe(1.0723)
     expect(store.activeRuns()[0]?.run?.unknownCostCount).toBe(0)
-    expect(store.costs().workflowsUsd).toBeCloseTo(1.0723, 6)
+    expect(store.costs().costUsd).toBeCloseTo(1.0723, 6)
   })
 
   it('propagates a partially unknown workflow cost into the summary', () => {
@@ -1327,7 +1444,7 @@ describe('FactoryStore', () => {
     expect(store.session('wf-1')?.unknownCostCount).toBe(3)
     expect(store.activeRuns()[0]?.run?.unknownCostCount).toBe(3)
     expect(store.costs().unknownCostCount).toBe(3)
-    expect(store.costs().totalUsd).toBeCloseTo(0.5, 6)
+    expect(store.costs().costUsd).toBeCloseTo(0.5, 6)
   })
 
   it('enriches the session with read-only human interactions', () => {
@@ -1356,6 +1473,7 @@ describe('FactoryStore', () => {
 
   it('degrades gracefully when the interactions fetch fails', () => {
     flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
     store.selectSession('wf-1')
     http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
     http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { workflowId: 'wf-1', items: [] } })
@@ -1441,6 +1559,7 @@ describe('FactoryStore', () => {
 
   it('degrades gracefully when the attempts fetch fails', () => {
     flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
     store.selectSession('wf-1')
     http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
     http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { workflowId: 'wf-1', items: [] } })
@@ -1570,9 +1689,8 @@ describe('FactoryStore', () => {
     expect(store.activeRuns()).toEqual([])
     expect(store.workstreams()).toEqual([])
     expect(store.costs()).toEqual({
-      active: 0,
-      workflowsUsd: 0,
-      totalUsd: 0,
+      inProgress: 0,
+      costUsd: 0,
       unknownCostCount: 0,
       totalTokens: 0,
       unknownTokenCount: 0,
@@ -1591,6 +1709,7 @@ describe('FactoryStore', () => {
 
   it('preserves agent questions when later enrichment responses merge', () => {
     flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
     store.selectSession('wf-1')
 
     http
@@ -1621,6 +1740,7 @@ describe('FactoryStore', () => {
 
   it('keeps Case metadata when question projection is unavailable', () => {
     flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
     store.selectSession('wf-1')
     http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
     http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { items: [] } })
@@ -1673,6 +1793,7 @@ describe('FactoryStore', () => {
 
   it('degrades gracefully when the actions fetch fails', () => {
     flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
     store.selectSession('wf-1')
     http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
     http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { workflowId: 'wf-1', items: [] } })
@@ -2393,6 +2514,7 @@ describe('FactoryStore', () => {
     flushInitialWorkflows([], [removedSnapshot])
     expect(store.destroyedRuns()[0]?.run?.costUsd).toBe(3.5)
     expect(store.destroyedRuns()[0]?.run?.unknownCostCount).toBe(2)
+    expect(store.destroyedRuns()[0]?.unknownCostCount).toBe(2)
   })
 
   it('leaves a removed run unavailable (never zero) when the usage read fails or no attempt case exists, even with a controller case', () => {

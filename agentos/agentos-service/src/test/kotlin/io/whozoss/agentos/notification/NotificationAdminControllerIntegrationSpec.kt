@@ -403,7 +403,7 @@ class NotificationAdminControllerIntegrationSpec : StringSpec() {
         // Audit
         // ---------------------------------------------------------------------
 
-        "a change is audited with who, which channel and which fields, and no value" {
+        "a change is audited with who (by id), which channel and which fields, and no value" {
             val logger = LoggerFactory.getLogger("io.whozoss.agentos.notification.admin.NotificationAdminService") as Logger
             val appender = ListAppender<ILoggingEvent>().also { it.start() }
             logger.addAppender(appender)
@@ -417,11 +417,12 @@ class NotificationAdminControllerIntegrationSpec : StringSpec() {
 
             val lines = appender.list.map { it.formattedMessage }
             lines shouldHaveSize 2
-            lines[0] shouldContain admin.externalId
+            lines[0] shouldContain admin.id.toString()
             lines[0] shouldContain "secret-test"
             lines[0] shouldContain "host"
             lines[0] shouldContain "token (secret)"
             lines.forEach {
+                it shouldNotContain admin.externalId
                 it shouldNotContain "audit-secret-value"
                 it shouldNotContain "audit.example.com"
             }

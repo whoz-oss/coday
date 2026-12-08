@@ -53,5 +53,15 @@ Open with `FILES` the documents that match the task, and follow them over this s
 
 ## Tests
 
-Write unit specs (`*.spec.ts`) following the existing Jest/Angular patterns of the surrounding code. You only write
-code and tests: **never execute any build, lint, or test command** (CI runs them).
+Write unit specs (`*.spec.ts`) following the existing Jest/Angular patterns of the surrounding code. You write them;
+CI runs them.
+
+## Local commands
+
+The only local command allowed is the OpenAPI spec generation of a backend service,
+`nx run {service-name}:generate-openapi-spec` (today `agentos-service` or `factory-service`), through the
+`OPENAPI_SPEC_GENERATION` tools, and only when the change modifies that service's HTTP contract. It regenerates the
+spec, not the TypeScript client. Everything else stays forbidden: any other Nx target or command (including
+`agentos-api-client:generate-client`, `agentos-service:regenerate`, Angular generators and scaffolding), builds,
+lint, tests and e2e, by any runner. The documents listed above describe commands for humans: they never widen this
+rule.

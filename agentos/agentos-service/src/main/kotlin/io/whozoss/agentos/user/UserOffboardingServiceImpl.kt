@@ -47,8 +47,8 @@ class UserOffboardingServiceImpl(
         namespaceId: UUID,
     ) {
         val user = userService.findByExternalId(userExternalId) ?: run {
-            logger.warn { "[UserOffboardingService] User not found for externalId: $userExternalId" }
-            throw ResourceNotFoundException("User not found for externalId: $userExternalId")
+            logger.warn { "[UserOffboardingService] User not found for the given externalId (namespace $namespaceId)" }
+            throw ResourceNotFoundException("User not found for the given externalId")
         }
         revokeNamespaceAccess(userId = user.id, namespaceId = namespaceId)
     }

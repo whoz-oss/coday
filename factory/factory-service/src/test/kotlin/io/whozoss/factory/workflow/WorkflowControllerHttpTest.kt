@@ -1277,6 +1277,7 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
             "/api/factory/workflows/$workflowId/timing?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/retries?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/metrics?namespaceId=$namespace",
+            "/api/factory/workflows/$workflowId/metrics?namespaceId=$namespace&includeCaseCosts=true",
             "/api/factory/workflows/$workflowId/evidence?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/interactions?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/agent-questions?namespaceId=$namespace",

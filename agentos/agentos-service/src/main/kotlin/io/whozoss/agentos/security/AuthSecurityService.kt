@@ -45,7 +45,7 @@ class AuthSecurityService(
                 "$X_EXTERNAL_USER_ID_HEADER present=${!externalUserIdHeader.isNullOrBlank()}, " +
                 "$CF_ACCESS_JWT_ASSERTION_HEADER present=${!cfHeader.isNullOrBlank()}, " +
                 "$AUTHORIZATION_HEADER present=${!authHeader.isNullOrBlank()}, " +
-                "$X_FORWARDED_EMAIL_HEADER='$emailHeader'"
+                "$X_FORWARDED_EMAIL_HEADER present=${!emailHeader.isNullOrBlank()}"
         }
 
         return resolveIdentity(
@@ -72,7 +72,7 @@ class AuthSecurityService(
         val identityFromToken =
             when {
                 !externalUserIdHeader.isNullOrBlank() -> {
-                    logger.debug { "[Security/auth] Resolved identity from $X_EXTERNAL_USER_ID_HEADER: $externalUserIdHeader" }
+                    logger.debug { "[Security/auth] Resolved identity from $X_EXTERNAL_USER_ID_HEADER" }
                     externalUserIdHeader
                 }
 
@@ -90,7 +90,7 @@ class AuthSecurityService(
             }
 
         return identityFromToken ?: if (!emailHeader.isNullOrBlank()) {
-            logger.debug { "[Security/auth] Resolved identity from $X_FORWARDED_EMAIL_HEADER: $emailHeader" }
+            logger.debug { "[Security/auth] Resolved identity from $X_FORWARDED_EMAIL_HEADER" }
             emailHeader
         } else {
             null
@@ -112,7 +112,7 @@ class AuthSecurityService(
                 logger.warn { "[Security/auth] JWT payload has no '$EMAIL_CLAIM' claim" }
                 null
             } else {
-                logger.debug { "[Security/auth] Resolved identity from CF JWT: $email" }
+                logger.debug { "[Security/auth] Resolved identity from CF JWT '$EMAIL_CLAIM' claim" }
                 email
             }
         } catch (e: Exception) {
@@ -146,7 +146,7 @@ class AuthSecurityService(
                 logger.warn { "[Security/auth] JWT payload has no '$PREFERRED_USERNAME' claim" }
                 null
             } else {
-                logger.debug { "[Security/auth] Resolved identity from JWT: $preferredUsername" }
+                logger.debug { "[Security/auth] Resolved identity from JWT '$PREFERRED_USERNAME' claim" }
                 preferredUsername
             }
         } catch (e: Exception) {

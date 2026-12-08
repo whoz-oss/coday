@@ -205,7 +205,7 @@ describe('runApply', () => {
       BIG: 'policy/claude-sonnet',
       SMALL: 'policy/claude-haiku',
       default: 'policy/claude-haiku',
-      WHISPER: 'openai/whisper-1',
+      WHISPER: 'scaleway/whisper-large-v3',
     })
     expect(tracker.get().steps.models.message).toBe('6 models')
     expect(await run()).toBe(true)
@@ -438,13 +438,13 @@ describe('runApply transcription model', () => {
     expect(whisper[0]).not.toHaveProperty('maxCompletionTokens')
   })
 
-  it('creates openai/whisper-1 for Requesty', async () => {
+  it('creates the EU-hosted Whisper for Requesty', async () => {
     const { fake, deps } = setup()
     await runApply(input([{ id: 'requesty', rank: 1 }]), deps)
     expect(whisperModels(fake)).toHaveLength(1)
     expect(whisperModels(fake)[0]).toMatchObject({
       aiProviderId: providerId(fake, 'requesty'),
-      apiModelName: 'openai/whisper-1',
+      apiModelName: 'scaleway/whisper-large-v3',
     })
   })
 

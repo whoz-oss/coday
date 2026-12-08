@@ -30,7 +30,7 @@ class SecurityConfiguration(
                 AuthSecurityService(objectMapper)
             }
             SecurityMode.LOCAL -> {
-                logger.info { "[Security] Mode: local (OS username '${System.getProperty("user.name")}')" }
+                logger.info { "[Security] Mode: local (OS username)" }
                 LocalSecurityService()
             }
         }
