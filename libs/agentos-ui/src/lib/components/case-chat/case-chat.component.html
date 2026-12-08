@@ -376,6 +376,8 @@
                       [editable]="canEditMessage(item.event)"
                       [rewindable]="canRewindMessage(item.event)"
                       [deletable]="canDeleteMessage(item.event)"
+                      [compact]="isPhone()"
+                      [detail]="agentModelAttribution(item.event)"
                       (reloadRequested)="reloadMessage(item.event)"
                       (editRequested)="startMessageEdit(item.event)"
                       (rewindRequested)="askRewind(item.event)"
@@ -485,7 +487,11 @@
                         >{{ formatMessageTime(item.event.timestamp) }}
                       </time>
                     </div>
-                    <agentos-message-actions class="case-chat__message-actions" [text]="item.event.question" />
+                    <agentos-message-actions
+                      class="case-chat__message-actions"
+                      [text]="item.event.question"
+                      [compact]="isPhone()"
+                    />
                     @if (!item.answer) {
                       <div [attr.data-question-controls]="item.event.id" class="case-chat__question-controls">
                         @if (configChangeQuestionIds().has(item.event.id)) {
@@ -535,7 +541,11 @@
                         </time>
                       </div>
                       @if (!isTeammate(answer.actor)) {
-                        <agentos-message-actions class="case-chat__message-actions" [text]="answer.answer" />
+                        <agentos-message-actions
+                          class="case-chat__message-actions"
+                          [text]="answer.answer"
+                          [compact]="isPhone()"
+                        />
                       }
                     </div>
                   }
