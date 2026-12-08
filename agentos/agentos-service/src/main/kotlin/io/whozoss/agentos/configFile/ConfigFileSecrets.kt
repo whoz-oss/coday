@@ -37,6 +37,15 @@ private val TOKEN_SHAPE =
 /** A value that only names an AgentOS token (`{{CASE_EXCHANGE}}`…) holds no credential. */
 private val TOKEN_REFERENCE = Regex("^\\{\\{[A-Z0-9_]+}}$")
 
+/** Whether a parameter, flag or variable named [name] holds a credential: its name contains a credential word. */
+internal fun isCredentialName(name: String): Boolean {
+    val lower = name.lowercase()
+    return CREDENTIAL_WORDS.any { it in lower }
+}
+
+/** Whether [text] only names an AgentOS token (`{{CASE_EXCHANGE}}`…), which holds no credential. */
+internal fun isTokenReference(text: String): Boolean = TOKEN_REFERENCE.matches(text.trim())
+
 /**
  * The parameters of an integration that look like a credential in clear, as dotted paths
  * (`env.GITHUB_PERSONAL_ACCESS_TOKEN`, `headers.X-API-Key`). An array element counts under the name of
@@ -55,9 +64,8 @@ internal fun credentialParameters(parameters: JsonNode?): List<String> {
             node.isArray -> node.forEachIndexed { index, value -> walk(value, "$path[$index]", name) }
             node.isTextual -> {
                 val text = node.textValue().trim()
-                val lower = name.lowercase()
-                if (text.isNotEmpty() && !TOKEN_REFERENCE.matches(text) &&
-                    (CREDENTIAL_WORDS.any { it in lower } || TOKEN_SHAPE.containsMatchIn(text))
+                if (text.isNotEmpty() && !isTokenReference(text) &&
+                    (isCredentialName(name) || TOKEN_SHAPE.containsMatchIn(text))
                 ) {
                     found += path
                 }
