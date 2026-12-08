@@ -75,6 +75,61 @@ class RemovedCopySaveIntegrationSpec : SuperAdminCallerSpec() {
             promptRepository.findByIds(listOf(id)).single().content shouldBe listOf("second")
         }
 
+        "a create with the id of an agent deleted in another namespace does not take it over" {
+            val id = UUID.randomUUID()
+            val deleted = AgentConfig(metadata = EntityMetadata(id = id), namespaceId = namespaceId, name = "agent-$id")
+            agentConfigRepository.save(deleted)
+            agentConfigRepository.delete(id).shouldBeTrue()
+
+            shouldThrow<OptimisticLockingFailureException> {
+                agentConfigRepository.save(deleted.copy(namespaceId = UUID.randomUUID(), description = "taken"))
+            }
+
+            agentConfigRepository.findByIds(listOf(id), withRemoved = true).single().let {
+                it.namespaceId shouldBe namespaceId
+                it.metadata.removed.shouldBeTrue()
+            }
+        }
+
+        "a create with the id of a skill deleted in another namespace does not take it over" {
+            val id = UUID.randomUUID()
+            val deleted =
+                Skill(
+                    metadata = EntityMetadata(id = id),
+                    namespaceId = namespaceId,
+                    name = "s-$id",
+                    description = "d",
+                    body = "b",
+                )
+            skillRepository.save(deleted)
+            skillRepository.delete(id).shouldBeTrue()
+
+            shouldThrow<OptimisticLockingFailureException> {
+                skillRepository.save(deleted.copy(namespaceId = UUID.randomUUID(), description = "taken"))
+            }
+
+            skillRepository.findByIds(listOf(id), withRemoved = true).single().namespaceId shouldBe namespaceId
+        }
+
+        "a prompt of another scope does not take over a deleted prompt of the same id" {
+            val id = UUID.randomUUID()
+            val deleted =
+                Prompt(
+                    metadata = EntityMetadata(id = id),
+                    namespaceId = namespaceId,
+                    name = "p-$id",
+                    content = listOf("x"),
+                )
+            promptRepository.save(deleted)
+            promptRepository.delete(id).shouldBeTrue()
+
+            shouldThrow<OptimisticLockingFailureException> {
+                promptRepository.save(deleted.copy(namespaceId = UUID.randomUUID(), content = listOf("taken")))
+            }
+
+            promptRepository.findByIds(listOf(id), withRemoved = true).single().namespaceId shouldBe namespaceId
+        }
+
         "a config without version still never overwrites a node that is not removed" {
             val id = UUID.randomUUID()
             val agent = AgentConfig(metadata = EntityMetadata(id = id), namespaceId = namespaceId, name = "agent-$id")

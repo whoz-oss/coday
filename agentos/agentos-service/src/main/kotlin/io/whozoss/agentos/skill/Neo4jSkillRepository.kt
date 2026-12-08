@@ -112,13 +112,17 @@ open class Neo4jSkillRepository(
 
     /**
      * Saves a skill file again over the removed node of its deleted database copy, which holds its id:
-     * see `Neo4jAgentConfigRepository.overRemovedNode`.
+     * see `Neo4jAgentConfigRepository.overRemovedNode`, which also says why it must be of the same namespace.
      */
     private fun SkillNode.overRemovedNode(): SkillNode =
         if (version != null) {
             this
         } else {
-            neo4jRepository.findByIdOrNull(id)?.takeIf { it.removed == true }?.let { copy(version = it.version) } ?: this
+            neo4jRepository
+                .findByIdOrNull(id)
+                ?.takeIf { it.removed == true && it.namespaceId == namespaceId }
+                ?.let { copy(version = it.version) }
+                ?: this
         }
 
     companion object : KLogging()

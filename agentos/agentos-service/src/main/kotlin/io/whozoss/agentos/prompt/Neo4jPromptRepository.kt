@@ -138,13 +138,18 @@ open class Neo4jPromptRepository(
 
     /**
      * Saves a prompt file again over the removed node of its deleted database copy, which holds its id:
-     * see `Neo4jAgentConfigRepository.overRemovedNode`. The links of that node are still there.
+     * see `Neo4jAgentConfigRepository.overRemovedNode`. The links of that node are still there, so it must
+     * have the same scope (namespace and user).
      */
     private fun PromptNode.overRemovedNode(): PromptNode =
         if (version != null) {
             this
         } else {
-            neo4jRepository.findByIdOrNull(id)?.takeIf { it.removed == true }?.let { copy(version = it.version) } ?: this
+            neo4jRepository
+                .findByIdOrNull(id)
+                ?.takeIf { it.removed == true && it.namespaceId == namespaceId && it.userId == userId }
+                ?.let { copy(version = it.version) }
+                ?: this
         }
 
     companion object : KLogging()
