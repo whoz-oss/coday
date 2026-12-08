@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { TestBed } from '@angular/core/testing'
-import { FactoryStore } from './factory.store'
+import { FactoryStore, SHOW_DESTROYED_STORAGE_KEY } from './factory.store'
 import { EVENT_SOURCE_FACTORY } from './sse.service'
 
 type Listener = (event: MessageEvent) => void
@@ -102,6 +102,65 @@ describe('FactoryStore', () => {
   function flushNamespaces(items: unknown = []): void {
     http.expectOne((r) => r.url === '/api/agentos/api/namespaces').flush({ data: items })
   }
+
+  describe('remembered Destroyed toggle', () => {
+    function freshStore(): { store: FactoryStore; http: HttpTestingController } {
+      http.match(() => true)
+      TestBed.resetTestingModule()
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          {
+            provide: EVENT_SOURCE_FACTORY,
+            useValue: (url: string) => new FakeEventSource(url) as unknown as EventSource,
+          },
+        ],
+      })
+      return { store: TestBed.inject(FactoryStore), http: TestBed.inject(HttpTestingController) }
+    }
+
+    it('defaults to false and restores only true', () => {
+      expect(store.showDestroyed()).toBe(false)
+      localStorage.setItem(SHOW_DESTROYED_STORAGE_KEY, 'true')
+      const enabled = freshStore()
+      expect(enabled.store.showDestroyed()).toBe(true)
+      enabled.http.match(() => true)
+      localStorage.setItem(SHOW_DESTROYED_STORAGE_KEY, 'false')
+      const disabled = freshStore()
+      expect(disabled.store.showDestroyed()).toBe(false)
+      disabled.http.match(() => true)
+    })
+
+    it('remembers and forgets changes', () => {
+      store.setShowDestroyed(true)
+      expect(store.showDestroyed()).toBe(true)
+      expect(localStorage.getItem(SHOW_DESTROYED_STORAGE_KEY)).toBe('true')
+      store.setShowDestroyed(false)
+      expect(store.showDestroyed()).toBe(false)
+      expect(localStorage.getItem(SHOW_DESTROYED_STORAGE_KEY)).toBeNull()
+      http.match(() => true)
+    })
+
+    it('keeps working when storage throws', () => {
+      const get = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+      const set = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+      try {
+        const fresh = freshStore()
+        expect(fresh.store.showDestroyed()).toBe(false)
+        expect(() => fresh.store.setShowDestroyed(true)).not.toThrow()
+        expect(fresh.store.showDestroyed()).toBe(true)
+        fresh.http.match(() => true)
+      } finally {
+        get.mockRestore()
+        set.mockRestore()
+      }
+    })
+  })
 
   describe('remembered workstream', () => {
     const STORAGE_KEY = 'factory-cockpit.selected-namespace'

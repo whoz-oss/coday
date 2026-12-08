@@ -47,7 +47,7 @@
     <mat-slide-toggle
       class="destroyed-toggle"
       [checked]="store.showDestroyed()"
-      (change)="store.showDestroyed.set($event.checked)"
+      (change)="store.setShowDestroyed($event.checked)"
     >
       Destroyed runs
     </mat-slide-toggle>
@@ -88,7 +88,7 @@
           <mat-slide-toggle
             class="destroyed-toggle"
             [checked]="store.showDestroyed()"
-            (change)="store.showDestroyed.set($event.checked)"
+            (change)="store.setShowDestroyed($event.checked)"
           >
             Destroyed runs
           </mat-slide-toggle>

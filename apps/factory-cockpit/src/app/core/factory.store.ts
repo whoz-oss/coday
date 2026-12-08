@@ -122,7 +122,7 @@ export class FactoryStore implements OnDestroy {
   readonly parentRuns = signal<Map<string, ParentRunDetail>>(new Map())
   /** No real recent-teardown API exists yet; kept empty for backwards-compat. */
   readonly recentTasks = signal<RecentTask[]>([])
-  readonly showDestroyed = signal(false)
+  readonly showDestroyed = signal(readStoredShowDestroyed())
   readonly answeringQuestionId = signal<string | null>(null)
   readonly questionFeedback = signal<{ interactionId: string; kind: 'conflict' | 'error'; message: string } | null>(
     null
@@ -317,6 +317,12 @@ export class FactoryStore implements OnDestroy {
     }
     this.sse.connect(namespace)
     this.load()
+  }
+
+  /** Shows or hides destroyed runs and remembers the choice in this browser. */
+  setShowDestroyed(show: boolean): void {
+    writeStoredShowDestroyed(show)
+    this.showDestroyed.set(show)
   }
 
   private loadNamespaceOptions(): void {
@@ -1567,6 +1573,26 @@ function withSummary(run: FactoryRun, summary: RunSummary): FactoryRun {
 
 /** localStorage key of the workstream the user picked in the Workstreams selector. */
 export const SELECTED_NAMESPACE_STORAGE_KEY = 'factory-cockpit.selected-namespace'
+
+/** localStorage key of the Destroyed runs toggle. */
+export const SHOW_DESTROYED_STORAGE_KEY = 'factory-cockpit.show-destroyed'
+
+function readStoredShowDestroyed(): boolean {
+  try {
+    return localStorage.getItem(SHOW_DESTROYED_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function writeStoredShowDestroyed(show: boolean): void {
+  try {
+    if (show) localStorage.setItem(SHOW_DESTROYED_STORAGE_KEY, 'true')
+    else localStorage.removeItem(SHOW_DESTROYED_STORAGE_KEY)
+  } catch {
+    // Storage unavailable: the choice is not remembered.
+  }
+}
 
 /** The remembered workstream, or `null` when none is stored or the storage is unavailable. */
 function readStoredNamespace(): string | null {
