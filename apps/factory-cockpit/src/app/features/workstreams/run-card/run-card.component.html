@@ -129,22 +129,23 @@
 
       @if (conversationLink) {
         <a
-          mat-button
-          class="sf-ghost"
+          mat-stroked-button
+          class="sf-secondary"
           [href]="conversationLink"
           target="_blank"
           rel="noopener"
           title="Open the main AgentOS case of this run"
-          >Conversation</a
         >
+          <mat-icon aria-hidden="true">forum</mat-icon><span class="label">Conversation</span>
+        </a>
       } @else {
         <button
-          mat-button
-          class="sf-ghost"
+          mat-stroked-button
+          class="sf-secondary"
           disabled
           title="Main AgentOS case not created yet (the first agent step of this run has not started)"
         >
-          Conversation
+          <mat-icon aria-hidden="true">forum</mat-icon><span class="label">Conversation</span>
         </button>
       }
 

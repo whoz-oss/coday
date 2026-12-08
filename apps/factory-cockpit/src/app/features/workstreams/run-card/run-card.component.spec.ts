@@ -177,14 +177,16 @@ describe('RunCardComponent', () => {
       expect(link).not.toBeNull()
       expect(link?.getAttribute('href')).toBe('/agentos/home?ns=ns-1&case=case-main')
       expect(link?.getAttribute('target')).toBe('_blank')
-      expect(link?.textContent?.trim()).toBe('Conversation')
+      expect(link?.querySelector('.label')?.textContent?.trim()).toBe('Conversation')
+      expect(link?.querySelector('mat-icon')?.textContent?.trim()).toBe('forum')
+      expect(link?.classList.contains('sf-secondary')).toBe(true)
     })
 
     it('is enabled from the main case alone, without any controller case', async () => {
       await setup()
       const host = render({ ...run, namespaceId: 'ns-1', mainCaseId: 'case-main', controllerCaseId: undefined })
       expect(host.querySelector('.actions a[href*="case-main"]')).not.toBeNull()
-      expect(buttonByText(host, 'Conversation')).toBeUndefined()
+      expect(host.querySelector('.actions button[disabled] .label')).toBeNull()
     })
 
     it('prefers the main case over the controller case', async () => {
@@ -205,11 +207,32 @@ describe('RunCardComponent', () => {
       await setup()
       const host = render({ ...run, mainCaseId: undefined, controllerCaseId: undefined })
       const disabledBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('.actions button[disabled]')).find(
-        (button) => button.textContent?.trim() === 'Conversation'
+        (button) => button.querySelector('.label')?.textContent?.trim() === 'Conversation'
       )
       expect(disabledBtn).not.toBeUndefined()
+      expect(disabledBtn?.querySelector('mat-icon')?.textContent?.trim()).toBe('forum')
+      expect(disabledBtn?.classList.contains('sf-secondary')).toBe(true)
       expect(disabledBtn?.getAttribute('title')).toContain('Main AgentOS case not created yet')
       expect(host.querySelector('.actions a[href*="agentos"]')).toBeNull()
+    })
+
+    it('renders the decorative forum icon before the label in both states', async () => {
+      await setup()
+      const expectForumIconBeforeLabel = (control: Element | null | undefined): void => {
+        expect(control).toBeTruthy()
+        const icon = control?.querySelector('mat-icon')
+        const label = control?.querySelector('.label')
+        expect(icon?.textContent?.trim()).toBe('forum')
+        expect(icon?.getAttribute('aria-hidden')).toBe('true')
+        expect(label?.textContent?.trim()).toBe('Conversation')
+        expect(icon!.compareDocumentPosition(label!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      }
+
+      const enabled = render({ ...run, namespaceId: 'ns-1', mainCaseId: 'case-main' })
+      expectForumIconBeforeLabel(enabled.querySelector('.actions a[href*="case-main"]'))
+
+      const disabled = render({ ...run, mainCaseId: undefined, controllerCaseId: undefined })
+      expectForumIconBeforeLabel(disabled.querySelector('.actions button[disabled]'))
     })
 
     it('omits the ns param when no namespace is known', async () => {
