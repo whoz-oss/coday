@@ -328,7 +328,7 @@ test('continue in: the new case offers to share it with the people of the target
   await banner.getByRole('button', { name: 'Share...' }).click()
 
   // The share panel of the new case opens, with the people of the target namespace to pick from, and the banner is gone.
-  await expect(panel.getByRole('heading', { name: 'Share case' })).toBeVisible()
+  await expect(panel.getByRole('heading', { name: 'Participants' })).toBeVisible()
   await expect(banner).toHaveCount(0)
 
   await panel.getByRole('button', { name: 'Cancel', exact: true }).click()

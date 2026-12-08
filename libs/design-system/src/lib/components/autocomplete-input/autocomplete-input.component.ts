@@ -42,6 +42,8 @@ export class AutocompleteInputComponent implements OnInit {
   @Input({ required: true }) dataSource!: AutocompleteDataSource
   @Input() placeholder: string = ''
   @Input() disabled: boolean = false
+  /** `compact` matches the small filter fields of the side panels; the default look is unchanged. */
+  @Input() appearance: 'default' | 'compact' = 'default'
 
   @Output() itemSelected = new EventEmitter<AutocompleteItem>()
 
