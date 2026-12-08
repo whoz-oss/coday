@@ -5,6 +5,8 @@ import io.swagger.v3.oas.annotations.Hidden
 import jakarta.servlet.http.HttpServletRequest
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestHeader
@@ -28,14 +30,14 @@ import java.time.Instant
 @Hidden
 class ChatBridgeController(
     private val properties: ChatBridgeProperties,
-    private val processor: ChatBridgeEventProcessor,
+    private val bridgeEventProcessor: ChatBridgeEventProcessor,
     private val objectMapper: ObjectMapper,
     private val clock: Clock,
 ) {
     /** No `consumes`: a request is authenticated whatever its content type, so a stranger always gets the same 401. */
     @PostMapping("/events")
     fun receive(
-        @RequestHeader(AUTHORIZATION_HEADER, required = false) authorization: String?,
+        @RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?,
         @RequestHeader(ChatBridgeSignature.TIMESTAMP_HEADER, required = false) timestamp: String?,
         @RequestHeader(ChatBridgeSignature.SIGNATURE_HEADER, required = false) signature: String?,
         request: HttpServletRequest,
@@ -50,7 +52,7 @@ class ChatBridgeController(
         return when {
             rejection != null -> {
                 logger.info { "[ChatBridge] rejected: $rejection" }
-                ResponseEntity.status(401).build<Void>()
+                ResponseEntity.status(HttpStatus.UNAUTHORIZED).build<Void>()
             }
 
             else -> accept(parse(rawBody))
@@ -83,7 +85,7 @@ class ChatBridgeController(
             event == null || event.eventId.isNullOrBlank() -> ResponseEntity.badRequest().build<Void>()
             !event.isTextMessage() -> ResponseEntity.noContent().build<Void>()
             else -> {
-                processor.accept(event)
+                bridgeEventProcessor.accept(event)
                 ResponseEntity.accepted().build<Void>()
             }
         }
@@ -98,8 +100,6 @@ class ChatBridgeController(
         }
 
     companion object : KLogging() {
-        private const val AUTHORIZATION_HEADER = "Authorization"
-
         /** Far above any chat event, far below the 4 MB the bridge allows an answer. */
         const val MAX_BODY_BYTES = 1024 * 1024
     }

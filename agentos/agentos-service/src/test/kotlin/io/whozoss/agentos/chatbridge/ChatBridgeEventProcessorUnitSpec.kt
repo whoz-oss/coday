@@ -3,6 +3,7 @@ package io.whozoss.agentos.chatbridge
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.longs.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -199,9 +200,9 @@ class ChatBridgeEventProcessorUnitSpec :
             text: String = "What are my missions?",
         ) = ChatBridgeEvent(
             eventId = eventId,
-            type = "MESSAGE",
+            type = ChatBridgeEvent.EventType.MESSAGE,
             identity = ChatBridgeEvent.Identity(email = email),
-            input = ChatBridgeEvent.Input(type = "TEXT", text = text),
+            input = ChatBridgeEvent.Input(type = ChatBridgeEvent.InputType.TEXT, text = text),
         )
 
         "a message of a known user creates a case in the configured namespace, addressed to the agent, as that user" {
@@ -491,15 +492,30 @@ class ChatBridgeEventProcessorUnitSpec :
             f.processor.accept(event(eventId = "old")) shouldBe true
         }
 
-        "the ids remembered are bounded: the oldest are forgotten first" {
+        "the ids remembered are bounded: never more than the bound, and an id still held is still refused" {
             val f = Fixture(properties = Fixture().properties.copy(dedupMaxEntries = 3))
-            listOf("a", "b", "c", "d").forEach {
-                f.processor.accept(event(eventId = it)) shouldBe true
-                f.clock.advance(Duration.ofSeconds(1))
-            }
+            val ids = (1..10).map { "e$it" }
+            ids.forEach { f.processor.accept(event(eventId = it)) shouldBe true }
+            f.processor.seen.cleanUp()
 
-            f.processor.accept(event(eventId = "d")) shouldBe false
-            f.processor.accept(event(eventId = "a")) shouldBe true
+            val held = f.processor.seen.asMap().keys.toList()
+            held.size.toLong() shouldBeLessThanOrEqual 3L
+            held.isNotEmpty() shouldBe true
+            held.forEach { f.processor.accept(event(eventId = it)) shouldBe false }
+        }
+
+        "two concurrent accepts of the same id yield exactly one true" {
+            val f = Fixture()
+
+            val results =
+                runBlocking {
+                    listOf(
+                        async(Dispatchers.Default) { f.processor.accept(event(eventId = "pair")) },
+                        async(Dispatchers.Default) { f.processor.accept(event(eventId = "pair")) },
+                    ).awaitAll()
+                }
+
+            results.count { it } shouldBe 1
         }
 
         "a client that fails leaves the case created and does not break the next event" {

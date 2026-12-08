@@ -1,10 +1,13 @@
 package io.whozoss.agentos.chatbridge
 
+import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 
 /**
- * A chat event posted by the bridge, reduced to what AgentOS reads; unknown fields are ignored.
+ * A chat event posted by the bridge, reduced to what AgentOS reads; unknown fields are ignored, and so are unknown
+ * values of [EventType] and [InputType]: they read as null, like a missing field, because the bridge treats any
+ * status other than 202/204 as an error and may add values later. Null is never a text message.
  *
  * No field for a callback URL, a namespace or an agent: they come from [ChatBridgeProperties] only, so nothing in a
  * request can redirect an answer or choose where a case is created.
@@ -13,8 +16,9 @@ import com.fasterxml.jackson.annotation.JsonInclude
 data class ChatBridgeEvent(
     /** What the answer is routed with. */
     val eventId: String? = null,
-    /** `MESSAGE`, `ACTION`, `WELCOME`, `FEEDBACK` or `DELIVERY`. Only `MESSAGE` starts a case. */
-    val type: String? = null,
+    /** Only `MESSAGE` starts a case. */
+    @JsonFormat(with = [JsonFormat.Feature.READ_UNKNOWN_ENUM_VALUES_AS_NULL])
+    val type: EventType? = null,
     val identity: Identity? = null,
     val input: Input? = null,
 ) {
@@ -27,19 +31,28 @@ data class ChatBridgeEvent(
     /** Only a `TEXT` input is answered. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class Input(
-        val type: String? = null,
+        @JsonFormat(with = [JsonFormat.Feature.READ_UNKNOWN_ENUM_VALUES_AS_NULL])
+        val type: InputType? = null,
         val text: String? = null,
     )
 
     /** Anything but a text message is acknowledged and dropped. */
     fun isTextMessage(): Boolean {
-        val text = input?.takeIf { it.type == INPUT_TYPE_TEXT }?.text
-        return type == TYPE_MESSAGE && !text.isNullOrBlank()
+        val text = input?.takeIf { it.type == InputType.TEXT }?.text
+        return type == EventType.MESSAGE && !text.isNullOrBlank()
     }
 
-    companion object {
-        const val TYPE_MESSAGE = "MESSAGE"
-        const val INPUT_TYPE_TEXT = "TEXT"
+    enum class EventType {
+        MESSAGE,
+        ACTION,
+        WELCOME,
+        FEEDBACK,
+        DELIVERY,
+    }
+
+    enum class InputType {
+        TEXT,
+        ACTION,
     }
 }
 

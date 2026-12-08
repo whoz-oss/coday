@@ -1,5 +1,7 @@
 package io.whozoss.agentos.chatbridge
 
+import com.github.benmanes.caffeine.cache.Cache
+import com.github.benmanes.caffeine.cache.Caffeine
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseFlow.Case
@@ -34,17 +36,16 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.Duration
-import java.time.Instant
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * Turns an event of the chat bridge into a new case as the user found by email, and posts the outcome back. Nobody is
  * ever created: the email must match exactly one user. Every refusal or failure ends in a message, never in silence.
  *
- * Known limits. Deduplication on `eventId` is in memory: lost on restart, not shared between instances. A case still
- * running when the watch ends gets the still-running text; its real answer is never posted (the bridge closes the event
- * after 5 minutes) and stays on the web. Logs carry ids only: never message text, an email or a secret.
+ * Known limits: see `agentos/docs/chat-bridge.md` (Known limits) for deduplication. A case still running when the watch
+ * ends gets the still-running text; its real answer is never posted (the bridge closes the event after 5 minutes) and
+ * stays on the web. Logs carry ids only: never message text, an email or a secret.
  */
 @Service
 @ConditionalOnProperty(prefix = "agentos.chat-bridge", name = ["enabled"], havingValue = "true")
@@ -63,8 +64,17 @@ class ChatBridgeEventProcessor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
-    /** Event ids already accepted, with the moment they were. */
-    private val seen = ConcurrentHashMap<String, Instant>()
+    /**
+     * Event ids already accepted. Time comes from [clock], so that tests can move it. `internal` for the tests, which
+     * call `cleanUp()` to run the pending maintenance in their own thread.
+     */
+    internal val seen: Cache<String, Boolean> =
+        Caffeine
+            .newBuilder()
+            .maximumSize(properties.dedupMaxEntries.toLong())
+            .expireAfterWrite(Duration.ofMinutes(properties.dedupTtlMinutes))
+            .ticker { TimeUnit.MILLISECONDS.toNanos(clock.millis()) }
+            .build()
 
     /** Fails the startup, naming what is missing, when the bridge is enabled without its configuration. */
     @PostConstruct
@@ -84,37 +94,14 @@ class ChatBridgeEventProcessor(
      * @return false when the id was already accepted: a repeat is not processed again
      */
     fun accept(event: ChatBridgeEvent): Boolean {
-        val eventId = event.eventId?.takeIf { it.isNotBlank() }
-        val isNew = eventId != null && claim(eventId)
+        val eventId = event.eventId?.takeIf { it.isNotBlank() } ?: return false
+        val isNew = seen.asMap().putIfAbsent(eventId, true) == null
         if (isNew) {
             scope.launch { process(event) }
+        } else {
+            logger.info { "[ChatBridge] event ${loggableId(eventId)} already accepted, skipped" }
         }
         return isNew
-    }
-
-    /** Remembers [eventId] and tells whether it was new. Expired ids go first, then the oldest beyond the bound. */
-    private fun claim(eventId: String): Boolean {
-        val now = Instant.now(clock)
-        forgetExpired(now)
-        val isNew = seen.putIfAbsent(eventId, now) == null
-        if (isNew) forgetOverflow(keep = eventId)
-        return isNew
-    }
-
-    private fun forgetExpired(now: Instant) {
-        val oldest = now.minus(Duration.ofMinutes(properties.dedupTtlMinutes))
-        seen.values.removeIf { it.isBefore(oldest) }
-    }
-
-    private fun forgetOverflow(keep: String) {
-        val overflow = seen.size - properties.dedupMaxEntries
-        if (overflow > 0) {
-            seen.entries
-                .filter { it.key != keep }
-                .sortedBy { it.value }
-                .take(overflow)
-                .forEach { seen.remove(it.key, it.value) }
-        }
     }
 
     /** Does the work of one accepted event and posts exactly one answer. `internal` so that tests skip the launch. */
@@ -143,6 +130,7 @@ class ChatBridgeEventProcessor(
             throw e
         } catch (e: Exception) {
             logger.error { "[ChatBridge] event ${loggableId(eventId)} failed (${e::class.java.simpleName}), case=$startedCaseId" }
+            logger.debug(e) { "[ChatBridge] stack trace of the failure of event ${loggableId(eventId)}" }
             post(eventId, startedCaseId, ChatBridgeTexts.withLink(ChatBridgeTexts.ERROR, startedCaseId?.let { linkTo(it) }))
         }
     }
@@ -225,7 +213,10 @@ class ChatBridgeEventProcessor(
         } catch (e: Exception) {
             logger.warn { "[ChatBridge] starting case ${case.id} failed (${e::class.java.simpleName}), deleting it" }
             runCatching { caseService.delete(case.id) }
-                .onFailure { logger.warn { "[ChatBridge] could not delete the half-started case ${case.id}" } }
+                .onFailure { e ->
+                    logger.warn { "[ChatBridge] could not delete the half-started case ${case.id}" }
+                    logger.debug(e) { "[ChatBridge] stack trace of the failed deletion of case ${case.id}" }
+                }
             throw e
         }
         logger.info { "[ChatBridge] case ${case.id} started for user ${user.id}" }
@@ -289,6 +280,7 @@ class ChatBridgeEventProcessor(
             )
         } catch (e: Exception) {
             logger.warn { "[ChatBridge] answer for event ${loggableId(eventId)} not delivered: ${e::class.java.simpleName}" }
+            logger.debug(e) { "[ChatBridge] stack trace of the undelivered answer for event ${loggableId(eventId)}" }
         }
     }
 

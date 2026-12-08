@@ -54,7 +54,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
 
     @Autowired lateinit var driver: Driver
 
-    @MockkBean lateinit var processor: ChatBridgeEventProcessor
+    @MockkBean lateinit var bridgeEventProcessor: ChatBridgeEventProcessor
 
     private val token = "test-inbound-token"
     private val secret = "test-signing-secret-0123456789abcdef"
@@ -90,8 +90,8 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
     init {
         beforeEach {
             Neo4jContainerSupport.clearDatabase(driver)
-            clearMocks(processor)
-            every { processor.accept(any()) } returns true
+            clearMocks(bridgeEventProcessor)
+            every { bridgeEventProcessor.accept(any()) } returns true
         }
 
         "a request without any authentication is refused with 401 and reaches nobody" {
@@ -99,7 +99,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
 
             send(body, authorization = null, timestamp = null, signature = null).andExpect(status().isUnauthorized)
 
-            verify(exactly = 0) { processor.accept(any()) }
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
         "a wrong bearer token is refused with 401, even with a valid signature" {
@@ -107,13 +107,13 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
             send(message(), authorization = "Basic $token").andExpect(status().isUnauthorized)
             send(message(), authorization = token).andExpect(status().isUnauthorized)
 
-            verify(exactly = 0) { processor.accept(any()) }
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
         "a missing token is refused with 401, even with a valid signature" {
             send(message(), authorization = null).andExpect(status().isUnauthorized)
 
-            verify(exactly = 0) { processor.accept(any()) }
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
         "a bad signature is refused with 401, even with the right token" {
@@ -121,7 +121,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
             send(message(), signature = "v0=" + "0".repeat(64)).andExpect(status().isUnauthorized)
             send(message(), signature = null).andExpect(status().isUnauthorized)
 
-            verify(exactly = 0) { processor.accept(any()) }
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
         "a body altered after it was signed is refused with 401" {
@@ -131,7 +131,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
 
             send(message(eventId = "altered"), timestamp = timestamp, signature = signature).andExpect(status().isUnauthorized)
 
-            verify(exactly = 0) { processor.accept(any()) }
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
         "a stale or future timestamp is refused with 401, even when it is signed" {
@@ -140,7 +140,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
             }
             send(message(), timestamp = "yesterday").andExpect(status().isUnauthorized)
 
-            verify(exactly = 0) { processor.accept(any()) }
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
         "a body over the cap is refused with 401 and reaches nobody, even when it is properly signed" {
@@ -150,7 +150,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
             (oversized.toByteArray(Charsets.UTF_8).size > ChatBridgeController.MAX_BODY_BYTES) shouldBe true
             send(oversized).andExpect(status().isUnauthorized)
 
-            verify(exactly = 0) { processor.accept(any()) }
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
         "a request that is refused says nothing: an empty body" {
@@ -165,7 +165,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
 
         "a valid signed message is acknowledged with 202 and handed to the processor" {
             val event = slot<ChatBridgeEvent>()
-            every { processor.accept(capture(event)) } returns true
+            every { bridgeEventProcessor.accept(capture(event)) } returns true
 
             send(message(eventId = "event-42")).andExpect(status().isAccepted)
 
@@ -175,12 +175,12 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
         }
 
         "a repeat of an event is acknowledged with 202 again: accepted again, answered once" {
-            every { processor.accept(any()) } returnsMany listOf(true, false)
+            every { bridgeEventProcessor.accept(any()) } returnsMany listOf(true, false)
 
             send(message(eventId = "dup")).andExpect(status().isAccepted)
             send(message(eventId = "dup")).andExpect(status().isAccepted)
 
-            verify(exactly = 2) { processor.accept(any()) }
+            verify(exactly = 2) { bridgeEventProcessor.accept(any()) }
         }
 
         "an event that is not a text message is acknowledged with 204 and never processed" {
@@ -188,7 +188,15 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
                 send(message(type = type)).andExpect(status().isNoContent)
             }
 
-            verify(exactly = 0) { processor.accept(any()) }
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
+        }
+
+        "an event type or an input type the bridge adds later is acknowledged with 204, not an error" {
+            send(message(type = "SOMETHING_NEW")).andExpect(status().isNoContent)
+            val newInput = """{"eventId":"e","type":"MESSAGE","identity":{"email":"jane@acme.com"},"input":{"type":"SOMETHING_NEW","text":"hi"}}"""
+            send(newInput).andExpect(status().isNoContent)
+
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
         "a message without text, or with a text that is not TEXT, is acknowledged with 204" {
@@ -198,7 +206,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
 
             listOf(noText, noInput, action).forEach { send(it).andExpect(status().isNoContent) }
 
-            verify(exactly = 0) { processor.accept(any()) }
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
         "a body that is not JSON, or has no event id, is refused with 400 once authenticated" {
@@ -207,7 +215,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
             send("""{"type":"MESSAGE"}""").andExpect(status().isBadRequest)
             send("""{"eventId":"  ","type":"MESSAGE"}""").andExpect(status().isBadRequest)
 
-            verify(exactly = 0) { processor.accept(any()) }
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
         "fields the bridge adds are ignored: an unknown field does not fail the parsing" {
@@ -217,7 +225,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
 
         "a callback URL, a namespace or an agent in the body is accepted and never read" {
             val event = slot<ChatBridgeEvent>()
-            every { processor.accept(capture(event)) } returns true
+            every { bridgeEventProcessor.accept(capture(event)) } returns true
             val hostile =
                 message(
                     extra =
@@ -287,7 +295,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
                     .status
 
             (status in setOf(202, 204, 401)) shouldBe false
-            verify(exactly = 0) { processor.accept(any()) }
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
 
         "the path of the bridge is the one of the exemption of the authentication filter" {
@@ -297,7 +305,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
 
         "no id of user is invented: the processor receives the event as the bridge sent it, nothing else" {
             val event = slot<ChatBridgeEvent>()
-            every { processor.accept(capture(event)) } returns true
+            every { bridgeEventProcessor.accept(capture(event)) } returns true
 
             send(message(), extraHeaders = mapOf("X-External-User-Id" to "intruder@example.com")).andExpect(status().isAccepted)
 

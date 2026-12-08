@@ -3,6 +3,8 @@ package io.whozoss.agentos.chatbridge
 import com.fasterxml.jackson.databind.ObjectMapper
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import java.net.URI
 import java.net.http.HttpClient
@@ -41,11 +43,12 @@ class HttpChatBridgeAnswerClient(
             try {
                 val body = objectMapper.writeValueAsBytes(callback)
                 val timestamp = Instant.now(clock).epochSecond.toString()
+                val contentType = "${MediaType.APPLICATION_JSON_VALUE}; charset=${Charsets.UTF_8.name()}"
                 val request =
                     HttpRequest
                         .newBuilder(URI.create(properties.answerUrl.trim()))
                         .timeout(Duration.ofMillis(properties.answerTimeoutMs))
-                        .header("Content-Type", "application/json; charset=UTF-8")
+                        .header(HttpHeaders.CONTENT_TYPE, contentType)
                         .header(ChatBridgeSignature.TIMESTAMP_HEADER, timestamp)
                         .header(ChatBridgeSignature.SIGNATURE_HEADER, ChatBridgeSignature.sign(properties.signingSecret, timestamp, body))
                         .POST(HttpRequest.BodyPublishers.ofByteArray(body))

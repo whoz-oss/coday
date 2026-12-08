@@ -16,7 +16,8 @@ object ChatBridgeSignature {
     const val TIMESTAMP_HEADER = "X-Lumisdata-Timestamp"
     const val SIGNATURE_HEADER = "X-Lumisdata-Signature"
 
-    private const val VERSION_PREFIX = "v0="
+    private const val VERSION = "v0"
+    private const val VERSION_PREFIX = "$VERSION="
     private const val BEARER_PREFIX = "Bearer "
     private const val ALGORITHM = "HmacSHA256"
 
@@ -28,7 +29,7 @@ object ChatBridgeSignature {
     ): String {
         val mac = Mac.getInstance(ALGORITHM)
         mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), ALGORITHM))
-        mac.update("v0:$timestamp:".toByteArray(Charsets.UTF_8))
+        mac.update("$VERSION:$timestamp:".toByteArray(Charsets.UTF_8))
         mac.update(rawBody)
         return VERSION_PREFIX + HexFormat.of().formatHex(mac.doFinal())
     }

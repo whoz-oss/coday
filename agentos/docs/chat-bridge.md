@@ -55,6 +55,9 @@ To confirm in the security review before the bridge is connected to a real works
   (`v0=` + hex `HMAC-SHA256(secret, "v0:" + timestamp + ":" + rawBody)`, timestamp within 5 minutes). Token and signature are compared in
   constant time. Any failure answers `401` with an empty body.
 - `MESSAGE` with a `TEXT` input: `202`, the work runs in the background. Any other event type: `204`. Unreadable body or no `eventId`: `400`.
+- Logs: ERROR and WARN lines carry ids and exception class names only, never message text, an email or a secret. The stack trace is
+  logged at DEBUG level and, because the exception messages of the persistence layer or the JSON parser can quote parameters or input,
+  DEBUG logs may contain message content or an email.
 - The endpoint never resolves or creates a user from a header (the authentication filter skips this path).
 - Texts posted by AgentOS itself are in `ChatBridgeTexts` (English only). Four are the wording of WZ-36398; the still-running and
   confirmation-fallback texts are derived and may be replaced by product. So is the temporary line added after a question
@@ -119,8 +122,14 @@ console output to file" in the Logs tab of the IntelliJ run configuration.
 
 ## Known limits
 
-- **Deduplication is in memory**: lost on restart, not shared between instances. A replay of an event inside the bridge's
-  5-minute window after a restart runs again and starts another case.
+- **Deduplication is in memory and keyed by `eventId` only**, never by conversation or case. It is a Caffeine cache bounded by
+  `agentos.chat-bridge.dedup-max-entries` (default 10,000) whose entries expire after `agentos.chat-bridge.dedup-ttl-minutes`
+  (default 60). An event id that has expired, has been evicted or is lost by a restart is processed again: a second case and a
+  second answer. Size eviction is not strictly oldest-first, so under heavy load an id can be evicted before its time to live
+  ends. A replay of an event inside the bridge's 5-minute window after a restart runs again and starts another case. With several
+  AgentOS instances, a retry that lands on another instance also starts a second case. Persistent, multi-instance deduplication
+  is for a later ticket: see WZ-36571 (acceptance test "the same message sent several times creates only one case and one
+  reply") and WZ-36548 (case-level thread key `externalThreadId`).
 - **Late answers**: a case still running when the 270 s watch ends gets the still-running text. Its real answer is never
   posted to the chat, because the bridge closes the event 5 minutes after it was sent: it stays on the web.
 - One attempt to post an answer, no retry. If the bridge is down, the case still completes and stays visible on the web.
