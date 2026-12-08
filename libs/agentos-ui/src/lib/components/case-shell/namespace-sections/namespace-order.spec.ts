@@ -1,5 +1,5 @@
 import { NamespaceListItem, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
-import { buildNamespaceGroups, namespaceInitials, sidebarNamespaces } from './namespace-order'
+import { buildNamespaceGroups, namespaceInitials } from './namespace-order'
 
 const ns = (id: string, name: string, extra: Partial<NamespaceListItem> = {}): NamespaceListItem => ({
   id,
@@ -78,62 +78,6 @@ describe('buildNamespaceGroups', () => {
     buildNamespaceGroups(input)
 
     expect(input.map((item) => item.id)).toEqual(['b', 'a'])
-  })
-})
-
-describe('sidebarNamespaces', () => {
-  const SUPER = NamespaceListItemRoleEnum.SUPER_ADMIN
-  const shownIds = (result: ReturnType<typeof sidebarNamespaces>) => result.shown.map((item) => item.id)
-  const hiddenIds = (result: ReturnType<typeof sidebarNamespaces>) => result.hidden.map((item) => item.id)
-
-  it('shows every namespace of a regular user, starred or not', () => {
-    const result = sidebarNamespaces([ns('a', 'Alpha'), ns('b', 'Bravo', { favorite: true })], null)
-
-    expect(shownIds(result)).toEqual(['a', 'b'])
-    expect(result.hidden).toEqual([])
-  })
-
-  it('shows a platform admin the personal, starred and open namespaces, and hides the others', () => {
-    const result = sidebarNamespaces(
-      [
-        ns('me', 'Me', { personal: true, role: SUPER }),
-        ns('s', 'Starred', { favorite: true, role: SUPER }),
-        ns('open', 'Open', { role: SUPER }),
-        ns('x', 'Other', { role: SUPER }),
-        ns('y', 'Yet another', { role: SUPER }),
-      ],
-      'open'
-    )
-
-    expect(shownIds(result)).toEqual(['me', 's', 'open'])
-    expect(hiddenIds(result)).toEqual(['x', 'y'])
-  })
-
-  it('shows a platform admin who starred nothing the open namespace only (and the personal one, if any)', () => {
-    const result = sidebarNamespaces([ns('a', 'Alpha', { role: SUPER }), ns('b', 'Bravo', { role: SUPER })], 'a')
-
-    expect(shownIds(result)).toEqual(['a'])
-    expect(hiddenIds(result)).toEqual(['b'])
-  })
-
-  it('adds the hidden namespaces whose name the search contains, case-insensitively', () => {
-    const all = [
-      ns('a', 'Alpha', { role: SUPER }),
-      ns('b', 'Bravo team', { role: SUPER }),
-      ns('c', 'Charlie', { role: SUPER }),
-    ]
-
-    const result = sidebarNamespaces(all, 'a', 'TEAM')
-
-    expect(shownIds(result)).toEqual(['a', 'b'])
-    expect(hiddenIds(result)).toEqual(['c'])
-  })
-
-  it('loses and duplicates no namespace', () => {
-    const all = [ns('a', 'Alpha', { role: SUPER }), ns('b', 'Bravo', { role: SUPER, favorite: true })]
-    const result = sidebarNamespaces(all, null)
-
-    expect([...shownIds(result), ...hiddenIds(result)].sort()).toEqual(['a', 'b'])
   })
 })
 

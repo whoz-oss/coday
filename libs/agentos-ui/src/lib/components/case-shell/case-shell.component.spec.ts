@@ -1560,23 +1560,61 @@ describe('CaseShellComponent', () => {
     })
   })
 
-  describe('namespace sections for a platform admin', () => {
+  describe('namespace visibility rule', () => {
     const S = NamespaceListItemRoleEnum.SUPER_ADMIN
+    const R = NamespaceListItemRoleEnum
+    const SHOW_ALL_KEY = 'agentos.sidebar.namespaces.showAll'
+    /** Six namespaces: one over the threshold. */
     const platform = [
       { id: 'ns-me', name: 'Me', role: S, personal: true },
       { id: 'ns-a', name: 'Alpha', role: S },
       { id: 'ns-b', name: 'Bravo', role: S, favorite: true },
       { id: 'ns-c', name: 'Charlie', role: S },
       { id: 'ns-d', name: 'Delta team', role: S },
+      { id: 'ns-e', name: 'Echo', role: S },
     ]
     const sectionIds = (component: CaseShellComponent): string[] =>
       component['sections']().map((item) => item.namespace.id)
 
-    it('gets a section for the personal, starred and open namespaces only, the others counted as hidden', () => {
+    beforeEach(() => localStorage.removeItem(SHOW_ALL_KEY))
+    afterEach(() => localStorage.removeItem(SHOW_ALL_KEY))
+
+    it('collapsed: gets a section for the personal, starred and open namespaces, the others counted as hidden', () => {
       const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: platform, allNamespaces: true, isAdmin: true })
 
       expect(sectionIds(component)).toEqual(['ns-me', 'ns-b', 'ns-a'])
-      expect(component['hiddenNamespaces']().map((item) => item.id)).toEqual(['ns-c', 'ns-d'])
+      expect(component['hiddenNamespaces']().map((item) => item.id)).toEqual(['ns-c', 'ns-d', 'ns-e'])
+      expect(component['canShowLessNamespaces']()).toBe(false)
+    })
+
+    it('expands every namespace into a section on onNamespaceListToggled, and offers Show less', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: platform, allNamespaces: true, isAdmin: true })
+
+      component['onNamespaceListToggled']()
+
+      expect(sectionIds(component)).toEqual(['ns-me', 'ns-b', 'ns-a', 'ns-c', 'ns-d', 'ns-e'])
+      expect(component['hiddenNamespaces']()).toEqual([])
+      expect(component['canShowLessNamespaces']()).toBe(true)
+      expect(localStorage.getItem(SHOW_ALL_KEY)).toBe('true')
+    })
+
+    it('collapses again on a second onNamespaceListToggled', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: platform, allNamespaces: true, isAdmin: true })
+
+      component['onNamespaceListToggled']()
+      component['onNamespaceListToggled']()
+
+      expect(sectionIds(component)).toEqual(['ns-me', 'ns-b', 'ns-a'])
+      expect(component['canShowLessNamespaces']()).toBe(false)
+    })
+
+    it('starts expanded when the stored choice says so', () => {
+      localStorage.setItem(SHOW_ALL_KEY, 'true')
+
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: platform, allNamespaces: true })
+
+      expect(sectionIds(component)).toHaveLength(6)
+      expect(component['canShowLessNamespaces']()).toBe(true)
     })
 
     it('gets a section for a hidden namespace whose name is searched, and loads only what is shown', () => {
@@ -1587,21 +1625,46 @@ describe('CaseShellComponent', () => {
       TestBed.flushEffects()
 
       expect(sectionIds(component)).toContain('ns-d')
+      expect(sectionsMock.hold).toHaveBeenCalledWith('ns-d', 'mine')
       expect(sectionsMock.hold).not.toHaveBeenCalledWith('ns-c', expect.anything())
+      expect(sectionsMock.hold).not.toHaveBeenCalledWith('ns-e', expect.anything())
     })
 
-    it('hides nothing for a regular user', () => {
-      const R = NamespaceListItemRoleEnum
+    it('hides nothing with 5 namespaces or fewer, for a platform admin too', () => {
+      const five = platform.slice(0, 5)
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: five, allNamespaces: true, isAdmin: true })
+
+      expect(sectionIds(component)).toHaveLength(5)
+      expect(component['hiddenNamespaces']()).toEqual([])
+      expect(component['canShowLessNamespaces']()).toBe(false)
+    })
+
+    it('hides nothing for a regular user with few namespaces, even after starring one', () => {
       const component = makeComponent({ ns: 'ns-a' }, [], {
         namespaces: [
           { id: 'ns-a', name: 'Alpha', role: R.MEMBER },
-          { id: 'ns-b', name: 'Bravo', role: R.ADMIN },
+          { id: 'ns-b', name: 'Bravo', role: R.ADMIN, favorite: true },
         ],
         allNamespaces: true,
       })
 
-      expect(sectionIds(component)).toEqual(['ns-a', 'ns-b'])
+      expect(sectionIds(component)).toEqual(['ns-b', 'ns-a'])
       expect(component['hiddenNamespaces']()).toEqual([])
+    })
+
+    it('applies to a regular user above the threshold exactly like to a platform admin', () => {
+      const member = platform.map((item) => ({ ...item, role: R.MEMBER }))
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: member, allNamespaces: true })
+
+      expect(sectionIds(component)).toEqual(['ns-me', 'ns-b', 'ns-a'])
+      expect(component['hiddenNamespaces']()).toHaveLength(3)
+    })
+
+    it('has nothing hidden and no Show less outside the "All at once" mode', () => {
+      const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: platform, isAdmin: true })
+
+      expect(component['hiddenNamespaces']()).toEqual([])
+      expect(component['canShowLessNamespaces']()).toBe(false)
     })
   })
 

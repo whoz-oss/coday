@@ -70,12 +70,14 @@ export class NamespaceSectionsComponent {
   readonly unreadNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
   /** The lists of the namespaces a search reaches are still loading: no match yet is not "no match". */
   readonly searching = input(false)
-  /** The namespaces left out of the sections (a platform admin's): counted on the "N more namespaces" line. */
+  /** The namespaces the visibility rule hides, counted on the "Show N more" line. */
   readonly hiddenNamespaces = input<NamespaceListItem[]>([])
+  /** The list is expanded and above the threshold: the line offers "Show less". */
+  readonly canShowLess = input(false)
 
   readonly action = output<NamespaceSectionAction>()
-  /** The "N more namespaces" line was clicked: a hidden namespace is reached by typing its name in the search. */
-  readonly moreRequested = output<void>()
+  /** The "Show N more" / "Show less" line was clicked. */
+  readonly showAllToggled = output<void>()
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
@@ -94,7 +96,7 @@ export class NamespaceSectionsComponent {
 
   protected readonly filtering = computed(() => this.query() !== '')
 
-  /** One of the hidden namespaces has an unread case: the "more" line says so, so that nothing slips by unseen. */
+  /** One of the hidden namespaces has an unread case: the "Show N more" line says so, so that nothing slips by unseen. */
   protected readonly hiddenHasUnread = computed(() => {
     const unread = this.unreadNamespaceIds()
     return this.hiddenNamespaces().some((namespace) => unread.has(namespace.id))

@@ -209,8 +209,9 @@
           [unreadNamespaceIds]="unreadNamespaceIds()"
           [searching]="searching()"
           [hiddenNamespaces]="hiddenNamespaces()"
+          [canShowLess]="canShowLessNamespaces()"
           (action)="sectionAction.emit($event)"
-          (moreRequested)="focusSearch()"
+          (showAllToggled)="namespaceListToggled.emit()"
         />
       } @else {
         <agentos-case-drawer

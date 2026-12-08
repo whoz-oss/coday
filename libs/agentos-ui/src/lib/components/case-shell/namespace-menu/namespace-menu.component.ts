@@ -4,22 +4,27 @@ import {
   afterNextRender,
   computed,
   ElementRef,
+  inject,
   input,
   output,
   signal,
   viewChild,
 } from '@angular/core'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { NamespaceVisibilityStateService } from '../../../services/namespace-visibility-state.service'
 import { buildNamespaceMenu } from './namespace-menu'
 
 /**
  * NamespaceMenuComponent — the content of the namespace picker, shared by the expanded sidebar, the compact rail and
  * the mobile top bar (the three keep only their own positioning container, trigger and backdrop).
  *
- * Presentational: it shows the personal namespace first, a separator, then the starred namespaces (see
- * {@link buildNamespaceMenu}), with a filter that searches all of them and a star toggle on each entry. It owns the
- * filter text only; selection, starring and configuration are emitted for the shell to act on. The configuration
- * row is offered only when the host asks for it (`showConfigureEntry`): the other hosts show a gear on their trigger.
+ * It shows the personal namespace, the starred ones, then the others, a separator between the groups (see
+ * {@link buildNamespaceMenu}). Above the visibility threshold it collapses to personal, starred and open namespaces
+ * behind a "Show N more" line, whose state is shared with the sidebar sections and the rail badges
+ * ({@link NamespaceVisibilityStateService}). A filter searches every namespace and a star toggle sits on each entry.
+ * It owns the filter text only; selection, starring and configuration are emitted for the shell to act on. The
+ * configuration row is offered only when the host asks for it (`showConfigureEntry`): the other hosts show a gear on
+ * their trigger.
  */
 @Component({
   selector: 'agentos-namespace-menu',
@@ -42,14 +47,13 @@ export class NamespaceMenuComponent {
   /** Asked by Escape in the filter: the host owns the open state of the menu. */
   readonly closeRequested = output<void>()
 
-  protected readonly query = signal('')
-  protected readonly model = computed(() => buildNamespaceMenu(this.namespaces(), this.query(), this.selectedId()))
+  private readonly visibility = inject(NamespaceVisibilityStateService)
 
-  /** The personal namespace (if any), then the others: a separator goes between them. */
-  protected readonly entries = computed(() => {
-    const { personal, others } = this.model()
-    return personal ? [personal, ...others] : others
-  })
+  protected readonly query = signal('')
+  protected readonly showAll = this.visibility.showAll
+  protected readonly model = computed(() =>
+    buildNamespaceMenu(this.namespaces(), this.query(), this.selectedId(), this.visibility.showAll())
+  )
 
   private readonly filterInput = viewChild<ElementRef<HTMLInputElement>>('filterInput')
 
@@ -60,6 +64,12 @@ export class NamespaceMenuComponent {
 
   protected initial(name: string): string {
     return (name ?? '?').charAt(0).toUpperCase()
+  }
+
+  /** Stays inside the menu: it neither selects a namespace nor closes the menu. */
+  protected toggleShowAll(event: Event): void {
+    event.stopPropagation()
+    this.visibility.toggleShowAll()
   }
 
   protected onStarClick(event: Event, ns: NamespaceListItem): void {
