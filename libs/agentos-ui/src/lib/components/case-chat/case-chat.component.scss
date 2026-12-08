@@ -80,6 +80,19 @@
   flex: none;
 }
 
+// Visually hidden, read by assistive technologies (the live region of "Copy case ID").
+.case-chat__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 // Star active state — ds-icon-button doesn't have a built-in active variant.
 // We override the color token consumed by variant-default directly on the host tag.
 .case-chat__header-star--active {

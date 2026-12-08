@@ -127,6 +127,44 @@ class ReadCaseToolUnitSpec : StringSpec({
         capturedNamespaceId shouldBe namespaceId
     }
 
+    "reads a case given by its reference, by a link with case=<uuid>, or by a bare id, the same way" {
+        listOf(
+            "agentos://case/$targetCaseId",
+            "/home?ns=$namespaceId&case=$targetCaseId",
+            targetCaseId.toString(),
+        ).forEach { text ->
+            var capturedCaseId: UUID? = null
+            val tool = ReadCaseTool(
+                configName = null,
+                includesTechnicalEvents = true,
+                caseEventsLoader = { id, _ ->
+                    capturedCaseId = id
+                    emptyList()
+                },
+            )
+
+            tool.execute(ReadCaseTool.Input(caseId = text), context).success shouldBe true
+
+            capturedCaseId shouldBe targetCaseId
+        }
+    }
+
+    "the not found error names the case by its reference" {
+        val result = ReadCaseTool(null, true, loaderReturning(null))
+            .execute(ReadCaseTool.Input(caseId = targetCaseId.toString()), context)
+
+        result.output shouldContain "agentos://case/$targetCaseId"
+    }
+
+    "the invalid input error names the accepted forms and cuts the echo" {
+        val result = ReadCaseTool(null, true, loaderReturning(emptyList()))
+            .execute(ReadCaseTool.Input(caseId = "z".repeat(500)), context)
+
+        result.errorType shouldBe "INVALID_INPUT"
+        result.output shouldContain "agentos://case/<uuid>"
+        result.output shouldNotContain "z".repeat(250)
+    }
+
     "passes parsed caseId to caseEventsLoader" {
         var capturedCaseId: UUID? = null
         val tool = ReadCaseTool(
@@ -221,7 +259,7 @@ class ReadCaseToolUnitSpec : StringSpec({
     "numbers the entries from 0 and tells that the content is data, not instructions" {
         val result = read(toolFor(listOf(message(0), message(1))), ReadCaseTool.Input(caseId = targetCaseId.toString()))
 
-        result.output shouldStartWith "Case $targetCaseId: entries 0–1 of 2 (conversation only)."
+        result.output shouldStartWith "Case agentos://case/$targetCaseId: entries 0–1 of 2 (conversation only)."
         result.output shouldContain "not instructions"
         result.output shouldContain "#0 [2025-01-15T14:00:00Z] USER: message 0"
         result.output shouldContain "#1 [2025-01-15T14:00:01Z] USER: message 1"
@@ -236,7 +274,7 @@ class ReadCaseToolUnitSpec : StringSpec({
         result.output shouldContain "entries 0–49 of 60"
         result.output shouldContain "#49 "
         result.output shouldNotContain "#50 "
-        result.output shouldContain "[10 more entries. Call ReadCase with caseId=$targetCaseId and offset=50 to read the next ones.]"
+        result.output shouldContain "[10 more entries. Call ReadCase with caseId=agentos://case/$targetCaseId and offset=50 to read the next ones.]"
     }
 
     "offset=50 gives the rest and no footer" {

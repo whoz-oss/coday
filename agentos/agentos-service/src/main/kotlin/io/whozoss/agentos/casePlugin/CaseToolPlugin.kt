@@ -24,6 +24,8 @@ import java.util.UUID
  * - [CompactContextTool] (`CompactContext`): the same, replacing them by a summary written by the calling agent.
  *   Neither modifies the case history, see [io.whozoss.agentos.caseEvent.sinceContextReset].
  * - [CurrentCaseTool] (`CurrentCase`): gives the ids of the current case and of its namespace.
+ * - [GetCaseTool] (`GetCase`): gives the card of a case from its reference `agentos://case/<uuid>` (see
+ *   [CaseReference]), what "Copy case ID" copies.
  * - [ListCasesTool] (`ListCases`): lists the past cases of the user in the namespace, like `ls`.
  * - [SearchCasesTool] (`SearchCases`): searches their messages, titles and summaries, like `grep`. With `ListCases`
  *   and `ReadCase` (like `sed`) it lets an agent find a past conversation without knowing its id.
@@ -36,16 +38,16 @@ import java.util.UUID
  *
  * An admin creates an [io.whozoss.agentos.integrationConfig.IntegrationConfig] of type `CASE` and
  * assigns it to the relevant [io.whozoss.agentos.agentConfig.AgentConfig] via `integrations`.
- * The nine tools are provided by every config. To grant only some of them, the agent names them in its
+ * The ten tools are provided by every config. To grant only some of them, the agent names them in its
  * `integrations` map (`CASE_x: [ReadCase, ShareCase]`); an agent that maps the config to `null` receives
- * all nine.
+ * all ten.
  *
  * ## Configuration
  *
  * - `includesTechnicalEvents`: read side, the ceiling of what `ReadCase` may show. `ReadCase` reads the conversation
  *   only, unless the caller asks for the technical events and this is true.
  * - `agents` / `deniedAgents`: start side, shared by both starter tools. They have no effect on `ReadCase`,
- *   `ShareCase`, `ClearContext`, `CompactContext`, `CurrentCase`, `ListCases` or `SearchCases`.
+ *   `ShareCase`, `ClearContext`, `CompactContext`, `CurrentCase`, `GetCase`, `ListCases` or `SearchCases`.
  *
  * Starting a case for another user is not a parameter: it is a tool of its own, which an agent has to be
  * granted, and the service additionally requires the calling user to be ADMIN of the namespace.
@@ -63,12 +65,15 @@ import java.util.UUID
  *   for the same reason as the case events loader.
  * @param caseHistoryService Lists and searches the past cases for [ListCasesTool] and [SearchCasesTool]. It injects
  *   repositories and services, not `CaseService`, for the same reason.
+ * @param caseToolService Looks up the card of a case for [GetCaseTool]. Same reason: it injects repositories, not
+ *   `CaseService`.
  */
 class CaseToolPlugin(
     private val caseEventsLoader: (caseId: UUID, namespaceId: UUID, userId: UUID?) -> List<CaseEvent>?,
     private val caseStarterService: CaseStarterService,
     private val caseSharingService: CaseSharingService,
     private val caseHistoryService: CaseHistoryService,
+    private val caseToolService: CaseToolService,
 ) : ToolPlugin {
     override val integrationType: String = INTEGRATION_TYPE
     override val configSchema: JsonNode = CONFIG_SCHEMA
@@ -116,6 +121,7 @@ class CaseToolPlugin(
             ClearContextTool(configName = configName),
             CompactContextTool(configName = configName),
             CurrentCaseTool(configName = configName),
+            GetCaseTool(configName = configName, caseToolService = caseToolService),
             ListCasesTool(configName = configName, caseHistoryService = caseHistoryService),
             SearchCasesTool(configName = configName, caseHistoryService = caseHistoryService),
         )
@@ -130,7 +136,7 @@ class CaseToolPlugin(
                 {
                   "type": "object",
                   "title": "Case Plugin Configuration",
-                  "description": "Lets an agent work with other cases of the namespace: read a bounded passage of a case (ReadCase) and start a new case with another agent, for yourself (FreeCaseStarter) or for another user (FreeCaseStarterForUser). The new case lives on its own: stopping the agent's case does not stop it. It runs in the background, in the same namespace, and its result is not returned to the caller. It can also share a case with other members of the namespace, or with guests outside it after the user confirms a warning (ShareCase). It can clear the context of its own case (ClearContext) or compact it into a summary it writes (CompactContext): the earlier turns are then no longer sent to the AI, and the case history is kept. It can also get the ids of the current case and of its namespace (CurrentCase). It can also list the user's past cases of the namespace (ListCases) and search their messages (SearchCases), to find a past conversation without knowing its id. An agent can be granted only some of the nine tools by naming them in its integrations.",
+                  "description": "Lets an agent work with other cases of the namespace: read a bounded passage of a case (ReadCase) and start a new case with another agent, for yourself (FreeCaseStarter) or for another user (FreeCaseStarterForUser). The new case lives on its own: stopping the agent's case does not stop it. It runs in the background, in the same namespace, and its result is not returned to the caller. It can also share a case with other members of the namespace, or with guests outside it after the user confirms a warning (ShareCase). It can clear the context of its own case (ClearContext) or compact it into a summary it writes (CompactContext): the earlier turns are then no longer sent to the AI, and the case history is kept. It can also get the ids of the current case and of its namespace (CurrentCase), and the card of a case from its reference agentos://case/<uuid> (GetCase). It can also list the user's past cases of the namespace (ListCases) and search their messages (SearchCases), to find a past conversation without knowing its id. An agent can be granted only some of the ten tools by naming them in its integrations.",
                   "properties": {
                     "includesTechnicalEvents": {
                       "type": "boolean",

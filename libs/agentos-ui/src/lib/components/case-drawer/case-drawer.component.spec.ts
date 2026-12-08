@@ -4,6 +4,7 @@ import { Case, CaseRoleEnum } from '@whoz-oss/agentos-api-client'
 import {
   CaseDrawerComponent,
   CaseRowAction,
+  caseMatchesQuery,
   caseRowActions,
   CaseTreeItem,
   compactGlyphStatus,
@@ -272,16 +273,16 @@ describe('CaseDrawerComponent', () => {
     const component = makeComponent()
 
     const admin = component['menuItemsFor'](adminNode())
-    expect(admin.map((i) => i.key)).toEqual(['subCase', 'rename', 'stop'])
-    expect(admin.map((i) => i.label)).toEqual(['Create sub-case', 'Rename', 'Stop case'])
+    expect(admin.map((i) => i.key)).toEqual(['subCase', 'rename', 'copyId', 'stop'])
+    expect(admin.map((i) => i.label)).toEqual(['Create sub-case', 'Rename', 'Copy case ID', 'Stop case'])
     expect(admin.find((i) => i.key === 'stop')?.variant).toBe('danger')
     // Delete is a bar button on desktop, and the star is never a menu entry.
     expect(admin.map((i) => i.key)).not.toContain('delete')
     expect(admin.map((i) => i.key)).not.toContain('star')
 
-    // A member may neither rename, nor stop, nor delete; the sub-case right here comes from the node.
-    expect(component['menuItemsFor'](memberNode({ canCreateSubCase: false }))).toEqual([])
-    expect(component['menuItemsFor'](memberNode()).map((i) => i.key)).toEqual(['subCase'])
+    // A member may neither rename, nor stop, nor delete: Copy case ID stays, and the sub-case right comes from the node.
+    expect(component['menuItemsFor'](memberNode({ canCreateSubCase: false })).map((i) => i.key)).toEqual(['copyId'])
+    expect(component['menuItemsFor'](memberNode()).map((i) => i.key)).toEqual(['subCase', 'copyId'])
   })
 
   it('dispatches menu actions: sub-case, rename (deferred), stop and delete (confirmed first)', () => {
@@ -352,7 +353,7 @@ describe('CaseDrawerComponent', () => {
       expect(rowOf('Member').querySelector('[title="Add to favorites"]')).not.toBeNull()
     })
 
-    it('offers no rename, delete, stop, sub-case or kebab on a case with no role', () => {
+    it('offers no rename, delete, stop or sub-case on a case with no role, only Copy case ID in its kebab', () => {
       const ref = makeComponentRef([NO_ROLE])
       render(ref)
 
@@ -361,8 +362,10 @@ describe('CaseDrawerComponent', () => {
       expect(root.querySelector('[title="Delete case"]')).toBeNull()
       expect(root.querySelector('[title^="Stop case"]')).toBeNull()
       expect(root.querySelector('[title="Create sub-case"]')).toBeNull()
-      // Nothing is left for a menu to hold.
-      expect(root.querySelector('ds-kebab-menu')).toBeNull()
+      // The menu holds Copy case ID and nothing else.
+      expect(root.querySelectorAll('ds-kebab-menu')).toHaveLength(1)
+      const node = ref.instance['rootItems']()[0]
+      expect(ref.instance['menuItemsFor'](node).map((i) => i.key)).toEqual(['copyId'])
     })
 
     it('still lets the caller open such a case', () => {
@@ -398,7 +401,7 @@ describe('CaseDrawerComponent', () => {
       const { bar, menu } = caseRowActions(adminNode({ status }), false)
 
       expect(without(bar, 'stop')).toEqual(['star', 'delete'])
-      expect(without(menu, 'stop')).toEqual(['subCase', 'rename'])
+      expect(without(menu, 'stop')).toEqual(['subCase', 'rename', 'copyId'])
     })
 
     it.each([
@@ -420,16 +423,48 @@ describe('CaseDrawerComponent', () => {
 
       expect(bar).toEqual([])
       expect(menu).toEqual(
-        ended ? ['subCase', 'star', 'rename', 'delete'] : ['subCase', 'star', 'rename', 'stop', 'delete']
+        ended
+          ? ['subCase', 'star', 'rename', 'copyId', 'delete']
+          : ['subCase', 'star', 'rename', 'copyId', 'stop', 'delete']
       )
     })
 
-    it('offers a member the star and the sub-case entry only', () => {
-      expect(caseRowActions(memberNode(), false)).toEqual({ bar: ['star'], menu: ['subCase'] })
-      expect(caseRowActions(memberNode({ status: 'RUNNING' }), false)).toEqual({ bar: ['star'], menu: ['subCase'] })
+    it('offers a member the star, the sub-case entry and Copy case ID only', () => {
+      expect(caseRowActions(memberNode(), false)).toEqual({ bar: ['star'], menu: ['subCase', 'copyId'] })
+      expect(caseRowActions(memberNode({ status: 'RUNNING' }), false)).toEqual({
+        bar: ['star'],
+        menu: ['subCase', 'copyId'],
+      })
     })
 
-    it('offers nothing on a case with no role, whatever the mode', () => {
+    it.each(STATUSES)(
+      'offers Copy case ID on a %s case, desktop and mobile, for every combination of rights',
+      (status) => {
+        for (const canStar of [true, false])
+          for (const canDelete of [true, false])
+            for (const canRename of [true, false])
+              for (const canCreateSubCase of [true, false])
+                for (const mobile of [true, false]) {
+                  const { menu } = caseRowActions(
+                    adminNode({ status, canStar, canDelete, canRename, canCreateSubCase }),
+                    mobile
+                  )
+                  expect(menu).toContain('copyId')
+                }
+      }
+    )
+
+    it('puts Copy case ID after Rename and before Stop, on desktop and on mobile', () => {
+      const desktop = caseRowActions(adminNode({ status: 'IDLE' }), false).menu
+      const mobile = caseRowActions(adminNode({ status: 'IDLE' }), true).menu
+
+      expect(desktop.indexOf('copyId')).toBe(desktop.indexOf('rename') + 1)
+      expect(desktop.indexOf('copyId')).toBeLessThan(desktop.indexOf('stop'))
+      expect(mobile.indexOf('copyId')).toBe(mobile.indexOf('rename') + 1)
+      expect(mobile.indexOf('copyId')).toBeLessThan(mobile.indexOf('stop'))
+    })
+
+    it('offers only Copy case ID on a case with no role, whatever the mode', () => {
       const noRole = adminNode({
         canStar: false,
         canDelete: false,
@@ -438,8 +473,8 @@ describe('CaseDrawerComponent', () => {
         status: 'RUNNING',
       })
 
-      expect(caseRowActions(noRole, false)).toEqual({ bar: [], menu: [] })
-      expect(caseRowActions(noRole, true)).toEqual({ bar: [], menu: [] })
+      expect(caseRowActions(noRole, false)).toEqual({ bar: [], menu: ['copyId'] })
+      expect(caseRowActions(noRole, true)).toEqual({ bar: [], menu: ['copyId'] })
     })
   })
 
@@ -476,7 +511,7 @@ describe('CaseDrawerComponent', () => {
       expect(rowByName(ref, 'Idle one').querySelector('[title^="Stop case"]')).toBeNull()
     })
 
-    it('lists sub-case, rename and stop in the menu of an idle case, once opened', () => {
+    it('lists sub-case, rename, copy case ID and stop in the menu of an idle case, once opened', () => {
       const ref = makeComponentRef([IDLE])
       render(ref)
 
@@ -486,14 +521,14 @@ describe('CaseDrawerComponent', () => {
       const tracks = Array.from(document.querySelectorAll('.mat-mdc-menu-panel [data-track]')).map((el) =>
         el.getAttribute('data-track')
       )
-      expect(tracks).toEqual(['CaseDrawer-subCase', 'CaseDrawer-rename', 'CaseDrawer-stop'])
+      expect(tracks).toEqual(['CaseDrawer-subCase', 'CaseDrawer-rename', 'CaseDrawer-copyId', 'CaseDrawer-stop'])
     })
 
     it('leaves Stop out of the menu of a running case, where it is a bar button', () => {
       const component = makeComponent([RUNNING])
       const node = component['rootItems']()[0]
 
-      expect(component['menuItemsFor'](node).map((i) => i.key)).toEqual(['subCase', 'rename'])
+      expect(component['menuItemsFor'](node).map((i) => i.key)).toEqual(['subCase', 'rename', 'copyId'])
     })
 
     it('confirms a delete picked in the menu before emitting it', () => {
@@ -569,7 +604,7 @@ describe('CaseDrawerComponent', () => {
         }
       })
 
-      it('puts sub-case, star, rename, stop and delete in the menu', () => {
+      it('puts sub-case, star, rename, copy case ID, stop and delete in the menu', () => {
         const ref = makeComponentRef([RUNNING])
         ref.setInput('mobile', true)
         render(ref)
@@ -579,6 +614,7 @@ describe('CaseDrawerComponent', () => {
           'subCase',
           'star',
           'rename',
+          'copyId',
           'sep',
           'stop',
           'delete',
@@ -591,6 +627,88 @@ describe('CaseDrawerComponent', () => {
         expect(ref.instance.mobile()).toBe(false)
         expect(host(ref).classList).not.toContain('case-drawer--mobile')
       })
+    })
+  })
+
+  describe('Copy case ID', () => {
+    const ID = '0b6f3f5e-3c1a-4a43-9a6e-7d0c5b1f2a11'
+    let writeText: jest.Mock
+
+    beforeEach(() => {
+      writeText = jest.fn().mockResolvedValue(undefined)
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    })
+
+    afterEach(() => jest.useRealTimers())
+
+    it('copies the reference of the case, whatever the rights of the caller', async () => {
+      const component = makeComponent()
+
+      component['onMenuAction'](memberNode({ id: ID }), 'copyId')
+      await Promise.resolve()
+
+      expect(writeText).toHaveBeenCalledWith(`agentos://case/${ID}`)
+    })
+
+    it('announces the copy to assistive technologies, then clears the announcement', async () => {
+      jest.useFakeTimers()
+      const ref = makeComponentRef()
+
+      ref.instance['onMenuAction'](adminNode({ id: ID }), 'copyId')
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+      render(ref)
+
+      const live = host(ref).querySelector('[aria-live="polite"]')
+      expect(live?.textContent?.trim()).toBe('Case ID copied')
+
+      jest.advanceTimersByTime(2000)
+      render(ref)
+      expect(live?.textContent?.trim()).toBe('')
+    })
+
+    it('says so when the copy failed', async () => {
+      writeText.mockRejectedValue(new Error('denied'))
+      const component = makeComponent()
+      // The legacy fallback has nothing to copy with either in this environment.
+      document.execCommand = jest.fn().mockReturnValue(false)
+
+      component['onMenuAction'](adminNode({ id: ID }), 'copyId')
+      await new Promise((resolve) => setTimeout(resolve))
+
+      expect(component['copyAnnouncement']()).toBe('Copy failed')
+    })
+  })
+
+  describe('search by reference', () => {
+    const ID = '0b6f3f5e-3c1a-4a43-9a6e-7d0c5b1f2a11'
+    const OTHER = '9c1d2e3f-4a5b-4c6d-8e7f-a1b2c3d4e5f6'
+
+    it('finds a case from its pasted reference, like the bare id does', () => {
+      const item = { id: ID, name: 'Billing', summary: null }
+
+      expect(caseMatchesQuery(item, `agentos://case/${ID}`.toLowerCase())).toBe(true)
+      expect(caseMatchesQuery(item, ID)).toBe(true)
+      expect(caseMatchesQuery({ id: OTHER, name: 'Other' }, `agentos://case/${ID}`)).toBe(false)
+    })
+
+    it('matches the reference on the id only, not on a title that happens to contain it', () => {
+      expect(caseMatchesQuery({ id: OTHER, name: `agentos://case/${ID}` }, `agentos://case/${ID}`)).toBe(false)
+    })
+
+    it('keeps the plain behaviour for any other query', () => {
+      expect(caseMatchesQuery({ id: ID, name: 'Billing migration' }, 'billing')).toBe(true)
+      expect(caseMatchesQuery({ id: ID, name: 'Billing migration' }, 'zzz')).toBe(false)
+    })
+
+    it('filters the list by a reference given to the search', () => {
+      const ref = makeComponentRef([
+        { id: ID, namespaceId: 'ns', title: 'Billing' } as Case,
+        { id: OTHER, namespaceId: 'ns', title: 'Holidays' } as Case,
+      ])
+
+      ref.setInput('filterQuery', `agentos://case/${ID}`)
+
+      expect(ref.instance['flatFilteredItems']().map((i) => i.id)).toEqual([ID])
     })
   })
 

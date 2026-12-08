@@ -397,6 +397,15 @@ export class CaseShellComponent {
     return offer && offer.caseId === this.activeCaseId() ? { namespaceName: offer.namespaceName } : null
   })
 
+  /**
+   * The namespace of the case a link named without `ns` (`/home?case=<uuid>`): looked up once per case id, and kept
+   * here so that the effect that rewrites the URL reads the answer. `namespaceId` is null when the case cannot be read.
+   */
+  private readonly caseNamespaceLookup = signal<{ caseId: string; namespaceId: string | null } | null>(null)
+
+  /** The case id whose namespace is being (or was) looked up: it is looked up once, whatever the effect re-runs. */
+  private resolvingCaseId: string | null = null
+
   constructor() {
     this.namespaceController
       .listAllNamespace()
@@ -439,9 +448,30 @@ export class CaseShellComponent {
 
     // Sync selectedNamespace whenever namespaces load or the ?ns param changes.
     // When no ?ns is present, auto-select the personal namespace (else the first one by name) and update the URL.
+    // A link that names a case only (`?case=<uuid>`, what a case reference opens) is given the namespace of that case
+    // instead, and keeps its case when it cannot be resolved (the chat then shows its usual unavailable state).
     effect(() => {
       const nsList = this.namespaces()
       const nsId = this.namespaceId()
+      const caseId = this.activeCaseId()
+      const lookup = this.caseNamespaceLookup()
+      const answered = lookup !== null && lookup.caseId === caseId ? lookup : null
+      if (!nsId && caseId) {
+        if (this.resolvingCaseId !== caseId) {
+          this.resolvingCaseId = caseId
+          untracked(() => this.lookUpNamespaceOf(caseId))
+          return
+        }
+        // Found: no need to wait for the namespace list. Straight to `/home`: the `/agentos` shim redirects through a
+        // UrlTree, which does not carry `replaceUrl` and would leave a history entry (a Back trap).
+        if (answered?.namespaceId) {
+          this.router.navigate(['/home'], {
+            queryParams: { ns: answered.namespaceId, case: caseId },
+            replaceUrl: true,
+          })
+          return
+        }
+      }
       if (!nsList.length) return
       this.shellContext.rememberNamespaceNames(nsList)
       const defaultNamespace = nsList.find((ns) => ns.personal) ?? [...nsList].sort(compareNamespaceNames)[0]
@@ -455,6 +485,14 @@ export class CaseShellComponent {
         // Sync into the shared service so other parts of the app (e.g. ShellTopbarComponent)
         // can read the current namespace without needing the query param.
         this.namespaceState.selectNamespace(nsId)
+      } else if (caseId) {
+        // Not found: the default namespace, with the case kept. Nothing to do while the lookup has not answered.
+        if (answered && defaultNamespace?.id) {
+          this.router.navigate(['/home'], {
+            queryParams: { ns: defaultNamespace.id, case: caseId },
+            replaceUrl: true,
+          })
+        }
       } else {
         if (defaultNamespace?.id) {
           this.router.navigate(['/agentos/home'], { queryParams: { ns: defaultNamespace.id }, replaceUrl: true })
@@ -554,6 +592,14 @@ export class CaseShellComponent {
   // ---------------------------------------------------------------------------
   // Namespace
   // ---------------------------------------------------------------------------
+
+  /** Asks which namespace a case lives in, once, and hands the answer to the effect that rewrites the URL. */
+  private lookUpNamespaceOf(caseId: string): void {
+    this.caseState
+      .resolveCaseNamespace(caseId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((namespaceId) => this.caseNamespaceLookup.set({ caseId, namespaceId }))
+  }
 
   protected onNamespaceSelected(ns: NamespaceListItem): void {
     this.selectedNamespace.set(ns)

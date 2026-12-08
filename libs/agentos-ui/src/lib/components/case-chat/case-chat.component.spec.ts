@@ -14,7 +14,7 @@ import {
   WritableSignal,
 } from '@angular/core'
 import { fakeAsync, TestBed, tick } from '@angular/core/testing'
-import { ActivatedRoute } from '@angular/router'
+import { ActivatedRoute, Router } from '@angular/router'
 import {
   ActorRoleEnum,
   AgentFinishedEvent,
@@ -40,6 +40,7 @@ import {
 } from '@whoz-oss/agentos-api-client'
 import { BehaviorSubject, of, Observable, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
+import { CaseTitle, CaseTitleStateService } from '../../services/case-title-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
@@ -736,7 +737,10 @@ describe('CaseChatComponent — submit with attachments', () => {
             expect(control(host, 'Interrupt')).toBeNull()
             // The menu is there, with usage only on a wide screen: no Continue, Stop nor Delete.
             expect(host.querySelector('ds-kebab-menu')).not.toBeNull()
-            expect(ref.instance['caseMenuItems']().map((item: { key: string }) => item.key)).toEqual(['usage'])
+            expect(ref.instance['caseMenuItems']().map((item: { key: string }) => item.key)).toEqual([
+              'usage',
+              'copyId',
+            ])
           } finally {
             ref.destroy()
           }
@@ -3154,16 +3158,17 @@ describe('CaseChatComponent — submit with attachments', () => {
         i.variant === 'separator' ? 'sep' : i.key
       )
 
-    it('offers usage, then labelled danger items for stop and delete', () => {
+    it('offers usage, Copy case ID, then labelled danger items for stop and delete', () => {
       const ref = makeComponent()
       const items = ref.instance['caseMenuItems']()
-      expect(keysOf(ref)).toEqual(['usage', 'sep', 'stop', 'delete'])
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'sep', 'stop', 'delete'])
       expect(
         items
           .filter((i: { variant?: string }) => i.variant !== 'separator')
           .map((i: { key: string; label: string }) => [i.key, i.label])
       ).toEqual([
         ['usage', 'Hide usage'],
+        ['copyId', 'Copy case ID'],
         ['stop', 'Stop case'],
         ['delete', 'Delete case'],
       ])
@@ -3179,8 +3184,8 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       const items = ref.instance['caseMenuItems']()
 
-      expect(keysOf(ref)).toEqual(['usage', 'continue', 'sep', 'stop', 'delete'])
-      expect(items[1]).toEqual({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'continue', 'sep', 'stop', 'delete'])
+      expect(items[2]).toEqual({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
     })
 
     it('does not offer it by default, nor when the shell does not allow it', () => {
@@ -3239,14 +3244,55 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(setShowUsage).toHaveBeenLastCalledWith(true)
     })
 
-    it('offers a guest the usage item only: no Continue, Stop nor Delete', () => {
+    it('offers a guest the usage and Copy case ID items only: no Continue, Stop nor Delete', () => {
       const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
       userState.currentUser.set({ id: 'u-0' } as User)
       const ref = makeComponent()
       ref.setInput('canContinue', true)
       ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
 
-      expect(keysOf(ref)).toEqual(['usage'])
+      expect(keysOf(ref)).toEqual(['usage', 'copyId'])
+    })
+
+    describe('Copy case ID', () => {
+      let writeText: jest.Mock
+
+      beforeEach(() => {
+        writeText = jest.fn().mockResolvedValue(undefined)
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      })
+
+      afterEach(() => jest.useRealTimers())
+
+      it('copies the reference of the case and announces it, then clears the announcement', async () => {
+        jest.useFakeTimers()
+        const ref = makeComponent()
+
+        ref.instance['onCaseMenuAction']('copyId')
+        for (let i = 0; i < 10; i++) await Promise.resolve()
+
+        expect(writeText).toHaveBeenCalledWith('agentos://case/c-1')
+        expect(ref.instance['copyAnnouncement']()).toBe('Case ID copied')
+        // Nothing else happened: no confirmation, no request.
+        expect(ref.instance['confirmingKill']()).toBe(false)
+        expect(ref.instance['confirmingDelete']()).toBe(false)
+        expect(http.post).not.toHaveBeenCalled()
+
+        jest.advanceTimersByTime(2000)
+        expect(ref.instance['copyAnnouncement']()).toBe('')
+      })
+
+      it('is available to a guest', async () => {
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        const ref = makeComponent()
+        ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
+
+        ref.instance['onCaseMenuAction']('copyId')
+        await Promise.resolve()
+
+        expect(writeText).toHaveBeenCalledWith('agentos://case/c-1')
+      })
     })
 
     it('disables stop once the case has ended', () => {
@@ -3435,6 +3481,7 @@ describe('CaseChatComponent — submit with attachments', () => {
           'mode',
           'sep',
           'usage',
+          'copyId',
           'continue',
           'sep',
           'stop',
@@ -3470,7 +3517,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         ref.instance['memberCount'].set(2)
 
         expect(ref.instance['isGuest']()).toBe(true)
-        expect(keysOf(ref)).toEqual(['files', 'favorite', 'sep', 'usage'])
+        expect(keysOf(ref)).toEqual(['files', 'favorite', 'sep', 'usage', 'copyId'])
       } finally {
         ref.destroy()
       }
@@ -4551,6 +4598,191 @@ describe('CaseChatComponent — submit with attachments', () => {
         const group = expectNeutralGroup(host)
         expect(group.querySelector('.case-chat__tool-group-header')?.textContent).not.toContain('check_circle')
         expect(group.querySelector('.case-chat__tool-group-count')?.textContent).not.toContain('failed')
+      } finally {
+        ref.destroy()
+      }
+    })
+  })
+
+  /**
+   * The markdown hosts of the timeline carry `[agentosCaseRefs]`: a case reference in a message is labelled with the title
+   * the reader may see, and opens the case on a click. Each assertion is on the title, which only the directive writes:
+   * without it the anchor keeps the placeholder `Case <8 characters>`.
+   */
+  describe('case references in the timeline', () => {
+    const ID = '0b6f3f5e-3c1a-4a43-9a6e-7d0c5b1f2a11'
+    const metadata = { id: '', created: '', modified: '', removed: false }
+    const message = (id: string, role: ActorRoleEnum, text: string): CaseMessageEvent =>
+      ({
+        id,
+        type: 'MessageEvent',
+        caseId: 'c-1',
+        namespaceId: 'ns-1',
+        timestamp: '2026-01-01T10:00:00Z',
+        metadata,
+        actor: { id: role === ActorRoleEnum.USER ? 'u-1' : 'a-1', role, displayName: id },
+        content: [{ type: 'Text', content: text }],
+      }) as unknown as CaseMessageEvent
+    let navigateByUrl: jest.Mock
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      navigateByUrl = jest.fn().mockResolvedValue(true)
+      TestBed.overrideProvider(Router, { useValue: { navigateByUrl, navigate: jest.fn() } })
+      TestBed.overrideProvider(CaseTitleStateService, {
+        useValue: { titleOf: jest.fn(() => signal<CaseTitle>({ state: 'known', title: 'Billing migration' })) },
+      })
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+      jest.restoreAllMocks()
+    })
+
+    /** Renders the chat; the markdown of each message is cached as it is when the stream delivers it. */
+    function render(events: CaseMessageEvent[] = []): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      const ref = makeComponent()
+      for (const event of events) {
+        const text = ref.instance['bodyOf'](event) as string
+        ref.instance['messageHtmlCache'].set(event.id, ref.instance['renderMarkdown'](text))
+      }
+      ref.instance['events'].set(events as never)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    /** Lets the observer and the effects of the directive settle. */
+    async function settle(ref: ComponentRef<CaseChatComponent>): Promise<void> {
+      ref.changeDetectorRef.detectChanges()
+      await Promise.resolve()
+      await new Promise((resolve) => setTimeout(resolve))
+      ref.changeDetectorRef.detectChanges()
+    }
+
+    const anchorIn = (scope: Element | null): HTMLAnchorElement | null =>
+      scope?.querySelector<HTMLAnchorElement>(`a[data-case-ref="${ID}"]`) ?? null
+    const text = `See agentos://case/${ID} for the details`
+
+    it('labels the reference of an answer of the agent with the title, and keeps its href at the root of the app', async () => {
+      const { ref, host } = render([message('m-agent', ActorRoleEnum.AGENT, text)])
+      try {
+        await settle(ref)
+
+        const anchor = anchorIn(host.querySelector('[data-message-id="m-agent"]'))
+        expect(anchor?.getAttribute('href')).toBe(`/home?case=${ID}`)
+        expect(anchor?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('opens the case in the app on a plain click, and leaves a Ctrl-click to the browser', async () => {
+      const { ref, host } = render([message('m-agent', ActorRoleEnum.AGENT, text)])
+      try {
+        await settle(ref)
+        const anchor = anchorIn(host)!
+
+        const plain = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+        anchor.dispatchEvent(plain)
+        expect(plain.defaultPrevented).toBe(true)
+        expect(navigateByUrl).toHaveBeenCalledWith(`/home?case=${ID}`)
+
+        navigateByUrl.mockClear()
+        const ctrl = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: true })
+        anchor.dispatchEvent(ctrl)
+        expect(ctrl.defaultPrevented).toBe(false)
+        expect(navigateByUrl).not.toHaveBeenCalled()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of a message of the user too, in its bubble', async () => {
+      const { ref, host } = render([message('m-user', ActorRoleEnum.USER, text)])
+      try {
+        await settle(ref)
+
+        const anchor = anchorIn(host.querySelector('.case-chat__turn--user'))
+        expect(anchor?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of a user message that also carries files, whose text has its own host', async () => {
+      const withFile = message(
+        'm-user',
+        ActorRoleEnum.USER,
+        `${text}\n\n[Files attached to the case exchange: report.pdf]`
+      )
+      const { ref, host } = render([withFile])
+      try {
+        await settle(ref)
+
+        expect(host.querySelector('.case-chat__bubble--with-files')).not.toBeNull()
+        expect(anchorIn(host.querySelector('.case-chat__bubble--with-files'))?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of the streaming answer, again on every chunk', async () => {
+      const { ref, host } = render()
+      try {
+        ref.instance['streamingText'].set(`Looking at agentos://case/${ID}`)
+        await settle(ref)
+        const streaming = (): Element | null => host.querySelector('.case-chat__turn--streaming')
+        expect(anchorIn(streaming())?.textContent).toBe('Billing migration')
+
+        // The stream replaces the whole HTML on each chunk: the new anchor is labelled again.
+        ref.instance['streamingText'].set(`Looking at agentos://case/${ID} and going on`)
+        await settle(ref)
+        expect(anchorIn(streaming())?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of the answer of the /btw aside', async () => {
+      const answer = new Subject<{ answer: string }>()
+      TestBed.overrideProvider(SideQuestionApiService, { useValue: { ask: jest.fn().mockReturnValue(answer) } })
+      const { ref, host } = render()
+      try {
+        ref.instance['sideQuestions'].ask('c-1', 'which case?')
+        answer.next({ answer: `It is agentos://case/${ID}` })
+        await settle(ref)
+
+        expect(anchorIn(host.querySelector('.case-chat__aside-answer'))?.textContent).toBe('Billing migration')
       } finally {
         ref.destroy()
       }

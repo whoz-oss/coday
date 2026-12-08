@@ -190,6 +190,8 @@
         }
       }
     </header>
+    <!-- Announces the result of "Copy case ID" to assistive technologies. -->
+    <span class="case-chat__sr-only" role="status" aria-live="polite">{{ copyAnnouncement() }}</span>
     @if (caseId && showUsage()) {
       <agentos-case-usage [context]="contextUsage()" />
     }
@@ -308,7 +310,11 @@
                               </ul>
                             }
                             @if (messageText(item).trim()) {
-                              <div class="case-chat__message-text--markdown" [innerHTML]="item.html"></div>
+                              <div
+                                class="case-chat__message-text--markdown"
+                                agentosCaseRefs
+                                [innerHTML]="item.html"
+                              ></div>
                             }
                             @if (item.files.length > 0) {
                               <div class="case-chat__bubble-files">
@@ -344,6 +350,7 @@
                           <div
                             class="case-chat__bubble case-chat__message-text--markdown"
                             dsBlueprint
+                            agentosCaseRefs
                             [innerHTML]="item.html"
                           ></div>
                         }
@@ -354,6 +361,7 @@
                           class="case-chat__bubble case-chat__message-text--markdown"
                           [attr.data-message-id]="item.event.id"
                           [attr.data-annotatable]="canAnnotate() ? '' : null"
+                          agentosCaseRefs
                           [innerHTML]="item.html"
                         ></div>
                       }
@@ -420,7 +428,11 @@
               } @else if (item.kind === 'streaming') {
                 <div class="case-chat__turn case-chat__turn--agent case-chat__turn--ai case-chat__turn--streaming">
                   <ng-container *ngTemplateOutlet="agentAuthor; context: { label: agentDisplayName(), model: null }" />
-                  <div class="case-chat__bubble case-chat__message-text--markdown" [innerHTML]="streamingHtml()"></div>
+                  <div
+                    class="case-chat__bubble case-chat__message-text--markdown"
+                    agentosCaseRefs
+                    [innerHTML]="streamingHtml()"
+                  ></div>
                 </div>
               } @else if (item.kind === 'notice') {
                 <div
@@ -665,7 +677,11 @@
           } @else if (sideQuestions.error(); as sideError) {
             <p class="case-chat__aside-error" role="alert">{{ sideError }}</p>
           } @else if (sideQuestions.answer(); as sideAnswer) {
-            <div class="case-chat__aside-answer case-chat__message-text--markdown" [innerHTML]="sideAnswerHtml()"></div>
+            <div
+              class="case-chat__aside-answer case-chat__message-text--markdown"
+              agentosCaseRefs
+              [innerHTML]="sideAnswerHtml()"
+            ></div>
             <ds-copy-button class="case-chat__aside-copy" [text]="sideAnswer" title="Copy answer" />
           }
         </section>

@@ -22,10 +22,11 @@ class CaseToolPluginUnitSpec :
         val starterService = mockk<CaseStarterService>()
         val sharingService = mockk<CaseSharingService>()
         val historyService = mockk<CaseHistoryService>()
+        val toolService = mockk<CaseToolService>()
         val mapper = jacksonObjectMapper()
 
         fun plugin(loader: (UUID, UUID, UUID?) -> List<CaseEvent>? = noopLoader) =
-            CaseToolPlugin(loader, starterService, sharingService, historyService)
+            CaseToolPlugin(loader, starterService, sharingService, historyService, toolService)
 
         /** Anonymous context: no user, no case events. What a ReadCase caller without identity looks like. */
         fun context() =
@@ -70,10 +71,10 @@ class CaseToolPluginUnitSpec :
             plugin().integrationType shouldBe "CASE"
         }
 
-        "provides the nine tools, ReadCase, the two starters, ShareCase, ClearContext, CompactContext, CurrentCase, ListCases and SearchCases, when context is provided" {
+        "provides the ten tools, ReadCase, the two starters, ShareCase, ClearContext, CompactContext, CurrentCase, GetCase, ListCases and SearchCases, when context is provided" {
             val tools = plugin().provideTools(config = null, context = context())
 
-            tools shouldHaveSize 9
+            tools shouldHaveSize 10
             tools.readCase()
             tools.starter()
             tools.starterForUser()
@@ -81,6 +82,7 @@ class CaseToolPluginUnitSpec :
             tools.filterIsInstance<ClearContextTool>().single()
             tools.filterIsInstance<CompactContextTool>().single()
             tools.filterIsInstance<CurrentCaseTool>().single()
+            tools.filterIsInstance<GetCaseTool>().single()
             tools.filterIsInstance<ListCasesTool>().single()
             tools.filterIsInstance<SearchCasesTool>().single()
         }
@@ -108,7 +110,7 @@ class CaseToolPluginUnitSpec :
         "defaults includesTechnicalEvents to true when config has no 'includesTechnicalEvents' key" {
             val config = mapper.readTree("{\"someOtherKey\": 42}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 9
+            tools shouldHaveSize 10
         }
 
         // -------------------------------------------------------------------------
@@ -120,7 +122,7 @@ class CaseToolPluginUnitSpec :
             // here we only verify that the plugin reads the config value without breaking the tool set.
             val config = mapper.readTree("{\"includesTechnicalEvents\": false}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 9
+            tools shouldHaveSize 10
             // The flag value is tested in ReadCaseToolUnitSpec and CaseTranscriptFormatterUnitSpec.
             tools.readCase()
         }
@@ -128,7 +130,7 @@ class CaseToolPluginUnitSpec :
         "propagates includesTechnicalEvents=true from config" {
             val config = mapper.readTree("{\"includesTechnicalEvents\": true}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 9
+            tools shouldHaveSize 10
             tools.readCase()
         }
 
@@ -149,6 +151,7 @@ class CaseToolPluginUnitSpec :
             tools.map { it.name } shouldContain "CASE_prod__ClearContext"
             tools.map { it.name } shouldContain "CASE_prod__CompactContext"
             tools.map { it.name } shouldContain "CASE_prod__CurrentCase"
+            tools.map { it.name } shouldContain "CASE_prod__GetCase"
             tools.map { it.name } shouldContain "CASE_prod__ListCases"
             tools.map { it.name } shouldContain "CASE_prod__SearchCases"
         }
@@ -164,6 +167,7 @@ class CaseToolPluginUnitSpec :
                     "ClearContext",
                     "CompactContext",
                     "CurrentCase",
+                    "GetCase",
                     "ListCases",
                     "SearchCases",
                 )

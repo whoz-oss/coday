@@ -489,3 +489,6 @@
     (cancelled)="onCancelPending()"
   />
 }
+
+<!-- Announces the result of "Copy case ID" to assistive technologies. -->
+<span class="sr-only" role="status" aria-live="polite">{{ copyAnnouncement() }}</span>
