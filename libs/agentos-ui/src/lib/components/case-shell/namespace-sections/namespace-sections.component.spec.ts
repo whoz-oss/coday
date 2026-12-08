@@ -318,6 +318,86 @@ describe('NamespaceSectionsComponent', () => {
     })
   })
 
+  describe('recency limit', () => {
+    // Monday 9 June 2025, noon: the window starts on Friday 6 June, the last day of activity before today.
+    const NOW = new Date(2025, 5, 9, 12)
+    const dated = (id: string, when: Date): Case => caseWith(id, { modified: when.toISOString() } as Partial<Case>)
+    const friday = (id: string): Case => dated(id, new Date(2025, 5, 6, 10))
+    const thursday = (id: string): Case => dated(id, new Date(2025, 5, 5, 10))
+    const stale = (id: string): Case => dated(id, new Date(2025, 4, 1, 10))
+
+    const bodies = (el: HTMLElement): HTMLElement[] => all(el, '.namespace-section__body')
+    const rows = (body: HTMLElement): string[] =>
+      all(body, '.case-tree-node__name').map((name) => name.textContent?.trim() ?? '')
+    const moreButtons = (body: HTMLElement): HTMLButtonElement[] =>
+      all<HTMLButtonElement>(body, '.case-drawer-list__more-btn')
+    const label = (button: HTMLButtonElement): string => button.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+
+    beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
+    afterEach(() => jest.useRealTimers())
+
+    it('computes the window from the cases of all the sections, not of each one', () => {
+      const el = render([
+        view(ns('a', 'Alpha'), { expanded: true, cases: [friday('a-fri')] }),
+        view(ns('b', 'Bravo'), { expanded: true, cases: [thursday('b-thu')] }),
+        view(ns('c', 'Charlie'), { expanded: true, cases: [friday('c-fri')] }),
+      ])
+      const [alpha, bravo, charlie] = bodies(el)
+
+      expect(rows(alpha)).toEqual(['title a-fri'])
+      expect(rows(charlie)).toEqual(['title c-fri'])
+      // Thursday is before the window of the whole sidebar: Bravo shows its header and one line.
+      expect(rows(bravo)).toEqual([])
+      expect(label(moreButtons(bravo)[0])).toMatch(/^1 older · last activity /)
+    })
+
+    it('reveals the hidden cases of one section only, and folds them back with Show less', () => {
+      const staleCases = (prefix: string): Case[] => Array.from({ length: 12 }, (_, i) => stale(`${prefix}${i}`))
+      const el = render([
+        view(ns('a', 'Alpha'), { expanded: true, cases: [friday('a-fri'), ...staleCases('a')] }),
+        view(ns('b', 'Bravo'), { expanded: true, cases: [friday('b-fri'), ...staleCases('b')] }),
+      ])
+      const section = (index: number): HTMLElement => bodies(el)[index]
+
+      expect(rows(section(0))).toHaveLength(1)
+      expect(label(moreButtons(section(0))[0])).toBe('Show 10 more')
+
+      moreButtons(section(0))[0].click()
+      fixture.detectChanges()
+      expect(rows(section(0))).toHaveLength(11)
+      expect(rows(section(1))).toHaveLength(1)
+      expect(moreButtons(section(0)).map(label)).toEqual(['Show 2 more', 'Show less'])
+
+      moreButtons(section(0))[1].click()
+      fixture.detectChanges()
+      expect(rows(section(0))).toHaveLength(1)
+      expect(moreButtons(section(0)).map(label)).toEqual(['Show 10 more'])
+    })
+
+    it('keeps counting every root case in the header', () => {
+      const el = render([
+        view(ns('a', 'Alpha'), { expanded: true, cases: [friday('a-fri'), stale('a-1'), stale('a-2')] }),
+      ])
+
+      expect(rows(bodies(el)[0])).toHaveLength(1)
+      expect(el.querySelector('.namespace-section__count')?.textContent?.trim()).toBe('3')
+    })
+
+    it('lists at least the floor in the active section', () => {
+      // The Friday case of the other section sets the window of the whole sidebar: the stale cases fall outside it.
+      const el = render([
+        view(ns('a', 'Alpha'), {
+          expanded: true,
+          active: true,
+          cases: Array.from({ length: 8 }, (_, i) => stale(`a${i}`)),
+        }),
+        view(ns('b', 'Bravo'), { expanded: true, cases: [friday('b-fri')] }),
+      ])
+
+      expect(rows(bodies(el)[0])).toHaveLength(5)
+    })
+  })
+
   describe('unread', () => {
     it('shows the name of a namespace with an unread case in bold, loaded or not, and says so to screen readers', () => {
       fixture = TestBed.createComponent(NamespaceSectionsComponent)

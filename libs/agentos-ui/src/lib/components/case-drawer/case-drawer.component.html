@@ -178,7 +178,7 @@
 } @else {
   <!-- ===== EXPANDED LIST ===== -->
   <div class="case-drawer-list">
-    @if (displayItems().length === 0) {
+    @if (displayItems().length === 0 && hiddenCount() === 0) {
       <p class="case-drawer-list__empty">No cases yet. Start one with the + button above.</p>
     } @else {
       @for (item of displayItems(); track item.id) {
@@ -189,6 +189,22 @@
         <!-- Row -->
         <ng-container [ngTemplateOutlet]="caseRowTpl" [ngTemplateOutletContext]="{ node: item, depth: 0 }" />
       }
+    }
+    @if (!isSearchActive() && (hiddenCount() > 0 || revealedBatches() > 0)) {
+      <div class="case-drawer-list__more">
+        @if (hiddenCount() > 0) {
+          <button type="button" class="case-drawer-list__more-btn" (click)="showMoreRequested.emit()">
+            @if (displayItems().length === 0) {
+              {{ hiddenCount() }} older · last activity {{ lastActivity() }}
+            } @else {
+              Show {{ nextBatchSize() }} more
+            }
+          </button>
+        }
+        @if (revealedBatches() > 0) {
+          <button type="button" class="case-drawer-list__more-btn" (click)="showLessRequested.emit()">Show less</button>
+        }
+      </div>
     }
   </div>
 }
