@@ -36,4 +36,9 @@ data class AiProvider(
     val baseUrl: String? = null,
     val apiKey: String? = null,
     val headers: Map<String, String> = emptyMap(),
-) : Entity
+) : Entity {
+    /** Never prints [apiKey] nor the values of [headers] (some carry credentials); header names are kept. */
+    override fun toString(): String =
+        "AiProvider(id=$id, namespaceId=$namespaceId, userId=$userId, name=$name, apiType=$apiType, baseUrl=$baseUrl, " +
+            "apiKey=${if (apiKey.isNullOrEmpty()) "null" else "***"}, headers=${headers.keys.associateWith { "***" }})"
+}

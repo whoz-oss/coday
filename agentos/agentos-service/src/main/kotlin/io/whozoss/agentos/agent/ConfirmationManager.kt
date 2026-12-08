@@ -257,7 +257,7 @@ class ConfirmationManager(
                 logger.warn { "[ConfirmationManager] formulateQuestion returned blank, falling back to label" }
                 fallbackLabel
             } else {
-                logger.info { "[ConfirmationManager] formulated question='$extracted'" }
+                logger.debug { "[ConfirmationManager] formulated question='$extracted'" }
                 extracted
             }
         } catch (e: Exception) {

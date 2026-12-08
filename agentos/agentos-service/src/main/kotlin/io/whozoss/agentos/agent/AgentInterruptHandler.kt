@@ -242,7 +242,7 @@ suspend fun FlowCollector<CaseEvent>.emitInterruptAndFinishEvents(
         }
 
         is AgentInterrupt.AwaitAnswer -> {
-            logger.info { "[${agent.name}] awaiting user answer: ${e.question}" }
+            logger.debug { "[${agent.name}] awaiting user answer: ${e.question}" }
             emit(
                 QuestionEvent(
                     metadata = EntityMetadata(id = e.questionId),

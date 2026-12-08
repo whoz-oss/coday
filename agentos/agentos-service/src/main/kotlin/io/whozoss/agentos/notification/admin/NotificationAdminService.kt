@@ -145,7 +145,7 @@ class NotificationAdminService(
         val changed = changedFields(stored, merged, secrets)
         val cleared = request.clearSecrets.filter { it in secrets && stored.has(it) }
         logger.info {
-            "[NotificationAdmin] ${actor.externalId} updated channel '${id.value}': " +
+            "[NotificationAdmin] user ${actor.id} updated channel '${id.value}': " +
                 "enabled ${current?.enabled ?: true}->${updated.enabled}; " +
                 "fields changed: [${changed.joinToString()}]; secrets cleared: [${cleared.joinToString()}]"
         }
@@ -190,7 +190,7 @@ class NotificationAdminService(
 
         val defaultsLog = request.defaults.joinToString { "${it.channelId}=${it.enabled ?: "inherit"}" }
         logger.info {
-            "[NotificationAdmin] ${actor.externalId} updated type '${id.value}': " +
+            "[NotificationAdmin] user ${actor.id} updated type '${id.value}': " +
                 "enabled ${current?.enabled ?: true}->${updated.enabled}; defaults: [$defaultsLog]"
         }
         return configuration()
