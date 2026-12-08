@@ -42,6 +42,7 @@ import {
   AnswerEvent,
   Audio as AudioContent,
   Case,
+  CaseDebugExportService,
   CaseEvent,
   CaseStatusEvent,
   CaseUpdatedEvent,
@@ -86,6 +87,7 @@ import { MarkdownRendererService } from '../../services/markdown-renderer.servic
 import { AgentosCaseRefsDirective } from '../case-reference/agentos-case-refs.directive'
 import { caseReference } from '../../services/case-reference.utils'
 import { COPY_FEEDBACK_MS, copyText } from '../../services/clipboard.utils'
+import { downloadBlob } from '../../utils/download-text-file'
 import { DelegationCardComponent } from '../delegation/delegation-card/delegation-card.component'
 import { AgentActivityComponent } from '../agent-activity/agent-activity.component'
 import { AgentActivity, describeAgentActivity, toolActivityLabel } from '../agent-activity/agent-activity.models'
@@ -298,6 +300,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private awaitedSelectionRequest: string | null = null
 
   private readonly config = inject(Configuration)
+  private readonly debugExport = inject(CaseDebugExportService)
   protected readonly preferences = inject(USER_PREFERENCES_PORT)
   /** Whether the usage strip is shown (user preference; hidden by default on narrow screens). */
   protected readonly showUsage: Signal<boolean> = this.preferences.showUsage
@@ -763,6 +766,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         ? { key: 'usage', label: 'Hide usage', icon: 'visibility_off' }
         : { key: 'usage', label: 'Show usage', icon: 'bar_chart' },
       { key: 'copyId', label: 'Copy case ID', icon: 'content_copy' },
+      this.exportingDebug()
+        ? { key: 'debugExport', label: 'Preparing debug export…', icon: 'bug_report', disabled: true }
+        : { key: 'debugExport', label: 'Download debug export', icon: 'bug_report' },
     ]
     if (this.canContinue() && !guest) {
       common.push({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
@@ -791,6 +797,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       this.starToggled.emit({ id: this.caseId, starred: !this.activeCase()?.favorite })
     } else if (key === 'usage') this.preferences.setShowUsage(!this.showUsage())
     else if (key === 'copyId') this.copyCaseId()
+    else if (key === 'debugExport') this.downloadDebugExport()
     else if (key === 'continue') this.continueRequested.emit(this.caseId)
     else if (key === 'stop' && !this.isTerminal()) this.confirmingKill.set(true)
     else if (key === 'delete') this.confirmingDelete.set(true)
@@ -807,6 +814,37 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       clearTimeout(this.copyAnnouncementTimer)
       this.copyAnnouncementTimer = setTimeout(() => this.copyAnnouncement.set(''), COPY_FEEDBACK_MS)
     })
+  }
+
+  /** Whether the debug export is being prepared: its menu entry waits, so it cannot be asked twice. */
+  protected readonly exportingDebug = signal(false)
+
+  /**
+   * Downloads the debug export of the case: a ZIP with every stored event (tool calls included), the sub-cases the
+   * user may read and the agents that ran, for whoever investigates a failure. A failure is said under the composer.
+   */
+  private downloadDebugExport(): void {
+    if (this.exportingDebug()) return
+    this.exportingDebug.set(true)
+    this.sendError.set('')
+    this.debugExport
+      .download(this.caseId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ blob, fileName }) => {
+          this.exportingDebug.set(false)
+          downloadBlob(blob, fileName)
+        },
+        error: (err: { status?: number } | null) => {
+          this.exportingDebug.set(false)
+          const status = err?.status
+          this.sendError.set(
+            status
+              ? `The debug export could not be prepared (HTTP ${status}). Try again.`
+              : 'The debug export could not be prepared: the server could not be reached. Try again.'
+          )
+        },
+      })
   }
 
   /** The members request in flight, dropped when the chat moves to another case or asks again. */

@@ -21,6 +21,7 @@ import {
   AgentRunningEvent,
   AnswerEvent,
   Case,
+  CaseDebugExportService,
   CaseStatusEnum,
   Configuration,
   ExchangeFileEntryScopeEnum,
@@ -741,6 +742,7 @@ describe('CaseChatComponent — submit with attachments', () => {
             expect(ref.instance['caseMenuItems']().map((item: { key: string }) => item.key)).toEqual([
               'usage',
               'copyId',
+              'debugExport',
             ])
           } finally {
             ref.destroy()
@@ -3185,7 +3187,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     it('offers usage, Copy case ID, then labelled danger items for stop and delete', () => {
       const ref = makeComponent()
       const items = ref.instance['caseMenuItems']()
-      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'sep', 'stop', 'delete'])
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'debugExport', 'sep', 'stop', 'delete'])
       expect(
         items
           .filter((i: { variant?: string }) => i.variant !== 'separator')
@@ -3193,6 +3195,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       ).toEqual([
         ['usage', 'Hide usage'],
         ['copyId', 'Copy case ID'],
+        ['debugExport', 'Download debug export'],
         ['stop', 'Stop case'],
         ['delete', 'Delete case'],
       ])
@@ -3208,8 +3211,8 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       const items = ref.instance['caseMenuItems']()
 
-      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'continue', 'sep', 'stop', 'delete'])
-      expect(items[2]).toEqual({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'debugExport', 'continue', 'sep', 'stop', 'delete'])
+      expect(items[3]).toEqual({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
     })
 
     it('does not offer it by default, nor when the shell does not allow it', () => {
@@ -3268,14 +3271,14 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(setShowUsage).toHaveBeenLastCalledWith(true)
     })
 
-    it('offers a guest the usage and Copy case ID items only: no Continue, Stop nor Delete', () => {
+    it('offers a guest the usage, Copy case ID and debug export items only: no Continue, Stop nor Delete', () => {
       const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
       userState.currentUser.set({ id: 'u-0' } as User)
       const ref = makeComponent()
       ref.setInput('canContinue', true)
       ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
 
-      expect(keysOf(ref)).toEqual(['usage', 'copyId'])
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'debugExport'])
     })
 
     describe('Copy case ID', () => {
@@ -3316,6 +3319,61 @@ describe('CaseChatComponent — submit with attachments', () => {
         await Promise.resolve()
 
         expect(writeText).toHaveBeenCalledWith('agentos://case/c-1')
+      })
+    })
+
+    describe('Download debug export', () => {
+      let createObjectURL: jest.Mock
+      let clicked: HTMLAnchorElement[]
+
+      beforeEach(() => {
+        clicked = []
+        // jsdom implements neither createObjectURL nor revokeObjectURL.
+        createObjectURL = jest.fn(() => 'blob:http://localhost/debug-export')
+        Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL })
+        Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: jest.fn() })
+        jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+          clicked.push(this)
+        })
+      })
+
+      afterEach(() => jest.restoreAllMocks())
+
+      it('downloads the archive under the name the server gave it, and is offered again once done', () => {
+        const pending = new Subject<{ blob: Blob; fileName: string }>()
+        const download = jest.spyOn(TestBed.inject(CaseDebugExportService), 'download').mockReturnValue(pending)
+        const ref = makeComponent()
+
+        ref.instance['onCaseMenuAction']('debugExport')
+
+        expect(download).toHaveBeenCalledWith('c-1')
+        const waiting = ref.instance['caseMenuItems']().find((i: { key: string }) => i.key === 'debugExport')
+        expect(waiting).toEqual(expect.objectContaining({ label: 'Preparing debug export…', disabled: true }))
+        // A second click while it is prepared asks nothing more.
+        ref.instance['onCaseMenuAction']('debugExport')
+        expect(download).toHaveBeenCalledTimes(1)
+
+        pending.next({ blob: new Blob(['zip'], { type: 'application/zip' }), fileName: 'agentos-case-c-1-debug.zip' })
+        pending.complete()
+
+        expect(clicked.map((anchor) => anchor.download)).toEqual(['agentos-case-c-1-debug.zip'])
+        const ready = ref.instance['caseMenuItems']().find((i: { key: string }) => i.key === 'debugExport')
+        expect(ready).toEqual({ key: 'debugExport', label: 'Download debug export', icon: 'bug_report' })
+        expect(ref.instance['confirmingKill']()).toBe(false)
+        expect(ref.instance['confirmingDelete']()).toBe(false)
+      })
+
+      it('says under the composer that the export failed, with the status', () => {
+        jest
+          .spyOn(TestBed.inject(CaseDebugExportService), 'download')
+          .mockReturnValue(throwError(() => ({ status: 500 })))
+        const ref = makeComponent()
+
+        ref.instance['onCaseMenuAction']('debugExport')
+
+        expect(ref.instance['sendError']()).toBe('The debug export could not be prepared (HTTP 500). Try again.')
+        expect(clicked).toEqual([])
+        expect(ref.instance['exportingDebug']()).toBe(false)
       })
     })
 
@@ -3570,6 +3628,7 @@ describe('CaseChatComponent — submit with attachments', () => {
           'sep',
           'usage',
           'copyId',
+          'debugExport',
           'continue',
           'sep',
           'stop',
@@ -3614,7 +3673,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         ref.instance['memberCount'].set(2)
 
         expect(ref.instance['isGuest']()).toBe(true)
-        expect(keysOf(ref)).toEqual(['files', 'favorite', 'sep', 'usage', 'copyId'])
+        expect(keysOf(ref)).toEqual(['files', 'favorite', 'sep', 'usage', 'copyId', 'debugExport'])
       } finally {
         ref.destroy()
       }
