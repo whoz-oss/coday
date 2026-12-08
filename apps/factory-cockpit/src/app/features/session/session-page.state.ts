@@ -26,6 +26,7 @@ export class SessionPageState {
     const selection = this.selection()
     if (!selection) return session.phase
     if (selection.kind === 'launch_request') return session.launchRequest
+    if (selection.kind === 'human_wait') return session.phaseByWaitId?.get(selection.waitId ?? '')
     // An outcome ledger selection is more specific than its linked agent attempt.
     if (selection.executionId) return session.phaseByExecutionId?.get(selection.executionId)
     if (selection.attemptId) return session.phaseByAttemptId?.get(selection.attemptId)
@@ -48,7 +49,7 @@ export class SessionPageState {
     if (!session) return []
     const selection = this.selection()
     if (!selection) return session.events
-    if (selection.kind === 'launch_request') return []
+    if (selection.kind === 'launch_request' || selection.kind === 'human_wait') return []
     if (selection.executionId) {
       return session.eventsByExecutionId ? (session.eventsByExecutionId.get(selection.executionId) ?? []) : null
     }
@@ -109,23 +110,23 @@ export class SessionPageState {
     const selection = this.selection()
     if (!session || !selection) return
     const blocks = session.lanes.flatMap((lane) => [lane.request, ...lane.blocks]).filter(Boolean) as TimelineBlock[]
-    const stillExists = blocks.some((block) =>
-      selection.kind === 'launch_request'
-        ? block.kind === 'launch_request'
-        : selection.executionId
-          ? block.executionId === selection.executionId
-          : selection.attemptId
-            ? block.attemptId === selection.attemptId
-            : (block.stepId ?? block.label) === selection.stepId && !block.attemptId && !block.executionId
-    )
+    const stillExists = blocks.some((block) => {
+      if (selection.kind === 'human_wait') return block.kind === 'human_wait' && block.waitId === selection.waitId
+      if (block.kind === 'human_wait') return false
+      if (selection.kind === 'launch_request') return block.kind === 'launch_request'
+      if (selection.executionId) return block.executionId === selection.executionId
+      if (selection.attemptId) return block.attemptId === selection.attemptId
+      return (block.stepId ?? block.label) === selection.stepId && !block.attemptId && !block.executionId
+    })
     if (
       stillExists ||
-      (!selection.attemptId &&
+      (selection.kind !== 'human_wait' &&
+        !selection.attemptId &&
         !selection.executionId &&
         session.routingSteps?.some((step) => step.id === selection.stepId))
     )
       return
-    const fallback = blocks[0]
+    const fallback = blocks.find((block) => block.kind !== 'human_wait') ?? blocks[0]
     if (fallback) this.selectBlock(fallback)
     else this.selection.set(null)
   }
@@ -133,6 +134,10 @@ export class SessionPageState {
   selectBlock(block: TimelineBlock): void {
     this.selectionPinnedByUser.set(true)
     const selection: BlockSelection = { stepId: block.stepId ?? block.label }
+    if (block.kind === 'human_wait') {
+      this.selection.set({ ...selection, kind: 'human_wait', waitId: block.waitId, caseId: block.caseId })
+      return
+    }
     if (block.kind === 'launch_request') selection.kind = 'launch_request'
     if (block.attemptId) selection.attemptId = block.attemptId
     if (block.caseId) selection.caseId = block.caseId

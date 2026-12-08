@@ -416,6 +416,11 @@ class DefaultAgentOsExecutionAdapter(
             .filter { it.caseId == caseId && !it.isTransient() }
     }
 
+    override fun persistedEventsAs(caseId: String, readerUserId: String): List<CaseEventView> {
+        require(readerUserId.isNotBlank()) { "readerUserId must not be blank" }
+        return listEvents(caseId, readerUserId).filter { it.caseId == caseId && !it.isTransient() }
+    }
+
     override fun interrupt(caseId: String, reason: String) {
         interrupt(caseId, reason, null)
     }

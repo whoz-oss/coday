@@ -648,6 +648,28 @@ class DefaultAgentOsExecutionAdapterTest {
     ]"""
 
     @Test
+    fun `persistedEventsAs reads cold history as the reader and filters foreign and transient events`() {
+        val (adapter, server) = build()
+        server.expect(requestTo(eventsUrl)).andExpect(header("X-External-User-Id", "reader-1"))
+            .andRespond(withSuccess(persistedEventsJson, MediaType.APPLICATION_JSON))
+
+        assertThat(adapter.persistedEventsAs("case-1", "reader-1").map { it.eventId })
+            .containsExactly("old", "base", "fresh-run", "fresh-idle")
+        server.verify()
+    }
+
+    @Test
+    fun `persistedEventsAs surfaces a case access refusal`() {
+        val (adapter, server) = build()
+        server.expect(requestTo(eventsUrl)).andExpect(header("X-External-User-Id", "reader-1"))
+            .andRespond(withStatus(HttpStatus.FORBIDDEN))
+
+        assertThatThrownBy { adapter.persistedEventsAs("case-1", "reader-1") }
+            .isInstanceOf(org.springframework.web.client.HttpClientErrorException.Forbidden::class.java)
+        server.verify()
+    }
+
+    @Test
     fun `persistedTurnEvents with a positioned baseline drops the covered, transient and foreign events`() {
         val store = HighWaterMarkStore()
         val builder = RestClient.builder()

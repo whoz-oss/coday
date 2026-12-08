@@ -188,8 +188,15 @@ export type TimelineStepStatus =
 export interface TimelineBlock {
   label: string
   subCase?: boolean
-  /** Identifies the real run-creation request independently from workflow steps. */
-  kind?: 'launch_request'
+  /** Identifies an observability block independently from workflow steps. */
+  kind?: 'launch_request' | 'human_wait'
+  waitId?: string
+  waitState?: HumanWaitState
+  waitUnconfirmed?: boolean
+  waitEndRecorded?: boolean
+  question?: string
+  stackIndex?: number
+  stackSize?: number
   /**
    * Stable step id (source step, not the attempt-suffixed composite id).
    * Used as the selection key so clicking any attempt of the same step
@@ -335,8 +342,9 @@ export interface CorrectionCycle {
  * user clicked an older retry bar.
  */
 export interface BlockSelection {
-  /** Distinguishes the run-creation request from workflow step selections. */
-  kind?: 'launch_request'
+  /** Distinguishes observability selections from workflow step selections. */
+  kind?: 'launch_request' | 'human_wait'
+  waitId?: string
   /** Stable selection id — used as the panel key and SSE-refresh anchor. */
   stepId: string
   /** Specific attempt id of the clicked block, when known. */
@@ -401,6 +409,30 @@ export interface PhaseDetail {
   /** The attempts read failed; retained attempts may therefore be stale. */
   attemptsLoadError?: string
   sections: PhaseSection[]
+}
+
+export type HumanWaitState = 'waiting' | 'answered' | 'interrupted'
+
+export interface HumanWait {
+  questionEventId: string
+  caseId: string
+  attemptId: string
+  attemptNumber: number
+  stepId: string
+  executionId?: string
+  agentName: string
+  questionType: string
+  question: string
+  startedAt: string
+  endedAt?: string
+  state: HumanWaitState
+  answerEventId?: string
+}
+
+export interface HumanWaitsResult {
+  waits: HumanWait[]
+  unreadableCaseIds: string[]
+  fetchedAt: string
 }
 
 export type AgentQuestionType = 'FREE_TEXT' | 'SINGLE_CHOICE' | 'OPEN_CHOICE' | string
@@ -693,6 +725,9 @@ export interface SessionDetail {
   blockers?: WorkflowBlocker[]
   /** Active durable AgentOS queryUser questions projected for this workflow. */
   agentQuestions?: AgentQuestion[]
+  humanWaits?: HumanWait[]
+  humanWaitsUnreadableCaseIds?: string[]
+  phaseByWaitId?: Map<string, PhaseDetail>
   /** Read failure of the question projection; case metadata enables a safe fallback link. */
   agentQuestionsError?: {
     code: string

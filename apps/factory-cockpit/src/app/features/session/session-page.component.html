@@ -279,6 +279,12 @@
       (blockSelect)="selectBlock($event)"
     />
 
+    @if (s.humanWaitsUnreadableCaseIds?.length; as count) {
+      <p class="sf-muted timeline-note" data-human-waits-incomplete>
+        Some human waits are not shown: you cannot read {{ count }} case(s) of this run in AgentOS.
+      </p>
+    }
+
     <!-- Phase detail + events -->
     <div class="bottom">
       @if (selectedPhase(); as phase) {

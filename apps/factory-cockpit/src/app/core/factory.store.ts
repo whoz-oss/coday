@@ -39,6 +39,7 @@ import {
 } from './mappers'
 import {
   AgentQuestion,
+  HumanWaitsResult,
   CaseCost,
   CostSummary,
   CorrectionDecision,
@@ -253,7 +254,10 @@ export class FactoryStore implements OnDestroy {
       timer(4000, 4000).subscribe(() => {
         if (this.selectedWorkflowId) {
           const current = this.sessions().get(this.selectedWorkflowId)
-          if (current && (current.status === 'running' || current.status === 'queued')) {
+          if (
+            current &&
+            (current.status === 'running' || current.status === 'queued' || this.needsHumanWaitRetry(current.id))
+          ) {
             this.refreshSelectedSession()
           }
         }
@@ -714,7 +718,9 @@ export class FactoryStore implements OnDestroy {
         existing?.attempts,
         existing?.actions,
         existing?.agentQuestions,
-        existing?.attemptsLoadError
+        existing?.attemptsLoadError,
+        existing?.humanWaits,
+        (existing?.humanWaitsFailures ?? 0) > 0
       )
       detail.caseCostsByCaseId = caseCostsOf(existing)
       if (existing?.agentQuestionsError) detail.agentQuestionsError = existing.agentQuestionsError
@@ -767,6 +773,14 @@ export class FactoryStore implements OnDestroy {
 
   private workflowSnapshot(workflowId: string): unknown | undefined {
     return this.workflows().find((item) => workflowIdOf(item) === workflowId)
+  }
+
+  private needsHumanWaitRetry(workflowId: string): boolean {
+    const cached = this.enrichment.get(workflowId)
+    return (
+      (cached?.humanWaitsFailures ?? 0) < 15 &&
+      (cached?.humanWaits?.waits.some((wait) => wait.state === 'waiting') ?? false)
+    )
   }
 
   private refreshSelectedSession(): void {
@@ -878,7 +892,15 @@ export class FactoryStore implements OnDestroy {
         )
       : optional(metrics).pipe(map((payload) => (payload === undefined ? {} : { metrics: payload })))
 
+    const humanWaitsPartial: Observable<EnrichmentPartial> = detail
+      ? this.api.getHumanWaits(id, namespaceId).pipe(
+          map((humanWaits) => ({ humanWaits, humanWaitsFailures: 0 })),
+          catchError(() => of({ humanWaitsFailures: (this.enrichment.get(id)?.humanWaitsFailures ?? 0) + 1 }))
+        )
+      : of({})
+
     return forkJoin({
+      humanWaitsPartial,
       timing: optional(this.api.getTiming(id, namespaceId)),
       evidence: optional(this.api.getEvidence(id, namespaceId)),
       metricsPartial,
@@ -903,10 +925,11 @@ export class FactoryStore implements OnDestroy {
         const attemptResult = result.attempts as { attempts?: unknown; attemptsLoadError?: string } | undefined
         const partial = Object.fromEntries(
           Object.entries(result).filter(
-            ([key, value]) => key !== 'attempts' && key !== 'metricsPartial' && value !== undefined
+            ([key, value]) =>
+              key !== 'attempts' && key !== 'metricsPartial' && key !== 'humanWaitsPartial' && value !== undefined
           )
         ) as Parameters<typeof merge>[0]
-        Object.assign(partial, result.metricsPartial)
+        Object.assign(partial, result.metricsPartial, result.humanWaitsPartial)
         if (attemptResult?.attempts !== undefined) {
           partial.attempts = attemptResult.attempts
           // A successful retry clears a previous stale-attempt warning.
@@ -949,7 +972,9 @@ export class FactoryStore implements OnDestroy {
       next.attempts,
       next.actions,
       next.agentQuestions,
-      next.attemptsLoadError
+      next.attemptsLoadError,
+      next.humanWaits,
+      (next.humanWaitsFailures ?? 0) > 0
     )
     detail.caseCostsByCaseId = caseCostsOf(next)
     if (next.agentQuestionsError) detail.agentQuestionsError = next.agentQuestionsError
@@ -1700,6 +1725,8 @@ interface EnrichmentPartial {
   attemptsLoadError?: string
   actions?: GetActionsResponse
   agentQuestions?: AgentQuestion[]
+  humanWaits?: HumanWaitsResult
+  humanWaitsFailures?: number
   agentQuestionsError?: SessionDetail['agentQuestionsError']
 }
 
