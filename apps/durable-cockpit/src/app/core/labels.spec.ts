@@ -1,4 +1,4 @@
-import { ACTION_LABELS, STATUS_LABELS, watchStatusLabel } from './labels'
+import { ACTION_LABELS, STATUS_LABELS, slotLabel, watchStatusLabel } from './labels'
 import { IncidentStatus } from './models'
 
 describe('labels of the readiness analysis', () => {
@@ -61,5 +61,30 @@ describe('watchStatusLabel', () => {
     expect(watchStatusLabel('RESOLVED', 'FACTORY_RUNS')).toBe('Completed')
     expect(watchStatusLabel('RESOLVED', 'JIRA')).toBe('Resolved')
     expect(watchStatusLabel('RESOLVED', 'GITHUB_ACTIONS')).toBe('Resolved')
+  })
+})
+
+describe('slotLabel', () => {
+  // The service names a slot after its start in UTC.
+  it('reads a winter slot in Europe/Paris one hour after UTC, zone named', () => {
+    expect(slotLabel('20240115T1315', 'Europe/Paris')).toBe('15/01 14:15 GMT+1')
+  })
+
+  it('reads a summer slot in Europe/Paris two hours after UTC, zone named', () => {
+    expect(slotLabel('20240715T1215', 'Europe/Paris')).toBe('15/07 14:15 GMT+2')
+  })
+
+  it('keeps UTC as UTC, and says so', () => {
+    expect(slotLabel('20240115T1315', 'UTC')).toBe('15/01 13:15 UTC')
+  })
+
+  it('moves the date when the zone crosses midnight', () => {
+    expect(slotLabel('20240115T2345', 'Europe/Paris')).toBe('16/01 00:45 GMT+1')
+  })
+
+  it('returns a slot that is not of the expected shape, or not a date, as it is', () => {
+    expect(slotLabel('', 'UTC')).toBe('')
+    expect(slotLabel('not-a-slot', 'UTC')).toBe('not-a-slot')
+    expect(slotLabel('20241345T2561', 'UTC')).toBe('20241345T2561')
   })
 })

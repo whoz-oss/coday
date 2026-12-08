@@ -3,6 +3,7 @@ import { HttpClient, HttpHeaders } from '@angular/common/http'
 import { BehaviorSubject, EMPTY, Observable, Subscription, catchError, switchMap, tap } from 'rxjs'
 import { RunEvent } from './models'
 import { generateCorrelationId } from './factory-api.service'
+import { formatClock } from './mappers/utils'
 
 /**
  * Origin used to prefix AgentOS API calls (`/api/agentos/api/case-events/*`, `/api/cases/*`).
@@ -75,28 +76,11 @@ export interface AgentOsCaseEvent {
 }
 
 /**
- * Format an ISO-8601 timestamp as HH:mm:ss in UTC.
- *
- * UTC is used deliberately: AgentOS timestamps are always UTC ISO-8601 strings,
- * and using local time would produce runner-dependent values in tests.
- * Returns `'--:--:--'` for invalid or absent values.
- */
-function formatClock(iso: string | undefined): string {
-  if (!iso) return '--:--:--'
-  try {
-    const d = new Date(iso)
-    if (isNaN(d.getTime())) return '--:--:--'
-    const hh = String(d.getUTCHours()).padStart(2, '0')
-    const mm = String(d.getUTCMinutes()).padStart(2, '0')
-    const ss = String(d.getUTCSeconds()).padStart(2, '0')
-    return `${hh}:${mm}:${ss}`
-  } catch {
-    return '--:--:--'
-  }
-}
-
-/**
  * Map one {@link AgentOsCaseEvent} to a {@link RunEvent} for the event log.
+ *
+ * The timestamp of an AgentOS event is a UTC ISO-8601 instant; `RunEvent.time` is its HH:mm:ss clock in the time zone of
+ * the browser (see `formatClock`, the same clock as the Factory evidence events; the event log names the zone in its
+ * header). `'--:--:--'` for an absent or invalid timestamp.
  *
  * Returns `null` for event types that carry no useful display text
  * (TextChunkEvent, AgentFinishedEvent, AgentRunningEvent, CaseStatusEvent).

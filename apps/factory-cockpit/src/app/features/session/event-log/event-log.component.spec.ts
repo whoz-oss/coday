@@ -72,4 +72,13 @@ describe('EventLogComponent code diagnostics', () => {
     expect(fixture.nativeElement.querySelector('.ev-diagnostic-button')).toBeNull()
     expect(open).not.toHaveBeenCalled()
   })
+
+  it('names the time zone the event clock is read in, once in the header and not on each row', async () => {
+    const fixture = await render([{ time: '10:00:00', type: 'log', text: 'plain event' }])
+    // The jest config pins the zone of the machine to UTC.
+    const zone = fixture.nativeElement.querySelector('.zone-label') as HTMLElement
+    expect(zone.textContent?.trim()).toBe('UTC')
+    expect(zone.getAttribute('title')).toContain('UTC')
+    expect(fixture.nativeElement.querySelector('.ev .time')?.textContent?.trim()).toBe('10:00:00')
+  })
 })
