@@ -52,7 +52,11 @@ internal class McpGmailGateway(private val gmail: McpClient, private val account
         val args = nodes.objectNode().put("subject", subject).put("body", body)
         args.putArray("to").apply { to.forEach { add(it) } }
         if (cc.isNotEmpty()) args.putArray("cc").apply { cc.forEach { add(it) } }
-        return RestClient.text(gmail.call("create_draft", args), "id")
+        val created = gmail.call("create_draft", args)
+        // The draft may exist even when its answer is unexpected: say so, rather than a bare error.
+        return created.get("id")?.takeIf { it.isTextual && it.textValue().isNotBlank() }?.textValue()
+            ?: created.path("draft").get("id")?.takeIf { it.isTextual && it.textValue().isNotBlank() }?.textValue()
+            ?: throw Refusal("UPSTREAM_ERROR", reason = "create_draft: unexpected answer, check the drafts in Gmail")
     }
 
     override fun accountAddress(): String = account()

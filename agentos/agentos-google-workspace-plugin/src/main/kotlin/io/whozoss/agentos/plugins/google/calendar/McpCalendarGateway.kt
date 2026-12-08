@@ -3,6 +3,7 @@ package io.whozoss.agentos.plugins.google.calendar
 import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import io.whozoss.agentos.plugins.google.GooglePolicy
 import io.whozoss.agentos.plugins.google.Page
+import io.whozoss.agentos.plugins.google.Refusal
 import io.whozoss.agentos.plugins.google.RestClient
 import io.whozoss.agentos.plugins.google.mcp.McpClient
 import java.time.Instant
@@ -35,7 +36,9 @@ internal class McpCalendarGateway(private val mcp: McpClient) : CalendarGateway 
         calendarEventOf(mcp.call("get_event", nodes.objectNode().put("eventId", eventId).put("calendarId", calendarId)))
 
     override fun create(event: NewCalendarEvent): CreatedCalendarEvent {
-        val args = nodes.objectNode().put("calendarId", event.calendarId).put("summary", event.summary)
+        val args = nodes.objectNode().put("summary", event.summary)
+        // The primary calendar is the default of create_event, which documents calendarId as an email address.
+        if (event.calendarId != GooglePolicy.MY_CALENDAR) args.put("calendarId", event.calendarId)
         event.description?.let { args.put("description", it) }
         event.location?.let { args.put("location", it) }
         // An all-day event: midnight to midnight, the end being the day after the last day, as for the REST API.
@@ -43,11 +46,14 @@ internal class McpCalendarGateway(private val mcp: McpClient) : CalendarGateway 
         args.put("startTime", start(event.start)).put("endTime", start(event.end))
         if (allDay) args.put("allDay", true)
         event.start.timeZone?.let { args.put("timeZone", it) }
-        args.putArray("attendees").apply { event.attendees.forEach { addObject().put("email", it) } }
+        if (event.attendees.isNotEmpty()) args.putArray("attendees").apply { event.attendees.forEach { addObject().put("email", it) } }
         args.putObject("guestPermissions").put("guestsCanModify", false).put("guestsCanInviteOthers", false)
         args.put("notificationLevel", if (event.attendees.isEmpty()) "NONE" else "ALL")
         // Default reminders and no Meet link are the defaults of create_event: nothing is sent for them.
-        return createdEventOf(mcp.call("create_event", args))
+        val created = mcp.call("create_event", args)
+        return runCatching { createdEventOf(created) }.getOrElse {
+            throw Refusal("UPSTREAM_ERROR", reason = "create_event: unexpected answer, check the calendar")
+        }
     }
 
     /** The summary of the event list of the primary calendar is the address of its owner, as with the REST API. */

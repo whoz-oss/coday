@@ -123,7 +123,7 @@ internal class GoogleWriter(
         if (allowed.isEmpty()) return null
         // A failed lookup keeps its own code (HTTP status included); only an answer that is not an address is UPSTREAM_ERROR.
         val connected = fetch()
-        val (_, domain) = runCatching { address(connected) }.getOrElse { throw Refusal("UPSTREAM_ERROR") }
+        val (_, domain) = runCatching { address(connected) }.getOrElse { throw Refusal("UPSTREAM_ERROR", reason = "the connected account has no readable address") }
         requireGoverned(domain in allowed, reason = "the connected Google account is not in an allowed domain")
         return domain
     }
