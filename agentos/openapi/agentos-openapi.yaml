@@ -2563,6 +2563,33 @@ paths:
       summary: Continue a case in a new case
       tags:
       - case-continuation-controller
+  /api/cases/{id}/debug-export:
+    get:
+      description: "A ZIP archive with the case and the sub-cases the caller may read:\
+        \ every stored event (complete, one JSON record per line, and as a readable\
+        \ timeline), the usage records, the anomalies found (warnings, errors, failed\
+        \ tool calls, tool round limits, sub-cases that did not succeed), and the\
+        \ agents that ran with their resolved prompt and tool schemas and their integrations,\
+        \ credentials masked."
+      operationId: debugExportCaseDebugExport
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: byte
+          description: OK
+      summary: Download the debug export of a case
+      tags:
+      - case-debug-export-controller
   /api/cases/{id}/model:
     put:
       description: "PUT /api/cases/{id}/model — set the case-level override of the\
