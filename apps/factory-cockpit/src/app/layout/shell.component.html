@@ -53,9 +53,72 @@
     </mat-slide-toggle>
   }
 
-  <ds-theme-picker />
+  <button
+    type="button"
+    class="user-trigger"
+    data-user-menu
+    [matMenuTriggerFor]="userMenu"
+    [attr.aria-label]="userMenuLabel()"
+  >
+    @if (user.hasIdentity()) {
+      <span class="avatar" data-user-avatar><ds-avatar [src]="user.avatarUrl()" [initials]="user.initials()" /></span>
+      @if (!handset() && user.firstName()) {
+        <span class="user-first-name" data-user-first-name>{{ user.firstName() }}</span>
+      }
+    } @else {
+      <span class="avatar avatar--neutral" data-user-neutral><mat-icon aria-hidden="true">person</mat-icon></span>
+    }
+  </button>
+  <mat-menu #userMenu="matMenu" xPosition="before" class="sf-user-menu">
+    @if (user.hasIdentity()) {
+      <div class="sf-user-menu__identity" data-user-identity>
+        <span class="sf-user-menu__avatar"><ds-avatar [src]="user.avatarUrl()" [initials]="user.initials()" /></span>
+        <span class="sf-user-menu__text">
+          <strong class="sf-user-menu__name" data-user-name>{{ displayName() }}</strong>
+          @if (user.fullName() && user.email()) {
+            <span class="sf-user-menu__email" data-user-email>{{ user.email() }}</span>
+          }
+        </span>
+      </div>
+      <mat-divider />
+    }
 
-  <span class="avatar" aria-label="Benjamin Valdes">BV</span>
+    <div class="sf-user-menu__label">Mode</div>
+    @for (m of modes; track m.id) {
+      <button
+        mat-menu-item
+        type="button"
+        role="menuitemradio"
+        [attr.aria-checked]="themes.theme().mode === m.id"
+        [attr.data-mode]="m.id"
+        (click)="setMode(m.id)"
+      >
+        <mat-icon aria-hidden="true">{{ m.icon }}</mat-icon>
+        <span>{{ m.label }}</span>
+        @if (themes.theme().mode === m.id) {
+          <mat-icon class="sf-user-menu__check" aria-hidden="true">check</mat-icon>
+        }
+      </button>
+    }
+
+    <mat-divider />
+    <div class="sf-user-menu__label">Theme</div>
+    @for (v of variants; track v.id) {
+      <button
+        mat-menu-item
+        type="button"
+        role="menuitemradio"
+        [attr.aria-checked]="themes.theme().variant === v.id"
+        [attr.data-variant]="v.id"
+        (click)="setVariant(v.id)"
+      >
+        <span>{{ v.label }}</span>
+        @if (themes.theme().variant === v.id) {
+          <mat-icon class="sf-user-menu__check" aria-hidden="true">check</mat-icon>
+        }
+      </button>
+    }
+  </mat-menu>
 </mat-toolbar>
 
 <mat-sidenav-container class="body">
