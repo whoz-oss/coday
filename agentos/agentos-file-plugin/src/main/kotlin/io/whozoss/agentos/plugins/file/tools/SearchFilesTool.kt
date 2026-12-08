@@ -42,6 +42,7 @@ import kotlin.io.path.pathString
  * files and directories and `node_modules`. ripgrep also skips git-ignored files, the fallback does not.
  *
  * @param ripgrep the ripgrep executable, or null to always use the NIO search (for tests).
+ * @param ripgrepTimeoutSeconds how long ripgrep may run: past it, the search times out, with no fallback.
  * @param readMaxSizeBytes the largest file read whole, the `readMaxSizeMb` of [ReadFileTool]: to recover a line
  *   ripgrep cut, and by the NIO search, which skips larger files.
  */
@@ -51,9 +52,19 @@ class SearchFilesTool(
     private val denyPatterns: List<String> = SensitiveFilePatterns.DEFAULT_PATTERNS,
     private val ripgrep: String? = "rg",
     private val readMaxSizeBytes: Long = DEFAULT_READ_MAX_SIZE,
+    private val ripgrepTimeoutSeconds: Long = RIPGREP_TIMEOUT,
 ) : StandardTool<SearchFilesTool.Input> {
+    /**
+     * ripgrep ran out of time. Not a reason to fall back to the NIO search, which would read the same tree slower and
+     * after the call's own timeout, for a result nobody receives.
+     */
+    private class RipgrepTimeout : RuntimeException()
+
     companion object : KLogging() {
         private const val IO_TIMEOUT = 30L
+
+        /** Under [IO_TIMEOUT], so that ripgrep's own timeout, with its hint, is the one the model gets. */
+        private const val RIPGREP_TIMEOUT = 25L
 
         /** Matching lines of one call: where they are, not the files around them. */
         const val MAX_MATCHES = 100
@@ -89,8 +100,12 @@ class SearchFilesTool(
 
         /** Said after an empty content search, so that an absence is not concluded from files that were not read. */
         private const val NOT_SEARCHED =
-            " Hidden files and directories and node_modules were not searched: pass a path inside them, or a " +
-                "fileName starting with \".\", to search them."
+            " Hidden files and directories, node_modules and git-ignored files were not searched: pass a path " +
+                "inside them to search them, or a fileName starting with \".\" for hidden files."
+
+        /** "call again with offset=N for the next ones, or ", when N is an offset the tool accepts. */
+        private fun nextPage(end: Int): String =
+            if (end <= MAX_OFFSET) "call again with offset=$end for the next ones, or " else ""
 
         /** Orders paths directory by directory, then by name. */
         private val BY_PATH: Comparator<String> =
@@ -115,8 +130,8 @@ class SearchFilesTool(
         glob on the whole name ("*.spec.ts", "*.{ts,tsx}").
         With fileContent: returns each matching line as "path:line:text" (literal text, case-insensitive), sorted by
         path, at most $MAX_MATCHES lines. A long line is cut around the match, with its length and the match position
-        for readFile's startChar. Hidden files and node_modules are searched only for a fileName starting with "."
-        or a path inside them. Read around a match with readFile.
+        for readFile's startChar. Hidden files are searched only for a fileName starting with "."; node_modules
+        and git-ignored files only for a path inside them. Read around a match with readFile.
         With fileName only: returns the matching paths, at most $MAX_PATHS.
         When results are cut, a [truncated] notice gives the totals and the files not shown: pass "offset" to see the
         next results, or narrow the search with path, fileTypes, fileName or a more specific fileContent.
@@ -197,6 +212,11 @@ class SearchFilesTool(
                 "Search timed out after ${IO_TIMEOUT} seconds",
                 errorType = "TIMEOUT",
                 errorMessage = e.message,
+            )
+        } catch (e: RipgrepTimeout) {
+            ToolExecutionResult.error(
+                "Search timed out after $ripgrepTimeoutSeconds seconds: narrow it with path, fileTypes or fileName",
+                errorType = "TIMEOUT",
             )
         } catch (e: IllegalArgumentException) {
             ToolExecutionResult.error(
@@ -399,12 +419,16 @@ class SearchFilesTool(
                     }
                 }
 
-            val completed = started.waitFor(IO_TIMEOUT, TimeUnit.SECONDS)
+            val completed = started.waitFor(ripgrepTimeoutSeconds, TimeUnit.SECONDS)
             if (!completed) {
                 started.destroyForcibly()
-                throw TimeoutException("Ripgrep timeout after ${IO_TIMEOUT}s")
+                throw RipgrepTimeout()
             }
-            stdout.get(IO_TIMEOUT, TimeUnit.SECONDS)
+            try {
+                stdout.get(ripgrepTimeoutSeconds, TimeUnit.SECONDS)
+            } catch (e: TimeoutException) {
+                throw RipgrepTimeout()
+            }
 
             // 2 is also what ripgrep returns after an unreadable file or directory: what it found elsewhere stands.
             val exit = started.exitValue()
@@ -419,6 +443,9 @@ class SearchFilesTool(
                     null
                 }
             }
+        } catch (e: RipgrepTimeout) {
+            logger.info { "Ripgrep timed out after ${ripgrepTimeoutSeconds}s" }
+            throw e
         } catch (e: Exception) {
             logger.info { "Ripgrep not available (${e.message}), falling back to NIO" }
             null
@@ -555,8 +582,7 @@ class SearchFilesTool(
         return when {
             end < files.size ->
                 "$shown\n[truncated] ${files.size} matching files; ${offset + 1}-$end are shown, " +
-                    "call again with offset=$end for the next ones, " +
-                    "or narrow the search with path, fileTypes or a more specific fileName."
+                    nextPage(end) + "narrow the search with path, fileTypes or a more specific fileName."
             offset > 0 -> "$shown\n[paths ${offset + 1}-$end of ${files.size}]"
             else -> shown
         }
@@ -683,10 +709,10 @@ class SearchFilesTool(
             val listed = after.take(MAX_PATHS)
             val more = if (after.size > MAX_PATHS) "\n... and ${after.size - MAX_PATHS} more files" else ""
             return shown.joinToString("\n") +
-                "\n[truncated] $total matching lines in ${files.size} files; ${offset + 1}-$end are shown, " +
-                "call again with offset=$end for the next ones. Files with lines after these:\n" +
-                listed.joinToString("\n") + more +
-                "\nOr narrow the search with path, fileTypes, fileName or a more specific fileContent."
+                "\n[truncated] $total matching lines in ${files.size} files; ${offset + 1}-$end are shown. " +
+                "Files with lines after these:\n" + listed.joinToString("\n") + more + "\n" +
+                (nextPage(end) + "narrow the search with path, fileTypes, fileName or a more specific fileContent.")
+                    .replaceFirstChar { it.uppercase() }
         }
 
         private fun linesWord(count: Int): String = if (count == 1) "line" else "lines"
