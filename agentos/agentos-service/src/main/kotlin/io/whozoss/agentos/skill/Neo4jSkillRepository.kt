@@ -21,7 +21,7 @@ open class Neo4jSkillRepository(
     @Transactional
     open override fun save(entity: Skill): Skill =
         neo4jRepository
-            .save(SkillNode.fromDomain(entity))
+            .save(SkillNode.fromDomain(entity).overRemovedNode())
             .also { savedNode ->
                 entity.namespaceId?.let { nsId ->
                     childLinkService.link("Skill", savedNode.id, "Namespace", nsId.toString())
@@ -109,6 +109,17 @@ open class Neo4jSkillRepository(
         logger.debug { "[Neo4jSkillRepository] Soft-deleted ${active.size} skills under namespace $parentId" }
         return active.size
     }
+
+    /**
+     * Saves a skill file again over the removed node of its deleted database copy, which holds its id:
+     * see `Neo4jAgentConfigRepository.overRemovedNode`.
+     */
+    private fun SkillNode.overRemovedNode(): SkillNode =
+        if (version != null) {
+            this
+        } else {
+            neo4jRepository.findByIdOrNull(id)?.takeIf { it.removed == true }?.let { copy(version = it.version) } ?: this
+        }
 
     companion object : KLogging()
 }

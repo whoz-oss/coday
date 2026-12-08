@@ -32,7 +32,7 @@ open class Neo4jPromptRepository(
     @Transactional
     open override fun save(entity: Prompt): Prompt =
         neo4jRepository
-            .save(PromptNode.fromDomain(entity, objectMapper))
+            .save(PromptNode.fromDomain(entity, objectMapper).overRemovedNode())
             .also { savedNode ->
                 // Links are created only on first save — SDN sets @Version to 0 on initial persist.
                 // namespaceId and agentConfigId are immutable post-create so edges never need updating.
@@ -135,6 +135,17 @@ open class Neo4jPromptRepository(
                 userId = userId?.toString(),
                 agentConfigIds = agentConfigIds?.map { it.toString() }?.takeIf { it.isNotEmpty() },
             ).map { it.toDomain(objectMapper) }
+
+    /**
+     * Saves a prompt file again over the removed node of its deleted database copy, which holds its id:
+     * see `Neo4jAgentConfigRepository.overRemovedNode`. The links of that node are still there.
+     */
+    private fun PromptNode.overRemovedNode(): PromptNode =
+        if (version != null) {
+            this
+        } else {
+            neo4jRepository.findByIdOrNull(id)?.takeIf { it.removed == true }?.let { copy(version = it.version) } ?: this
+        }
 
     companion object : KLogging()
 }
