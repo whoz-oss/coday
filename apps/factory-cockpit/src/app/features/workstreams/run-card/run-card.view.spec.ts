@@ -1,6 +1,6 @@
 import { FactoryRun, PhaseSegment, SessionDetail, StopFeedback } from '../../../core/models'
 import { runStatusKey } from '../run-status-filter'
-import { toRunCardView } from './run-card.view'
+import { RunSegmentState, toRunCardView } from './run-card.view'
 
 type CardState = NonNullable<NonNullable<FactoryRun['run']>['cardState']>
 
@@ -356,6 +356,74 @@ describe('toRunCardView', () => {
 
     it('has none when the run has no creation date', () => {
       expect(toRunCardView(createRun('running')).createdAt).toBeUndefined()
+    })
+  })
+
+  describe('segments of every step status', () => {
+    // Typed on PhaseSegment['status']: a new status makes this table fail to compile until it is covered.
+    const expectations: Record<PhaseSegment['status'], [RunSegmentState, string]> = {
+      done: ['done', 'completed'],
+      skipped: ['skipped', 'skipped, not executed'],
+      running: ['current', 'running'],
+      waiting_human: ['current', 'waiting for human'],
+      waiting_external: ['current', 'polling an external condition'],
+      blocked: ['current', 'blocked'],
+      failed: ['current', 'failed'],
+      indeterminate: ['current', 'indeterminate'],
+      cancelled: ['todo', 'cancelled'],
+      pending: ['todo', 'waiting'],
+    }
+
+    it.each(Object.entries(expectations) as Array<[PhaseSegment['status'], [RunSegmentState, string]]>)(
+      'maps a %s step to its segment state and readable label',
+      (status, [state, label]) => {
+        const view = toRunCardView(
+          createRun('running', {}, { phases: [{ key: 'step', ratio: 1, tone: 'cyan', status }] })
+        )
+
+        expect(view.segments).toEqual([{ key: 'step', state, label: `step: ${label}` }])
+        expect(view.progressLabel).toBe(`Steps: step: ${label}`)
+      }
+    )
+
+    it('keeps a skipped step muted, never done or current, and out of the current step label', () => {
+      const view = toRunCardView(
+        createRun(
+          'running',
+          {},
+          {
+            phases: [
+              { key: 'backend', label: 'Backend branch', ratio: 0.5, tone: 'green', status: 'skipped' },
+              { key: 'frontend', ratio: 0.5, tone: 'cyan', status: 'running' },
+            ],
+          }
+        )
+      )
+
+      expect(view.segments[0]).toEqual({
+        key: 'backend',
+        state: 'skipped',
+        label: 'Backend branch: skipped, not executed',
+      })
+      expect(view.stepLabel).toBe('2/2 frontend')
+    })
+
+    it('names the first current step among several', () => {
+      const view = toRunCardView(
+        createRun(
+          'blocked',
+          {},
+          {
+            phases: [
+              { key: 'a', ratio: 0.3, tone: 'violet', status: 'done' },
+              { key: 'b', ratio: 0.3, tone: 'amber', status: 'waiting_external' },
+              { key: 'c', ratio: 0.4, tone: 'red', status: 'failed' },
+            ],
+          }
+        )
+      )
+
+      expect(view.stepLabel).toBe('2/3 b')
     })
   })
 

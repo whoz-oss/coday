@@ -56,6 +56,16 @@ describe('RunProgressComponent', () => {
     expect(tooltip.message).toBe('Backend branch: skipped, not executed')
   })
 
+  it('mutes a skipped segment instead of rendering it as done or current', () => {
+    const host = render([segments[3]!])
+    const item = host.querySelector('li')
+
+    expect(item?.classList.contains('segment--skipped')).toBe(true)
+    expect(item?.classList.contains('segment--done')).toBe(false)
+    expect(item?.classList.contains('segment--current')).toBe(false)
+    expect(item?.getAttribute('aria-label')).toBe('Backend branch: skipped, not executed')
+  })
+
   it('renders an empty list when there is no step', () => {
     const host = render([], 'No steps')
     expect(host.querySelectorAll('li')).toHaveLength(0)
