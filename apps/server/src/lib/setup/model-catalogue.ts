@@ -26,8 +26,7 @@
  * provider, with the fixed alias WHISPER: no context window, no token pricing (Whisper is billed per audio minute, cost
  * tracking is out of scope). Only providers with a transcription API have one (Anthropic has none). Sources:
  *   - OpenAI     platform.openai.com/docs/guides/speech-to-text (`whisper-1`)
- *   - Requesty   router.eu.requesty.ai/v1/models/transcription (`scaleway/whisper-large-v3`: EU-hosted, keeps no data).
- *                Policies exist for chat models only, so this one is named directly.
+ *   - Requesty   router.eu.requesty.ai/v1/models/transcription (`scaleway/whisper-large-v3`)
  * Model availability and prices change: update this file, nothing else.
  *
  * The `default` alias is the one AgentOS falls back to for an agent with no (or an unknown) `modelName`. It is not a
