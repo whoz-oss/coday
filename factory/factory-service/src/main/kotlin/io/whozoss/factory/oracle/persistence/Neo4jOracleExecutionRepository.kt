@@ -1,6 +1,5 @@
 package io.whozoss.factory.oracle.persistence
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.error.ResourceNotFoundException
 import io.whozoss.factory.error.RevisionConflictException
 import io.whozoss.factory.oracle.domain.OracleExecution
@@ -8,6 +7,7 @@ import io.whozoss.factory.oracle.domain.OracleExecutionKey
 import io.whozoss.factory.oracle.domain.OracleExecutionStatus
 import io.whozoss.factory.persistence.TenantScope
 import org.springframework.stereotype.Repository
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -28,8 +28,10 @@ class Neo4jOracleExecutionRepository(
     private val springDataRepository: SpringDataNeo4jOracleRepository,
     private val objectMapper: ObjectMapper,
 ) : OracleExecutionRepository {
-
-    override fun save(scope: TenantScope, execution: OracleExecution): OracleExecution {
+    override fun save(
+        scope: TenantScope,
+        execution: OracleExecution,
+    ): OracleExecution {
         val idempotencyKey = extractIdempotencyKey(execution.payload)
         springDataRepository.save(OracleExecutionNode.fromDomain(execution, idempotencyKey))
         return findByKey(scope, execution.key)
@@ -49,15 +51,16 @@ class Neo4jOracleExecutionRepository(
     ): OracleExecution {
         val key = OracleExecutionKey(namespaceId, workflowId, executionId)
         val id = OracleExecutionNode.compositeId(scope.organizationId, scope.workstreamId, key)
-        val updated = springDataRepository.casUpdateStatus(
-            id = id,
-            expectedRevision = expectedRevision,
-            status = status.dbValue,
-            evidenceId = evidenceId,
-            artifactId = artifactId,
-            payload = payload,
-            updatedAt = Instant.now(),
-        )
+        val updated =
+            springDataRepository.casUpdateStatus(
+                id = id,
+                expectedRevision = expectedRevision,
+                status = status.dbValue,
+                evidenceId = evidenceId,
+                artifactId = artifactId,
+                payload = payload,
+                updatedAt = Instant.now(),
+            )
         if (updated == 0L) {
             val existing = springDataRepository.findById(id).orElse(null)
             if (existing != null) {
@@ -72,20 +75,33 @@ class Neo4jOracleExecutionRepository(
             ?: throw IllegalStateException("Oracle execution '$executionId' vanished after update")
     }
 
-    override fun findById(scope: TenantScope, id: OracleExecutionKey): OracleExecution? = findByKey(scope, id)
+    override fun findById(
+        scope: TenantScope,
+        id: OracleExecutionKey,
+    ): OracleExecution? = findByKey(scope, id)
 
-    override fun findByKey(scope: TenantScope, key: OracleExecutionKey): OracleExecution? =
-        springDataRepository.findById(OracleExecutionNode.compositeId(scope.organizationId, scope.workstreamId, key))
+    override fun findByKey(
+        scope: TenantScope,
+        key: OracleExecutionKey,
+    ): OracleExecution? =
+        springDataRepository
+            .findById(OracleExecutionNode.compositeId(scope.organizationId, scope.workstreamId, key))
             .orElse(null)
             ?.takeIf { it.organizationId == scope.organizationId && it.workstreamId == scope.workstreamId }
             ?.toDomain()
 
-    override fun findByIdempotencyKey(scope: TenantScope, idempotencyKey: String): OracleExecution? =
+    override fun findByIdempotencyKey(
+        scope: TenantScope,
+        idempotencyKey: String,
+    ): OracleExecution? =
         springDataRepository
             .findByIdempotencyKey(scope.organizationId, scope.workstreamId, idempotencyKey)
             ?.toDomain()
 
-    override fun deleteById(scope: TenantScope, id: OracleExecutionKey): Boolean {
+    override fun deleteById(
+        scope: TenantScope,
+        id: OracleExecutionKey,
+    ): Boolean {
         val existing = findByKey(scope, id) ?: return false
         springDataRepository.deleteById(
             OracleExecutionNode.compositeId(scope.organizationId, scope.workstreamId, existing.key),

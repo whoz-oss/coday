@@ -1,6 +1,5 @@
 package io.whozoss.factory.oracle
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.oracle.domain.DuplicateOracleIdException
 import io.whozoss.factory.oracle.domain.InvalidOracleDefinitionException
 import io.whozoss.factory.oracle.domain.OraclePathIdentityMismatchException
@@ -9,6 +8,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -17,10 +17,13 @@ import java.nio.file.Path
  * no Docker, so these run everywhere.
  */
 class OracleDefinitionRegistryTest {
-
     private val mapper = ObjectMapper()
 
-    private fun definitionJson(id: String, version: String): String = """
+    private fun definitionJson(
+        id: String,
+        version: String,
+    ): String =
+        """
         {
           "schemaVersion": "1",
           "id": "$id",
@@ -32,13 +35,15 @@ class OracleDefinitionRegistryTest {
           "success": { "rule": "exit-code", "requireWork": true },
           "applicable": { "workflowTypes": ["type-a"], "stepIds": ["step-a"] }
         }
-    """.trimIndent()
+        """.trimIndent()
 
     private fun registry(root: Path): OracleDefinitionRegistry =
         OracleDefinitionRegistry(root.toAbsolutePath().toString(), mapper).also { it.initialize() }
 
     @Test
-    fun `loads and exposes definitions`(@TempDir root: Path) {
+    fun `loads and exposes definitions`(
+        @TempDir root: Path,
+    ) {
         Files.writeString(root.resolve("node-smoke@1.0.0.json"), definitionJson("node-smoke", "1.0.0"))
         Files.writeString(root.resolve("other@2.1.0.json"), definitionJson("other", "2.1.0"))
 
@@ -51,7 +56,9 @@ class OracleDefinitionRegistryTest {
     }
 
     @Test
-    fun `rejects a duplicate oracle id`(@TempDir root: Path) {
+    fun `rejects a duplicate oracle id`(
+        @TempDir root: Path,
+    ) {
         Files.writeString(root.resolve("node-smoke@1.0.0.json"), definitionJson("node-smoke", "1.0.0"))
         Files.writeString(root.resolve("node-smoke@2.0.0.json"), definitionJson("node-smoke", "2.0.0"))
 
@@ -61,7 +68,9 @@ class OracleDefinitionRegistryTest {
     }
 
     @Test
-    fun `rejects a file name that does not match the definition identity`(@TempDir root: Path) {
+    fun `rejects a file name that does not match the definition identity`(
+        @TempDir root: Path,
+    ) {
         Files.writeString(root.resolve("wrong-name.json"), definitionJson("node-smoke", "1.0.0"))
 
         assertThatThrownBy { registry(root) }
@@ -70,7 +79,9 @@ class OracleDefinitionRegistryTest {
     }
 
     @Test
-    fun `rejects an invalid definition file`(@TempDir root: Path) {
+    fun `rejects an invalid definition file`(
+        @TempDir root: Path,
+    ) {
         Files.writeString(root.resolve("node-smoke@1.0.0.json"), """{ "schemaVersion": "1" }""")
 
         assertThatThrownBy { registry(root) }
@@ -79,7 +90,9 @@ class OracleDefinitionRegistryTest {
     }
 
     @Test
-    fun `is empty and does not fail when the root is absent`(@TempDir root: Path) {
+    fun `is empty and does not fail when the root is absent`(
+        @TempDir root: Path,
+    ) {
         val registry = registry(root.resolve("missing"))
 
         assertThat(registry.list()).isEmpty()
@@ -87,7 +100,9 @@ class OracleDefinitionRegistryTest {
     }
 
     @Test
-    fun `ignores non-json files`(@TempDir root: Path) {
+    fun `ignores non-json files`(
+        @TempDir root: Path,
+    ) {
         Files.writeString(root.resolve("README.md"), "not an oracle")
         Files.writeString(root.resolve("node-smoke@1.0.0.json"), definitionJson("node-smoke", "1.0.0"))
 

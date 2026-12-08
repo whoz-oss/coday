@@ -1,11 +1,11 @@
 package io.whozoss.factory.workflow.persistence
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import org.springframework.context.annotation.Primary
 import org.springframework.stereotype.Repository
+import tools.jackson.databind.ObjectMapper
 
 /**
  * Neo4j implementation of [WorkflowEvidenceRepository].
@@ -21,18 +21,24 @@ class Neo4jWorkflowEvidenceRepository(
     private val evidence: SpringDataNeo4jWorkflowEvidenceRepository,
     private val objectMapper: ObjectMapper,
 ) : WorkflowEvidenceRepository {
-
     override fun list(
         scope: TenantScope,
         namespaceId: String,
         workflowId: String,
         stepId: String?,
     ): List<WorkflowEvidenceItem> {
-        val nodes = if (stepId == null) {
-            evidence.findAllByInstance(scope.organizationId, scope.workstreamId, namespaceId, workflowId)
-        } else {
-            evidence.findAllByInstanceAndStep(scope.organizationId, scope.workstreamId, namespaceId, workflowId, stepId)
-        }
+        val nodes =
+            if (stepId == null) {
+                evidence.findAllByInstance(scope.organizationId, scope.workstreamId, namespaceId, workflowId)
+            } else {
+                evidence.findAllByInstanceAndStep(
+                    scope.organizationId,
+                    scope.workstreamId,
+                    namespaceId,
+                    workflowId,
+                    stepId,
+                )
+            }
         return nodes.map { it.toDomain(objectMapper) }
     }
 
@@ -43,13 +49,14 @@ class Neo4jWorkflowEvidenceRepository(
         item: WorkflowEvidenceItem,
     ): EvidenceAppendResult {
         if (item.idempotencyKey != null) {
-            val existing = evidence.findByIdempotencyKey(
-                scope.organizationId,
-                scope.workstreamId,
-                namespaceId,
-                workflowId,
-                item.idempotencyKey,
-            )
+            val existing =
+                evidence.findByIdempotencyKey(
+                    scope.organizationId,
+                    scope.workstreamId,
+                    namespaceId,
+                    workflowId,
+                    item.idempotencyKey,
+                )
             if (existing != null) {
                 return if (existing.evidenceId == item.evidenceId) {
                     EvidenceAppendResult.Idempotent(existing.toDomain(objectMapper))
@@ -58,13 +65,14 @@ class Neo4jWorkflowEvidenceRepository(
                 }
             }
         }
-        val id = WorkflowEvidenceNode.compositeId(
-            scope.organizationId,
-            scope.workstreamId,
-            namespaceId,
-            workflowId,
-            item.evidenceId,
-        )
+        val id =
+            WorkflowEvidenceNode.compositeId(
+                scope.organizationId,
+                scope.workstreamId,
+                namespaceId,
+                workflowId,
+                item.evidenceId,
+            )
         val existingById = evidence.findById(id).orElse(null)
         if (existingById != null) {
             return EvidenceAppendResult.Idempotent(existingById.toDomain(objectMapper))

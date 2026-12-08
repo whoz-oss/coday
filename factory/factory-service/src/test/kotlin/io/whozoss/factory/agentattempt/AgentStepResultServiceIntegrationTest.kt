@@ -1,13 +1,10 @@
 package io.whozoss.factory.agentattempt
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import io.whozoss.factory.capability.CapabilityExecutionService
-import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.agentattempt.domain.AgentStepAttemptRecord
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
 import io.whozoss.factory.agentattempt.domain.AgentStepResultObservedIdentity
+import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
 import io.whozoss.factory.agentattempt.domain.IdempotencyKeyCollisionException
 import io.whozoss.factory.agentattempt.domain.InvalidResultCapabilityIdentityException
 import io.whozoss.factory.agentattempt.domain.ResultCapabilityAlreadyIssuedException
@@ -21,13 +18,16 @@ import io.whozoss.factory.agentattempt.persistence.AgentStepAttemptRepository
 import io.whozoss.factory.agentattempt.persistence.SpringDataNeo4jAgentStepResultRepository
 import io.whozoss.factory.agentattempt.persistence.SpringDataNeo4jOutboxRepository
 import io.whozoss.factory.agentattempt.service.AgentStepResultService
-import io.whozoss.factory.workflow.persistence.WorkflowRepository
+import io.whozoss.factory.capability.CapabilityExecutionService
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
+import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -39,7 +39,6 @@ import java.time.Instant
  * harness, so no Docker is required.
  */
 class AgentStepResultServiceIntegrationTest : Neo4jDomainIntegrationTest() {
-
     @Autowired
     private lateinit var service: AgentStepResultService
 
@@ -143,8 +142,7 @@ class AgentStepResultServiceIntegrationTest : Neo4jDomainIntegrationTest() {
 
         assertThatThrownBy {
             service.submit(scope, issued.token, business("PASS", "second"), observed("attempt-collision"), null)
-        }
-            .isInstanceOf(ResultSemanticCollisionException::class.java)
+        }.isInstanceOf(ResultSemanticCollisionException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", "RESULT_SEMANTIC_COLLISION")
 
         assertThat(countResults("attempt-collision")).isEqualTo(1)
@@ -160,8 +158,7 @@ class AgentStepResultServiceIntegrationTest : Neo4jDomainIntegrationTest() {
 
         assertThatThrownBy {
             service.submit(scope, issued.token, business("PASS", "ok"), observed("attempt-expired"), null, now)
-        }
-            .isInstanceOf(ResultCapabilityExpiredException::class.java)
+        }.isInstanceOf(ResultCapabilityExpiredException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", "RESULT_CAPABILITY_EXPIRED")
 
         assertThat(countOutbox()).isEqualTo(0)
@@ -174,9 +171,14 @@ class AgentStepResultServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         seedAttempt("attempt-unknown")
 
         assertThatThrownBy {
-            service.submit(scope, "unknown-token-0000000000000000000000000", business("PASS", "ok"), observed("attempt-unknown"), null)
-        }
-            .isInstanceOf(ResultCapabilityInvalidException::class.java)
+            service.submit(
+                scope,
+                "unknown-token-0000000000000000000000000",
+                business("PASS", "ok"),
+                observed("attempt-unknown"),
+                null,
+            )
+        }.isInstanceOf(ResultCapabilityInvalidException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", "RESULT_CAPABILITY_INVALID")
         assertThat(countOutbox()).isEqualTo(0)
     }
@@ -194,8 +196,7 @@ class AgentStepResultServiceIntegrationTest : Neo4jDomainIntegrationTest() {
                 AgentStepResultObservedIdentity("attempt-identity", "other-case", agentName),
                 null,
             )
-        }
-            .isInstanceOf(ResultIdentityMismatchException::class.java)
+        }.isInstanceOf(ResultIdentityMismatchException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", "RESULT_IDENTITY_MISMATCH")
     }
 
@@ -212,8 +213,7 @@ class AgentStepResultServiceIntegrationTest : Neo4jDomainIntegrationTest() {
                 AgentStepResultObservedIdentity("attempt-ns", caseId, agentName, namespaceId = "other-namespace"),
                 null,
             )
-        }
-            .isInstanceOf(ResultIdentityMismatchException::class.java)
+        }.isInstanceOf(ResultIdentityMismatchException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", "RESULT_IDENTITY_MISMATCH")
 
         assertThat(countOutbox()).isEqualTo(0)
@@ -225,13 +225,14 @@ class AgentStepResultServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         seedAttempt("attempt-ns-ok")
         val issued = service.issue(scope, identity("attempt-ns-ok"))
 
-        val outcome = service.submit(
-            scope,
-            issued.token,
-            business("PASS", "ok"),
-            AgentStepResultObservedIdentity("attempt-ns-ok", caseId, agentName, namespaceId = namespace),
-            null,
-        )
+        val outcome =
+            service.submit(
+                scope,
+                issued.token,
+                business("PASS", "ok"),
+                AgentStepResultObservedIdentity("attempt-ns-ok", caseId, agentName, namespaceId = namespace),
+                null,
+            )
 
         assertThat(outcome.idempotent).isFalse()
         assertThat(attempts.find(scope, namespace, workflow, step, "attempt-ns-ok")?.status).isEqualTo("completed")
@@ -245,8 +246,7 @@ class AgentStepResultServiceIntegrationTest : Neo4jDomainIntegrationTest() {
 
         assertThatThrownBy {
             service.submit(scope, issued.token, invalid, observed("attempt-schema"), null)
-        }
-            .isInstanceOf(ResultSchemaInvalidException::class.java)
+        }.isInstanceOf(ResultSchemaInvalidException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", "RESULT_SCHEMA_INVALID")
         assertThat(countOutbox()).isEqualTo(0)
     }
@@ -311,33 +311,61 @@ class AgentStepResultServiceIntegrationTest : Neo4jDomainIntegrationTest() {
 
         assertThatThrownBy {
             service.submit(scope, issued.token, business("PASS", "divergent"), observed("attempt-key"), "key-1")
-        }
-            .isInstanceOf(IdempotencyKeyCollisionException::class.java)
+        }.isInstanceOf(IdempotencyKeyCollisionException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", "IDEMPOTENCY_KEY_COLLISION")
     }
 
     @Test
     fun `service validates declared route selections before result persistence`() {
-        val rawStep = mapOf(
-            "id" to step, "name" to "Choose", "responsibility" to mapOf("kind" to "agent", "name" to agentName),
-            "decision" to mapOf("mode" to "single", "routes" to listOf(
-                mapOf("name" to "route-1", "target" to "one"), mapOf("name" to "route-2", "target" to "two"),
-            )),
+        val rawStep =
+            mapOf(
+                "id" to step,
+                "name" to "Choose",
+                "responsibility" to mapOf("kind" to "agent", "name" to agentName),
+                "decision" to
+                    mapOf(
+                        "mode" to "single",
+                        "routes" to
+                            listOf(
+                                mapOf("name" to "route-1", "target" to "one"),
+                                mapOf("name" to "route-2", "target" to "two"),
+                            ),
+                    ),
+            )
+        workflows.saveDefinition(
+            scope,
+            WorkflowDefinitionRecord("route-contract", "1.0.0", "hash", mapOf("steps" to listOf(rawStep))),
         )
-        workflows.saveDefinition(scope, WorkflowDefinitionRecord("route-contract", "1.0.0", "hash", mapOf("steps" to listOf(rawStep))))
-        workflows.insertInstance(scope, WorkflowInstanceRecord(namespace, workflow, 1, "active", "create",
-            mapOf("workflowType" to "route-contract", "definitionVersion" to "1.0.0", "definitionHash" to "hash"),
-            mapOf("steps" to listOf(rawStep))))
+        workflows.insertInstance(
+            scope,
+            WorkflowInstanceRecord(
+                namespace,
+                workflow,
+                1,
+                "active",
+                "create",
+                mapOf("workflowType" to "route-contract", "definitionVersion" to "1.0.0", "definitionHash" to "hash"),
+                mapOf("steps" to listOf(rawStep)),
+            ),
+        )
         seedAttempt("routing-attempt")
         val token = service.issue(scope, identity("routing-attempt")).token
-        for (selection in listOf("", ",\"selectedRoutes\":[\"unknown\"]", ",\"selectedRoutes\":[\"route-1\",\"route-2\"]")) {
-            val payload = objectMapper.readTree("""{"status":"PASS","summary":"chosen","claims":{"modifiedFiles":[]}$selection}""")
+        for (selection in listOf(
+            "",
+            ",\"selectedRoutes\":[\"unknown\"]",
+            ",\"selectedRoutes\":[\"route-1\",\"route-2\"]",
+        )) {
+            val payload =
+                objectMapper.readTree("""{"status":"PASS","summary":"chosen","claims":{"modifiedFiles":[]}$selection}""")
             assertThatThrownBy { service.submit(scope, token, payload, observed("routing-attempt"), null) }
                 .isInstanceOf(ResultSchemaInvalidException::class.java)
             assertThat(resultPayloadType("routing-attempt")).isEqualTo("capability-reserved")
             assertThat(countOutbox()).isZero()
         }
-        val payload = objectMapper.readTree("""{"status":"PASS","summary":"chosen","claims":{"modifiedFiles":[]},"selectedRoutes":["route-1"]}""")
+        val payload =
+            objectMapper.readTree(
+                """{"status":"PASS","summary":"chosen","claims":{"modifiedFiles":[]},"selectedRoutes":["route-1"]}""",
+            )
         val accepted = service.submit(scope, token, payload, observed("routing-attempt"), null)
         assertThat(accepted.created).isTrue()
         assertThat(service.submit(scope, token, payload, observed("routing-attempt"), null).idempotent).isTrue()
@@ -377,7 +405,10 @@ class AgentStepResultServiceIntegrationTest : Neo4jDomainIntegrationTest() {
     private fun observed(attemptId: String): AgentStepResultObservedIdentity =
         AgentStepResultObservedIdentity(attemptId = attemptId, caseId = caseId, agentName = agentName)
 
-    private fun business(status: String, summary: String): JsonNode =
+    private fun business(
+        status: String,
+        summary: String,
+    ): JsonNode =
         objectMapper.readTree(
             """{"status":"$status","summary":"$summary","claims":{"modifiedFiles":[]}}""",
         )

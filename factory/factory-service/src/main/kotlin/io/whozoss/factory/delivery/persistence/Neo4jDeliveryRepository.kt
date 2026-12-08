@@ -1,31 +1,31 @@
 package io.whozoss.factory.delivery.persistence
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.whozoss.factory.delivery.domain.CanonicalHash
 import io.whozoss.factory.delivery.domain.DeliveryErrorCodes
 import io.whozoss.factory.delivery.domain.DeliveryEvidenceItem
 import io.whozoss.factory.delivery.domain.DeliveryExecutionContext
-import io.whozoss.factory.delivery.domain.DeliveryOperationObservation
-import io.whozoss.factory.delivery.domain.DeliveryPromotionEvaluation
-import io.whozoss.factory.delivery.domain.DeliveryPromotionSnapshot
-import io.whozoss.factory.delivery.domain.applyDeliveryPromotion
-import io.whozoss.factory.delivery.domain.deriveDeliveryOperationIdentity
-import io.whozoss.factory.delivery.domain.deliveryScopeHash
-import io.whozoss.factory.delivery.domain.deliverySemanticHash
-import io.whozoss.factory.delivery.domain.evaluateDeliveryPromotion
-import io.whozoss.factory.delivery.domain.DeliveryPromotionDecision
 import io.whozoss.factory.delivery.domain.DeliveryOperationIdentityDerivation
+import io.whozoss.factory.delivery.domain.DeliveryOperationObservation
 import io.whozoss.factory.delivery.domain.DeliveryOperationRequestNormalization
 import io.whozoss.factory.delivery.domain.DeliveryOperationScope
 import io.whozoss.factory.delivery.domain.DeliveryOperationTransitionValidation
-import io.whozoss.factory.delivery.domain.nowIso
+import io.whozoss.factory.delivery.domain.DeliveryPromotionDecision
+import io.whozoss.factory.delivery.domain.DeliveryPromotionEvaluation
+import io.whozoss.factory.delivery.domain.DeliveryPromotionSnapshot
+import io.whozoss.factory.delivery.domain.applyDeliveryPromotion
+import io.whozoss.factory.delivery.domain.deliveryScopeHash
+import io.whozoss.factory.delivery.domain.deliverySemanticHash
+import io.whozoss.factory.delivery.domain.deriveDeliveryOperationIdentity
+import io.whozoss.factory.delivery.domain.evaluateDeliveryPromotion
 import io.whozoss.factory.delivery.domain.normalizeDeliveryOperationRequest
+import io.whozoss.factory.delivery.domain.nowIso
 import io.whozoss.factory.delivery.domain.validateDeliveryOperationRecord
 import io.whozoss.factory.delivery.domain.validateDeliveryOperationTransition
 import io.whozoss.factory.persistence.TenantScope
 import org.springframework.context.annotation.Primary
 import org.springframework.stereotype.Repository
+import tools.jackson.databind.ObjectMapper
 import java.security.MessageDigest
 import java.time.Instant
 
@@ -50,13 +50,19 @@ class Neo4jDeliveryRepository(
     private val records: SpringDataNeo4jDeliveryRecordRepository,
     private val objectMapper: ObjectMapper,
 ) : DeliveryRepository {
-
-    override fun read(scope: TenantScope, namespaceId: String, deliveryId: String): Map<String, Any?>? {
+    override fun read(
+        scope: TenantScope,
+        namespaceId: String,
+        deliveryId: String,
+    ): Map<String, Any?>? {
         DeliverySnapshots.assertScope(namespaceId, deliveryId)
         return readInternal(scope, namespaceId, deliveryId)
     }
 
-    override fun create(scope: TenantScope, input: Map<String, Any?>): DeliveryWriteResult {
+    override fun create(
+        scope: TenantScope,
+        input: Map<String, Any?>,
+    ): DeliveryWriteResult {
         val namespaceId = input["namespaceId"] as? String
         val deliveryId = input["deliveryId"] as? String
         DeliverySnapshots.assertScope(namespaceId, deliveryId)
@@ -79,7 +85,10 @@ class Neo4jDeliveryRepository(
         )
     }
 
-    override fun promote(scope: TenantScope, input: DeliveryStorePromoteInput): DeliveryWriteResult {
+    override fun promote(
+        scope: TenantScope,
+        input: DeliveryStorePromoteInput,
+    ): DeliveryWriteResult {
         val namespaceId = input.namespaceId
         val deliveryId = input.request.deliveryId
         val current = readInternal(scope, namespaceId, deliveryId)
@@ -94,15 +103,16 @@ class Neo4jDeliveryRepository(
                 DeliveryWriteResult.idempotent(snapshot = current)
             }
         }
-        val decision = evaluateDeliveryPromotion(
-            DeliveryPromotionEvaluation(
-                request = input.request,
-                snapshot = current?.toPromotionSnapshot(),
-                definition = input.definition,
-                evidence = input.evidence,
-                execution = input.execution,
-            ),
-        )
+        val decision =
+            evaluateDeliveryPromotion(
+                DeliveryPromotionEvaluation(
+                    request = input.request,
+                    snapshot = current?.toPromotionSnapshot(),
+                    definition = input.definition,
+                    evidence = input.evidence,
+                    execution = input.execution,
+                ),
+            )
         if (decision is DeliveryPromotionDecision.Denied) {
             return DeliveryWriteResult.failure(decision.code, decision.reason)
         }
@@ -121,13 +131,18 @@ class Neo4jDeliveryRepository(
         )
     }
 
-    override fun readWithOperations(scope: TenantScope, namespaceId: String, deliveryId: String): Map<String, Any?>? {
+    override fun readWithOperations(
+        scope: TenantScope,
+        namespaceId: String,
+        deliveryId: String,
+    ): Map<String, Any?>? {
         val snapshot = readInternal(scope, namespaceId, deliveryId) ?: return null
         val projection = projection(journalInternal(scope, namespaceId, deliveryId))
-        return snapshot + mapOf(
-            "deliveryOperations" to projection.operations,
-            "rollbackRequests" to projection.rollbackRequests,
-        )
+        return snapshot +
+            mapOf(
+                "deliveryOperations" to projection.operations,
+                "rollbackRequests" to projection.rollbackRequests,
+            )
     }
 
     override fun inspectDeliveryOperations(
@@ -143,8 +158,9 @@ class Neo4jDeliveryRepository(
         scope: TenantScope,
         input: DeliveryStoreRollbackRequestInput,
     ): DeliveryWriteResult {
-        val snapshot = readInternal(scope, input.namespaceId, input.deliveryId)
-            ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.DELIVERY_NOT_FOUND)
+        val snapshot =
+            readInternal(scope, input.namespaceId, input.deliveryId)
+                ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.DELIVERY_NOT_FOUND)
         if (snapshot["workflowId"] != input.workflowId ||
             snapshot["parentCaseId"] != input.caseId ||
             snapshot["runtimeId"] != input.runtimeId
@@ -157,8 +173,9 @@ class Neo4jDeliveryRepository(
         if (prior != null) {
             return if (prior["semanticHash"] == request["semanticHash"]) {
                 DeliveryWriteResult.idempotent(
-                    request = projection.rollbackRequests.find { it["rollbackRequestId"] == prior["rollbackRequestId"] }
-                        ?: prior,
+                    request =
+                        projection.rollbackRequests.find { it["rollbackRequestId"] == prior["rollbackRequestId"] }
+                            ?: prior,
                 )
             } else {
                 DeliveryWriteResult.failure(DeliveryErrorCodes.IDEMPOTENCY_KEY_COLLISION)
@@ -167,29 +184,30 @@ class Neo4jDeliveryRepository(
         if (snapshot["revision"] != request["expectedRevision"]) {
             return DeliveryWriteResult.failure(DeliveryErrorCodes.REVISION_CONFLICT)
         }
-        val record = linkedMapOf<String, Any?>(
-            "recordType" to "rollback-request",
-            "schemaVersion" to "1",
-            "rollbackRequestId" to request["rollbackRequestId"],
-            "deliveryId" to input.deliveryId,
-            "workflowId" to input.workflowId,
-            "namespaceId" to input.namespaceId,
-            "caseId" to input.caseId,
-            "runtimeId" to input.runtimeId,
-            "status" to "requested",
-            "expectedRevision" to request["expectedRevision"],
-            "idempotencyKey" to request["idempotencyKey"],
-            "scopeHash" to request["scopeHash"],
-            "semanticHash" to request["semanticHash"],
-            "targetId" to request["targetId"],
-            "targetHash" to request["targetHash"],
-            "deploymentRef" to CanonicalHash.canonical(request["deploymentRef"]),
-            "priorArtifactRef" to CanonicalHash.canonical(request["priorArtifactRef"]),
-            "priorReleaseRef" to CanonicalHash.canonical(request["priorReleaseRef"]),
-            "reasonCode" to request["reasonCode"],
-            "requestedAt" to nowIso(),
-            "requestedBy" to CanonicalHash.canonical(input.execution),
-        )
+        val record =
+            linkedMapOf<String, Any?>(
+                "recordType" to "rollback-request",
+                "schemaVersion" to "1",
+                "rollbackRequestId" to request["rollbackRequestId"],
+                "deliveryId" to input.deliveryId,
+                "workflowId" to input.workflowId,
+                "namespaceId" to input.namespaceId,
+                "caseId" to input.caseId,
+                "runtimeId" to input.runtimeId,
+                "status" to "requested",
+                "expectedRevision" to request["expectedRevision"],
+                "idempotencyKey" to request["idempotencyKey"],
+                "scopeHash" to request["scopeHash"],
+                "semanticHash" to request["semanticHash"],
+                "targetId" to request["targetId"],
+                "targetHash" to request["targetHash"],
+                "deploymentRef" to CanonicalHash.canonical(request["deploymentRef"]),
+                "priorArtifactRef" to CanonicalHash.canonical(request["priorArtifactRef"]),
+                "priorReleaseRef" to CanonicalHash.canonical(request["priorReleaseRef"]),
+                "reasonCode" to request["reasonCode"],
+                "requestedAt" to nowIso(),
+                "requestedBy" to CanonicalHash.canonical(input.execution),
+            )
         (request["reason"] as? String)?.let { record["reason"] = it }
         appendInternal(scope, input.namespaceId, input.deliveryId, listOf(record))
         return DeliveryWriteResult.changed(request = record)
@@ -202,21 +220,25 @@ class Neo4jDeliveryRepository(
         rollbackRequestId: String,
         approval: DeliveryStoreRollbackApprovalInput,
     ): DeliveryWriteResult {
-        val snapshot = readInternal(scope, namespaceId, deliveryId)
-            ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.DELIVERY_NOT_FOUND)
+        val snapshot =
+            readInternal(scope, namespaceId, deliveryId)
+                ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.DELIVERY_NOT_FOUND)
         val projection = projection(journalInternal(scope, namespaceId, deliveryId))
-        val current = projection.rollbackRequests.find { it["rollbackRequestId"] == rollbackRequestId }
-            ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.ROLLBACK_REQUEST_NOT_FOUND)
-        val scopeHash = CanonicalHash.canonicalDeliveryHash(
-            mapOf("rollbackRequestId" to rollbackRequestId, "idempotencyKey" to approval.idempotencyKey),
-        )
-        val semanticHash = CanonicalHash.canonicalDeliveryHash(
-            mapOf(
-                "rollbackRequestId" to rollbackRequestId,
-                "expectedRevision" to approval.expectedRevision,
-                "actorId" to approval.execution["actorId"],
-            ),
-        )
+        val current =
+            projection.rollbackRequests.find { it["rollbackRequestId"] == rollbackRequestId }
+                ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.ROLLBACK_REQUEST_NOT_FOUND)
+        val scopeHash =
+            CanonicalHash.canonicalDeliveryHash(
+                mapOf("rollbackRequestId" to rollbackRequestId, "idempotencyKey" to approval.idempotencyKey),
+            )
+        val semanticHash =
+            CanonicalHash.canonicalDeliveryHash(
+                mapOf(
+                    "rollbackRequestId" to rollbackRequestId,
+                    "expectedRevision" to approval.expectedRevision,
+                    "actorId" to approval.execution["actorId"],
+                ),
+            )
         val prior = projection.rollbackRequestHistory.find { it["approvalScopeHash"] == scopeHash }
         if (prior != null) {
             return if (prior["approvalSemanticHash"] == semanticHash) {
@@ -253,20 +275,22 @@ class Neo4jDeliveryRepository(
             return DeliveryWriteResult.failure(normalized.code, normalized.reason)
         }
         val request = (normalized as DeliveryOperationRequestNormalization.Valid).value
-        val snapshot = readInternal(scope, input.namespaceId, input.deliveryId)
-            ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.DELIVERY_NOT_FOUND)
+        val snapshot =
+            readInternal(scope, input.namespaceId, input.deliveryId)
+                ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.DELIVERY_NOT_FOUND)
         val targetHash = input.targetRef?.get("targetHash") as? String
-        val identity = deriveDeliveryOperationIdentity(
-            DeliveryOperationScope(
-                namespaceId = input.namespaceId,
-                workflowId = input.workflowId,
-                deliveryId = input.deliveryId,
-                caseId = input.caseId,
-                runtimeId = input.runtimeId,
-            ),
-            request,
-            targetHash,
-        )
+        val identity =
+            deriveDeliveryOperationIdentity(
+                DeliveryOperationScope(
+                    namespaceId = input.namespaceId,
+                    workflowId = input.workflowId,
+                    deliveryId = input.deliveryId,
+                    caseId = input.caseId,
+                    runtimeId = input.runtimeId,
+                ),
+                request,
+                targetHash,
+            )
         if (identity is DeliveryOperationIdentityDerivation.Invalid) {
             return DeliveryWriteResult.failure(identity.code, identity.reason)
         }
@@ -290,27 +314,28 @@ class Neo4jDeliveryRepository(
         }
         val now = nowIso()
         val source = request.artifactRef ?: request.priorArtifactRef
-        val operation = linkedMapOf<String, Any?>(
-            "recordType" to "delivery-operation",
-            "operationId" to derived.operationId,
-            "kind" to request.kind,
-            "expectedRevision" to request.expectedRevision,
-            "targetRef" to CanonicalHash.canonical(input.targetRef),
-            "artifactRef" to (request.artifactRef ?: request.priorArtifactRef),
-            "releaseRef" to (request.releaseRef ?: request.priorReleaseRef),
-            "deploymentRef" to request.deploymentRef,
-            "rollbackRef" to request.rollbackRef,
-            "state" to "pending",
-            "attempt" to 0,
-            "requestedAt" to now,
-            "execution" to CanonicalHash.canonical(input.execution),
-            "scopeHash" to derived.scopeHash,
-            "semanticHash" to derived.semanticHash,
-            "sourceCommit" to source?.get("sourceCommit"),
-            "artifactDigest" to source?.get("digest"),
-            "rollbackRequestId" to request.rollbackRequestId,
-            "approvedEvidenceId" to request.approvedEvidenceId,
-        )
+        val operation =
+            linkedMapOf<String, Any?>(
+                "recordType" to "delivery-operation",
+                "operationId" to derived.operationId,
+                "kind" to request.kind,
+                "expectedRevision" to request.expectedRevision,
+                "targetRef" to CanonicalHash.canonical(input.targetRef),
+                "artifactRef" to (request.artifactRef ?: request.priorArtifactRef),
+                "releaseRef" to (request.releaseRef ?: request.priorReleaseRef),
+                "deploymentRef" to request.deploymentRef,
+                "rollbackRef" to request.rollbackRef,
+                "state" to "pending",
+                "attempt" to 0,
+                "requestedAt" to now,
+                "execution" to CanonicalHash.canonical(input.execution),
+                "scopeHash" to derived.scopeHash,
+                "semanticHash" to derived.semanticHash,
+                "sourceCommit" to source?.get("sourceCommit"),
+                "artifactDigest" to source?.get("digest"),
+                "rollbackRequestId" to request.rollbackRequestId,
+                "approvedEvidenceId" to request.approvedEvidenceId,
+            )
         val persisted = operation.filterValues { it != null }
         val contract = validateDeliveryOperationRecord(persisted)
         if (contract is io.whozoss.factory.delivery.domain.DeliveryOperationRecordValidation.Invalid) {
@@ -331,17 +356,19 @@ class Neo4jDeliveryRepository(
         readInternal(scope, namespaceId, deliveryId)
             ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.DELIVERY_NOT_FOUND)
         val projection = projection(journalInternal(scope, namespaceId, deliveryId))
-        val previous = projection.operations.find { it["operationId"] == operationId }
-            ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.DELIVERY_OPERATION_NOT_FOUND)
+        val previous =
+            projection.operations.find { it["operationId"] == operationId }
+                ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.DELIVERY_OPERATION_NOT_FOUND)
         val now = nowIso()
         val state = transition.state
         val next = LinkedHashMap(previous)
         next["state"] = state
-        next["attempt"] = if (state == "running") {
-            ((previous["attempt"] as? Number)?.toInt() ?: 0) + 1
-        } else {
-            previous["attempt"]
-        }
+        next["attempt"] =
+            if (state == "running") {
+                ((previous["attempt"] as? Number)?.toInt() ?: 0) + 1
+            } else {
+                previous["attempt"]
+            }
         if (state == "running") next["startedAt"] = now else previous["startedAt"]?.let { next["startedAt"] = it }
         if (state in listOf("succeeded", "failed")) next["completedAt"] = now else next.remove("completedAt")
         next["adapterCorrelation"] = transition.adapterCorrelation ?: previous["adapterCorrelation"]
@@ -367,14 +394,15 @@ class Neo4jDeliveryRepository(
         deliveryId: String,
         operationId: String,
         adapterCorrelation: Any?,
-    ): DeliveryWriteResult = recordDeliveryOperation(
-        scope,
-        namespaceId,
-        deliveryId,
-        operationId,
-        DeliveryOperationTransitionInput(state = "running", adapterCorrelation = adapterCorrelation),
-        null,
-    )
+    ): DeliveryWriteResult =
+        recordDeliveryOperation(
+            scope,
+            namespaceId,
+            deliveryId,
+            operationId,
+            DeliveryOperationTransitionInput(state = "running", adapterCorrelation = adapterCorrelation),
+            null,
+        )
 
     override fun reconcileDeliveryOperation(
         scope: TenantScope,
@@ -382,26 +410,32 @@ class Neo4jDeliveryRepository(
         deliveryId: String,
         operationId: String,
         observation: DeliveryOperationObservation,
-    ): DeliveryWriteResult = recordDeliveryOperation(
-        scope,
-        namespaceId,
-        deliveryId,
-        operationId,
-        DeliveryOperationTransitionInput(
-            state = observation.state ?: "",
-            result = observation.result,
-            error = observation.error,
-            adapterCorrelation = observation.adapterCorrelation,
-            resolvedOperationId = operationId,
-        ),
-        observation.copy(operationId = operationId),
-    )
+    ): DeliveryWriteResult =
+        recordDeliveryOperation(
+            scope,
+            namespaceId,
+            deliveryId,
+            operationId,
+            DeliveryOperationTransitionInput(
+                state = observation.state ?: "",
+                result = observation.result,
+                error = observation.error,
+                adapterCorrelation = observation.adapterCorrelation,
+                resolvedOperationId = operationId,
+            ),
+            observation.copy(operationId = operationId),
+        )
 
-    override fun hasIndeterminateOperation(scope: TenantScope, namespaceId: String, deliveryId: String): Boolean = try {
-        inspectDeliveryOperations(scope, namespaceId, deliveryId).unresolvedIndeterminate.isNotEmpty()
-    } catch (_: Exception) {
-        true
-    }
+    override fun hasIndeterminateOperation(
+        scope: TenantScope,
+        namespaceId: String,
+        deliveryId: String,
+    ): Boolean =
+        try {
+            inspectDeliveryOperations(scope, namespaceId, deliveryId).unresolvedIndeterminate.isNotEmpty()
+        } catch (_: Exception) {
+            true
+        }
 
     override fun updateSnapshot(
         scope: TenantScope,
@@ -410,23 +444,32 @@ class Neo4jDeliveryRepository(
         patch: Map<String, Any?>,
         operationInput: Map<String, Any?>,
     ): DeliveryWriteResult {
-        val current = readInternal(scope, namespaceId, deliveryId)
-            ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.DELIVERY_NOT_FOUND)
+        val current =
+            readInternal(scope, namespaceId, deliveryId)
+                ?: return DeliveryWriteResult.failure(DeliveryErrorCodes.DELIVERY_NOT_FOUND)
         val updated = LinkedHashMap(current)
         for ((key, value) in patch) {
             val parts = key.split(".")
             when {
-                parts.size == 1 -> updated[key] = value
+                parts.size == 1 -> {
+                    updated[key] = value
+                }
+
                 parts.size == 2 -> {
                     val head = parts[0]
                     val tail = parts[1]
-                    val nested = LinkedHashMap(
-                        (updated[head] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: emptyMap(),
-                    )
+                    val nested =
+                        LinkedHashMap(
+                            (updated[head] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
+                                ?: emptyMap(),
+                        )
                     nested[tail] = value
                     updated[head] = nested
                 }
-                else -> updated[key] = value
+
+                else -> {
+                    updated[key] = value
+                }
             }
         }
         updated["updatedAt"] = patch["updatedAt"] ?: nowIso()
@@ -442,15 +485,17 @@ class Neo4jDeliveryRepository(
         namespaceId: String,
         deliveryId: String,
     ): Map<String, Any?>? {
-        val node = deliveries
-            .findById(
-                DeliveryNode.compositeId(scope.organizationId, scope.workstreamId, namespaceId, deliveryId),
-            ).orElse(null)
-            ?.takeIf { it.organizationId == scope.organizationId && it.workstreamId == scope.workstreamId }
-            ?: return null
+        val node =
+            deliveries
+                .findById(
+                    DeliveryNode.compositeId(scope.organizationId, scope.workstreamId, namespaceId, deliveryId),
+                ).orElse(null)
+                ?.takeIf { it.organizationId == scope.organizationId && it.workstreamId == scope.workstreamId }
+                ?: return null
         val snapshot = deserialize(node.payload)
         if (!DeliverySnapshots.valid(snapshot) || snapshot["snapshotHash"] != DeliverySnapshots.payloadHash(snapshot)) {
-            throw io.whozoss.factory.delivery.domain.deliveryException("CORRUPT_DELIVERY_STORAGE")
+            throw io.whozoss.factory.delivery.domain
+                .deliveryException("CORRUPT_DELIVERY_STORAGE")
         }
         return snapshot
     }
@@ -474,13 +519,14 @@ class Neo4jDeliveryRepository(
         for (record in journalRecords) {
             records.save(
                 DeliveryRecordNode(
-                    id = DeliveryRecordNode.compositeId(
-                        scope.organizationId,
-                        scope.workstreamId,
-                        namespaceId,
-                        deliveryId,
-                        sequence,
-                    ),
+                    id =
+                        DeliveryRecordNode.compositeId(
+                            scope.organizationId,
+                            scope.workstreamId,
+                            namespaceId,
+                            deliveryId,
+                            sequence,
+                        ),
                     organizationId = scope.organizationId,
                     workstreamId = scope.workstreamId,
                     namespaceId = namespaceId,
@@ -496,16 +542,20 @@ class Neo4jDeliveryRepository(
         }
     }
 
-    private fun maxSequence(scope: TenantScope, namespaceId: String, deliveryId: String): Long =
-        records.maxRecordSequence(scope.organizationId, scope.workstreamId, namespaceId, deliveryId)
+    private fun maxSequence(
+        scope: TenantScope,
+        namespaceId: String,
+        deliveryId: String,
+    ): Long = records.maxRecordSequence(scope.organizationId, scope.workstreamId, namespaceId, deliveryId)
 
     private fun projection(recordsList: List<Map<String, Any?>>): DeliveryOperationProjection {
         val history = recordsList.filter { it["recordType"] == "delivery-operation" }
         val current = LinkedHashMap<String, Map<String, Any?>>()
-        val resolved = history
-            .filter { it["resolvedOperationId"] != null && it["state"] in listOf("succeeded", "failed") }
-            .mapNotNull { it["resolvedOperationId"]?.toString() }
-            .toSet()
+        val resolved =
+            history
+                .filter { it["resolvedOperationId"] != null && it["state"] in listOf("succeeded", "failed") }
+                .mapNotNull { it["resolvedOperationId"]?.toString() }
+                .toSet()
         for (record in history) current[record["operationId"]?.toString() ?: ""] = record
         val rollbackHistory = recordsList.filter { it["recordType"] == "rollback-request" }
         val rollbackCurrent = LinkedHashMap<String, Map<String, Any?>>()
@@ -516,9 +566,10 @@ class Neo4jDeliveryRepository(
             operations = operations,
             rollbackRequests = rollbackCurrent.values.toList(),
             rollbackRequestHistory = rollbackHistory,
-            unresolvedIndeterminate = operations.filter {
-                it["state"] == "indeterminate" && it["operationId"]?.toString() !in resolved
-            },
+            unresolvedIndeterminate =
+                operations.filter {
+                    it["state"] == "indeterminate" && it["operationId"]?.toString() !in resolved
+                },
         )
     }
 
@@ -533,15 +584,16 @@ class Neo4jDeliveryRepository(
         val idempotencyKey = operationInput["idempotencyKey"] as String
         val operationId = rawSha256("$namespaceId:$deliveryId:$idempotencyKey")
         val revision = ((current?.get("revision") as? Number)?.toInt() ?: 0) + if (current != null) 1 else 0
-        val operation = linkedMapOf<String, Any?>(
-            "schemaVersion" to "1",
-            "operationId" to operationId,
-            "deliveryId" to deliveryId,
-            "revision" to revision,
-            "kind" to operationInput["kind"],
-            "state" to "pending",
-            "timestamp" to nowIso(),
-        )
+        val operation =
+            linkedMapOf<String, Any?>(
+                "schemaVersion" to "1",
+                "operationId" to operationId,
+                "deliveryId" to deliveryId,
+                "revision" to revision,
+                "kind" to operationInput["kind"],
+                "state" to "pending",
+                "timestamp" to nowIso(),
+            )
         (operationInput["scopeHash"] as? String)?.let {
             operation["scopeHash"] = it
             operation["semanticHash"] = operationInput["semanticHash"]
@@ -552,12 +604,17 @@ class Neo4jDeliveryRepository(
         val clean = value.filterKeys { it != "snapshotHash" }
         val snapshot = LinkedHashMap(clean)
         snapshot["snapshotHash"] = DeliverySnapshots.payloadHash(clean)
-        val running = LinkedHashMap(operation).apply { this["state"] = "running"; this["timestamp"] = nowIso() }
-        val succeeded = LinkedHashMap(operation).apply {
-            this["state"] = "succeeded"
-            this["timestamp"] = nowIso()
-            this["resultHash"] = snapshot["snapshotHash"]
-        }
+        val running =
+            LinkedHashMap(operation).apply {
+                this["state"] = "running"
+                this["timestamp"] = nowIso()
+            }
+        val succeeded =
+            LinkedHashMap(operation).apply {
+                this["state"] = "succeeded"
+                this["timestamp"] = nowIso()
+                this["resultHash"] = snapshot["snapshotHash"]
+            }
         val updatedAt = (snapshot["updatedAt"] as? String)?.let { parseInstant(it) } ?: Instant.now()
         val createdAt = (snapshot["createdAt"] as? String)?.let { parseInstant(it) } ?: Instant.now()
         deliveries.save(
@@ -579,16 +636,16 @@ class Neo4jDeliveryRepository(
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun deserialize(json: String?): Map<String, Any?> =
-        if (json.isNullOrBlank()) emptyMap() else objectMapper.readValue(json)
+    private fun deserialize(json: String?): Map<String, Any?> = if (json.isNullOrBlank()) emptyMap() else objectMapper.readValue(json)
 
     private fun serialize(value: Any?): String = objectMapper.writeValueAsString(value)
 
-    private fun parseInstant(value: String): Instant = try {
-        Instant.parse(value)
-    } catch (_: Exception) {
-        Instant.now()
-    }
+    private fun parseInstant(value: String): Instant =
+        try {
+            Instant.parse(value)
+        } catch (_: Exception) {
+            Instant.now()
+        }
 
     private fun rawSha256(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
@@ -597,15 +654,16 @@ class Neo4jDeliveryRepository(
 }
 
 @Suppress("UNCHECKED_CAST")
-private fun Map<String, Any?>.toPromotionSnapshot(): DeliveryPromotionSnapshot = DeliveryPromotionSnapshot(
-    revision = (this["revision"] as? Number)?.toInt() ?: 0,
-    namespaceId = this["namespaceId"] as String,
-    workflowId = this["workflowId"] as String,
-    parentCaseId = this["parentCaseId"] as String,
-    definitionHash = this["definitionHash"] as String,
-    stage = this["stage"] as String,
-    deliveryId = this["deliveryId"] as String,
-    environmentHash = this["environmentHash"] as String,
-    headCommit = this["headCommit"] as String,
-    evidenceIds = (this["evidenceIds"] as? List<*>)?.map { it.toString() } ?: emptyList(),
-)
+private fun Map<String, Any?>.toPromotionSnapshot(): DeliveryPromotionSnapshot =
+    DeliveryPromotionSnapshot(
+        revision = (this["revision"] as? Number)?.toInt() ?: 0,
+        namespaceId = this["namespaceId"] as String,
+        workflowId = this["workflowId"] as String,
+        parentCaseId = this["parentCaseId"] as String,
+        definitionHash = this["definitionHash"] as String,
+        stage = this["stage"] as String,
+        deliveryId = this["deliveryId"] as String,
+        environmentHash = this["environmentHash"] as String,
+        headCommit = this["headCommit"] as String,
+        evidenceIds = (this["evidenceIds"] as? List<*>)?.map { it.toString() } ?: emptyList(),
+    )

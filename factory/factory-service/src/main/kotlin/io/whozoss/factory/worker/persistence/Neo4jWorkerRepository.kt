@@ -1,6 +1,5 @@
 package io.whozoss.factory.worker.persistence
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.whozoss.factory.error.RevisionConflictException
 import io.whozoss.factory.persistence.TenantScope
@@ -9,6 +8,7 @@ import io.whozoss.factory.worker.domain.WorkerNotFoundException
 import io.whozoss.factory.worker.domain.WorkerState
 import org.springframework.context.annotation.Primary
 import org.springframework.stereotype.Repository
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -25,20 +25,28 @@ class Neo4jWorkerRepository(
     private val repository: SpringDataNeo4jWorkerRepository,
     private val objectMapper: ObjectMapper,
 ) : WorkerRepository {
-
-    override fun insert(scope: TenantScope, worker: Worker): Worker {
+    override fun insert(
+        scope: TenantScope,
+        worker: Worker,
+    ): Worker {
         repository.save(worker.toNode(scope))
         return require(scope, worker.workerId)
     }
 
-    override fun findById(scope: TenantScope, workerId: String): Worker? =
+    override fun findById(
+        scope: TenantScope,
+        workerId: String,
+    ): Worker? =
         repository
             .findById(WorkerNode.compositeId(scope.organizationId, workerId))
             .orElse(null)
             ?.takeIf { it.organizationId == scope.organizationId }
             ?.toDomain()
 
-    override fun list(scope: TenantScope, statuses: Set<WorkerState>?): List<Worker> =
+    override fun list(
+        scope: TenantScope,
+        statuses: Set<WorkerState>?,
+    ): List<Worker> =
         repository
             .findAllByOrganization(scope.organizationId)
             .asSequence()
@@ -53,12 +61,13 @@ class Neo4jWorkerRepository(
         expectedRevision: Int,
         updatedAt: Instant,
     ): Worker {
-        val updated = repository.casUpdateStatus(
-            id = WorkerNode.compositeId(scope.organizationId, workerId),
-            expectedRevision = expectedRevision,
-            status = status.dbValue,
-            updatedAt = updatedAt,
-        )
+        val updated =
+            repository.casUpdateStatus(
+                id = WorkerNode.compositeId(scope.organizationId, workerId),
+                expectedRevision = expectedRevision,
+                status = status.dbValue,
+                updatedAt = updatedAt,
+            )
         if (updated == 0L) throw conflictOrNotFound(scope, workerId, expectedRevision)
         return require(scope, workerId)
     }
@@ -70,21 +79,29 @@ class Neo4jWorkerRepository(
         expectedRevision: Int?,
         updatedAt: Instant,
     ): Worker {
-        val updated = repository.updateHeartbeat(
-            id = WorkerNode.compositeId(scope.organizationId, workerId),
-            heartbeatAt = heartbeatAt,
-            expectedRevision = expectedRevision,
-            updatedAt = updatedAt,
-        )
+        val updated =
+            repository.updateHeartbeat(
+                id = WorkerNode.compositeId(scope.organizationId, workerId),
+                heartbeatAt = heartbeatAt,
+                expectedRevision = expectedRevision,
+                updatedAt = updatedAt,
+            )
         if (updated == 0L) throw conflictOrNotFound(scope, workerId, expectedRevision)
         return require(scope, workerId)
     }
 
-    private fun require(scope: TenantScope, workerId: String): Worker =
+    private fun require(
+        scope: TenantScope,
+        workerId: String,
+    ): Worker =
         findById(scope, workerId)
             ?: throw IllegalStateException("Worker '$workerId' vanished after update")
 
-    private fun conflictOrNotFound(scope: TenantScope, workerId: String, expectedRevision: Int?): RuntimeException {
+    private fun conflictOrNotFound(
+        scope: TenantScope,
+        workerId: String,
+        expectedRevision: Int?,
+    ): RuntimeException {
         val existing = findById(scope, workerId)
         return if (existing != null) {
             RevisionConflictException(
@@ -112,19 +129,20 @@ class Neo4jWorkerRepository(
             updatedAt = updatedAt,
         )
 
-    private fun WorkerNode.toDomain(): Worker = Worker(
-        organizationId = organizationId,
-        workerId = workerId,
-        workerType = workerType,
-        status = status(),
-        revision = revision,
-        lastHeartbeatAt = lastHeartbeatAt,
-        protocolVersion = protocolVersion,
-        capabilities = parseCapabilities(capabilities),
-        payload = payload,
-        createdAt = createdAt,
-        updatedAt = updatedAt,
-    )
+    private fun WorkerNode.toDomain(): Worker =
+        Worker(
+            organizationId = organizationId,
+            workerId = workerId,
+            workerType = workerType,
+            status = status(),
+            revision = revision,
+            lastHeartbeatAt = lastHeartbeatAt,
+            protocolVersion = protocolVersion,
+            capabilities = parseCapabilities(capabilities),
+            payload = payload,
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+        )
 
     private fun parseCapabilities(raw: String?): List<String> {
         if (raw.isNullOrBlank()) return emptyList()

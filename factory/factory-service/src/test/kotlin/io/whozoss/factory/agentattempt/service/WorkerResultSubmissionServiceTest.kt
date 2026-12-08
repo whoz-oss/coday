@@ -1,7 +1,5 @@
 package io.whozoss.factory.agentattempt.service
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -20,12 +18,14 @@ import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowStatuses
 import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
-import java.io.IOException
-import java.io.InterruptedIOException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.springframework.web.client.ResourceAccessException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import java.io.IOException
+import java.io.InterruptedIOException
 
 /**
  * Unit tests of the submit-time capability refresh of [WorkerResultSubmissionService] (WZ-36492, B5b).
@@ -41,7 +41,6 @@ import org.springframework.web.client.ResourceAccessException
  * Pure unit tests: no Spring context, no Neo4j harness.
  */
 class WorkerResultSubmissionServiceTest {
-
     private val scope = TenantScope("org-test", "ws-test")
     private val durableAttempts = mockk<DurableAgentAttemptService>()
     private val results = mockk<AgentStepResultService>()
@@ -253,25 +252,38 @@ class WorkerResultSubmissionServiceTest {
     // ---- fixtures --------------------------------------------------------------------------------------------
 
     /** Registers the attempt of [status] under the organization and projects [waitKind] on its step (null: none). */
-    private fun givenAttempt(status: AgentAttemptStatus, waitKind: String?): DurableAgentAttempt {
-        val attempt = DurableAgentAttempt(
-            attemptId = ATTEMPT_ID,
-            caseId = CASE_ID,
-            namespaceId = NAMESPACE,
-            workflowId = WORKFLOW_ID,
-            stepId = STEP_ID,
-            attemptNumber = 1,
-            agentName = AGENT_NAME,
-            capabilityToken = OLD_TOKEN,
-            brief = "frozen brief",
-            status = status,
-        )
+    private fun givenAttempt(
+        status: AgentAttemptStatus,
+        waitKind: String?,
+    ): DurableAgentAttempt {
+        val attempt =
+            DurableAgentAttempt(
+                attemptId = ATTEMPT_ID,
+                caseId = CASE_ID,
+                namespaceId = NAMESPACE,
+                workflowId = WORKFLOW_ID,
+                stepId = STEP_ID,
+                attemptNumber = 1,
+                agentName = AGENT_NAME,
+                capabilityToken = OLD_TOKEN,
+                brief = "frozen brief",
+                status = status,
+            )
         every { durableAttempts.findByOrganizationAndAttemptId(ORGANIZATION, ATTEMPT_ID) } returns
             listOf(ScopedDurableAgentAttempt(scope, attempt))
         val payload: Map<String, Any?> =
             if (waitKind == null) emptyMap() else mapOf("waitingQuestion" to mapOf("waitKind" to waitKind))
         every { workflowRepository.findStepStates(scope, NAMESPACE, WORKFLOW_ID) } returns
-            listOf(WorkflowStepStateRecord(NAMESPACE, WORKFLOW_ID, STEP_ID, 1, WorkflowStatuses.WAITING_HUMAN, payload))
+            listOf(
+                WorkflowStepStateRecord(
+                    NAMESPACE,
+                    WORKFLOW_ID,
+                    STEP_ID,
+                    1,
+                    WorkflowStatuses.WAITING_HUMAN,
+                    payload,
+                ),
+            )
         return attempt
     }
 
@@ -291,12 +303,13 @@ class WorkerResultSubmissionServiceTest {
         every { durableAttempts.replaceCapability(scope, any(), OLD_TOKEN, NEW_TOKEN, any()) } returns rotated
     }
 
-    private fun resumedIterationLimit(): List<CaseEventView> = listOf(
-        iterationLimit("limit-1"),
-        status("idle-1", "IDLE"),
-        userMessage("resume-1"),
-        status("running-1", "RUNNING"),
-    )
+    private fun resumedIterationLimit(): List<CaseEventView> =
+        listOf(
+            iterationLimit("limit-1"),
+            status("idle-1", "IDLE"),
+            userMessage("resume-1"),
+            status("running-1", "RUNNING"),
+        )
 
     private fun assertNoRefreshAttempted() {
         verify(exactly = 0) { results.refresh(any(), any(), any(), any(), any(), any()) }
@@ -308,13 +321,18 @@ class WorkerResultSubmissionServiceTest {
      * logs it. The mocks are stateless, so calling it after `submit` and its verifications is safe.
      */
     private fun refreshOutcome(attempt: DurableAgentAttempt): WorkerResultSubmissionService.RefreshOutcome {
-        val method = WorkerResultSubmissionService::class.java
-            .getDeclaredMethod("refreshPausedCapability", TenantScope::class.java, DurableAgentAttempt::class.java)
+        val method =
+            WorkerResultSubmissionService::class.java
+                .getDeclaredMethod("refreshPausedCapability", TenantScope::class.java, DurableAgentAttempt::class.java)
         method.trySetAccessible()
         return method.invoke(service, scope, attempt) as WorkerResultSubmissionService.RefreshOutcome
     }
 
-    private fun event(id: String, type: String, extra: Map<String, Any?> = emptyMap()): CaseEventView =
+    private fun event(
+        id: String,
+        type: String,
+        extra: Map<String, Any?> = emptyMap(),
+    ): CaseEventView =
         CaseEventView(
             eventId = id,
             type = type,
@@ -323,20 +341,22 @@ class WorkerResultSubmissionServiceTest {
             raw = mapOf<String, Any?>("id" to id, "type" to type, "caseId" to CASE_ID) + extra,
         )
 
-    private fun status(id: String, status: String) =
-        event(id, CaseEventView.CASE_STATUS_EVENT, mapOf("status" to status))
+    private fun status(
+        id: String,
+        status: String,
+    ) = event(id, CaseEventView.CASE_STATUS_EVENT, mapOf("status" to status))
 
-    private fun userMessage(id: String) =
-        event(id, CaseEventView.MESSAGE_EVENT, mapOf("actor" to mapOf("role" to "USER")))
+    private fun userMessage(id: String) = event(id, CaseEventView.MESSAGE_EVENT, mapOf("actor" to mapOf("role" to "USER")))
 
     private fun iterationLimit(id: String) =
         event(id, CaseEventView.AGENT_FINISHED_EVENT, mapOf("maxIterationsReached" to 50, "agentName" to AGENT_NAME))
 
-    private fun confirmationPending(id: String) =
-        event(id, CaseEventView.PENDING_CONFIRMATION_EVENT, mapOf("toolName" to "deploy"))
+    private fun confirmationPending(id: String) = event(id, CaseEventView.PENDING_CONFIRMATION_EVENT, mapOf("toolName" to "deploy"))
 
-    private fun confirmationResolved(id: String, pendingEventId: String) =
-        event(id, CaseEventView.CONFIRMATION_RESOLVED_EVENT, mapOf("pendingEventId" to pendingEventId))
+    private fun confirmationResolved(
+        id: String,
+        pendingEventId: String,
+    ) = event(id, CaseEventView.CONFIRMATION_RESOLVED_EVENT, mapOf("pendingEventId" to pendingEventId))
 
     private companion object {
         const val ORGANIZATION = "org-test"

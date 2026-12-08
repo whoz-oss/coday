@@ -1,7 +1,7 @@
 package io.whozoss.factory.verification.plan
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -20,7 +20,6 @@ import java.nio.file.Path
  * rejected. `doneWhen` is required and non-empty. `steps` is optional.
  */
 object PlanParsing {
-
     private val MAPPER = ObjectMapper()
 
     data class Plan(
@@ -31,8 +30,13 @@ object PlanParsing {
 
     /** Result of parsing an analyst answer. */
     sealed interface ParseResult {
-        data class Ok(val plan: Plan) : ParseResult
-        data class Failure(val error: String) : ParseResult
+        data class Ok(
+            val plan: Plan,
+        ) : ParseResult
+
+        data class Failure(
+            val error: String,
+        ) : ParseResult
     }
 
     /** Result of the plan-gate file existence check. */
@@ -76,7 +80,10 @@ object PlanParsing {
         var depth = 0
         for (i in start until text.length) {
             when (text[i]) {
-                '{' -> depth++
+                '{' -> {
+                    depth++
+                }
+
                 '}' -> {
                     depth--
                     if (depth == 0) return text.substring(start, i + 1)
@@ -92,11 +99,12 @@ object PlanParsing {
      */
     fun isSafePath(p: String?): Boolean {
         if (p == null) return false
-        val absolute = try {
-            Path.of(p).isAbsolute
-        } catch (_: InvalidPathException) {
-            return false
-        }
+        val absolute =
+            try {
+                Path.of(p).isAbsolute
+            } catch (_: InvalidPathException) {
+                return false
+            }
         if (absolute) return false
         if (p.split("/").contains("..")) return false
         return true
@@ -104,14 +112,16 @@ object PlanParsing {
 
     /** Parses and validates a plan from the raw text of the analyst answer. */
     fun parsePlan(agentMessage: String): ParseResult {
-        val fragment = extractJsonFragment(agentMessage)
-            ?: return ParseResult.Failure("Aucun bloc JSON trouvé dans la réponse de l'analyste.")
+        val fragment =
+            extractJsonFragment(agentMessage)
+                ?: return ParseResult.Failure("Aucun bloc JSON trouvé dans la réponse de l'analyste.")
 
-        val raw: JsonNode = try {
-            MAPPER.readTree(fragment)
-        } catch (e: Exception) {
-            return ParseResult.Failure("JSON invalide : ${e.message}")
-        }
+        val raw: JsonNode =
+            try {
+                MAPPER.readTree(fragment)
+            } catch (e: Exception) {
+                return ParseResult.Failure("JSON invalide : ${e.message}")
+            }
 
         val filesNode = raw.get("files")
         if (filesNode == null || !filesNode.isArray || filesNode.isEmpty) {
@@ -135,11 +145,12 @@ object PlanParsing {
         }
 
         val stepsNode = raw.get("steps")
-        val steps = if (stepsNode != null && stepsNode.isArray) {
-            stepsNode.map { if (it.isTextual) it.asText() else it.toString() }
-        } else {
-            null
-        }
+        val steps =
+            if (stepsNode != null && stepsNode.isArray) {
+                stepsNode.map { if (it.isTextual) it.asText() else it.toString() }
+            } else {
+                null
+            }
 
         return ParseResult.Ok(
             Plan(files = files, doneWhen = doneWhenNode.asText(), steps = steps),
@@ -152,7 +163,10 @@ object PlanParsing {
      * Assumed limitation: this gate does not cover new-file creation. `Files.exists`
      * returns `false` on a non-existent path even when its creation is intentional.
      */
-    fun checkPlanFiles(files: List<String>, repoRoot: Path): PlanCheck {
+    fun checkPlanFiles(
+        files: List<String>,
+        repoRoot: Path,
+    ): PlanCheck {
         val missing = files.filter { !Files.exists(repoRoot.resolve(it)) }
         return PlanCheck(plannedFiles = files, missingFiles = missing, fileCount = files.size)
     }

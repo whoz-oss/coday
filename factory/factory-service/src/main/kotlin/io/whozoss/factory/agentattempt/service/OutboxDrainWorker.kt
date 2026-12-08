@@ -1,17 +1,18 @@
 package io.whozoss.factory.agentattempt.service
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.settings.RunConcurrencyLimit
 import io.whozoss.factory.settings.RunConcurrencySettingsService
 import io.whozoss.factory.workflow.service.SessionRunService
 import io.whozoss.factory.workflow.service.SessionRunSubmissionService
+import io.whozoss.factory.workspace.TransientWorkspaceAdoptionException
 import jakarta.annotation.PreDestroy
 import mu.KotlinLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Path
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
@@ -20,7 +21,6 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import io.whozoss.factory.workspace.TransientWorkspaceAdoptionException
 
 /**
  * Where the drain worker runs the (long) continuation of a claimed workflow.
@@ -81,22 +81,28 @@ class OutboxDrainWorker(
     private val concurrency: RunConcurrencyLimit = RunConcurrencyLimit { DEFAULT_MAX_PARALLEL_RUNS },
     continuationExecutor: ContinuationExecutor? = null,
 ) {
-
     private val logger = KotlinLogging.logger {}
 
     private val workerThreadCounter = AtomicInteger()
 
     /** The pool owned (and shut down) by the worker; absent when an executor is injected. */
-    private val ownedPool: ThreadPoolExecutor? = if (continuationExecutor == null) {
-        ThreadPoolExecutor(
-            0, RunConcurrencySettingsService.MAX, KEEP_ALIVE_SECONDS, TimeUnit.SECONDS, SynchronousQueue<Runnable>(),
-            ThreadFactory { task ->
-                Thread(task, "factory-run-worker-${workerThreadCounter.incrementAndGet()}").apply { isDaemon = true }
-            },
-        )
-    } else {
-        null
-    }
+    private val ownedPool: ThreadPoolExecutor? =
+        if (continuationExecutor == null) {
+            ThreadPoolExecutor(
+                0,
+                RunConcurrencySettingsService.MAX,
+                KEEP_ALIVE_SECONDS,
+                TimeUnit.SECONDS,
+                SynchronousQueue<Runnable>(),
+                ThreadFactory { task ->
+                    Thread(task, "factory-run-worker-${workerThreadCounter.incrementAndGet()}").apply {
+                        isDaemon = true
+                    }
+                },
+            )
+        } else {
+            null
+        }
 
     private val executor: ContinuationExecutor =
         continuationExecutor ?: ContinuationExecutor { task -> checkNotNull(ownedPool).execute(task) }
@@ -123,9 +129,10 @@ class OutboxDrainWorker(
     @Synchronized
     fun drain() {
         if (Thread.currentThread().isInterrupted) return
-        val organizations = runCatching { drainService.pendingOrganizations() }
-            .onFailure { logger.warn(it) { "Outbox worker could not list pending organizations" } }
-            .getOrElse { return }
+        val organizations =
+            runCatching { drainService.pendingOrganizations() }
+                .onFailure { logger.warn(it) { "Outbox worker could not list pending organizations" } }
+                .getOrElse { return }
 
         for (organizationId in organizations) {
             runCatching {
@@ -138,8 +145,10 @@ class OutboxDrainWorker(
         }
 
         for (organizationId in organizations) {
-            val due = runCatching { drainService.dueContinuations(organizationId, clock.instant(), DRAIN_LIMIT) }
-                .onFailure { logger.warn(it) { "Could not read durable continuations" } }.getOrElse { continue }
+            val due =
+                runCatching { drainService.dueContinuations(organizationId, clock.instant(), DRAIN_LIMIT) }
+                    .onFailure { logger.warn(it) { "Could not read durable continuations" } }
+                    .getOrElse { continue }
             for (candidate in due) {
                 if (Thread.currentThread().isInterrupted) return
                 // Checked before every claim and read fresh, so that an admin change applies at once
@@ -164,13 +173,20 @@ class OutboxDrainWorker(
         }
     }
 
-    private fun currentLimit(): Int =
-        concurrency.current().coerceIn(RunConcurrencySettingsService.MIN, RunConcurrencySettingsService.MAX)
+    private fun currentLimit(): Int = concurrency.current().coerceIn(RunConcurrencySettingsService.MIN, RunConcurrencySettingsService.MAX)
 
-    private fun inFlightKey(organizationId: String, eventId: String) = "$organizationId|$eventId"
+    private fun inFlightKey(
+        organizationId: String,
+        eventId: String,
+    ) = "$organizationId|$eventId"
 
     /** Task body: never lets an exception escape to the pool and always frees the in-flight slot. */
-    private fun runClaimedContinuation(organizationId: String, event: OutboxEvent, token: String, key: String) {
+    private fun runClaimedContinuation(
+        organizationId: String,
+        event: OutboxEvent,
+        token: String,
+        key: String,
+    ) {
         try {
             logger.debug { "Continuation ${event.id} started (active runs: ${inFlight.size}, limit: ${currentLimit()})" }
             executeContinuation(organizationId, event, token)
@@ -182,20 +198,29 @@ class OutboxDrainWorker(
     }
 
     /** Runs one claimed continuation to its durable outcome (complete, defer or release). */
-    private fun executeContinuation(organizationId: String, event: OutboxEvent, token: String) {
+    private fun executeContinuation(
+        organizationId: String,
+        event: OutboxEvent,
+        token: String,
+    ) {
         try {
             // The deadline bounds failed adoption probes, not replay of committed
             // DAG results/parent notification after normal queue downtime.
             val continuation = requireNotNull(parseSessionRunRequested(organizationId, event))
             sessionRunService.runSession(
-                continuation.scope, continuation.namespaceId, continuation.workflowId,
-                continuation.repoRoot, continuation.ticket,
+                continuation.scope,
+                continuation.namespaceId,
+                continuation.workflowId,
+                continuation.repoRoot,
+                continuation.ticket,
             )
             drainService.completeContinuation(organizationId, event.id, clock.instant(), token)
         } catch (error: Exception) {
             // Interruptions (including HTTP wrappers) are shutdown, not adoption failures.
-            if (Thread.currentThread().isInterrupted || generateSequence<Throwable>(error) { it.cause }
-                    .any { it is InterruptedException }) {
+            if (Thread.currentThread().isInterrupted ||
+                generateSequence<Throwable>(error) { it.cause }
+                    .any { it is InterruptedException }
+            ) {
                 // Clear the flag while the driver performs the short fenced release.
                 // A failed release still falls back to crash lease recovery.
                 Thread.interrupted()
@@ -206,10 +231,22 @@ class OutboxDrainWorker(
                 }
                 return
             }
-            drainService.deferContinuation(organizationId, event.id, clock.instant(),
-                error is TransientWorkspaceAdoptionException, token)
-            logger.warn(error) { "Continuation ${event.id}: ${if (error is TransientWorkspaceAdoptionException)
-                "workspace adoption deferred (bounded durable backoff)" else "failed without automatic retry"}" }
+            drainService.deferContinuation(
+                organizationId,
+                event.id,
+                clock.instant(),
+                error is TransientWorkspaceAdoptionException,
+                token,
+            )
+            logger.warn(error) {
+                "Continuation ${event.id}: ${
+                    if (error is TransientWorkspaceAdoptionException) {
+                        "workspace adoption deferred (bounded durable backoff)"
+                    } else {
+                        "failed without automatic retry"
+                    }
+                }"
+            }
         }
     }
 
@@ -232,7 +269,10 @@ class OutboxDrainWorker(
     }
 
     /** DB/JSON only: handoff cannot depend on AgentOS availability. */
-    private fun continuationPayload(organizationId: String, event: OutboxEvent): String? {
+    private fun continuationPayload(
+        organizationId: String,
+        event: OutboxEvent,
+    ): String? {
         if (event.eventType !in setOf(RESULT_SUBMITTED, SESSION_RUN_REQUESTED)) return null
         val payload = parsePayload(event) ?: return null
         val namespaceId = payload.path("namespaceId").asText().takeIf { it.isNotBlank() } ?: return null
@@ -240,8 +280,13 @@ class OutboxDrainWorker(
         if (event.workstreamId.isBlank()) return null
         if (event.eventType == SESSION_RUN_REQUESTED) return event.payload
         return drainService.submissionContext(organizationId, event.workstreamId, namespaceId, workflowId)
-            ?: objectMapper.writeValueAsString(mapOf("namespaceId" to namespaceId, "workflowId" to workflowId,
-                "repoRootSource" to "agentos-namespace"))
+            ?: objectMapper.writeValueAsString(
+                mapOf(
+                    "namespaceId" to namespaceId,
+                    "workflowId" to workflowId,
+                    "repoRootSource" to "agentos-namespace",
+                ),
+            )
     }
 
     /**
@@ -249,15 +294,31 @@ class OutboxDrainWorker(
      * continuation. The repo root and ticket travel in the payload, so the drained
      * run resumes exactly the submission the caller made.
      */
-    private fun parseSessionRunRequested(organizationId: String, event: OutboxEvent): Continuation? {
+    private fun parseSessionRunRequested(
+        organizationId: String,
+        event: OutboxEvent,
+    ): Continuation? {
         val payload = parsePayload(event) ?: return null
         val namespaceId = payload.path("namespaceId").asText().takeIf { it.isNotBlank() } ?: return null
         val workflowId = payload.path("workflowId").asText().takeIf { it.isNotBlank() } ?: return null
         val workstreamId = event.workstreamId.takeIf { it.isNotBlank() } ?: return null
-        val repoRoot = payload.path("repoRoot").takeIf { it.isTextual }?.asText()?.takeIf { it.isNotBlank() }
-            ?: if (payload.path("repoRootSource").asText() == "agentos-namespace") resolveRepoRoot(namespaceId).toString()
-            else return null
-        val ticket = payload.path("ticket").takeIf { it.isTextual }?.asText()?.takeIf { it.isNotBlank() }
+        val repoRoot =
+            payload
+                .path("repoRoot")
+                .takeIf { it.isTextual }
+                ?.asText()
+                ?.takeIf { it.isNotBlank() }
+                ?: if (payload.path("repoRootSource").asText() == "agentos-namespace") {
+                    resolveRepoRoot(namespaceId).toString()
+                } else {
+                    return null
+                }
+        val ticket =
+            payload
+                .path("ticket")
+                .takeIf { it.isTextual }
+                ?.asText()
+                ?.takeIf { it.isNotBlank() }
         return Continuation(
             scope = TenantScope(organizationId, workstreamId),
             namespaceId = namespaceId,
@@ -267,9 +328,10 @@ class OutboxDrainWorker(
         )
     }
 
-    private fun parsePayload(event: OutboxEvent) = runCatching { objectMapper.readTree(event.payload) }
-        .onFailure { logger.warn(it) { "Outbox event ${event.id} carries an invalid payload" } }
-        .getOrNull()
+    private fun parsePayload(event: OutboxEvent) =
+        runCatching { objectMapper.readTree(event.payload) }
+            .onFailure { logger.warn(it) { "Outbox event ${event.id} carries an invalid payload" } }
+            .getOrNull()
 
     /**
      * The session repo root is used to resolve target-repo `factory/verification.json`
@@ -279,12 +341,16 @@ class OutboxDrainWorker(
      */
     private fun resolveRepoRoot(namespaceId: String): Path {
         try {
-            val root = agentOsProxyClient.resolveRepoRoot(namespaceId, null)?.takeIf { it.isNotBlank() }
-                ?: throw io.whozoss.factory.workspace.WorkspaceAdoptionUnavailableException("Namespace repoRoot unavailable")
+            val root =
+                agentOsProxyClient.resolveRepoRoot(namespaceId, null)?.takeIf { it.isNotBlank() }
+                    ?: throw io.whozoss.factory.workspace
+                        .WorkspaceAdoptionUnavailableException("Namespace repoRoot unavailable")
             return Path.of(root)
         } catch (error: Exception) {
             if (error is io.whozoss.factory.workspace.WorkspaceAdoptionUnavailableException ||
-                io.whozoss.factory.workspace.isTemporaryWorkspaceTransportFailure(error)) {
+                io.whozoss.factory.workspace
+                    .isTemporaryWorkspaceTransportFailure(error)
+            ) {
                 throw TransientWorkspaceAdoptionException(error)
             }
             throw error

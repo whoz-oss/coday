@@ -1,15 +1,14 @@
 package io.whozoss.factory.agentattempt.domain
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.ObjectMapper
 
 /**
  * Pure unit tests of [CanonicalJsonHash]: recursive key sorting, compact JSON
  * and the `sha256:<hex>` digest contract of the Node domain.
  */
 class CanonicalJsonHashTest {
-
     private val mapper = ObjectMapper()
 
     @Test

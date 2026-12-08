@@ -1,6 +1,7 @@
 package io.whozoss.factory.workflow
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import io.mockk.every
+import io.mockk.mockk
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionVerdict
@@ -37,8 +38,15 @@ import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import io.whozoss.factory.workflow.service.SessionRunService
 import io.whozoss.factory.workflow.service.WorkflowService
 import io.whozoss.factory.workflow.sse.WorkflowSseHub
-import io.mockk.every
-import io.mockk.mockk
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.web.client.ResourceAccessException
+import tools.jackson.databind.ObjectMapper
 import java.io.IOException
 import java.nio.file.Path
 import java.util.UUID
@@ -49,14 +57,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import org.assertj.core.api.Assertions.assertThat
-import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
-import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.transaction.PlatformTransactionManager
-import org.springframework.transaction.support.TransactionSynchronizationManager
-import org.springframework.web.client.ResourceAccessException
 
 /**
  * Integration tests of the durable AgentOS-Factory bridge (Lot C / étapes 3, 6, 7).
@@ -80,7 +80,6 @@ import org.springframework.web.client.ResourceAccessException
  *  - a turn longer than the Neo4j transaction timeout runs with no open transaction.
  */
 class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
-
     @Autowired
     private lateinit var workflowService: WorkflowService
 
@@ -121,12 +120,19 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
 
     private fun isolatedWorkflowId(base: String): String = "$base-${UUID.randomUUID()}"
 
-    private fun caseSteps(workflowId: String, vararg stepIds: String): Map<String, String> =
-        stepIds.associateBy { CapabilityExecutionService.stableCaseId(workflowId, it) }
+    private fun caseSteps(
+        workflowId: String,
+        vararg stepIds: String,
+    ): Map<String, String> = stepIds.associateBy { CapabilityExecutionService.stableCaseId(workflowId, it) }
 
     // ----- fixtures ------------------------------------------------------
 
-    private fun stepJson(id: String, kind: String, name: String, dependsOn: List<String>): Map<String, Any?> =
+    private fun stepJson(
+        id: String,
+        kind: String,
+        name: String,
+        dependsOn: List<String>,
+    ): Map<String, Any?> =
         linkedMapOf(
             "id" to id,
             "name" to "Step $id",
@@ -134,14 +140,19 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             "dependsOn" to dependsOn,
         )
 
-    private fun startSession(workflowType: String, workflowId: String, steps: List<Map<String, Any?>>) {
-        val raw = linkedMapOf<String, Any?>(
-            "schemaVersion" to "1",
-            "workflowType" to workflowType,
-            "version" to "1.0.0",
-            "title" to "Session $workflowType",
-            "steps" to steps,
-        )
+    private fun startSession(
+        workflowType: String,
+        workflowId: String,
+        steps: List<Map<String, Any?>>,
+    ) {
+        val raw =
+            linkedMapOf<String, Any?>(
+                "schemaVersion" to "1",
+                "workflowType" to workflowType,
+                "version" to "1.0.0",
+                "title" to "Session $workflowType",
+                "steps" to steps,
+            )
         val valid = WorkflowDefinitionValidator.validate(raw) as WorkflowDefinitionValidation.Valid
         workflowService.registerDefinition(
             scope,
@@ -156,21 +167,39 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             scope,
             namespace,
             WorkflowStartCommand(workflowId = workflowId, workflowType = workflowType, title = "Session $workflowType"),
-            ControllerExecutionInput(runtimeId = "test-runtime", kind = "agentos", agentId = "runner", namespaceId = namespace),
+            ControllerExecutionInput(
+                runtimeId = "test-runtime",
+                kind = "agentos",
+                agentId = "runner",
+                namespaceId = namespace,
+            ),
         )
     }
 
-    private fun statusOf(workflowId: String, stepId: String): String =
-        workflowRepository.findStepStates(scope, namespace, workflowId).first { it.stepId == stepId }.status
+    private fun statusOf(
+        workflowId: String,
+        stepId: String,
+    ): String = workflowRepository.findStepStates(scope, namespace, workflowId).first { it.stepId == stepId }.status
 
     @Suppress("UNCHECKED_CAST")
-    private fun projectedStep(workflowId: String, stepId: String): Map<String, Any?> {
+    private fun projectedStep(
+        workflowId: String,
+        stepId: String,
+    ): Map<String, Any?> {
         val projection = workflowService.getProjection(scope, namespace, workflowId)["projection"] as Map<String, Any?>
         return (projection["steps"] as List<Map<String, Any?>>).first { it["id"] == stepId }
     }
 
-    private fun agentStep(id: String, dependsOn: List<String> = emptyList()): WorkflowStepDefinition =
-        WorkflowStepDefinition(id, "Step $id", WorkflowStepResponsibility(ResponsibilityKind.AGENT, "architect"), dependsOn)
+    private fun agentStep(
+        id: String,
+        dependsOn: List<String> = emptyList(),
+    ): WorkflowStepDefinition =
+        WorkflowStepDefinition(
+            id,
+            "Step $id",
+            WorkflowStepResponsibility(ResponsibilityKind.AGENT, "architect"),
+            dependsOn,
+        )
 
     private fun bridgeService(
         adapter: AgentOsExecutionAdapter,
@@ -210,7 +239,12 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
 
     // ----- fake adapter --------------------------------------------------
 
-    private data class StartTurn(val caseId: String, val persona: String, val brief: String, val attemptId: String)
+    private data class StartTurn(
+        val caseId: String,
+        val persona: String,
+        val brief: String,
+        val attemptId: String,
+    )
 
     /**
      * Stateful fake of the AgentOS execution boundary. It records every start
@@ -235,8 +269,7 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             knownCases.add(caseId)
         }
 
-        protected fun stepOf(caseId: String): String =
-            requireNotNull(stepByCaseId[caseId]) { "Unknown AgentOS case id: $caseId" }
+        protected fun stepOf(caseId: String): String = requireNotNull(stepByCaseId[caseId]) { "Unknown AgentOS case id: $caseId" }
 
         override fun createOrRecoverExecution(
             namespaceId: String,
@@ -266,7 +299,11 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             startTurns.add(StartTurn(caseId, persona, brief, attemptId))
         }
 
-        override fun observeTurn(caseId: String, attemptId: String, timeoutMs: Long): AgentOsExecutionVerdict {
+        override fun observeTurn(
+            caseId: String,
+            attemptId: String,
+            timeoutMs: Long,
+        ): AgentOsExecutionVerdict {
             observeCalls.incrementAndGet()
             if (TransactionSynchronizationManager.isActualTransactionActive()) observedInTransaction.set(true)
             return verdictFor(stepOf(caseId))
@@ -289,7 +326,10 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             return verdictFor(stepOf(caseId))
         }
 
-        override fun interrupt(caseId: String, reason: String) = Unit
+        override fun interrupt(
+            caseId: String,
+            reason: String,
+        ) = Unit
 
         override fun kill(caseId: String) = Unit
     }
@@ -305,10 +345,14 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             listOf(stepJson("A", "agent", "architect", emptyList()), stepJson("B", "agent", "architect", listOf("A"))),
         )
         val caseB = CapabilityExecutionService.stableCaseId(workflowId, "B")
-        val adapter = FakeAdapter(caseSteps(workflowId, "A", "B")) { stepId ->
-            if (stepId == "A") AgentOsExecutionVerdict.Failed("AGENT_CASE_ERROR", "boom")
-            else AgentOsExecutionVerdict.Succeeded(emptyMap())
-        }
+        val adapter =
+            FakeAdapter(caseSteps(workflowId, "A", "B")) { stepId ->
+                if (stepId == "A") {
+                    AgentOsExecutionVerdict.Failed("AGENT_CASE_ERROR", "boom")
+                } else {
+                    AgentOsExecutionVerdict.Succeeded(emptyMap())
+                }
+            }
 
         val result = sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot)
 
@@ -329,10 +373,14 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             listOf(stepJson("A", "agent", "architect", emptyList()), stepJson("B", "agent", "architect", listOf("A"))),
         )
         val caseB = CapabilityExecutionService.stableCaseId(workflowId, "B")
-        val adapter = FakeAdapter(caseSteps(workflowId, "A", "B")) { stepId ->
-            if (stepId == "A") AgentOsExecutionVerdict.WaitingHuman("question-1", "Which port?")
-            else AgentOsExecutionVerdict.Succeeded(emptyMap())
-        }
+        val adapter =
+            FakeAdapter(caseSteps(workflowId, "A", "B")) { stepId ->
+                if (stepId == "A") {
+                    AgentOsExecutionVerdict.WaitingHuman("question-1", "Which port?")
+                } else {
+                    AgentOsExecutionVerdict.Succeeded(emptyMap())
+                }
+            }
 
         val result = sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot)
 
@@ -354,22 +402,31 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         )
         val outputs = mapOf("artifactHash" to "sha256:1234", "summary" to "Build OK")
         val caseB = CapabilityExecutionService.stableCaseId(workflowId, "B")
-        val adapter = object : FakeAdapter(caseSteps(workflowId, "A", "B"), { stepId ->
-            if (stepId == "A") AgentOsExecutionVerdict.Succeeded(outputs) else AgentOsExecutionVerdict.Succeeded(emptyMap())
-        }) {
-            var projectedRunningAtRemoteStart = false
-            override fun startTurn(
-                caseId: String,
-                persona: String,
-                brief: String,
-                externalUserId: String?,
-                attemptId: String,
-                capabilityToken: String?,
-            ) {
-                projectedRunningAtRemoteStart = projectedStep(workflowId, stepOf(caseId))["status"] == WorkflowStatuses.RUNNING
-                super.startTurn(caseId, persona, brief, externalUserId, attemptId, capabilityToken)
+        val adapter =
+            object : FakeAdapter(caseSteps(workflowId, "A", "B"), { stepId ->
+                if (stepId == "A") {
+                    AgentOsExecutionVerdict.Succeeded(outputs)
+                } else {
+                    AgentOsExecutionVerdict.Succeeded(
+                        emptyMap(),
+                    )
+                }
+            }) {
+                var projectedRunningAtRemoteStart = false
+
+                override fun startTurn(
+                    caseId: String,
+                    persona: String,
+                    brief: String,
+                    externalUserId: String?,
+                    attemptId: String,
+                    capabilityToken: String?,
+                ) {
+                    projectedRunningAtRemoteStart =
+                        projectedStep(workflowId, stepOf(caseId))["status"] == WorkflowStatuses.RUNNING
+                    super.startTurn(caseId, persona, brief, externalUserId, attemptId, capabilityToken)
+                }
             }
-        }
 
         val result = sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot)
 
@@ -378,8 +435,10 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(statusOf(workflowId, "B")).isEqualTo(WorkflowStatuses.COMPLETED)
 
         // A's structured outputs are durably persisted as `agent-result` evidence.
-        val aResult = evidenceRepository.list(scope, namespace, workflowId, "A")
-            .single { it.kind == "agent-result" }
+        val aResult =
+            evidenceRepository
+                .list(scope, namespace, workflowId, "A")
+                .single { it.kind == "agent-result" }
         assertThat(aResult.outcome).isEqualTo("pass")
         assertThat(aResult.facts["outputs"]).isEqualTo(outputs)
 
@@ -398,13 +457,14 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
     fun `governed agent step persists and sends the exact composed controller request brief`() {
         val workflowId = isolatedWorkflowId("wf-bridge-controller-request")
         val requestText = "Implement the persisted engineer request without widening scope."
-        val raw = linkedMapOf<String, Any?>(
-            "schemaVersion" to "1",
-            "workflowType" to "bridge-controller-request",
-            "version" to "1.0.0",
-            "title" to "Controller request brief",
-            "steps" to listOf(stepJson("A", "agent", "architect", emptyList())),
-        )
+        val raw =
+            linkedMapOf<String, Any?>(
+                "schemaVersion" to "1",
+                "workflowType" to "bridge-controller-request",
+                "version" to "1.0.0",
+                "title" to "Controller request brief",
+                "steps" to listOf(stepJson("A", "agent", "architect", emptyList())),
+            )
         val valid = WorkflowDefinitionValidator.validate(raw) as WorkflowDefinitionValidation.Valid
         workflowService.registerDefinition(
             scope,
@@ -422,9 +482,21 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
                 workflowId = workflowId,
                 workflowType = "bridge-controller-request",
                 title = "Controller request brief",
-                controllerRequest = ControllerRequestInput(requestText, namespace, "2026-01-01T00:00:00Z", "engineer", "factory-cockpit"),
+                controllerRequest =
+                    ControllerRequestInput(
+                        requestText,
+                        namespace,
+                        "2026-01-01T00:00:00Z",
+                        "engineer",
+                        "factory-cockpit",
+                    ),
             ),
-            ControllerExecutionInput(runtimeId = "test-runtime", kind = "agentos", agentId = "runner", namespaceId = namespace),
+            ControllerExecutionInput(
+                runtimeId = "test-runtime",
+                kind = "agentos",
+                agentId = "runner",
+                namespaceId = namespace,
+            ),
         )
         val adapter = FakeAdapter(caseSteps(workflowId, "A")) { AgentOsExecutionVerdict.Succeeded(emptyMap()) }
 
@@ -447,9 +519,14 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             .contains("Analysis or design")
             .contains("Implementation")
             .contains("Review")
-        val attempt = durableAgentAttemptService.find(
-            scope, namespace, workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"),
-        )
+        val attempt =
+            durableAgentAttemptService.find(
+                scope,
+                namespace,
+                workflowId,
+                "A",
+                CapabilityExecutionService.stableAttemptId(workflowId, "A"),
+            )
         assertThat(attempt!!.brief).isEqualTo(brief)
         assertThat(brief.split(requestText)).hasSize(2)
     }
@@ -462,23 +539,26 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             workflowId,
             listOf(stepJson("A", "agent", "architect", emptyList()), stepJson("B", "agent", "architect", listOf("A"))),
         )
-        val runBrief = mapOf(
-            "kind" to "run-brief",
-            "encoding" to "markdown",
-            "content" to "# Objectif\nComprendre l'incident.\n# Questions ouvertes\n- Quel environnement ?",
-        )
-        val adapter = FakeAdapter(caseSteps(workflowId, "A", "B")) { stepId ->
-            if (stepId == "A") {
-                AgentOsExecutionVerdict.Succeeded(mapOf("artifacts" to listOf(runBrief)))
-            } else {
-                AgentOsExecutionVerdict.Succeeded(emptyMap())
+        val runBrief =
+            mapOf(
+                "kind" to "run-brief",
+                "encoding" to "markdown",
+                "content" to "# Objectif\nComprendre l'incident.\n# Questions ouvertes\n- Quel environnement ?",
+            )
+        val adapter =
+            FakeAdapter(caseSteps(workflowId, "A", "B")) { stepId ->
+                if (stepId == "A") {
+                    AgentOsExecutionVerdict.Succeeded(mapOf("artifacts" to listOf(runBrief)))
+                } else {
+                    AgentOsExecutionVerdict.Succeeded(emptyMap())
+                }
             }
-        }
 
         val result = sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot)
 
         assertThat(result.status).isEqualTo(WorkflowStatuses.COMPLETED)
-        val downstreamBrief = adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "B") }.brief
+        val downstreamBrief =
+            adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "B") }.brief
         assertThat(downstreamBrief)
             .contains("run-brief")
             .contains("Comprendre l'incident")
@@ -498,23 +578,26 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
                 stepJson("C", "agent", "architect", listOf("B")),
             ),
         )
-        val runBrief = mapOf(
-            "kind" to "run-brief",
-            "encoding" to "markdown",
-            "content" to "# Objectif\nPréserver le cadrage transitif.",
-        )
-        val adapter = FakeAdapter(caseSteps(workflowId, "A", "B", "C")) { stepId ->
-            when (stepId) {
-                "A" -> AgentOsExecutionVerdict.Succeeded(mapOf("artifacts" to listOf(runBrief)))
-                "B" -> AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "intermediate output without artifacts"))
-                else -> AgentOsExecutionVerdict.Succeeded(emptyMap())
+        val runBrief =
+            mapOf(
+                "kind" to "run-brief",
+                "encoding" to "markdown",
+                "content" to "# Objectif\nPréserver le cadrage transitif.",
+            )
+        val adapter =
+            FakeAdapter(caseSteps(workflowId, "A", "B", "C")) { stepId ->
+                when (stepId) {
+                    "A" -> AgentOsExecutionVerdict.Succeeded(mapOf("artifacts" to listOf(runBrief)))
+                    "B" -> AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "intermediate output without artifacts"))
+                    else -> AgentOsExecutionVerdict.Succeeded(emptyMap())
+                }
             }
-        }
 
         val result = sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot)
 
         assertThat(result.status).isEqualTo(WorkflowStatuses.COMPLETED)
-        val cBrief = adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "C") }.brief
+        val cBrief =
+            adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "C") }.brief
         assertThat(cBrief)
             .contains("Run brief handoff")
             .contains("Préserver le cadrage transitif")
@@ -534,23 +617,26 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
                 stepJson("B", "agent", "architect", listOf("A")),
             ),
         )
-        val branchXBrief = mapOf(
-            "kind" to "run-brief",
-            "encoding" to "markdown",
-            "content" to "# Objectif\nSecret framing from independent branch X.",
-        )
-        val adapter = FakeAdapter(caseSteps(workflowId, "A", "X", "B")) { stepId ->
-            when (stepId) {
-                "A" -> AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "root output"))
-                "X" -> AgentOsExecutionVerdict.Succeeded(mapOf("artifacts" to listOf(branchXBrief)))
-                else -> AgentOsExecutionVerdict.Succeeded(emptyMap())
+        val branchXBrief =
+            mapOf(
+                "kind" to "run-brief",
+                "encoding" to "markdown",
+                "content" to "# Objectif\nSecret framing from independent branch X.",
+            )
+        val adapter =
+            FakeAdapter(caseSteps(workflowId, "A", "X", "B")) { stepId ->
+                when (stepId) {
+                    "A" -> AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "root output"))
+                    "X" -> AgentOsExecutionVerdict.Succeeded(mapOf("artifacts" to listOf(branchXBrief)))
+                    else -> AgentOsExecutionVerdict.Succeeded(emptyMap())
+                }
             }
-        }
 
         val result = sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot)
 
         assertThat(result.status).isEqualTo(WorkflowStatuses.COMPLETED)
-        val bBrief = adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "B") }.brief
+        val bBrief =
+            adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "B") }.brief
         assertThat(bBrief).doesNotContain("Secret framing from independent branch X")
         assertThat(bBrief).doesNotContain("Run brief handoff")
     }
@@ -571,7 +657,8 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         val result = sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot, ticket = "WZ-35278")
 
         assertThat(result.status).isEqualTo(WorkflowStatuses.COMPLETED)
-        val brief = adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "G") }.brief
+        val brief =
+            adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "G") }.brief
         assertThat(brief)
             .contains("Expected branch (authoritative, selected by Factory): work/forge/WZ-35278")
             .contains("GIT__git_status and GIT__git_create_branch")
@@ -603,7 +690,8 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         val result = sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot, ticket = "#1731")
 
         assertThat(result.status).isEqualTo(WorkflowStatuses.COMPLETED)
-        val brief = adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "G") }.brief
+        val brief =
+            adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "G") }.brief
         assertThat(brief).contains("Expected branch (authoritative, selected by Factory): work/forge/1731")
     }
 
@@ -619,7 +707,8 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
 
         sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot)
 
-        val brief = adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "G") }.brief
+        val brief =
+            adapter.startTurns.single { it.caseId == CapabilityExecutionService.stableCaseId(workflowId, "G") }.brief
         assertThat(brief).contains("Expected branch (authoritative, selected by Factory): work/forge/$workflowId")
     }
 
@@ -639,44 +728,65 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         var statusAtCaseCreation: AgentAttemptStatus? = null
         var statusAtStartTurn: AgentAttemptStatus? = null
         var caseIdAtStartTurn: String? = null
-        val adapter = object : FakeAdapter(caseSteps(workflowId, "A"), { AgentOsExecutionVerdict.Succeeded(emptyMap()) }) {
-            override fun createOrRecoverExecution(
-                namespaceId: String,
-                workflowId: String,
-                stepId: String,
-                externalUserId: String?,
-                attemptId: String,
-                capabilityToken: String?,
-                caseId: String,
-                parentCaseId: String?,
-            ): CaseHandle {
-                // Req 3: at the very first AgentOS case creation, the durable
-                // attempt already exists AND is reserved (claimed), not pending.
-                statusAtCaseCreation = durableAgentAttemptService.find(
-                    scope, namespace, workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"),
-                )?.status
-                return super.createOrRecoverExecution(namespaceId, workflowId, stepId, externalUserId, attemptId, capabilityToken, caseId, parentCaseId)
-            }
+        val adapter =
+            object : FakeAdapter(caseSteps(workflowId, "A"), { AgentOsExecutionVerdict.Succeeded(emptyMap()) }) {
+                override fun createOrRecoverExecution(
+                    namespaceId: String,
+                    workflowId: String,
+                    stepId: String,
+                    externalUserId: String?,
+                    attemptId: String,
+                    capabilityToken: String?,
+                    caseId: String,
+                    parentCaseId: String?,
+                ): CaseHandle {
+                    // Req 3: at the very first AgentOS case creation, the durable
+                    // attempt already exists AND is reserved (claimed), not pending.
+                    statusAtCaseCreation =
+                        durableAgentAttemptService
+                            .find(
+                                scope,
+                                namespace,
+                                workflowId,
+                                "A",
+                                CapabilityExecutionService.stableAttemptId(workflowId, "A"),
+                            )?.status
+                    return super.createOrRecoverExecution(
+                        namespaceId,
+                        workflowId,
+                        stepId,
+                        externalUserId,
+                        attemptId,
+                        capabilityToken,
+                        caseId,
+                        parentCaseId,
+                    )
+                }
 
-            override fun startTurn(
-                caseId: String,
-                persona: String,
-                brief: String,
-                externalUserId: String?,
-                attemptId: String,
-                capabilityToken: String?,
-            ) {
-                // Req 4: at the instant the useful work is dispatched, the
-                // deterministic caseId is already persisted on the attempt and
-                // the attempt is durably marked `starting`.
-                val attempt = durableAgentAttemptService.find(
-                    scope, namespace, workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"),
-                )
-                statusAtStartTurn = attempt?.status
-                caseIdAtStartTurn = attempt?.caseId
-                super.startTurn(caseId, persona, brief, externalUserId, attemptId, capabilityToken)
+                override fun startTurn(
+                    caseId: String,
+                    persona: String,
+                    brief: String,
+                    externalUserId: String?,
+                    attemptId: String,
+                    capabilityToken: String?,
+                ) {
+                    // Req 4: at the instant the useful work is dispatched, the
+                    // deterministic caseId is already persisted on the attempt and
+                    // the attempt is durably marked `starting`.
+                    val attempt =
+                        durableAgentAttemptService.find(
+                            scope,
+                            namespace,
+                            workflowId,
+                            "A",
+                            CapabilityExecutionService.stableAttemptId(workflowId, "A"),
+                        )
+                    statusAtStartTurn = attempt?.status
+                    caseIdAtStartTurn = attempt?.caseId
+                    super.startTurn(caseId, persona, brief, externalUserId, attemptId, capabilityToken)
+                }
             }
-        }
 
         val result = sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot)
 
@@ -701,31 +811,38 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
     fun `a reserved attempt is bound to the workflow work environment and its expected revision`() {
         val workflowId = isolatedWorkflowId("wf-bridge-env-link")
         startSession("bridge-env-link", workflowId, listOf(stepJson("A", "agent", "architect", emptyList())))
-        val environment = workEnvironmentRepository.insert(
-            scope,
-            WorkEnvironment(
-                organizationId = scope.organizationId,
-                workstreamId = scope.workstreamId,
-                environmentId = "env-${UUID.randomUUID()}",
-                workUnitId = "wu-1",
-                workflowId = workflowId,
-                namespaceId = namespace,
-                repoRoot = repoRoot.toString(),
-                integrationBranch = "main",
-                branch = "wu/wu-1",
-                worktreePath = repoRoot.resolve("worktree").toString(),
-                createdBy = "test",
-            ),
-        )
+        val environment =
+            workEnvironmentRepository.insert(
+                scope,
+                WorkEnvironment(
+                    organizationId = scope.organizationId,
+                    workstreamId = scope.workstreamId,
+                    environmentId = "env-${UUID.randomUUID()}",
+                    workUnitId = "wu-1",
+                    workflowId = workflowId,
+                    namespaceId = namespace,
+                    repoRoot = repoRoot.toString(),
+                    integrationBranch = "main",
+                    branch = "wu/wu-1",
+                    worktreePath = repoRoot.resolve("worktree").toString(),
+                    createdBy = "test",
+                ),
+            )
         val adapter = FakeAdapter(caseSteps(workflowId, "A")) { AgentOsExecutionVerdict.Succeeded(emptyMap()) }
 
-        val result = bridgeService(adapter, environments = workEnvironmentRepository)
-            .resolveAndRecord(scope, namespace, workflowId, agentStep("A"), repoRoot)
+        val result =
+            bridgeService(adapter, environments = workEnvironmentRepository)
+                .resolveAndRecord(scope, namespace, workflowId, agentStep("A"), repoRoot)
 
         assertThat(result.outcome).isInstanceOf(io.whozoss.factory.capability.CapabilityOutcome.AgentCompleted::class.java)
-        val attempt = durableAgentAttemptService.find(
-            scope, namespace, workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"),
-        )
+        val attempt =
+            durableAgentAttemptService.find(
+                scope,
+                namespace,
+                workflowId,
+                "A",
+                CapabilityExecutionService.stableAttemptId(workflowId, "A"),
+            )
         assertThat(attempt!!.environmentRef).isEqualTo(environment.environmentId)
         assertThat(attempt.expectedEnvironmentRevision).isEqualTo(environment.revision)
     }
@@ -742,12 +859,13 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         val gate = CountDownLatch(1)
         val pool = Executors.newFixedThreadPool(2)
         try {
-            val futures = (1..2).map {
-                pool.submit<Any> {
-                    gate.await()
-                    service.resolveAndRecord(scope, namespace, workflowId, step, repoRoot)
+            val futures =
+                (1..2).map {
+                    pool.submit<Any> {
+                        gate.await()
+                        service.resolveAndRecord(scope, namespace, workflowId, step, repoRoot)
+                    }
                 }
-            }
             gate.countDown()
             futures.forEach { it.get(30, TimeUnit.SECONDS) }
         } finally {
@@ -766,7 +884,13 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         val workflowId = isolatedWorkflowId("wf-bridge-recovery")
         startSession("bridge-recovery", workflowId, listOf(stepJson("A", "agent", "architect", emptyList())))
         val caseId = CapabilityExecutionService.stableCaseId(workflowId, "A")
-        val adapter = FakeAdapter(caseSteps(workflowId, "A")) { AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "recovered")) }
+        val adapter =
+            FakeAdapter(
+                caseSteps(
+                    workflowId,
+                    "A",
+                ),
+            ) { AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "recovered")) }
         // The AgentOS case already exists (created by the crashed prior run).
         adapter.preSeedCase(caseId)
 
@@ -777,9 +901,14 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(adapter.startTurns.map { it.caseId }).containsExactly(caseId)
         assertThat(adapter.startTurns.single().attemptId)
             .isEqualTo(CapabilityExecutionService.stableAttemptId(workflowId, "A"))
-        val attempt = durableAgentAttemptService.find(
-            scope, namespace, workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"),
-        )
+        val attempt =
+            durableAgentAttemptService.find(
+                scope,
+                namespace,
+                workflowId,
+                "A",
+                CapabilityExecutionService.stableAttemptId(workflowId, "A"),
+            )
         assertThat(attempt!!.status).isEqualTo(AgentAttemptStatus.SUCCEEDED)
     }
 
@@ -807,9 +936,18 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
             ),
         )
         durableAgentAttemptService.claim(scope, namespace, workflowId, "A", attemptId, "crashed-owner", leaseTtlMs = 0)
-        durableAgentAttemptService.transition(scope, namespace, workflowId, "A", attemptId, "crashed-owner", AgentAttemptStatus.STARTING)
+        durableAgentAttemptService.transition(
+            scope,
+            namespace,
+            workflowId,
+            "A",
+            attemptId,
+            "crashed-owner",
+            AgentAttemptStatus.STARTING,
+        )
 
-        val adapter = FakeAdapter(caseSteps(workflowId, "A")) { AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "resumed")) }
+        val adapter =
+            FakeAdapter(caseSteps(workflowId, "A")) { AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "resumed")) }
 
         val result = sessionRunner(adapter, leaseTtlMs = 0L).runSession(scope, namespace, workflowId, repoRoot)
 
@@ -827,49 +965,65 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
     fun `a long remote turn runs with no open transaction and finalizes normally`() {
         val workflowId = isolatedWorkflowId("wf-bridge-long-turn")
         startSession("bridge-long-turn", workflowId, listOf(stepJson("A", "agent", "architect", emptyList())))
-        val adapter = object : AgentOsExecutionAdapter {
-            val turns = AtomicInteger()
-            override fun createOrRecoverExecution(
-                namespaceId: String,
-                workflowId: String,
-                stepId: String,
-                externalUserId: String?,
-                attemptId: String,
-                capabilityToken: String?,
-                caseId: String,
-                parentCaseId: String?,
-            ): CaseHandle = CaseHandle(caseId, namespaceId, false)
+        val adapter =
+            object : AgentOsExecutionAdapter {
+                val turns = AtomicInteger()
 
-            override fun startTurn(
-                caseId: String,
-                persona: String,
-                brief: String,
-                externalUserId: String?,
-                attemptId: String,
-                capabilityToken: String?,
-            ) {
-                turns.incrementAndGet()
-                // Outlive any short transaction if one were (wrongly) held open.
-                Thread.sleep(400)
+                override fun createOrRecoverExecution(
+                    namespaceId: String,
+                    workflowId: String,
+                    stepId: String,
+                    externalUserId: String?,
+                    attemptId: String,
+                    capabilityToken: String?,
+                    caseId: String,
+                    parentCaseId: String?,
+                ): CaseHandle = CaseHandle(caseId, namespaceId, false)
+
+                override fun startTurn(
+                    caseId: String,
+                    persona: String,
+                    brief: String,
+                    externalUserId: String?,
+                    attemptId: String,
+                    capabilityToken: String?,
+                ) {
+                    turns.incrementAndGet()
+                    // Outlive any short transaction if one were (wrongly) held open.
+                    Thread.sleep(400)
+                }
+
+                override fun observeTurn(
+                    caseId: String,
+                    attemptId: String,
+                    timeoutMs: Long,
+                ): AgentOsExecutionVerdict {
+                    Thread.sleep(400)
+                    return AgentOsExecutionVerdict.Succeeded(emptyMap())
+                }
+
+                override fun reconcile(caseId: String) = AgentOsExecutionVerdict.Succeeded(emptyMap())
+
+                override fun interrupt(
+                    caseId: String,
+                    reason: String,
+                ) = Unit
+
+                override fun kill(caseId: String) = Unit
             }
-
-            override fun observeTurn(caseId: String, attemptId: String, timeoutMs: Long): AgentOsExecutionVerdict {
-                Thread.sleep(400)
-                return AgentOsExecutionVerdict.Succeeded(emptyMap())
-            }
-
-            override fun reconcile(caseId: String) = AgentOsExecutionVerdict.Succeeded(emptyMap())
-            override fun interrupt(caseId: String, reason: String) = Unit
-            override fun kill(caseId: String) = Unit
-        }
 
         val result = sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot)
 
         assertThat(result.status).isEqualTo(WorkflowStatuses.COMPLETED)
         assertThat(statusOf(workflowId, "A")).isEqualTo(WorkflowStatuses.COMPLETED)
-        val attempt = durableAgentAttemptService.find(
-            scope, namespace, workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"),
-        )
+        val attempt =
+            durableAgentAttemptService.find(
+                scope,
+                namespace,
+                workflowId,
+                "A",
+                CapabilityExecutionService.stableAttemptId(workflowId, "A"),
+            )
         assertThat(attempt!!.status).isEqualTo(AgentAttemptStatus.SUCCEEDED)
     }
 
@@ -896,9 +1050,10 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         )
         val adapter = FakeAdapter(caseSteps(workflowId, "A")) { AgentOsExecutionVerdict.Succeeded(emptyMap()) }
 
-        val failure = assertThrows(IdempotencyKeyCollisionException::class.java) {
-            bridgeService(adapter).resolveAndRecord(scope, namespace, workflowId, agentStep("A"), repoRoot)
-        }
+        val failure =
+            assertThrows(IdempotencyKeyCollisionException::class.java) {
+                bridgeService(adapter).resolveAndRecord(scope, namespace, workflowId, agentStep("A"), repoRoot)
+            }
 
         assertThat(failure.errorCode).isEqualTo("IDEMPOTENCY_KEY_COLLISION")
         assertThat(adapter.startTurns).isEmpty()
@@ -946,49 +1101,76 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         val caseB = CapabilityExecutionService.stableCaseId(workflowId, "B")
         var evidenceCommittedWhenBStarted = false
         var aStatusWhenBStarted: AgentAttemptStatus? = null
-        val adapter = object : AgentOsExecutionAdapter {
-            val started = CopyOnWriteArrayList<String>()
+        val adapter =
+            object : AgentOsExecutionAdapter {
+                val started = CopyOnWriteArrayList<String>()
 
-            override fun createOrRecoverExecution(
-                namespaceId: String,
-                workflowId: String,
-                stepId: String,
-                externalUserId: String?,
-                attemptId: String,
-                capabilityToken: String?,
-                caseId: String,
-                parentCaseId: String?,
-            ): CaseHandle = CaseHandle(caseId, namespaceId, false)
+                override fun createOrRecoverExecution(
+                    namespaceId: String,
+                    workflowId: String,
+                    stepId: String,
+                    externalUserId: String?,
+                    attemptId: String,
+                    capabilityToken: String?,
+                    caseId: String,
+                    parentCaseId: String?,
+                ): CaseHandle = CaseHandle(caseId, namespaceId, false)
 
-            override fun startTurn(
-                caseId: String,
-                persona: String,
-                brief: String,
-                externalUserId: String?,
-                attemptId: String,
-                capabilityToken: String?,
-            ) {
-                started.add(caseId)
-                if (caseId == caseB) {
-                    evidenceCommittedWhenBStarted = evidenceRepository
-                        .list(scope, namespace, workflowId, "A")
-                        .any { it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND && it.outcome == "pass" }
-                    aStatusWhenBStarted = durableAgentAttemptService.find(
-                        scope, namespace, workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"),
-                    )?.status
+                override fun startTurn(
+                    caseId: String,
+                    persona: String,
+                    brief: String,
+                    externalUserId: String?,
+                    attemptId: String,
+                    capabilityToken: String?,
+                ) {
+                    started.add(caseId)
+                    if (caseId == caseB) {
+                        evidenceCommittedWhenBStarted =
+                            evidenceRepository
+                                .list(scope, namespace, workflowId, "A")
+                                .any { it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND && it.outcome == "pass" }
+                        aStatusWhenBStarted =
+                            durableAgentAttemptService
+                                .find(
+                                    scope,
+                                    namespace,
+                                    workflowId,
+                                    "A",
+                                    CapabilityExecutionService.stableAttemptId(workflowId, "A"),
+                                )?.status
+                    }
                 }
+
+                override fun observeTurn(
+                    caseId: String,
+                    attemptId: String,
+                    timeoutMs: Long,
+                ): AgentOsExecutionVerdict =
+                    if (caseId == caseA) {
+                        AgentOsExecutionVerdict.Succeeded(outputs)
+                    } else {
+                        AgentOsExecutionVerdict.Succeeded(
+                            emptyMap(),
+                        )
+                    }
+
+                override fun reconcile(caseId: String): AgentOsExecutionVerdict =
+                    if (caseId == caseA) {
+                        AgentOsExecutionVerdict.Succeeded(outputs)
+                    } else {
+                        AgentOsExecutionVerdict.Succeeded(
+                            emptyMap(),
+                        )
+                    }
+
+                override fun interrupt(
+                    caseId: String,
+                    reason: String,
+                ) = Unit
+
+                override fun kill(caseId: String) = Unit
             }
-
-            override fun observeTurn(caseId: String, attemptId: String, timeoutMs: Long): AgentOsExecutionVerdict =
-                if (caseId == caseA) AgentOsExecutionVerdict.Succeeded(outputs) else AgentOsExecutionVerdict.Succeeded(emptyMap())
-
-            override fun reconcile(caseId: String): AgentOsExecutionVerdict =
-                if (caseId == caseA) AgentOsExecutionVerdict.Succeeded(outputs) else AgentOsExecutionVerdict.Succeeded(emptyMap())
-
-            override fun interrupt(caseId: String, reason: String) = Unit
-
-            override fun kill(caseId: String) = Unit
-        }
 
         val result = sessionRunner(adapter).runSession(scope, namespace, workflowId, repoRoot)
 
@@ -999,7 +1181,8 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(evidenceCommittedWhenBStarted).isTrue()
         assertThat(aStatusWhenBStarted).isEqualTo(AgentAttemptStatus.SUCCEEDED)
         assertThat(
-            evidenceRepository.list(scope, namespace, workflowId, "A")
+            evidenceRepository
+                .list(scope, namespace, workflowId, "A")
                 .single { it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND }
                 .facts["outputs"],
         ).isEqualTo(outputs)
@@ -1070,24 +1253,43 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
     )
 
     private fun pauseSnapshot(workflowId: String): PauseSnapshot {
-        val attempt = durableAgentAttemptService.find(
-            scope, namespace, workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"),
-        )!!
+        val attempt =
+            durableAgentAttemptService.find(
+                scope,
+                namespace,
+                workflowId,
+                "A",
+                CapabilityExecutionService.stableAttemptId(workflowId, "A"),
+            )!!
         val state = workflowRepository.findStepStates(scope, namespace, workflowId).first { it.stepId == "A" }
         return PauseSnapshot(
             attemptStatus = attempt.status,
             capabilityToken = attempt.capabilityToken,
-            refreshKey = attempt.capabilityToken?.let { agentStepResultService.resolveCapability(scope, it)?.refreshKey },
+            refreshKey =
+                attempt.capabilityToken?.let {
+                    agentStepResultService
+                        .resolveCapability(
+                            scope,
+                            it,
+                        )?.refreshKey
+                },
             lastObservedEventId = attempt.lastObservedEventId,
             stepStatus = state.status,
             waitingQuestion = state.payload["waitingQuestion"] as? Map<*, *>,
         )
     }
 
-    private fun refreshKeyOf(workflowId: String, generation: String): String =
-        "agentos-query-user:${CapabilityExecutionService.stableAttemptId(workflowId, "A")}:$generation"
+    private fun refreshKeyOf(
+        workflowId: String,
+        generation: String,
+    ): String = "agentos-query-user:${CapabilityExecutionService.stableAttemptId(workflowId, "A")}:$generation"
 
-    private fun caseEvent(id: String, type: String, caseId: String, extra: Map<String, Any?> = emptyMap()): CaseEventView =
+    private fun caseEvent(
+        id: String,
+        type: String,
+        caseId: String,
+        extra: Map<String, Any?> = emptyMap(),
+    ): CaseEventView =
         CaseEventView(
             eventId = id,
             type = type,
@@ -1097,32 +1299,49 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         )
 
     /** A turn-starting user message: the resume of an iteration limit. */
-    private fun userMessage(id: String, caseId: String): CaseEventView =
-        caseEvent(id, CaseEventView.MESSAGE_EVENT, caseId, mapOf("actor" to mapOf("role" to "USER")))
+    private fun userMessage(
+        id: String,
+        caseId: String,
+    ): CaseEventView = caseEvent(id, CaseEventView.MESSAGE_EVENT, caseId, mapOf("actor" to mapOf("role" to "USER")))
 
     /** The resolution of the pending tool confirmation [pendingEventId]: one resume of a confirmation. */
-    private fun confirmationResolved(id: String, pendingEventId: String, caseId: String): CaseEventView =
-        caseEvent(id, CaseEventView.CONFIRMATION_RESOLVED_EVENT, caseId, mapOf("pendingEventId" to pendingEventId))
+    private fun confirmationResolved(
+        id: String,
+        pendingEventId: String,
+        caseId: String,
+    ): CaseEventView = caseEvent(id, CaseEventView.CONFIRMATION_RESOLVED_EVENT, caseId, mapOf("pendingEventId" to pendingEventId))
 
     /** What the SSE client hands to `onIntermediateVerdict` when the case is `IDLE` on a pause. */
-    private fun pauseVerdict(ref: String, waitKind: String): AgentOsExecutionVerdict.WaitingHuman =
+    private fun pauseVerdict(
+        ref: String,
+        waitKind: String,
+    ): AgentOsExecutionVerdict.WaitingHuman =
         AgentOsExecutionVerdict.WaitingHuman(
             questionRef = ref,
-            evidence = mapOf<String, Any?>(
-                "questionRef" to ref,
-                "waitKind" to waitKind,
-                "agentName" to "architect",
-                "maxIterationsReached" to (50.takeIf { waitKind == VerdictDeriver.WAIT_KIND_MAX_ITERATIONS }),
-                "toolName" to ("deploy".takeIf { waitKind == VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION }),
-            ),
+            evidence =
+                mapOf<String, Any?>(
+                    "questionRef" to ref,
+                    "waitKind" to waitKind,
+                    "agentName" to "architect",
+                    "maxIterationsReached" to (50.takeIf { waitKind == VerdictDeriver.WAIT_KIND_MAX_ITERATIONS }),
+                    "toolName" to ("deploy".takeIf { waitKind == VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION }),
+                ),
             waitKind = waitKind,
         )
 
     /** What the SSE client returns when the human-wait budget of a pause elapsed. */
-    private fun parkedTimeout(ref: String, waitKind: String): AgentOsExecutionVerdict.Indeterminate =
+    private fun parkedTimeout(
+        ref: String,
+        waitKind: String,
+    ): AgentOsExecutionVerdict.Indeterminate =
         AgentOsExecutionVerdict.Indeterminate(
             VerdictDeriver.HUMAN_WAIT_TIMEOUT,
-            mapOf("questionRef" to ref, "waitKind" to waitKind, "agentName" to "architect", "maxIterationsReached" to 50),
+            mapOf(
+                "questionRef" to ref,
+                "waitKind" to waitKind,
+                "agentName" to "architect",
+                "maxIterationsReached" to 50,
+            ),
         )
 
     private fun submitPassResult(attempt: DurableAgentAttempt) {
@@ -1143,16 +1362,18 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         val caseId = CapabilityExecutionService.stableCaseId(workflowId, "A")
         var atPause: PauseSnapshot? = null
         var afterResume: PauseSnapshot? = null
-        val adapter = ScriptedObservationAdapter(caseSteps(workflowId, "A")) { _, observation ->
-            observation.onIntermediateVerdict(pauseVerdict("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS))
-            atPause = pauseSnapshot(workflowId)
-            observation.onPauseResumed(userMessage("resume-1", caseId))
-            afterResume = pauseSnapshot(workflowId)
-            AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "continued after the limit"))
-        }
+        val adapter =
+            ScriptedObservationAdapter(caseSteps(workflowId, "A")) { _, observation ->
+                observation.onIntermediateVerdict(pauseVerdict("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS))
+                atPause = pauseSnapshot(workflowId)
+                observation.onPauseResumed(userMessage("resume-1", caseId))
+                afterResume = pauseSnapshot(workflowId)
+                AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "continued after the limit"))
+            }
 
-        val result = sessionRunner(adapter, resultService = agentStepResultService)
-            .runSession(scope, namespace, workflowId, repoRoot)
+        val result =
+            sessionRunner(adapter, resultService = agentStepResultService)
+                .runSession(scope, namespace, workflowId, repoRoot)
 
         // The pause: the attempt and the step wait, and the step projects why.
         val paused = requireNotNull(atPause)
@@ -1179,7 +1400,8 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(durableAgentAttemptService.find(scope, namespace, workflowId, "A", attemptId)!!.status)
             .isEqualTo(AgentAttemptStatus.SUCCEEDED)
         assertThat(
-            evidenceRepository.list(scope, namespace, workflowId, "A")
+            evidenceRepository
+                .list(scope, namespace, workflowId, "A")
                 .filter { it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND && it.outcome == "pass" },
         ).hasSize(1)
         assertThat(adapter.startTurns).hasSize(1)
@@ -1201,16 +1423,21 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
      * the step stay `waiting_human`, the escalation chain (`kill`, `reconcileResult`) never runs, and the history
      * read is skipped, so an unreachable AgentOS changes nothing.
      */
-    private fun assertTimedOutPauseIsParked(base: String, failHistory: Boolean) {
+    private fun assertTimedOutPauseIsParked(
+        base: String,
+        failHistory: Boolean,
+    ) {
         val workflowId = isolatedWorkflowId(base)
         startSession(base, workflowId, listOf(stepJson("A", "agent", "architect", emptyList())))
-        val adapter = ScriptedObservationAdapter(caseSteps(workflowId, "A"), failHistory) { _, observation ->
-            observation.onIntermediateVerdict(pauseVerdict("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS))
-            parkedTimeout("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
-        }
+        val adapter =
+            ScriptedObservationAdapter(caseSteps(workflowId, "A"), failHistory) { _, observation ->
+                observation.onIntermediateVerdict(pauseVerdict("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS))
+                parkedTimeout("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+            }
 
-        val result = sessionRunner(adapter, resultService = agentStepResultService)
-            .runSession(scope, namespace, workflowId, repoRoot)
+        val result =
+            sessionRunner(adapter, resultService = agentStepResultService)
+                .runSession(scope, namespace, workflowId, repoRoot)
 
         assertThat(result.status).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
         assertThat(statusOf(workflowId, "A")).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
@@ -1225,7 +1452,11 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         // The parked pause is recorded as waiting, flagged as timed out, and never as a failure.
         val evidence = evidenceRepository.list(scope, namespace, workflowId, "A")
         assertThat(evidence.none { it.outcome == "fail" }).isTrue()
-        val waitingEvidence = evidence.single { it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND && it.outcome == "waiting_human" }
+        val waitingEvidence =
+            evidence.single {
+                it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND &&
+                    it.outcome == "waiting_human"
+            }
         assertThat((waitingEvidence.facts["evidence"] as Map<*, *>)["humanWaitTimedOut"]).isEqualTo(true)
     }
 
@@ -1234,26 +1465,41 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         val workflowId = isolatedWorkflowId("wf-bridge-pause-accepted")
         startSession("bridge-pause-accepted", workflowId, listOf(stepJson("A", "agent", "architect", emptyList())))
         val attemptId = CapabilityExecutionService.stableAttemptId(workflowId, "A")
-        val adapter = ScriptedObservationAdapter(caseSteps(workflowId, "A")) { observation, callbacks ->
-            if (observation == 1) {
-                callbacks.onIntermediateVerdict(pauseVerdict("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS))
-                parkedTimeout("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
-            } else {
-                // The observer finds the case still not quiescent: the accepted result is what decides.
-                AgentOsExecutionVerdict.Indeterminate(VerdictDeriver.NOT_QUIESCENT)
+        val adapter =
+            ScriptedObservationAdapter(caseSteps(workflowId, "A")) { observation, callbacks ->
+                if (observation == 1) {
+                    callbacks.onIntermediateVerdict(pauseVerdict("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS))
+                    parkedTimeout("limit-1", VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
+                } else {
+                    // The observer finds the case still not quiescent: the accepted result is what decides.
+                    AgentOsExecutionVerdict.Indeterminate(VerdictDeriver.NOT_QUIESCENT)
+                }
             }
-        }
         // Lease ttl 0: the parked attempt can be claimed again by the second run, like after an observer timeout.
         val runner = sessionRunner(adapter, leaseTtlMs = 0L, resultService = agentStepResultService)
 
-        assertThat(runner.runSession(scope, namespace, workflowId, repoRoot).status).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
+        assertThat(
+            runner
+                .runSession(
+                    scope,
+                    namespace,
+                    workflowId,
+                    repoRoot,
+                ).status,
+        ).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
         val parked = durableAgentAttemptService.find(scope, namespace, workflowId, "A", attemptId)!!
         assertThat(parked.status).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
 
         // The agent, resumed in AgentOS, submits its structured result: the paused step may resume.
         submitPassResult(parked)
-        assertThat(bridgeService(adapter, resultService = agentStepResultService).canResumeWaitingAgentStep(scope, namespace, workflowId, "A"))
-            .isTrue()
+        assertThat(
+            bridgeService(adapter, resultService = agentStepResultService).canResumeWaitingAgentStep(
+                scope,
+                namespace,
+                workflowId,
+                "A",
+            ),
+        ).isTrue()
 
         val second = runner.runSession(scope, namespace, workflowId, repoRoot)
 
@@ -1275,21 +1521,23 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         val caseId = CapabilityExecutionService.stableCaseId(workflowId, "A")
         val confirmation = VerdictDeriver.WAIT_KIND_TOOL_CONFIRMATION
         val snapshots = LinkedHashMap<String, PauseSnapshot>()
-        val adapter = ScriptedObservationAdapter(caseSteps(workflowId, "A")) { _, observation ->
-            observation.onIntermediateVerdict(pauseVerdict("pending-1", confirmation))
-            snapshots["firstPause"] = pauseSnapshot(workflowId)
-            observation.onPauseResumed(confirmationResolved("resolved-1", "pending-1", caseId))
-            snapshots["firstResume"] = pauseSnapshot(workflowId)
-            // AMBIGUOUS answer: the same pending confirmation pauses the agent again.
-            observation.onIntermediateVerdict(pauseVerdict("pending-1", confirmation))
-            snapshots["secondPause"] = pauseSnapshot(workflowId)
-            observation.onPauseResumed(confirmationResolved("resolved-2", "pending-1", caseId))
-            snapshots["secondResume"] = pauseSnapshot(workflowId)
-            AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "confirmed"))
-        }
+        val adapter =
+            ScriptedObservationAdapter(caseSteps(workflowId, "A")) { _, observation ->
+                observation.onIntermediateVerdict(pauseVerdict("pending-1", confirmation))
+                snapshots["firstPause"] = pauseSnapshot(workflowId)
+                observation.onPauseResumed(confirmationResolved("resolved-1", "pending-1", caseId))
+                snapshots["firstResume"] = pauseSnapshot(workflowId)
+                // AMBIGUOUS answer: the same pending confirmation pauses the agent again.
+                observation.onIntermediateVerdict(pauseVerdict("pending-1", confirmation))
+                snapshots["secondPause"] = pauseSnapshot(workflowId)
+                observation.onPauseResumed(confirmationResolved("resolved-2", "pending-1", caseId))
+                snapshots["secondResume"] = pauseSnapshot(workflowId)
+                AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "confirmed"))
+            }
 
-        val result = sessionRunner(adapter, resultService = agentStepResultService)
-            .runSession(scope, namespace, workflowId, repoRoot)
+        val result =
+            sessionRunner(adapter, resultService = agentStepResultService)
+                .runSession(scope, namespace, workflowId, repoRoot)
 
         val firstPause = snapshots.getValue("firstPause")
         assertThat(firstPause.attemptStatus).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
@@ -1326,22 +1574,43 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
     fun `a question wait with an accepted result is never resumable, unlike a pause wait`() {
         val workflowId = isolatedWorkflowId("wf-bridge-question-accepted")
         startSession("bridge-question-accepted", workflowId, listOf(stepJson("A", "agent", "architect", emptyList())))
-        val adapter = FakeAdapter(caseSteps(workflowId, "A")) { AgentOsExecutionVerdict.WaitingHuman("question-1", "Which port?") }
+        val adapter =
+            FakeAdapter(caseSteps(workflowId, "A")) {
+                AgentOsExecutionVerdict.WaitingHuman(
+                    "question-1",
+                    "Which port?",
+                )
+            }
 
-        val result = sessionRunner(adapter, resultService = agentStepResultService)
-            .runSession(scope, namespace, workflowId, repoRoot)
+        val result =
+            sessionRunner(adapter, resultService = agentStepResultService)
+                .runSession(scope, namespace, workflowId, repoRoot)
 
         assertThat(result.status).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
-        val attempt = durableAgentAttemptService.find(
-            scope, namespace, workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"),
-        )!!
+        val attempt =
+            durableAgentAttemptService.find(
+                scope,
+                namespace,
+                workflowId,
+                "A",
+                CapabilityExecutionService.stableAttemptId(workflowId, "A"),
+            )!!
         assertThat(attempt.status).isEqualTo(AgentAttemptStatus.WAITING_HUMAN)
         val state = workflowRepository.findStepStates(scope, namespace, workflowId).first { it.stepId == "A" }
         assertThat((state.payload["waitingQuestion"] as Map<*, *>)["waitKind"]).isEqualTo(VerdictDeriver.WAIT_KIND_QUESTION)
 
         submitPassResult(attempt)
-        assertThat(agentStepResultService.acceptedResult(scope, namespace, workflowId, "A", attempt.attemptId)).isNotNull()
+        assertThat(
+            agentStepResultService.acceptedResult(
+                scope,
+                namespace,
+                workflowId,
+                "A",
+                attempt.attemptId,
+            ),
+        ).isNotNull()
         val service = bridgeService(adapter, resultService = agentStepResultService)
+
         fun canResume() = service.canResumeWaitingAgentStep(scope, namespace, workflowId, "A")
 
         // AC12: a question wait keeps its historical rule, the accepted result does not make it resumable.
@@ -1358,8 +1627,13 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         workflowRepository.upsertStepState(
             scope,
             state.copy(
-                payload = state.payload + (
-                    "waitingQuestion" to mapOf("waitKind" to VerdictDeriver.WAIT_KIND_MAX_ITERATIONS, "questionRef" to "limit-1")
+                payload =
+                    state.payload + (
+                        "waitingQuestion" to
+                            mapOf(
+                                "waitKind" to VerdictDeriver.WAIT_KIND_MAX_ITERATIONS,
+                                "questionRef" to "limit-1",
+                            )
                     ),
             ),
         )
@@ -1380,18 +1654,26 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         // list() must be stubbed (used by buildBrief) so the test reaches Phase 3.
         val failingEvidence = mockk<WorkflowEvidenceRepository>()
         every { failingEvidence.list(any(), any(), any(), any()) } returns emptyList()
-        every { failingEvidence.append(any(), any(), any(), any()) } throws RuntimeException("simulated DB commit failure")
-        val service = CapabilityExecutionService(
-            CapabilityResolver(),
-            workflowRepository,
-            failingEvidence,
-            interactionRepository,
-            attemptRepository,
-            durableAgentAttemptService = durableAgentAttemptService,
-            agentOsExecutionAdapter = adapter,
-            transactionManager = transactionManager,
-            agentLeaseTtlMs = 0L,
-        )
+        every {
+            failingEvidence.append(
+                any(),
+                any(),
+                any(),
+                any(),
+            )
+        } throws RuntimeException("simulated DB commit failure")
+        val service =
+            CapabilityExecutionService(
+                CapabilityResolver(),
+                workflowRepository,
+                failingEvidence,
+                interactionRepository,
+                attemptRepository,
+                durableAgentAttemptService = durableAgentAttemptService,
+                agentOsExecutionAdapter = adapter,
+                transactionManager = transactionManager,
+                agentLeaseTtlMs = 0L,
+            )
 
         assertThrows(RuntimeException::class.java) {
             service.resolveAndRecord(scope, namespace, workflowId, agentStep("A"), repoRoot)
@@ -1401,7 +1683,8 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(durableAgentAttemptService.find(scope, namespace, workflowId, "A", attemptId)!!.status)
             .isNotEqualTo(AgentAttemptStatus.SUCCEEDED)
         assertThat(
-            evidenceRepository.list(scope, namespace, workflowId, "A")
+            evidenceRepository
+                .list(scope, namespace, workflowId, "A")
                 .filter { it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND },
         ).isEmpty()
 
@@ -1415,7 +1698,8 @@ class DurableAgentOsBridgeIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(durableAgentAttemptService.find(scope, namespace, workflowId, "A", attemptId)!!.status)
             .isEqualTo(AgentAttemptStatus.SUCCEEDED)
         assertThat(
-            evidenceRepository.list(scope, namespace, workflowId, "A")
+            evidenceRepository
+                .list(scope, namespace, workflowId, "A")
                 .filter { it.kind == CapabilityExecutionService.AGENT_RESULT_EVIDENCE_KIND },
         ).hasSize(1)
     }

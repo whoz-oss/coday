@@ -1,6 +1,5 @@
 package io.whozoss.factory.capability
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.domain.StepQuestionLimits
 import io.whozoss.factory.agentattempt.persistence.AgentStepAttemptRepository
@@ -12,10 +11,16 @@ import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
 import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import org.springframework.stereotype.Service
+import tools.jackson.databind.ObjectMapper
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
-data class SubCaseRetry(val attemptId: String, val caseId: String, val previousCaseId: String, val rootCaseId: String)
+data class SubCaseRetry(
+    val attemptId: String,
+    val caseId: String,
+    val previousCaseId: String,
+    val rootCaseId: String,
+)
 
 /**
  * Bounded view of the result of a failed attempt, handed to [NeedsResearchRouter.retryFailed].
@@ -75,7 +80,6 @@ class NeedsResearchRouter(
      */
     private val stepAttempts: AgentStepAttemptRepository? = null,
 ) {
-
     /**
      * Durable, append-only preservation of the original NEEDS_RESEARCH proof.
      * Returns the id of the item actually persisted: on an idempotent replay it
@@ -91,44 +95,48 @@ class NeedsResearchRouter(
         result: CapabilityOutcome.AgentNeedsResearch,
     ): String {
         val candidateId = UUID.randomUUID().toString()
-        val appended = evidence.append(
-            scope,
-            namespaceId,
-            workflowId,
-            WorkflowEvidenceItem(
-                evidenceId = candidateId,
-                namespaceId = namespaceId,
-                workflowId = workflowId,
-                stepId = step.id,
-                kind = NEEDS_RESEARCH_EVIDENCE_KIND,
-                outcome = NEEDS_RESEARCH_OUTCOME,
-                source = mapOf(
-                    "kind" to "factory-needs-research-router",
-                    "attemptId" to result.attemptId,
-                    "persona" to result.persona,
+        val appended =
+            evidence.append(
+                scope,
+                namespaceId,
+                workflowId,
+                WorkflowEvidenceItem(
+                    evidenceId = candidateId,
+                    namespaceId = namespaceId,
+                    workflowId = workflowId,
+                    stepId = step.id,
+                    kind = NEEDS_RESEARCH_EVIDENCE_KIND,
+                    outcome = NEEDS_RESEARCH_OUTCOME,
+                    source =
+                        mapOf(
+                            "kind" to "factory-needs-research-router",
+                            "attemptId" to result.attemptId,
+                            "persona" to result.persona,
+                        ),
+                    facts =
+                        mapOf(
+                            "stepId" to step.id,
+                            "status" to "NEEDS_RESEARCH",
+                            "summary" to result.summary,
+                            "findings" to result.findings,
+                            "artifacts" to result.artifacts,
+                            "claims" to result.claims,
+                            "resultId" to result.resultId,
+                            "attemptId" to result.attemptId,
+                        ),
+                    idempotencyKey = "needs-research:${result.attemptId ?: step.id}",
+                    createdAt = null,
                 ),
-                facts = mapOf(
-                    "stepId" to step.id,
-                    "status" to "NEEDS_RESEARCH",
-                    "summary" to result.summary,
-                    "findings" to result.findings,
-                    "artifacts" to result.artifacts,
-                    "claims" to result.claims,
-                    "resultId" to result.resultId,
-                    "attemptId" to result.attemptId,
-                ),
-                idempotencyKey = "needs-research:${result.attemptId ?: step.id}",
-                createdAt = null,
-            ),
-        )
+            )
         return persistedEvidenceId(appended)
     }
 
-    private fun persistedEvidenceId(result: EvidenceAppendResult): String = when (result) {
-        is EvidenceAppendResult.Created -> result.item.evidenceId
-        is EvidenceAppendResult.Idempotent -> result.item.evidenceId
-        is EvidenceAppendResult.Collision -> error("Evidence append collided: ${result.code}")
-    }
+    private fun persistedEvidenceId(result: EvidenceAppendResult): String =
+        when (result) {
+            is EvidenceAppendResult.Created -> result.item.evidenceId
+            is EvidenceAppendResult.Idempotent -> result.item.evidenceId
+            is EvidenceAppendResult.Collision -> error("Evidence append collided: ${result.code}")
+        }
 
     /**
      * Issues the successor's OWN capability (see [SuccessorAttempts.issueCapability]).
@@ -141,9 +149,18 @@ class NeedsResearchRouter(
         namespaceId: String,
         workflowId: String,
         stepId: String,
-    ): String? = SuccessorAttempts.issueCapability(
-        resultService, stepAttempts, scope, predecessor, successorId, successorBrief, namespaceId, workflowId, stepId,
-    )
+    ): String? =
+        SuccessorAttempts.issueCapability(
+            resultService,
+            stepAttempts,
+            scope,
+            predecessor,
+            successorId,
+            successorBrief,
+            namespaceId,
+            workflowId,
+            stepId,
+        )
 
     /**
      * Human, governed resumption of a NEEDS_RESEARCH step as attempt `N+1`.
@@ -161,33 +178,38 @@ class NeedsResearchRouter(
         additionalContext: String,
         actorId: String,
     ): String {
-        val predecessor = result.attemptId?.let { attempts.find(scope, namespaceId, workflowId, step.id, it) }
-            ?: error("NEEDS_RESEARCH predecessor attempt is unavailable")
+        val predecessor =
+            result.attemptId?.let { attempts.find(scope, namespaceId, workflowId, step.id, it) }
+                ?: error("NEEDS_RESEARCH predecessor attempt is unavailable")
         val nextNumber = attempts.nextAttemptNumber(scope, namespaceId, workflowId, step.id)
         val successorId = CapabilityExecutionService.retryAttemptId(workflowId, step.id, nextNumber)
 
-        val evidenceId = persistedEvidenceId(
-            evidence.append(
-                scope, namespaceId, workflowId,
-                WorkflowEvidenceItem(
-                    evidenceId = UUID.randomUUID().toString(),
-                    namespaceId = namespaceId,
-                    workflowId = workflowId,
-                    stepId = step.id,
-                    kind = RESUMPTION_EVIDENCE_KIND,
-                    outcome = "accepted",
-                    source = mapOf("kind" to "factory-needs-research-resumption", "actorId" to actorId),
-                    facts = mapOf(
-                        "attemptId" to result.attemptId,
-                        "resultId" to result.resultId,
-                        "successorAttemptId" to successorId,
-                        "additionalContext" to additionalContext,
+        val evidenceId =
+            persistedEvidenceId(
+                evidence.append(
+                    scope,
+                    namespaceId,
+                    workflowId,
+                    WorkflowEvidenceItem(
+                        evidenceId = UUID.randomUUID().toString(),
+                        namespaceId = namespaceId,
+                        workflowId = workflowId,
+                        stepId = step.id,
+                        kind = RESUMPTION_EVIDENCE_KIND,
+                        outcome = "accepted",
+                        source = mapOf("kind" to "factory-needs-research-resumption", "actorId" to actorId),
+                        facts =
+                            mapOf(
+                                "attemptId" to result.attemptId,
+                                "resultId" to result.resultId,
+                                "successorAttemptId" to successorId,
+                                "additionalContext" to additionalContext,
+                            ),
+                        idempotencyKey = "needs-research-resumption:$successorId",
+                        createdAt = null,
                     ),
-                    idempotencyKey = "needs-research-resumption:$successorId",
-                    createdAt = null,
                 ),
-            ),
-        )
+            )
         val context = resumptionContextJson(result, evidenceId)
         val brief = successorBrief(predecessor, successorId, supplement = researchSupplement(result, additionalContext))
         attempts.registerRetry(
@@ -200,7 +222,16 @@ class NeedsResearchRouter(
                 stepId = step.id,
                 attemptNumber = nextNumber,
                 agentName = predecessor.agentName,
-                capabilityToken = issueSuccessorCapability(scope, predecessor, successorId, brief, namespaceId, workflowId, step.id),
+                capabilityToken =
+                    issueSuccessorCapability(
+                        scope,
+                        predecessor,
+                        successorId,
+                        brief,
+                        namespaceId,
+                        workflowId,
+                        step.id,
+                    ),
                 brief = brief,
                 environmentRef = predecessor.environmentRef,
                 expectedEnvironmentRevision = predecessor.expectedEnvironmentRevision,
@@ -236,33 +267,41 @@ class NeedsResearchRouter(
         val nextNumber = attempts.nextAttemptNumber(scope, namespaceId, workflowId, step.id)
         val successorId = CapabilityExecutionService.retryAttemptId(workflowId, step.id, nextNumber)
 
-        val evidenceId = persistedEvidenceId(
-            evidence.append(
-                scope, namespaceId, workflowId,
-                WorkflowEvidenceItem(
-                    evidenceId = UUID.randomUUID().toString(),
-                    namespaceId = namespaceId,
-                    workflowId = workflowId,
-                    stepId = step.id,
-                    kind = FAILED_STEP_RETRY_EVIDENCE_KIND,
-                    outcome = "accepted",
-                    source = mapOf("kind" to "factory-failed-step-retry", "actorId" to actorId),
-                    facts = mapOf(
-                        "attemptId" to predecessor.attemptId,
-                        "successorAttemptId" to successorId,
-                        "previousFailureCode" to previousResult.failureCode,
-                        "previousResultId" to previousResult.resultId,
-                        "additionalContext" to additionalContext,
-                    ) + (stepExecutionId?.let { mapOf("stepExecutionId" to it) } ?: emptyMap()),
-                    idempotencyKey = "failed-step-retry:$successorId",
-                    createdAt = null,
+        val evidenceId =
+            persistedEvidenceId(
+                evidence.append(
+                    scope,
+                    namespaceId,
+                    workflowId,
+                    WorkflowEvidenceItem(
+                        evidenceId = UUID.randomUUID().toString(),
+                        namespaceId = namespaceId,
+                        workflowId = workflowId,
+                        stepId = step.id,
+                        kind = FAILED_STEP_RETRY_EVIDENCE_KIND,
+                        outcome = "accepted",
+                        source = mapOf("kind" to "factory-failed-step-retry", "actorId" to actorId),
+                        facts =
+                            mapOf(
+                                "attemptId" to predecessor.attemptId,
+                                "successorAttemptId" to successorId,
+                                "previousFailureCode" to previousResult.failureCode,
+                                "previousResultId" to previousResult.resultId,
+                                "additionalContext" to additionalContext,
+                            ) + (stepExecutionId?.let { mapOf("stepExecutionId" to it) } ?: emptyMap()),
+                        idempotencyKey = "failed-step-retry:$successorId",
+                        createdAt = null,
+                    ),
                 ),
-            ),
-        )
+            )
         val context = retryContextJson(predecessor, previousResult, evidenceId)
-        val brief = successorBrief(
-            predecessor, successorId, retrySupplement(previousResult, additionalContext), stepExecutionId,
-        )
+        val brief =
+            successorBrief(
+                predecessor,
+                successorId,
+                retrySupplement(previousResult, additionalContext),
+                stepExecutionId,
+            )
         // One call: registration, fenced occupation transfer and binding commit or roll back together with the
         // caller's transaction. Nothing is released here, a release would commit on its own.
         attempts.registerRetryTransferringOccupancy(
@@ -276,7 +315,16 @@ class NeedsResearchRouter(
                 stepId = step.id,
                 attemptNumber = nextNumber,
                 agentName = predecessor.agentName,
-                capabilityToken = issueSuccessorCapability(scope, predecessor, successorId, brief, namespaceId, workflowId, step.id),
+                capabilityToken =
+                    issueSuccessorCapability(
+                        scope,
+                        predecessor,
+                        successorId,
+                        brief,
+                        namespaceId,
+                        workflowId,
+                        step.id,
+                    ),
                 brief = brief,
                 environmentRef = predecessor.environmentRef,
                 expectedEnvironmentRevision = predecessor.expectedEnvironmentRevision,
@@ -306,47 +354,56 @@ class NeedsResearchRouter(
         val nextNumber = attempts.nextAttemptNumber(scope, namespaceId, workflowId, step.id)
         val successorId = CapabilityExecutionService.retryAttemptId(workflowId, step.id, nextNumber)
         val newCaseId = subCaseId(workflowId, step.id, nextNumber)
-        val evidenceId = persistedEvidenceId(
-            evidence.append(
-                scope, namespaceId, workflowId,
-                WorkflowEvidenceItem(
-                    evidenceId = UUID.randomUUID().toString(),
-                    namespaceId = namespaceId,
-                    workflowId = workflowId,
-                    stepId = step.id,
-                    kind = SUB_CASE_RETRY_EVIDENCE_KIND,
-                    outcome = "accepted",
-                    source = mapOf("kind" to SUB_CASE_RETRY_SOURCE_KIND, "actorId" to actorId),
-                    facts = mapOf(
-                        "attemptId" to predecessor.attemptId,
-                        "previousAttemptId" to predecessor.attemptId,
-                        "successorAttemptId" to successorId,
-                        "previousCaseId" to predecessor.caseId,
-                        "newCaseId" to newCaseId,
-                        "rootCaseId" to root,
-                        "previousFailureCode" to previousResult.failureCode,
-                        "previousResultId" to previousResult.resultId,
-                        "additionalContext" to additionalContext,
-                    ) + (stepExecutionId?.let { mapOf("stepExecutionId" to it) } ?: emptyMap()),
-                    idempotencyKey = "sub-case-retry:$successorId",
-                    createdAt = null,
+        val evidenceId =
+            persistedEvidenceId(
+                evidence.append(
+                    scope,
+                    namespaceId,
+                    workflowId,
+                    WorkflowEvidenceItem(
+                        evidenceId = UUID.randomUUID().toString(),
+                        namespaceId = namespaceId,
+                        workflowId = workflowId,
+                        stepId = step.id,
+                        kind = SUB_CASE_RETRY_EVIDENCE_KIND,
+                        outcome = "accepted",
+                        source = mapOf("kind" to SUB_CASE_RETRY_SOURCE_KIND, "actorId" to actorId),
+                        facts =
+                            mapOf(
+                                "attemptId" to predecessor.attemptId,
+                                "previousAttemptId" to predecessor.attemptId,
+                                "successorAttemptId" to successorId,
+                                "previousCaseId" to predecessor.caseId,
+                                "newCaseId" to newCaseId,
+                                "rootCaseId" to root,
+                                "previousFailureCode" to previousResult.failureCode,
+                                "previousResultId" to previousResult.resultId,
+                                "additionalContext" to additionalContext,
+                            ) + (stepExecutionId?.let { mapOf("stepExecutionId" to it) } ?: emptyMap()),
+                        idempotencyKey = "sub-case-retry:$successorId",
+                        createdAt = null,
+                    ),
                 ),
-            ),
-        )
-        val context = mapper.writeValueAsString(
-            linkedMapOf(
-                "reason" to SUB_CASE_RETRY_REASON,
-                "previousAttemptId" to predecessor.attemptId,
-                "previousResultId" to previousResult.resultId,
-                "failureCode" to previousResult.failureCode?.take(FAILURE_CODE_LIMIT),
-                "previousCaseId" to predecessor.caseId,
-                "newCaseId" to newCaseId,
-                "retryEvidenceId" to evidenceId,
-            ),
-        )
-        val brief = successorBrief(
-            predecessor, successorId, subCaseSupplement(previousResult, additionalContext), stepExecutionId,
-        )
+            )
+        val context =
+            mapper.writeValueAsString(
+                linkedMapOf(
+                    "reason" to SUB_CASE_RETRY_REASON,
+                    "previousAttemptId" to predecessor.attemptId,
+                    "previousResultId" to previousResult.resultId,
+                    "failureCode" to previousResult.failureCode?.take(FAILURE_CODE_LIMIT),
+                    "previousCaseId" to predecessor.caseId,
+                    "newCaseId" to newCaseId,
+                    "retryEvidenceId" to evidenceId,
+                ),
+            )
+        val brief =
+            successorBrief(
+                predecessor,
+                successorId,
+                subCaseSupplement(previousResult, additionalContext),
+                stepExecutionId,
+            )
         attempts.registerSubCaseRetryTransferringOccupancy(
             scope,
             predecessor,
@@ -358,10 +415,19 @@ class NeedsResearchRouter(
                 stepId = step.id,
                 attemptNumber = nextNumber,
                 agentName = predecessor.agentName,
-                capabilityToken = SuccessorAttempts.issueCapability(
-                    resultService, stepAttempts, scope, predecessor, successorId, brief, namespaceId, workflowId,
-                    step.id, successorCaseId = newCaseId,
-                ),
+                capabilityToken =
+                    SuccessorAttempts.issueCapability(
+                        resultService,
+                        stepAttempts,
+                        scope,
+                        predecessor,
+                        successorId,
+                        brief,
+                        namespaceId,
+                        workflowId,
+                        step.id,
+                        successorCaseId = newCaseId,
+                    ),
                 brief = brief,
                 environmentRef = predecessor.environmentRef,
                 expectedEnvironmentRevision = predecessor.expectedEnvironmentRevision,
@@ -375,7 +441,10 @@ class NeedsResearchRouter(
         return SubCaseRetry(successorId, newCaseId, predecessor.caseId, root)
     }
 
-    private fun subCaseSupplement(previousResult: FailedAttemptSummary, additionalContext: String): String =
+    private fun subCaseSupplement(
+        previousResult: FailedAttemptSummary,
+        additionalContext: String,
+    ): String =
         buildString {
             appendLine("## Retry in a new sub-case")
             append("A previous attempt of this step failed because its context exceeded the model limit. An engineer asked to rerun the ")
@@ -393,11 +462,16 @@ class NeedsResearchRouter(
                 appendLine(additionalContext)
                 appendLine(">>>")
             }
-            append("Complete the same step. Submit your result with the identifiers above; do not reuse identifiers of the previous attempt.")
+            append(
+                "Complete the same step. Submit your result with the identifiers above; do not reuse identifiers of the previous attempt.",
+            )
         }
 
     /** Brief section handed to the retried turn. The engineer text is fenced, never interpreted as tool instructions. */
-    private fun retrySupplement(previousResult: FailedAttemptSummary, additionalContext: String): String =
+    private fun retrySupplement(
+        previousResult: FailedAttemptSummary,
+        additionalContext: String,
+    ): String =
         buildString {
             appendLine("## Retry of a failed attempt")
             appendLine("A previous attempt of this step failed and an engineer asked to retry it in the same case.")
@@ -426,26 +500,34 @@ class NeedsResearchRouter(
         predecessor: DurableAgentAttempt,
         previousResult: FailedAttemptSummary,
         retryEvidenceId: String,
-    ): String = mapper.writeValueAsString(
-        linkedMapOf(
-            "reason" to "FAILED_STEP_RETRY",
-            "previousAttemptId" to predecessor.attemptId,
-            "previousResultId" to previousResult.resultId,
-            "failureCode" to previousResult.failureCode?.take(FAILURE_CODE_LIMIT),
-            "retryEvidenceId" to retryEvidenceId,
-        ),
-    )
+    ): String =
+        mapper.writeValueAsString(
+            linkedMapOf(
+                "reason" to "FAILED_STEP_RETRY",
+                "previousAttemptId" to predecessor.attemptId,
+                "previousResultId" to previousResult.resultId,
+                "failureCode" to previousResult.failureCode?.take(FAILURE_CODE_LIMIT),
+                "retryEvidenceId" to retryEvidenceId,
+            ),
+        )
 
     /**
      * The successor brief: the predecessor's frozen brief with its submission
      * identifiers rewritten to the successor's, plus an optional supplement. The
      * predecessor's attempt id is a UUID, so a plain textual replacement is exact.
      */
-    private fun successorBrief(predecessor: DurableAgentAttempt, successorId: String, supplement: String?, stepExecutionId: String? = null): String? =
-        SuccessorAttempts.brief(predecessor, successorId, supplement, stepExecutionId)
+    private fun successorBrief(
+        predecessor: DurableAgentAttempt,
+        successorId: String,
+        supplement: String?,
+        stepExecutionId: String? = null,
+    ): String? = SuccessorAttempts.brief(predecessor, successorId, supplement, stepExecutionId)
 
     /** Brief section handed to the resumed turn. The user text is fenced, never interpreted as instructions about tools. */
-    private fun researchSupplement(result: CapabilityOutcome.AgentNeedsResearch, additionalContext: String): String =
+    private fun researchSupplement(
+        result: CapabilityOutcome.AgentNeedsResearch,
+        additionalContext: String,
+    ): String =
         buildString {
             appendLine("## Research resumption")
             appendLine("A previous attempt of this step ended with NEEDS_RESEARCH and an engineer has now supplied more information.")
@@ -459,8 +541,12 @@ class NeedsResearchRouter(
         }
 
     /** Keeps the predecessor envelope verbatim unless the brief changed, in which case only its hash/number are re-pinned. */
-    private fun successorEnvelope(predecessor: DurableAgentAttempt, brief: String?, attemptNumber: Int, stepExecutionId: String? = null): String? =
-        SuccessorAttempts.envelope(predecessor, brief, attemptNumber, stepExecutionId)
+    private fun successorEnvelope(
+        predecessor: DurableAgentAttempt,
+        brief: String?,
+        attemptNumber: Int,
+        stepExecutionId: String? = null,
+    ): String? = SuccessorAttempts.envelope(predecessor, brief, attemptNumber, stepExecutionId)
 
     /**
      * Bounded resumption context of a human resumption, serialized with Jackson
@@ -472,15 +558,16 @@ class NeedsResearchRouter(
         result: CapabilityOutcome.AgentNeedsResearch,
         resumptionEvidenceId: String,
     ): String {
-        fun build(summaryLimit: Int): String = mapper.writeValueAsString(
-            linkedMapOf(
-                "reason" to "NEEDS_RESEARCH",
-                "summary" to result.summary.take(summaryLimit),
-                "previousResultId" to result.resultId,
-                "previousAttemptId" to result.attemptId,
-                "resumptionEvidenceId" to resumptionEvidenceId,
-            ),
-        )
+        fun build(summaryLimit: Int): String =
+            mapper.writeValueAsString(
+                linkedMapOf(
+                    "reason" to "NEEDS_RESEARCH",
+                    "summary" to result.summary.take(summaryLimit),
+                    "previousResultId" to result.resultId,
+                    "previousAttemptId" to result.attemptId,
+                    "resumptionEvidenceId" to resumptionEvidenceId,
+                ),
+            )
         for (limit in intArrayOf(SUMMARY_LIMIT, 500, 0)) {
             val json = build(limit)
             if (json.toByteArray(StandardCharsets.UTF_8).size <= StepQuestionLimits.RESUMPTION_CONTEXT_BYTES) return json
@@ -495,8 +582,11 @@ class NeedsResearchRouter(
         const val SUB_CASE_RETRY_SOURCE_KIND = "factory-sub-case-retry"
         const val SUB_CASE_RETRY_REASON = "SUB_CASE_RETRY"
 
-        fun subCaseId(workflowId: String, stepId: String, attemptNumber: Int): String =
-            CapabilityExecutionService.stableCaseId(workflowId, "$stepId#$attemptNumber")
+        fun subCaseId(
+            workflowId: String,
+            stepId: String,
+            attemptNumber: Int,
+        ): String = CapabilityExecutionService.stableCaseId(workflowId, "$stepId#$attemptNumber")
 
         /** Durable evidence kind of a preserved NEEDS_RESEARCH verdict. */
         const val NEEDS_RESEARCH_EVIDENCE_KIND = "needs-research"

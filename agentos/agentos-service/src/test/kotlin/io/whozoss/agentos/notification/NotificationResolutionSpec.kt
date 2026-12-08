@@ -1,6 +1,5 @@
 package io.whozoss.agentos.notification
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
@@ -23,6 +22,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.pf4j.PluginManager
+import tools.jackson.databind.ObjectMapper
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -52,8 +52,26 @@ class NotificationResolutionSpec :
                 val catalog = NotificationCatalogRegistry(listOf(CoreNotificationCatalogProvider()), pluginManager)
                 val channels = NotificationChannelRegistry(listOf(InAppNotificationChannel()), pluginManager)
                 val policy = NotificationInstancePolicy(channels, InMemoryNotificationSettingRepository())
-                val recorder = NotificationRecorder(repository, preferences, catalog, policy, NotificationPreferenceResolver(), clock)
-                dispatcher = NotificationDispatcher(catalog, userService, recorder, repository, channels, policy, broadcaster, clock)
+                val recorder =
+                    NotificationRecorder(
+                        repository,
+                        preferences,
+                        catalog,
+                        policy,
+                        NotificationPreferenceResolver(),
+                        clock,
+                    )
+                dispatcher =
+                    NotificationDispatcher(
+                        catalog,
+                        userService,
+                        recorder,
+                        repository,
+                        channels,
+                        policy,
+                        broadcaster,
+                        clock,
+                    )
                 // Subscribed before any publication: the flow replays nothing.
                 CoroutineScope(Dispatchers.Unconfined).launch(start = CoroutineStart.UNDISPATCHED) {
                     broadcaster.events().collect { signals += it }
@@ -115,12 +133,19 @@ class NotificationResolutionSpec :
             val f = Fixture()
             val id = f.publish("agent.question:q1")
             val readAt = clock.instant().minusSeconds(120)
-            f.repository.notifications[id] = f.repository.notifications.getValue(id).copy(readAt = readAt)
+            f.repository.notifications[id] =
+                f.repository.notifications
+                    .getValue(id)
+                    .copy(readAt = readAt)
 
             f.dispatcher.resolve("agent.question:q1") shouldBe 1
 
-            f.repository.notifications.getValue(id).readAt shouldBe readAt
-            f.repository.notifications.getValue(id).resolvedAt shouldBe clock.instant()
+            f.repository.notifications
+                .getValue(id)
+                .readAt shouldBe readAt
+            f.repository.notifications
+                .getValue(id)
+                .resolvedAt shouldBe clock.instant()
         }
 
         "an item the recipient turned off on in-app is resolved, with no signal, and still counts as resolved" {
@@ -134,7 +159,9 @@ class NotificationResolutionSpec :
 
             f.dispatcher.resolve("agent.question:q1") shouldBe 1
 
-            f.repository.notifications.getValue(id).resolvedAt shouldBe clock.instant()
+            f.repository.notifications
+                .getValue(id)
+                .resolvedAt shouldBe clock.instant()
             f.signals.isEmpty() shouldBe true
         }
     })

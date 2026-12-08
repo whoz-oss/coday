@@ -1,6 +1,6 @@
 package io.whozoss.factory.agentattempt.domain
 
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import java.time.Instant
 
 /**
@@ -15,7 +15,9 @@ import java.time.Instant
  * terminalize the attempt. The dedicated channel keeps the result contract
  * intact and lets the question capability be granted/denied independently.
  */
-enum class StepQuestionType(val wire: String) {
+enum class StepQuestionType(
+    val wire: String,
+) {
     FREE_TEXT("FREE_TEXT"),
     SINGLE_CHOICE("SINGLE_CHOICE"),
     OPEN_CHOICE("OPEN_CHOICE"),
@@ -70,7 +72,6 @@ data class StepQuestion(
  * Jackson tree; [parse] maps an already validated node onto the typed model.
  */
 object StepQuestionValidation {
-
     private val QUESTION_FIELDS = setOf("prompt", "type", "options", "recipientRole", "contextHash", "expiresAt")
 
     /** True when [value] is a structurally valid step question. */
@@ -86,15 +87,20 @@ object StepQuestionValidation {
         val options = value.get("options")
         if (options != null) {
             if (!options.isArray || options.size() > StepQuestionLimits.OPTIONS) return false
-            if (options.any { !it.isTextual || it.asText().isEmpty() || it.asText().length > StepQuestionLimits.OPTION_LENGTH }) {
+            if (options.any {
+                    !it.isTextual || it.asText().isEmpty() || it.asText().length > StepQuestionLimits.OPTION_LENGTH
+                }
+            ) {
                 return false
             }
         }
         if (type == StepQuestionType.SINGLE_CHOICE && (options == null || options.size() == 0)) return false
 
         val recipientRole = value.get("recipientRole")
-        if (recipientRole != null && (!recipientRole.isTextual || recipientRole.asText().isEmpty() ||
-                recipientRole.asText().length > StepQuestionLimits.RECIPIENT_ROLE)
+        if (recipientRole != null && (
+                !recipientRole.isTextual || recipientRole.asText().isEmpty() ||
+                    recipientRole.asText().length > StepQuestionLimits.RECIPIENT_ROLE
+            )
         ) {
             return false
         }

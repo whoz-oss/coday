@@ -1,6 +1,6 @@
 package io.whozoss.agentos.casePlugin
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -12,6 +12,7 @@ import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.tool.ToolContext
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.Instant
 import java.util.UUID
 
@@ -88,7 +89,7 @@ class GetCaseToolUnitSpec :
         "the input schema requires case and refuses any other property" {
             val schema = mapper.readTree(GetCaseTool.INPUT_SCHEMA)
 
-            schema["properties"].fieldNames().asSequence().toList() shouldBe listOf("case")
+            schema["properties"].propertyNames().toList() shouldBe listOf("case")
             schema["required"].map { it.asText() } shouldBe listOf("case")
             schema["additionalProperties"].asBoolean() shouldBe false
         }
@@ -129,7 +130,11 @@ class GetCaseToolUnitSpec :
         "an anonymous context is MISSING_USER_CONTEXT and reads nothing" {
             val service = mockk<CaseToolService>()
 
-            val result = tool(service).execute(GetCaseTool.Input(case = "agentos://case/${UUID.randomUUID()}"), context(user = null))
+            val result =
+                tool(service).execute(
+                    GetCaseTool.Input(case = "agentos://case/${UUID.randomUUID()}"),
+                    context(user = null),
+                )
 
             result.success shouldBe false
             result.errorType shouldBe "MISSING_USER_CONTEXT"
@@ -156,7 +161,11 @@ class GetCaseToolUnitSpec :
             val service = mockk<CaseToolService>()
             every { service.findCaseCard(target.id, namespaceId, userId, current) } returns card(target)
 
-            tool(service).execute(GetCaseTool.Input(case = target.id.toString()), context(runCaseId = current)).success shouldBe true
+            tool(service)
+                .execute(
+                    GetCaseTool.Input(case = target.id.toString()),
+                    context(runCaseId = current),
+                ).success shouldBe true
 
             verify(exactly = 1) { service.findCaseCard(target.id, namespaceId, userId, current) }
         }
@@ -209,15 +218,16 @@ class GetCaseToolUnitSpec :
 
             val structured = t.execute(GetCaseTool.Input(case = target.id.toString()), context()).structuredOutput!!
 
-            structured["caseId"].asText() shouldBe target.id.toString()
-            structured["reference"].asText() shouldBe "agentos://case/${target.id}"
-            structured["title"].asText() shouldBe "Target"
-            structured["summary"].asText() shouldBe "s"
-            structured["parentCaseId"].asText() shouldBe parent.id.toString()
+            structured["caseId"].asString() shouldBe target.id.toString()
+            structured["reference"].asString() shouldBe "agentos://case/${target.id}"
+            structured["title"].asString() shouldBe "Target"
+            structured["summary"].asString() shouldBe "s"
+            structured["parentCaseId"].asString() shouldBe parent.id.toString()
             structured.has("rootCaseId") shouldBe false
             structured["isCurrent"].asBoolean() shouldBe false
             structured["childrenTotal"].asInt() shouldBe 1
-            structured["children"][0]["reference"].asText() shouldBe "agentos://case/${child.id}"
-            t.outputSchema()!!["required"].map { it.asText() }.forEach { structured.has(it) shouldBe true }
+            structured["children"][0]["reference"].asString() shouldBe "agentos://case/${child.id}"
+            val required: List<String> = t.outputSchema()!!.get("required").values().map { node -> node.asString() }
+            required.forEach { property -> withClue(property) { structured.has(property) shouldBe true } }
         }
     })

@@ -1,11 +1,11 @@
 package io.whozoss.factory.workflow.persistence
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.HumanInteractionEventRecord
 import io.whozoss.factory.workflow.domain.HumanInteractionRecord
 import org.springframework.context.annotation.Primary
 import org.springframework.stereotype.Repository
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -24,7 +24,6 @@ class Neo4jHumanInteractionRepository(
     private val events: SpringDataNeo4jHumanInteractionEventRepository,
     private val objectMapper: ObjectMapper,
 ) : HumanInteractionRepository {
-
     override fun find(
         scope: TenantScope,
         namespaceId: String,
@@ -55,7 +54,10 @@ class Neo4jHumanInteractionRepository(
             .map { it.toDomain(objectMapper) }
             .toList()
 
-    override fun insert(scope: TenantScope, record: HumanInteractionRecord): HumanInteractionRecord {
+    override fun insert(
+        scope: TenantScope,
+        record: HumanInteractionRecord,
+    ): HumanInteractionRecord {
         val id = interactionId(scope, record.namespaceId, record.workflowId, record.interactionId)
         val existing = interactions.findById(id).orElse(null)
         if (existing != null) return existing.toDomain(objectMapper)
@@ -86,14 +88,15 @@ class Neo4jHumanInteractionRepository(
         workflowId: String,
         event: HumanInteractionEventRecord,
     ) {
-        val id = HumanInteractionEventNode.compositeId(
-            scope.organizationId,
-            scope.workstreamId,
-            namespaceId,
-            workflowId,
-            event.interactionId,
-            event.eventId,
-        )
+        val id =
+            HumanInteractionEventNode.compositeId(
+                scope.organizationId,
+                scope.workstreamId,
+                namespaceId,
+                workflowId,
+                event.interactionId,
+                event.eventId,
+            )
         if (events.existsById(id)) return
         events.save(HumanInteractionEventNode.fromDomain(scope, namespaceId, workflowId, event, objectMapper))
     }

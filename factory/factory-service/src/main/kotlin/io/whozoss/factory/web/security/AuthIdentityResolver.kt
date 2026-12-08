@@ -1,8 +1,8 @@
 package io.whozoss.factory.web.security
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.web.TokenVerifier
 import jakarta.servlet.http.HttpServletRequest
+import tools.jackson.databind.ObjectMapper
 import java.util.Base64
 
 /**
@@ -28,14 +28,14 @@ class AuthIdentityResolver(
     private val tokenVerifier: TokenVerifier,
     private val objectMapper: ObjectMapper,
 ) : IdentityResolver {
-
     override fun resolve(request: HttpServletRequest): IdentityResult {
         val bearer = bearerToken(request.getHeader(AUTHORIZATION_HEADER))
-        val userId = bearer?.let(tokenVerifier::verify)
-            ?: request.getHeader(X_EXTERNAL_USER_ID_HEADER)?.takeIf { it.isNotBlank() }
-            ?: request.getHeader(CF_ACCESS_JWT_ASSERTION_HEADER)?.let { claim(it, EMAIL_CLAIM) }
-            ?: bearer?.let { claim(it, PREFERRED_USERNAME_CLAIM) }
-            ?: request.getHeader(X_FORWARDED_EMAIL_HEADER)?.takeIf { it.isNotBlank() }
+        val userId =
+            bearer?.let(tokenVerifier::verify)
+                ?: request.getHeader(X_EXTERNAL_USER_ID_HEADER)?.takeIf { it.isNotBlank() }
+                ?: request.getHeader(CF_ACCESS_JWT_ASSERTION_HEADER)?.let { claim(it, EMAIL_CLAIM) }
+                ?: bearer?.let { claim(it, PREFERRED_USERNAME_CLAIM) }
+                ?: request.getHeader(X_FORWARDED_EMAIL_HEADER)?.takeIf { it.isNotBlank() }
         return when (userId) {
             null -> IdentityResult.Unauthenticated
             else -> IdentityResult.Authenticated(userId)
@@ -43,14 +43,26 @@ class AuthIdentityResolver(
     }
 
     private fun bearerToken(authorization: String?): String? =
-        authorization?.let(BEARER_PATTERN::find)?.groupValues?.get(1)?.trim()?.ifEmpty { null }
+        authorization
+            ?.let(BEARER_PATTERN::find)
+            ?.groupValues
+            ?.get(1)
+            ?.trim()
+            ?.ifEmpty { null }
 
     /** The string [name] claim of the (unverified) payload of [jwt], or null. Never throws. */
-    private fun claim(jwt: String, name: String): String? =
+    private fun claim(
+        jwt: String,
+        name: String,
+    ): String? =
         try {
             jwt.trim().split(".").getOrNull(1)?.let { payload ->
                 val json = objectMapper.readTree(Base64.getUrlDecoder().decode(payload))
-                json?.get(name)?.takeIf { it.isTextual }?.asText()?.takeIf { it.isNotBlank() }
+                json
+                    ?.get(name)
+                    ?.takeIf { it.isTextual }
+                    ?.asText()
+                    ?.takeIf { it.isNotBlank() }
             }
         } catch (_: Exception) {
             null

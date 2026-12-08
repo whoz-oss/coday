@@ -1,11 +1,11 @@
 package io.whozoss.agentos.integrationConfig
 
-import com.fasterxml.jackson.databind.JsonNode
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.agent.AgentExecutionContext
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.Instant
 import java.util.UUID

@@ -1,6 +1,5 @@
 package io.whozoss.factory.workstream
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
@@ -33,6 +32,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import tools.jackson.databind.ObjectMapper
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 
@@ -47,7 +47,6 @@ import java.time.Instant
  * repository start.
  */
 class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
-
     @Autowired
     private lateinit var workstreamService: WorkstreamService
 
@@ -99,7 +98,11 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         )
     }
 
-    private fun publishWorkflow(workflowId: String, workflowType: String, stepStatuses: List<String>) {
+    private fun publishWorkflow(
+        workflowId: String,
+        workflowType: String,
+        stepStatuses: List<String>,
+    ) {
         workflowService.publishProjection(
             scope,
             namespace,
@@ -110,20 +113,24 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
                 "workflowType" to workflowType,
                 "title" to "Workflow $workflowId",
                 "status" to "running",
-                "steps" to stepStatuses.mapIndexed { index, status ->
-                    linkedMapOf<String, Any?>(
-                        "id" to "step-${index + 1}",
-                        "name" to "Step ${index + 1}",
-                        "status" to status,
-                    )
-                },
+                "steps" to
+                    stepStatuses.mapIndexed { index, status ->
+                        linkedMapOf<String, Any?>(
+                            "id" to "step-${index + 1}",
+                            "name" to "Step ${index + 1}",
+                            "status" to status,
+                        )
+                    },
             ),
             0,
             null,
         )
     }
 
-    private fun registerAttempt(workflowId: String, attemptId: String) {
+    private fun registerAttempt(
+        workflowId: String,
+        attemptId: String,
+    ) {
         durableAgentAttemptService.register(
             scope,
             DurableAgentAttempt(
@@ -138,7 +145,10 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         )
     }
 
-    private fun openHumanInteraction(workflowId: String, interactionId: String) {
+    private fun openHumanInteraction(
+        workflowId: String,
+        interactionId: String,
+    ) {
         interactionRepository.insert(
             scope,
             HumanInteractionRecord(
@@ -154,7 +164,10 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         )
     }
 
-    private fun recordFailedOracle(workflowId: String, executionId: String) {
+    private fun recordFailedOracle(
+        workflowId: String,
+        executionId: String,
+    ) {
         oracleExecutionRepository.save(
             scope,
             OracleExecution(
@@ -166,10 +179,20 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
                 oracleId = "smoke",
             ),
         )
-        oracleExecutionRepository.updateStatus(scope, namespace, workflowId, executionId, OracleExecutionStatus.FAILED, 1)
+        oracleExecutionRepository.updateStatus(
+            scope,
+            namespace,
+            workflowId,
+            executionId,
+            OracleExecutionStatus.FAILED,
+            1,
+        )
     }
 
-    private fun provisionEnvironment(workflowId: String, environmentId: String) {
+    private fun provisionEnvironment(
+        workflowId: String,
+        environmentId: String,
+    ) {
         workEnvironmentRepository.insert(
             scope,
             WorkEnvironment(
@@ -188,8 +211,7 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         )
     }
 
-    private fun detailCode(error: Throwable): String? =
-        ((error as FactoryException).details as? Map<*, *>)?.get("code") as? String
+    private fun detailCode(error: Throwable): String? = ((error as FactoryException).details as? Map<*, *>)?.get("code") as? String
 
     @Test
     fun `starting a controller case requires a controllerAgentRef and binds it as active`() {
@@ -197,15 +219,18 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
 
         assertThatThrownBy {
             controllerCaseService.startControllerCase(caller, WORKSTREAM_ID, StartControllerCaseRequest())
-        }
-            .isInstanceOf(UnprocessableEntityException::class.java)
+        }.isInstanceOf(UnprocessableEntityException::class.java)
             .satisfies({ error ->
                 assertThat((error as UnprocessableEntityException).statusCode).isEqualTo(422)
                 assertThat(detailCode(error)).isEqualTo("CONTROLLER_AGENT_REF_REQUIRED")
             })
 
         // Registering the controllerAgentRef (Phase 5 registry field) unlocks the start.
-        workstreamService.update(scope, WORKSTREAM_ID, UpdateWorkstreamRequest(controllerAgentRef = "agent://controller"))
+        workstreamService.update(
+            scope,
+            WORKSTREAM_ID,
+            UpdateWorkstreamRequest(controllerAgentRef = "agent://controller"),
+        )
 
         val started = controllerCaseService.startControllerCase(caller, WORKSTREAM_ID, StartControllerCaseRequest())
 
@@ -228,8 +253,7 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
 
         assertThatThrownBy {
             controllerCaseService.startControllerCase(caller, WORKSTREAM_ID, StartControllerCaseRequest())
-        }
-            .isInstanceOf(ConflictException::class.java)
+        }.isInstanceOf(ConflictException::class.java)
             .satisfies({ error ->
                 assertThat((error as ConflictException).statusCode).isEqualTo(409)
                 assertThat(detailCode(error)).isEqualTo("CONTROLLER_CASE_ALREADY_ACTIVE")
@@ -242,11 +266,12 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         val first = controllerCaseService.startControllerCase(caller, WORKSTREAM_ID, StartControllerCaseRequest())
         publishWorkflow("wf-compact", "wf-demo", listOf("running"))
 
-        val renewed = controllerCaseService.compactControllerCase(
-            caller,
-            WORKSTREAM_ID,
-            CompactControllerCaseRequest(compactionReason = "token budget"),
-        )
+        val renewed =
+            controllerCaseService.compactControllerCase(
+                caller,
+                WORKSTREAM_ID,
+                CompactControllerCaseRequest(compactionReason = "token budget"),
+            )
 
         // New active case: next sequence, new caseId, same agent + workstream identity.
         assertThat(renewed.caseId).isNotEqualTo(first.caseId)
@@ -276,8 +301,7 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
 
         assertThatThrownBy {
             controllerCaseService.compactControllerCase(caller, WORKSTREAM_ID, CompactControllerCaseRequest())
-        }
-            .isInstanceOf(ConflictException::class.java)
+        }.isInstanceOf(ConflictException::class.java)
             .satisfies({ error ->
                 assertThat((error as ConflictException).statusCode).isEqualTo(409)
                 assertThat(detailCode(error)).isEqualTo("NO_ACTIVE_CONTROLLER_CASE")
@@ -353,12 +377,15 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         publishWorkflow("wf-readonly", "wf-demo", listOf("running"))
         registerAttempt("wf-readonly", "att-readonly")
 
-        val attemptRevisionBefore = durableAgentAttemptService
-            .findByWorkflow(scope, namespace, "wf-readonly")
-            .associate { it.attemptId to it.revision }
+        val attemptRevisionBefore =
+            durableAgentAttemptService
+                .findByWorkflow(scope, namespace, "wf-readonly")
+                .associate { it.attemptId to it.revision }
+
         @Suppress("UNCHECKED_CAST")
-        val workflowRevisionBefore = (
-            workflowService.listProjections(scope, namespace, "active")["items"] as List<Map<String, Any?>>
+        val workflowRevisionBefore =
+            (
+                workflowService.listProjections(scope, namespace, "active")["items"] as List<Map<String, Any?>>
             ).associate { it["workflowId"] to it["revision"] }
 
         controllerCaseService.getContextPackage(caller, WORKSTREAM_ID, null, null)
@@ -371,13 +398,15 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
 
         // Resiliency policy: workflows/attempts progress under their own
         // policies; the controller case lifecycle holds no lease over them.
-        val attemptRevisionAfter = durableAgentAttemptService
-            .findByWorkflow(scope, namespace, "wf-readonly")
-            .associate { it.attemptId to it.revision }
+        val attemptRevisionAfter =
+            durableAgentAttemptService
+                .findByWorkflow(scope, namespace, "wf-readonly")
+                .associate { it.attemptId to it.revision }
         assertThat(attemptRevisionAfter).isEqualTo(attemptRevisionBefore)
         @Suppress("UNCHECKED_CAST")
-        val workflowRevisionAfter = (
-            workflowService.listProjections(scope, namespace, "active")["items"] as List<Map<String, Any?>>
+        val workflowRevisionAfter =
+            (
+                workflowService.listProjections(scope, namespace, "active")["items"] as List<Map<String, Any?>>
             ).associate { it["workflowId"] to it["revision"] }
         assertThat(workflowRevisionAfter).isEqualTo(workflowRevisionBefore)
     }
@@ -422,14 +451,15 @@ class ControllerCaseServiceIntegrationTest : Neo4jDomainIntegrationTest() {
     fun `starting the same caseId twice at the repository is idempotent`() {
         createRegistryEntry(controllerAgentRef = "agent://controller")
         val now = Instant.now()
-        val execution = ControllerCaseExecution(
-            organizationId = scope.organizationId,
-            workstreamId = WORKSTREAM_ID,
-            caseId = "case-idempotent",
-            controllerAgentRef = "agent://controller",
-            sequence = 1,
-            startedAt = now,
-        )
+        val execution =
+            ControllerCaseExecution(
+                organizationId = scope.organizationId,
+                workstreamId = WORKSTREAM_ID,
+                caseId = "case-idempotent",
+                controllerAgentRef = "agent://controller",
+                sequence = 1,
+                startedAt = now,
+            )
 
         val first = controllerCaseRepository.startFirst(scope, execution)
         val replay = controllerCaseRepository.startFirst(scope, execution)

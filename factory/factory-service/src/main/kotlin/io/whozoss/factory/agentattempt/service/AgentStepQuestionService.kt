@@ -1,7 +1,5 @@
 package io.whozoss.factory.agentattempt.service
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapability
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
@@ -32,6 +30,8 @@ import io.whozoss.factory.workflow.sse.WorkflowSseHub
 import mu.KotlinLogging
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.UUID
@@ -117,7 +117,6 @@ class AgentStepQuestionService(
      */
     private val sseHub: WorkflowSseHub? = null,
 ) {
-
     private val logger = KotlinLogging.logger {}
 
     // ------------------------------------------------------------------
@@ -157,10 +156,11 @@ class AgentStepQuestionService(
         val namespaceId = capability.namespaceId
         val workflowId = capability.workflowId
         val stepId = capability.stepId
-        val attempt = attempts.find(scope, namespaceId, workflowId, stepId, capability.attemptId)
-            ?: throw QuestionInteractionStaleException(
-                "No durable attempt '${capability.attemptId}' exists for the capability",
-            )
+        val attempt =
+            attempts.find(scope, namespaceId, workflowId, stepId, capability.attemptId)
+                ?: throw QuestionInteractionStaleException(
+                    "No durable attempt '${capability.attemptId}' exists for the capability",
+                )
         val interactionId = deterministicInteractionId(attempt.attemptId, question.contextHash)
         val existing = interactions.find(scope, namespaceId, workflowId, interactionId)
 
@@ -170,46 +170,65 @@ class AgentStepQuestionService(
             attempt.status == AgentAttemptStatus.WAITING_HUMAN &&
                 existing != null &&
                 existing.interactionType == AGENT_QUESTION_INTERACTION_TYPE &&
-                existing.payload["contextHash"] == question.contextHash ->
-                return AgentStepQuestionAsked(attempt.attemptId, interactionId, WAITING_HUMAN_STATUS, idempotent = true, existing.revision, workflowId)
+                existing.payload["contextHash"] == question.contextHash -> {
+                return AgentStepQuestionAsked(
+                    attempt.attemptId,
+                    interactionId,
+                    WAITING_HUMAN_STATUS,
+                    idempotent = true,
+                    existing.revision,
+                    workflowId,
+                )
+            }
 
-            attempt.status == AgentAttemptStatus.WAITING_HUMAN && existing != null ->
+            attempt.status == AgentAttemptStatus.WAITING_HUMAN && existing != null -> {
                 throw QuestionAlreadyAskedException(
                     details = mapOf("attemptId" to attempt.attemptId, "interactionId" to interactionId),
                 )
+            }
 
-            attempt.status != AgentAttemptStatus.RUNNING ->
+            attempt.status != AgentAttemptStatus.RUNNING -> {
                 throw QuestionAttemptNotWaitableException(
                     "Attempt '${attempt.attemptId}' is '${attempt.status.dbValue}', not 'running'",
                     details = mapOf("attemptId" to attempt.attemptId, "status" to attempt.status.dbValue),
                 )
+            }
         }
-        val ownerToken = attempt.ownerToken
-            ?: throw QuestionAttemptNotWaitableException(
-                "Attempt '${attempt.attemptId}' has no lease owner and cannot wait for a human",
-                details = mapOf("attemptId" to attempt.attemptId),
-            )
+        val ownerToken =
+            attempt.ownerToken
+                ?: throw QuestionAttemptNotWaitableException(
+                    "Attempt '${attempt.attemptId}' has no lease owner and cannot wait for a human",
+                    details = mapOf("attemptId" to attempt.attemptId),
+                )
 
         // ONE logical operation: the attempt transition and the durable
         // interaction (+ its audit event + the deferred notification) commit
         // atomically in this transaction.
-        val waiting = attempts.transition(
-            scope, namespaceId, workflowId, stepId, attempt.attemptId, ownerToken,
-            AgentAttemptStatus.WAITING_HUMAN, now = now,
-        )
-        val interaction = interactions.insert(
-            scope,
-            HumanInteractionRecord(
-                interactionId = interactionId,
-                namespaceId = namespaceId,
-                workflowId = workflowId,
-                stepId = stepId,
-                interactionType = AGENT_QUESTION_INTERACTION_TYPE,
-                status = INTERACTION_WAITING,
-                revision = waiting.revision,
-                payload = questionPayload(attempt, question, capability.caseId),
-            ),
-        )
+        val waiting =
+            attempts.transition(
+                scope,
+                namespaceId,
+                workflowId,
+                stepId,
+                attempt.attemptId,
+                ownerToken,
+                AgentAttemptStatus.WAITING_HUMAN,
+                now = now,
+            )
+        val interaction =
+            interactions.insert(
+                scope,
+                HumanInteractionRecord(
+                    interactionId = interactionId,
+                    namespaceId = namespaceId,
+                    workflowId = workflowId,
+                    stepId = stepId,
+                    interactionType = AGENT_QUESTION_INTERACTION_TYPE,
+                    status = INTERACTION_WAITING,
+                    revision = waiting.revision,
+                    payload = questionPayload(attempt, question, capability.caseId),
+                ),
+            )
         interactions.appendEvent(
             scope,
             namespaceId,
@@ -219,11 +238,12 @@ class AgentStepQuestionService(
                 interactionId = interactionId,
                 eventType = AGENT_QUESTION_ASKED,
                 actorId = FACTORY_WORKER_ACTOR,
-                payload = mapOf(
-                    "attemptId" to attempt.attemptId,
-                    "contextHash" to question.contextHash,
-                    "recipientRole" to question.recipientRole,
-                ),
+                payload =
+                    mapOf(
+                        "attemptId" to attempt.attemptId,
+                        "contextHash" to question.contextHash,
+                        "recipientRole" to question.recipientRole,
+                    ),
             ),
         )
         enqueueOutbox(
@@ -245,7 +265,14 @@ class AgentStepQuestionService(
             mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "interactionId" to interactionId),
         )
         logger.info { "Step question $interactionId recorded; attempt '${attempt.attemptId}' waits for a human" }
-        return AgentStepQuestionAsked(attempt.attemptId, interaction.interactionId, WAITING_HUMAN_STATUS, idempotent = false, interaction.revision, workflowId)
+        return AgentStepQuestionAsked(
+            attempt.attemptId,
+            interaction.interactionId,
+            WAITING_HUMAN_STATUS,
+            idempotent = false,
+            interaction.revision,
+            workflowId,
+        )
     }
 
     // ------------------------------------------------------------------
@@ -268,11 +295,13 @@ class AgentStepQuestionService(
         now: Instant = Instant.now(),
     ): AgentStepQuestionAnswered {
         if (actorId.isBlank()) throw QuestionAnswerInvalidException("An authenticated actorId is required")
-        val interaction = interactions.findOpenByWorkflowAndId(scope, workflowId, interactionId)
-            ?.takeIf { it.interactionType == AGENT_QUESTION_INTERACTION_TYPE }
-            ?: throw QuestionInteractionNotFoundException(
-                details = mapOf("workflowId" to workflowId, "interactionId" to interactionId),
-            )
+        val interaction =
+            interactions
+                .findOpenByWorkflowAndId(scope, workflowId, interactionId)
+                ?.takeIf { it.interactionType == AGENT_QUESTION_INTERACTION_TYPE }
+                ?: throw QuestionInteractionNotFoundException(
+                    details = mapOf("workflowId" to workflowId, "interactionId" to interactionId),
+                )
         if (interaction.status != INTERACTION_WAITING) {
             throw QuestionAlreadyAnsweredException(
                 details = mapOf("interactionId" to interactionId, "status" to interaction.status),
@@ -281,30 +310,35 @@ class AgentStepQuestionService(
         if (expectedRevision != interaction.revision) {
             throw RevisionConflictException(
                 "Interaction '$interactionId' is at revision ${interaction.revision}, expected $expectedRevision",
-                details = mapOf(
-                    "interactionId" to interactionId,
-                    "currentRevision" to interaction.revision,
-                    "expectedRevision" to expectedRevision,
-                ),
+                details =
+                    mapOf(
+                        "interactionId" to interactionId,
+                        "currentRevision" to interaction.revision,
+                        "expectedRevision" to expectedRevision,
+                    ),
             )
         }
         val namespaceId = interaction.namespaceId
         if (legacyNamespaceId != null && legacyNamespaceId != namespaceId) {
-            logger.warn { "Ignoring untrusted namespace '$legacyNamespaceId' for interaction '$interactionId'; authoritative namespace is '$namespaceId'" }
+            logger.warn {
+                "Ignoring untrusted namespace '$legacyNamespaceId' for interaction '$interactionId'; authoritative namespace is '$namespaceId'"
+            }
         }
         val authoritativeWorkflowId = interaction.workflowId
         val normalized = validateAnswer(interaction, answer)
         val stepId = interaction.stepId
-        val predecessorAttemptId = interaction.payload["attemptId"] as? String
-            ?: throw QuestionInteractionStaleException(
-                "The question interaction carries no attemptId",
-                details = mapOf("interactionId" to interactionId),
-            )
-        val predecessor = attempts.find(scope, namespaceId, authoritativeWorkflowId, stepId, predecessorAttemptId)
-            ?: throw QuestionInteractionStaleException(
-                "No durable attempt '$predecessorAttemptId' exists for the question",
-                details = mapOf("interactionId" to interactionId, "attemptId" to predecessorAttemptId),
-            )
+        val predecessorAttemptId =
+            interaction.payload["attemptId"] as? String
+                ?: throw QuestionInteractionStaleException(
+                    "The question interaction carries no attemptId",
+                    details = mapOf("interactionId" to interactionId),
+                )
+        val predecessor =
+            attempts.find(scope, namespaceId, authoritativeWorkflowId, stepId, predecessorAttemptId)
+                ?: throw QuestionInteractionStaleException(
+                    "No durable attempt '$predecessorAttemptId' exists for the question",
+                    details = mapOf("interactionId" to interactionId, "attemptId" to predecessorAttemptId),
+                )
         if (predecessor.status != AgentAttemptStatus.WAITING_HUMAN) {
             throw QuestionSupersedeConflictException(
                 "Attempt '$predecessorAttemptId' is '${predecessor.status.dbValue}', not 'waiting_human'",
@@ -322,57 +356,61 @@ class AgentStepQuestionService(
         // attempt N (terminal, immutable) and register attempt N+1 (pending,
         // no carried-over owner token). A second answer loses the interaction
         // CAS (or finds it closed) and can never create an attempt N+2.
-        val closed = interactions.update(
-            scope,
-            namespaceId,
-            authoritativeWorkflowId,
-            interactionId,
-            expectedRevision,
-            interaction.copy(
-                status = INTERACTION_CLOSED,
-                revision = interaction.revision + 1,
-                payload = interaction.payload + mapOf(
-                    "answer" to normalized,
-                    "actorId" to actorId,
-                    "answeredAt" to now.toString(),
-                    "successorAttemptId" to successorAttemptId,
+        val closed =
+            interactions.update(
+                scope,
+                namespaceId,
+                authoritativeWorkflowId,
+                interactionId,
+                expectedRevision,
+                interaction.copy(
+                    status = INTERACTION_CLOSED,
+                    revision = interaction.revision + 1,
+                    payload =
+                        interaction.payload +
+                            mapOf(
+                                "answer" to normalized,
+                                "actorId" to actorId,
+                                "answeredAt" to now.toString(),
+                                "successorAttemptId" to successorAttemptId,
+                            ),
                 ),
-            ),
-        )
+            )
         if (!closed) {
             throw RevisionConflictException(
                 "Interaction '$interactionId' is at a stale revision",
                 details = mapOf("interactionId" to interactionId, "expectedRevision" to expectedRevision),
             )
         }
-        val successor = attempts.supersedeAndRegisterSuccessor(
-            scope,
-            predecessor,
-            DurableAgentAttempt(
-                attemptId = successorAttemptId,
-                caseId = predecessor.caseId,
-                namespaceId = namespaceId,
-                workflowId = authoritativeWorkflowId,
-                stepId = stepId,
-                attemptNumber = nextNumber,
-                agentName = predecessor.agentName,
-                capabilityToken = predecessor.capabilityToken,
-                brief = predecessor.brief,
-                environmentRef = predecessor.environmentRef,
-                expectedEnvironmentRevision = predecessor.expectedEnvironmentRevision,
-                resumptionContext = resumptionContext,
-                // Lot D: the successor attempt inherits the predecessor's frozen
-                // context envelope and its amendment pin, so the resumed turn
-                // replays the exact context the step was first registered with.
-                contextEnvelope = predecessor.contextEnvelope,
-                expectedAmendmentSeq = predecessor.expectedAmendmentSeq,
-                // Lot B durable case family: a successor attempt continues the
-                // SAME worktree / sub-case; it never changes the family.
-                rootCaseId = predecessor.rootCaseId,
-                parentCaseId = predecessor.parentCaseId,
-            ),
-            now,
-        )
+        val successor =
+            attempts.supersedeAndRegisterSuccessor(
+                scope,
+                predecessor,
+                DurableAgentAttempt(
+                    attemptId = successorAttemptId,
+                    caseId = predecessor.caseId,
+                    namespaceId = namespaceId,
+                    workflowId = authoritativeWorkflowId,
+                    stepId = stepId,
+                    attemptNumber = nextNumber,
+                    agentName = predecessor.agentName,
+                    capabilityToken = predecessor.capabilityToken,
+                    brief = predecessor.brief,
+                    environmentRef = predecessor.environmentRef,
+                    expectedEnvironmentRevision = predecessor.expectedEnvironmentRevision,
+                    resumptionContext = resumptionContext,
+                    // Lot D: the successor attempt inherits the predecessor's frozen
+                    // context envelope and its amendment pin, so the resumed turn
+                    // replays the exact context the step was first registered with.
+                    contextEnvelope = predecessor.contextEnvelope,
+                    expectedAmendmentSeq = predecessor.expectedAmendmentSeq,
+                    // Lot B durable case family: a successor attempt continues the
+                    // SAME worktree / sub-case; it never changes the family.
+                    rootCaseId = predecessor.rootCaseId,
+                    parentCaseId = predecessor.parentCaseId,
+                ),
+                now,
+            )
         interactions.appendEvent(
             scope,
             namespaceId,
@@ -382,10 +420,11 @@ class AgentStepQuestionService(
                 interactionId = interactionId,
                 eventType = AGENT_QUESTION_ANSWERED,
                 actorId = actorId,
-                payload = mapOf(
-                    "attemptId" to predecessorAttemptId,
-                    "successorAttemptId" to successorAttemptId,
-                ),
+                payload =
+                    mapOf(
+                        "attemptId" to predecessorAttemptId,
+                        "successorAttemptId" to successorAttemptId,
+                    ),
             ),
         )
         // The answer audit record and successor attempt are authoritative.
@@ -394,7 +433,11 @@ class AgentStepQuestionService(
         sseHub?.publish(
             scope,
             namespaceId,
-            mapOf("workflowId" to authoritativeWorkflowId, "namespaceId" to namespaceId, "interactionId" to interactionId),
+            mapOf(
+                "workflowId" to authoritativeWorkflowId,
+                "namespaceId" to namespaceId,
+                "interactionId" to interactionId,
+            ),
         )
         logger.info {
             "Step question $interactionId answered by $actorId; attempt '$predecessorAttemptId' superseded " +
@@ -432,13 +475,14 @@ class AgentStepQuestionService(
             (observedNamespaceId != null && observedNamespaceId != capability.namespaceId)
         ) {
             throw ResultIdentityMismatchException(
-                details = mapOf(
-                    "attemptId" to attemptId,
-                    "capabilityAttemptId" to capability.attemptId,
-                    "caseId" to observedCaseId,
-                    "agentName" to observedAgentName,
-                    "namespaceId" to observedNamespaceId,
-                ),
+                details =
+                    mapOf(
+                        "attemptId" to attemptId,
+                        "capabilityAttemptId" to capability.attemptId,
+                        "caseId" to observedCaseId,
+                        "agentName" to observedAgentName,
+                        "namespaceId" to observedNamespaceId,
+                    ),
             )
         }
     }
@@ -448,7 +492,10 @@ class AgentStepQuestionService(
      * interaction: bounded free text, and strict option membership for
      * `SINGLE_CHOICE`.
      */
-    private fun validateAnswer(interaction: HumanInteractionRecord, answer: String): String {
+    private fun validateAnswer(
+        interaction: HumanInteractionRecord,
+        answer: String,
+    ): String {
         val normalized = answer.trim()
         if (normalized.isEmpty() || normalized.length > StepQuestionLimits.ANSWER) {
             throw QuestionAnswerInvalidException(
@@ -456,6 +503,7 @@ class AgentStepQuestionService(
             )
         }
         val questionType = interaction.payload["questionType"] as? String
+
         @Suppress("UNCHECKED_CAST")
         val options = (interaction.payload["options"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
         if (questionType == StepQuestionType.SINGLE_CHOICE.wire && normalized !in options) {
@@ -479,20 +527,21 @@ class AgentStepQuestionService(
         now: Instant,
     ): String {
         fun build(includeOptions: Boolean): String {
-            val node = objectMapper.createObjectNode().apply {
-                put("question", interaction.payload["prompt"] as? String)
-                put("questionType", interaction.payload["questionType"] as? String)
-                if (includeOptions) {
-                    @Suppress("UNCHECKED_CAST")
-                    val options = interaction.payload["options"] as? List<*>
-                    if (options != null) set<JsonNode>("options", objectMapper.valueToTree(options))
+            val node =
+                objectMapper.createObjectNode().apply {
+                    put("question", interaction.payload["prompt"] as? String)
+                    put("questionType", interaction.payload["questionType"] as? String)
+                    if (includeOptions) {
+                        @Suppress("UNCHECKED_CAST")
+                        val options = interaction.payload["options"] as? List<*>
+                        if (options != null) set<JsonNode>("options", objectMapper.valueToTree(options))
+                    }
+                    put("answer", answer)
+                    put("actorId", actorId)
+                    put("answeredAt", now.toString())
+                    put("predecessorAttemptId", predecessorAttemptId)
+                    put("predecessorInteractionId", interaction.interactionId)
                 }
-                put("answer", answer)
-                put("actorId", actorId)
-                put("answeredAt", now.toString())
-                put("predecessorAttemptId", predecessorAttemptId)
-                put("predecessorInteractionId", interaction.interactionId)
-            }
             return objectMapper.writeValueAsString(node)
         }
 
@@ -509,17 +558,18 @@ class AgentStepQuestionService(
         attempt: DurableAgentAttempt,
         question: StepQuestion,
         caseId: String,
-    ): Map<String, Any?> = linkedMapOf(
-        "attemptId" to attempt.attemptId,
-        "stepId" to attempt.stepId,
-        "caseId" to caseId,
-        "prompt" to question.prompt,
-        "questionType" to question.type.wire,
-        "options" to question.options,
-        "recipientRole" to question.recipientRole,
-        "contextHash" to question.contextHash,
-        "expiresAt" to question.expiresAt?.toString(),
-    )
+    ): Map<String, Any?> =
+        linkedMapOf(
+            "attemptId" to attempt.attemptId,
+            "stepId" to attempt.stepId,
+            "caseId" to caseId,
+            "prompt" to question.prompt,
+            "questionType" to question.type.wire,
+            "options" to question.options,
+            "recipientRole" to question.recipientRole,
+            "contextHash" to question.contextHash,
+            "expiresAt" to question.expiresAt?.toString(),
+        )
 
     /** Deferred notification: durable outbox event inside the transaction. */
     private fun enqueueOutbox(
@@ -529,10 +579,11 @@ class AgentStepQuestionService(
         now: Instant,
     ) {
         val eventId = UUID.randomUUID().toString()
-        val payload = objectMapper.createObjectNode().apply {
-            put("aggregateType", AGGREGATE_TYPE)
-            attributes.forEach { (key, value) -> put(key, value?.toString()) }
-        }
+        val payload =
+            objectMapper.createObjectNode().apply {
+                put("aggregateType", AGGREGATE_TYPE)
+                attributes.forEach { (key, value) -> put(key, value?.toString()) }
+            }
         outbox.save(
             OutboxEventNode(
                 id = OutboxEventNode.compositeId(scope.organizationId, eventId),
@@ -565,10 +616,13 @@ class AgentStepQuestionService(
          * question collapses onto the same durable interaction (idempotent
          * replay); a different question yields a different id.
          */
-        fun deterministicInteractionId(attemptId: String, contextHash: String): String =
-            UUID.nameUUIDFromBytes(
-                "factory-step-question|$attemptId|$contextHash".toByteArray(StandardCharsets.UTF_8),
-            ).toString()
-
+        fun deterministicInteractionId(
+            attemptId: String,
+            contextHash: String,
+        ): String =
+            UUID
+                .nameUUIDFromBytes(
+                    "factory-step-question|$attemptId|$contextHash".toByteArray(StandardCharsets.UTF_8),
+                ).toString()
     }
 }

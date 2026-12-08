@@ -1,31 +1,31 @@
 package io.whozoss.factory.agentattempt.service
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import io.whozoss.factory.agentattempt.domain.AgentStepResultLimits
-import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapability
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
+import io.whozoss.factory.agentattempt.domain.AgentStepResultLimits
 import io.whozoss.factory.agentattempt.domain.AgentStepResultObservedIdentity
+import io.whozoss.factory.agentattempt.domain.AgentStepResultStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepResultValidation
 import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
+import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.domain.IdempotencyKeyCollisionException
 import io.whozoss.factory.agentattempt.domain.IssuedCapability
+import io.whozoss.factory.agentattempt.domain.ResultCapabilityInvalidException
+import io.whozoss.factory.agentattempt.domain.ResultIdentityMismatchException
 import io.whozoss.factory.agentattempt.domain.ResultSchemaInvalidException
+import io.whozoss.factory.agentattempt.domain.ResultSemanticCollisionException
 import io.whozoss.factory.agentattempt.domain.SubmitOutcome
 import io.whozoss.factory.agentattempt.persistence.AgentStepAttemptRepository
 import io.whozoss.factory.agentattempt.persistence.AgentStepResultRepository
 import io.whozoss.factory.agentattempt.persistence.IdempotencyRepository
 import io.whozoss.factory.persistence.TenantScope
-import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import io.whozoss.factory.workflow.domain.WorkflowDecision
-import io.whozoss.factory.agentattempt.domain.AgentStepResultStatus
-import io.whozoss.factory.agentattempt.domain.ResultIdentityMismatchException
-import io.whozoss.factory.agentattempt.domain.ResultCapabilityInvalidException
-import io.whozoss.factory.agentattempt.domain.ResultSemanticCollisionException
+import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import mu.KotlinLogging
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /** Summary of one result-channel startup reconciliation pass. */
@@ -73,7 +73,6 @@ class AgentStepResultService(
     private val objectMapper: ObjectMapper,
     private val workflowRepository: WorkflowRepository? = null,
 ) {
-
     private val logger = KotlinLogging.logger {}
 
     /** Issue a single-use capability bound to an attempt identity. */
@@ -91,8 +90,10 @@ class AgentStepResultService(
      * attempt identity it is bound to. Returns `null` for an unknown token.
      */
     @Transactional(readOnly = true)
-    fun resolveCapability(scope: TenantScope, token: String): AgentStepResultCapability? =
-        results.findByToken(scope, token)
+    fun resolveCapability(
+        scope: TenantScope,
+        token: String,
+    ): AgentStepResultCapability? = results.findByToken(scope, token)
 
     /** Authoritative terminal result accepted for this exact durable attempt. */
     @Transactional(readOnly = true)
@@ -128,20 +129,22 @@ class AgentStepResultService(
         idempotencyKey: String?,
         now: Instant = Instant.now(),
     ): AgentStepResultSubmission {
-        val token = attempt.capabilityToken?.takeIf { it.isNotBlank() }
-            ?: throw ResultCapabilityInvalidException(
-                "The active attempt has no result submission capability",
-            )
+        val token =
+            attempt.capabilityToken?.takeIf { it.isNotBlank() }
+                ?: throw ResultCapabilityInvalidException(
+                    "The active attempt has no result submission capability",
+                )
         return submit(
             scope = scope,
             token = token,
             business = business,
-            observed = AgentStepResultObservedIdentity(
-                attemptId = attempt.attemptId,
-                caseId = attempt.caseId,
-                agentName = agentName ?: attempt.agentName,
-                namespaceId = attempt.namespaceId,
-            ),
+            observed =
+                AgentStepResultObservedIdentity(
+                    attemptId = attempt.attemptId,
+                    caseId = attempt.caseId,
+                    agentName = agentName ?: attempt.agentName,
+                    namespaceId = attempt.namespaceId,
+                ),
             idempotencyKey = idempotencyKey,
             now = now,
         )
@@ -174,9 +177,10 @@ class AgentStepResultService(
                 // Check if the existing result for this attempt is a non-terminal NEEDS_RESEARCH
                 // and the new submission resolves it (PASS or FAIL): if so, allow superseding it.
                 val capability = results.findByToken(scope, token)
-                val currentResult = capability?.let {
-                    results.getByAttempt(scope, it.namespaceId, it.workflowId, it.stepId, it.attemptId)
-                }
+                val currentResult =
+                    capability?.let {
+                        results.getByAttempt(scope, it.namespaceId, it.workflowId, it.stepId, it.attemptId)
+                    }
                 val incomingStatus = business?.path("status")?.asText()
                 val resolvesNeedsResearch =
                     currentResult?.status == AgentStepResultStatus.NEEDS_RESEARCH &&
@@ -196,7 +200,9 @@ class AgentStepResultService(
         if (observed.attemptId != capability.attemptId || observed.caseId != capability.caseId ||
             observed.agentName != capability.agentName ||
             (observed.namespaceId != null && observed.namespaceId != capability.namespaceId)
-        ) throw ResultIdentityMismatchException()
+        ) {
+            throw ResultIdentityMismatchException()
+        }
         validateRouting(scope, capability, business!!)
         val outcome = results.submit(scope, token, business, observed, now)
         val submission = outcome.toSubmission()
@@ -207,29 +213,47 @@ class AgentStepResultService(
     }
 
     /** Business routing constraints belong to the application service, not the result store. */
-    private fun validateRouting(scope: TenantScope, capability: AgentStepResultCapability, business: JsonNode) {
+    private fun validateRouting(
+        scope: TenantScope,
+        capability: AgentStepResultCapability,
+        business: JsonNode,
+    ) {
         val workflows = workflowRepository ?: return
         val workflow = workflows.findInstance(scope, capability.namespaceId, capability.workflowId)
-        val definition = workflow?.instance?.let { instance ->
-            val type = instance["workflowType"] as? String
-            val version = instance["definitionVersion"] as? String
-            if (type != null && version != null) workflows.findDefinition(scope, type, version) else null
-        }
-        val declared = (definition?.definition?.get("steps") as? List<*>)?.filterIsInstance<Map<*, *>>()
-            ?.find { it["id"] == capability.stepId }
+        val definition =
+            workflow?.instance?.let { instance ->
+                val type = instance["workflowType"] as? String
+                val version = instance["definitionVersion"] as? String
+                if (type != null && version != null) workflows.findDefinition(scope, type, version) else null
+            }
+        val declared =
+            (definition?.definition?.get("steps") as? List<*>)
+                ?.filterIsInstance<Map<*, *>>()
+                ?.find { it["id"] == capability.stepId }
         val decision = WorkflowDecision.parse(declared?.get("decision"))
         if (declared?.containsKey("decision") == true && decision == null) {
             throw ResultSchemaInvalidException("Persisted decision contract is invalid")
         }
-        val prior = (workflow?.projection?.get("steps") as? List<*>)?.filterIsInstance<Map<*, *>>()
-            ?.find { it["id"] == capability.stepId }?.get("routeDecision") as? Map<*, *>
-        if (prior != null && (prior["attemptId"] != capability.attemptId || prior["resultHash"] != CanonicalJsonHash.hash(business))) {
+        val prior =
+            (workflow?.projection?.get("steps") as? List<*>)
+                ?.filterIsInstance<Map<*, *>>()
+                ?.find { it["id"] == capability.stepId }
+                ?.get("routeDecision") as? Map<*, *>
+        if (prior != null && (
+                prior["attemptId"] != capability.attemptId || prior["resultHash"] !=
+                    CanonicalJsonHash.hash(
+                        business,
+                    )
+            )
+        ) {
             throw ResultSemanticCollisionException("Accepted routing cannot be replaced by a later attempt or result")
         }
         val parsed = AgentStepResultValidation.parseBusiness(business)
         if ((decision != null && parsed.status == AgentStepResultStatus.PASS && !decision.accepts(parsed.selectedRoutes)) ||
             (decision == null && parsed.selectedRoutes != null)
-        ) throw ResultSchemaInvalidException("Missing, unknown or out-of-mode route selection")
+        ) {
+            throw ResultSchemaInvalidException("Missing, unknown or out-of-mode route selection")
+        }
     }
 
     private fun SubmitOutcome.toSubmission(): AgentStepResultSubmission =
@@ -245,22 +269,28 @@ class AgentStepResultService(
      * a replayed idempotency key under a different trusted namespace is a
      * collision, never a silent reuse.
      */
-    private fun hashRequest(observed: AgentStepResultObservedIdentity, business: JsonNode?): String {
-        val request = objectMapper.createObjectNode().apply {
-            put("attemptId", observed.attemptId)
-            put("caseId", observed.caseId)
-            put("agentName", observed.agentName)
-            put("namespaceId", observed.namespaceId)
-            set<JsonNode>("result", business ?: objectMapper.nullNode())
-        }
+    private fun hashRequest(
+        observed: AgentStepResultObservedIdentity,
+        business: JsonNode?,
+    ): String {
+        val request =
+            objectMapper.createObjectNode().apply {
+                put("attemptId", observed.attemptId)
+                put("caseId", observed.caseId)
+                put("agentName", observed.agentName)
+                put("namespaceId", observed.namespaceId)
+                set<JsonNode>("result", business ?: objectMapper.nullNode())
+            }
         return CanonicalJsonHash.sha256Hex(CanonicalJsonHash.canonicalJson(request))
     }
 
     private fun cachedPayload(submission: AgentStepResultSubmission): String =
-        objectMapper.createObjectNode().apply {
-            put("resultId", submission.resultId)
-            put("resultHash", submission.resultHash)
-        }.let(objectMapper::writeValueAsString)
+        objectMapper
+            .createObjectNode()
+            .apply {
+                put("resultId", submission.resultId)
+                put("resultHash", submission.resultHash)
+            }.let(objectMapper::writeValueAsString)
 
     private fun cachedSubmission(payload: String): AgentStepResultSubmission {
         val node = objectMapper.readTree(payload)
@@ -295,34 +325,45 @@ class AgentStepResultService(
         var needsResearch = 0
         for (candidate in results.findSubmittedWithNonTerminalAttempt()) {
             val row = candidate.result
-            val terminalStatus = when (row.resultStatus) {
-                SUBMITTED_SUCCESS -> ATTEMPT_COMPLETED
-                SUBMITTED_FAILURE -> ATTEMPT_FAILED
-                // A NEEDS_RESEARCH result is NOT terminal: the step is parked
-                // pending research (declarative return or human resumption) and
-                // must never be sealed as `failed`.
-                SUBMITTED_NEEDS_RESEARCH -> {
-                    needsResearch++
-                    logger.info {
-                        "Result channel reconciliation left attempt '${row.attemptId}' parked " +
-                            "(NEEDS_RESEARCH) for outcome routing or human resumption"
+            val terminalStatus =
+                when (row.resultStatus) {
+                    SUBMITTED_SUCCESS -> {
+                        ATTEMPT_COMPLETED
                     }
-                    continue
+
+                    SUBMITTED_FAILURE -> {
+                        ATTEMPT_FAILED
+                    }
+
+                    // A NEEDS_RESEARCH result is NOT terminal: the step is parked
+                    // pending research (declarative return or human resumption) and
+                    // must never be sealed as `failed`.
+                    SUBMITTED_NEEDS_RESEARCH -> {
+                        needsResearch++
+                        logger.info {
+                            "Result channel reconciliation left attempt '${row.attemptId}' parked " +
+                                "(NEEDS_RESEARCH) for outcome routing or human resumption"
+                        }
+                        continue
+                    }
+
+                    else -> {
+                        continue
+                    }
                 }
-                else -> continue
-            }
             // Defensive immutability re-check under the repository fence: a
             // terminal attempt is never mutated, even by reconciliation.
             val attempt = attempts.find(candidate.scope, row.namespaceId, row.workflowId, row.stepId, row.attemptId)
             if (attempt == null || attempt.status in TERMINAL_ATTEMPT_STATUSES) continue
-            val updated = attempts.terminalize(
-                candidate.scope,
-                row.namespaceId,
-                row.workflowId,
-                row.stepId,
-                row.attemptId,
-                terminalStatus,
-            )
+            val updated =
+                attempts.terminalize(
+                    candidate.scope,
+                    row.namespaceId,
+                    row.workflowId,
+                    row.stepId,
+                    row.attemptId,
+                    terminalStatus,
+                )
             if (updated > 0) {
                 finalized++
                 logger.info {

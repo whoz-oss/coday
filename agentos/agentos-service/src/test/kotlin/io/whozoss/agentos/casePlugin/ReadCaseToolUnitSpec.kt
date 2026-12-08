@@ -7,7 +7,6 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
@@ -15,6 +14,7 @@ import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.tool.ToolContext
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.Instant
 import java.util.UUID
 
@@ -379,7 +379,7 @@ class ReadCaseToolUnitSpec : StringSpec({
     "the input schema declares the new optional properties and keeps caseId the only required one" {
         val schema = jacksonObjectMapper().readTree(ReadCaseTool.INPUT_SCHEMA)
 
-        schema["properties"].fieldNames().asSequence().toList() shouldContainExactlyInAnyOrder
+        schema["properties"].propertyNames().toList() shouldContainExactlyInAnyOrder
             listOf("caseId", "aroundEventId", "offset", "limit", "includeTechnicalEvents")
         schema["required"].map { it.asText() } shouldBe listOf("caseId")
         schema["additionalProperties"].asBoolean() shouldBe false

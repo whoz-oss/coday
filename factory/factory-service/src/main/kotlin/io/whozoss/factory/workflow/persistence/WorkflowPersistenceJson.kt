@@ -1,6 +1,6 @@
 package io.whozoss.factory.workflow.persistence
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 
 /**
  * Jackson helpers shared by the workflow Neo4j nodes and repository adapters.

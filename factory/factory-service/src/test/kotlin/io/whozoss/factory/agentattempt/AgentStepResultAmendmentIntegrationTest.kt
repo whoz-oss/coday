@@ -1,7 +1,5 @@
 package io.whozoss.factory.agentattempt
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.agentattempt.domain.AgentStepAttemptRecord
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
@@ -19,6 +17,8 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 
 /**
  * Embedded-Neo4j integration tests of the Lot E step-result extensions: the
@@ -26,7 +26,6 @@ import org.springframework.beans.factory.annotation.Autowired
  * verdict persistence (blocked, never sealed as a terminal failure).
  */
 class AgentStepResultAmendmentIntegrationTest : Neo4jDomainIntegrationTest() {
-
     @Autowired
     private lateinit var service: AgentStepResultService
 
@@ -71,13 +70,14 @@ class AgentStepResultAmendmentIntegrationTest : Neo4jDomainIntegrationTest() {
         seedAttempt("attempt-cas-ok")
         val issued = service.issue(scope, identity("attempt-cas-ok"))
 
-        val outcome = service.submit(
-            scope,
-            issued.token,
-            business("PASS", "ok", expectedAmendmentSeq = 0),
-            observed("attempt-cas-ok"),
-            null,
-        )
+        val outcome =
+            service.submit(
+                scope,
+                issued.token,
+                business("PASS", "ok", expectedAmendmentSeq = 0),
+                observed("attempt-cas-ok"),
+                null,
+            )
 
         assertThat(outcome.idempotent).isFalse()
         assertThat(attempts.find(scope, namespace, workflow, step, "attempt-cas-ok")?.status).isEqualTo("completed")
@@ -97,8 +97,7 @@ class AgentStepResultAmendmentIntegrationTest : Neo4jDomainIntegrationTest() {
                 observed("attempt-cas-stale"),
                 null,
             )
-        }
-            .isInstanceOf(StaleAmendmentSequenceException::class.java)
+        }.isInstanceOf(StaleAmendmentSequenceException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", "STALE_AMENDMENT_SEQUENCE")
 
         assertThat(resultPayloadType("attempt-cas-stale")).isEqualTo("capability-reserved")
@@ -131,18 +130,19 @@ class AgentStepResultAmendmentIntegrationTest : Neo4jDomainIntegrationTest() {
     fun `a NEEDS_RESEARCH result is persisted blocked, preserving proof, and never sealed as failed`() {
         seedAttempt("attempt-nr")
         val issued = service.issue(scope, identity("attempt-nr"))
-        val needsResearch = objectMapper.readTree(
-            """
-            {
-              "status": "NEEDS_RESEARCH",
-              "summary": "missing upstream contract",
-              "claims": { "modifiedFiles": ["libs/a.ts"] },
-              "artifacts": [ { "kind": "report", "encoding": "markdown", "content": "# blocked" } ],
-              "findings": [ { "severity": "blocking", "code": "MISSING", "summary": "need research" } ],
-              "expected_amendment_seq": 0
-            }
-            """.trimIndent(),
-        )
+        val needsResearch =
+            objectMapper.readTree(
+                """
+                {
+                  "status": "NEEDS_RESEARCH",
+                  "summary": "missing upstream contract",
+                  "claims": { "modifiedFiles": ["libs/a.ts"] },
+                  "artifacts": [ { "kind": "report", "encoding": "markdown", "content": "# blocked" } ],
+                  "findings": [ { "severity": "blocking", "code": "MISSING", "summary": "need research" } ],
+                  "expected_amendment_seq": 0
+                }
+                """.trimIndent(),
+            )
 
         val outcome = service.submit(scope, issued.token, needsResearch, observed("attempt-nr"), null)
 
@@ -253,7 +253,11 @@ class AgentStepResultAmendmentIntegrationTest : Neo4jDomainIntegrationTest() {
     private fun observed(attemptId: String): AgentStepResultObservedIdentity =
         AgentStepResultObservedIdentity(attemptId = attemptId, caseId = caseId, agentName = agentName)
 
-    private fun business(status: String, summary: String, expectedAmendmentSeq: Long? = null): JsonNode =
+    private fun business(
+        status: String,
+        summary: String,
+        expectedAmendmentSeq: Long? = null,
+    ): JsonNode =
         objectMapper.valueToTree<JsonNode>(
             buildMap {
                 put("status", status)
@@ -270,5 +274,7 @@ class AgentStepResultAmendmentIntegrationTest : Neo4jDomainIntegrationTest() {
         resultNode(attemptId)?.let { objectMapper.readTree(it.payload).path("type").asText() }
 
     private fun outboxStatuses(): List<String> =
-        outboxNodes.findAllByOrganization(ORGANIZATION_ID).map { objectMapper.readTree(it.payload).path("status").asText() }
+        outboxNodes
+            .findAllByOrganization(ORGANIZATION_ID)
+            .map { objectMapper.readTree(it.payload).path("status").asText() }
 }

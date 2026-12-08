@@ -1,12 +1,12 @@
 package io.whozoss.factory.adapter.agentos
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.ObjectMapper
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Integration tests of [AgentOsSseClient] against an in-process AgentOS SSE
@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test
  * (millisecond backoffs and stall windows) so the scenarios run fast.
  */
 class AgentOsSseClientTest {
-
     private lateinit var server: FakeAgentOsSseServer
 
     @BeforeEach
@@ -119,15 +118,16 @@ class AgentOsSseClientTest {
     fun `a dropped connection reconnects, reconciles over REST and never double-processes an event`() {
         val (onEvent, counts) = processedIdsCounter()
         val reconcileCalls = AtomicInteger(0)
-        val running = CaseEventView.fromJson(
-            mapOf(
-                "id" to "e1",
-                "type" to "CaseStatusEvent",
-                "status" to "RUNNING",
-                "caseId" to "case-1",
-                "timestamp" to "2026-01-01T00:00:00Z",
-            ),
-        )!!
+        val running =
+            CaseEventView.fromJson(
+                mapOf(
+                    "id" to "e1",
+                    "type" to "CaseStatusEvent",
+                    "status" to "RUNNING",
+                    "caseId" to "case-1",
+                    "timestamp" to "2026-01-01T00:00:00Z",
+                ),
+            )!!
         // first connection: only RUNNING, then the stream drops mid-turn
         server.enqueueEvents(FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING"))
         // second connection: full replay + the events that landed while disconnected
@@ -138,16 +138,17 @@ class AgentOsSseClientTest {
             holdAfterMs = 1_000,
         )
 
-        val verdict = client().observe(
-            caseId = "case-1",
-            timeoutMs = 5_000,
-            onEvent = onEvent,
-            reconcile = {
-                reconcileCalls.incrementAndGet()
-                // REST catch-up sees the same durable RUNNING event — already known
-                AgentOsSseClient.ReconcileResult(events = listOf(running), verdict = null)
-            },
-        )
+        val verdict =
+            client().observe(
+                caseId = "case-1",
+                timeoutMs = 5_000,
+                onEvent = onEvent,
+                reconcile = {
+                    reconcileCalls.incrementAndGet()
+                    // REST catch-up sees the same durable RUNNING event — already known
+                    AgentOsSseClient.ReconcileResult(events = listOf(running), verdict = null)
+                },
+            )
 
         assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
         assertThat(reconcileCalls.get()).isGreaterThanOrEqualTo(1)
@@ -187,11 +188,12 @@ class AgentOsSseClientTest {
             holdAfterMs = 1_000,
         )
 
-        val verdict = client().observe(
-            caseId = "case-1",
-            timeoutMs = 5_000,
-            onIntermediateVerdict = intermediate::add,
-        )
+        val verdict =
+            client().observe(
+                caseId = "case-1",
+                timeoutMs = 5_000,
+                onIntermediateVerdict = intermediate::add,
+            )
 
         assertThat(intermediate).hasSize(1)
         assertThat(intermediate.single().questionRef).isEqualTo("q1")
@@ -221,23 +223,59 @@ class AgentOsSseClientTest {
     fun `active timeout remains paused while waiting for a human answer`() {
         server.enqueue(
             FakeAgentOsSseServer.Script(
-                frames = FakeAgentOsSseServer.sseEvent(FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING")) +
-                    FakeAgentOsSseServer.sseEvent(FakeAgentOsSseServer.questionEvent("q1", "case-1", "Which branch?")) +
-                    FakeAgentOsSseServer.sseEvent(FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:02Z")) +
-                    listOf(FakeAgentOsSseServer.heartbeat(delayAfterMs = 150)) +
-                    FakeAgentOsSseServer.sseEvent(
-                        FakeAgentOsSseServer.answerEvent("a1", "case-1", "q1", "2026-01-01T00:00:03Z"),
-                        delayAfterMs = 150,
-                    ) +
-                    FakeAgentOsSseServer.sseEvent(FakeAgentOsSseServer.statusEvent("e3", "case-1", "RUNNING", "2026-01-01T00:00:04Z")) +
-                    FakeAgentOsSseServer.sseEvent(FakeAgentOsSseServer.agentMessageEvent("m1", "case-1", "final result", "2026-01-01T00:00:05Z")) +
-                    FakeAgentOsSseServer.sseEvent(FakeAgentOsSseServer.statusEvent("e4", "case-1", "IDLE", "2026-01-01T00:00:06Z")),
+                frames =
+                    FakeAgentOsSseServer.sseEvent(FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING")) +
+                        FakeAgentOsSseServer.sseEvent(
+                            FakeAgentOsSseServer.questionEvent(
+                                "q1",
+                                "case-1",
+                                "Which branch?",
+                            ),
+                        ) +
+                        FakeAgentOsSseServer.sseEvent(
+                            FakeAgentOsSseServer.statusEvent(
+                                "e2",
+                                "case-1",
+                                "IDLE",
+                                "2026-01-01T00:00:02Z",
+                            ),
+                        ) +
+                        listOf(FakeAgentOsSseServer.heartbeat(delayAfterMs = 150)) +
+                        FakeAgentOsSseServer.sseEvent(
+                            FakeAgentOsSseServer.answerEvent("a1", "case-1", "q1", "2026-01-01T00:00:03Z"),
+                            delayAfterMs = 150,
+                        ) +
+                        FakeAgentOsSseServer.sseEvent(
+                            FakeAgentOsSseServer.statusEvent(
+                                "e3",
+                                "case-1",
+                                "RUNNING",
+                                "2026-01-01T00:00:04Z",
+                            ),
+                        ) +
+                        FakeAgentOsSseServer.sseEvent(
+                            FakeAgentOsSseServer.agentMessageEvent(
+                                "m1",
+                                "case-1",
+                                "final result",
+                                "2026-01-01T00:00:05Z",
+                            ),
+                        ) +
+                        FakeAgentOsSseServer.sseEvent(
+                            FakeAgentOsSseServer.statusEvent(
+                                "e4",
+                                "case-1",
+                                "IDLE",
+                                "2026-01-01T00:00:06Z",
+                            ),
+                        ),
                 holdAfterMs = 1_000,
             ),
         )
 
-        val verdict = client(stallTimeoutMs = 500, humanWaitTimeoutMs = 1_000)
-            .observe(caseId = "case-1", timeoutMs = 200)
+        val verdict =
+            client(stallTimeoutMs = 500, humanWaitTimeoutMs = 1_000)
+                .observe(caseId = "case-1", timeoutMs = 200)
 
         assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
     }
@@ -295,9 +333,10 @@ class AgentOsSseClientTest {
             ),
         )
         val result = arrayOfNulls<AgentOsExecutionVerdict>(1)
-        val observer = Thread {
-            result[0] = client(stallTimeoutMs = 1_000).observe(caseId = "case-1", timeoutMs = 5_000)
-        }
+        val observer =
+            Thread {
+                result[0] = client(stallTimeoutMs = 1_000).observe(caseId = "case-1", timeoutMs = 5_000)
+            }
         observer.start()
         Thread.sleep(75)
 
@@ -315,15 +354,19 @@ class AgentOsSseClientTest {
                 frames = (1..200).map { FakeAgentOsSseServer.heartbeat(delayAfterMs = 25) },
             ),
         )
-        val abandoned = java.util.concurrent.atomic.AtomicBoolean(false)
+        val abandoned =
+            java.util.concurrent.atomic
+                .AtomicBoolean(false)
         val result = arrayOfNulls<AgentOsExecutionVerdict>(1)
-        val observer = Thread {
-            result[0] = client(stallTimeoutMs = 60_000).observe(
-                caseId = "case-1",
-                timeoutMs = 60_000,
-                abandoned = { abandoned.get() },
-            )
-        }
+        val observer =
+            Thread {
+                result[0] =
+                    client(stallTimeoutMs = 60_000).observe(
+                        caseId = "case-1",
+                        timeoutMs = 60_000,
+                        abandoned = { abandoned.get() },
+                    )
+            }
         observer.start()
         Thread.sleep(100)
 
@@ -332,7 +375,11 @@ class AgentOsSseClientTest {
         observer.join(5_000)
 
         assertThat(observer.isAlive).isFalse()
-        assertThat(java.time.Duration.ofNanos(System.nanoTime() - abandonedAt)).isLessThan(java.time.Duration.ofMillis(1_500))
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - abandonedAt)).isLessThan(
+            java.time.Duration.ofMillis(
+                1_500,
+            ),
+        )
         assertThat(result[0]).isInstanceOf(AgentOsExecutionVerdict.Interrupted::class.java)
         assertThat((result[0] as AgentOsExecutionVerdict.Interrupted).reason).isEqualTo(AgentOsSseClient.OBSERVATION_ABANDONED)
     }
@@ -426,7 +473,9 @@ class AgentOsSseClientTest {
 
     @Test
     fun `active events slide the observation deadline and reset the reconnect counter`() {
-        val fakeClock = java.util.concurrent.atomic.AtomicLong(1_000L)
+        val fakeClock =
+            java.util.concurrent.atomic
+                .AtomicLong(1_000L)
         // First connection: emits RUNNING + transient events that each advance the clock by 200ms
         // (total 600ms > 500ms initial timeout, but each step is <= 200ms < 500ms sliding window),
         // then drops.
@@ -438,26 +487,33 @@ class AgentOsSseClientTest {
         // Second connection: replays e1 and completes with m1 + e2.
         server.enqueueEvents(
             FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING"),
-            FakeAgentOsSseServer.agentMessageEvent("m1", "case-1", "completed after active work", "2026-01-01T00:00:05Z"),
+            FakeAgentOsSseServer.agentMessageEvent(
+                "m1",
+                "case-1",
+                "completed after active work",
+                "2026-01-01T00:00:05Z",
+            ),
             FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:06Z"),
             holdAfterMs = 1_000,
         )
 
-        val deterministicClient = AgentOsSseClient(
-            baseUrl = server.baseUrl,
-            backoffBaseMs = 5,
-            backoffMaxMs = 20,
-            maxReconnects = 1,
-            stallTimeoutMs = 500,
-            now = { fakeClock.get() },
-            sleep = { delay -> fakeClock.addAndGet(delay) },
-        )
+        val deterministicClient =
+            AgentOsSseClient(
+                baseUrl = server.baseUrl,
+                backoffBaseMs = 5,
+                backoffMaxMs = 20,
+                maxReconnects = 1,
+                stallTimeoutMs = 500,
+                now = { fakeClock.get() },
+                sleep = { delay -> fakeClock.addAndGet(delay) },
+            )
 
-        val verdict = deterministicClient.observe(
-            caseId = "case-1",
-            timeoutMs = 500,
-            onEvent = { fakeClock.addAndGet(300L) },
-        )
+        val verdict =
+            deterministicClient.observe(
+                caseId = "case-1",
+                timeoutMs = 500,
+                onEvent = { fakeClock.addAndGet(300L) },
+            )
 
         assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
         verdict as AgentOsExecutionVerdict.Indeterminate
@@ -523,13 +579,14 @@ class AgentOsSseClientTest {
             holdAfterMs = 1_000,
         )
 
-        val verdict = client().observe(
-            caseId = "case-1",
-            timeoutMs = 5_000,
-            onIntermediateVerdict = intermediate::add,
-            onAnswerObserved = { answers.add(it.eventId) },
-            onPauseResumed = { resumed.add(it.eventId) },
-        )
+        val verdict =
+            client().observe(
+                caseId = "case-1",
+                timeoutMs = 5_000,
+                onIntermediateVerdict = intermediate::add,
+                onAnswerObserved = { answers.add(it.eventId) },
+                onPauseResumed = { resumed.add(it.eventId) },
+            )
 
         assertThat(intermediate).hasSize(1)
         val pause = intermediate.single()
@@ -557,8 +614,9 @@ class AgentOsSseClientTest {
             holdAfterMs = 1_000,
         )
 
-        val verdict = client(humanWaitTimeoutMs = 100)
-            .observe(caseId = "case-1", timeoutMs = 5_000, onIntermediateVerdict = intermediate::add)
+        val verdict =
+            client(humanWaitTimeoutMs = 100)
+                .observe(caseId = "case-1", timeoutMs = 5_000, onIntermediateVerdict = intermediate::add)
 
         assertThat(intermediate).hasSize(1)
         assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)
@@ -614,13 +672,14 @@ class AgentOsSseClientTest {
             holdAfterMs = 1_000,
         )
 
-        val verdict = client().observe(
-            caseId = "case-1",
-            timeoutMs = 5_000,
-            onIntermediateVerdict = intermediate::add,
-            onAnswerObserved = { answers.add(it.eventId) },
-            onPauseResumed = { resumed.add(it.eventId) },
-        )
+        val verdict =
+            client().observe(
+                caseId = "case-1",
+                timeoutMs = 5_000,
+                onIntermediateVerdict = intermediate::add,
+                onAnswerObserved = { answers.add(it.eventId) },
+                onPauseResumed = { resumed.add(it.eventId) },
+            )
 
         assertThat(intermediate).hasSize(2)
         assertThat(intermediate.map { it.questionRef }).containsExactly("p1", "p1")
@@ -644,7 +703,8 @@ class AgentOsSseClientTest {
         val running = FakeAgentOsSseServer.statusEvent("e1", "case-1", "RUNNING", "2026-01-01T00:00:00Z")
         val limit = FakeAgentOsSseServer.agentFinishedEvent("limit", "case-1", "Builder", 50, "2026-01-01T00:00:01Z")
         val idle = FakeAgentOsSseServer.statusEvent("e2", "case-1", "IDLE", "2026-01-01T00:00:02Z")
-        val userMessage = FakeAgentOsSseServer.userMessageEvent("u1", "case-1", "Continue", timestamp = "2026-01-01T00:00:03Z")
+        val userMessage =
+            FakeAgentOsSseServer.userMessageEvent("u1", "case-1", "Continue", timestamp = "2026-01-01T00:00:03Z")
         // first connection: the pause, then the stream drops before the message and RUNNING arrive
         server.enqueueEvents(running, limit, idle)
         // second connection: the full replay and the end of the resumed turn
@@ -659,20 +719,21 @@ class AgentOsSseClientTest {
             holdAfterMs = 1_000,
         )
 
-        val verdict = client().observe(
-            caseId = "case-1",
-            timeoutMs = 5_000,
-            onIntermediateVerdict = intermediate::add,
-            onPauseResumed = { resumed.add(it.eventId) },
-            reconcile = {
-                reconcileCalls.incrementAndGet()
-                // the REST catch-up ends on the user message: the old IDLE is stale, the case runs again
-                AgentOsSseClient.ReconcileResult(
-                    events = listOf(view(running), view(limit), view(idle), view(userMessage)),
-                    verdict = null,
-                )
-            },
-        )
+        val verdict =
+            client().observe(
+                caseId = "case-1",
+                timeoutMs = 5_000,
+                onIntermediateVerdict = intermediate::add,
+                onPauseResumed = { resumed.add(it.eventId) },
+                reconcile = {
+                    reconcileCalls.incrementAndGet()
+                    // the REST catch-up ends on the user message: the old IDLE is stale, the case runs again
+                    AgentOsSseClient.ReconcileResult(
+                        events = listOf(view(running), view(limit), view(idle), view(userMessage)),
+                        verdict = null,
+                    )
+                },
+            )
 
         assertThat(reconcileCalls.get()).isGreaterThanOrEqualTo(1)
         // the catch-up did not conclude: the observation went on to the second stream and its real end
@@ -707,13 +768,14 @@ class AgentOsSseClientTest {
             holdAfterMs = 1_000,
         )
 
-        val verdict = client().observe(
-            caseId = "case-1",
-            timeoutMs = 5_000,
-            onIntermediateVerdict = intermediate::add,
-            onAnswerObserved = { answers.add(it.eventId) },
-            onPauseResumed = { resumed.add(it.eventId) },
-        )
+        val verdict =
+            client().observe(
+                caseId = "case-1",
+                timeoutMs = 5_000,
+                onIntermediateVerdict = intermediate::add,
+                onAnswerObserved = { answers.add(it.eventId) },
+                onPauseResumed = { resumed.add(it.eventId) },
+            )
 
         assertThat(answers).containsExactly("a1", "a2")
         assertThat(resumed).isEmpty()
@@ -735,11 +797,12 @@ class AgentOsSseClientTest {
             holdAfterMs = 1_000,
         )
 
-        val verdict = client(humanWaitTimeoutMs = 100).observe(
-            caseId = "case-1",
-            timeoutMs = 5_000,
-            onPauseResumed = { resumed.add(it.eventId) },
-        )
+        val verdict =
+            client(humanWaitTimeoutMs = 100).observe(
+                caseId = "case-1",
+                timeoutMs = 5_000,
+                onPauseResumed = { resumed.add(it.eventId) },
+            )
 
         assertThat(resumed).isEmpty()
         assertThat(verdict).isInstanceOf(AgentOsExecutionVerdict.Indeterminate::class.java)

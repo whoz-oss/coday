@@ -1,6 +1,6 @@
 package io.whozoss.factory.workflow.domain
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import java.security.MessageDigest
 
 /**
@@ -25,24 +25,36 @@ import java.security.MessageDigest
  * primitive/string/array/object payloads the workflow domain accepts.
  */
 object CanonicalHash {
-
     private val mapper = ObjectMapper()
 
     /** Recursively canonicalized value: sorted object keys, ordered arrays, preserved nulls. */
-    fun canonicalize(value: Any?): Any? = when (value) {
-        null -> null
-        is Map<*, *> -> {
-            val sorted = LinkedHashMap<String, Any?>()
-            value.keys
-                .map { it.toString() }
-                .sorted()
-                .forEach { key -> sorted[key] = canonicalize(value[key]) }
-            sorted
+    fun canonicalize(value: Any?): Any? =
+        when (value) {
+            null -> {
+                null
+            }
+
+            is Map<*, *> -> {
+                val sorted = LinkedHashMap<String, Any?>()
+                value.keys
+                    .map { it.toString() }
+                    .sorted()
+                    .forEach { key -> sorted[key] = canonicalize(value[key]) }
+                sorted
+            }
+
+            is List<*> -> {
+                value.map { canonicalize(it) }
+            }
+
+            is Array<*> -> {
+                value.map { canonicalize(it) }
+            }
+
+            else -> {
+                value
+            }
         }
-        is List<*> -> value.map { canonicalize(it) }
-        is Array<*> -> value.map { canonicalize(it) }
-        else -> value
-    }
 
     /** Compact canonical JSON of the recursively key-sorted value. */
     fun canonicalizeJson(value: Any?): String = mapper.writeValueAsString(canonicalize(value))
@@ -67,16 +79,20 @@ object CanonicalHash {
      * command bound to its resolved definition identity. Independent relations
      * default to `{ rootWorkflowId: workflowId }` when the command omits them.
      */
-    fun workflowStartCommandHash(command: WorkflowStartCommand, definition: WorkflowDefinitionInput): String {
+    fun workflowStartCommandHash(
+        command: WorkflowStartCommand,
+        definition: WorkflowDefinitionInput,
+    ): String {
         val relations = command.relations ?: mapOf("rootWorkflowId" to command.workflowId)
-        val payload = linkedMapOf<String, Any?>(
-            "workflowId" to command.workflowId,
-            "workflowType" to command.workflowType,
-            "title" to command.title,
-            "relations" to relations.toMap(),
-            "definitionVersion" to definition.version,
-            "definitionHash" to definition.definitionHash,
-        )
+        val payload =
+            linkedMapOf<String, Any?>(
+                "workflowId" to command.workflowId,
+                "workflowType" to command.workflowType,
+                "title" to command.title,
+                "relations" to relations.toMap(),
+                "definitionVersion" to definition.version,
+                "definitionHash" to definition.definitionHash,
+            )
         // Preserve the legacy digest for callers that do not yet carry a
         // controller request. When present, hash only its semantic text: the
         // trusted observedAt snapshot changes on an HTTP retry, but an identical
@@ -110,13 +126,14 @@ object CanonicalHash {
      * key order (NOT canonicalized) with the evidence ids sorted.
      */
     fun transitionSemanticHash(request: WorkflowTransitionRequest): String {
-        val payload = linkedMapOf<String, Any?>(
-            "workflowId" to request.workflowId,
-            "stepId" to request.stepId,
-            "expectedRevision" to request.expectedRevision,
-            "requestedStatus" to request.requestedStatus,
-            "evidenceIds" to request.evidenceIds.sorted(),
-        )
+        val payload =
+            linkedMapOf<String, Any?>(
+                "workflowId" to request.workflowId,
+                "stepId" to request.stepId,
+                "expectedRevision" to request.expectedRevision,
+                "requestedStatus" to request.requestedStatus,
+                "evidenceIds" to request.evidenceIds.sorted(),
+            )
         return sha256Hex(mapper.writeValueAsString(payload))
     }
 
@@ -125,21 +142,27 @@ object CanonicalHash {
      * `transitionScopeHash` computes it: a plain `JSON.stringify` of a fixed key
      * order (NOT canonicalized).
      */
-    fun transitionScopeHash(namespaceId: String?, request: WorkflowTransitionRequest, execution: WorkflowExecution): String {
-        val payload = linkedMapOf<String, Any?>(
-            "namespaceId" to namespaceId,
-            "workflowId" to request.workflowId,
-            "stepId" to request.stepId,
-            "source" to linkedMapOf<String, Any?>(
-                "kind" to execution.kind,
-                "runtimeId" to execution.runtimeId,
-                "agentId" to execution.agentId,
-                "actorId" to execution.actorId,
-                "caseId" to execution.caseId,
-                "threadId" to execution.threadId,
-            ),
-            "idempotencyKey" to request.idempotencyKey,
-        )
+    fun transitionScopeHash(
+        namespaceId: String?,
+        request: WorkflowTransitionRequest,
+        execution: WorkflowExecution,
+    ): String {
+        val payload =
+            linkedMapOf<String, Any?>(
+                "namespaceId" to namespaceId,
+                "workflowId" to request.workflowId,
+                "stepId" to request.stepId,
+                "source" to
+                    linkedMapOf<String, Any?>(
+                        "kind" to execution.kind,
+                        "runtimeId" to execution.runtimeId,
+                        "agentId" to execution.agentId,
+                        "actorId" to execution.actorId,
+                        "caseId" to execution.caseId,
+                        "threadId" to execution.threadId,
+                    ),
+                "idempotencyKey" to request.idempotencyKey,
+            )
         return sha256Hex(mapper.writeValueAsString(payload))
     }
 }

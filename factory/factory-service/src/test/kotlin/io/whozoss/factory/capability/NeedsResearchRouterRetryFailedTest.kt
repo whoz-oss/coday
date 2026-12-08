@@ -1,6 +1,5 @@
 package io.whozoss.factory.capability
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.mockk.Runs
 import io.mockk.every
 import io.mockk.just
@@ -9,8 +8,8 @@ import io.mockk.slot
 import io.mockk.verify
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
-import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
 import io.whozoss.factory.agentattempt.domain.AttemptContextEnvelope
+import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.domain.IssuedCapability
 import io.whozoss.factory.agentattempt.domain.StepQuestionLimits
@@ -26,6 +25,7 @@ import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.ObjectMapper
 
 /**
  * Unit tests of the governed HUMAN retry of a FAILED agent step ([NeedsResearchRouter.retryFailed]) and of the
@@ -34,7 +34,6 @@ import org.junit.jupiter.api.Test
  * to the transactional hand-over and never to release anything.
  */
 class NeedsResearchRouterRetryFailedTest {
-
     private val scope = TenantScope("org", "ws")
     private val namespace = "ns"
     private val workflowId = "wf"
@@ -45,38 +44,41 @@ class NeedsResearchRouterRetryFailedTest {
     private val router = NeedsResearchRouter(attempts, evidence, resultService, stepAttempts)
     private val mapper = ObjectMapper()
 
-    private val step = WorkflowStepDefinition(
-        id = "A",
-        name = "Implement",
-        responsibility = WorkflowStepResponsibility(ResponsibilityKind.AGENT, "builder"),
-        dependsOn = emptyList(),
-    )
+    private val step =
+        WorkflowStepDefinition(
+            id = "A",
+            name = "Implement",
+            responsibility = WorkflowStepResponsibility(ResponsibilityKind.AGENT, "builder"),
+            dependsOn = emptyList(),
+        )
 
-    private val predecessor = DurableAgentAttempt(
-        attemptId = "att-1",
-        caseId = "case-A",
-        namespaceId = namespace,
-        workflowId = workflowId,
-        stepId = "A",
-        attemptNumber = 1,
-        agentName = "builder",
-        capabilityToken = "old-token",
-        brief = "Use Factory attemptId 'att-1' and Idempotency-Key 'factory:att-1:result'.",
-        contextEnvelope = """{"schemaVersion":1,"attemptNumber":1,"briefHash":"sha256:old","inputs":{}}""",
-        expectedAmendmentSeq = 4L,
-        environmentRef = "env-1",
-        expectedEnvironmentRevision = 2,
-        rootCaseId = "root",
-        parentCaseId = "root",
-        status = AgentAttemptStatus.FAILED,
-        failureCode = "FACTORY_STEP_RESULT_FAILED",
-    )
+    private val predecessor =
+        DurableAgentAttempt(
+            attemptId = "att-1",
+            caseId = "case-A",
+            namespaceId = namespace,
+            workflowId = workflowId,
+            stepId = "A",
+            attemptNumber = 1,
+            agentName = "builder",
+            capabilityToken = "old-token",
+            brief = "Use Factory attemptId 'att-1' and Idempotency-Key 'factory:att-1:result'.",
+            contextEnvelope = """{"schemaVersion":1,"attemptNumber":1,"briefHash":"sha256:old","inputs":{}}""",
+            expectedAmendmentSeq = 4L,
+            environmentRef = "env-1",
+            expectedEnvironmentRevision = 2,
+            rootCaseId = "root",
+            parentCaseId = "root",
+            status = AgentAttemptStatus.FAILED,
+            failureCode = "FACTORY_STEP_RESULT_FAILED",
+        )
 
-    private val previous = FailedAttemptSummary(
-        resultId = "result-1",
-        failureCode = "FACTORY_STEP_RESULT_FAILED",
-        summary = "The build is red",
-    )
+    private val previous =
+        FailedAttemptSummary(
+            resultId = "result-1",
+            failureCode = "FACTORY_STEP_RESULT_FAILED",
+            summary = "The build is red",
+        )
 
     private val persistedEvidence = mutableListOf<WorkflowEvidenceItem>()
     private val registered = slot<DurableAgentAttempt>()
@@ -92,9 +94,19 @@ class NeedsResearchRouterRetryFailedTest {
         }
         every { stepAttempts.exists(scope, namespace, workflowId, "A", any()) } returns false
         every { stepAttempts.insert(scope, any()) } just Runs
-        every { resultService.issue(scope, capture(identity), any(), any()) } returns IssuedCapability("new-token", "2026-01-01T00:15:00Z")
+        every { resultService.issue(scope, capture(identity), any(), any()) } returns
+            IssuedCapability(
+                "new-token",
+                "2026-01-01T00:15:00Z",
+            )
         every {
-            attempts.registerRetryTransferringOccupancy(scope, capture(handedOverFrom), capture(registered), any(), any())
+            attempts.registerRetryTransferringOccupancy(
+                scope,
+                capture(handedOverFrom),
+                capture(registered),
+                any(),
+                any(),
+            )
         } answers { registered.captured }
     }
 
@@ -143,15 +155,29 @@ class NeedsResearchRouterRetryFailedTest {
     @Test
     fun `outcome retry re-pins the successor and audit to the new execution`() {
         stubAll()
-        val from = predecessor.copy(brief = "${predecessor.brief} Inputs: old-execution", contextEnvelope = AttemptContextEnvelope(
-            organizationId = scope.organizationId, workstreamId = scope.workstreamId, namespaceId = namespace,
-            workflowId = workflowId, stepId = "A", attemptNumber = 1, agentName = "builder", briefHash = "hash",
-            inputs = mapOf("stepExecutionId" to "old-execution"),
-        ).toJson())
+        val from =
+            predecessor.copy(
+                brief = "${predecessor.brief} Inputs: old-execution",
+                contextEnvelope =
+                    AttemptContextEnvelope(
+                        organizationId = scope.organizationId,
+                        workstreamId = scope.workstreamId,
+                        namespaceId = namespace,
+                        workflowId = workflowId,
+                        stepId = "A",
+                        attemptNumber = 1,
+                        agentName = "builder",
+                        briefHash = "hash",
+                        inputs = mapOf("stepExecutionId" to "old-execution"),
+                    ).toJson(),
+            )
         router.retryFailed(scope, namespace, workflowId, step, from, previous, "", "alice", "new-execution")
         val successor = registered.captured
         assertThat(successor.brief).contains("Inputs: new-execution").doesNotContain("old-execution")
-        assertThat(AttemptContextEnvelope.fromJson(successor.contextEnvelope!!).inputs).containsEntry("stepExecutionId", "new-execution")
+        assertThat(AttemptContextEnvelope.fromJson(successor.contextEnvelope!!).inputs).containsEntry(
+            "stepExecutionId",
+            "new-execution",
+        )
         assertThat(persistedEvidence.single().facts).containsEntry("stepExecutionId", "new-execution")
     }
 
@@ -185,7 +211,9 @@ class NeedsResearchRouterRetryFailedTest {
 
         retry(context = "")
 
-        assertThat(registered.captured.brief).doesNotContain("<<<").doesNotContain("Information supplied by the engineer")
+        assertThat(registered.captured.brief)
+            .doesNotContain("<<<")
+            .doesNotContain("Information supplied by the engineer")
     }
 
     @Test
@@ -254,7 +282,21 @@ class NeedsResearchRouterRetryFailedTest {
         verify(exactly = 1) { attempts.registerRetryTransferringOccupancy(scope, any(), any(), any(), any()) }
         // A plain registerRetry, finalize or supersede would bypass or rewrite the hand-over: none must happen.
         verify(exactly = 0) { attempts.registerRetry(any(), any(), any()) }
-        verify(exactly = 0) { attempts.finalize(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) {
+            attempts.finalize(
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+            )
+        }
         verify(exactly = 0) { attempts.supersede(any(), any(), any(), any(), any(), any(), any()) }
     }
 }

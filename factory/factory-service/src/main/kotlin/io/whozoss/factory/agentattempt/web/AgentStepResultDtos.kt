@@ -1,6 +1,6 @@
 package io.whozoss.factory.agentattempt.web
 
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 
 /**
  * Request body of `POST /api/factory/agent-step-results`.

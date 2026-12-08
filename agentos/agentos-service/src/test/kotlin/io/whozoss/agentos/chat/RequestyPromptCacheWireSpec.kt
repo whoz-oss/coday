@@ -1,7 +1,5 @@
 package io.whozoss.agentos.chat
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
@@ -27,6 +25,8 @@ import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.client.reactive.JdkClientHttpConnector
 import org.springframework.web.reactive.function.client.WebClient
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.time.Duration
 import java.util.UUID
 
@@ -206,7 +206,7 @@ class RequestyPromptCacheWireSpec :
         fun JsonNode.message(role: String): JsonNode = get("messages").single { it.get("role").asText() == role }
 
         fun JsonNode.cacheControlCount(): Int =
-            (if (has("cache_control")) 1 else 0) + elements().asSequence().sumOf { it.cacheControlCount() }
+            (if (has("cache_control")) 1 else 0) + values().sumOf { it.cacheControlCount() }
 
         fun assertMarkers(
             body: String,
@@ -278,7 +278,11 @@ class RequestyPromptCacheWireSpec :
                     send(chatClient(PromptCacheTtl.STANDARD, requesty = true, usageTracking = false), streaming)
 
                 assertMarkers(sent.body, """{"type":"ephemeral"}""")
-                sent.headers["content-length"] shouldBe sent.body.toByteArray(Charsets.UTF_8).size.toString()
+                sent.headers["content-length"] shouldBe
+                    sent.body
+                        .toByteArray(Charsets.UTF_8)
+                        .size
+                        .toString()
             }
 
             "$mode, another provider with 1h: the body is byte-for-byte the one sent before the setting existed" {

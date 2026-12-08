@@ -1,7 +1,7 @@
 package io.whozoss.factory.verification.oracle
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -17,7 +17,6 @@ import java.nio.file.Path
  * ORACLE_INFRASTRUCTURE signal (human gate), never as an empty success.
  */
 object OracleCommand {
-
     private val MAPPER = ObjectMapper()
 
     /** An oracle definition as consumed by [buildOracleCommand]. */
@@ -29,14 +28,26 @@ object OracleCommand {
 
     /** Result of resolving buildable hosts. */
     sealed interface BuildHostResult {
-        data class Hosts(val hosts: List<String>) : BuildHostResult
-        data class NoHost(val reason: String, val ownerProjects: List<String>) : BuildHostResult
+        data class Hosts(
+            val hosts: List<String>,
+        ) : BuildHostResult
+
+        data class NoHost(
+            val reason: String,
+            val ownerProjects: List<String>,
+        ) : BuildHostResult
     }
 
     /** The command to hand to `runCommand`, or a no-host sentinel. */
     sealed interface OracleCommandResult {
-        data class Command(val command: String) : OracleCommandResult
-        data class NoHost(val reason: String, val ownerProjects: List<String>) : OracleCommandResult
+        data class Command(
+            val command: String,
+        ) : OracleCommandResult
+
+        data class NoHost(
+            val reason: String,
+            val ownerProjects: List<String>,
+        ) : OracleCommandResult
     }
 
     /**
@@ -45,7 +56,10 @@ object OracleCommand {
      * Files without a `project.json` in their ancestry are silently ignored: they
      * belong to no known Nx project.
      */
-    fun resolveOwnerProjects(files: List<String>, repoRoot: Path): List<String> {
+    fun resolveOwnerProjects(
+        files: List<String>,
+        repoRoot: Path,
+    ): List<String> {
         val seen = LinkedHashSet<String>()
         val projects = mutableListOf<String>()
 
@@ -84,24 +98,27 @@ object OracleCommand {
         repoRoot: Path,
         environment: Map<String, String> = System.getenv(),
     ): BuildHostResult {
-        val mapRaw = environment["FACTORY_FRONT_BUILD_HOST_MAP"]
-            ?: return BuildHostResult.NoHost(
-                reason = "FACTORY_FRONT_BUILD_HOST_MAP is not set. " +
-                    "Cannot resolve buildable host applications for owner projects: " +
-                    ownerProjects.joinToString(", ") + ". " +
-                    "Set this env var to a JSON map of owner project → host app(s). " +
-                    "Example: '{\"*\":[\"aphrodite\",\"admin\",\"agentic-studio\",\"copilot-chat\"]}'.",
-                ownerProjects = ownerProjects,
-            )
+        val mapRaw =
+            environment["FACTORY_FRONT_BUILD_HOST_MAP"]
+                ?: return BuildHostResult.NoHost(
+                    reason =
+                        "FACTORY_FRONT_BUILD_HOST_MAP is not set. " +
+                            "Cannot resolve buildable host applications for owner projects: " +
+                            ownerProjects.joinToString(", ") + ". " +
+                            "Set this env var to a JSON map of owner project → host app(s). " +
+                            "Example: '{\"*\":[\"aphrodite\",\"admin\",\"agentic-studio\",\"copilot-chat\"]}'.",
+                    ownerProjects = ownerProjects,
+                )
 
-        val hostMap: JsonNode = try {
-            MAPPER.readTree(mapRaw)
-        } catch (e: Exception) {
-            return BuildHostResult.NoHost(
-                reason = "FACTORY_FRONT_BUILD_HOST_MAP is not valid JSON: ${e.message}. Raw value: ${mapRaw.take(200)}",
-                ownerProjects = ownerProjects,
-            )
-        }
+        val hostMap: JsonNode =
+            try {
+                MAPPER.readTree(mapRaw)
+            } catch (e: Exception) {
+                return BuildHostResult.NoHost(
+                    reason = "FACTORY_FRONT_BUILD_HOST_MAP is not valid JSON: ${e.message}. Raw value: ${mapRaw.take(200)}",
+                    ownerProjects = ownerProjects,
+                )
+            }
 
         if (!hostMap.isObject) {
             return BuildHostResult.NoHost(
@@ -126,9 +143,10 @@ object OracleCommand {
 
         if (hosts.isEmpty()) {
             return BuildHostResult.NoHost(
-                reason = "No buildable host found for owner projects: " + ownerProjects.joinToString(", ") + ". " +
-                    "The host map has no entry for these projects and no fallback (\"*\") is defined. " +
-                    "Add entries to FACTORY_FRONT_BUILD_HOST_MAP.",
+                reason =
+                    "No buildable host found for owner projects: " + ownerProjects.joinToString(", ") + ". " +
+                        "The host map has no entry for these projects and no fallback (\"*\") is defined. " +
+                        "Add entries to FACTORY_FRONT_BUILD_HOST_MAP.",
                 ownerProjects = ownerProjects,
             )
         }
@@ -139,11 +157,16 @@ object OracleCommand {
         val invalidHosts = mutableListOf<String>()
 
         for (host in hosts) {
-            val candidatePaths = listOf(
-                repoRoot.resolve("apps").resolve(host).resolve("project.json"),
-                repoRoot.resolve("frontend").resolve("apps").resolve(host).resolve("project.json"),
-                repoRoot.resolve(host).resolve("project.json"),
-            )
+            val candidatePaths =
+                listOf(
+                    repoRoot.resolve("apps").resolve(host).resolve("project.json"),
+                    repoRoot
+                        .resolve("frontend")
+                        .resolve("apps")
+                        .resolve(host)
+                        .resolve("project.json"),
+                    repoRoot.resolve(host).resolve("project.json"),
+                )
 
             var hasBuildTarget = false
             var found = false
@@ -164,18 +187,22 @@ object OracleCommand {
             }
 
             when {
-                !found -> validHosts.add(host) // Accepted tentatively, as in the Node instrument.
+                !found -> validHosts.add(host)
+
+                // Accepted tentatively, as in the Node instrument.
                 hasBuildTarget -> validHosts.add(host)
+
                 else -> invalidHosts.add(host)
             }
         }
 
         if (validHosts.isEmpty()) {
             return BuildHostResult.NoHost(
-                reason = "All resolved hosts (" + hosts.joinToString(", ") + ") lack a `build` or `build-angular` " +
-                    "target in their project.json. Owner projects: " + ownerProjects.joinToString(", ") + ". " +
-                    "Excluded hosts: " + invalidHosts.joinToString(", ") + ". " +
-                    "Update FACTORY_FRONT_BUILD_HOST_MAP to reference apps with real build targets.",
+                reason =
+                    "All resolved hosts (" + hosts.joinToString(", ") + ") lack a `build` or `build-angular` " +
+                        "target in their project.json. Owner projects: " + ownerProjects.joinToString(", ") + ". " +
+                        "Excluded hosts: " + invalidHosts.joinToString(", ") + ". " +
+                        "Update FACTORY_FRONT_BUILD_HOST_MAP to reference apps with real build targets.",
                 ownerProjects = ownerProjects,
             )
         }
@@ -202,8 +229,9 @@ object OracleCommand {
 
             if (ownerProjects.isEmpty() && files.isNotEmpty()) {
                 return OracleCommandResult.NoHost(
-                    reason = "No Nx owner project found for modified files: " + files.joinToString(", ") + ". " +
-                        "Modified files may be in root-level directories without a project.json.",
+                    reason =
+                        "No Nx owner project found for modified files: " + files.joinToString(", ") + ". " +
+                            "Modified files may be in root-level directories without a project.json.",
                     ownerProjects = emptyList(),
                 )
             }
@@ -215,11 +243,18 @@ object OracleCommand {
             }
 
             when (val hostsResult = resolveBuildHosts(ownerProjects, repoRoot, environment)) {
-                is BuildHostResult.NoHost ->
+                is BuildHostResult.NoHost -> {
                     return OracleCommandResult.NoHost(hostsResult.reason, hostsResult.ownerProjects)
+                }
+
                 is BuildHostResult.Hosts -> {
                     if (oracle.command.contains("--projects=")) return OracleCommandResult.Command(oracle.command)
-                    return OracleCommandResult.Command(oracle.command + " --projects=" + hostsResult.hosts.joinToString(","))
+                    return OracleCommandResult.Command(
+                        oracle.command + " --projects=" +
+                            hostsResult.hosts.joinToString(
+                                ",",
+                            ),
+                    )
                 }
             }
         }

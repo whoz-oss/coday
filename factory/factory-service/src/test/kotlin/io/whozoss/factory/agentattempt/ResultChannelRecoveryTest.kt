@@ -1,7 +1,5 @@
 package io.whozoss.factory.agentattempt
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.agentattempt.domain.AgentStepAttemptRecord
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
@@ -13,6 +11,8 @@ import io.whozoss.factory.agentattempt.service.AgentStepResultService
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -26,7 +26,6 @@ import java.time.Instant
  * durable-attempt recovery, and the pass is idempotent.
  */
 class ResultChannelRecoveryTest : Neo4jDomainIntegrationTest() {
-
     @Autowired
     private lateinit var service: AgentStepResultService
 
@@ -115,20 +114,32 @@ class ResultChannelRecoveryTest : Neo4jDomainIntegrationTest() {
     // ------------------------------------------------------------------
 
     /** Submits a result, then flips the attempt back to `running` to simulate the crash window. */
-    private fun submitAndFlipBackToRunning(attemptId: String, status: String) {
+    private fun submitAndFlipBackToRunning(
+        attemptId: String,
+        status: String,
+    ) {
         seedAttempt(attemptId)
         val issued = service.issue(scope, identity(attemptId), now = base)
-        service.submit(scope, issued.token, business(status, "rec-$status"), observed(attemptId), null, now = base.plusSeconds(5))
-        val node = attemptNodes.findById(
-            io.whozoss.factory.agentattempt.persistence.AgentStepAttemptNode.compositeId(
-                scope.organizationId,
-                scope.workstreamId,
-                namespace,
-                workflow,
-                step,
-                attemptId,
-            ),
-        ).orElseThrow()
+        service.submit(
+            scope,
+            issued.token,
+            business(status, "rec-$status"),
+            observed(attemptId),
+            null,
+            now = base.plusSeconds(5),
+        )
+        val node =
+            attemptNodes
+                .findById(
+                    io.whozoss.factory.agentattempt.persistence.AgentStepAttemptNode.compositeId(
+                        scope.organizationId,
+                        scope.workstreamId,
+                        namespace,
+                        workflow,
+                        step,
+                        attemptId,
+                    ),
+                ).orElseThrow()
         attemptNodes.save(node.copy(status = "running"))
     }
 
@@ -162,7 +173,10 @@ class ResultChannelRecoveryTest : Neo4jDomainIntegrationTest() {
     private fun observed(attemptId: String): AgentStepResultObservedIdentity =
         AgentStepResultObservedIdentity(attemptId = attemptId, caseId = caseId, agentName = agentName)
 
-    private fun business(status: String, summary: String): JsonNode =
+    private fun business(
+        status: String,
+        summary: String,
+    ): JsonNode =
         objectMapper.readTree(
             """{"status":"$status","summary":"$summary","claims":{"modifiedFiles":[]}}""",
         )

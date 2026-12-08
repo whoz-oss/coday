@@ -1,7 +1,5 @@
 package io.whozoss.factory.agentattempt
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.agentattempt.domain.AgentStepAttemptRecord
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
@@ -16,6 +14,8 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -34,7 +34,6 @@ import java.time.Instant
  * sealed verdict.
  */
 class AgentStepResultSealingTest : Neo4jDomainIntegrationTest() {
-
     @Autowired
     private lateinit var service: AgentStepResultService
 
@@ -79,8 +78,7 @@ class AgentStepResultSealingTest : Neo4jDomainIntegrationTest() {
 
         assertThatThrownBy {
             service.submit(scope, issued.token, business("FAIL", "late-divergent"), observed("attempt-collision"), null)
-        }
-            .isInstanceOf(ResultSemanticCollisionException::class.java)
+        }.isInstanceOf(ResultSemanticCollisionException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", "RESULT_SEMANTIC_COLLISION")
 
         // The sealed verdict is still the first submission's, not the late one.
@@ -136,9 +134,15 @@ class AgentStepResultSealingTest : Neo4jDomainIntegrationTest() {
         val issued = service.issue(scope, identity("attempt-expired"), now = base, ttlSeconds = 60)
 
         assertThatThrownBy {
-            service.submit(scope, issued.token, business("PASS", "ok"), observed("attempt-expired"), null, base.plusSeconds(120))
-        }
-            .isInstanceOf(ResultCapabilityExpiredException::class.java)
+            service.submit(
+                scope,
+                issued.token,
+                business("PASS", "ok"),
+                observed("attempt-expired"),
+                null,
+                base.plusSeconds(120),
+            )
+        }.isInstanceOf(ResultCapabilityExpiredException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", "RESULT_CAPABILITY_EXPIRED")
 
         // The expiry guard fires before any write; on a sealed attempt the
@@ -164,8 +168,7 @@ class AgentStepResultSealingTest : Neo4jDomainIntegrationTest() {
                 AgentStepResultObservedIdentity("attempt-identity", "other-case", agentName),
                 null,
             )
-        }
-            .isInstanceOf(ResultIdentityMismatchException::class.java)
+        }.isInstanceOf(ResultIdentityMismatchException::class.java)
             .hasFieldOrPropertyWithValue("errorCode", "RESULT_IDENTITY_MISMATCH")
 
         assertThat(attempts.find(scope, namespace, workflow, step, "attempt-identity")?.status).isEqualTo("completed")
@@ -205,12 +208,16 @@ class AgentStepResultSealingTest : Neo4jDomainIntegrationTest() {
     private fun observed(attemptId: String): AgentStepResultObservedIdentity =
         AgentStepResultObservedIdentity(attemptId = attemptId, caseId = caseId, agentName = agentName)
 
-    private fun business(status: String, summary: String): JsonNode =
+    private fun business(
+        status: String,
+        summary: String,
+    ): JsonNode =
         objectMapper.readTree(
             """{"status":"$status","summary":"$summary","claims":{"modifiedFiles":[]}}""",
         )
 
     private fun resultPayloadType(attemptId: String): String? =
-        resultNodes.findFirstByAttempt(ORGANIZATION_ID, WORKSTREAM_ID, namespace, workflow, step, attemptId)
+        resultNodes
+            .findFirstByAttempt(ORGANIZATION_ID, WORKSTREAM_ID, namespace, workflow, step, attemptId)
             ?.let { objectMapper.readTree(it.payload).path("type").asText() }
 }

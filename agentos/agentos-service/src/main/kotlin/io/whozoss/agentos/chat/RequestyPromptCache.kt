@@ -1,11 +1,5 @@
 package io.whozoss.agentos.chat
 
-import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ArrayNode
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import mu.KLogging
 import okhttp3.Interceptor
@@ -25,6 +19,14 @@ import org.springframework.web.reactive.function.client.ClientRequest
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
+import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.cfg.JsonNodeFeature
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
 import java.net.URI
 
 /**
@@ -54,9 +56,11 @@ internal object RequestyPromptCache : KLogging() {
 
     /** Exact numbers, so a re-serialized body keeps the values Spring AI wrote (e.g. temperature). */
     private val mapper: ObjectMapper =
-        ObjectMapper()
-            .setNodeFactory(JsonNodeFactory.withExactBigDecimals(true))
+        JsonMapper
+            .builder()
+            .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .build()
 
     private val nodes = JsonNodeFactory.instance
 
@@ -231,7 +235,7 @@ internal object RequestyPromptCache : KLogging() {
     private fun JsonNode.cacheControls(): Sequence<JsonNode> =
         sequence {
             if (this@cacheControls is ObjectNode) get("cache_control")?.let { yield(it) }
-            elements().forEach { yieldAll(it.cacheControls()) }
+            values().forEach { yieldAll(it.cacheControls()) }
         }
 
     private fun JsonNode.isTextPart(): Boolean {
@@ -258,7 +262,7 @@ internal object RequestyPromptCache : KLogging() {
             when {
                 content != null && content.isTextual && content.asText().isNotEmpty() -> {
                     nodes.objectNode().put("type", "text").put("text", content.asText()).also {
-                        set<JsonNode>("content", nodes.arrayNode().add(it))
+                        set("content", nodes.arrayNode().add(it))
                     }
                 }
 
@@ -270,7 +274,7 @@ internal object RequestyPromptCache : KLogging() {
                     null
                 }
             } ?: return false
-        part.set<JsonNode>("cache_control", cacheControl(ttl))
+        part.set("cache_control", cacheControl(ttl))
         return true
     }
 

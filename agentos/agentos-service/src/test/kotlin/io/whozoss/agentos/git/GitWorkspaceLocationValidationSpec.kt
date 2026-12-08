@@ -1,6 +1,5 @@
 package io.whozoss.agentos.git
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -24,6 +23,7 @@ import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.ScopedAccessPolicy
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.springframework.beans.factory.ObjectProvider
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -138,7 +138,11 @@ class GitWorkspaceLocationValidationSpec :
         }
 
         "a Git root that does not exist is refused" {
-            rejected(config(GitRepositoryIntegration.PARAM_GIT_ROOT_PATH to temp.resolve("missing").toString())) shouldContain
+            rejected(
+                config(
+                    GitRepositoryIntegration.PARAM_GIT_ROOT_PATH to temp.resolve("missing").toString(),
+                ),
+            ) shouldContain
                 "does not exist"
         }
 
@@ -246,7 +250,12 @@ class GitWorkspaceLocationValidationSpec :
                     gitRootPath = root.toString(),
                 )
 
-            shouldThrow<BadRequestException> { controller.setAssociation(namespaceId, request) }.message!! shouldContain ".git"
+            shouldThrow<BadRequestException> {
+                controller.setAssociation(
+                    namespaceId,
+                    request,
+                )
+            }.message!! shouldContain ".git"
             dedicatedService.findActiveNamespaceSingleton(namespaceId, GitRepositoryIntegration.TYPE) shouldBe null
 
             Files.createDirectories(root.resolve(".git"))

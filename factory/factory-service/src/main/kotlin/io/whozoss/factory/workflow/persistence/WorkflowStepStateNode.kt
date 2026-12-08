@@ -1,10 +1,10 @@
 package io.whozoss.factory.workflow.persistence
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
 import org.springframework.data.neo4j.core.schema.Id
 import org.springframework.data.neo4j.core.schema.Node
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -31,16 +31,17 @@ data class WorkflowStepStateNode(
     val createdAt: Instant = Instant.now(),
     val updatedAt: Instant = Instant.now(),
 ) {
-    fun toDomain(objectMapper: ObjectMapper): WorkflowStepStateRecord = WorkflowStepStateRecord(
-        namespaceId = namespaceId,
-        workflowId = workflowId,
-        stepId = stepId,
-        revision = revision,
-        status = status,
-        payload = objectMapper.readJsonMap(payload),
-        createdAt = createdAt.toString(),
-        updatedAt = updatedAt.toString(),
-    )
+    fun toDomain(objectMapper: ObjectMapper): WorkflowStepStateRecord =
+        WorkflowStepStateRecord(
+            namespaceId = namespaceId,
+            workflowId = workflowId,
+            stepId = stepId,
+            revision = revision,
+            status = status,
+            payload = objectMapper.readJsonMap(payload),
+            createdAt = createdAt.toString(),
+            updatedAt = updatedAt.toString(),
+        )
 
     companion object {
         fun compositeId(
@@ -58,24 +59,26 @@ data class WorkflowStepStateNode(
             objectMapper: ObjectMapper,
             createdAt: Instant = Instant.now(),
             updatedAt: Instant = Instant.now(),
-        ): WorkflowStepStateNode = WorkflowStepStateNode(
-            id = compositeId(
-                scope.organizationId,
-                scope.workstreamId,
-                record.namespaceId,
-                record.workflowId,
-                record.stepId,
-            ),
-            organizationId = scope.organizationId,
-            workstreamId = scope.workstreamId,
-            namespaceId = record.namespaceId,
-            workflowId = record.workflowId,
-            stepId = record.stepId,
-            revision = revision,
-            status = record.status,
-            payload = objectMapper.writeJson(record.payload),
-            createdAt = createdAt,
-            updatedAt = updatedAt,
-        )
+        ): WorkflowStepStateNode =
+            WorkflowStepStateNode(
+                id =
+                    compositeId(
+                        scope.organizationId,
+                        scope.workstreamId,
+                        record.namespaceId,
+                        record.workflowId,
+                        record.stepId,
+                    ),
+                organizationId = scope.organizationId,
+                workstreamId = scope.workstreamId,
+                namespaceId = record.namespaceId,
+                workflowId = record.workflowId,
+                stepId = record.stepId,
+                revision = revision,
+                status = record.status,
+                payload = objectMapper.writeJson(record.payload),
+                createdAt = createdAt,
+                updatedAt = updatedAt,
+            )
     }
 }

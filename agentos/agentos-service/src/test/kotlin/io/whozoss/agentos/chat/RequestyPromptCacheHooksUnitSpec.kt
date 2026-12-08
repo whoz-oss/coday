@@ -1,6 +1,5 @@
 package io.whozoss.agentos.chat
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -26,6 +25,7 @@ import org.springframework.web.reactive.function.client.ExchangeFunction
 import org.springframework.web.reactive.function.client.ExchangeStrategies
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
+import tools.jackson.databind.ObjectMapper
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.util.Optional
@@ -40,9 +40,15 @@ class RequestyPromptCacheHooksUnitSpec :
     StringSpec({
         val mapper = ObjectMapper()
         val chatUrl = "https://router.eu.requesty.ai/v1/chat/completions"
-        val chatBody = """{"messages":[{"role":"system","content":"System"},{"role":"user","content":"Hello"}]}""".toByteArray()
+        val chatBody =
+            """{"messages":[{"role":"system","content":"System"},{"role":"user","content":"Hello"}]}""".toByteArray()
 
-        fun ByteArray.isMarked(): Boolean = mapper.readTree(this).get("requesty")?.get("auto_cache")?.asBoolean() == false
+        fun ByteArray.isMarked(): Boolean =
+            mapper
+                .readTree(this)
+                .get("requesty")
+                ?.get("auto_cache")
+                ?.asBoolean() == false
 
         // ---------------------------------------------------------------------------------------------
         // RestClient interceptor
@@ -53,7 +59,8 @@ class RequestyPromptCacheHooksUnitSpec :
             url: String,
             body: ByteArray,
         ): Pair<MockBlockingRequest, ByteArray> {
-            val request = MockBlockingRequest(HttpMethod.POST, URI(url)).apply { headers.contentLength = body.size.toLong() }
+            val request =
+                MockBlockingRequest(HttpMethod.POST, URI(url)).apply { headers.contentLength = body.size.toLong() }
             var sent: ByteArray? = null
             RequestyPromptCache.interceptor(PromptCacheTtl.EXTENDED).intercept(
                 request,
@@ -105,7 +112,14 @@ class RequestyPromptCacheHooksUnitSpec :
             factory: DataBufferFactory = DefaultDataBufferFactory.sharedInstance,
         ): List<DataBuffer> {
             val size = (bytes.size + parts - 1) / parts
-            return (bytes.indices step size).map { start -> factory.wrap(bytes.copyOfRange(start, minOf(start + size, bytes.size))) }
+            return (bytes.indices step size).map { start ->
+                factory.wrap(
+                    bytes.copyOfRange(
+                        start,
+                        minOf(start + size, bytes.size),
+                    ),
+                )
+            }
         }
 
         /** Body written in [parts] buffers with writeWith, Content-Length set like Spring's encoder does. */
@@ -204,7 +218,16 @@ class RequestyPromptCacheHooksUnitSpec :
 
         "the filter releases the buffers it collected after rewriting them" {
             val held = buffersOf(chatBody, parts = 3, factory = countedBuffers)
-            val (_, _, output) = filter(chatUrl, BodyInserter<Any, ClientHttpRequest> { message, _ -> message.writeWith(Flux.fromIterable(held)) })
+            val (_, _, output) =
+                filter(
+                    chatUrl,
+                    BodyInserter<Any, ClientHttpRequest> {
+                        message,
+                        _,
+                        ->
+                        message.writeWith(Flux.fromIterable(held))
+                    },
+                )
 
             output.writtenBytes().isMarked() shouldBe true
             held.forEach { it.refCount() shouldBe 0 }
@@ -233,7 +256,9 @@ class RequestyPromptCacheHooksUnitSpec :
                 }
             val output = MockReactiveRequest(HttpMethod.POST, URI(chatUrl))
 
-            shouldThrow<IllegalStateException> { passOnChat(inserter).body().insert(output, context).block() }.message shouldBe "boom"
+            shouldThrow<IllegalStateException> {
+                passOnChat(inserter).body().insert(output, context).block()
+            }.message shouldBe "boom"
             held.forEach { it.refCount() shouldBe 0 }
         }
     })

@@ -1,6 +1,5 @@
 package io.whozoss.agentos.caseFlow
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
@@ -26,6 +25,7 @@ import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
 import io.whozoss.agentos.sdk.notification.NotificationEvent
 import io.whozoss.agentos.sdk.notification.NotificationEventPublisher
 import io.whozoss.agentos.sdk.notification.NotificationPublishReceipt
+import tools.jackson.databind.ObjectMapper
 import java.util.UUID
 
 class CaseEventNotifierSpec :
@@ -127,7 +127,11 @@ class CaseEventNotifierSpec :
             val case = f.newCase()
 
             f.notifier.onStored(
-                question(case.id, text = "https://idp.example/authorize?state=secret", type = QuestionType.OAUTH_AUTHORIZE),
+                question(
+                    case.id,
+                    text = "https://idp.example/authorize?state=secret",
+                    type = QuestionType.OAUTH_AUTHORIZE,
+                ),
                 listOf(message(case.id)),
             )
 
@@ -197,7 +201,13 @@ class CaseEventNotifierSpec :
             val second = message(case.id)
             f.notifier.onStored(finished(case.id), listOf(first, finished(case.id), second))
             val answer =
-                AnswerEvent(namespaceId = namespaceId, caseId = case.id, questionId = UUID.randomUUID(), actor = ownerActor, answer = "yes")
+                AnswerEvent(
+                    namespaceId = namespaceId,
+                    caseId = case.id,
+                    questionId = UUID.randomUUID(),
+                    actor = ownerActor,
+                    answer = "yes",
+                )
             f.notifier.onStored(finished(case.id), listOf(first, finished(case.id), second, answer))
 
             val keys = f.events.map { it.idempotencyKey }
@@ -214,7 +224,10 @@ class CaseEventNotifierSpec :
             val sub = f.newCase("Sub", parent = root)
 
             f.notifier.onStored(finished(sub.id), listOf(message(sub.id)))
-            f.notifier.onStored(ErrorEvent(namespaceId = namespaceId, caseId = sub.id, message = "boom"), listOf(message(sub.id)))
+            f.notifier.onStored(
+                ErrorEvent(namespaceId = namespaceId, caseId = sub.id, message = "boom"),
+                listOf(message(sub.id)),
+            )
 
             f.events shouldBe emptyList()
         }
@@ -223,7 +236,8 @@ class CaseEventNotifierSpec :
             val f = Fixture()
             val case = f.newCase()
             val start = message(case.id)
-            val running = AgentRunningEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = "Dev")
+            val running =
+                AgentRunningEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = "Dev")
 
             f.notifier.onStored(
                 ErrorEvent(namespaceId = namespaceId, caseId = case.id, message = "token sk-secret-123 rejected"),
@@ -272,7 +286,10 @@ class CaseEventNotifierSpec :
             f.notifier.onStored(q.createAnswer(bystander, "main"), listOf(message(case.id), q))
             f.resolved shouldBe emptyList()
 
-            f.notifier.onStored(q.createAnswer(Actor(addressee.toString(), "Alice", ActorRole.USER), "main"), listOf(message(case.id), q))
+            f.notifier.onStored(
+                q.createAnswer(Actor(addressee.toString(), "Alice", ActorRole.USER), "main"),
+                listOf(message(case.id), q),
+            )
             f.resolved shouldBe listOf("agent.question:${q.id}")
         }
 
@@ -292,7 +309,12 @@ class CaseEventNotifierSpec :
             val pendingId = UUID.randomUUID()
 
             f.notifier.onStored(
-                ConfirmationResolvedEvent(namespaceId = namespaceId, caseId = case.id, pendingEventId = pendingId, confirmed = true),
+                ConfirmationResolvedEvent(
+                    namespaceId = namespaceId,
+                    caseId = case.id,
+                    pendingEventId = pendingId,
+                    confirmed = true,
+                ),
                 listOf(message(case.id)),
             )
 
@@ -308,7 +330,13 @@ class CaseEventNotifierSpec :
 
             notifier.onStored(message(caseId), emptyList())
             notifier.onStored(
-                ToolRequestEvent(namespaceId = namespaceId, caseId = caseId, toolRequestId = "t", toolName = "x", args = null),
+                ToolRequestEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    toolRequestId = "t",
+                    toolName = "x",
+                    args = null,
+                ),
                 emptyList(),
             )
 
@@ -320,12 +348,18 @@ class CaseEventNotifierSpec :
             val case = f.newCase()
             f.notifier.onStored(question(case.id), listOf(message(case.id)))
 
-            val throwingCases = mockk<CaseRepository> { every { findByIds(any(), any()) } throws IllegalStateException("down") }
+            val throwingCases =
+                mockk<CaseRepository> { every { findByIds(any(), any()) } throws IllegalStateException("down") }
             val notifier = CaseEventNotifier({ error("down") }, { error("down") }, throwingCases, ObjectMapper())
             notifier.onStored(question(case.id), listOf(message(case.id)))
             notifier.onStored(question(case.id).createAnswer(ownerActor, "a"), listOf(message(case.id)))
             notifier.onStored(
-                ConfirmationResolvedEvent(namespaceId = namespaceId, caseId = case.id, pendingEventId = UUID.randomUUID(), confirmed = false),
+                ConfirmationResolvedEvent(
+                    namespaceId = namespaceId,
+                    caseId = case.id,
+                    pendingEventId = UUID.randomUUID(),
+                    confirmed = false,
+                ),
                 emptyList(),
             )
         }
@@ -337,9 +371,26 @@ class CaseEventNotifierSpec :
                     question(caseId),
                     finished(caseId),
                     ErrorEvent(namespaceId = namespaceId, caseId = caseId, message = "m"),
-                    PendingConfirmationEvent(namespaceId = namespaceId, caseId = caseId, toolRequestId = "t", toolName = "n", inputJson = "{}"),
-                    AnswerEvent(namespaceId = namespaceId, caseId = caseId, questionId = UUID.randomUUID(), actor = ownerActor, answer = "a"),
-                    ConfirmationResolvedEvent(namespaceId = namespaceId, caseId = caseId, pendingEventId = UUID.randomUUID(), confirmed = true),
+                    PendingConfirmationEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        toolRequestId = "t",
+                        toolName = "n",
+                        inputJson = "{}",
+                    ),
+                    AnswerEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        questionId = UUID.randomUUID(),
+                        actor = ownerActor,
+                        answer = "a",
+                    ),
+                    ConfirmationResolvedEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        pendingEventId = UUID.randomUUID(),
+                        confirmed = true,
+                    ),
                 )
 
             handled.all { CaseEventNotifier.handles(it) } shouldBe true

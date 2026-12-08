@@ -1,11 +1,11 @@
 package io.whozoss.agentos.casePlugin
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.tool.ToolContext
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 class CurrentCaseToolUnitSpec :

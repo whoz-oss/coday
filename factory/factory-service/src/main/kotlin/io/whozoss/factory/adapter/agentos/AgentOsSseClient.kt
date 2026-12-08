@@ -1,6 +1,6 @@
 package io.whozoss.factory.adapter.agentos
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -51,7 +51,6 @@ class AgentOsSseClient(
     private val now: () -> Long = System::currentTimeMillis,
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
 ) {
-
     /** Result of a REST catch-up: the durable events seen, plus the verdict they derive (null = not terminal). */
     data class ReconcileResult(
         val events: List<CaseEventView>,
@@ -97,6 +96,7 @@ class AgentOsSseClient(
         var deadline = now() + activeBudgetMs
         var phase: HumanWaitPhase = HumanWaitPhase.Active
         var reconnects = 0
+
         fun recordActivity() {
             reconnects = 0
             if (phase is HumanWaitPhase.Active) {
@@ -104,6 +104,7 @@ class AgentOsSseClient(
                 deadline = now() + activeBudgetMs
             }
         }
+
         fun handleIntermediate(verdict: AgentOsExecutionVerdict.WaitingHuman) {
             val current = phase
             if (current is HumanWaitPhase.WaitingHuman && current.questionRef == verdict.questionRef) return
@@ -114,45 +115,64 @@ class AgentOsSseClient(
             phase = HumanWaitPhase.WaitingHuman(verdict.questionRef, observedAt + humanWaitTimeoutMs, verdict.waitKind)
             onIntermediateVerdict(verdict)
         }
-        fun onQuestionLifecycle(event: CaseEventView, current: HumanWaitPhase.WaitingHuman) {
+
+        fun onQuestionLifecycle(
+            event: CaseEventView,
+            current: HumanWaitPhase.WaitingHuman,
+        ) {
             if (event.answeredQuestionId == current.questionRef) {
                 phase = HumanWaitPhase.WaitingForResume(current.questionRef)
                 deadline = now() + activeBudgetMs
             }
         }
-        fun onPauseLifecycle(event: CaseEventView, current: HumanWaitPhase.WaitingHuman) {
+
+        fun onPauseLifecycle(
+            event: CaseEventView,
+            current: HumanWaitPhase.WaitingHuman,
+        ) {
             if (!VerdictDeriver.isResumeEvent(event, current.questionRef, current.waitKind)) return
             val running = event.type == CaseEventView.CASE_STATUS_EVENT && event.status == "RUNNING"
             phase = if (running) HumanWaitPhase.Active else HumanWaitPhase.WaitingForResume(current.questionRef)
             deadline = now() + activeBudgetMs
             onPauseResumed(event)
         }
+
         fun applyLifecycleEvent(event: CaseEventView) {
             when (val current = phase) {
-                is HumanWaitPhase.WaitingHuman ->
+                is HumanWaitPhase.WaitingHuman -> {
                     if (current.waitKind == VerdictDeriver.WAIT_KIND_QUESTION) {
                         onQuestionLifecycle(event, current)
                     } else {
                         onPauseLifecycle(event, current)
                     }
+                }
+
                 is HumanWaitPhase.WaitingForResume -> {
                     val resumedBySelection = event.selectedQuestionId == current.questionRef
                     val resumedByStatus = event.type == CaseEventView.CASE_STATUS_EVENT && event.status == "RUNNING"
                     if (resumedBySelection || resumedByStatus) phase = HumanWaitPhase.Active
                 }
-                HumanWaitPhase.Active -> Unit
+
+                HumanWaitPhase.Active -> {
+                    Unit
+                }
             }
         }
-        fun currentDeadline(): Long = when (val current = phase) {
-            is HumanWaitPhase.WaitingHuman -> current.deadline
-            else -> deadline
-        }
-        fun timeoutVerdict(): AgentOsExecutionVerdict = when (val current = phase) {
-            is HumanWaitPhase.WaitingHuman -> humanWaitTimeout(caseId, current)
-            else -> observationTimeout(caseId)
-        }
+
+        fun currentDeadline(): Long =
+            when (val current = phase) {
+                is HumanWaitPhase.WaitingHuman -> current.deadline
+                else -> deadline
+            }
+
+        fun timeoutVerdict(): AgentOsExecutionVerdict =
+            when (val current = phase) {
+                is HumanWaitPhase.WaitingHuman -> humanWaitTimeout(caseId, current)
+                else -> observationTimeout(caseId)
+            }
         // Seed from the warm checkpoint (fresh start ⇒ empty ⇒ full replay + dedup).
         val observed = checkpoint.events().toMutableList()
+
         fun evaluateVerdict(): AgentOsExecutionVerdict? {
             val verdict = VerdictDeriver.derive(observed, context) ?: return null
             return when (verdict) {
@@ -160,7 +180,10 @@ class AgentOsSseClient(
                     handleIntermediate(verdict)
                     null
                 }
-                else -> if (phase is HumanWaitPhase.WaitingForResume) null else verdict
+
+                else -> {
+                    if (phase is HumanWaitPhase.WaitingForResume) null else verdict
+                }
             }
         }
         observed.forEach(::applyLifecycleEvent)
@@ -170,11 +193,12 @@ class AgentOsSseClient(
             if (connectedOnce) {
                 // Every reconnection starts with a REST catch-up so no durable
                 // event is missed while the stream was down.
-                val catchUp = try {
-                    reconcile(caseId)
-                } catch (_: Exception) {
-                    null
-                }
+                val catchUp =
+                    try {
+                        reconcile(caseId)
+                    } catch (_: Exception) {
+                        null
+                    }
                 if (catchUp != null) {
                     for (event in catchUp.events) {
                         if (event.caseId != caseId || event.isTransient()) continue
@@ -217,11 +241,20 @@ class AgentOsSseClient(
                 }
             }
             when (
-                val outcome = streamOnce(
-                    caseId, externalUserId, checkpoint,
-                    ::currentDeadline, ::recordActivity, observed, onEvent, onAnswerObserved, ::applyLifecycleEvent, ::evaluateVerdict,
-                    abandoned,
-                )
+                val outcome =
+                    streamOnce(
+                        caseId,
+                        externalUserId,
+                        checkpoint,
+                        ::currentDeadline,
+                        ::recordActivity,
+                        observed,
+                        onEvent,
+                        onAnswerObserved,
+                        ::applyLifecycleEvent,
+                        ::evaluateVerdict,
+                        abandoned,
+                    )
             ) {
                 is StreamOutcome.Verdict -> return outcome.verdict
                 StreamOutcome.Timeout -> return timeoutVerdict()
@@ -238,7 +271,10 @@ class AgentOsSseClient(
             mapOf("caseId" to caseId),
         )
 
-    private fun humanWaitTimeout(caseId: String, current: HumanWaitPhase.WaitingHuman): AgentOsExecutionVerdict =
+    private fun humanWaitTimeout(
+        caseId: String,
+        current: HumanWaitPhase.WaitingHuman,
+    ): AgentOsExecutionVerdict =
         AgentOsExecutionVerdict.Indeterminate(
             VerdictDeriver.HUMAN_WAIT_TIMEOUT,
             mapOf(
@@ -264,20 +300,37 @@ class AgentOsSseClient(
 
     private sealed interface HumanWaitPhase {
         data object Active : HumanWaitPhase
-        data class WaitingHuman(val questionRef: String, val deadline: Long, val waitKind: String) : HumanWaitPhase
-        data class WaitingForResume(val questionRef: String) : HumanWaitPhase
+
+        data class WaitingHuman(
+            val questionRef: String,
+            val deadline: Long,
+            val waitKind: String,
+        ) : HumanWaitPhase
+
+        data class WaitingForResume(
+            val questionRef: String,
+        ) : HumanWaitPhase
     }
 
     private sealed interface StreamOutcome {
-        data class Verdict(val verdict: AgentOsExecutionVerdict) : StreamOutcome
+        data class Verdict(
+            val verdict: AgentOsExecutionVerdict,
+        ) : StreamOutcome
+
         data object Dropped : StreamOutcome
+
         data object Timeout : StreamOutcome
+
         data object Interrupted : StreamOutcome
+
         data object Abandoned : StreamOutcome
     }
 
     private sealed interface Signal {
-        data class Line(val value: String) : Signal
+        data class Line(
+            val value: String,
+        ) : Signal
+
         data object End : Signal
     }
 
@@ -294,16 +347,19 @@ class AgentOsSseClient(
         evaluateVerdict: () -> AgentOsExecutionVerdict?,
         abandoned: () -> Boolean,
     ): StreamOutcome {
-        val requestBuilder = HttpRequest.newBuilder()
-            .uri(URI.create("${baseUrl.trimEnd('/')}/api/cases/$caseId/events?includePreviousEvents=true"))
-            .header("Accept", "text/event-stream")
-            .GET()
+        val requestBuilder =
+            HttpRequest
+                .newBuilder()
+                .uri(URI.create("${baseUrl.trimEnd('/')}/api/cases/$caseId/events?includePreviousEvents=true"))
+                .header("Accept", "text/event-stream")
+                .GET()
         if (!externalUserId.isNullOrBlank()) requestBuilder.header("X-External-User-Id", externalUserId)
-        val response = try {
-            httpClient.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofInputStream())
-        } catch (_: Exception) {
-            return StreamOutcome.Dropped
-        }
+        val response =
+            try {
+                httpClient.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofInputStream())
+            } catch (_: Exception) {
+                return StreamOutcome.Dropped
+            }
         if (response.statusCode() !in 200..299) {
             try {
                 response.body().close()
@@ -314,24 +370,25 @@ class AgentOsSseClient(
         }
         val body = response.body()
         val signals = ArrayBlockingQueue<Signal>(SIGNAL_QUEUE_CAPACITY)
-        val reader = thread(start = true, isDaemon = true, name = "agentos-sse-$caseId") {
-            try {
-                body.bufferedReader(Charsets.UTF_8).use { buffered ->
-                    while (true) {
-                        val line = buffered.readLine() ?: break
-                        try {
-                            signals.put(Signal.Line(line))
-                        } catch (_: InterruptedException) {
-                            return@thread
+        val reader =
+            thread(start = true, isDaemon = true, name = "agentos-sse-$caseId") {
+                try {
+                    body.bufferedReader(Charsets.UTF_8).use { buffered ->
+                        while (true) {
+                            val line = buffered.readLine() ?: break
+                            try {
+                                signals.put(Signal.Line(line))
+                            } catch (_: InterruptedException) {
+                                return@thread
+                            }
                         }
                     }
+                } catch (_: Exception) {
+                    // broken stream: fall through to the End signal
+                } finally {
+                    signals.offer(Signal.End)
                 }
-            } catch (_: Exception) {
-                // broken stream: fall through to the End signal
-            } finally {
-                signals.offer(Signal.End)
             }
-        }
         try {
             val parser = SseFrameParser()
             // Time already waited with no signal at all. The original single wait of min(stall window, remaining
@@ -343,12 +400,13 @@ class AgentOsSseClient(
                 if (remaining <= 0) return StreamOutcome.Timeout
                 val wait = minOf(stallTimeoutMs - idleMs, remaining)
                 val slice = minOf(wait, ABANDON_POLL_MS)
-                val signal = try {
-                    signals.poll(slice, TimeUnit.MILLISECONDS)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return StreamOutcome.Interrupted
-                }
+                val signal =
+                    try {
+                        signals.poll(slice, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return StreamOutcome.Interrupted
+                    }
                 if (signal == null) {
                     idleMs += slice
                     // The whole original wait elapsed without a signal: a timeout when the budget is spent, else a stall.
@@ -363,15 +421,32 @@ class AgentOsSseClient(
                         val frame = parser.finish()
                         if (frame != null) {
                             handleFrame(
-                                frame, caseId, checkpoint, onActivity, observed, onEvent, onAnswerObserved, onLifecycleEvent, evaluateVerdict,
+                                frame,
+                                caseId,
+                                checkpoint,
+                                onActivity,
+                                observed,
+                                onEvent,
+                                onAnswerObserved,
+                                onLifecycleEvent,
+                                evaluateVerdict,
                             )?.let { return it }
                         }
                         return StreamOutcome.Dropped
                     }
+
                     is Signal.Line -> {
                         val frame = parser.feedLine(signal.value) ?: continue
                         handleFrame(
-                            frame, caseId, checkpoint, onActivity, observed, onEvent, onAnswerObserved, onLifecycleEvent, evaluateVerdict,
+                            frame,
+                            caseId,
+                            checkpoint,
+                            onActivity,
+                            observed,
+                            onEvent,
+                            onAnswerObserved,
+                            onLifecycleEvent,
+                            evaluateVerdict,
                         )?.let { return it }
                     }
                 }
@@ -420,12 +495,13 @@ class AgentOsSseClient(
     private fun decode(frame: SseFrame): CaseEventView? {
         if (frame.data.isBlank()) return null
         if (frame.event != null && frame.event != CASE_EVENT_CHANNEL) return null
-        val map = try {
-            @Suppress("UNCHECKED_CAST")
-            objectMapper.readValue(frame.data, Map::class.java) as Map<String, Any?>
-        } catch (_: Exception) {
-            return null
-        }
+        val map =
+            try {
+                @Suppress("UNCHECKED_CAST")
+                objectMapper.readValue(frame.data, Map::class.java) as Map<String, Any?>
+            } catch (_: Exception) {
+                return null
+            }
         return CaseEventView.fromJson(map)
     }
 

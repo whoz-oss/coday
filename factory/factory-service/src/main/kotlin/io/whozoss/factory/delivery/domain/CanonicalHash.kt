@@ -1,6 +1,6 @@
 package io.whozoss.factory.delivery.domain
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import java.security.MessageDigest
 
 /**
@@ -13,20 +13,31 @@ import java.security.MessageDigest
  * identically. The digest is a lowercase SHA-256 hex string.
  */
 object CanonicalHash {
-
     private val mapper = ObjectMapper()
 
     /** Canonical JSON shape: sorted object keys (dropping nulls), ordered arrays. */
-    fun canonical(value: Any?): Any? = when (value) {
-        null -> null
-        is Map<*, *> -> value.entries
-            .filter { it.value != null }
-            .map { it.key.toString() to canonical(it.value) }
-            .sortedBy { it.first }
-            .toMap(LinkedHashMap())
-        is List<*> -> value.map { canonical(it) }
-        else -> value
-    }
+    fun canonical(value: Any?): Any? =
+        when (value) {
+            null -> {
+                null
+            }
+
+            is Map<*, *> -> {
+                value.entries
+                    .filter { it.value != null }
+                    .map { it.key.toString() to canonical(it.value) }
+                    .sortedBy { it.first }
+                    .toMap(LinkedHashMap())
+            }
+
+            is List<*> -> {
+                value.map { canonical(it) }
+            }
+
+            else -> {
+                value
+            }
+        }
 
     /** Stable lowercase SHA-256 hex digest of the canonical JSON form. */
     fun sha256(value: Any?): String {

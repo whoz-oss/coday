@@ -1,6 +1,5 @@
 package io.whozoss.factory.agentattempt
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -14,6 +13,9 @@ import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.settings.RunConcurrencyLimit
 import io.whozoss.factory.workflow.service.SessionRunResult
 import io.whozoss.factory.workflow.service.SessionRunService
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -23,8 +25,6 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import org.assertj.core.api.Assertions.assertThat
-import org.junit.jupiter.api.Test
 
 /**
  * Pure unit tests (no Spring, no database) of [OutboxDrainWorker].
@@ -36,15 +36,18 @@ import org.junit.jupiter.api.Test
  * tests use the real bounded pool owned by the worker.
  */
 class OutboxDrainWorkerTest {
-
     private val drainService = mockk<OutboxDrainService>()
     private val sessionRunService = mockk<SessionRunService>()
     private val proxy = mockk<AgentOsProxyClient>()
     private val synchronousExecutor = ContinuationExecutor { it.run() }
-    private val worker = OutboxDrainWorker(
-        drainService, sessionRunService, proxy, ObjectMapper(),
-        continuationExecutor = synchronousExecutor,
-    )
+    private val worker =
+        OutboxDrainWorker(
+            drainService,
+            sessionRunService,
+            proxy,
+            ObjectMapper(),
+            continuationExecutor = synchronousExecutor,
+        )
     private val queued = mutableListOf<OutboxEvent>()
 
     private fun stubDrain(vararg events: OutboxEvent) {
@@ -124,13 +127,22 @@ class OutboxDrainWorkerTest {
 
     @Test
     fun `wrapped interruption retains continuation for restart and stops the drain`() {
-        stubDrain(OutboxEvent("interrupted", "session_run_requested",
-            """{"namespaceId":"ns-1","workflowId":"wf-1","repoRoot":"/repo"}""", 0, "ws-1"))
+        stubDrain(
+            OutboxEvent(
+                "interrupted",
+                "session_run_requested",
+                """{"namespaceId":"ns-1","workflowId":"wf-1","repoRoot":"/repo"}""",
+                0,
+                "ws-1",
+            ),
+        )
         every { sessionRunService.runSession(any(), any(), any(), any(), any()) } throws
             RuntimeException("HTTP interrupted", InterruptedException("shutdown"))
         try {
             worker.drain()
-            org.assertj.core.api.Assertions.assertThat(Thread.currentThread().isInterrupted).isTrue()
+            org.assertj.core.api.Assertions
+                .assertThat(Thread.currentThread().isInterrupted)
+                .isTrue()
             verify(exactly = 1) { drainService.releaseContinuation("org-1", "interrupted", "owner") }
             verify(exactly = 0) { drainService.completeContinuation(any(), any(), any(), any()) }
             verify(exactly = 0) { drainService.deferContinuation(any(), any(), any(), any(), any()) }
@@ -160,10 +172,14 @@ class OutboxDrainWorkerTest {
 
     // ── Parallel dispatch ───────────────────────────────────────────────────────
 
-    private fun runRequested(id: String) = OutboxEvent(
-        id, "session_run_requested",
-        """{"namespaceId":"ns-1","workflowId":"wf-$id","repoRoot":"/repo"}""", 0, "ws-1",
-    )
+    private fun runRequested(id: String) =
+        OutboxEvent(
+            id,
+            "session_run_requested",
+            """{"namespaceId":"ns-1","workflowId":"wf-$id","repoRoot":"/repo"}""",
+            0,
+            "ws-1",
+        )
 
     /** Makes the continuations stateful: a claimed or completed one is no longer due. */
     private fun stubStatefulQueue() {
@@ -187,7 +203,10 @@ class OutboxDrainWorkerTest {
         }
     }
 
-    private fun awaitIdle(pooled: OutboxDrainWorker, expectedActive: Int) {
+    private fun awaitIdle(
+        pooled: OutboxDrainWorker,
+        expectedActive: Int,
+    ) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (pooled.activeRuns() != expectedActive && System.nanoTime() < deadline) Thread.sleep(10)
         assertThat(pooled.activeRuns()).isEqualTo(expectedActive)
@@ -321,10 +340,14 @@ class OutboxDrainWorkerTest {
     @Test
     fun `a rejected submission releases the claim`() {
         stubDrain(runRequested("evt-rejected"))
-        val rejecting = OutboxDrainWorker(
-            drainService, sessionRunService, proxy, ObjectMapper(),
-            continuationExecutor = ContinuationExecutor { throw RejectedExecutionException("full") },
-        )
+        val rejecting =
+            OutboxDrainWorker(
+                drainService,
+                sessionRunService,
+                proxy,
+                ObjectMapper(),
+                continuationExecutor = ContinuationExecutor { throw RejectedExecutionException("full") },
+            )
 
         rejecting.drain()
 

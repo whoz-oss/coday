@@ -1,6 +1,5 @@
 package io.whozoss.factory.run
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.run.domain.RunRecord
 import io.whozoss.factory.run.persistence.RunRepository
@@ -20,40 +19,56 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.databind.ObjectMapper
 import java.util.UUID
 
 class RunValidationTransactionIntegrationTest : Neo4jDomainIntegrationTest() {
-    @Autowired lateinit var runRepository: RunRepository
-    @Autowired lateinit var workflowRepository: WorkflowRepository
-    @Autowired lateinit var evidenceRepository: WorkflowEvidenceRepository
-    @Autowired lateinit var interactionRepository: HumanInteractionRepository
-    @Autowired lateinit var sessionDefinitionCatalog: SessionDefinitionCatalog
-    @Autowired lateinit var transactionManager: PlatformTransactionManager
-    @Autowired lateinit var objectMapper: ObjectMapper
+    @Autowired
+    lateinit var runRepository: RunRepository
+
+    @Autowired
+    lateinit var workflowRepository: WorkflowRepository
+
+    @Autowired
+    lateinit var evidenceRepository: WorkflowEvidenceRepository
+
+    @Autowired
+    lateinit var interactionRepository: HumanInteractionRepository
+
+    @Autowired
+    lateinit var sessionDefinitionCatalog: SessionDefinitionCatalog
+
+    @Autowired
+    lateinit var transactionManager: PlatformTransactionManager
+
+    @Autowired
+    lateinit var objectMapper: ObjectMapper
 
     private val namespace = "8f8a2c10-9e3b-4c5a-8a11-validatortx01"
 
-    private fun service() = RunService(
-        runRepository = runRepository,
-        workflowRepository = workflowRepository,
-        evidenceRepository = evidenceRepository,
-        interactionRepository = interactionRepository,
-        sessionDefinitionCatalog = sessionDefinitionCatalog,
-        transactionManager = transactionManager,
-    )
+    private fun service() =
+        RunService(
+            runRepository = runRepository,
+            workflowRepository = workflowRepository,
+            evidenceRepository = evidenceRepository,
+            interactionRepository = interactionRepository,
+            sessionDefinitionCatalog = sessionDefinitionCatalog,
+            transactionManager = transactionManager,
+        )
 
-    private fun insertRun(id: String) = runRepository.insert(
-        scope,
-        RunRecord(
-            namespaceId = namespace,
-            runId = id,
-            runType = "validator-tx",
-            selectorVersion = "1",
-            title = id,
-            domainState = mapOf("before" to true),
-            domainRevision = 2,
-        ),
-    )
+    private fun insertRun(id: String) =
+        runRepository.insert(
+            scope,
+            RunRecord(
+                namespaceId = namespace,
+                runId = id,
+                runType = "validator-tx",
+                selectorVersion = "1",
+                title = id,
+                domainState = mapOf("before" to true),
+                domainRevision = 2,
+            ),
+        )
 
     @Test
     fun `join caller transaction without active transaction fails before writing`() {
@@ -61,11 +76,21 @@ class RunValidationTransactionIntegrationTest : Neo4jDomainIntegrationTest() {
 
         assertThatThrownBy {
             service().applyStepValidationUpdate(
-                scope, namespace, initial.runId, "fragment-1",
+                scope,
+                namespace,
+                initial.runId,
+                "fragment-1",
                 RunUpdate(
                     newDomainState = mapOf("after" to true),
                     expectedDomainRevision = initial.domainRevision,
-                    addedFindings = listOf(NewFinding(code = "F", severity = FindingSeverity.MAJOR, message = "must rollback")),
+                    addedFindings =
+                        listOf(
+                            NewFinding(
+                                code = "F",
+                                severity = FindingSeverity.MAJOR,
+                                message = "must rollback",
+                            ),
+                        ),
                 ),
                 idempotencyKey = "validator:attempt-1:v",
                 joinCallerTransaction = true,
@@ -86,26 +111,41 @@ class RunValidationTransactionIntegrationTest : Neo4jDomainIntegrationTest() {
         val initial = insertRun("rollback-and-retry")
         val fragmentId = "fragment-rollback"
         val idempotencyKey = "validator:attempt-1:SpecValidator"
-        val update = RunUpdate(
-            newDomainState = mapOf("after" to true),
-            expectedDomainRevision = initial.domainRevision,
-            addedFindings = listOf(NewFinding(code = "SPEC", severity = FindingSeverity.MAJOR, message = "finding")),
-        )
+        val update =
+            RunUpdate(
+                newDomainState = mapOf("after" to true),
+                expectedDomainRevision = initial.domainRevision,
+                addedFindings =
+                    listOf(
+                        NewFinding(
+                            code = "SPEC",
+                            severity = FindingSeverity.MAJOR,
+                            message = "finding",
+                        ),
+                    ),
+            )
         val runService = service()
-        val tx = TransactionTemplate(transactionManager).apply {
-            propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
-        }
+        val tx =
+            TransactionTemplate(transactionManager).apply {
+                propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
+            }
 
         assertThatThrownBy {
             tx.executeWithoutResult {
                 runService.withRunWriteLock(scope, namespace, initial.runId) {
                     runService.applyStepValidationUpdate(
-                        scope, namespace, initial.runId, fragmentId, update,
+                        scope,
+                        namespace,
+                        initial.runId,
+                        fragmentId,
+                        update,
                         idempotencyKey = idempotencyKey,
                         joinCallerTransaction = true,
                     )
                     evidenceRepository.append(
-                        scope, namespace, fragmentId,
+                        scope,
+                        namespace,
+                        fragmentId,
                         WorkflowEvidenceItem(
                             evidenceId = UUID.randomUUID().toString(),
                             namespaceId = namespace,
@@ -135,12 +175,18 @@ class RunValidationTransactionIntegrationTest : Neo4jDomainIntegrationTest() {
         tx.executeWithoutResult {
             runService.withRunWriteLock(scope, namespace, initial.runId) {
                 runService.applyStepValidationUpdate(
-                    scope, namespace, initial.runId, fragmentId, update,
+                    scope,
+                    namespace,
+                    initial.runId,
+                    fragmentId,
+                    update,
                     idempotencyKey = idempotencyKey,
                     joinCallerTransaction = true,
                 )
                 evidenceRepository.append(
-                    scope, namespace, fragmentId,
+                    scope,
+                    namespace,
+                    fragmentId,
                     WorkflowEvidenceItem(
                         evidenceId = UUID.randomUUID().toString(),
                         namespaceId = namespace,
@@ -167,7 +213,11 @@ class RunValidationTransactionIntegrationTest : Neo4jDomainIntegrationTest() {
 
         tx.executeWithoutResult {
             runService.applyStepValidationUpdate(
-                scope, namespace, initial.runId, fragmentId, update,
+                scope,
+                namespace,
+                initial.runId,
+                fragmentId,
+                update,
                 idempotencyKey = idempotencyKey,
                 joinCallerTransaction = true,
             )

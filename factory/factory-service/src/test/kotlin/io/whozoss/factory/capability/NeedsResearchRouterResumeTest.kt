@@ -1,6 +1,5 @@
 package io.whozoss.factory.capability
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.mockk.Runs
 import io.mockk.every
 import io.mockk.just
@@ -25,13 +24,13 @@ import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.ObjectMapper
 
 /**
  * Unit tests of the governed HUMAN resumption of a NEEDS_RESEARCH step
  * ([NeedsResearchRouter.resume]) and of the successor identity it creates.
  */
 class NeedsResearchRouterResumeTest {
-
     private val scope = TenantScope("org", "ws")
     private val namespace = "ns"
     private val workflowId = "wf"
@@ -42,40 +41,43 @@ class NeedsResearchRouterResumeTest {
     private val router = NeedsResearchRouter(attempts, evidence, resultService, stepAttempts)
     private val mapper = ObjectMapper()
 
-    private val step = WorkflowStepDefinition(
-        id = "A",
-        name = "Design",
-        responsibility = WorkflowStepResponsibility(ResponsibilityKind.AGENT, "architect"),
-        dependsOn = emptyList(),
-    )
+    private val step =
+        WorkflowStepDefinition(
+            id = "A",
+            name = "Design",
+            responsibility = WorkflowStepResponsibility(ResponsibilityKind.AGENT, "architect"),
+            dependsOn = emptyList(),
+        )
 
-    private val result = CapabilityOutcome.AgentNeedsResearch(
-        stepId = "A",
-        persona = "architect",
-        attemptId = "att-1",
-        resultId = "result-1",
-        summary = "no read access to the repository",
-    )
+    private val result =
+        CapabilityOutcome.AgentNeedsResearch(
+            stepId = "A",
+            persona = "architect",
+            attemptId = "att-1",
+            resultId = "result-1",
+            summary = "no read access to the repository",
+        )
 
-    private val predecessor = DurableAgentAttempt(
-        attemptId = "att-1",
-        caseId = "case-A",
-        namespaceId = namespace,
-        workflowId = workflowId,
-        stepId = "A",
-        attemptNumber = 1,
-        agentName = "architect",
-        capabilityToken = "old-token",
-        brief = "Use Factory attemptId 'att-1' and Idempotency-Key 'factory:att-1:result'.",
-        contextEnvelope = """{"schemaVersion":1,"attemptNumber":1,"briefHash":"sha256:old","inputs":{}}""",
-        expectedAmendmentSeq = 4L,
-        environmentRef = "env-1",
-        expectedEnvironmentRevision = 2,
-        rootCaseId = "root",
-        parentCaseId = "root",
-        status = AgentAttemptStatus.INDETERMINATE,
-        failureCode = "AGENT_NEEDS_RESEARCH",
-    )
+    private val predecessor =
+        DurableAgentAttempt(
+            attemptId = "att-1",
+            caseId = "case-A",
+            namespaceId = namespace,
+            workflowId = workflowId,
+            stepId = "A",
+            attemptNumber = 1,
+            agentName = "architect",
+            capabilityToken = "old-token",
+            brief = "Use Factory attemptId 'att-1' and Idempotency-Key 'factory:att-1:result'.",
+            contextEnvelope = """{"schemaVersion":1,"attemptNumber":1,"briefHash":"sha256:old","inputs":{}}""",
+            expectedAmendmentSeq = 4L,
+            environmentRef = "env-1",
+            expectedEnvironmentRevision = 2,
+            rootCaseId = "root",
+            parentCaseId = "root",
+            status = AgentAttemptStatus.INDETERMINATE,
+            failureCode = "AGENT_NEEDS_RESEARCH",
+        )
 
     private val persistedEvidence = mutableListOf<WorkflowEvidenceItem>()
     private val registered = slot<DurableAgentAttempt>()
@@ -91,7 +93,11 @@ class NeedsResearchRouterResumeTest {
         }
         every { stepAttempts.exists(scope, namespace, workflowId, "A", any()) } returns false
         every { stepAttempts.insert(scope, any()) } just Runs
-        every { resultService.issue(scope, capture(identity), any(), any()) } returns IssuedCapability("new-token", "2026-01-01T00:15:00Z")
+        every { resultService.issue(scope, capture(identity), any(), any()) } returns
+            IssuedCapability(
+                "new-token",
+                "2026-01-01T00:15:00Z",
+            )
         every { attempts.registerRetry(scope, capture(registered), any()) } answers { registered.captured }
     }
 
@@ -157,17 +163,40 @@ class NeedsResearchRouterResumeTest {
 
         // The mocks are strict: any finalize/supersede/cancel/transition of the predecessor would have thrown.
         verify(exactly = 1) { attempts.registerRetry(scope, any(), any()) }
-        verify(exactly = 0) { attempts.finalize(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) {
+            attempts.finalize(
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+            )
+        }
         verify(exactly = 0) { attempts.supersede(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun `a replayed audit item is reused so the resumption context links the persisted evidence id`() {
         stubAll()
-        val existing = WorkflowEvidenceItem(
-            "existing-evidence", namespace, workflowId, "A", NeedsResearchRouter.RESUMPTION_EVIDENCE_KIND,
-            "accepted", null, emptyMap(), null, null,
-        )
+        val existing =
+            WorkflowEvidenceItem(
+                "existing-evidence",
+                namespace,
+                workflowId,
+                "A",
+                NeedsResearchRouter.RESUMPTION_EVIDENCE_KIND,
+                "accepted",
+                null,
+                emptyMap(),
+                null,
+                null,
+            )
         every { evidence.append(scope, namespace, workflowId, any()) } returns EvidenceAppendResult.Idempotent(existing)
 
         router.resume(scope, namespace, workflowId, step, result, "more info", "alice")
@@ -224,9 +253,10 @@ class NeedsResearchRouterResumeTest {
     fun `an unknown predecessor attempt is refused before anything is written`() {
         every { attempts.find(scope, namespace, workflowId, "A", "att-1") } returns null
 
-        org.assertj.core.api.Assertions.assertThatThrownBy {
-            router.resume(scope, namespace, workflowId, step, result, "more info", "alice")
-        }.isInstanceOf(IllegalStateException::class.java)
+        org.assertj.core.api.Assertions
+            .assertThatThrownBy {
+                router.resume(scope, namespace, workflowId, step, result, "more info", "alice")
+            }.isInstanceOf(IllegalStateException::class.java)
         verify(exactly = 0) { evidence.append(any(), any(), any(), any()) }
         verify(exactly = 0) { attempts.registerRetry(any(), any(), any()) }
     }

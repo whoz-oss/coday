@@ -1,7 +1,5 @@
 package io.whozoss.factory.planchange.service
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
 import io.whozoss.factory.error.RevisionConflictException
 import io.whozoss.factory.persistence.TenantScope
@@ -19,6 +17,8 @@ import io.whozoss.factory.planchange.domain.toDomain
 import io.whozoss.factory.planchange.persistence.Neo4jPlanChangeProposalRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import org.springframework.stereotype.Service
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 import java.util.UUID
 
@@ -58,7 +58,6 @@ class PlanChangeProposalService(
      */
     private val workflowRepository: WorkflowRepository,
 ) {
-
     private val canonicalMapper = ObjectMapper()
 
     /**
@@ -70,7 +69,11 @@ class PlanChangeProposalService(
      * an initial immutable decision event captures the submission so the decision
      * log is complete from the start.
      */
-    fun submit(scope: TenantScope, actorId: String, command: PlanChangeSubmitCommand): PlanChangeProposalResult {
+    fun submit(
+        scope: TenantScope,
+        actorId: String,
+        command: PlanChangeSubmitCommand,
+    ): PlanChangeProposalResult {
         PlanChangeValidation.validateSubmit(command)
         val namespaceId = PlanChangeValidation.requireNamespaceId(command.namespaceId)
         val kind = PlanChangeClassifier.classify(command)
@@ -85,52 +88,56 @@ class PlanChangeProposalService(
             val proposal = existing.toDomain()
             return PlanChangeProposalResult(
                 proposal = proposal,
-                decisions = repository.listDecisions(
-                    scope,
-                    proposal.namespaceId,
-                    proposal.workflowId,
-                    proposal.proposalId,
-                ),
+                decisions =
+                    repository.listDecisions(
+                        scope,
+                        proposal.namespaceId,
+                        proposal.workflowId,
+                        proposal.proposalId,
+                    ),
                 idempotent = true,
             )
         }
 
         val now = Instant.now()
-        val proposal = PlanChangeProposal(
-            organizationId = scope.organizationId,
-            workstreamId = scope.workstreamId,
-            namespaceId = namespaceId,
-            workflowId = command.workflowId,
-            proposalId = "pcp-${UUID.randomUUID()}",
-            expectedRevision = command.expectedRevision,
-            reasonCode = command.reasonCode,
-            summary = command.summary,
-            proposalType = command.proposalType,
-            affectedStepIds = command.affectedStepIds.distinct(),
-            proposedDependencyChanges = command.proposedDependencyChanges,
-            proposedScopeChanges = command.proposedScopeChanges,
-            evidenceRefs = command.evidenceRefs.distinct(),
-            idempotencyKey = command.idempotencyKey,
-            kind = kind,
-            recommendedVerdict = recommendedVerdict,
-            currentStatus = PlanChangeDecisionStatus.PENDING_VALIDATION,
-            revision = 1,
-            createdAt = now,
-            updatedAt = now,
-        )
+        val proposal =
+            PlanChangeProposal(
+                organizationId = scope.organizationId,
+                workstreamId = scope.workstreamId,
+                namespaceId = namespaceId,
+                workflowId = command.workflowId,
+                proposalId = "pcp-${UUID.randomUUID()}",
+                expectedRevision = command.expectedRevision,
+                reasonCode = command.reasonCode,
+                summary = command.summary,
+                proposalType = command.proposalType,
+                affectedStepIds = command.affectedStepIds.distinct(),
+                proposedDependencyChanges = command.proposedDependencyChanges,
+                proposedScopeChanges = command.proposedScopeChanges,
+                evidenceRefs = command.evidenceRefs.distinct(),
+                idempotencyKey = command.idempotencyKey,
+                kind = kind,
+                recommendedVerdict = recommendedVerdict,
+                currentStatus = PlanChangeDecisionStatus.PENDING_VALIDATION,
+                revision = 1,
+                createdAt = now,
+                updatedAt = now,
+            )
         repository.create(scope, proposal, requestHash)
-        val (created, initialDecision) = repository.appendDecision(
-            scope = scope,
-            namespaceId = namespaceId,
-            workflowId = command.workflowId,
-            proposalId = proposal.proposalId,
-            status = PlanChangeDecisionStatus.PENDING_VALIDATION,
-            actorId = actorId,
-            reason = "Proposal submitted; deterministic classification '${kind.dbValue}' " +
-                "recommends '${recommendedVerdict.dbValue}'",
-            idempotencyKey = command.idempotencyKey,
-            bumpRevision = false,
-        )
+        val (created, initialDecision) =
+            repository.appendDecision(
+                scope = scope,
+                namespaceId = namespaceId,
+                workflowId = command.workflowId,
+                proposalId = proposal.proposalId,
+                status = PlanChangeDecisionStatus.PENDING_VALIDATION,
+                actorId = actorId,
+                reason =
+                    "Proposal submitted; deterministic classification '${kind.dbValue}' " +
+                        "recommends '${recommendedVerdict.dbValue}'",
+                idempotencyKey = command.idempotencyKey,
+                bumpRevision = false,
+            )
         return PlanChangeProposalResult(created, listOf(initialDecision), idempotent = false)
     }
 
@@ -153,8 +160,9 @@ class PlanChangeProposalService(
         workflowId: String,
         proposalId: String,
     ): PlanChangeProposalResult {
-        val proposal = repository.findById(scope, namespaceId, workflowId, proposalId)
-            ?: planChangeProposalNotFound(proposalId)
+        val proposal =
+            repository.findById(scope, namespaceId, workflowId, proposalId)
+                ?: planChangeProposalNotFound(proposalId)
         return PlanChangeProposalResult(
             proposal = proposal,
             decisions = repository.listDecisions(scope, namespaceId, workflowId, proposalId),
@@ -183,8 +191,9 @@ class PlanChangeProposalService(
         command: PlanChangeDecideCommand,
     ): PlanChangeProposalResult {
         PlanChangeValidation.validateDecide(command)
-        val proposal = repository.findById(scope, namespaceId, workflowId, proposalId)
-            ?: planChangeProposalNotFound(proposalId)
+        val proposal =
+            repository.findById(scope, namespaceId, workflowId, proposalId)
+                ?: planChangeProposalNotFound(proposalId)
         if (command.expectedRevision != proposal.revision) {
             throw RevisionConflictException(
                 "The expected revision is stale.",
@@ -212,16 +221,17 @@ class PlanChangeProposalService(
             }
         }
 
-        val (updated, _) = repository.appendDecision(
-            scope = scope,
-            namespaceId = namespaceId,
-            workflowId = workflowId,
-            proposalId = proposalId,
-            status = command.decision,
-            actorId = actorId,
-            reason = command.reason,
-            idempotencyKey = idempotencyKey,
-        )
+        val (updated, _) =
+            repository.appendDecision(
+                scope = scope,
+                namespaceId = namespaceId,
+                workflowId = workflowId,
+                proposalId = proposalId,
+                status = command.decision,
+                actorId = actorId,
+                reason = command.reason,
+                idempotencyKey = idempotencyKey,
+            )
         // An ACCEPTED amendment advances the run's authoritative amendment
         // counter exactly once (the idempotent replay returned above). The
         // counter is distinct from `expectedEnvironmentRevision`; a stale
@@ -251,24 +261,31 @@ class PlanChangeProposalService(
      * collision detection). Field ordering is normalized by [CanonicalJsonHash].
      */
     private fun canonicalRequestHash(command: PlanChangeSubmitCommand): String {
-        val normalized: JsonNode = canonicalMapper.valueToTree(
-            linkedMapOf(
-                "workflowId" to command.workflowId,
-                "namespaceId" to command.namespaceId,
-                "expectedRevision" to command.expectedRevision,
-                "reasonCode" to command.reasonCode,
-                "summary" to command.summary,
-                "proposalType" to command.proposalType.wireValue,
-                "affectedStepIds" to command.affectedStepIds,
-                "proposedDependencyChanges" to command.proposedDependencyChanges.map {
-                    linkedMapOf("op" to it.op.wireValue, "fromStepId" to it.fromStepId, "toStepId" to it.toStepId)
-                },
-                "proposedScopeChanges" to command.proposedScopeChanges?.map {
-                    linkedMapOf("op" to it.op.wireValue, "target" to it.target, "detail" to it.detail)
-                },
-                "evidenceRefs" to command.evidenceRefs,
-            ),
-        )
+        val normalized: JsonNode =
+            canonicalMapper.valueToTree(
+                linkedMapOf(
+                    "workflowId" to command.workflowId,
+                    "namespaceId" to command.namespaceId,
+                    "expectedRevision" to command.expectedRevision,
+                    "reasonCode" to command.reasonCode,
+                    "summary" to command.summary,
+                    "proposalType" to command.proposalType.wireValue,
+                    "affectedStepIds" to command.affectedStepIds,
+                    "proposedDependencyChanges" to
+                        command.proposedDependencyChanges.map {
+                            linkedMapOf(
+                                "op" to it.op.wireValue,
+                                "fromStepId" to it.fromStepId,
+                                "toStepId" to it.toStepId,
+                            )
+                        },
+                    "proposedScopeChanges" to
+                        command.proposedScopeChanges?.map {
+                            linkedMapOf("op" to it.op.wireValue, "target" to it.target, "detail" to it.detail)
+                        },
+                    "evidenceRefs" to command.evidenceRefs,
+                ),
+            )
         return CanonicalJsonHash.hash(normalized)
     }
 }

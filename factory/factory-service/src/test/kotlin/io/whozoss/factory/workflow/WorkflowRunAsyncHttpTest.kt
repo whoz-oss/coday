@@ -1,6 +1,5 @@
 package io.whozoss.factory.workflow
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.agentattempt.persistence.SpringDataNeo4jOutboxRepository
 import io.whozoss.factory.agentattempt.service.ContinuationExecutor
@@ -17,7 +16,6 @@ import io.whozoss.factory.workflow.domain.hashWorkflowDefinition
 import io.whozoss.factory.workflow.service.SessionRunService
 import io.whozoss.factory.workflow.service.SessionRunSubmissionService
 import io.whozoss.factory.workflow.service.WorkflowService
-import java.nio.file.Path
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -29,6 +27,8 @@ import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import tools.jackson.databind.ObjectMapper
+import java.nio.file.Path
 
 /**
  * HTTP integration tests of the asynchronous, durable `POST /run` entry point
@@ -40,7 +40,6 @@ import org.springframework.http.MediaType
  * (here driven manually), so an undrained submission survives a restart.
  */
 class WorkflowRunAsyncHttpTest : Neo4jDomainIntegrationTest() {
-
     @Autowired
     private lateinit var restTemplate: TestRestTemplate
 
@@ -72,13 +71,18 @@ class WorkflowRunAsyncHttpTest : Neo4jDomainIntegrationTest() {
 
     @org.junit.jupiter.api.BeforeEach
     fun registerNamespaceMapping() {
-        workstreams.create(scope, io.whozoss.factory.workstream.web.CreateWorkstreamRequest(
-            slug = scope.workstreamId, name = "Async fixture", status = "active", namespaceId = namespace,
-        ))
+        workstreams.create(
+            scope,
+            io.whozoss.factory.workstream.web.CreateWorkstreamRequest(
+                slug = scope.workstreamId,
+                name = "Async fixture",
+                status = "active",
+                namespaceId = namespace,
+            ),
+        )
     }
 
-    private fun jsonType(): ParameterizedTypeReference<Map<String, Any?>> =
-        object : ParameterizedTypeReference<Map<String, Any?>>() {}
+    private fun jsonType(): ParameterizedTypeReference<Map<String, Any?>> = object : ParameterizedTypeReference<Map<String, Any?>>() {}
 
     private fun headers(): HttpHeaders = HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }
 
@@ -86,20 +90,22 @@ class WorkflowRunAsyncHttpTest : Neo4jDomainIntegrationTest() {
     private fun data(body: Map<String, Any?>?): Map<String, Any?> = body?.get("data") as? Map<String, Any?> ?: emptyMap()
 
     private fun startSession(workflowId: String) {
-        val raw = linkedMapOf<String, Any?>(
-            "schemaVersion" to "1",
-            "workflowType" to "wf-run-async",
-            "version" to "1.0.0",
-            "title" to "Async HTTP session",
-            "steps" to listOf(
-                linkedMapOf(
-                    "id" to "gate",
-                    "name" to "Gate",
-                    "responsibility" to linkedMapOf("kind" to "human", "name" to "reviewer"),
-                    "dependsOn" to emptyList<String>(),
-                ),
-            ),
-        )
+        val raw =
+            linkedMapOf<String, Any?>(
+                "schemaVersion" to "1",
+                "workflowType" to "wf-run-async",
+                "version" to "1.0.0",
+                "title" to "Async HTTP session",
+                "steps" to
+                    listOf(
+                        linkedMapOf(
+                            "id" to "gate",
+                            "name" to "Gate",
+                            "responsibility" to linkedMapOf("kind" to "human", "name" to "reviewer"),
+                            "dependsOn" to emptyList<String>(),
+                        ),
+                    ),
+            )
         val valid = WorkflowDefinitionValidator.validate(raw) as WorkflowDefinitionValidation.Valid
         workflowService.registerDefinition(
             scope,
@@ -114,27 +120,34 @@ class WorkflowRunAsyncHttpTest : Neo4jDomainIntegrationTest() {
             scope,
             namespace,
             WorkflowStartCommand(workflowId = workflowId, workflowType = "wf-run-async", title = "Async HTTP session"),
-            ControllerExecutionInput(runtimeId = "test-runtime", kind = "agentos", agentId = "runner", namespaceId = namespace),
+            ControllerExecutionInput(
+                runtimeId = "test-runtime",
+                kind = "agentos",
+                agentId = "runner",
+                namespaceId = namespace,
+            ),
         )
     }
 
     @Test
     fun `start durably submits the newly created workflow exactly once and replay is idempotent`() {
         val workflowId = "wf-start-submission-1"
-        val raw = linkedMapOf<String, Any?>(
-            "schemaVersion" to "1",
-            "workflowType" to "wf-start-submission",
-            "version" to "1.0.0",
-            "title" to "Start submission",
-            "steps" to listOf(
-                linkedMapOf(
-                    "id" to "gate",
-                    "name" to "Gate",
-                    "responsibility" to linkedMapOf("kind" to "human", "name" to "reviewer"),
-                    "dependsOn" to emptyList<String>(),
-                ),
-            ),
-        )
+        val raw =
+            linkedMapOf<String, Any?>(
+                "schemaVersion" to "1",
+                "workflowType" to "wf-start-submission",
+                "version" to "1.0.0",
+                "title" to "Start submission",
+                "steps" to
+                    listOf(
+                        linkedMapOf(
+                            "id" to "gate",
+                            "name" to "Gate",
+                            "responsibility" to linkedMapOf("kind" to "human", "name" to "reviewer"),
+                            "dependsOn" to emptyList<String>(),
+                        ),
+                    ),
+            )
         val valid = WorkflowDefinitionValidator.validate(raw) as WorkflowDefinitionValidation.Valid
         workflowService.registerDefinition(
             scope,
@@ -153,8 +166,15 @@ class WorkflowRunAsyncHttpTest : Neo4jDomainIntegrationTest() {
 
         assertThat(created.status).isEqualTo(201)
         assertThat(replay.status).isEqualTo(200)
-        val submissions = outbox.findAllByOrganization("org-local-dev")
-            .filter { it.eventType == SessionRunSubmissionService.SESSION_RUN_REQUESTED && it.payload.contains(workflowId) }
+        val submissions =
+            outbox
+                .findAllByOrganization("org-local-dev")
+                .filter {
+                    it.eventType == SessionRunSubmissionService.SESSION_RUN_REQUESTED &&
+                        it.payload.contains(
+                            workflowId,
+                        )
+                }
         assertThat(submissions).hasSize(1)
     }
 
@@ -164,12 +184,13 @@ class WorkflowRunAsyncHttpTest : Neo4jDomainIntegrationTest() {
         startSession(workflowId)
         val body = mapOf("namespaceId" to namespace, "repoRoot" to repoRoot.toAbsolutePath().toString())
 
-        val response = restTemplate.exchange(
-            "/api/factory/workflows/$workflowId/run",
-            HttpMethod.POST,
-            HttpEntity(body, headers()),
-            jsonType(),
-        )
+        val response =
+            restTemplate.exchange(
+                "/api/factory/workflows/$workflowId/run",
+                HttpMethod.POST,
+                HttpEntity(body, headers()),
+                jsonType(),
+            )
 
         assertThat(response.statusCode).isEqualTo(HttpStatus.ACCEPTED)
         val payload = data(response.body)
@@ -192,20 +213,32 @@ class WorkflowRunAsyncHttpTest : Neo4jDomainIntegrationTest() {
         startSession(workflowId)
         val body = mapOf("namespaceId" to namespace, "repoRoot" to repoRoot.toAbsolutePath().toString())
 
-        val response = restTemplate.exchange(
-            "/api/factory/workflows/$workflowId/run",
-            HttpMethod.POST,
-            HttpEntity(body, headers()),
-            jsonType(),
-        )
+        val response =
+            restTemplate.exchange(
+                "/api/factory/workflows/$workflowId/run",
+                HttpMethod.POST,
+                HttpEntity(body, headers()),
+                jsonType(),
+            )
         assertThat(response.statusCode).isEqualTo(HttpStatus.ACCEPTED)
 
         // No session work has happened yet (the connection returned immediately).
-        assertThat(sessionRunService.sessionState(scope, namespace, workflowId)!!.status).isNotEqualTo(WorkflowStatuses.WAITING_HUMAN)
+        assertThat(
+            sessionRunService
+                .sessionState(
+                    scope,
+                    namespace,
+                    workflowId,
+                )!!
+                .status,
+        ).isNotEqualTo(WorkflowStatuses.WAITING_HUMAN)
 
         // The bounded, replayable worker drains the submission and runs the DAG.
         OutboxDrainWorker(
-            outboxDrainService, sessionRunService, agentOsProxyClient, objectMapper,
+            outboxDrainService,
+            sessionRunService,
+            agentOsProxyClient,
+            objectMapper,
             continuationExecutor = ContinuationExecutor { it.run() },
         ).drain()
 

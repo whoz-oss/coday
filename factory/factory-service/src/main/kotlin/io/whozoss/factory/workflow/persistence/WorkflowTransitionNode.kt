@@ -1,9 +1,9 @@
 package io.whozoss.factory.workflow.persistence
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import org.springframework.data.neo4j.core.schema.Id
 import org.springframework.data.neo4j.core.schema.Node
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -48,17 +48,18 @@ data class WorkflowTransitionNode(
             eventName: String,
             payload: Map<String, Any?>,
             objectMapper: ObjectMapper,
-        ): WorkflowTransitionNode = WorkflowTransitionNode(
-            id = compositeId(scope.organizationId, scope.workstreamId, namespaceId, workflowId, transitionId),
-            organizationId = scope.organizationId,
-            workstreamId = scope.workstreamId,
-            namespaceId = namespaceId,
-            workflowId = workflowId,
-            transitionId = transitionId,
-            fromStepId = fromStepId,
-            toStepId = toStepId,
-            eventName = eventName,
-            payload = objectMapper.writeJson(payload),
-        )
+        ): WorkflowTransitionNode =
+            WorkflowTransitionNode(
+                id = compositeId(scope.organizationId, scope.workstreamId, namespaceId, workflowId, transitionId),
+                organizationId = scope.organizationId,
+                workstreamId = scope.workstreamId,
+                namespaceId = namespaceId,
+                workflowId = workflowId,
+                transitionId = transitionId,
+                fromStepId = fromStepId,
+                toStepId = toStepId,
+                eventName = eventName,
+                payload = objectMapper.writeJson(payload),
+            )
     }
 }

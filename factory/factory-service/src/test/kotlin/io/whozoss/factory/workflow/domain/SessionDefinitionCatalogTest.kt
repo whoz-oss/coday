@@ -1,9 +1,9 @@
 package io.whozoss.factory.workflow.domain
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.workflow.service.SessionDefinitionCatalog
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.ObjectMapper
 
 /**
  * Pure unit test of the bundled session-definition catalogue (no Spring, no DB).
@@ -19,7 +19,6 @@ import org.junit.jupiter.api.Test
  * legitimately names it.
  */
 class SessionDefinitionCatalogTest {
-
     private val catalogue = SessionDefinitionCatalog(ObjectMapper())
 
     @Test

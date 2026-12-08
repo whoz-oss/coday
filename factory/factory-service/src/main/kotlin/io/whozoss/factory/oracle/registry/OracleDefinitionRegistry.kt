@@ -1,6 +1,5 @@
 package io.whozoss.factory.oracle.registry
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.oracle.domain.DuplicateOracleIdException
 import io.whozoss.factory.oracle.domain.OracleDefinition
 import io.whozoss.factory.oracle.domain.OracleDefinitionValidator
@@ -9,6 +8,7 @@ import jakarta.annotation.PostConstruct
 import mu.KotlinLogging
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -38,7 +38,6 @@ class OracleDefinitionRegistry(
     private val definitionsRoot: String,
     private val objectMapper: ObjectMapper,
 ) {
-
     private val logger = KotlinLogging.logger {}
 
     @Volatile
@@ -54,12 +53,13 @@ class OracleDefinitionRegistry(
             return
         }
 
-        val files = Files.newDirectoryStream(root).use { stream ->
-            stream
-                .filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".json") }
-                .sortedBy { it.fileName.toString() }
-                .toList()
-        }
+        val files =
+            Files.newDirectoryStream(root).use { stream ->
+                stream
+                    .filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".json") }
+                    .sortedBy { it.fileName.toString() }
+                    .toList()
+            }
 
         val next = LinkedHashMap<String, OracleDefinition>()
         for (file in files) {

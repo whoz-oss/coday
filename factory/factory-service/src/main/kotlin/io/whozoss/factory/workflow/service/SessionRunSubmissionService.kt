@@ -1,14 +1,14 @@
 package io.whozoss.factory.workflow.service
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.agentattempt.persistence.OutboxEventNode
 import io.whozoss.factory.agentattempt.persistence.SpringDataNeo4jOutboxRepository
 import io.whozoss.factory.persistence.TenantScope
-import java.time.Instant
-import java.nio.charset.StandardCharsets
-import java.util.UUID
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.databind.ObjectMapper
+import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.util.UUID
 
 /**
  * Durable submission of an asynchronous session run (Lot C / étape 3, HTTP /run).
@@ -27,7 +27,6 @@ class SessionRunSubmissionService(
     private val outbox: SpringDataNeo4jOutboxRepository,
     private val objectMapper: ObjectMapper,
 ) {
-
     data class SubmissionResult(
         val submissionId: String,
         val queued: Boolean,
@@ -51,8 +50,12 @@ class SessionRunSubmissionService(
     ): SubmissionResult {
         val submissionId = stableSubmissionId(scope, namespaceId, workflowId, operation)
         val nodeId = OutboxEventNode.compositeId(scope.organizationId, submissionId)
-        val continuationId = OutboxEventNode.compositeId(scope.organizationId,
-            io.whozoss.factory.agentattempt.service.OutboxDrainService.continuationId(scope.workstreamId, namespaceId, workflowId))
+        val continuationId =
+            OutboxEventNode.compositeId(
+                scope.organizationId,
+                io.whozoss.factory.agentattempt.service.OutboxDrainService
+                    .continuationId(scope.workstreamId, namespaceId, workflowId),
+            )
         val existing = outbox.findActiveRunSubmission(nodeId, SESSION_RUN_REQUESTED, continuationId)
         if (existing != null) {
             return SubmissionResult(
@@ -63,9 +66,17 @@ class SessionRunSubmissionService(
             )
         }
         if (outbox.existsById(nodeId)) {
-            val payload = objectMapper.writeValueAsString(mapOf("submissionId" to submissionId,
-                "namespaceId" to namespaceId, "workflowId" to workflowId, "repoRoot" to repoRoot,
-                "operation" to operation, "ticket" to ticket))
+            val payload =
+                objectMapper.writeValueAsString(
+                    mapOf(
+                        "submissionId" to submissionId,
+                        "namespaceId" to namespaceId,
+                        "workflowId" to workflowId,
+                        "repoRoot" to repoRoot,
+                        "operation" to operation,
+                        "ticket" to ticket,
+                    ),
+                )
             if (outbox.resubmitAfterDead(nodeId, continuationId, payload) > 0) {
                 return SubmissionResult(submissionId, queued = true, idempotent = false, status = PENDING)
             }
@@ -78,14 +89,15 @@ class SessionRunSubmissionService(
         // fenced by the stable id above.
         val eventId = if (outbox.existsById(nodeId)) UUID.randomUUID().toString() else submissionId
         val eventNodeId = OutboxEventNode.compositeId(scope.organizationId, eventId)
-        val payload = buildMap<String, Any?> {
-            put("submissionId", eventId)
-            put("namespaceId", namespaceId)
-            put("workflowId", workflowId)
-            put("repoRoot", repoRoot)
-            put("operation", operation)
-            if (!ticket.isNullOrBlank()) put("ticket", ticket)
-        }
+        val payload =
+            buildMap<String, Any?> {
+                put("submissionId", eventId)
+                put("namespaceId", namespaceId)
+                put("workflowId", workflowId)
+                put("repoRoot", repoRoot)
+                put("operation", operation)
+                if (!ticket.isNullOrBlank()) put("ticket", ticket)
+            }
         outbox.save(
             OutboxEventNode(
                 id = eventNodeId,
@@ -114,8 +126,10 @@ class SessionRunSubmissionService(
             namespaceId: String,
             workflowId: String,
             operation: String,
-        ): String = UUID.nameUUIDFromBytes(
-            "${scope.workstreamId}|$namespaceId|$workflowId|$operation".toByteArray(StandardCharsets.UTF_8),
-        ).toString()
+        ): String =
+            UUID
+                .nameUUIDFromBytes(
+                    "${scope.workstreamId}|$namespaceId|$workflowId|$operation".toByteArray(StandardCharsets.UTF_8),
+                ).toString()
     }
 }
