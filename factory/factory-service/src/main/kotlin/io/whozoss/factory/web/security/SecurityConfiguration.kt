@@ -1,12 +1,12 @@
 package io.whozoss.factory.web.security
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.config.FactoryProperties
 import io.whozoss.factory.config.SecurityMode
 import io.whozoss.factory.web.TokenVerifier
 import mu.KotlinLogging
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import tools.jackson.databind.ObjectMapper
 
 /**
  * Registers the [IdentityResolver] selected by `factory.security.mode`
@@ -24,10 +24,7 @@ class SecurityConfiguration(
     private val logger = KotlinLogging.logger {}
 
     @Bean
-    fun identityResolver(
-        tokenVerifier: TokenVerifier,
-        objectMapper: ObjectMapper,
-    ): IdentityResolver =
+    fun identityResolver(tokenVerifier: TokenVerifier, objectMapper: ObjectMapper): IdentityResolver =
         when (properties.security.mode) {
             SecurityMode.AUTH -> {
                 logger.info {
@@ -36,7 +33,6 @@ class SecurityConfiguration(
                 }
                 AuthIdentityResolver(tokenVerifier, objectMapper)
             }
-
             SecurityMode.LOCAL -> {
                 logger.info { "[Security] Mode: local (OS username '${LocalIdentityResolver.systemOsUsername()}')" }
                 LocalIdentityResolver()

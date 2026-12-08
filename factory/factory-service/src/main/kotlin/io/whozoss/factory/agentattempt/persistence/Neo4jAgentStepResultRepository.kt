@@ -1,5 +1,7 @@
 package io.whozoss.factory.agentattempt.persistence
 
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.agentattempt.domain.AgentStepResultBusiness
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapability
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
@@ -12,11 +14,11 @@ import io.whozoss.factory.agentattempt.domain.AgentStepResultValidation
 import io.whozoss.factory.agentattempt.domain.CanonicalJsonHash
 import io.whozoss.factory.agentattempt.domain.InvalidResultCapabilityIdentityException
 import io.whozoss.factory.agentattempt.domain.IssuedCapability
-import io.whozoss.factory.agentattempt.domain.ResultAttemptNotRefreshableException
 import io.whozoss.factory.agentattempt.domain.ResultCapabilityAlreadyIssuedException
 import io.whozoss.factory.agentattempt.domain.ResultCapabilityExpiredException
 import io.whozoss.factory.agentattempt.domain.ResultCapabilityIdentityConflictException
 import io.whozoss.factory.agentattempt.domain.ResultCapabilityInvalidException
+import io.whozoss.factory.agentattempt.domain.ResultAttemptNotRefreshableException
 import io.whozoss.factory.agentattempt.domain.ResultIdentityMismatchException
 import io.whozoss.factory.agentattempt.domain.ResultSemanticCollisionException
 import io.whozoss.factory.agentattempt.domain.StaleAmendmentSequenceException
@@ -26,8 +28,6 @@ import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import mu.KotlinLogging
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
-import tools.jackson.databind.JsonNode
-import tools.jackson.databind.ObjectMapper
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
@@ -68,6 +68,7 @@ class Neo4jAgentStepResultRepository(
      */
     private val workflowRepository: WorkflowRepository? = null,
 ) : AgentStepResultRepository {
+
     private val logger = KotlinLogging.logger {}
 
     @Transactional
@@ -85,19 +86,16 @@ class Neo4jAgentStepResultRepository(
         }
         val existing = findCapabilityForAttempt(scope, identity)
         if (existing != null) {
-            val same =
-                existing.attemptId == identity.attemptId &&
-                    existing.workflowId == identity.workflowId &&
-                    existing.stepId == identity.stepId &&
-                    existing.namespaceId == identity.namespaceId &&
-                    existing.caseId == identity.caseId &&
-                    existing.agentName == identity.agentName &&
-                    existing.briefHash == identity.briefHash
-            if (same) {
-                throw ResultCapabilityAlreadyIssuedException(
-                    "A capability was already issued for attempt '${identity.attemptId}'",
-                )
-            }
+            val same = existing.attemptId == identity.attemptId &&
+                existing.workflowId == identity.workflowId &&
+                existing.stepId == identity.stepId &&
+                existing.namespaceId == identity.namespaceId &&
+                existing.caseId == identity.caseId &&
+                existing.agentName == identity.agentName &&
+                existing.briefHash == identity.briefHash
+            if (same) throw ResultCapabilityAlreadyIssuedException(
+                "A capability was already issued for attempt '${identity.attemptId}'",
+            )
             throw ResultCapabilityIdentityConflictException(
                 "A capability already exists for attempt '${identity.attemptId}' with a different identity",
             )
@@ -109,22 +107,21 @@ class Neo4jAgentStepResultRepository(
         val capabilityId = UUID.randomUUID().toString()
         val issuedAt = now.toString()
         val expiresAt = now.plusSeconds(ttlSeconds).toString()
-        val capability =
-            AgentStepResultCapability(
-                type = CAPABILITY_ISSUED_TYPE,
-                capabilityId = capabilityId,
-                tokenHash = tokenHash,
-                attemptId = identity.attemptId,
-                workflowId = identity.workflowId,
-                stepId = identity.stepId,
-                namespaceId = identity.namespaceId,
-                caseId = identity.caseId,
-                agentName = identity.agentName,
-                briefHash = identity.briefHash,
-                issuedAt = issuedAt,
-                expiresAt = expiresAt,
-                submissionBudget = AgentStepResultLimits.SUBMISSION_BUDGET,
-            )
+        val capability = AgentStepResultCapability(
+            type = CAPABILITY_ISSUED_TYPE,
+            capabilityId = capabilityId,
+            tokenHash = tokenHash,
+            attemptId = identity.attemptId,
+            workflowId = identity.workflowId,
+            stepId = identity.stepId,
+            namespaceId = identity.namespaceId,
+            caseId = identity.caseId,
+            agentName = identity.agentName,
+            briefHash = identity.briefHash,
+            issuedAt = issuedAt,
+            expiresAt = expiresAt,
+            submissionBudget = AgentStepResultLimits.SUBMISSION_BUDGET,
+        )
 
         insertReservation(scope, identity, resultId, capabilityId, now)
         insertCapability(scope, resultId, capability, now)
@@ -145,14 +142,13 @@ class Neo4jAgentStepResultRepository(
         val attemptId = identity.attemptId ?: throw ResultIdentityMismatchException()
         val caseId = identity.caseId ?: throw ResultIdentityMismatchException()
         val agentName = identity.agentName ?: throw ResultIdentityMismatchException()
-        val node =
-            capabilities.findByNamespaceAndAttempt(
-                scope.organizationId,
-                scope.workstreamId,
-                namespaceId,
-                attemptId,
-                CAPABILITY_TYPE,
-            ) ?: throw ResultCapabilityInvalidException()
+        val node = capabilities.findByNamespaceAndAttempt(
+            scope.organizationId,
+            scope.workstreamId,
+            namespaceId,
+            attemptId,
+            CAPABILITY_TYPE,
+        ) ?: throw ResultCapabilityInvalidException()
         val current = deserialize(node.payload, AgentStepResultCapability::class.java)
         if (current.caseId != caseId || current.agentName != agentName || runtimeId.isBlank()) {
             throw ResultIdentityMismatchException()
@@ -171,32 +167,24 @@ class Neo4jAgentStepResultRepository(
             throw ResultAttemptNotRefreshableException()
         }
         val token = newToken()
-        val renewed =
-            current.copy(
-                tokenHash = CanonicalJsonHash.sha256(token),
-                issuedAt = now.toString(),
-                expiresAt = now.plusSeconds(ttlSeconds).toString(),
-                submissionBudget = AgentStepResultLimits.SUBMISSION_BUDGET,
-                refreshKey = refreshKey,
-            )
-        val updated =
-            capabilities.rotateIfRefreshable(
-                id = node.id,
-                resultId =
-                    AgentStepResultNode.compositeId(
-                        scope.organizationId,
-                        scope.workstreamId,
-                        current.namespaceId,
-                        current.workflowId,
-                        current.stepId,
-                        current.attemptId,
-                        node.resultId,
-                    ),
-                expectedTokenHash = current.tokenHash,
-                tokenHash = renewed.tokenHash,
-                payload = serialize(renewed),
-                createdAt = now,
-            )
+        val renewed = current.copy(
+            tokenHash = CanonicalJsonHash.sha256(token),
+            issuedAt = now.toString(),
+            expiresAt = now.plusSeconds(ttlSeconds).toString(),
+            submissionBudget = AgentStepResultLimits.SUBMISSION_BUDGET,
+            refreshKey = refreshKey,
+        )
+        val updated = capabilities.rotateIfRefreshable(
+            id = node.id,
+            resultId = AgentStepResultNode.compositeId(
+                scope.organizationId, scope.workstreamId, current.namespaceId,
+                current.workflowId, current.stepId, current.attemptId, node.resultId,
+            ),
+            expectedTokenHash = current.tokenHash,
+            tokenHash = renewed.tokenHash,
+            payload = serialize(renewed),
+            createdAt = now,
+        )
         if (updated != 1L) throw ResultAttemptNotRefreshableException("Capability was concurrently renewed or consumed")
         return IssuedCapability(token, renewed.expiresAt)
     }
@@ -209,9 +197,8 @@ class Neo4jAgentStepResultRepository(
         observed: AgentStepResultObservedIdentity,
         now: Instant,
     ): SubmitOutcome {
-        val capability =
-            findByTokenHash(scope, CanonicalJsonHash.sha256(token))
-                ?: throw ResultCapabilityInvalidException()
+        val capability = findByTokenHash(scope, CanonicalJsonHash.sha256(token))
+            ?: throw ResultCapabilityInvalidException()
         // Identity fencing: the submission is bound to exactly the attempt,
         // case, agent and (when declared by the trust boundary) namespace the
         // capability was issued for. `workflowId`/`stepId` are never declared
@@ -248,28 +235,27 @@ class Neo4jAgentStepResultRepository(
 
         val parsed = AgentStepResultValidation.parseBusiness(business)
         validateAmendmentSequence(scope, capability, parsed)
-        val submitted =
-            AgentStepResultSubmitted(
-                type = SUBMITTED_TYPE,
-                resultId = existing?.resultId ?: UUID.randomUUID().toString(),
-                attemptId = capability.attemptId,
-                workflowId = capability.workflowId,
-                stepId = capability.stepId,
-                namespaceId = capability.namespaceId,
-                caseId = capability.caseId,
-                agentName = capability.agentName,
-                briefHash = capability.briefHash,
-                status = parsed.status,
-                summary = parsed.summary,
-                artifacts = parsed.artifacts,
-                claims = parsed.claims,
-                findings = parsed.findings,
-                submittedAt = now.toString(),
-                resultHash = resultHash,
-                expectedAmendmentSeq = parsed.expectedAmendmentSeq,
-                selectedRoutes = parsed.selectedRoutes,
-                retryAfterSeconds = parsed.retryAfterSeconds,
-            )
+        val submitted = AgentStepResultSubmitted(
+            type = SUBMITTED_TYPE,
+            resultId = existing?.resultId ?: UUID.randomUUID().toString(),
+            attemptId = capability.attemptId,
+            workflowId = capability.workflowId,
+            stepId = capability.stepId,
+            namespaceId = capability.namespaceId,
+            caseId = capability.caseId,
+            agentName = capability.agentName,
+            briefHash = capability.briefHash,
+            status = parsed.status,
+            summary = parsed.summary,
+            artifacts = parsed.artifacts,
+            claims = parsed.claims,
+            findings = parsed.findings,
+            submittedAt = now.toString(),
+            resultHash = resultHash,
+            expectedAmendmentSeq = parsed.expectedAmendmentSeq,
+            selectedRoutes = parsed.selectedRoutes,
+            retryAfterSeconds = parsed.retryAfterSeconds,
+        )
         val payload = serialize(submitted)
         val resultStatus = DB_RESULT_STATUS.getValue(parsed.status)
         if (existing != null) {
@@ -285,15 +271,14 @@ class Neo4jAgentStepResultRepository(
         // and is never sealed as `failed`.
         val attemptTerminalStatus = ATTEMPT_TERMINAL_STATUS[parsed.status]
         if (attemptTerminalStatus != null) {
-            val terminalized =
-                attempts.terminalize(
-                    scope,
-                    capability.namespaceId,
-                    capability.workflowId,
-                    capability.stepId,
-                    capability.attemptId,
-                    attemptTerminalStatus,
-                )
+            val terminalized = attempts.terminalize(
+                scope,
+                capability.namespaceId,
+                capability.workflowId,
+                capability.stepId,
+                capability.attemptId,
+                attemptTerminalStatus,
+            )
             if (terminalized == 0) {
                 // Phase 10 late-result policy: the attempt is already sealed in a
                 // terminal status. Do NOT throw and never rewrite the verdict —
@@ -330,10 +315,8 @@ class Neo4jAgentStepResultRepository(
         return deserialize(row.payload, AgentStepResultSubmitted::class.java)
     }
 
-    override fun findByToken(
-        scope: TenantScope,
-        token: String,
-    ): AgentStepResultCapability? = findByTokenHash(scope, CanonicalJsonHash.sha256(token))
+    override fun findByToken(scope: TenantScope, token: String): AgentStepResultCapability? =
+        findByTokenHash(scope, CanonicalJsonHash.sha256(token))
 
     override fun findSubmittedWithNonTerminalAttempt(): List<ScopedSubmittedResult> =
         results.findSubmittedWithNonTerminalAttempt().map { node ->
@@ -342,8 +325,7 @@ class Neo4jAgentStepResultRepository(
 
     override fun findUnredeemedReservedCapabilities(): List<ScopedReservedCapability> =
         capabilities.findUnredeemedReserved().mapNotNull { node ->
-            runCatching { deserialize(node.payload, AgentStepResultCapability::class.java) }
-                .getOrNull()
+            runCatching { deserialize(node.payload, AgentStepResultCapability::class.java) }.getOrNull()
                 ?.let { ScopedReservedCapability(TenantScope(node.organizationId, node.workstreamId), it) }
         }
 
@@ -366,26 +348,20 @@ class Neo4jAgentStepResultRepository(
                 CAPABILITY_TYPE,
             )?.let { deserialize(it.payload, AgentStepResultCapability::class.java) }
 
-    private fun findByTokenHash(
-        scope: TenantScope,
-        tokenHash: String,
-    ): AgentStepResultCapability? {
+    private fun findByTokenHash(scope: TenantScope, tokenHash: String): AgentStepResultCapability? {
         // The digest is indexed (denormalised on the node) for a fast lookup, but
         // it is still re-verified in constant time before the capability is
         // trusted — the same guarantee the former JSONB scan gave.
         val node = capabilities.findByTokenHash(scope.organizationId, scope.workstreamId, tokenHash) ?: return null
-        val record =
-            runCatching { deserialize(node.payload, AgentStepResultCapability::class.java) }.getOrNull()
-                ?: return null
+        val record = runCatching { deserialize(node.payload, AgentStepResultCapability::class.java) }.getOrNull()
+            ?: return null
         return record.takeIf {
             it.type == CAPABILITY_ISSUED_TYPE && CanonicalJsonHash.safeEqual(it.tokenHash, tokenHash)
         }
     }
 
-    private fun findResult(
-        scope: TenantScope,
-        capability: AgentStepResultCapability,
-    ): AgentStepResultRow? = findResultRow(scope, capability.namespaceId, capability.workflowId, capability.stepId, capability.attemptId)
+    private fun findResult(scope: TenantScope, capability: AgentStepResultCapability): AgentStepResultRow? =
+        findResultRow(scope, capability.namespaceId, capability.workflowId, capability.stepId, capability.attemptId)
 
     private fun findResultRow(
         scope: TenantScope,
@@ -413,16 +389,15 @@ class Neo4jAgentStepResultRepository(
     ) {
         results.save(
             AgentStepResultNode(
-                id =
-                    AgentStepResultNode.compositeId(
-                        scope.organizationId,
-                        scope.workstreamId,
-                        identity.namespaceId,
-                        identity.workflowId,
-                        identity.stepId,
-                        identity.attemptId,
-                        resultId,
-                    ),
+                id = AgentStepResultNode.compositeId(
+                    scope.organizationId,
+                    scope.workstreamId,
+                    identity.namespaceId,
+                    identity.workflowId,
+                    identity.stepId,
+                    identity.attemptId,
+                    resultId,
+                ),
                 organizationId = scope.organizationId,
                 workstreamId = scope.workstreamId,
                 namespaceId = identity.namespaceId,
@@ -432,15 +407,14 @@ class Neo4jAgentStepResultRepository(
                 resultId = resultId,
                 resultStatus = COLLISION_DB_STATUS,
                 semanticSignature = null,
-                payload =
-                    serialize(
-                        ResultReservation(
-                            type = RESERVATION_TYPE,
-                            capabilityId = capabilityId,
-                            resultId = resultId,
-                            attemptId = identity.attemptId,
-                        ),
+                payload = serialize(
+                    ResultReservation(
+                        type = RESERVATION_TYPE,
+                        capabilityId = capabilityId,
+                        resultId = resultId,
+                        attemptId = identity.attemptId,
                     ),
+                ),
                 createdAt = now,
             ),
         )
@@ -457,16 +431,15 @@ class Neo4jAgentStepResultRepository(
     ) {
         results.save(
             AgentStepResultNode(
-                id =
-                    AgentStepResultNode.compositeId(
-                        scope.organizationId,
-                        scope.workstreamId,
-                        capability.namespaceId,
-                        capability.workflowId,
-                        capability.stepId,
-                        capability.attemptId,
-                        resultId,
-                    ),
+                id = AgentStepResultNode.compositeId(
+                    scope.organizationId,
+                    scope.workstreamId,
+                    capability.namespaceId,
+                    capability.workflowId,
+                    capability.stepId,
+                    capability.attemptId,
+                    resultId,
+                ),
                 organizationId = scope.organizationId,
                 workstreamId = scope.workstreamId,
                 namespaceId = capability.namespaceId,
@@ -490,16 +463,15 @@ class Neo4jAgentStepResultRepository(
         resultHash: String,
         payload: String,
     ) {
-        val id =
-            AgentStepResultNode.compositeId(
-                scope.organizationId,
-                scope.workstreamId,
-                capability.namespaceId,
-                capability.workflowId,
-                capability.stepId,
-                capability.attemptId,
-                resultId,
-            )
+        val id = AgentStepResultNode.compositeId(
+            scope.organizationId,
+            scope.workstreamId,
+            capability.namespaceId,
+            capability.workflowId,
+            capability.stepId,
+            capability.attemptId,
+            resultId,
+        )
         results.updateResult(id = id, resultStatus = resultStatus, semanticSignature = resultHash, payload = payload)
     }
 
@@ -521,26 +493,21 @@ class Neo4jAgentStepResultRepository(
         )
     }
 
-    private fun insertOutbox(
-        scope: TenantScope,
-        submitted: AgentStepResultSubmitted,
-        now: Instant,
-    ) {
+    private fun insertOutbox(scope: TenantScope, submitted: AgentStepResultSubmitted, now: Instant) {
         val eventId = UUID.randomUUID().toString()
-        val payload =
-            objectMapper.createObjectNode().apply {
-                put("aggregateType", "agent_step_result")
-                put("attemptId", submitted.attemptId)
-                put("resultId", submitted.resultId)
-                put("status", submitted.status.name)
-                // Continuation coordinates: the drain worker needs the destination
-                // instance (and its scope) to advance the DAG once the result is
-                // submitted, without re-deriving them from the attempt table.
-                put("namespaceId", submitted.namespaceId)
-                put("workflowId", submitted.workflowId)
-                put("stepId", submitted.stepId)
-                put("caseId", submitted.caseId)
-            }
+        val payload = objectMapper.createObjectNode().apply {
+            put("aggregateType", "agent_step_result")
+            put("attemptId", submitted.attemptId)
+            put("resultId", submitted.resultId)
+            put("status", submitted.status.name)
+            // Continuation coordinates: the drain worker needs the destination
+            // instance (and its scope) to advance the DAG once the result is
+            // submitted, without re-deriving them from the attempt table.
+            put("namespaceId", submitted.namespaceId)
+            put("workflowId", submitted.workflowId)
+            put("stepId", submitted.stepId)
+            put("caseId", submitted.caseId)
+        }
         outbox.save(
             OutboxEventNode(
                 id = OutboxEventNode.compositeId(scope.organizationId, eventId),
@@ -574,39 +541,35 @@ class Neo4jAgentStepResultRepository(
             throw StaleAmendmentSequenceException(
                 "Result for attempt '${capability.attemptId}' declares expected_amendment_seq=$expected " +
                     "but the workflow '${capability.workflowId}' amendment sequence is $current",
-                details =
-                    mapOf(
-                        "workflowId" to capability.workflowId,
-                        "expectedAmendmentSeq" to expected,
-                        "currentAmendmentSeq" to current,
-                    ),
+                details = mapOf(
+                    "workflowId" to capability.workflowId,
+                    "expectedAmendmentSeq" to expected,
+                    "currentAmendmentSeq" to current,
+                ),
             )
         }
     }
 
     private fun validateIdentity(identity: AgentStepResultCapabilityIdentity) {
-        val fields =
-            listOf(
-                identity.attemptId,
-                identity.workflowId,
-                identity.stepId,
-                identity.namespaceId,
-                identity.caseId,
-                identity.agentName,
-            )
+        val fields = listOf(
+            identity.attemptId,
+            identity.workflowId,
+            identity.stepId,
+            identity.namespaceId,
+            identity.caseId,
+            identity.agentName,
+        )
         if (fields.any { !CanonicalJsonHash.isSafeId(it) } || !CanonicalJsonHash.isBriefHash(identity.briefHash)) {
             throw InvalidResultCapabilityIdentityException()
         }
     }
 
-    private fun payloadType(payload: String): String? = runCatching { objectMapper.readTree(payload).get("type")?.asText() }.getOrNull()
+    private fun payloadType(payload: String): String? =
+        runCatching { objectMapper.readTree(payload).get("type")?.asText() }.getOrNull()
 
     private fun serialize(value: Any): String = objectMapper.writeValueAsString(value)
 
-    private fun <T> deserialize(
-        payload: String,
-        type: Class<T>,
-    ): T = objectMapper.readValue(payload, type)
+    private fun <T> deserialize(payload: String, type: Class<T>): T = objectMapper.readValue(payload, type)
 
     private fun newToken(): String {
         val bytes = ByteArray(32)
@@ -633,17 +596,15 @@ class Neo4jAgentStepResultRepository(
         const val PENDING = "pending"
         val TERMINAL_REFRESH_STATUSES = setOf("completed", "failed", "interrupted", "indeterminate", "superseded")
 
-        val DB_RESULT_STATUS: Map<AgentStepResultStatus, String> =
-            mapOf(
-                AgentStepResultStatus.PASS to "success",
-                AgentStepResultStatus.FAIL to "failure",
-                AgentStepResultStatus.NEEDS_RESEARCH to "needs_research",
-                AgentStepResultStatus.IN_PROGRESS to "in_progress",
-            )
-        val ATTEMPT_TERMINAL_STATUS: Map<AgentStepResultStatus, String> =
-            mapOf(
-                AgentStepResultStatus.PASS to "completed",
-                AgentStepResultStatus.FAIL to "failed",
-            )
+        val DB_RESULT_STATUS: Map<AgentStepResultStatus, String> = mapOf(
+            AgentStepResultStatus.PASS to "success",
+            AgentStepResultStatus.FAIL to "failure",
+            AgentStepResultStatus.NEEDS_RESEARCH to "needs_research",
+            AgentStepResultStatus.IN_PROGRESS to "in_progress",
+        )
+        val ATTEMPT_TERMINAL_STATUS: Map<AgentStepResultStatus, String> = mapOf(
+            AgentStepResultStatus.PASS to "completed",
+            AgentStepResultStatus.FAIL to "failed",
+        )
     }
 }

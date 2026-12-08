@@ -1,5 +1,6 @@
 package io.whozoss.factory.web
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.config.FactoryProperties
 import io.whozoss.factory.web.security.AuthIdentityResolver
 import io.whozoss.factory.web.security.IdentityResolver
@@ -9,7 +10,6 @@ import org.junit.jupiter.api.Test
 import org.springframework.mock.web.MockFilterChain
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
-import tools.jackson.databind.ObjectMapper
 import java.util.Base64
 
 /**
@@ -17,31 +17,27 @@ import java.util.Base64
  * resolvers. The OS user is always a supplied value, never the machine's.
  */
 class AuthenticationFilterTest {
+
     private val secret = "unit-test-secret"
     private val osUser = "factory-test-user"
     private val mapper = ObjectMapper()
 
     private fun properties() = FactoryProperties(security = FactoryProperties.Security(fakeIdpSecret = secret))
 
-    private fun filterWith(
-        identity: IdentityResolver,
-        membership: MembershipResolver = LocalDevMembershipResolver(),
-    ) = AuthenticationFilter(identity, membership)
+    private fun filterWith(identity: IdentityResolver, membership: MembershipResolver = LocalDevMembershipResolver()) =
+        AuthenticationFilter(identity, membership)
 
-    private fun localFilter(
-        os: String? = osUser,
-        membership: MembershipResolver = LocalDevMembershipResolver(),
-    ) = filterWith(LocalIdentityResolver { os }, membership)
+    private fun localFilter(os: String? = osUser, membership: MembershipResolver = LocalDevMembershipResolver()) =
+        filterWith(LocalIdentityResolver { os }, membership)
 
     private fun authFilter(membership: MembershipResolver = LocalDevMembershipResolver()) =
         filterWith(AuthIdentityResolver(JwtTokenVerifier(properties()), mapper), membership)
 
-    private fun jwt(
-        claims: Map<String, Any?>,
-        signedWith: String = secret,
-    ): String = FakeIdp.issueJwt(claims, signedWith)
+    private fun jwt(claims: Map<String, Any?>, signedWith: String = secret): String =
+        FakeIdp.issueJwt(claims, signedWith)
 
-    private fun validJwt(userId: String = "alice"): String = jwt(mapOf("sub" to userId, "exp" to System.currentTimeMillis() / 1000 + 300))
+    private fun validJwt(userId: String = "alice"): String =
+        jwt(mapOf("sub" to userId, "exp" to System.currentTimeMillis() / 1000 + 300))
 
     /** An unsigned token whose payload carries [claims], like the ones an IdP or Cloudflare issues. */
     private fun foreignJwt(claims: Map<String, Any?>): String {
@@ -51,11 +47,7 @@ class AuthenticationFilterTest {
         return "$header.$payload.signature"
     }
 
-    private class Outcome(
-        val response: MockHttpServletResponse,
-        val chain: MockFilterChain,
-        val request: MockHttpServletRequest,
-    ) {
+    private class Outcome(val response: MockHttpServletResponse, val chain: MockFilterChain, val request: MockHttpServletRequest) {
         val reachedController: Boolean get() = chain.request != null
         val user: AuthenticatedUser? get() = AuthenticationFilter.from(request)
     }
@@ -66,12 +58,11 @@ class AuthenticationFilterTest {
         bearer: String? = null,
         headers: Map<String, String> = emptyMap(),
     ): Outcome {
-        val request =
-            MockHttpServletRequest("GET", path).apply {
-                requestURI = path
-                if (bearer != null) addHeader("Authorization", "Bearer $bearer")
-                headers.forEach { (name, value) -> addHeader(name, value) }
-            }
+        val request = MockHttpServletRequest("GET", path).apply {
+            requestURI = path
+            if (bearer != null) addHeader("Authorization", "Bearer $bearer")
+            headers.forEach { (name, value) -> addHeader(name, value) }
+        }
         val response = MockHttpServletResponse()
         val chain = MockFilterChain()
         filter.doFilter(request, response, chain)
@@ -93,12 +84,7 @@ class AuthenticationFilterTest {
         val outcome = run(localFilter())
 
         assertThat(outcome.reachedController).isTrue()
-        assertThat(outcome.user).isEqualTo(
-            AuthenticatedUser(
-                osUser,
-                LocalDevMembershipResolver.LOCAL_DEV_ORGANIZATION_ID,
-            ),
-        )
+        assertThat(outcome.user).isEqualTo(AuthenticatedUser(osUser, LocalDevMembershipResolver.LOCAL_DEV_ORGANIZATION_ID))
     }
 
     @Test
@@ -106,13 +92,7 @@ class AuthenticationFilterTest {
         val expired = jwt(mapOf("sub" to "alice", "exp" to System.currentTimeMillis() / 1000 - 10))
         val wrongSecret = jwt(mapOf("sub" to "alice"), signedWith = "another-secret")
 
-        listOf(
-            "not-a-jwt",
-            "static-token-from-an-old-auth-setting",
-            expired,
-            wrongSecret,
-            validJwt("alice"),
-        ).forEach { bearer ->
+        listOf("not-a-jwt", "static-token-from-an-old-auth-setting", expired, wrongSecret, validJwt("alice")).forEach { bearer ->
             val outcome = run(localFilter(), bearer = bearer)
             assertThat(outcome.response.status).describedAs(bearer).isEqualTo(200)
             assertThat(outcome.reachedController).describedAs(bearer).isTrue()
@@ -122,18 +102,16 @@ class AuthenticationFilterTest {
 
     @Test
     fun `local mode ignores identity headers`() {
-        val outcome =
-            run(
-                localFilter(),
-                bearer = foreignJwt(mapOf("preferred_username" to "mallory")),
-                headers =
-                    mapOf(
-                        "X-External-User-Id" to "mallory",
-                        "Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "mallory@corp.com")),
-                        "x-forwarded-email" to "mallory@corp.com",
-                        "x-factory-actor-id" to "mallory",
-                    ),
-            )
+        val outcome = run(
+            localFilter(),
+            bearer = foreignJwt(mapOf("preferred_username" to "mallory")),
+            headers = mapOf(
+                "X-External-User-Id" to "mallory",
+                "Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "mallory@corp.com")),
+                "x-forwarded-email" to "mallory@corp.com",
+                "x-factory-actor-id" to "mallory",
+            ),
+        )
 
         assertThat(outcome.user?.userId).isEqualTo(osUser)
     }
@@ -154,21 +132,8 @@ class AuthenticationFilterTest {
     @Test
     fun `local mode forbids exactly the AgentOS list of system accounts`() {
         assertThat(LocalIdentityResolver.FORBIDDEN_USERNAMES).containsExactlyInAnyOrder(
-            "root",
-            "admin",
-            "administrator",
-            "daemon",
-            "nobody",
-            "www-data",
-            "nginx",
-            "apache",
-            "httpd",
-            "node",
-            "app",
-            "service",
-            "docker",
-            "ubuntu",
-            "ec2-user",
+            "root", "admin", "administrator", "daemon", "nobody", "www-data", "nginx", "apache",
+            "httpd", "node", "app", "service", "docker", "ubuntu", "ec2-user",
         )
     }
 
@@ -178,9 +143,7 @@ class AuthenticationFilterTest {
             val outcome = run(localFilter(os = os))
 
             assertThat(outcome.response.status).describedAs(os).isEqualTo(500)
-            assertThat(outcome.response.contentAsString)
-                .describedAs(os)
-                .contains("\"code\":\"OS_USERNAME_UNAVAILABLE\"")
+            assertThat(outcome.response.contentAsString).describedAs(os).contains("\"code\":\"OS_USERNAME_UNAVAILABLE\"")
             assertThat(outcome.reachedController).describedAs(os).isFalse()
         }
     }
@@ -205,12 +168,7 @@ class AuthenticationFilterTest {
         val outcome = run(authFilter(), bearer = validJwt("alice"))
 
         assertThat(outcome.reachedController).isTrue()
-        assertThat(outcome.user).isEqualTo(
-            AuthenticatedUser(
-                "alice",
-                LocalDevMembershipResolver.LOCAL_DEV_ORGANIZATION_ID,
-            ),
-        )
+        assertThat(outcome.user).isEqualTo(AuthenticatedUser("alice", LocalDevMembershipResolver.LOCAL_DEV_ORGANIZATION_ID))
     }
 
     @Test
@@ -222,48 +180,42 @@ class AuthenticationFilterTest {
 
     @Test
     fun `auth mode a valid Factory JWT wins over every header`() {
-        val outcome =
-            run(
-                authFilter(),
-                bearer = validJwt("alice"),
-                headers =
-                    mapOf(
-                        "X-External-User-Id" to "external",
-                        "Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com")),
-                        "x-forwarded-email" to "fwd@corp.com",
-                    ),
-            )
+        val outcome = run(
+            authFilter(),
+            bearer = validJwt("alice"),
+            headers = mapOf(
+                "X-External-User-Id" to "external",
+                "Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com")),
+                "x-forwarded-email" to "fwd@corp.com",
+            ),
+        )
 
         assertThat(outcome.user?.userId).isEqualTo("alice")
     }
 
     @Test
     fun `auth mode X-External-User-Id beats the Cloudflare JWT and the forwarded email`() {
-        val outcome =
-            run(
-                authFilter(),
-                headers =
-                    mapOf(
-                        "X-External-User-Id" to "external",
-                        "Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com")),
-                        "x-forwarded-email" to "fwd@corp.com",
-                    ),
-            )
+        val outcome = run(
+            authFilter(),
+            headers = mapOf(
+                "X-External-User-Id" to "external",
+                "Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com")),
+                "x-forwarded-email" to "fwd@corp.com",
+            ),
+        )
 
         assertThat(outcome.user?.userId).isEqualTo("external")
     }
 
     @Test
     fun `auth mode reads the email claim of the Cloudflare JWT`() {
-        val outcome =
-            run(
-                authFilter(),
-                headers =
-                    mapOf(
-                        "Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com")),
-                        "x-forwarded-email" to "fwd@corp.com",
-                    ),
-            )
+        val outcome = run(
+            authFilter(),
+            headers = mapOf(
+                "Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com")),
+                "x-forwarded-email" to "fwd@corp.com",
+            ),
+        )
 
         assertThat(outcome.user?.userId).isEqualTo("cf@corp.com")
     }
@@ -277,12 +229,11 @@ class AuthenticationFilterTest {
 
     @Test
     fun `auth mode the Cloudflare JWT comes before the bearer preferred_username`() {
-        val outcome =
-            run(
-                authFilter(),
-                bearer = foreignJwt(mapOf("preferred_username" to "bob@corp.com")),
-                headers = mapOf("Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com"))),
-            )
+        val outcome = run(
+            authFilter(),
+            bearer = foreignJwt(mapOf("preferred_username" to "bob@corp.com")),
+            headers = mapOf("Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com"))),
+        )
 
         assertThat(outcome.user?.userId).isEqualTo("cf@corp.com")
     }
@@ -296,28 +247,25 @@ class AuthenticationFilterTest {
 
     @Test
     fun `auth mode an undecodable credential falls through to the next one instead of failing`() {
-        val outcome =
-            run(
-                authFilter(),
-                bearer = "not-a-jwt",
-                headers =
-                    mapOf(
-                        "Cf-Access-Jwt-Assertion" to "a.%%%.c",
-                        "x-forwarded-email" to "fwd@corp.com",
-                    ),
-            )
+        val outcome = run(
+            authFilter(),
+            bearer = "not-a-jwt",
+            headers = mapOf(
+                "Cf-Access-Jwt-Assertion" to "a.%%%.c",
+                "x-forwarded-email" to "fwd@corp.com",
+            ),
+        )
 
         assertThat(outcome.user?.userId).isEqualTo("fwd@corp.com")
     }
 
     @Test
     fun `auth mode blank headers and claims of the wrong type are not identities`() {
-        val outcome =
-            run(
-                authFilter(),
-                bearer = foreignJwt(mapOf("preferred_username" to 42)),
-                headers = mapOf("X-External-User-Id" to "  ", "x-forwarded-email" to " "),
-            )
+        val outcome = run(
+            authFilter(),
+            bearer = foreignJwt(mapOf("preferred_username" to 42)),
+            headers = mapOf("X-External-User-Id" to "  ", "x-forwarded-email" to " "),
+        )
 
         assertUnauthenticated(outcome)
     }
@@ -350,20 +298,14 @@ class AuthenticationFilterTest {
     @Test
     fun `every user of every mode resolves its scope through the membership resolver`() {
         val custom = "org-custom"
-        val membership =
-            object : MembershipResolver {
-                override fun resolveOrganizationId(userId: String): String = custom
-            }
+        val membership = object : MembershipResolver {
+            override fun resolveOrganizationId(userId: String): String = custom
+        }
 
         assertThat(run(localFilter(membership = membership)).user?.organizationId).isEqualTo(custom)
         assertThat(run(localFilter(membership = membership), bearer = "garbage").user?.organizationId).isEqualTo(custom)
         assertThat(run(authFilter(membership), bearer = validJwt()).user?.organizationId).isEqualTo(custom)
-        assertThat(
-            run(
-                authFilter(membership),
-                headers = mapOf("x-forwarded-email" to "a@b.c"),
-            ).user?.organizationId,
-        ).isEqualTo(custom)
+        assertThat(run(authFilter(membership), headers = mapOf("x-forwarded-email" to "a@b.c")).user?.organizationId).isEqualTo(custom)
     }
 
     // ----- which paths are guarded ---------------------------------------

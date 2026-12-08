@@ -1,5 +1,6 @@
 package io.whozoss.factory.agentattempt.web
 
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
@@ -20,7 +21,6 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
-import tools.jackson.databind.JsonNode
 
 /**
  * Result submission of a Factory worker, called through the standard AgentOS
@@ -40,6 +40,7 @@ import tools.jackson.databind.JsonNode
 class AgentStepResultController(
     private val submissions: WorkerResultSubmissionService,
 ) {
+
     @PostMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
     @Operation(summary = "Submit the structured result of an agent step attempt.")
     @ApiResponses(
@@ -74,17 +75,14 @@ class AgentStepResultController(
                 "This route accepts only 'attemptId', 'result', and an Idempotency-Key header",
             )
         }
-        val attemptId =
-            body.attemptId?.takeIf { it.isNotBlank() }
-                ?: throw InvalidResultRequestException("'attemptId' is required")
-        val result =
-            foldAmendmentSeq(
-                body.result ?: throw InvalidResultRequestException("'result' is required"),
-                body.expected_amendment_seq ?: body.expectedAmendmentSeq,
-            ) ?: throw InvalidResultRequestException("'result' is required")
-        val idempotencyKey =
-            idempotencyHeader?.takeIf { it.isNotBlank() }
-                ?: throw InvalidResultRequestException("Idempotency-Key is required")
+        val attemptId = body.attemptId?.takeIf { it.isNotBlank() }
+            ?: throw InvalidResultRequestException("'attemptId' is required")
+        val result = foldAmendmentSeq(
+            body.result ?: throw InvalidResultRequestException("'result' is required"),
+            body.expected_amendment_seq ?: body.expectedAmendmentSeq,
+        ) ?: throw InvalidResultRequestException("'result' is required")
+        val idempotencyKey = idempotencyHeader?.takeIf { it.isNotBlank() }
+            ?: throw InvalidResultRequestException("Idempotency-Key is required")
         if (idempotencyKey.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
             throw InvalidResultRequestException("'Idempotency-Key' must be at most $MAX_IDEMPOTENCY_KEY_LENGTH characters")
         }
@@ -104,10 +102,7 @@ class AgentStepResultController(
      * explicit value already carried inside the result wins, so a divergent
      * top-level field is never silently rewritten.
      */
-    private fun foldAmendmentSeq(
-        business: JsonNode?,
-        seq: Long?,
-    ): JsonNode? {
+    private fun foldAmendmentSeq(business: JsonNode?, seq: Long?): JsonNode? {
         if (business == null || seq == null || !business.isObject) return business
         val node = (business as ObjectNode).deepCopy()
         if (!node.has("expected_amendment_seq") && !node.has("expectedAmendmentSeq")) {

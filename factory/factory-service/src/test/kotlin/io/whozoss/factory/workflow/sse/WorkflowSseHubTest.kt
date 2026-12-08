@@ -1,5 +1,6 @@
 package io.whozoss.factory.workflow.sse
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -9,7 +10,6 @@ import org.springframework.transaction.support.AbstractPlatformTransactionManage
 import org.springframework.transaction.support.DefaultTransactionStatus
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
-import tools.jackson.databind.ObjectMapper
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -30,6 +30,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * plus the `: open\n\n` initial frame and the `: heartbeat\n\n` comment frame.
  */
 class WorkflowSseHubTest {
+
     private val scope = TenantScope("org-a", "ws-1")
     private val otherScope = TenantScope("org-b", "ws-1")
 
@@ -61,16 +62,9 @@ class WorkflowSseHubTest {
      */
     private class StubTransactionManager : AbstractPlatformTransactionManager() {
         override fun doGetTransaction(): Any = Any()
-
-        override fun doBegin(
-            transaction: Any,
-            definition: TransactionDefinition,
-        ) = Unit
-
+        override fun doBegin(transaction: Any, definition: TransactionDefinition) = Unit
         override fun doCommit(status: DefaultTransactionStatus) = Unit
-
         override fun doRollback(status: DefaultTransactionStatus) = Unit
-
         override fun doSetRollbackOnly(status: DefaultTransactionStatus) = Unit
     }
 
@@ -112,21 +106,9 @@ class WorkflowSseHubTest {
         hub.register("ns-2", emitter)
         emitter.frames.clear()
 
-        hub.publish(
-            "ns-2",
-            linkedMapOf("workflowId" to "wf-2", "namespaceId" to "ns-2"),
-            WorkflowProjectionEvents.REMOVED,
-        )
-        hub.publish(
-            "ns-2",
-            linkedMapOf("workflowId" to "wf-2", "namespaceId" to "ns-2", "revision" to 3),
-            WorkflowProjectionEvents.RESTORED,
-        )
-        hub.publish(
-            "ns-2",
-            linkedMapOf("workflowId" to "wf-2", "namespaceId" to "ns-2"),
-            WorkflowProjectionEvents.PURGED,
-        )
+        hub.publish("ns-2", linkedMapOf("workflowId" to "wf-2", "namespaceId" to "ns-2"), WorkflowProjectionEvents.REMOVED)
+        hub.publish("ns-2", linkedMapOf("workflowId" to "wf-2", "namespaceId" to "ns-2", "revision" to 3), WorkflowProjectionEvents.RESTORED)
+        hub.publish("ns-2", linkedMapOf("workflowId" to "wf-2", "namespaceId" to "ns-2"), WorkflowProjectionEvents.PURGED)
 
         assertThat(emitter.frames).hasSize(3)
         assertThat(emitter.frames[0]).startsWith("event: workflow-projection-removed\ndata: ")
@@ -297,19 +279,17 @@ class WorkflowSseHubTest {
     @Test
     fun `a client whose write fails after a delay is dropped without failing publish`() {
         val hub = hub()
-        val delayedFailure =
-            object : SseEmitter(0L) {
-                val frames = CopyOnWriteArrayList<String>()
-
-                override fun send(builder: SseEventBuilder) {
-                    val data = builder.build().firstOrNull()?.data as? String ?: return
-                    if (data.startsWith("event:")) {
-                        Thread.sleep(50)
-                        throw IOException("Broken pipe")
-                    }
-                    frames.add(data)
+        val delayedFailure = object : SseEmitter(0L) {
+            val frames = CopyOnWriteArrayList<String>()
+            override fun send(builder: SseEventBuilder) {
+                val data = builder.build().firstOrNull()?.data as? String ?: return
+                if (data.startsWith("event:")) {
+                    Thread.sleep(50)
+                    throw IOException("Broken pipe")
                 }
+                frames.add(data)
             }
+        }
         val healthy = CapturingSseEmitter()
         hub.register(scope, "ns-slow", delayedFailure)
         hub.register(scope, "ns-slow", healthy)
@@ -342,27 +322,22 @@ class WorkflowSseHubTest {
     }
 
     /** Binary-name marker matching Tomcat's `ClientAbortException`. */
-    private class ClientAbortException(
-        message: String,
-    ) : IOException(message)
+    private class ClientAbortException(message: String) : IOException(message)
 
     /** Binary-name marker matching Jetty's `EofException`. */
-    private class EofException(
-        message: String,
-    ) : IOException(message)
+    private class EofException(message: String) : IOException(message)
 
     /** Binary-name marker matching Spring's `AsyncRequestTimeoutException`. */
-    private class AsyncRequestTimeoutException(
-        message: String,
-    ) : RuntimeException(message)
+    private class AsyncRequestTimeoutException(message: String) : RuntimeException(message)
 
     @Test
     fun `a failing emitter is dropped and never double-completed`() {
         val hub = hub()
-        val unsupported =
-            object : SseEmitter(0L) {
-                override fun send(builder: SseEventBuilder): Unit = throw IllegalStateException("ResponseBodyEmitter has already completed")
+        val unsupported = object : SseEmitter(0L) {
+            override fun send(builder: SseEventBuilder) {
+                throw IllegalStateException("ResponseBodyEmitter has already completed")
             }
+        }
         hub.register(scope, "ns-unsupported", unsupported)
         hub.publish(scope, "ns-unsupported", mapOf("revision" to 1))
         assertThat(hub.size(scope, "ns-unsupported")).isEqualTo(0)

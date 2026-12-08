@@ -1,5 +1,6 @@
 package io.whozoss.factory.environment.persistence
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.whozoss.factory.environment.domain.EnvironmentErrorCodes
 import io.whozoss.factory.environment.domain.EnvironmentNotFoundException
@@ -9,7 +10,6 @@ import io.whozoss.factory.environment.domain.WorkEnvironmentState
 import io.whozoss.factory.persistence.TenantScope
 import org.springframework.context.annotation.Primary
 import org.springframework.stereotype.Repository
-import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -26,29 +26,21 @@ class Neo4jWorkEnvironmentRepository(
     private val repository: SpringDataNeo4jWorkEnvironmentRepository,
     private val objectMapper: ObjectMapper,
 ) : WorkEnvironmentRepository {
-    override fun insert(
-        scope: TenantScope,
-        environment: WorkEnvironment,
-    ): WorkEnvironment {
+
+    override fun insert(scope: TenantScope, environment: WorkEnvironment): WorkEnvironment {
         repository.save(environment.toNode(scope, environment.createdAt))
         return findByEnvironmentId(scope, environment.environmentId)
             ?: throw IllegalStateException("Environment '${environment.environmentId}' vanished after insert")
     }
 
-    override fun findByEnvironmentId(
-        scope: TenantScope,
-        environmentId: String,
-    ): WorkEnvironment? =
+    override fun findByEnvironmentId(scope: TenantScope, environmentId: String): WorkEnvironment? =
         repository
             .findById(WorkEnvironmentNode.compositeId(scope.organizationId, scope.workstreamId, environmentId))
             .orElse(null)
             ?.takeIf { it.organizationId == scope.organizationId && it.workstreamId == scope.workstreamId }
             ?.let { toDomain(it) }
 
-    override fun findLatestByWorkflowId(
-        scope: TenantScope,
-        workflowId: String,
-    ): WorkEnvironment? =
+    override fun findLatestByWorkflowId(scope: TenantScope, workflowId: String): WorkEnvironment? =
         repository
             .findLatestByWorkflowId(scope.organizationId, scope.workstreamId, workflowId)
             ?.let { toDomain(it) }
@@ -64,19 +56,13 @@ class Neo4jWorkEnvironmentRepository(
         expectedRevision: Int,
         updatedAt: Instant,
     ): WorkEnvironment {
-        val updated =
-            repository.casUpdateState(
-                id =
-                    WorkEnvironmentNode.compositeId(
-                        scope.organizationId,
-                        scope.workstreamId,
-                        environment.environmentId,
-                    ),
-                expectedRevision = expectedRevision,
-                status = environment.lifecycleState.dbValue,
-                payload = serialize(environment),
-                updatedAt = updatedAt,
-            )
+        val updated = repository.casUpdateState(
+            id = WorkEnvironmentNode.compositeId(scope.organizationId, scope.workstreamId, environment.environmentId),
+            expectedRevision = expectedRevision,
+            status = environment.lifecycleState.dbValue,
+            payload = serialize(environment),
+            updatedAt = updatedAt,
+        )
         if (updated == 0L) {
             val existing = findByEnvironmentId(scope, environment.environmentId)
             if (existing != null) {
@@ -94,10 +80,7 @@ class Neo4jWorkEnvironmentRepository(
 
     private fun serialize(environment: WorkEnvironment): String = objectMapper.writeValueAsString(environment)
 
-    private fun WorkEnvironment.toNode(
-        scope: TenantScope,
-        updatedAt: Instant,
-    ): WorkEnvironmentNode =
+    private fun WorkEnvironment.toNode(scope: TenantScope, updatedAt: Instant): WorkEnvironmentNode =
         WorkEnvironmentNode(
             id = WorkEnvironmentNode.compositeId(scope.organizationId, scope.workstreamId, environmentId),
             organizationId = scope.organizationId,

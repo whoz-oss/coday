@@ -1,10 +1,11 @@
 package io.whozoss.factory.workflow.persistence
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.OrganizationScope
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowCodeTransitionRecord
-import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
@@ -15,7 +16,6 @@ import io.whozoss.factory.workflow.domain.workflowException
 import org.springframework.context.annotation.Primary
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
-import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -41,15 +41,12 @@ class Neo4jWorkflowRepository(
     private val archiveGuard: WorkflowDefinitionArchiveGuard,
     private val definitionCreator: WorkflowDefinitionCreator,
 ) : WorkflowRepository {
+
     // ------------------------------------------------------------------
     // Definitions
     // ------------------------------------------------------------------
 
-    override fun findDefinition(
-        scope: OrganizationScope,
-        workflowType: String,
-        version: String,
-    ): WorkflowDefinitionRecord? =
+    override fun findDefinition(scope: OrganizationScope, workflowType: String, version: String): WorkflowDefinitionRecord? =
         definitions
             .findById(WorkflowDefinitionNode.compositeId(scope.organizationId, workflowType, version))
             .orElse(null)
@@ -59,10 +56,7 @@ class Neo4jWorkflowRepository(
         definitions.findAllByOrganization(scope.organizationId).map { it.toDomain(objectMapper) }
 
     @Transactional
-    override fun saveDefinition(
-        scope: OrganizationScope,
-        record: WorkflowDefinitionRecord,
-    ) {
+    override fun saveDefinition(scope: OrganizationScope, record: WorkflowDefinitionRecord) {
         if (!definitionCreator.createIfAbsent(scope, record)) {
             val stored = findDefinition(scope, record.workflowType, record.version)
             if (stored?.status == WorkflowDefinitionStatuses.DEPRECATED) {
@@ -85,11 +79,7 @@ class Neo4jWorkflowRepository(
      * pins it; idempotent on an already archived definition.
      */
     @Transactional
-    override fun archiveDefinition(
-        scope: OrganizationScope,
-        workflowType: String,
-        version: String,
-    ): Boolean {
+    override fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean {
         val state = archiveGuard.lockState(scope.organizationId, workflowType, version) ?: return false
         if (state.status == WorkflowDefinitionStatuses.DEPRECATED) return true
         archiveGuard.assertNoActiveRuns(scope.organizationId, workflowType, version)
@@ -97,11 +87,7 @@ class Neo4jWorkflowRepository(
         return true
     }
 
-    override fun lockDefinitionPins(
-        scope: TenantScope,
-        versions: Map<String, String>,
-        hashes: Map<String, String>,
-    ) {
+    override fun lockDefinitionPins(scope: TenantScope, versions: Map<String, String>, hashes: Map<String, String>) {
         archiveGuard.assertPinsAvailable(scope.organizationId, versions, hashes)
     }
 
@@ -109,25 +95,16 @@ class Neo4jWorkflowRepository(
     // Governed instances
     // ------------------------------------------------------------------
 
-    override fun findInstance(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-    ): WorkflowInstanceRecord? = readInstance(scope, namespaceId, workflowId)
+    override fun findInstance(scope: TenantScope, namespaceId: String, workflowId: String): WorkflowInstanceRecord? =
+        readInstance(scope, namespaceId, workflowId)
 
-    override fun listInstances(
-        scope: TenantScope,
-        namespaceId: String,
-    ): List<WorkflowInstanceRecord> =
+    override fun listInstances(scope: TenantScope, namespaceId: String): List<WorkflowInstanceRecord> =
         instances
             .findAllByScopeAndNamespaceAndStatus(scope.organizationId, scope.workstreamId, namespaceId, "active")
             .map { it.toDomain(objectMapper) }
 
     @Transactional
-    override fun insertInstance(
-        scope: TenantScope,
-        record: WorkflowInstanceRecord,
-    ): WorkflowInstanceRecord {
+    override fun insertInstance(scope: TenantScope, record: WorkflowInstanceRecord): WorkflowInstanceRecord {
         val id = instanceId(scope, record.namespaceId, record.workflowId)
         val existing = instances.findById(id).orElse(null)
         if (existing != null) {
@@ -139,11 +116,8 @@ class Neo4jWorkflowRepository(
         val type = record.instance["workflowType"] as? String
         val version = record.instance["definitionVersion"] as? String
         if (type != null && version != null) {
-            archiveGuard.assertPinsAvailable(
-                scope.organizationId,
-                mapOf(type to version),
-                (record.instance["definitionHash"] as? String)?.let { mapOf(type to it) }.orEmpty(),
-            )
+            archiveGuard.assertPinsAvailable(scope.organizationId, mapOf(type to version),
+                (record.instance["definitionHash"] as? String)?.let { mapOf(type to it) }.orEmpty())
         }
         instances.save(WorkflowInstanceNode.fromDomain(scope, record, objectMapper))
         return readInstance(scope, record.namespaceId, record.workflowId) ?: record
@@ -156,16 +130,15 @@ class Neo4jWorkflowRepository(
         expectedRevision: Int,
         next: WorkflowInstanceRecord,
     ): Boolean {
-        val updated =
-            instances.casUpdateInstance(
-                id = instanceId(scope, namespaceId, workflowId),
-                expectedRevision = expectedRevision,
-                revision = next.revision,
-                status = next.status,
-                instance = objectMapper.writeJson(next.instance),
-                projection = objectMapper.writeJson(next.projection),
-                updatedAt = Instant.now(),
-            )
+        val updated = instances.casUpdateInstance(
+            id = instanceId(scope, namespaceId, workflowId),
+            expectedRevision = expectedRevision,
+            revision = next.revision,
+            status = next.status,
+            instance = objectMapper.writeJson(next.instance),
+            projection = objectMapper.writeJson(next.projection),
+            updatedAt = Instant.now(),
+        )
         return updated > 0
     }
 
@@ -199,39 +172,25 @@ class Neo4jWorkflowRepository(
         return readInstance(scope, namespaceId, workflowId)?.rootCaseId
     }
 
-    override fun incrementAmendmentSeq(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-    ): Long = instances.incrementAmendmentSeq(instanceId(scope, namespaceId, workflowId), Instant.now()) ?: 0L
+    override fun incrementAmendmentSeq(scope: TenantScope, namespaceId: String, workflowId: String): Long =
+        instances.incrementAmendmentSeq(instanceId(scope, namespaceId, workflowId), Instant.now()) ?: 0L
 
-    override fun deleteInstance(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-    ): Boolean {
+    override fun deleteInstance(scope: TenantScope, namespaceId: String, workflowId: String): Boolean {
         val id = instanceId(scope, namespaceId, workflowId)
         if (!instances.existsById(id)) return false
         instances.deleteById(id)
         return true
     }
 
-    private fun readInstance(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-    ): WorkflowInstanceRecord? =
+    private fun readInstance(scope: TenantScope, namespaceId: String, workflowId: String): WorkflowInstanceRecord? =
         instances
             .findById(instanceId(scope, namespaceId, workflowId))
             .orElse(null)
             ?.takeIf { it.organizationId == scope.organizationId && it.workstreamId == scope.workstreamId }
             ?.toDomain(objectMapper)
 
-    private fun instanceId(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-    ): String = WorkflowInstanceNode.compositeId(scope.organizationId, scope.workstreamId, namespaceId, workflowId)
+    private fun instanceId(scope: TenantScope, namespaceId: String, workflowId: String): String =
+        WorkflowInstanceNode.compositeId(scope.organizationId, scope.workstreamId, namespaceId, workflowId)
 
     // ------------------------------------------------------------------
     // Transition logs
@@ -247,34 +206,28 @@ class Neo4jWorkflowRepository(
         toStepId: String,
         payload: Map<String, Any?>,
     ) {
-        val id =
-            WorkflowTransitionNode.compositeId(
-                scope.organizationId,
-                scope.workstreamId,
-                namespaceId,
-                workflowId,
-                transitionId,
-            )
-        val node =
-            WorkflowTransitionNode.fromDomain(
-                scope = scope,
-                namespaceId = namespaceId,
-                workflowId = workflowId,
-                transitionId = transitionId,
-                fromStepId = fromStepId,
-                toStepId = toStepId,
-                eventName = request.requestedStatus,
-                payload = payload,
-                objectMapper = objectMapper,
-            )
+        val id = WorkflowTransitionNode.compositeId(
+            scope.organizationId,
+            scope.workstreamId,
+            namespaceId,
+            workflowId,
+            transitionId,
+        )
+        val node = WorkflowTransitionNode.fromDomain(
+            scope = scope,
+            namespaceId = namespaceId,
+            workflowId = workflowId,
+            transitionId = transitionId,
+            fromStepId = fromStepId,
+            toStepId = toStepId,
+            eventName = request.requestedStatus,
+            payload = payload,
+            objectMapper = objectMapper,
+        )
         transitionAppender.appendIfAbsent(node)
     }
 
-    override fun listTransitionTimestamps(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-    ): List<String> =
+    override fun listTransitionTimestamps(scope: TenantScope, namespaceId: String, workflowId: String): List<String> =
         transitions
             .findAllByInstance(scope.organizationId, scope.workstreamId, namespaceId, workflowId)
             .map { it.createdAt.toString() }
@@ -292,39 +245,31 @@ class Neo4jWorkflowRepository(
             .findAllByInstance(scope.organizationId, scope.workstreamId, namespaceId, workflowId)
             .map { it.toDomain(objectMapper) }
 
-    override fun findStepStatesByStatus(
-        status: String,
-        limit: Int,
-    ): List<ScopedStepState> =
+    override fun findStepStatesByStatus(status: String, limit: Int): List<ScopedStepState> =
         stepStates.findAllByStatus(status, limit.coerceIn(1, 1_000)).map {
             ScopedStepState(TenantScope(it.organizationId, it.workstreamId), it.toDomain(objectMapper))
         }
 
-    override fun upsertStepState(
-        scope: TenantScope,
-        record: WorkflowStepStateRecord,
-    ): WorkflowStepStateRecord {
-        val id =
-            WorkflowStepStateNode.compositeId(
-                scope.organizationId,
-                scope.workstreamId,
-                record.namespaceId,
-                record.workflowId,
-                record.stepId,
-            )
+    override fun upsertStepState(scope: TenantScope, record: WorkflowStepStateRecord): WorkflowStepStateRecord {
+        val id = WorkflowStepStateNode.compositeId(
+            scope.organizationId,
+            scope.workstreamId,
+            record.namespaceId,
+            record.workflowId,
+            record.stepId,
+        )
         val existing = stepStates.findById(id).orElse(null)
         val now = Instant.now()
-        val node =
-            if (existing == null) {
-                WorkflowStepStateNode.fromDomain(scope, record, revision = 1, objectMapper = objectMapper)
-            } else {
-                existing.copy(
-                    status = record.status,
-                    payload = objectMapper.writeJson(record.payload),
-                    revision = existing.revision + 1,
-                    updatedAt = now,
-                )
-            }
+        val node = if (existing == null) {
+            WorkflowStepStateNode.fromDomain(scope, record, revision = 1, objectMapper = objectMapper)
+        } else {
+            existing.copy(
+                status = record.status,
+                payload = objectMapper.writeJson(record.payload),
+                revision = existing.revision + 1,
+                updatedAt = now,
+            )
+        }
         stepStates.save(node)
         return node.toDomain(objectMapper)
     }
@@ -340,14 +285,13 @@ class Neo4jWorkflowRepository(
         payload: Map<String, Any?>,
     ): Boolean =
         stepStates.replaceIfUnchanged(
-            id =
-                WorkflowStepStateNode.compositeId(
-                    scope.organizationId,
-                    scope.workstreamId,
-                    namespaceId,
-                    workflowId,
-                    stepId,
-                ),
+            id = WorkflowStepStateNode.compositeId(
+                scope.organizationId,
+                scope.workstreamId,
+                namespaceId,
+                workflowId,
+                stepId,
+            ),
             expectedRevision = expectedRevision,
             expectedStatuses = expectedStatuses,
             status = status,
@@ -385,14 +329,13 @@ class Neo4jWorkflowRepository(
         payload: Map<String, Any?>,
     ): Boolean =
         stepStates.casUpdateStatus(
-            id =
-                WorkflowStepStateNode.compositeId(
-                    scope.organizationId,
-                    scope.workstreamId,
-                    namespaceId,
-                    workflowId,
-                    stepId,
-                ),
+            id = WorkflowStepStateNode.compositeId(
+                scope.organizationId,
+                scope.workstreamId,
+                namespaceId,
+                workflowId,
+                stepId,
+            ),
             expectedRevision = expectedRevision,
             status = nextStatus,
             payload = objectMapper.writeJson(payload),
@@ -408,14 +351,13 @@ class Neo4jWorkflowRepository(
         payload: Map<String, Any?>,
     ): Boolean =
         stepStates.casClaimStep(
-            id =
-                WorkflowStepStateNode.compositeId(
-                    scope.organizationId,
-                    scope.workstreamId,
-                    namespaceId,
-                    workflowId,
-                    stepId,
-                ),
+            id = WorkflowStepStateNode.compositeId(
+                scope.organizationId,
+                scope.workstreamId,
+                namespaceId,
+                workflowId,
+                stepId,
+            ),
             fromStatuses = fromStatuses,
             status = "running",
             payload = objectMapper.writeJson(payload),
@@ -428,14 +370,13 @@ class Neo4jWorkflowRepository(
         workflowId: String,
         record: WorkflowCodeTransitionRecord,
     ) {
-        val id =
-            WorkflowCodeTransitionNode.compositeId(
-                scope.organizationId,
-                scope.workstreamId,
-                namespaceId,
-                workflowId,
-                record.codeTransitionId,
-            )
+        val id = WorkflowCodeTransitionNode.compositeId(
+            scope.organizationId,
+            scope.workstreamId,
+            namespaceId,
+            workflowId,
+            record.codeTransitionId,
+        )
         if (codeTransitions.existsById(id)) return
         codeTransitions.save(
             WorkflowCodeTransitionNode.fromDomain(scope, namespaceId, workflowId, record, objectMapper),
@@ -459,7 +400,8 @@ class Neo4jWorkflowRepository(
         scope: TenantScope,
         namespaceId: String,
         workflowId: String,
-    ): WorkflowProjectionRecord? = readProjection(scope, namespaceId, workflowId)
+    ): WorkflowProjectionRecord? =
+        readProjection(scope, namespaceId, workflowId)
 
     override fun listProjections(
         scope: TenantScope,
@@ -472,7 +414,8 @@ class Neo4jWorkflowRepository(
                 scope.workstreamId,
                 namespaceId?.takeIf { it.isNotBlank() },
                 lifecycleState,
-            ).map { it.toDomain(objectMapper) }
+            )
+            .map { it.toDomain(objectMapper) }
 
     @Transactional
     override fun publishProjection(
@@ -522,12 +465,7 @@ class Neo4jWorkflowRepository(
                 displayTitle = existing.displayTitle,
             ),
         )
-        return ProjectionPublishResult.Changed(
-            record.copy(
-                revision = nextRevision,
-                displayTitle = existing.displayTitle,
-            ),
-        )
+        return ProjectionPublishResult.Changed(record.copy(revision = nextRevision, displayTitle = existing.displayTitle))
     }
 
     override fun setProjectionLifecycle(
@@ -556,31 +494,20 @@ class Neo4jWorkflowRepository(
             updatedAt = Instant.now(),
         ) > 0
 
-    override fun deleteProjectionLifecycle(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-    ): Boolean {
+    override fun deleteProjectionLifecycle(scope: TenantScope, namespaceId: String, workflowId: String): Boolean {
         val id = projectionId(scope, namespaceId, workflowId)
         if (!projections.existsById(id)) return false
         projections.deleteById(id)
         return true
     }
 
-    private fun readProjection(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-    ): WorkflowProjectionRecord? =
+    private fun readProjection(scope: TenantScope, namespaceId: String, workflowId: String): WorkflowProjectionRecord? =
         projections
             .findById(projectionId(scope, namespaceId, workflowId))
             .orElse(null)
             ?.takeIf { it.organizationId == scope.organizationId && it.workstreamId == scope.workstreamId }
             ?.toDomain(objectMapper)
 
-    private fun projectionId(
-        scope: TenantScope,
-        namespaceId: String,
-        workflowId: String,
-    ): String = WorkflowProjectionNode.compositeId(scope.organizationId, scope.workstreamId, namespaceId, workflowId)
+    private fun projectionId(scope: TenantScope, namespaceId: String, workflowId: String): String =
+        WorkflowProjectionNode.compositeId(scope.organizationId, scope.workstreamId, namespaceId, workflowId)
 }

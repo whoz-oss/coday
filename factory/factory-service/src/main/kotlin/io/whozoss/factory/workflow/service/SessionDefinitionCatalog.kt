@@ -1,5 +1,6 @@
 package io.whozoss.factory.workflow.service
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.sdk.spi.FactoryFlowCatalogContributor
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
@@ -13,7 +14,6 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import tools.jackson.databind.ObjectMapper
 
 /**
  * Classpath + PF4J plugin catalogue of the declarative session definitions
@@ -31,15 +31,15 @@ class SessionDefinitionCatalog(
     private val objectMapper: ObjectMapper,
     private val pluginManager: PluginManager? = null,
 ) {
+
     /** All bundled and plugin-contributed declarative definitions. */
     fun load(): List<WorkflowDefinitionRecord> {
         val resolver = PathMatchingResourcePatternResolver(javaClass.classLoader)
         val resources = resolver.getResources("classpath*:sessions/*.json")
-        val bundled =
-            resources.sortedBy { it.filename ?: "" }.map { resource ->
-                val raw = resource.inputStream.use { objectMapper.readValue(it, Any::class.java) }
-                validateAndBuildRecord(raw, "Bundled session definition ${resource.filename}")
-            }
+        val bundled = resources.sortedBy { it.filename ?: "" }.map { resource ->
+            val raw = resource.inputStream.use { objectMapper.readValue(it, Any::class.java) }
+            validateAndBuildRecord(raw, "Bundled session definition ${resource.filename}")
+        }
         val contributed = loadPluginFlows()
         val byKey = LinkedHashMap<Pair<String, String>, WorkflowDefinitionRecord>()
         for (record in bundled) {
@@ -54,9 +54,8 @@ class SessionDefinitionCatalog(
     /** Loads and validates JSON definitions contributed by PF4J [FactoryFlowCatalogContributor] extensions. */
     fun loadPluginFlows(): List<WorkflowDefinitionRecord> {
         val manager = pluginManager ?: return emptyList()
-        val contributors =
-            runCatching { manager.getExtensions(FactoryFlowCatalogContributor::class.java) }
-                .getOrDefault(emptyList())
+        val contributors = runCatching { manager.getExtensions(FactoryFlowCatalogContributor::class.java) }
+            .getOrDefault(emptyList())
         return contributors.flatMap { contributor ->
             contributor.flows().mapIndexed { index, rawJson ->
                 val raw = objectMapper.readValue(rawJson, Any::class.java)
@@ -65,26 +64,18 @@ class SessionDefinitionCatalog(
         }
     }
 
-    private fun validateAndBuildRecord(
-        raw: Any?,
-        sourceLabel: String,
-    ): WorkflowDefinitionRecord =
+    private fun validateAndBuildRecord(raw: Any?, sourceLabel: String): WorkflowDefinitionRecord =
         when (val validation = WorkflowDefinitionValidator.validate(raw)) {
-            is WorkflowDefinitionValidation.Valid -> {
-                WorkflowDefinitionRecord(
-                    workflowType = validation.definition["workflowType"] as String,
-                    version = validation.definition["version"] as String,
-                    definitionHash = hashWorkflowDefinition(validation.definition),
-                    definition = validation.definition,
-                    executionPolicy = executionPolicyOf(validation.definition),
-                )
-            }
-
-            is WorkflowDefinitionValidation.Invalid -> {
-                throw IllegalArgumentException(
-                    "$sourceLabel is invalid: ${validation.error.code} at ${validation.error.path}",
-                )
-            }
+            is WorkflowDefinitionValidation.Valid -> WorkflowDefinitionRecord(
+                workflowType = validation.definition["workflowType"] as String,
+                version = validation.definition["version"] as String,
+                definitionHash = hashWorkflowDefinition(validation.definition),
+                definition = validation.definition,
+                executionPolicy = executionPolicyOf(validation.definition),
+            )
+            is WorkflowDefinitionValidation.Invalid -> throw IllegalArgumentException(
+                "$sourceLabel is invalid: ${validation.error.code} at ${validation.error.path}",
+            )
         }
 }
 
@@ -100,11 +91,8 @@ class WorkflowDefinitionSeeder(
     private val repository: WorkflowRepository,
     private val catalog: SessionDefinitionCatalog,
 ) {
-    fun seed(scope: TenantScope): List<String> =
-        seed(
-            io.whozoss.factory.persistence
-                .OrganizationScope(scope.organizationId),
-        )
+
+    fun seed(scope: TenantScope): List<String> = seed(io.whozoss.factory.persistence.OrganizationScope(scope.organizationId))
 
     /** Registers every bundled definition missing from [scope]; returns the seeded `type@version` keys. */
     @Transactional

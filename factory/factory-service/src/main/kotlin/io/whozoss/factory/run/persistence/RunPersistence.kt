@@ -1,6 +1,7 @@
 package io.whozoss.factory.run.persistence
 
 import com.fasterxml.jackson.core.type.TypeReference
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.run.domain.RunDecisionRecord
 import io.whozoss.factory.run.domain.RunEscalationRecord
@@ -14,7 +15,6 @@ import org.springframework.data.neo4j.repository.query.Query
 import org.springframework.data.repository.query.Param
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
-import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -52,45 +52,31 @@ data class RunNode(
     val createdAt: Instant = Instant.now(),
     val updatedAt: Instant = Instant.now(),
 ) {
-    fun toDomain(mapper: ObjectMapper): RunRecord =
-        RunRecord(
-            namespaceId = namespaceId,
-            runId = runId,
-            runType = runType,
-            selectorVersion = selectorVersion,
-            title = title,
-            ticket = ticket,
-            status = status,
-            revision = revision,
-            domainState = mapper.readValue(domainState, object : TypeReference<LinkedHashMap<String, Any?>>() {}),
-            domainRevision = domainRevision,
-            amendmentSeq = amendmentSeq,
-            rootCaseId = rootCaseId,
-            findings = mapper.readValue(findings, object : TypeReference<List<RunFindingRecord>>() {}),
-            fragments = mapper.readValue(fragments, object : TypeReference<List<RunFragmentRecord>>() {}),
-            loopCounts = mapper.readValue(loopCounts, object : TypeReference<LinkedHashMap<String, Int>>() {}),
-            decisions =
-                mapper.readValue(
-                    decisions,
-                    object : TypeReference<LinkedHashMap<String, RunDecisionRecord>>() {},
-                ),
-            flowVersions = mapper.readValue(flowVersions, object : TypeReference<LinkedHashMap<String, String>>() {}),
-            flowDefinitionHashes =
-                mapper.readValue(
-                    flowDefinitionHashes,
-                    object : TypeReference<LinkedHashMap<String, String>>() {},
-                ),
-            appliedValidationUpdates =
-                mapper.readValue(
-                    appliedValidationUpdates,
-                    object : TypeReference<LinkedHashSet<String>>() {},
-                ),
-            activeEscalation =
-                activeEscalation?.takeIf { it.isNotBlank() }?.let {
-                    mapper.readValue(it, RunEscalationRecord::class.java)
-                },
-            maxTotalFragments = maxTotalFragments,
-        )
+    fun toDomain(mapper: ObjectMapper): RunRecord = RunRecord(
+        namespaceId = namespaceId,
+        runId = runId,
+        runType = runType,
+        selectorVersion = selectorVersion,
+        title = title,
+        ticket = ticket,
+        status = status,
+        revision = revision,
+        domainState = mapper.readValue(domainState, object : TypeReference<LinkedHashMap<String, Any?>>() {}),
+        domainRevision = domainRevision,
+        amendmentSeq = amendmentSeq,
+        rootCaseId = rootCaseId,
+        findings = mapper.readValue(findings, object : TypeReference<List<RunFindingRecord>>() {}),
+        fragments = mapper.readValue(fragments, object : TypeReference<List<RunFragmentRecord>>() {}),
+        loopCounts = mapper.readValue(loopCounts, object : TypeReference<LinkedHashMap<String, Int>>() {}),
+        decisions = mapper.readValue(decisions, object : TypeReference<LinkedHashMap<String, RunDecisionRecord>>() {}),
+        flowVersions = mapper.readValue(flowVersions, object : TypeReference<LinkedHashMap<String, String>>() {}),
+        flowDefinitionHashes = mapper.readValue(flowDefinitionHashes, object : TypeReference<LinkedHashMap<String, String>>() {}),
+        appliedValidationUpdates = mapper.readValue(appliedValidationUpdates, object : TypeReference<LinkedHashSet<String>>() {}),
+        activeEscalation = activeEscalation?.takeIf { it.isNotBlank() }?.let {
+            mapper.readValue(it, RunEscalationRecord::class.java)
+        },
+        maxTotalFragments = maxTotalFragments,
+    )
 
     companion object {
         fun compositeId(
@@ -106,43 +92,42 @@ data class RunNode(
             mapper: ObjectMapper,
             createdAt: Instant = Instant.now(),
             updatedAt: Instant = Instant.now(),
-        ): RunNode =
-            RunNode(
-                id = compositeId(scope.organizationId, scope.workstreamId, record.namespaceId, record.runId),
-                organizationId = scope.organizationId,
-                workstreamId = scope.workstreamId,
-                namespaceId = record.namespaceId,
-                runId = record.runId,
-                runType = record.runType,
-                selectorVersion = record.selectorVersion,
-                title = record.title,
-                ticket = record.ticket,
-                status = record.status,
-                revision = record.revision,
-                domainState = mapper.writeValueAsString(record.domainState),
-                domainRevision = record.domainRevision,
-                amendmentSeq = record.amendmentSeq,
-                rootCaseId = record.rootCaseId,
-                findings = mapper.writeValueAsString(record.findings),
-                fragments = mapper.writeValueAsString(record.fragments),
-                loopCounts = mapper.writeValueAsString(record.loopCounts),
-                decisions = mapper.writeValueAsString(record.decisions),
-                flowVersions = mapper.writeValueAsString(record.flowVersions),
-                flowDefinitionHashes = mapper.writeValueAsString(record.flowDefinitionHashes),
-                appliedValidationUpdates = mapper.writeValueAsString(record.appliedValidationUpdates),
-                activeEscalation = record.activeEscalation?.let { mapper.writeValueAsString(it) },
-                maxTotalFragments = record.maxTotalFragments,
-                pinnedDefinitions =
-                    record.flowVersions.entries
-                        .filter { it.key.isNotBlank() && it.value.isNotBlank() }
-                        .map { "${it.key}@${it.value}" },
-                createdAt = createdAt,
-                updatedAt = updatedAt,
-            )
+        ): RunNode = RunNode(
+            id = compositeId(scope.organizationId, scope.workstreamId, record.namespaceId, record.runId),
+            organizationId = scope.organizationId,
+            workstreamId = scope.workstreamId,
+            namespaceId = record.namespaceId,
+            runId = record.runId,
+            runType = record.runType,
+            selectorVersion = record.selectorVersion,
+            title = record.title,
+            ticket = record.ticket,
+            status = record.status,
+            revision = record.revision,
+            domainState = mapper.writeValueAsString(record.domainState),
+            domainRevision = record.domainRevision,
+            amendmentSeq = record.amendmentSeq,
+            rootCaseId = record.rootCaseId,
+            findings = mapper.writeValueAsString(record.findings),
+            fragments = mapper.writeValueAsString(record.fragments),
+            loopCounts = mapper.writeValueAsString(record.loopCounts),
+            decisions = mapper.writeValueAsString(record.decisions),
+            flowVersions = mapper.writeValueAsString(record.flowVersions),
+            flowDefinitionHashes = mapper.writeValueAsString(record.flowDefinitionHashes),
+            appliedValidationUpdates = mapper.writeValueAsString(record.appliedValidationUpdates),
+            activeEscalation = record.activeEscalation?.let { mapper.writeValueAsString(it) },
+            maxTotalFragments = record.maxTotalFragments,
+            pinnedDefinitions = record.flowVersions.entries
+                .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+                .map { "${it.key}@${it.value}" },
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+        )
     }
 }
 
 interface SpringDataNeo4jRunRepository : Neo4jRepository<RunNode, String> {
+
     @Query(
         """
         MATCH (r:FactoryRun)
@@ -223,36 +208,11 @@ interface SpringDataNeo4jRunRepository : Neo4jRepository<RunNode, String> {
  * Persistence port for parent [RunRecord] entities.
  */
 interface RunRepository {
-    fun find(
-        scope: TenantScope,
-        namespaceId: String,
-        runId: String,
-    ): RunRecord?
-
-    fun list(
-        scope: TenantScope,
-        namespaceId: String? = null,
-    ): List<RunRecord>
-
-    fun insert(
-        scope: TenantScope,
-        record: RunRecord,
-    ): RunRecord
-
-    fun update(
-        scope: TenantScope,
-        namespaceId: String,
-        runId: String,
-        expectedRevision: Int,
-        next: RunRecord,
-    ): Boolean
-
-    fun reserveRootCase(
-        scope: TenantScope,
-        namespaceId: String,
-        runId: String,
-        candidateRootCaseId: String,
-    ): String?
+    fun find(scope: TenantScope, namespaceId: String, runId: String): RunRecord?
+    fun list(scope: TenantScope, namespaceId: String? = null): List<RunRecord>
+    fun insert(scope: TenantScope, record: RunRecord): RunRecord
+    fun update(scope: TenantScope, namespaceId: String, runId: String, expectedRevision: Int, next: RunRecord): Boolean
+    fun reserveRootCase(scope: TenantScope, namespaceId: String, runId: String, candidateRootCaseId: String): String?
 }
 
 @Repository
@@ -260,30 +220,19 @@ class Neo4jRunRepository(
     private val runs: SpringDataNeo4jRunRepository,
     private val objectMapper: ObjectMapper,
 ) : RunRepository {
-    override fun find(
-        scope: TenantScope,
-        namespaceId: String,
-        runId: String,
-    ): RunRecord? =
-        runs
-            .findById(RunNode.compositeId(scope.organizationId, scope.workstreamId, namespaceId, runId))
+
+    override fun find(scope: TenantScope, namespaceId: String, runId: String): RunRecord? =
+        runs.findById(RunNode.compositeId(scope.organizationId, scope.workstreamId, namespaceId, runId))
             .orElse(null)
             ?.takeIf { it.organizationId == scope.organizationId && it.workstreamId == scope.workstreamId }
             ?.toDomain(objectMapper)
 
-    override fun list(
-        scope: TenantScope,
-        namespaceId: String?,
-    ): List<RunRecord> =
-        runs
-            .findAllByScope(scope.organizationId, scope.workstreamId, namespaceId?.takeIf { it.isNotBlank() })
+    override fun list(scope: TenantScope, namespaceId: String?): List<RunRecord> =
+        runs.findAllByScope(scope.organizationId, scope.workstreamId, namespaceId?.takeIf { it.isNotBlank() })
             .map { it.toDomain(objectMapper) }
 
     @Transactional
-    override fun insert(
-        scope: TenantScope,
-        record: RunRecord,
-    ): RunRecord {
+    override fun insert(scope: TenantScope, record: RunRecord): RunRecord {
         val id = RunNode.compositeId(scope.organizationId, scope.workstreamId, record.namespaceId, record.runId)
         val existing = runs.findById(id).orElse(null)
         if (existing != null) {
@@ -302,30 +251,28 @@ class Neo4jRunRepository(
         next: RunRecord,
     ): Boolean {
         val id = RunNode.compositeId(scope.organizationId, scope.workstreamId, namespaceId, runId)
-        val count =
-            runs.casUpdateRun(
-                id = id,
-                expectedRevision = expectedRevision,
-                revision = next.revision,
-                status = next.status,
-                domainState = objectMapper.writeValueAsString(next.domainState),
-                domainRevision = next.domainRevision,
-                amendmentSeq = next.amendmentSeq,
-                rootCaseId = next.rootCaseId,
-                findings = objectMapper.writeValueAsString(next.findings),
-                fragments = objectMapper.writeValueAsString(next.fragments),
-                loopCounts = objectMapper.writeValueAsString(next.loopCounts),
-                decisions = objectMapper.writeValueAsString(next.decisions),
-                flowVersions = objectMapper.writeValueAsString(next.flowVersions),
-                flowDefinitionHashes = objectMapper.writeValueAsString(next.flowDefinitionHashes),
-                pinnedDefinitions =
-                    next.flowVersions.entries
-                        .filter { it.key.isNotBlank() && it.value.isNotBlank() }
-                        .map { "${it.key}@${it.value}" },
-                appliedValidationUpdates = objectMapper.writeValueAsString(next.appliedValidationUpdates),
-                activeEscalation = next.activeEscalation?.let { objectMapper.writeValueAsString(it) },
-                updatedAt = Instant.now(),
-            )
+        val count = runs.casUpdateRun(
+            id = id,
+            expectedRevision = expectedRevision,
+            revision = next.revision,
+            status = next.status,
+            domainState = objectMapper.writeValueAsString(next.domainState),
+            domainRevision = next.domainRevision,
+            amendmentSeq = next.amendmentSeq,
+            rootCaseId = next.rootCaseId,
+            findings = objectMapper.writeValueAsString(next.findings),
+            fragments = objectMapper.writeValueAsString(next.fragments),
+            loopCounts = objectMapper.writeValueAsString(next.loopCounts),
+            decisions = objectMapper.writeValueAsString(next.decisions),
+            flowVersions = objectMapper.writeValueAsString(next.flowVersions),
+            flowDefinitionHashes = objectMapper.writeValueAsString(next.flowDefinitionHashes),
+            pinnedDefinitions = next.flowVersions.entries
+                .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+                .map { "${it.key}@${it.value}" },
+            appliedValidationUpdates = objectMapper.writeValueAsString(next.appliedValidationUpdates),
+            activeEscalation = next.activeEscalation?.let { objectMapper.writeValueAsString(it) },
+            updatedAt = Instant.now(),
+        )
         return count > 0
     }
 

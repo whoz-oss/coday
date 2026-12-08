@@ -1,10 +1,10 @@
 package io.whozoss.factory.workflow.persistence
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import org.springframework.data.neo4j.core.schema.Id
 import org.springframework.data.neo4j.core.schema.Node
-import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -33,19 +33,18 @@ data class WorkflowEvidenceNode(
     val idempotencyKey: String? = null,
     val createdAt: Instant = Instant.now(),
 ) {
-    fun toDomain(objectMapper: ObjectMapper): WorkflowEvidenceItem =
-        WorkflowEvidenceItem(
-            evidenceId = evidenceId,
-            namespaceId = namespaceId,
-            workflowId = workflowId,
-            stepId = stepId,
-            kind = kind,
-            outcome = outcome,
-            source = objectMapper.readJsonMapOrNull(source),
-            facts = objectMapper.readJsonMap(facts),
-            idempotencyKey = idempotencyKey,
-            createdAt = createdAt.toString(),
-        )
+    fun toDomain(objectMapper: ObjectMapper): WorkflowEvidenceItem = WorkflowEvidenceItem(
+        evidenceId = evidenceId,
+        namespaceId = namespaceId,
+        workflowId = workflowId,
+        stepId = stepId,
+        kind = kind,
+        outcome = outcome,
+        source = objectMapper.readJsonMapOrNull(source),
+        facts = objectMapper.readJsonMap(facts),
+        idempotencyKey = idempotencyKey,
+        createdAt = createdAt.toString(),
+    )
 
     companion object {
         fun compositeId(
@@ -62,20 +61,19 @@ data class WorkflowEvidenceNode(
             workflowId: String,
             item: WorkflowEvidenceItem,
             objectMapper: ObjectMapper,
-        ): WorkflowEvidenceNode =
-            WorkflowEvidenceNode(
-                id = compositeId(scope.organizationId, scope.workstreamId, namespaceId, workflowId, item.evidenceId),
-                organizationId = scope.organizationId,
-                workstreamId = scope.workstreamId,
-                namespaceId = namespaceId,
-                workflowId = workflowId,
-                evidenceId = item.evidenceId,
-                stepId = item.stepId,
-                kind = item.kind,
-                outcome = item.outcome,
-                source = item.source?.let { objectMapper.writeJson(it) },
-                facts = objectMapper.writeJson(item.facts),
-                idempotencyKey = item.idempotencyKey,
-            )
+        ): WorkflowEvidenceNode = WorkflowEvidenceNode(
+            id = compositeId(scope.organizationId, scope.workstreamId, namespaceId, workflowId, item.evidenceId),
+            organizationId = scope.organizationId,
+            workstreamId = scope.workstreamId,
+            namespaceId = namespaceId,
+            workflowId = workflowId,
+            evidenceId = item.evidenceId,
+            stepId = item.stepId,
+            kind = item.kind,
+            outcome = item.outcome,
+            source = item.source?.let { objectMapper.writeJson(it) },
+            facts = objectMapper.writeJson(item.facts),
+            idempotencyKey = item.idempotencyKey,
+        )
     }
 }

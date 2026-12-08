@@ -1,7 +1,7 @@
 package io.whozoss.factory.verification.manifest
 
-import tools.jackson.databind.JsonNode
-import tools.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -18,6 +18,7 @@ import java.nio.file.Path
  * because the manifest is a trust boundary.
  */
 object VerificationManifestParser {
+
     private val MAPPER = ObjectMapper()
 
     private const val ROOT_FIELDS = "schemaVersion, verifications"
@@ -40,29 +41,24 @@ object VerificationManifestParser {
                 "No verification manifest at $path (expected a whitelist at $VERIFICATION_MANIFEST_RELATIVE_PATH).",
             )
         }
-        val json =
-            try {
-                Files.readString(path, StandardCharsets.UTF_8)
-            } catch (e: IOException) {
-                throw VerificationManifestException(
-                    VERIFICATION_MANIFEST_INVALID,
-                    "Unreadable verification manifest at $path: ${e.message}",
-                )
-            }
+        val json = try {
+            Files.readString(path, StandardCharsets.UTF_8)
+        } catch (e: IOException) {
+            throw VerificationManifestException(
+                VERIFICATION_MANIFEST_INVALID,
+                "Unreadable verification manifest at $path: ${e.message}",
+            )
+        }
         return parse(json)
     }
 
     /** Parses a manifest from raw JSON text. */
     fun parse(json: String): VerificationManifest {
-        val root =
-            try {
-                MAPPER.readTree(json)
-            } catch (e: Exception) {
-                throw VerificationManifestException(
-                    VERIFICATION_MANIFEST_INVALID,
-                    "Invalid verification manifest JSON: ${e.message}",
-                )
-            }
+        val root = try {
+            MAPPER.readTree(json)
+        } catch (e: Exception) {
+            throw VerificationManifestException(VERIFICATION_MANIFEST_INVALID, "Invalid verification manifest JSON: ${e.message}")
+        }
         if (root == null || !root.isObject) {
             throw invalid("The manifest root must be a JSON object with fields: $ROOT_FIELDS.")
         }
@@ -94,19 +90,14 @@ object VerificationManifestParser {
         return VerificationManifest(schemaVersion = schemaVersion, verifications = entries)
     }
 
-    private fun parseEntry(
-        name: String,
-        node: JsonNode?,
-    ): VerificationEntry {
+    private fun parseEntry(name: String, node: JsonNode?): VerificationEntry {
         if (node == null || !node.isObject) {
             throw invalid("Verification '$name' must be an object with a 'command' and an optional 'timeoutMs'.")
         }
         val fields = node.fieldNames().asSequence().toList()
         val unknown = fields.filter { it != "command" && it != "timeoutMs" }
         if (unknown.isNotEmpty()) {
-            throw invalid(
-                "Verification '$name' has unknown field(s) ${unknown.joinToString(", ")}; only 'command' and 'timeoutMs' are allowed.",
-            )
+            throw invalid("Verification '$name' has unknown field(s) ${unknown.joinToString(", ")}; only 'command' and 'timeoutMs' are allowed.")
         }
 
         val commandNode = node.get("command")
@@ -115,12 +106,11 @@ object VerificationManifestParser {
         }
 
         val timeoutNode = node.get("timeoutMs")
-        val timeoutMs =
-            when {
-                timeoutNode == null || timeoutNode.isNull -> null
-                timeoutNode.isIntegralNumber && timeoutNode.asLong() > 0 -> timeoutNode.asLong()
-                else -> throw invalid("Verification '$name' has an invalid 'timeoutMs'; expected a positive integer.")
-            }
+        val timeoutMs = when {
+            timeoutNode == null || timeoutNode.isNull -> null
+            timeoutNode.isIntegralNumber && timeoutNode.asLong() > 0 -> timeoutNode.asLong()
+            else -> throw invalid("Verification '$name' has an invalid 'timeoutMs'; expected a positive integer.")
+        }
 
         return VerificationEntry(command = commandNode.asText(), timeoutMs = timeoutMs)
     }

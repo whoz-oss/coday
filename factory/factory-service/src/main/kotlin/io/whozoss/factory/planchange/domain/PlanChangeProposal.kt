@@ -1,7 +1,7 @@
 package io.whozoss.factory.planchange.domain
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.planchange.persistence.PlanChangeProposalNode
-import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -61,20 +61,18 @@ fun PlanChangeProposal.toNode(requestHash: String): PlanChangeProposalNode =
         summary = summary,
         proposalType = proposalType.wireValue,
         affectedStepIds = affectedStepIds,
-        dependencyChangesJson =
-            planChangeJson.writeValueAsString(
-                proposedDependencyChanges.map {
-                    linkedMapOf("op" to it.op.wireValue, "fromStepId" to it.fromStepId, "toStepId" to it.toStepId)
-                },
-            ),
-        scopeChangesJson =
-            proposedScopeChanges?.let { changes ->
-                planChangeJson.writeValueAsString(
-                    changes.map {
-                        linkedMapOf("op" to it.op.wireValue, "target" to it.target, "detail" to it.detail)
-                    },
-                )
+        dependencyChangesJson = planChangeJson.writeValueAsString(
+            proposedDependencyChanges.map {
+                linkedMapOf("op" to it.op.wireValue, "fromStepId" to it.fromStepId, "toStepId" to it.toStepId)
             },
+        ),
+        scopeChangesJson = proposedScopeChanges?.let { changes ->
+            planChangeJson.writeValueAsString(
+                changes.map {
+                    linkedMapOf("op" to it.op.wireValue, "target" to it.target, "detail" to it.detail)
+                },
+            )
+        },
         evidenceRefs = evidenceRefs,
         idempotencyKey = idempotencyKey,
         requestHash = requestHash,
@@ -97,9 +95,8 @@ fun PlanChangeProposalNode.toDomain(): PlanChangeProposal =
         expectedRevision = expectedRevision,
         reasonCode = reasonCode,
         summary = summary,
-        proposalType =
-            PlanChangeProposalType.parse(proposalType)
-                ?: throw IllegalStateException("Unknown plan change proposal type: $proposalType"),
+        proposalType = PlanChangeProposalType.parse(proposalType)
+            ?: throw IllegalStateException("Unknown plan change proposal type: $proposalType"),
         affectedStepIds = affectedStepIds,
         proposedDependencyChanges = parseDependencyChanges(dependencyChangesJson),
         proposedScopeChanges = scopeChangesJson?.let { parseScopeChanges(it) },
@@ -116,27 +113,22 @@ fun PlanChangeProposalNode.toDomain(): PlanChangeProposal =
 private fun parseDependencyChanges(json: String): List<DependencyChange> =
     planChangeJson.readTree(json).takeIf { it.isArray }?.map { entry ->
         DependencyChange(
-            op =
-                DependencyOp.parse(entry.get("op")?.asText())
-                    ?: throw IllegalStateException("Unknown dependency op in $json"),
-            fromStepId =
-                entry.get("fromStepId")?.asText()
-                    ?: throw IllegalStateException("Missing fromStepId in $json"),
-            toStepId =
-                entry.get("toStepId")?.asText()
-                    ?: throw IllegalStateException("Missing toStepId in $json"),
+            op = DependencyOp.parse(entry.get("op")?.asText())
+                ?: throw IllegalStateException("Unknown dependency op in $json"),
+            fromStepId = entry.get("fromStepId")?.asText()
+                ?: throw IllegalStateException("Missing fromStepId in $json"),
+            toStepId = entry.get("toStepId")?.asText()
+                ?: throw IllegalStateException("Missing toStepId in $json"),
         )
     } ?: throw IllegalStateException("Corrupt dependency changes payload: $json")
 
 private fun parseScopeChanges(json: String): List<ScopeChange> =
     planChangeJson.readTree(json).takeIf { it.isArray }?.map { entry ->
         ScopeChange(
-            op =
-                ScopeChangeOp.parse(entry.get("op")?.asText())
-                    ?: throw IllegalStateException("Unknown scope change op in $json"),
-            target =
-                entry.get("target")?.asText()
-                    ?: throw IllegalStateException("Missing target in $json"),
+            op = ScopeChangeOp.parse(entry.get("op")?.asText())
+                ?: throw IllegalStateException("Unknown scope change op in $json"),
+            target = entry.get("target")?.asText()
+                ?: throw IllegalStateException("Missing target in $json"),
             detail = entry.get("detail")?.takeIf { it.isTextual }?.asText(),
         )
     } ?: throw IllegalStateException("Corrupt scope changes payload: $json")

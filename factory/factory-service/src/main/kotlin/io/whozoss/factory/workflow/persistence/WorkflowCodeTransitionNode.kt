@@ -1,10 +1,10 @@
 package io.whozoss.factory.workflow.persistence
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowCodeTransitionRecord
 import org.springframework.data.neo4j.core.schema.Id
 import org.springframework.data.neo4j.core.schema.Node
-import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -29,15 +29,14 @@ data class WorkflowCodeTransitionNode(
     val payload: String = "{}",
     val createdAt: Instant = Instant.now(),
 ) {
-    fun toDomain(objectMapper: ObjectMapper): WorkflowCodeTransitionRecord =
-        WorkflowCodeTransitionRecord(
-            codeTransitionId = codeTransitionId,
-            stepId = stepId,
-            outcome = outcome,
-            exitCode = exitCode,
-            payload = objectMapper.readJsonMap(payload),
-            createdAt = createdAt.toString(),
-        )
+    fun toDomain(objectMapper: ObjectMapper): WorkflowCodeTransitionRecord = WorkflowCodeTransitionRecord(
+        codeTransitionId = codeTransitionId,
+        stepId = stepId,
+        outcome = outcome,
+        exitCode = exitCode,
+        payload = objectMapper.readJsonMap(payload),
+        createdAt = createdAt.toString(),
+    )
 
     companion object {
         fun compositeId(
@@ -54,25 +53,23 @@ data class WorkflowCodeTransitionNode(
             workflowId: String,
             record: WorkflowCodeTransitionRecord,
             objectMapper: ObjectMapper,
-        ): WorkflowCodeTransitionNode =
-            WorkflowCodeTransitionNode(
-                id =
-                    compositeId(
-                        scope.organizationId,
-                        scope.workstreamId,
-                        namespaceId,
-                        workflowId,
-                        record.codeTransitionId,
-                    ),
-                organizationId = scope.organizationId,
-                workstreamId = scope.workstreamId,
-                namespaceId = namespaceId,
-                workflowId = workflowId,
-                codeTransitionId = record.codeTransitionId,
-                stepId = record.stepId,
-                outcome = record.outcome,
-                exitCode = record.exitCode,
-                payload = objectMapper.writeJson(record.payload),
-            )
+        ): WorkflowCodeTransitionNode = WorkflowCodeTransitionNode(
+            id = compositeId(
+                scope.organizationId,
+                scope.workstreamId,
+                namespaceId,
+                workflowId,
+                record.codeTransitionId,
+            ),
+            organizationId = scope.organizationId,
+            workstreamId = scope.workstreamId,
+            namespaceId = namespaceId,
+            workflowId = workflowId,
+            codeTransitionId = record.codeTransitionId,
+            stepId = record.stepId,
+            outcome = record.outcome,
+            exitCode = record.exitCode,
+            payload = objectMapper.writeJson(record.payload),
+        )
     }
 }

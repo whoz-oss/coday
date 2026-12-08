@@ -1,20 +1,20 @@
 package io.whozoss.factory.workflow.web
 
 import com.fasterxml.jackson.core.type.TypeReference
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.tags.Tag
 import io.whozoss.factory.persistence.OrganizationScope
 import io.whozoss.factory.web.AuthenticatedUser
-import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
-import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionValidation
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionValidator
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.executionPolicyOf
 import io.whozoss.factory.workflow.domain.hashWorkflowDefinition
 import io.whozoss.factory.workflow.domain.workflowException
-import io.whozoss.factory.workflow.persistence.WorkflowDefinitionCreator
 import io.whozoss.factory.workflow.service.WorkflowService
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -25,12 +25,12 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
+import io.whozoss.factory.workflow.persistence.WorkflowDefinitionCreator
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RequestPart
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.multipart.MultipartFile
-import tools.jackson.databind.ObjectMapper
 
 /**
  * Read/write surface of the workflow definition registry.
@@ -46,6 +46,7 @@ class WorkflowDefinitionController(
     private val objectMapper: ObjectMapper,
     private val definitionCreator: WorkflowDefinitionCreator,
 ) {
+
     @GetMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
     @Operation(summary = "List registered workflow definitions. Archived definitions are excluded unless includeDeprecated is true.")
     fun list(
@@ -64,24 +65,13 @@ class WorkflowDefinitionController(
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): WorkflowDataEnvelope<Map<String, Any?>> {
         val caller = resolveWorkflowCaller(user, requireNamespace = false)
-        val definition =
-            service.getDefinition(caller.scope, workflowType, version)
-                ?: throw workflowException(
-                    WorkflowErrorCodes.WORKFLOW_DEFINITION_NOT_FOUND,
-                    "Workflow definition was not found.",
-                )
+        val definition = service.getDefinition(caller.scope, workflowType, version)
+            ?: throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_NOT_FOUND, "Workflow definition was not found.")
         return WorkflowDataEnvelope(definition)
     }
 
-    @PostMapping(
-        path = ["/validate"],
-        consumes = [MediaType.APPLICATION_JSON_VALUE],
-        produces = [MediaType.APPLICATION_JSON_VALUE],
-    )
-    @Operation(
-        operationId = "validate_definition",
-        summary = "Validate a canonical workflow definition without saving or executing it.",
-    )
+    @PostMapping(path = ["/validate"], consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(operationId = "validate_definition", summary = "Validate a canonical workflow definition without saving or executing it.")
     fun validateDefinition(
         @RequestBody(required = false) body: Map<String, Any?>?,
         @Parameter(hidden = true) user: AuthenticatedUser,
@@ -129,24 +119,19 @@ class WorkflowDefinitionController(
                 "Uploaded file is empty.",
             )
         }
-        val body =
-            try {
-                objectMapper.readValue(file.inputStream, object : TypeReference<Map<String, Any?>>() {})
-            } catch (ex: Exception) {
-                throw workflowException(
-                    WorkflowErrorCodes.WORKFLOW_DEFINITION_INVALID,
-                    "Invalid JSON file format: ${ex.message ?: "unreadable content"}",
-                )
-            }
+        val body = try {
+            objectMapper.readValue(file.inputStream, object : TypeReference<Map<String, Any?>>() {})
+        } catch (ex: Exception) {
+            throw workflowException(
+                WorkflowErrorCodes.WORKFLOW_DEFINITION_INVALID,
+                "Invalid JSON file format: ${ex.message ?: "unreadable content"}",
+            )
+        }
         return registerParsedDefinition(caller, body)
     }
 
     @DeleteMapping(path = ["/{workflowType}/{version}"], produces = [MediaType.APPLICATION_JSON_VALUE])
-    @Operation(
-        operationId = "deleteDefinitionWorkflowDefinition",
-        summary = "Archive a workflow definition. Refused while an active workflow uses it or an active parent Run has it in its frozen catalog.",
-        description = "The deleted=true response field is retained for compatibility and means archived, not physically removed.",
-    )
+    @Operation(operationId = "deleteDefinitionWorkflowDefinition", summary = "Archive a workflow definition. Refused while an active workflow uses it or an active parent Run has it in its frozen catalog.", description = "The deleted=true response field is retained for compatibility and means archived, not physically removed.")
     fun archiveDefinition(
         @PathVariable workflowType: String,
         @PathVariable version: String,
@@ -171,15 +156,11 @@ class WorkflowDefinitionController(
         )
     }
 
-    private data class DefinitionCaller(
-        val scope: OrganizationScope,
-    )
+    private data class DefinitionCaller(val scope: OrganizationScope)
 
     // Definitions are organization-owned; no namespace or workstream lookup is performed.
-    private fun resolveWorkflowCaller(
-        user: AuthenticatedUser,
-        requireNamespace: Boolean,
-    ): DefinitionCaller = DefinitionCaller(OrganizationScope(user.organizationId))
+    private fun resolveWorkflowCaller(user: AuthenticatedUser, requireNamespace: Boolean): DefinitionCaller =
+        DefinitionCaller(OrganizationScope(user.organizationId))
 
     /** Validates, canonicalizes and persists a parsed definition payload. */
     private fun registerParsedDefinition(

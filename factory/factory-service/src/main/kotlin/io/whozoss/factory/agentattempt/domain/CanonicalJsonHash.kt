@@ -1,7 +1,7 @@
 package io.whozoss.factory.agentattempt.domain
 
-import tools.jackson.databind.JsonNode
-import tools.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
 import java.security.MessageDigest
 
 /**
@@ -25,32 +25,30 @@ import java.security.MessageDigest
  * compared in constant time.
  */
 object CanonicalJsonHash {
+
     private val mapper = ObjectMapper()
 
     private val SAFE_ID = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
     private val BRIEF_HASH = Regex("^sha256:[0-9a-f]{64}$")
 
     /** Recursively canonicalized node: sorted object keys, ordered arrays, preserved nulls. */
-    fun canonicalize(node: JsonNode): JsonNode =
-        when {
-            node.isObject -> {
-                val sorted = mapper.createObjectNode()
-                node.fieldNames().asSequence().sorted().forEach { key ->
-                    sorted.set<JsonNode>(key, canonicalize(node.get(key)))
-                }
-                sorted
+    fun canonicalize(node: JsonNode): JsonNode = when {
+        node.isObject -> {
+            val sorted = mapper.createObjectNode()
+            node.fieldNames().asSequence().sorted().forEach { key ->
+                sorted.set<JsonNode>(key, canonicalize(node.get(key)))
             }
-
-            node.isArray -> {
-                val array = mapper.createArrayNode()
-                node.forEach { entry -> array.add(canonicalize(entry)) }
-                array
-            }
-
-            else -> {
-                node
-            }
+            sorted
         }
+
+        node.isArray -> {
+            val array = mapper.createArrayNode()
+            node.forEach { entry -> array.add(canonicalize(entry)) }
+            array
+        }
+
+        else -> node
+    }
 
     /** Compact canonical JSON of the recursively key-sorted node. */
     fun canonicalJson(node: JsonNode): String = mapper.writeValueAsString(canonicalize(node))
@@ -68,10 +66,8 @@ object CanonicalJsonHash {
     fun hash(node: JsonNode): String = sha256(canonicalJson(node))
 
     /** Constant-time comparison of two strings, false on any mismatch. */
-    fun safeEqual(
-        left: String,
-        right: String,
-    ): Boolean = MessageDigest.isEqual(left.toByteArray(Charsets.UTF_8), right.toByteArray(Charsets.UTF_8))
+    fun safeEqual(left: String, right: String): Boolean =
+        MessageDigest.isEqual(left.toByteArray(Charsets.UTF_8), right.toByteArray(Charsets.UTF_8))
 
     /** True when [value] matches the factory safe-identifier grammar. */
     fun isSafeId(value: String?): Boolean = value != null && SAFE_ID.matches(value)

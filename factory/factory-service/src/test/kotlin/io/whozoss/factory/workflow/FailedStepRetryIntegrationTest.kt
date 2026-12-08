@@ -1,5 +1,6 @@
 package io.whozoss.factory.workflow
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
@@ -17,13 +18,13 @@ import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.workflow.domain.CanonicalHash
 import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
-import io.whozoss.factory.workflow.domain.WorkflowDefinitionValidation
-import io.whozoss.factory.workflow.domain.WorkflowDefinitionValidator
-import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowException
-import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
+import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowProjectionRecord
 import io.whozoss.factory.workflow.domain.WorkflowStartCommand
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionValidation
+import io.whozoss.factory.workflow.domain.WorkflowDefinitionValidator
+import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowStatuses
 import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
 import io.whozoss.factory.workflow.domain.hashWorkflowDefinition
@@ -60,7 +61,6 @@ import org.springframework.http.ResponseEntity
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource
 import org.springframework.transaction.interceptor.TransactionInterceptor
-import tools.jackson.databind.ObjectMapper
 
 /**
  * Real-Neo4j proofs of the governed retry of a failed agent step (WZ-36045).
@@ -72,6 +72,7 @@ import tools.jackson.databind.ObjectMapper
  */
 @Import(FailedStepRetryIntegrationTest.ProxyConfiguration::class)
 class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
+
     @TestConfiguration
     class ProxyConfiguration {
         @Bean
@@ -79,50 +80,21 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         fun failedStepRetryProxy(): AgentOsProxyClient = mockk()
     }
 
-    @Autowired
-    private lateinit var restTemplate: TestRestTemplate
-
-    @Autowired
-    private lateinit var proxy: AgentOsProxyClient
-
-    @Autowired
-    private lateinit var workflowService: WorkflowService
-
-    @Autowired
-    private lateinit var workflowRepository: WorkflowRepository
-
-    @Autowired
-    private lateinit var evidenceRepository: WorkflowEvidenceRepository
-
-    @Autowired
-    private lateinit var interactionRepository: HumanInteractionRepository
-
-    @Autowired
-    private lateinit var attempts: DurableAgentAttemptService
-
-    @Autowired
-    private lateinit var occupations: Neo4jWorktreeExecutionOccupancyRepository
-
-    @Autowired
-    private lateinit var router: NeedsResearchRouter
-
-    @Autowired
-    private lateinit var stepResults: AgentStepResultService
-
-    @Autowired
-    private lateinit var idempotency: IdempotencyRepository
-
-    @Autowired
-    private lateinit var objectMapper: ObjectMapper
-
-    @Autowired
-    private lateinit var sseHub: WorkflowSseHub
-
-    @Autowired
-    private lateinit var transactionManager: PlatformTransactionManager
-
-    @Autowired
-    private lateinit var workstreamRepository: Neo4jWorkstreamRepository
+    @Autowired private lateinit var restTemplate: TestRestTemplate
+    @Autowired private lateinit var proxy: AgentOsProxyClient
+    @Autowired private lateinit var workflowService: WorkflowService
+    @Autowired private lateinit var workflowRepository: WorkflowRepository
+    @Autowired private lateinit var evidenceRepository: WorkflowEvidenceRepository
+    @Autowired private lateinit var interactionRepository: HumanInteractionRepository
+    @Autowired private lateinit var attempts: DurableAgentAttemptService
+    @Autowired private lateinit var occupations: Neo4jWorktreeExecutionOccupancyRepository
+    @Autowired private lateinit var router: NeedsResearchRouter
+    @Autowired private lateinit var stepResults: AgentStepResultService
+    @Autowired private lateinit var idempotency: IdempotencyRepository
+    @Autowired private lateinit var objectMapper: ObjectMapper
+    @Autowired private lateinit var sseHub: WorkflowSseHub
+    @Autowired private lateinit var transactionManager: PlatformTransactionManager
+    @Autowired private lateinit var workstreamRepository: Neo4jWorkstreamRepository
 
     private val namespace = "0d4bd471-df37-43d8-a8f7-c989f95e71d7"
     private val workflow = "wf-retry-it"
@@ -132,8 +104,7 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
     private val resource = "resource-retry-it"
     private val predecessorId = CapabilityExecutionService.stableAttemptId(workflow, step)
     private val successorId = CapabilityExecutionService.retryAttemptId(workflow, step, 2)
-    private val predecessorOwner =
-        WorktreeExecutionOccupancyService.agentOwnerId(namespace, workflow, step, predecessorId)
+    private val predecessorOwner = WorktreeExecutionOccupancyService.agentOwnerId(namespace, workflow, step, predecessorId)
     private val successorOwner = WorktreeExecutionOccupancyService.agentOwnerId(namespace, workflow, step, successorId)
 
     @BeforeEach
@@ -157,219 +128,118 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
     // Fixtures
     // ------------------------------------------------------------------
 
-    private data class Seed(
-        val instanceRevision: Int,
-        val predecessor: DurableAgentAttempt,
-    )
+    private data class Seed(val instanceRevision: Int, val predecessor: DurableAgentAttempt)
 
     /**
      * A governed run with ONE agent step `A` that failed, its failed attempt #1 (frozen context, case family and,
      * optionally, the physical-worktree occupation it kept because no result was accepted) and the step state.
      */
-    private fun seedFailedRun(
-        runStatus: String = WorkflowStatuses.FAILED,
-        withOccupancy: Boolean = true,
-        failureCode: String = "FACTORY_STEP_RESULT_FAILED",
-    ): Seed {
-        val raw =
-            linkedMapOf<String, Any?>(
-                "schemaVersion" to "1",
-                "workflowType" to "wf-retry",
-                "version" to "1.0.0",
-                "title" to "Retry",
-                "steps" to
-                    listOf(
-                        linkedMapOf(
-                            "id" to step,
-                            "name" to "Step A",
-                            "responsibility" to linkedMapOf("kind" to "agent", "name" to "Writer"),
-                            "dependsOn" to emptyList<String>(),
-                        ),
-                    ),
-            )
+    private fun seedFailedRun(runStatus: String = WorkflowStatuses.FAILED, withOccupancy: Boolean = true, failureCode: String = "FACTORY_STEP_RESULT_FAILED"): Seed {
+        val raw = linkedMapOf<String, Any?>(
+            "schemaVersion" to "1",
+            "workflowType" to "wf-retry",
+            "version" to "1.0.0",
+            "title" to "Retry",
+            "steps" to listOf(
+                linkedMapOf(
+                    "id" to step, "name" to "Step A",
+                    "responsibility" to linkedMapOf("kind" to "agent", "name" to "Writer"),
+                    "dependsOn" to emptyList<String>(),
+                ),
+            ),
+        )
         val valid = WorkflowDefinitionValidator.validate(raw) as WorkflowDefinitionValidation.Valid
         val definitionHash = hashWorkflowDefinition(valid.definition)
         workflowService.registerDefinition(
             scope,
             WorkflowDefinitionRecord("wf-retry", "1.0.0", definitionHash, valid.definition),
         )
-        val steps =
-            listOf(
-                mapOf(
-                    "id" to step,
-                    "name" to "Step A",
-                    "status" to WorkflowStatuses.FAILED,
-                    "responsibility" to mapOf("kind" to "agent", "name" to "Writer"),
-                    "dependsOn" to emptyList<String>(),
+        val steps = listOf(
+            mapOf(
+                "id" to step, "name" to "Step A", "status" to WorkflowStatuses.FAILED,
+                "responsibility" to mapOf("kind" to "agent", "name" to "Writer"), "dependsOn" to emptyList<String>(),
+            ),
+        )
+        val instance = workflowRepository.insertInstance(
+            scope,
+            WorkflowInstanceRecord(
+                namespaceId = namespace, workflowId = workflow, revision = 3, status = "active",
+                creationCommandHash = "retry-it",
+                instance = mapOf(
+                    "workflowType" to "wf-retry", "definitionVersion" to "1.0.0", "definitionHash" to definitionHash,
+                    "status" to runStatus, "steps" to steps,
                 ),
-            )
-        val instance =
-            workflowRepository.insertInstance(
-                scope,
-                WorkflowInstanceRecord(
-                    namespaceId = namespace,
-                    workflowId = workflow,
-                    revision = 3,
-                    status = "active",
-                    creationCommandHash = "retry-it",
-                    instance =
-                        mapOf(
-                            "workflowType" to "wf-retry",
-                            "definitionVersion" to "1.0.0",
-                            "definitionHash" to definitionHash,
-                            "status" to runStatus,
-                            "steps" to steps,
-                        ),
-                    projection = mapOf("status" to runStatus, "schemaVersion" to "2", "steps" to steps),
-                ),
-            )
+                projection = mapOf("status" to runStatus, "schemaVersion" to "2", "steps" to steps),
+            ),
+        )
         workflowRepository.upsertStepState(
             scope,
             WorkflowStepStateRecord(
-                namespace,
-                workflow,
-                step,
-                1,
-                WorkflowStatuses.FAILED,
+                namespace, workflow, step, 1, WorkflowStatuses.FAILED,
                 mapOf("startedAt" to "2026-01-01T00:00:00Z", "completedAt" to "2026-01-01T00:01:00Z"),
             ),
         )
         return Seed(instance.revision, seedFailedPredecessor(withOccupancy, failureCode))
     }
 
-    private fun seedFailedPredecessor(
-        withOccupancy: Boolean,
-        failureCode: String,
-    ): DurableAgentAttempt {
+    private fun seedFailedPredecessor(withOccupancy: Boolean, failureCode: String): DurableAgentAttempt {
         val brief = "Use Factory attemptId '$predecessorId' and Idempotency-Key 'factory:$predecessorId:result'."
-        var attempt =
-            attempts.register(
-                scope,
-                DurableAgentAttempt(
-                    attemptId = predecessorId,
-                    caseId = "case-retry-it",
-                    namespaceId = namespace,
-                    workflowId = workflow,
-                    stepId = step,
-                    attemptNumber = 1,
-                    agentName = "Writer",
-                    brief = brief,
-                    contextEnvelope =
-                        AttemptContextEnvelope(
-                            organizationId = scope.organizationId,
-                            workstreamId = scope.workstreamId,
-                            namespaceId = namespace,
-                            workflowId = workflow,
-                            stepId = step,
-                            attemptNumber = 1,
-                            agentName = "Writer",
-                            briefHash = CanonicalJsonHash.sha256(brief),
-                        ).toJson(),
-                    environmentRef = environment,
-                    expectedEnvironmentRevision = 1,
-                    rootCaseId = rootCase,
-                    parentCaseId = rootCase,
-                ),
-            )
+        var attempt = attempts.register(
+            scope,
+            DurableAgentAttempt(
+                attemptId = predecessorId, caseId = "case-retry-it", namespaceId = namespace, workflowId = workflow,
+                stepId = step, attemptNumber = 1, agentName = "Writer", brief = brief,
+                contextEnvelope = AttemptContextEnvelope(
+                    organizationId = scope.organizationId, workstreamId = scope.workstreamId, namespaceId = namespace,
+                    workflowId = workflow, stepId = step, attemptNumber = 1, agentName = "Writer",
+                    briefHash = CanonicalJsonHash.sha256(brief),
+                ).toJson(),
+                environmentRef = environment, expectedEnvironmentRevision = 1,
+                rootCaseId = rootCase, parentCaseId = rootCase,
+            ),
+        )
         attempts.claim(scope, namespace, workflow, step, predecessorId, "lease-owner", 60_000)
         attempts.transition(scope, namespace, workflow, step, predecessorId, "lease-owner", AgentAttemptStatus.STARTING)
-        attempt =
-            attempts.transition(
-                scope,
-                namespace,
-                workflow,
-                step,
-                predecessorId,
-                "lease-owner",
-                AgentAttemptStatus.RUNNING,
-            )
+        attempt = attempts.transition(scope, namespace, workflow, step, predecessorId, "lease-owner", AgentAttemptStatus.RUNNING)
         if (withOccupancy) {
-            val handle =
-                occupations.acquire(
-                    scope,
-                    resource,
-                    WorktreeExecutionOccupancyService.AGENT_OWNER_KIND,
-                    predecessorOwner,
-                )
-            attempt =
-                attempts.bindOccupancy(
-                    scope,
-                    attempt,
-                    handle.resourceIdentity,
-                    handle.ownerKind!!,
-                    handle.ownerId!!,
-                    handle.generation,
-                )
+            val handle = occupations.acquire(scope, resource, WorktreeExecutionOccupancyService.AGENT_OWNER_KIND, predecessorOwner)
+            attempt = attempts.bindOccupancy(
+                scope, attempt, handle.resourceIdentity, handle.ownerKind!!, handle.ownerId!!, handle.generation,
+            )
         }
-        val evidenceId =
-            if (failureCode == "CONTEXT_TOO_LARGE") {
-                val id = "provider-failure-evidence"
-                evidenceRepository.append(
-                    scope,
-                    namespace,
-                    workflow,
-                    WorkflowEvidenceItem(
-                        evidenceId = id,
-                        namespaceId = namespace,
-                        workflowId = workflow,
-                        stepId = step,
-                        kind = "agent-result",
-                        outcome = "fail",
-                        source = mapOf("kind" to "agentos-adapter", "attemptId" to predecessorId),
-                        facts =
-                            mapOf(
-                                "code" to failureCode,
-                                "message" to "The AI provider rejected the request: context overflow",
-                                "attemptId" to predecessorId,
-                            ),
-                        idempotencyKey = null,
-                        createdAt = null,
-                    ),
-                )
-                id
-            } else {
-                null
-            }
+        val evidenceId = if (failureCode == "CONTEXT_TOO_LARGE") {
+            val id = "provider-failure-evidence"
+            evidenceRepository.append(scope, namespace, workflow, WorkflowEvidenceItem(
+                evidenceId = id, namespaceId = namespace, workflowId = workflow, stepId = step,
+                kind = "agent-result", outcome = "fail", source = mapOf("kind" to "agentos-adapter", "attemptId" to predecessorId),
+                facts = mapOf("code" to failureCode, "message" to "The AI provider rejected the request: context overflow", "attemptId" to predecessorId),
+                idempotencyKey = null, createdAt = null,
+            ))
+            id
+        } else null
         return attempts.finalize(
-            scope,
-            namespace,
-            workflow,
-            step,
-            predecessorId,
-            "lease-owner",
-            AgentAttemptStatus.FAILED,
-            failureCode = failureCode,
-            resultEvidenceId = evidenceId,
+            scope, namespace, workflow, step, predecessorId, "lease-owner", AgentAttemptStatus.FAILED,
+            failureCode = failureCode, resultEvidenceId = evidenceId,
         )
     }
 
     private fun jsonType() = object : ParameterizedTypeReference<Map<String, Any?>>() {}
 
-    private fun headers(key: String? = null) =
-        HttpHeaders().apply {
-            contentType = MediaType.APPLICATION_JSON
-            if (key != null) set("Idempotency-Key", key)
-        }
+    private fun headers(key: String? = null) = HttpHeaders().apply {
+        contentType = MediaType.APPLICATION_JSON
+        if (key != null) set("Idempotency-Key", key)
+    }
 
-    private fun getActions(): Map<String, Any?> =
-        data(
-            restTemplate
-                .exchange(
-                    "/api/factory/workflows/$workflow/actions?namespaceId=$namespace",
-                    HttpMethod.GET,
-                    HttpEntity<Void>(headers()),
-                    jsonType(),
-                ).body,
-        )
-
-    private fun postRetry(
-        revision: Int,
-        context: String? = "Use the staging database.",
-        key: String = "retry-key-1",
-    ): ResponseEntity<Map<String, Any?>> =
+    private fun getActions(): Map<String, Any?> = data(
         restTemplate.exchange(
-            "/api/factory/workflows/$workflow/steps/$step/failed-step-retries",
-            HttpMethod.POST,
+            "/api/factory/workflows/$workflow/actions?namespaceId=$namespace", HttpMethod.GET,
+            HttpEntity<Void>(headers()), jsonType(),
+        ).body,
+    )
+
+    private fun postRetry(revision: Int, context: String? = "Use the staging database.", key: String = "retry-key-1"): ResponseEntity<Map<String, Any?>> =
+        restTemplate.exchange(
+            "/api/factory/workflows/$workflow/steps/$step/failed-step-retries", HttpMethod.POST,
             HttpEntity(
                 buildMap<String, Any?> {
                     put("namespaceId", namespace)
@@ -396,26 +266,10 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(occupation.status).isEqualTo(WorktreeExecutionOccupancyStatus.ACTIVE)
         assertThat(occupation.ownerId).isEqualTo(predecessorOwner)
         assertThat(occupation.generation).isEqualTo(1L)
-        assertThat(attempts.findByWorkflow(scope, namespace, workflow).map { it.attemptId }).containsExactly(
-            predecessorId,
-        )
-        assertThat(
-            attempts
-                .find(
-                    scope,
-                    namespace,
-                    workflow,
-                    step,
-                    predecessorId,
-                )!!
-                .status,
-        ).isEqualTo(AgentAttemptStatus.FAILED)
-        assertThat(
-            evidenceRepository.list(scope, namespace, workflow).filter {
-                it.kind ==
-                    NeedsResearchRouter.FAILED_STEP_RETRY_EVIDENCE_KIND
-            },
-        ).isEmpty()
+        assertThat(attempts.findByWorkflow(scope, namespace, workflow).map { it.attemptId }).containsExactly(predecessorId)
+        assertThat(attempts.find(scope, namespace, workflow, step, predecessorId)!!.status).isEqualTo(AgentAttemptStatus.FAILED)
+        assertThat(evidenceRepository.list(scope, namespace, workflow).filter { it.kind == NeedsResearchRouter.FAILED_STEP_RETRY_EVIDENCE_KIND })
+            .isEmpty()
     }
 
     // ------------------------------------------------------------------
@@ -444,10 +298,7 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(successor.attemptNumber).isEqualTo(2)
         assertThat(successor.status).isEqualTo(AgentAttemptStatus.PENDING)
         assertThat(successor.caseId).isEqualTo(seed.predecessor.caseId)
-        assertThat(successor.brief)
-            .contains("Use the staging database.")
-            .contains(successorId)
-            .doesNotContain(predecessorId)
+        assertThat(successor.brief).contains("Use the staging database.").contains(successorId).doesNotContain(predecessorId)
         assertThat(successor.capabilityToken).isNotBlank()
         // The failed attempt stays an immutable record of the earlier try.
         assertThat(attempts.find(scope, namespace, workflow, step, predecessorId)).isEqualTo(seed.predecessor)
@@ -461,19 +312,15 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(successor.occupancyOwnerId).isEqualTo(successorOwner)
         assertThat(successor.occupancyGeneration).isEqualTo(2L)
 
-        val audit =
-            evidenceRepository
-                .list(scope, namespace, workflow)
-                .single { it.kind == NeedsResearchRouter.FAILED_STEP_RETRY_EVIDENCE_KIND }
+        val audit = evidenceRepository.list(scope, namespace, workflow)
+            .single { it.kind == NeedsResearchRouter.FAILED_STEP_RETRY_EVIDENCE_KIND }
         assertThat(audit.facts["successorAttemptId"]).isEqualTo(successorId)
         assertThat(audit.source?.get("actorId")).isEqualTo(TEST_USER_ID)
 
         val next = workflowRepository.findInstance(scope, namespace, workflow)!!
         assertThat(next.revision).isEqualTo(seed.instanceRevision + 1)
         assertThat(next.instance["status"]).isEqualTo(WorkflowStatuses.PENDING)
-        assertThat(workflowRepository.findStepStates(scope, namespace, workflow).single().status).isEqualTo(
-            WorkflowStatuses.READY,
-        )
+        assertThat(workflowRepository.findStepStates(scope, namespace, workflow).single().status).isEqualTo(WorkflowStatuses.READY)
 
         // A replay answers the same successor and never creates an attempt N+2 or moves the worktree again.
         val replay = postRetry(seed.instanceRevision)
@@ -489,10 +336,8 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
     fun `context overflow is refused in place and only offers the sub-case retry`() {
         val seed = seedFailedRun(failureCode = "CONTEXT_TOO_LARGE")
         val actions = getActions()
-
         @Suppress("UNCHECKED_CAST")
-        val blocker =
-            (actions["blockers"] as List<Map<String, Any?>>).single { it["code"] == "ATTEMPT_FAILED" && it["stepId"] == step }
+        val blocker = (actions["blockers"] as List<Map<String, Any?>>).single { it["code"] == "ATTEMPT_FAILED" && it["stepId"] == step }
         assertThat(blocker["details"]).isEqualTo("CONTEXT_TOO_LARGE")
         assertThat(blocker["message"] as String).contains("The AI provider rejected the request: context overflow")
         assertThat(retryActions(actions)).isEmpty()
@@ -509,15 +354,8 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         val definition = workflowRepository.findDefinition(scope, "wf-retry", "1.0.0")!!
         assertThatThrownBy {
             workflowService.start(
-                scope,
-                namespace,
-                WorkflowStartCommand(
-                    "new-run",
-                    "wf-retry",
-                    "New run",
-                    definitionVersion = "1.0.0",
-                    definitionHash = definition.definitionHash,
-                ),
+                scope, namespace,
+                WorkflowStartCommand("new-run", "wf-retry", "New run", definitionVersion = "1.0.0", definitionHash = definition.definitionHash),
                 ControllerExecutionInput("factory", "agentos", "factory"),
             )
         }.isInstanceOfSatisfying(WorkflowException::class.java) {
@@ -530,22 +368,16 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
     fun `a failed run remains readable through HTTP after its definition is archived`() {
         seedFailedRun()
         assertThat(workflowService.archiveDefinition(scope, "wf-retry", "1.0.0")).isTrue()
-        val detail =
-            restTemplate.exchange(
-                "/api/factory/workflows/$workflow?namespaceId=$namespace",
-                HttpMethod.GET,
-                HttpEntity<Void>(headers()),
-                jsonType(),
-            )
+        val detail = restTemplate.exchange(
+            "/api/factory/workflows/$workflow?namespaceId=$namespace", HttpMethod.GET,
+            HttpEntity<Void>(headers()), jsonType(),
+        )
         assertThat(detail.statusCode).isEqualTo(HttpStatus.OK)
         assertThat(data(detail.body)["state"]).isEqualTo("existing")
-        val actions =
-            restTemplate.exchange(
-                "/api/factory/workflows/$workflow/actions?namespaceId=$namespace",
-                HttpMethod.GET,
-                HttpEntity<Void>(headers()),
-                jsonType(),
-            )
+        val actions = restTemplate.exchange(
+            "/api/factory/workflows/$workflow/actions?namespaceId=$namespace", HttpMethod.GET,
+            HttpEntity<Void>(headers()), jsonType(),
+        )
         assertThat(actions.statusCode).isEqualTo(HttpStatus.OK)
         assertThat(retryActions(data(actions.body))).hasSize(1)
     }
@@ -558,9 +390,7 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         val response = postRetry(seed.instanceRevision)
         assertThat(response.statusCode).isEqualTo(HttpStatus.CREATED)
         assertThat(data(response.body)["queued"]).isEqualTo(true)
-        assertThat(workflowRepository.findInstance(scope, namespace, workflow)!!.instance["status"]).isEqualTo(
-            WorkflowStatuses.PENDING,
-        )
+        assertThat(workflowRepository.findInstance(scope, namespace, workflow)!!.instance["status"]).isEqualTo(WorkflowStatuses.PENDING)
         assertThat(attempts.find(scope, namespace, workflow, step, successorId)).isNotNull()
         assertNewRunRefused()
     }
@@ -572,20 +402,9 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         workflowRepository.publishProjection(
             scope,
             WorkflowProjectionRecord(
-                namespace,
-                workflow,
-                "2",
-                0,
-                CanonicalHash.workflowProjectionHash(instance.projection),
-                WorkflowStatuses.RUNNING,
-                instance.projection,
-                instance.instance,
-                "governed",
-                "1.0.0",
-                instance.instance["definitionHash"] as String,
-                null,
-                null,
-                "active",
+                namespace, workflow, "2", 0, CanonicalHash.workflowProjectionHash(instance.projection),
+                WorkflowStatuses.RUNNING, instance.projection, instance.instance, "governed", "1.0.0",
+                instance.instance["definitionHash"] as String, null, null, "active",
             ),
             0,
         )
@@ -609,15 +428,7 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(response.statusCode).isEqualTo(HttpStatus.CONFLICT)
         assertThat(errorCode(response.body)).isEqualTo("INTERACTION_STALE")
         assertPredecessorStillOwnsTheWorktree()
-        assertThat(
-            workflowRepository
-                .findInstance(
-                    scope,
-                    namespace,
-                    workflow,
-                )!!
-                .revision,
-        ).isEqualTo(seed.instanceRevision)
+        assertThat(workflowRepository.findInstance(scope, namespace, workflow)!!.revision).isEqualTo(seed.instanceRevision)
     }
 
     // ------------------------------------------------------------------
@@ -634,15 +445,7 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(response.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
         assertThat(errorCode(response.body)).isEqualTo("INVALID_REQUEST")
         assertPredecessorStillOwnsTheWorktree()
-        assertThat(
-            workflowRepository
-                .findInstance(
-                    scope,
-                    namespace,
-                    workflow,
-                )!!
-                .revision,
-        ).isEqualTo(seed.instanceRevision)
+        assertThat(workflowRepository.findInstance(scope, namespace, workflow)!!.revision).isEqualTo(seed.instanceRevision)
     }
 
     @Test
@@ -651,47 +454,25 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         // The command's own failure point is the LAST write: queueing the durable run. Everything before it
         // (audit evidence, successor registration, fenced transfer, instance compare-and-set) has already run.
         val failingSubmissions = mockk<SessionRunSubmissionService>()
-        every {
-            failingSubmissions.submit(
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-            )
-        } throws IllegalStateException("queue down")
-        val transactional =
-            ProxyFactory(
-                WorkflowService(
-                    workflowRepository,
-                    evidenceRepository,
-                    interactionRepository,
-                    sseHub,
-                    agentOsProxyClient = proxy,
-                    durableAgentAttemptService = attempts,
-                    agentStepResultService = stepResults,
-                    sessionRunSubmissionService = failingSubmissions,
-                    needsResearchRouter = router,
-                    idempotencyRepository = idempotency,
-                    objectMapper = objectMapper,
-                ),
-            ).apply {
-                isProxyTargetClass = true
-                addAdvice(TransactionInterceptor(transactionManager, AnnotationTransactionAttributeSource()))
-            }.proxy as WorkflowService
+        every { failingSubmissions.submit(any(), any(), any(), any(), any(), any()) } throws IllegalStateException("queue down")
+        val transactional = ProxyFactory(
+            WorkflowService(
+                workflowRepository, evidenceRepository, interactionRepository, sseHub,
+                agentOsProxyClient = proxy,
+                durableAgentAttemptService = attempts,
+                agentStepResultService = stepResults,
+                sessionRunSubmissionService = failingSubmissions,
+                needsResearchRouter = router,
+                idempotencyRepository = idempotency,
+                objectMapper = objectMapper,
+            ),
+        ).apply {
+            isProxyTargetClass = true
+            addAdvice(TransactionInterceptor(transactionManager, AnnotationTransactionAttributeSource()))
+        }.proxy as WorkflowService
 
         assertThatThrownBy {
-            transactional.retryFailedStep(
-                scope,
-                namespace,
-                workflow,
-                step,
-                seed.instanceRevision,
-                "more info",
-                TEST_USER_ID,
-                "rollback-key",
-            )
+            transactional.retryFailedStep(scope, namespace, workflow, step, seed.instanceRevision, "more info", TEST_USER_ID, "rollback-key")
         }.hasMessageContaining("queue down")
 
         // The old behaviour released the worktree in its own committed transaction: it would be RELEASED here.
@@ -700,40 +481,25 @@ class FailedStepRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         val unchanged = workflowRepository.findInstance(scope, namespace, workflow)!!
         assertThat(unchanged.revision).isEqualTo(seed.instanceRevision)
         assertThat(unchanged.instance["status"]).isEqualTo(WorkflowStatuses.FAILED)
-        assertThat(workflowRepository.findStepStates(scope, namespace, workflow).single().status).isEqualTo(
-            WorkflowStatuses.FAILED,
-        )
+        assertThat(workflowRepository.findStepStates(scope, namespace, workflow).single().status).isEqualTo(WorkflowStatuses.FAILED)
     }
 
     // ------------------------------------------------------------------
     // The hand-over itself
     // ------------------------------------------------------------------
 
-    private fun successorOf(predecessor: DurableAgentAttempt) =
-        DurableAgentAttempt(
-            attemptId = successorId,
-            caseId = predecessor.caseId,
-            namespaceId = namespace,
-            workflowId = workflow,
-            stepId = step,
-            attemptNumber = 2,
-            agentName = predecessor.agentName,
-            brief = predecessor.brief,
-            environmentRef = predecessor.environmentRef,
-            expectedEnvironmentRevision = predecessor.expectedEnvironmentRevision,
-            rootCaseId = predecessor.rootCaseId,
-            parentCaseId = predecessor.parentCaseId,
-        )
+    private fun successorOf(predecessor: DurableAgentAttempt) = DurableAgentAttempt(
+        attemptId = successorId, caseId = predecessor.caseId, namespaceId = namespace, workflowId = workflow, stepId = step,
+        attemptNumber = 2, agentName = predecessor.agentName, brief = predecessor.brief,
+        environmentRef = predecessor.environmentRef, expectedEnvironmentRevision = predecessor.expectedEnvironmentRevision,
+        rootCaseId = predecessor.rootCaseId, parentCaseId = predecessor.parentCaseId,
+    )
 
     @Test
     fun `a predecessor whose occupation was already released registers its successor without any transfer`() {
         val predecessor = seedFailedRun().predecessor
         occupations.release(
-            scope,
-            resource,
-            predecessor.occupancyOwnerKind!!,
-            predecessor.occupancyOwnerId!!,
-            predecessor.occupancyGeneration!!,
+            scope, resource, predecessor.occupancyOwnerKind!!, predecessor.occupancyOwnerId!!, predecessor.occupancyGeneration!!,
         )
 
         val registered = attempts.registerRetryTransferringOccupancy(scope, predecessor, successorOf(predecessor))

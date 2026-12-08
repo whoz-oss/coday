@@ -1,6 +1,6 @@
 package io.whozoss.factory.verification.registry
 
-import tools.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.ObjectMapper
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -63,6 +63,7 @@ class RunRegistry(
     private val clock: Clock = Clock.systemUTC(),
     private val idFactory: (Instant) -> String = ::defaultRunId,
 ) {
+
     private val mapper = ObjectMapper()
     private var currentRun: Run? = null
     private val closedRunIds = mutableSetOf<String>()
@@ -70,42 +71,33 @@ class RunRegistry(
     fun getCurrentRun(): Run? = currentRun
 
     /** Creates a run and appends its `run_start` record. */
-    fun createRun(
-        workflowName: String,
-        namespaceId: String? = null,
-    ): Run {
+    fun createRun(workflowName: String, namespaceId: String? = null): Run {
         Files.createDirectories(runsDir)
         val instant = clock.instant()
         val runId = idFactory(instant)
         val filePath = runsDir.resolve("$runId.jsonl")
 
-        val record =
-            linkedMapOf<String, Any?>(
-                "kind" to "run_start",
-                "runId" to runId,
-                "workflow" to workflowName,
-                "startedAt" to iso(instant),
-            )
+        val record = linkedMapOf<String, Any?>(
+            "kind" to "run_start",
+            "runId" to runId,
+            "workflow" to workflowName,
+            "startedAt" to iso(instant),
+        )
         if (!namespaceId.isNullOrEmpty()) record["namespaceId"] = namespaceId
         appendLine(filePath, record)
 
-        val run =
-            Run(
-                runId = runId,
-                filePath = filePath,
-                startedAtMillis = clock.millis(),
-                namespaceId = namespaceId,
-            )
+        val run = Run(
+            runId = runId,
+            filePath = filePath,
+            startedAtMillis = clock.millis(),
+            namespaceId = namespaceId,
+        )
         currentRun = run
         return run
     }
 
     /** Starts a phase, writing `status: "fail"` immediately (fail-by-default). */
-    fun startPhase(
-        run: Run,
-        name: String,
-        kind: PhaseKind,
-    ): Phase {
+    fun startPhase(run: Run, name: String, kind: PhaseKind): Phase {
         appendLine(
             run.filePath,
             linkedMapOf(
@@ -120,26 +112,16 @@ class RunRegistry(
     }
 
     /** Ends a phase with `status: "pass"`. */
-    fun passPhase(
-        phase: Phase,
-        facts: Map<String, Any?> = emptyMap(),
-    ) {
+    fun passPhase(phase: Phase, facts: Map<String, Any?> = emptyMap()) {
         endPhase(phase, RunStatus.PASS, facts)
     }
 
     /** Ends a phase with `status: "fail"`. */
-    fun failPhase(
-        phase: Phase,
-        facts: Map<String, Any?> = emptyMap(),
-    ) {
+    fun failPhase(phase: Phase, facts: Map<String, Any?> = emptyMap()) {
         endPhase(phase, RunStatus.FAIL, facts)
     }
 
-    private fun endPhase(
-        phase: Phase,
-        status: RunStatus,
-        facts: Map<String, Any?>,
-    ) {
+    private fun endPhase(phase: Phase, status: RunStatus, facts: Map<String, Any?>) {
         appendLine(
             phase.run.filePath,
             linkedMapOf(
@@ -153,27 +135,19 @@ class RunRegistry(
     }
 
     /** Ends a run. `facts` is only written when non-empty, as in the Node instrument. */
-    fun endRun(
-        run: Run,
-        status: RunStatus,
-        facts: Map<String, Any?> = emptyMap(),
-    ) {
-        val record =
-            linkedMapOf<String, Any?>(
-                "kind" to "run_end",
-                "status" to status.wire,
-                "durationMs" to (clock.millis() - run.startedAtMillis),
-                "endedAt" to iso(clock.instant()),
-            )
+    fun endRun(run: Run, status: RunStatus, facts: Map<String, Any?> = emptyMap()) {
+        val record = linkedMapOf<String, Any?>(
+            "kind" to "run_end",
+            "status" to status.wire,
+            "durationMs" to (clock.millis() - run.startedAtMillis),
+            "endedAt" to iso(clock.instant()),
+        )
         if (facts.isNotEmpty()) record["facts"] = facts
         appendLine(run.filePath, record)
     }
 
     /** Ends the current run at most once. Returns `true` when it wrote the record. */
-    fun endCurrentRunOnce(
-        status: RunStatus,
-        facts: Map<String, Any?> = emptyMap(),
-    ): Boolean {
+    fun endCurrentRunOnce(status: RunStatus, facts: Map<String, Any?> = emptyMap()): Boolean {
         val run = currentRun ?: return false
         if (run.runId in closedRunIds) return false
         endRun(run, status, facts)
@@ -181,10 +155,7 @@ class RunRegistry(
         return true
     }
 
-    private fun appendLine(
-        filePath: Path,
-        record: Map<String, Any?>,
-    ) {
+    private fun appendLine(filePath: Path, record: Map<String, Any?>) {
         Files.writeString(
             filePath,
             mapper.writeValueAsString(record) + "\n",
@@ -207,12 +178,10 @@ class RunRegistry(
          * (`toISOString` with `-`/`:` stripped, milliseconds collapsed, 2 random bytes).
          */
         fun defaultRunId(instant: Instant): String {
-            val timestamp =
-                ISO
-                    .format(instant)
-                    .replace("-", "")
-                    .replace(":", "")
-                    .replace(TRAILING_MILLIS, "Z")
+            val timestamp = ISO.format(instant)
+                .replace("-", "")
+                .replace(":", "")
+                .replace(TRAILING_MILLIS, "Z")
             val bytes = ByteArray(2)
             RANDOM.nextBytes(bytes)
             return "$timestamp-" + bytes.joinToString("") { "%02x".format(it) }

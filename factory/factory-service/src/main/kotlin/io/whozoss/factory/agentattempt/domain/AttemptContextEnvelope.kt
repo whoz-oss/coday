@@ -1,6 +1,6 @@
 package io.whozoss.factory.agentattempt.domain
 
-import tools.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.ObjectMapper
 
 /**
  * Frozen context envelope of a durable execution attempt (Lot D — Context
@@ -50,23 +50,22 @@ data class AttemptContextEnvelope(
     val expectedAmendmentSeq: Long? = null,
 ) {
     /** The ordered, JSON-safe map form of the envelope. */
-    fun toMap(): Map<String, Any?> =
-        linkedMapOf(
-            "schemaVersion" to schemaVersion,
-            "organizationId" to organizationId,
-            "workstreamId" to workstreamId,
-            "namespaceId" to namespaceId,
-            "workflowId" to workflowId,
-            "stepId" to stepId,
-            "attemptNumber" to attemptNumber,
-            "agentName" to agentName,
-            "ticket" to ticket,
-            "briefHash" to briefHash,
-            "inputs" to inputs,
-            "runBrief" to runBrief,
-            "controllerRequest" to controllerRequest,
-            "expectedAmendmentSeq" to expectedAmendmentSeq,
-        )
+    fun toMap(): Map<String, Any?> = linkedMapOf(
+        "schemaVersion" to schemaVersion,
+        "organizationId" to organizationId,
+        "workstreamId" to workstreamId,
+        "namespaceId" to namespaceId,
+        "workflowId" to workflowId,
+        "stepId" to stepId,
+        "attemptNumber" to attemptNumber,
+        "agentName" to agentName,
+        "ticket" to ticket,
+        "briefHash" to briefHash,
+        "inputs" to inputs,
+        "runBrief" to runBrief,
+        "controllerRequest" to controllerRequest,
+        "expectedAmendmentSeq" to expectedAmendmentSeq,
+    )
 
     /** JSON serialization persisted verbatim on the attempt. */
     fun toJson(): String = mapper.writeValueAsString(toMap())
@@ -77,7 +76,8 @@ data class AttemptContextEnvelope(
 
         private val mapper = ObjectMapper()
 
-        private fun readMap(json: String): Map<String, Any?> = mapper.readValue(json, Map::class.java).toCheckedJsonObject()
+        private fun readMap(json: String): Map<String, Any?> =
+            mapper.readValue(json, Map::class.java).toCheckedJsonObject()
 
         /** Deserialize an envelope persisted by [toJson]. */
         fun fromJson(json: String): AttemptContextEnvelope {

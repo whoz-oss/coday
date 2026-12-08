@@ -1,5 +1,6 @@
 package io.whozoss.factory.workflow
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
@@ -75,7 +76,6 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.transaction.PlatformTransactionManager
-import tools.jackson.databind.ObjectMapper
 import java.nio.file.Path
 import java.time.Instant
 
@@ -92,53 +92,22 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         fun subCaseRetryAdapter(): AgentOsExecutionAdapter = mockk(relaxed = true)
     }
 
-    @Autowired
-    private lateinit var rest: TestRestTemplate
-
-    @Autowired
-    private lateinit var proxy: AgentOsProxyClient
-
-    @Autowired
-    private lateinit var adapter: AgentOsExecutionAdapter
-
-    @Autowired
-    private lateinit var workflows: WorkflowRepository
-
-    @Autowired
-    private lateinit var workflowService: WorkflowService
-
-    @Autowired
-    private lateinit var evidence: WorkflowEvidenceRepository
-
-    @Autowired
-    private lateinit var interactions: HumanInteractionRepository
-
-    @Autowired
-    private lateinit var attempts: DurableAgentAttemptService
-
-    @Autowired
-    private lateinit var stepAttempts: AgentStepAttemptRepository
-
-    @Autowired
-    private lateinit var results: AgentStepResultService
-
-    @Autowired
-    private lateinit var mapper: ObjectMapper
-
-    @Autowired
-    private lateinit var occupations: Neo4jWorktreeExecutionOccupancyRepository
-
-    @Autowired
-    private lateinit var environments: WorkEnvironmentRepository
-
-    @Autowired
-    private lateinit var workstreams: Neo4jWorkstreamRepository
-
-    @Autowired
-    private lateinit var transactionManager: PlatformTransactionManager
-
-    @TempDir
-    lateinit var worktree: Path
+    @Autowired private lateinit var rest: TestRestTemplate
+    @Autowired private lateinit var proxy: AgentOsProxyClient
+    @Autowired private lateinit var adapter: AgentOsExecutionAdapter
+    @Autowired private lateinit var workflows: WorkflowRepository
+    @Autowired private lateinit var workflowService: WorkflowService
+    @Autowired private lateinit var evidence: WorkflowEvidenceRepository
+    @Autowired private lateinit var interactions: HumanInteractionRepository
+    @Autowired private lateinit var attempts: DurableAgentAttemptService
+    @Autowired private lateinit var stepAttempts: AgentStepAttemptRepository
+    @Autowired private lateinit var results: AgentStepResultService
+    @Autowired private lateinit var mapper: ObjectMapper
+    @Autowired private lateinit var occupations: Neo4jWorktreeExecutionOccupancyRepository
+    @Autowired private lateinit var environments: WorkEnvironmentRepository
+    @Autowired private lateinit var workstreams: Neo4jWorkstreamRepository
+    @Autowired private lateinit var transactionManager: PlatformTransactionManager
+    @TempDir lateinit var worktree: Path
 
     private val namespace = "81e2d8db-50df-45e9-8295-2a30f7658378"
     private val workflow = "wf-sub-case-retry"
@@ -150,9 +119,7 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
     private val child = NeedsResearchRouter.subCaseId(workflow, step, 2)
     private val resource get() = LocalWorktreeResourceIdentityResolver().resolve(worktree)
     private val ownerKind = WorktreeExecutionOccupancyService.AGENT_OWNER_KIND
-
     private fun owner(id: String) = WorktreeExecutionOccupancyService.agentOwnerId(namespace, workflow, step, id)
-
     private val actionsPath get() = "/api/factory/workflows/$workflow/actions?namespaceId=$namespace"
     private val retryPath get() = "/api/factory/workflows/$workflow/steps/$step/sub-case-retries"
     private val jsonType = object : ParameterizedTypeReference<Map<String, Any?>>() {}
@@ -165,134 +132,54 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         every { proxy.fetchWorkspaceChanges(any(), TEST_USER_ID) } returns
             mapOf("equipped" to true, "status" to "READY", "path" to worktree.toString())
         every { adapter.caseStatus(root, TEST_USER_ID) } returns "IDLE"
-        workstreams.create(
-            scope,
-            Workstream(
-                organizationId = scope.organizationId,
-                workstreamId = scope.workstreamId,
-                namespaceId = namespace,
-                name = "Sub-case retry",
-                status = WorkstreamStatus.ACTIVE,
-            ),
-        )
+        workstreams.create(scope, Workstream(
+            organizationId = scope.organizationId, workstreamId = scope.workstreamId, namespaceId = namespace,
+            name = "Sub-case retry", status = WorkstreamStatus.ACTIVE,
+        ))
     }
 
-    private fun stepJson(status: String) =
-        mapOf(
-            "id" to step,
-            "name" to "Step A",
-            "status" to status,
-            "responsibility" to mapOf("kind" to "agent", "name" to "Writer"),
-            "dependsOn" to emptyList<String>(),
-        )
+    private fun stepJson(status: String) = mapOf(
+        "id" to step, "name" to "Step A", "status" to status,
+        "responsibility" to mapOf("kind" to "agent", "name" to "Writer"), "dependsOn" to emptyList<String>(),
+    )
 
     private fun seed(failureCode: String = "CONTEXT_TOO_LARGE"): DurableAgentAttempt {
-        val valid =
-            WorkflowDefinitionValidator.validate(
-                mapOf(
-                    "schemaVersion" to "1",
-                    "workflowType" to "wf-sub-case",
-                    "version" to "1.0.0",
-                    "title" to "Sub-case",
-                    "steps" to listOf(stepJson("failed") - "status"),
-                ),
-            ) as WorkflowDefinitionValidation.Valid
+        val valid = WorkflowDefinitionValidator.validate(mapOf(
+            "schemaVersion" to "1", "workflowType" to "wf-sub-case", "version" to "1.0.0", "title" to "Sub-case",
+            "steps" to listOf(stepJson("failed") - "status"),
+        )) as WorkflowDefinitionValidation.Valid
         val hash = hashWorkflowDefinition(valid.definition)
-        workflowService.registerDefinition(
-            scope,
-            WorkflowDefinitionRecord("wf-sub-case", "1.0.0", hash, valid.definition),
-        )
+        workflowService.registerDefinition(scope, WorkflowDefinitionRecord("wf-sub-case", "1.0.0", hash, valid.definition))
         val projection = mapOf("schemaVersion" to "2", "status" to "failed", "steps" to listOf(stepJson("failed")))
-        workflows.insertInstance(
-            scope,
-            WorkflowInstanceRecord(
-                namespaceId = namespace,
-                workflowId = workflow,
-                revision = 3,
-                status = "active",
-                creationCommandHash = "sub-case",
-                instance =
-                    projection +
-                        mapOf(
-                            "workflowType" to "wf-sub-case",
-                            "definitionVersion" to "1.0.0",
-                            "definitionHash" to hash,
-                            "controllerRequest" to mapOf("actorId" to TEST_USER_ID),
-                        ),
-                projection = projection,
-                rootCaseId = root,
-            ),
-        )
+        workflows.insertInstance(scope, WorkflowInstanceRecord(
+            namespaceId = namespace, workflowId = workflow, revision = 3, status = "active", creationCommandHash = "sub-case",
+            instance = projection + mapOf("workflowType" to "wf-sub-case", "definitionVersion" to "1.0.0", "definitionHash" to hash,
+                "controllerRequest" to mapOf("actorId" to TEST_USER_ID)), projection = projection, rootCaseId = root,
+        ))
         publishFailedProjection(instance())
         workflows.upsertStepState(scope, WorkflowStepStateRecord(namespace, workflow, step, 1, "failed", emptyMap()))
-        environments.insert(
-            scope,
-            WorkEnvironment(
-                organizationId = scope.organizationId,
-                workstreamId = scope.workstreamId,
-                environmentId = environmentId,
-                workUnitId = "unit",
-                workflowId = workflow,
-                namespaceId = namespace,
-                parentCaseId = root,
-                repoRoot = worktree.toString(),
-                integrationBranch = "main",
-                branch = "work/test",
-                worktreePath = worktree.toString(),
-                lifecycleState = WorkEnvironmentState.READY,
-                createdBy = TEST_USER_ID,
-                revision = 1,
-                envType = StandaloneWorkspaceProvisioningService.ENV_TYPE,
-            ),
-        )
+        environments.insert(scope, WorkEnvironment(
+            organizationId = scope.organizationId, workstreamId = scope.workstreamId, environmentId = environmentId,
+            workUnitId = "unit", workflowId = workflow, namespaceId = namespace, parentCaseId = root,
+            repoRoot = worktree.toString(), integrationBranch = "main", branch = "work/test", worktreePath = worktree.toString(),
+            lifecycleState = WorkEnvironmentState.READY, createdBy = TEST_USER_ID, revision = 1,
+            envType = StandaloneWorkspaceProvisioningService.ENV_TYPE,
+        ))
         val brief = "Use attempt '$predecessorId' and key 'factory:$predecessorId:result'."
-        attempts.register(
-            scope,
-            DurableAgentAttempt(
-                predecessorId,
-                root,
-                namespace,
-                workflow,
-                step,
-                1,
-                "Writer",
-                brief = brief,
-                contextEnvelope =
-                    AttemptContextEnvelope(
-                        organizationId = scope.organizationId,
-                        workstreamId = scope.workstreamId,
-                        namespaceId = namespace,
-                        workflowId = workflow,
-                        stepId = step,
-                        attemptNumber = 1,
-                        agentName = "Writer",
-                        briefHash = CanonicalJsonHash.sha256(brief),
-                    ).toJson(),
-                environmentRef = environmentId,
-                expectedEnvironmentRevision = 1,
-                rootCaseId = root,
-            ),
-        )
+        attempts.register(scope, DurableAgentAttempt(
+            predecessorId, root, namespace, workflow, step, 1, "Writer", brief = brief,
+            contextEnvelope = AttemptContextEnvelope(
+                organizationId = scope.organizationId, workstreamId = scope.workstreamId, namespaceId = namespace,
+                workflowId = workflow, stepId = step, attemptNumber = 1, agentName = "Writer", briefHash = CanonicalJsonHash.sha256(brief),
+            ).toJson(), environmentRef = environmentId, expectedEnvironmentRevision = 1, rootCaseId = root,
+        ))
         val running = claimAndStart(predecessorId)
         val occupation = occupations.acquire(scope, resource, ownerKind, owner(predecessorId))
         attempts.bindOccupancy(scope, running, resource, ownerKind, owner(predecessorId), occupation.generation)
-        val proof =
-            WorkflowEvidenceItem(
-                "provider-overflow",
-                namespace,
-                workflow,
-                step,
-                "agent-result",
-                "fail",
-                mapOf("kind" to "agentos-adapter"),
-                mapOf(
-                    "attemptId" to predecessorId,
-                    "code" to failureCode,
-                    "message" to "Provider rejected the request",
-                ),
-                null,
-                null,
-            )
+        val proof = WorkflowEvidenceItem(
+            "provider-overflow", namespace, workflow, step, "agent-result", "fail", mapOf("kind" to "agentos-adapter"),
+            mapOf("attemptId" to predecessorId, "code" to failureCode, "message" to "Provider rejected the request"), null, null,
+        )
         evidence.append(scope, namespace, workflow, proof)
         return fail(predecessorId, failureCode, proof.evidenceId)
     }
@@ -303,90 +190,37 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         return attempts.transition(scope, namespace, workflow, step, id, "lease-owner", AgentAttemptStatus.RUNNING)
     }
 
-    private fun fail(
-        id: String,
-        failureCode: String = "CONTEXT_TOO_LARGE",
-        evidenceId: String? = null,
-    ) = attempts.finalize(
-        scope,
-        namespace,
-        workflow,
-        step,
-        id,
-        "lease-owner",
-        AgentAttemptStatus.FAILED,
-        failureCode = failureCode,
-        resultEvidenceId = evidenceId,
+    private fun fail(id: String, failureCode: String = "CONTEXT_TOO_LARGE", evidenceId: String? = null) = attempts.finalize(
+        scope, namespace, workflow, step, id, "lease-owner", AgentAttemptStatus.FAILED, failureCode = failureCode, resultEvidenceId = evidenceId,
     )
 
     private fun publishFailedProjection(instance: WorkflowInstanceRecord) {
-        workflows.publishProjection(
-            scope,
-            WorkflowProjectionRecord(
-                namespace,
-                workflow,
-                "2",
-                0,
-                CanonicalHash.workflowProjectionHash(instance.projection),
-                "failed",
-                instance.projection,
-                instance.instance,
-                "governed",
-                "1.0.0",
-                instance.instance["definitionHash"] as String,
-                null,
-                null,
-                "active",
-            ),
-            null,
-        )
+        workflows.publishProjection(scope, WorkflowProjectionRecord(
+            namespace, workflow, "2", 0, CanonicalHash.workflowProjectionHash(instance.projection), "failed", instance.projection,
+            instance.instance, "governed", "1.0.0", instance.instance["definitionHash"] as String, null, null, "active",
+        ), null)
     }
 
     private fun instance() = workflows.findInstance(scope, namespace, workflow)!!
-
     private fun attempt(id: String) = attempts.find(scope, namespace, workflow, step, id)!!
-
     private fun allAttempts() = attempts.findByWorkflow(scope, namespace, workflow)
-
     private fun markers() = evidence.list(scope, namespace, workflow, step).filter { it.kind == "sub-case-retry" }
-
     private fun occupation() = occupations.find(resource)!!
+    private fun headers(key: String? = null) = HttpHeaders().apply {
+        contentType = MediaType.APPLICATION_JSON
+        if (key != null) set("Idempotency-Key", key)
+    }
 
-    private fun headers(key: String? = null) =
-        HttpHeaders().apply {
-            contentType = MediaType.APPLICATION_JSON
-            if (key != null) set("Idempotency-Key", key)
-        }
-
-    private fun post(
-        revision: Int = 3,
-        key: String = "original",
-    ) = rest.exchange(
-        retryPath,
-        HttpMethod.POST,
-        HttpEntity(mapOf("namespaceId" to namespace, "expectedRevision" to revision), headers(key)),
-        jsonType,
+    private fun post(revision: Int = 3, key: String = "original") = rest.exchange(
+        retryPath, HttpMethod.POST, HttpEntity(mapOf("namespaceId" to namespace, "expectedRevision" to revision), headers(key)), jsonType,
     )
 
-    private fun actions(): List<*> =
-        (
-            data(
-                rest.exchange(
-                    actionsPath,
-                    HttpMethod.GET,
-                    HttpEntity<Void>(headers()),
-                    jsonType,
-                ),
-            )["allowedActions"] as List<*>
-        ).map { (it as Map<*, *>)["type"] }
+    private fun actions(): List<*> = (data(rest.exchange(actionsPath, HttpMethod.GET, HttpEntity<Void>(headers()), jsonType))["allowedActions"] as List<*>)
+        .map { (it as Map<*, *>)["type"] }
 
     private fun data(response: ResponseEntity<Map<String, Any?>>) = response.body?.get("data") as? Map<*, *> ?: emptyMap<Any, Any>()
 
-    private fun assertRefused(
-        response: ResponseEntity<Map<String, Any?>>,
-        reason: String,
-        rootStatus: String? = null,
-    ) {
+    private fun assertRefused(response: ResponseEntity<Map<String, Any?>>, reason: String, rootStatus: String? = null) {
         assertThat(response.statusCode).isEqualTo(HttpStatus.CONFLICT)
         val error = response.body?.get("error") as Map<*, *>
         assertThat(error["code"]).isEqualTo("SUB_CASE_RECOVERY_REFUSED")
@@ -407,53 +241,21 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         return attempt(successorId)
     }
 
-    private fun submit(
-        successor: DurableAgentAttempt,
-        caseId: String = successor.caseId,
-    ) = results.submit(
-        scope,
-        successor.capabilityToken!!,
-        mapper.readTree("""{"status":"PASS","summary":"Done","claims":{"modifiedFiles":[]}}"""),
-        AgentStepResultObservedIdentity(successor.attemptId, caseId, successor.agentName, namespace),
-        null,
+    private fun submit(successor: DurableAgentAttempt, caseId: String = successor.caseId) = results.submit(
+        scope, successor.capabilityToken!!, mapper.readTree("""{"status":"PASS","summary":"Done","claims":{"modifiedFiles":[]}}"""),
+        AgentStepResultObservedIdentity(successor.attemptId, caseId, successor.agentName, namespace), null,
     )
 
-    private fun execute() =
-        CapabilityExecutionService(
-            resolver = CapabilityResolver(),
-            workflowRepository = workflows,
-            evidenceRepository = evidence,
-            interactionRepository = interactions,
-            attemptRepository = stepAttempts,
-            durableAgentAttemptService = attempts,
-            agentOsExecutionAdapter = adapter,
-            agentStepResultService = results,
-            transactionManager = transactionManager,
-            workEnvironmentRepository = environments,
-            agentOsWorkspaceIdentityValidator = AgentOsWorkspaceIdentityValidator(proxy),
-            worktreeExecutionOccupancyService =
-                WorktreeExecutionOccupancyService(
-                    environments,
-                    occupations,
-                    transactionManager = transactionManager,
-                ),
-        ).resolveAndRecord(
-            scope,
-            namespace,
-            workflow,
-            WorkflowStepDefinition(
-                step,
-                "Step A",
-                WorkflowStepResponsibility(ResponsibilityKind.AGENT, "Writer"),
-                emptyList(),
-            ),
-            worktree,
-        )
+    private fun execute() = CapabilityExecutionService(
+        resolver = CapabilityResolver(), workflowRepository = workflows, evidenceRepository = evidence,
+        interactionRepository = interactions, attemptRepository = stepAttempts, durableAgentAttemptService = attempts,
+        agentOsExecutionAdapter = adapter, agentStepResultService = results, transactionManager = transactionManager,
+        workEnvironmentRepository = environments, agentOsWorkspaceIdentityValidator = AgentOsWorkspaceIdentityValidator(proxy),
+        worktreeExecutionOccupancyService = WorktreeExecutionOccupancyService(environments, occupations, transactionManager = transactionManager),
+    ).resolveAndRecord(scope, namespace, workflow,
+        WorkflowStepDefinition(step, "Step A", WorkflowStepResponsibility(ResponsibilityKind.AGENT, "Writer"), emptyList()), worktree)
 
-    private fun stubExecution(
-        successor: DurableAgentAttempt,
-        submitPass: Boolean,
-    ) {
+    private fun stubExecution(successor: DurableAgentAttempt, submitPass: Boolean) {
         every { adapter.createOrRecoverExecution(any(), any(), any()) } answers {
             val binding = firstArg<TrustedCaseBinding>()
             assertThat(binding.caseId).isEqualTo(child)
@@ -539,55 +341,21 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
     @Test
     fun `a released occupation after an accepted predecessor result is acquired by the sub-case at execution time`() {
         val predecessor = seed()
-        stepAttempts.insert(
-            scope,
-            AgentStepAttemptRecord(namespace, workflow, step, predecessorId, "Writer", "running", 1, "{}"),
-        )
-        val token =
-            results
-                .issue(
-                    scope,
-                    AgentStepResultCapabilityIdentity(
-                        attemptId = predecessorId,
-                        caseId = root,
-                        agentName = "Writer",
-                        namespaceId = namespace,
-                        workflowId = workflow,
-                        stepId = step,
-                        briefHash = CanonicalJsonHash.sha256(predecessor.brief!!),
-                    ),
-                ).token
-        assertThat(
-            results
-                .submit(
-                    scope,
-                    token,
-                    mapper.readTree("""{"status":"FAIL","summary":"Overflow","claims":{"modifiedFiles":[]}}"""),
-                    AgentStepResultObservedIdentity(predecessorId, root, "Writer", namespace),
-                    null,
-                ).created,
-        ).isTrue()
+        stepAttempts.insert(scope, AgentStepAttemptRecord(namespace, workflow, step, predecessorId, "Writer", "running", 1, "{}"))
+        val token = results.issue(scope, AgentStepResultCapabilityIdentity(
+            attemptId = predecessorId, caseId = root, agentName = "Writer", namespaceId = namespace,
+            workflowId = workflow, stepId = step, briefHash = CanonicalJsonHash.sha256(predecessor.brief!!),
+        )).token
+        assertThat(results.submit(
+            scope, token, mapper.readTree("""{"status":"FAIL","summary":"Overflow","claims":{"modifiedFiles":[]}}"""),
+            AgentStepResultObservedIdentity(predecessorId, root, "Writer", namespace), null,
+        ).created).isTrue()
         releasePredecessor(predecessor)
-        val successor =
-            attempts.registerSubCaseRetryTransferringOccupancy(
-                scope,
-                predecessor,
-                DurableAgentAttempt(
-                    successorId,
-                    child,
-                    namespace,
-                    workflow,
-                    step,
-                    2,
-                    "Writer",
-                    brief = predecessor.brief,
-                    contextEnvelope = predecessor.contextEnvelope,
-                    environmentRef = environmentId,
-                    expectedEnvironmentRevision = 1,
-                    rootCaseId = root,
-                    parentCaseId = root,
-                ),
-            )
+        val successor = attempts.registerSubCaseRetryTransferringOccupancy(scope, predecessor, DurableAgentAttempt(
+            successorId, child, namespace, workflow, step, 2, "Writer", brief = predecessor.brief,
+            contextEnvelope = predecessor.contextEnvelope, environmentRef = environmentId, expectedEnvironmentRevision = 1,
+            rootCaseId = root, parentCaseId = root,
+        ))
         assertThat(successor.occupancyGeneration).isNull()
         assertThat(occupation().status).isEqualTo(WorktreeExecutionOccupancyStatus.RELEASED)
         assertThat(occupation().generation).isEqualTo(1L)
@@ -681,12 +449,10 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         claimAndStart(successorId)
         fail(successorId, "AGENT_PROVIDER_ERROR")
         val failedSteps = listOf(stepJson("failed"))
-        val failed =
-            pending.copy(
-                revision = pending.revision + 1,
-                instance = pending.instance + mapOf("status" to "failed", "steps" to failedSteps),
-                projection = pending.projection + mapOf("status" to "failed", "steps" to failedSteps),
-            )
+        val failed = pending.copy(
+            revision = pending.revision + 1, instance = pending.instance + mapOf("status" to "failed", "steps" to failedSteps),
+            projection = pending.projection + mapOf("status" to "failed", "steps" to failedSteps),
+        )
         assertThat(workflows.updateInstance(scope, namespace, workflow, pending.revision, failed)).isTrue()
         publishFailedProjection(failed)
         workflows.upsertStepState(scope, WorkflowStepStateRecord(namespace, workflow, step, 2, "failed", emptyMap()))
@@ -696,16 +462,10 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
         assertThat(data(replay)["idempotent"]).isEqualTo(true)
 
-        val classic =
-            rest.exchange(
-                "/api/factory/workflows/$workflow/steps/$step/failed-step-retries",
-                HttpMethod.POST,
-                HttpEntity(
-                    mapOf("namespaceId" to namespace, "expectedRevision" to failed.revision),
-                    headers("classic-retry"),
-                ),
-                jsonType,
-            )
+        val classic = rest.exchange(
+            "/api/factory/workflows/$workflow/steps/$step/failed-step-retries", HttpMethod.POST,
+            HttpEntity(mapOf("namespaceId" to namespace, "expectedRevision" to failed.revision), headers("classic-retry")), jsonType,
+        )
         assertThat(classic.statusCode).isEqualTo(HttpStatus.CREATED)
         val classicAttempt = attempt(data(classic)["attemptId"] as String)
         assertThat(classicAttempt.caseId).isEqualTo(child)
@@ -718,8 +478,7 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
         seed()
         recover()
         val pending = instance()
-        val completed =
-            pending.copy(revision = pending.revision + 1, instance = pending.instance + ("status" to "completed"))
+        val completed = pending.copy(revision = pending.revision + 1, instance = pending.instance + ("status" to "completed"))
         assertThat(workflows.updateInstance(scope, namespace, workflow, pending.revision, completed)).isTrue()
         val fresh = post(completed.revision, "new-key")
         assertThat(fresh.statusCode).isEqualTo(HttpStatus.CONFLICT)
@@ -733,23 +492,10 @@ class SubCaseRetryIntegrationTest : Neo4jDomainIntegrationTest() {
     @Test
     fun `a marker from the generic evidence source does not block recovery`() {
         seed()
-        evidence.append(
-            scope,
-            namespace,
-            workflow,
-            WorkflowEvidenceItem(
-                "forged",
-                namespace,
-                workflow,
-                step,
-                "sub-case-retry",
-                "accepted",
-                mapOf("kind" to "factory-control-plane"),
-                emptyMap(),
-                null,
-                null,
-            ),
-        )
+        evidence.append(scope, namespace, workflow, WorkflowEvidenceItem(
+            "forged", namespace, workflow, step, "sub-case-retry", "accepted",
+            mapOf("kind" to "factory-control-plane"), emptyMap(), null, null,
+        ))
         assertThat(actions()).contains("retry_in_sub_case")
         recover()
     }

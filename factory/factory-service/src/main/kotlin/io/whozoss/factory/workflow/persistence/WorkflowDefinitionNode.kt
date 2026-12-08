@@ -1,12 +1,12 @@
 package io.whozoss.factory.workflow.persistence
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.executionPolicyOf
 import org.springframework.data.neo4j.core.schema.Id
 import org.springframework.data.neo4j.core.schema.Node
-import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -48,27 +48,23 @@ data class WorkflowDefinitionNode(
     }
 
     companion object {
-        fun compositeId(
-            organizationId: String,
-            workflowType: String,
-            version: String,
-        ): String = "$organizationId|$workflowType|$version"
+        fun compositeId(organizationId: String, workflowType: String, version: String): String =
+            "$organizationId|$workflowType|$version"
 
         fun fromDomain(
             scope: io.whozoss.factory.persistence.OrganizationScope,
             record: WorkflowDefinitionRecord,
             objectMapper: ObjectMapper,
-        ): WorkflowDefinitionNode =
-            WorkflowDefinitionNode(
-                id = compositeId(scope.organizationId, record.workflowType, record.version),
-                organizationId = scope.organizationId,
-                workflowType = record.workflowType,
-                version = record.version,
-                definitionHash = record.definitionHash,
-                definition = objectMapper.writeJson(record.definition),
-                schemaVersion = record.schemaVersion,
-                status = record.status,
-                deprecatedAt = record.deprecatedAt,
-            )
+        ): WorkflowDefinitionNode = WorkflowDefinitionNode(
+            id = compositeId(scope.organizationId, record.workflowType, record.version),
+            organizationId = scope.organizationId,
+            workflowType = record.workflowType,
+            version = record.version,
+            definitionHash = record.definitionHash,
+            definition = objectMapper.writeJson(record.definition),
+            schemaVersion = record.schemaVersion,
+            status = record.status,
+            deprecatedAt = record.deprecatedAt,
+        )
     }
 }

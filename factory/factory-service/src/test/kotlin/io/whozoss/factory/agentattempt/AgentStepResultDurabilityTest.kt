@@ -1,5 +1,6 @@
 package io.whozoss.factory.agentattempt
 
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.factory.agentattempt.domain.AgentStepAttemptRecord
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
@@ -37,7 +38,6 @@ import org.springframework.data.neo4j.core.Neo4jTemplate
 import org.springframework.data.neo4j.core.mapping.Neo4jMappingContext
 import org.springframework.data.neo4j.core.transaction.Neo4jTransactionManager
 import org.springframework.data.neo4j.repository.config.EnableNeo4jRepositories
-import tools.jackson.databind.JsonNode
 import java.nio.file.Path
 import java.time.Instant
 import java.util.function.Supplier
@@ -65,6 +65,7 @@ import java.util.function.Supplier
  * which is exactly what a restart proof needs).
  */
 class AgentStepResultDurabilityTest {
+
     @TempDir
     lateinit var neo4jDir: Path
 
@@ -89,15 +90,14 @@ class AgentStepResultDurabilityTest {
         try {
             seedAttempt(firstBoot, "attempt-restart")
             val issued = firstBoot.service.issue(scope, identity("attempt-restart"), now = base)
-            val outcome =
-                firstBoot.service.submit(
-                    scope,
-                    issued.token,
-                    business("PASS", "restart-proof"),
-                    observed("attempt-restart"),
-                    "restart-key",
-                    now = base.plusSeconds(5),
-                )
+            val outcome = firstBoot.service.submit(
+                scope,
+                issued.token,
+                business("PASS", "restart-proof"),
+                observed("attempt-restart"),
+                "restart-key",
+                now = base.plusSeconds(5),
+            )
             assertThat(outcome.created).isTrue()
             token = issued.token
             resultId = outcome.resultId
@@ -113,84 +113,84 @@ class AgentStepResultDurabilityTest {
         val secondBoot = startStack(copyFrom = snapshot)
         try {
             secondBoot.let { stack ->
-                // The attempt terminalization survived.
-                assertThat(stack.attempts.find(scope, namespace, workflow, step, "attempt-restart")?.status)
-                    .isEqualTo("completed")
-                // The capability binding survived (token hash, identity, budget).
-                assertThat(stack.service.resolveCapability(scope, token)?.attemptId).isEqualTo("attempt-restart")
-                // The outbox event survived, still pending for the drain worker.
-                val outbox = stack.outboxNodes.findAllByOrganization(scope.organizationId)
-                assertThat(outbox).hasSize(1)
-                assertThat(outbox.single().eventType).isEqualTo("result_submitted")
-                assertThat(outbox.single().status).isEqualTo("pending")
-                // The idempotency record survived.
-                assertThat(
-                    stack.idempotencyNodes.findById(
-                        IdempotencyRecordNode.compositeId(scope.organizationId, "restart-key"),
-                    ),
-                ).isPresent
+            // The attempt terminalization survived.
+            assertThat(stack.attempts.find(scope, namespace, workflow, step, "attempt-restart")?.status)
+                .isEqualTo("completed")
+            // The capability binding survived (token hash, identity, budget).
+            assertThat(stack.service.resolveCapability(scope, token)?.attemptId).isEqualTo("attempt-restart")
+            // The outbox event survived, still pending for the drain worker.
+            val outbox = stack.outboxNodes.findAllByOrganization(scope.organizationId)
+            assertThat(outbox).hasSize(1)
+            assertThat(outbox.single().eventType).isEqualTo("result_submitted")
+            assertThat(outbox.single().status).isEqualTo("pending")
+            // The idempotency record survived.
+            assertThat(
+                stack.idempotencyNodes.findById(
+                    IdempotencyRecordNode.compositeId(scope.organizationId, "restart-key"),
+                ),
+            ).isPresent
 
-                // An identical replay is still idempotent after the restart…
-                val replay =
-                    stack.service.submit(
-                        scope,
-                        token,
-                        business("PASS", "restart-proof"),
-                        observed("attempt-restart"),
-                        null,
-                        now = base.plusSeconds(10),
-                    )
-                assertThat(replay.idempotent).isTrue()
-                assertThat(replay.resultId).isEqualTo(resultId)
-                assertThat(replay.resultHash).isEqualTo(resultHash)
-                assertThat(countResults(stack, "attempt-restart")).isEqualTo(1)
-                assertThat(stack.outboxNodes.findAllByOrganization(scope.organizationId)).hasSize(1)
+            // An identical replay is still idempotent after the restart…
+            val replay = stack.service.submit(
+                scope,
+                token,
+                business("PASS", "restart-proof"),
+                observed("attempt-restart"),
+                null,
+                now = base.plusSeconds(10),
+            )
+            assertThat(replay.idempotent).isTrue()
+            assertThat(replay.resultId).isEqualTo(resultId)
+            assertThat(replay.resultHash).isEqualTo(resultHash)
+            assertThat(countResults(stack, "attempt-restart")).isEqualTo(1)
+            assertThat(stack.outboxNodes.findAllByOrganization(scope.organizationId)).hasSize(1)
 
-                // …and through the idempotency key as well.
-                val keyedReplay =
-                    stack.service.submit(
-                        scope,
-                        token,
-                        business("PASS", "restart-proof"),
-                        observed("attempt-restart"),
-                        "restart-key",
-                        now = base.plusSeconds(11),
-                    )
-                assertThat(keyedReplay.idempotent).isTrue()
-                assertThat(keyedReplay.resultId).isEqualTo(resultId)
+            // …and through the idempotency key as well.
+            val keyedReplay = stack.service.submit(
+                scope,
+                token,
+                business("PASS", "restart-proof"),
+                observed("attempt-restart"),
+                "restart-key",
+                now = base.plusSeconds(11),
+            )
+            assertThat(keyedReplay.idempotent).isTrue()
+            assertThat(keyedReplay.resultId).isEqualTo(resultId)
 
-                // A divergent replay is still a collision after the restart…
-                assertThatThrownBy {
-                    stack.service.submit(
-                        scope,
-                        token,
-                        business("PASS", "a-different-result"),
-                        observed("attempt-restart"),
-                        null,
-                        now = base.plusSeconds(12),
-                    )
-                }.isInstanceOf(ResultSemanticCollisionException::class.java)
-                    .hasFieldOrPropertyWithValue("errorCode", "RESULT_SEMANTIC_COLLISION")
+            // A divergent replay is still a collision after the restart…
+            assertThatThrownBy {
+                stack.service.submit(
+                    scope,
+                    token,
+                    business("PASS", "a-different-result"),
+                    observed("attempt-restart"),
+                    null,
+                    now = base.plusSeconds(12),
+                )
+            }
+                .isInstanceOf(ResultSemanticCollisionException::class.java)
+                .hasFieldOrPropertyWithValue("errorCode", "RESULT_SEMANTIC_COLLISION")
 
-                // …including through the idempotency key layer.
-                assertThatThrownBy {
-                    stack.service.submit(
-                        scope,
-                        token,
-                        business("PASS", "a-different-result"),
-                        observed("attempt-restart"),
-                        "restart-key",
-                        now = base.plusSeconds(13),
-                    )
-                }.isInstanceOf(IdempotencyKeyCollisionException::class.java)
-                    .hasFieldOrPropertyWithValue("errorCode", "IDEMPOTENCY_KEY_COLLISION")
+            // …including through the idempotency key layer.
+            assertThatThrownBy {
+                stack.service.submit(
+                    scope,
+                    token,
+                    business("PASS", "a-different-result"),
+                    observed("attempt-restart"),
+                    "restart-key",
+                    now = base.plusSeconds(13),
+                )
+            }
+                .isInstanceOf(IdempotencyKeyCollisionException::class.java)
+                .hasFieldOrPropertyWithValue("errorCode", "IDEMPOTENCY_KEY_COLLISION")
 
-                // The terminal attempt stayed immutable: still exactly one result
-                // row, one outbox event and the same terminal status.
-                assertThat(countResults(stack, "attempt-restart")).isEqualTo(1)
-                assertThat(stack.outboxNodes.findAllByOrganization(scope.organizationId)).hasSize(1)
-                assertThat(stack.attempts.find(scope, namespace, workflow, step, "attempt-restart")?.status)
-                    .isEqualTo("completed")
+            // The terminal attempt stayed immutable: still exactly one result
+            // row, one outbox event and the same terminal status.
+            assertThat(countResults(stack, "attempt-restart")).isEqualTo(1)
+            assertThat(stack.outboxNodes.findAllByOrganization(scope.organizationId)).hasSize(1)
+            assertThat(stack.attempts.find(scope, namespace, workflow, step, "attempt-restart")?.status)
+                .isEqualTo("completed")
             }
         } finally {
             secondBoot.close()
@@ -219,33 +219,32 @@ class AgentStepResultDurabilityTest {
         val secondBoot = startStack(copyFrom = snapshot)
         try {
             secondBoot.let { stack ->
-                assertThatThrownBy {
-                    stack.service.issue(scope, identity("attempt-issued"), now = base.plusSeconds(30))
-                }.isInstanceOf(ResultCapabilityAlreadyIssuedException::class.java)
-                    .hasFieldOrPropertyWithValue("errorCode", "RESULT_CAPABILITY_ALREADY_ISSUED")
+            assertThatThrownBy {
+                stack.service.issue(scope, identity("attempt-issued"), now = base.plusSeconds(30))
+            }
+                .isInstanceOf(ResultCapabilityAlreadyIssuedException::class.java)
+                .hasFieldOrPropertyWithValue("errorCode", "RESULT_CAPABILITY_ALREADY_ISSUED")
 
-                val created =
-                    stack.service.submit(
-                        scope,
-                        token,
-                        business("PASS", "ok"),
-                        observed("attempt-issued"),
-                        null,
-                        now = base.plusSeconds(40),
-                    )
-                assertThat(created.created).isTrue()
+            val created = stack.service.submit(
+                scope,
+                token,
+                business("PASS", "ok"),
+                observed("attempt-issued"),
+                null,
+                now = base.plusSeconds(40),
+            )
+            assertThat(created.created).isTrue()
 
-                val replay =
-                    stack.service.submit(
-                        scope,
-                        token,
-                        business("PASS", "ok"),
-                        observed("attempt-issued"),
-                        null,
-                        now = base.plusSeconds(41),
-                    )
-                assertThat(replay.idempotent).isTrue()
-                assertThat(replay.resultId).isEqualTo(created.resultId)
+            val replay = stack.service.submit(
+                scope,
+                token,
+                business("PASS", "ok"),
+                observed("attempt-issued"),
+                null,
+                now = base.plusSeconds(41),
+            )
+            assertThat(replay.idempotent).isTrue()
+            assertThat(replay.resultId).isEqualTo(created.resultId)
             }
         } finally {
             secondBoot.close()
@@ -265,10 +264,9 @@ class AgentStepResultDurabilityTest {
      * restart.
      */
     private fun startStack(copyFrom: Path? = null): ResultChannelStack {
-        val builder =
-            Neo4jBuilders
-                .newInProcessBuilder(neo4jDir)
-                .withDisabledServer()
+        val builder = Neo4jBuilders
+            .newInProcessBuilder(neo4jDir)
+            .withDisabledServer()
         // Hand the previous generation's on-disk store to the new DBMS (the
         // harness forces a fresh random working directory per boot).
         if (copyFrom != null) builder.copyFrom(copyFrom)
@@ -286,21 +284,19 @@ class AgentStepResultDurabilityTest {
         val objectMapper = jacksonObjectMapper()
         val attempts: AgentStepAttemptRepository =
             Neo4jAgentStepAttemptRepository(context.getBean(SpringDataNeo4jAgentStepAttemptRepository::class.java))
-        val results =
-            Neo4jAgentStepResultRepository(
-                context.getBean(SpringDataNeo4jAgentStepResultRepository::class.java),
-                context.getBean(SpringDataNeo4jResultCapabilityRepository::class.java),
-                context.getBean(SpringDataNeo4jOutboxRepository::class.java),
-                attempts,
-                objectMapper,
-            )
-        val service =
-            AgentStepResultService(
-                results,
-                Neo4jIdempotencyRepository(context.getBean(SpringDataNeo4jIdempotencyRepository::class.java)),
-                attempts,
-                objectMapper,
-            )
+        val results = Neo4jAgentStepResultRepository(
+            context.getBean(SpringDataNeo4jAgentStepResultRepository::class.java),
+            context.getBean(SpringDataNeo4jResultCapabilityRepository::class.java),
+            context.getBean(SpringDataNeo4jOutboxRepository::class.java),
+            attempts,
+            objectMapper,
+        )
+        val service = AgentStepResultService(
+            results,
+            Neo4jIdempotencyRepository(context.getBean(SpringDataNeo4jIdempotencyRepository::class.java)),
+            attempts,
+            objectMapper,
+        )
         return ResultChannelStack(harness, context, service, attempts)
     }
 
@@ -310,26 +306,16 @@ class AgentStepResultDurabilityTest {
      * harness close (which deletes its random working directory).
      */
     private fun stopAndSnapshot(stack: ResultChannelStack): Path {
-        val generation =
-            java.nio.file.Files
-                .newDirectoryStream(neo4jDir)
-                .use { stream -> stream.toList() }
-                .single()
+        val generation = java.nio.file.Files.newDirectoryStream(neo4jDir).use { stream -> stream.toList() }.single()
         stack.harness.databaseManagementService().shutdown()
-        val snapshot =
-            java.nio.file.Files
-                .createTempDirectory("neo4j-restart-snapshot")
+        val snapshot = java.nio.file.Files.createTempDirectory("neo4j-restart-snapshot")
         java.nio.file.Files.walk(generation).use { paths ->
             paths.forEach { source ->
                 val target = snapshot.resolve(generation.relativize(source))
-                if (java.nio.file.Files
-                        .isDirectory(source)
-                ) {
-                    java.nio.file.Files
-                        .createDirectories(target)
+                if (java.nio.file.Files.isDirectory(source)) {
+                    java.nio.file.Files.createDirectories(target)
                 } else {
-                    java.nio.file.Files
-                        .copy(source, target)
+                    java.nio.file.Files.copy(source, target)
                 }
             }
         }
@@ -342,10 +328,7 @@ class AgentStepResultDurabilityTest {
     private fun deleteRecursively(dir: Path) {
         runCatching {
             java.nio.file.Files.walk(dir).use { paths ->
-                paths.sorted(Comparator.reverseOrder()).forEach {
-                    java.nio.file.Files
-                        .deleteIfExists(it)
-                }
+                paths.sorted(Comparator.reverseOrder()).forEach { java.nio.file.Files.deleteIfExists(it) }
             }
         }
     }
@@ -354,6 +337,7 @@ class AgentStepResultDurabilityTest {
     @Configuration(proxyBeanMethods = false)
     @EnableNeo4jRepositories(basePackages = ["io.whozoss.factory.agentattempt.persistence"])
     class RestartPersistenceConfiguration {
+
         @Bean
         fun neo4jClient(driver: Driver): Neo4jClient = Neo4jClient.create(driver)
 
@@ -361,10 +345,8 @@ class AgentStepResultDurabilityTest {
         fun neo4jMappingContext(): Neo4jMappingContext = Neo4jMappingContext()
 
         @Bean
-        fun neo4jTemplate(
-            neo4jClient: Neo4jClient,
-            mappingContext: Neo4jMappingContext,
-        ): Neo4jTemplate = Neo4jTemplate(neo4jClient, mappingContext)
+        fun neo4jTemplate(neo4jClient: Neo4jClient, mappingContext: Neo4jMappingContext): Neo4jTemplate =
+            Neo4jTemplate(neo4jClient, mappingContext)
 
         @Bean
         fun transactionManager(driver: Driver): Neo4jTransactionManager = Neo4jTransactionManager(driver)
@@ -398,10 +380,7 @@ class AgentStepResultDurabilityTest {
     // Fixtures
     // ------------------------------------------------------------------
 
-    private fun seedAttempt(
-        stack: ResultChannelStack,
-        attemptId: String,
-    ) {
+    private fun seedAttempt(stack: ResultChannelStack, attemptId: String) {
         stack.attempts.insert(
             scope,
             AgentStepAttemptRecord(
@@ -433,18 +412,12 @@ class AgentStepResultDurabilityTest {
 
     private val fixtureMapper = jacksonObjectMapper()
 
-    private fun business(
-        status: String,
-        summary: String,
-    ): JsonNode =
+    private fun business(status: String, summary: String): JsonNode =
         fixtureMapper.readTree(
             """{"status":"$status","summary":"$summary","claims":{"modifiedFiles":[]}}""",
         )
 
-    private fun countResults(
-        stack: ResultChannelStack,
-        attemptId: String,
-    ): Long =
+    private fun countResults(stack: ResultChannelStack, attemptId: String): Long =
         stack.resultNodes.countByAttempt(
             scope.organizationId,
             scope.workstreamId,

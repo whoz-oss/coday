@@ -1,32 +1,32 @@
 package io.whozoss.factory.workflow.web
 
+import com.fasterxml.jackson.databind.ObjectMapper
+import io.whozoss.factory.workflow.persistence.WorkflowDefinitionArchiveGuard
+import io.whozoss.factory.workflow.persistence.WorkflowDefinitionPinMigration
+import io.whozoss.factory.workflow.domain.WorkflowException
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.data.neo4j.core.Neo4jClient
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.config.FactoryProperties
 import io.whozoss.factory.web.FakeIdp
-import io.whozoss.factory.workflow.domain.WorkflowException
-import io.whozoss.factory.workflow.persistence.WorkflowDefinitionArchiveGuard
-import io.whozoss.factory.workflow.persistence.WorkflowDefinitionPinMigration
 import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.client.TestRestTemplate
 import org.springframework.core.ParameterizedTypeReference
 import org.springframework.core.io.ByteArrayResource
-import org.springframework.data.neo4j.core.Neo4jClient
 import org.springframework.http.HttpEntity
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
-import org.springframework.transaction.PlatformTransactionManager
-import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.util.LinkedMultiValueMap
-import tools.jackson.databind.ObjectMapper
-import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /**
  * HTTP integration tests of the workflow-definition registry, against a real
@@ -41,6 +41,7 @@ import java.util.concurrent.TimeUnit
  *     `400` and a readable machine code.
  */
 class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
+
     @Autowired
     private lateinit var restTemplate: TestRestTemplate
 
@@ -60,76 +61,57 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     private lateinit var neo4jClient: Neo4jClient
 
     private val adminToken: String
-        get() =
-            FakeIdp.issueJwt(
-                mapOf("principalId" to "admin-user"),
-                factoryProperties.security.fakeIdpSecret,
-            )
+        get() = FakeIdp.issueJwt(
+            mapOf("principalId" to "admin-user"),
+            factoryProperties.security.fakeIdpSecret,
+        )
 
-    private fun validDefinition(
-        workflowType: String = "wf-admin",
-        version: String = "1.0.0",
-    ): Map<String, Any?> =
+    private fun validDefinition(workflowType: String = "wf-admin", version: String = "1.0.0"): Map<String, Any?> =
         linkedMapOf(
             "schemaVersion" to "1",
             "workflowType" to workflowType,
             "version" to version,
             "title" to "Admin workflow",
-            "steps" to
-                listOf(
-                    linkedMapOf(
-                        "id" to "gate",
-                        "name" to "Gate",
-                        "responsibility" to linkedMapOf("kind" to "human", "name" to "reviewer"),
-                        "dependsOn" to emptyList<String>(),
-                    ),
+            "steps" to listOf(
+                linkedMapOf(
+                    "id" to "gate",
+                    "name" to "Gate",
+                    "responsibility" to linkedMapOf("kind" to "human", "name" to "reviewer"),
+                    "dependsOn" to emptyList<String>(),
                 ),
+            ),
         )
 
-    private fun jsonHeaders(token: String): HttpHeaders =
-        HttpHeaders().apply {
-            contentType = MediaType.APPLICATION_JSON
-            setBearerAuth(token)
-        }
+    private fun jsonHeaders(token: String): HttpHeaders = HttpHeaders().apply {
+        contentType = MediaType.APPLICATION_JSON
+        setBearerAuth(token)
+    }
 
     private fun authHeaders(token: String): HttpHeaders = HttpHeaders().apply { setBearerAuth(token) }
 
-    private fun postJson(
-        path: String,
-        token: String,
-        body: Any?,
-    ): ResponseEntity<Map<String, Any?>> = restTemplate.exchange(path, HttpMethod.POST, HttpEntity(body, jsonHeaders(token)), mapType())
+    private fun postJson(path: String, token: String, body: Any?): ResponseEntity<Map<String, Any?>> =
+        restTemplate.exchange(path, HttpMethod.POST, HttpEntity(body, jsonHeaders(token)), mapType())
 
-    private fun postMultipart(
-        path: String,
-        token: String,
-        fileName: String,
-        content: String,
-    ): ResponseEntity<Map<String, Any?>> {
-        val resource =
-            object : ByteArrayResource(content.toByteArray(Charsets.UTF_8)) {
-                override fun getFilename(): String = fileName
-            }
+    private fun postMultipart(path: String, token: String, fileName: String, content: String): ResponseEntity<Map<String, Any?>> {
+        val resource = object : ByteArrayResource(content.toByteArray(Charsets.UTF_8)) {
+            override fun getFilename(): String = fileName
+        }
         val body = LinkedMultiValueMap<String, Any>().apply { add("file", resource) }
-        val headers =
-            HttpHeaders().apply {
-                contentType = MediaType.MULTIPART_FORM_DATA
-                setBearerAuth(token)
-            }
+        val headers = HttpHeaders().apply {
+            contentType = MediaType.MULTIPART_FORM_DATA
+            setBearerAuth(token)
+        }
         return restTemplate.exchange(path, HttpMethod.POST, HttpEntity(body, headers), mapType())
     }
 
-    private fun get(
-        path: String,
-        token: String,
-    ): ResponseEntity<Map<String, Any?>> = restTemplate.exchange(path, HttpMethod.GET, HttpEntity<Void>(authHeaders(token)), mapType())
+    private fun get(path: String, token: String): ResponseEntity<Map<String, Any?>> =
+        restTemplate.exchange(path, HttpMethod.GET, HttpEntity<Void>(authHeaders(token)), mapType())
 
-    private fun delete(
-        path: String,
-        token: String,
-    ): ResponseEntity<Map<String, Any?>> = restTemplate.exchange(path, HttpMethod.DELETE, HttpEntity<Void>(authHeaders(token)), mapType())
+    private fun delete(path: String, token: String): ResponseEntity<Map<String, Any?>> =
+        restTemplate.exchange(path, HttpMethod.DELETE, HttpEntity<Void>(authHeaders(token)), mapType())
 
-    private fun mapType(): ParameterizedTypeReference<Map<String, Any?>> = object : ParameterizedTypeReference<Map<String, Any?>>() {}
+    private fun mapType(): ParameterizedTypeReference<Map<String, Any?>> =
+        object : ParameterizedTypeReference<Map<String, Any?>>() {}
 
     @Suppress("UNCHECKED_CAST")
     private fun data(response: ResponseEntity<Map<String, Any?>>): Map<String, Any?> =
@@ -145,42 +127,24 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
 
     private fun organizationOf(workflowType: String): String =
         neo4jDriver.session().use { session ->
-            session
-                .run(
-                    "MATCH (d:WorkflowDefinition {workflowType: ${'$'}type}) RETURN d.organizationId AS org LIMIT 1",
-                    mapOf("type" to workflowType),
-                ).single()["org"]
-                .asString()
+            session.run(
+                "MATCH (d:WorkflowDefinition {workflowType: ${'$'}type}) RETURN d.organizationId AS org LIMIT 1",
+                mapOf("type" to workflowType),
+            ).single()["org"].asString()
         }
 
     /** Seeds a node under [organizationId] with the given properties; the id is generated. */
-    private fun seedNode(
-        label: String,
-        organizationId: String,
-        properties: Map<String, Any?>,
-    ) {
+    private fun seedNode(label: String, organizationId: String, properties: Map<String, Any?>) {
         neo4jDriver.session().use { session ->
-            session
-                .run(
-                    "CREATE (n:$label) SET n += ${'$'}props",
-                    mapOf(
-                        "props" to properties +
-                            mapOf(
-                                "id" to UUID.randomUUID().toString(),
-                                "organizationId" to organizationId,
-                            ),
-                    ),
-                ).consume()
+            session.run(
+                "CREATE (n:$label) SET n += ${'$'}props",
+                mapOf("props" to properties + mapOf("id" to UUID.randomUUID().toString(), "organizationId" to organizationId)),
+            ).consume()
         }
     }
 
     /** A projection of a run with the given lifecycle and status, pinned to [type]@1.0.0 by the startup backfill. */
-    private fun seedProjection(
-        organizationId: String,
-        type: String,
-        lifecycle: String,
-        status: String,
-    ) {
+    private fun seedProjection(organizationId: String, type: String, lifecycle: String, status: String) {
         seedNode(
             "WorkflowProjection",
             organizationId,
@@ -195,11 +159,7 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     }
 
     /** A parent Run pinning [type]@1.0.0 through its frozen flow catalog, with the given status. */
-    private fun seedParentRun(
-        organizationId: String,
-        type: String,
-        status: String,
-    ) {
+    private fun seedParentRun(organizationId: String, type: String, status: String) {
         seedNode(
             "FactoryRun",
             organizationId,
@@ -212,21 +172,16 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     }
 
     /** An instance without projection row: its run status lives only in the instance JSON. */
-    private fun seedOrphanInstance(
-        organizationId: String,
-        type: String,
-        runStatus: String,
-    ) {
+    private fun seedOrphanInstance(organizationId: String, type: String, runStatus: String) {
         seedNode(
             "WorkflowInstance",
             organizationId,
             mapOf(
                 "workstreamId" to "other-workstream",
                 "status" to "active",
-                "instance" to
-                    objectMapperJson(
-                        mapOf("workflowType" to type, "definitionVersion" to "1.0.0", "status" to runStatus),
-                    ),
+                "instance" to objectMapperJson(
+                    mapOf("workflowType" to type, "definitionVersion" to "1.0.0", "status" to runStatus),
+                ),
             ),
         )
     }
@@ -244,9 +199,7 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(data(validated)["valid"]).isEqualTo(true)
         assertThat(get("$REGISTER_PATH/wf-dry-run/1.0.0", adminToken).statusCode.value()).isEqualTo(404)
         neo4jDriver.session().use { session ->
-            assertThat(
-                session.run("MATCH (n:WorkflowInstance) RETURN count(n) AS count").single()["count"].asLong(),
-            ).isZero()
+            assertThat(session.run("MATCH (n:WorkflowInstance) RETURN count(n) AS count").single()["count"].asLong()).isZero()
         }
         val registered = postJson(REGISTER_PATH, adminToken, definition)
         assertThat(data(registered)["definitionHash"]).isEqualTo(data(validated)["definitionHash"])
@@ -255,19 +208,14 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     @Test
     fun `validation and registration preserve mixed agent human and legacy steps`() {
         val original = validDefinition("wf-mixed-authoring")
-
         @Suppress("UNCHECKED_CAST")
         val human = (original["steps"] as List<Map<String, Any?>>).single()
-        val agent =
-            mapOf(
-                "id" to "analyze",
-                "name" to "Analyze",
-                "responsibility" to mapOf("kind" to "agent", "name" to "Searchay"),
-                "dependsOn" to emptyList<String>(),
-                "entry" to emptyList<String>(),
-                "mission" to "Analyze the requested scope",
-                "exit" to listOf("Provide findings"),
-            )
+        val agent = mapOf(
+            "id" to "analyze", "name" to "Analyze",
+            "responsibility" to mapOf("kind" to "agent", "name" to "Searchay"),
+            "dependsOn" to emptyList<String>(), "entry" to emptyList<String>(),
+            "mission" to "Analyze the requested scope", "exit" to listOf("Provide findings"),
+        )
         val definition = original + ("steps" to listOf(agent, human + ("dependsOn" to listOf("analyze"))))
         val validated = postJson("$REGISTER_PATH/validate", adminToken, definition)
         val registered = postJson(REGISTER_PATH, adminToken, definition)
@@ -276,24 +224,20 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(data(validated)["definitionHash"]).isEqualTo(data(registered)["definitionHash"])
         assertThat(data(get("$REGISTER_PATH/wf-mixed-authoring/1.0.0", adminToken))["definition"]).isEqualTo(definition)
         neo4jDriver.session().use { session ->
-            assertThat(
-                session.run("MATCH (n:WorkflowInstance) RETURN count(n) AS count").single()["count"].asLong(),
-            ).isZero()
+            assertThat(session.run("MATCH (n:WorkflowInstance) RETURN count(n) AS count").single()["count"].asLong()).isZero()
         }
     }
 
     @Test
     fun `validation and registration report identical partial contract and graph errors`() {
         val base = validDefinition("wf-invalid-contract")
-
         @Suppress("UNCHECKED_CAST")
         val step = (base["steps"] as List<Map<String, Any?>>).single()
-        val invalidDefinitions =
-            listOf(
-                base + ("steps" to listOf(step + ("mission" to "Missing entry and exit"))),
-                base + ("steps" to listOf(step + ("dependsOn" to listOf("absent")))),
-                base + ("steps" to listOf(step + ("dependsOn" to listOf("gate")))),
-            )
+        val invalidDefinitions = listOf(
+            base + ("steps" to listOf(step + ("mission" to "Missing entry and exit"))),
+            base + ("steps" to listOf(step + ("dependsOn" to listOf("absent")))),
+            base + ("steps" to listOf(step + ("dependsOn" to listOf("gate")))),
+        )
         invalidDefinitions.forEach { definition ->
             val validated = postJson("$REGISTER_PATH/validate", adminToken, definition)
             val registered = postJson(REGISTER_PATH, adminToken, definition)
@@ -332,13 +276,10 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
         val original = validDefinition("wf-create-only")
         val registered = postJson(REGISTER_PATH, adminToken, original)
         val headers = jsonHeaders(adminToken).apply { set("If-None-Match", "*") }
-        val rejected =
-            restTemplate.exchange(
-                REGISTER_PATH,
-                HttpMethod.POST,
-                HttpEntity(original + ("title" to "Must not overwrite"), headers),
-                mapType(),
-            )
+        val rejected = restTemplate.exchange(
+            REGISTER_PATH, HttpMethod.POST,
+            HttpEntity(original + ("title" to "Must not overwrite"), headers), mapType(),
+        )
         assertThat(rejected.statusCode.value()).isEqualTo(409)
         assertThat(errorCode(rejected)).isEqualTo("WORKFLOW_DEFINITION_ALREADY_EXISTS")
         val detail = data(get("$REGISTER_PATH/wf-create-only/1.0.0", adminToken))
@@ -351,25 +292,21 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
         val executor = Executors.newFixedThreadPool(2)
         val ready = CountDownLatch(2)
         val start = CountDownLatch(1)
-        val definitions =
-            listOf(
-                validDefinition("wf-create-race") + ("title" to "First editor"),
-                validDefinition("wf-create-race") + ("title" to "Second editor"),
-            )
+        val definitions = listOf(
+            validDefinition("wf-create-race") + ("title" to "First editor"),
+            validDefinition("wf-create-race") + ("title" to "Second editor"),
+        )
         try {
-            val futures =
-                definitions.map { definition ->
-                    executor.submit<ResponseEntity<Map<String, Any?>>> {
-                        ready.countDown()
-                        check(start.await(10, TimeUnit.SECONDS))
-                        restTemplate.exchange(
-                            REGISTER_PATH,
-                            HttpMethod.POST,
-                            HttpEntity(definition, jsonHeaders(adminToken).apply { set("If-None-Match", "*") }),
-                            mapType(),
-                        )
-                    }
+            val futures = definitions.map { definition ->
+                executor.submit<ResponseEntity<Map<String, Any?>>> {
+                    ready.countDown()
+                    check(start.await(10, TimeUnit.SECONDS))
+                    restTemplate.exchange(
+                        REGISTER_PATH, HttpMethod.POST,
+                        HttpEntity(definition, jsonHeaders(adminToken).apply { set("If-None-Match", "*") }), mapType(),
+                    )
                 }
+            }
             check(ready.await(10, TimeUnit.SECONDS))
             start.countDown()
             val responses = futures.map { it.get(30, TimeUnit.SECONDS) }
@@ -389,30 +326,16 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
         val original = validDefinition("wf-contract-edit")
         val baseline = postJson(REGISTER_PATH, adminToken, original)
         val steps = original["steps"] as List<*>
-
         @Suppress("UNCHECKED_CAST")
         val step = steps.single() as Map<String, Any?>
-        val edited =
-            original +
-                mapOf(
-                    "version" to "2.0.0",
-                    "steps" to
-                        listOf(
-                            step +
-                                mapOf(
-                                    "entry" to listOf("Read evidence"),
-                                    "mission" to "Review evidence",
-                                    "exit" to listOf("Decide"),
-                                ),
-                        ),
-                )
-        val response =
-            restTemplate.exchange(
-                REGISTER_PATH,
-                HttpMethod.POST,
-                HttpEntity(edited, jsonHeaders(adminToken).apply { set("If-None-Match", "*") }),
-                mapType(),
-            )
+        val edited = original + mapOf(
+            "version" to "2.0.0",
+            "steps" to listOf(step + mapOf("entry" to listOf("Read evidence"), "mission" to "Review evidence", "exit" to listOf("Decide"))),
+        )
+        val response = restTemplate.exchange(
+            REGISTER_PATH, HttpMethod.POST,
+            HttpEntity(edited, jsonHeaders(adminToken).apply { set("If-None-Match", "*") }), mapType(),
+        )
         assertThat(response.statusCode.value()).isEqualTo(201)
         assertThat(data(response)["definitionHash"]).isNotEqualTo(data(baseline)["definitionHash"])
         assertThat(data(get("$REGISTER_PATH/wf-contract-edit/1.0.0", adminToken))["definition"]).isEqualTo(original)
@@ -438,8 +361,7 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
 
     @Test
     fun `admin uploads a JSON definition file`() {
-        val response =
-            postMultipart(UPLOAD_PATH, adminToken, "wf-upload.json", objectMapperJson(validDefinition("wf-upload")))
+        val response = postMultipart(UPLOAD_PATH, adminToken, "wf-upload.json", objectMapperJson(validDefinition("wf-upload")))
         assertThat(response.statusCode.value()).isEqualTo(201)
         assertThat(data(response)["workflowType"]).isEqualTo("wf-upload")
 
@@ -454,22 +376,20 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(invalidJson.statusCode.value()).isEqualTo(400)
         assertThat(errorCode(invalidJson)).isEqualTo("WORKFLOW_DEFINITION_INVALID")
 
-        val invalidDefinition =
-            postMultipart(
-                UPLOAD_PATH,
-                adminToken,
-                "invalid.json",
-                objectMapperJson(mapOf("schemaVersion" to "1", "workflowType" to "bad", "version" to "1.0.0")),
-            )
+        val invalidDefinition = postMultipart(
+            UPLOAD_PATH,
+            adminToken,
+            "invalid.json",
+            objectMapperJson(mapOf("schemaVersion" to "1", "workflowType" to "bad", "version" to "1.0.0")),
+        )
         assertThat(invalidDefinition.statusCode.value()).isEqualTo(400)
         assertThat(errorCode(invalidDefinition)).isEqualTo("INVALID_VALUE")
 
-        val invalidRegister =
-            postJson(
-                REGISTER_PATH,
-                adminToken,
-                mapOf("schemaVersion" to "1", "workflowType" to "bad", "version" to "1.0.0"),
-            )
+        val invalidRegister = postJson(
+            REGISTER_PATH,
+            adminToken,
+            mapOf("schemaVersion" to "1", "workflowType" to "bad", "version" to "1.0.0"),
+        )
         assertThat(invalidRegister.statusCode.value()).isEqualTo(400)
         assertThat(errorCode(invalidRegister)).isEqualTo("INVALID_VALUE")
     }
@@ -512,13 +432,10 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
 
         val json = postJson(REGISTER_PATH, adminToken, definition)
         val upload = postMultipart(UPLOAD_PATH, adminToken, "same.json", objectMapperJson(definition))
-        val createOnly =
-            restTemplate.exchange(
-                REGISTER_PATH,
-                HttpMethod.POST,
-                HttpEntity(definition, jsonHeaders(adminToken).apply { set("If-None-Match", "*") }),
-                mapType(),
-            )
+        val createOnly = restTemplate.exchange(
+            REGISTER_PATH, HttpMethod.POST,
+            HttpEntity(definition, jsonHeaders(adminToken).apply { set("If-None-Match", "*") }), mapType(),
+        )
         listOf(json, upload, createOnly).forEach { response ->
             assertThat(response.statusCode.value()).isEqualTo(409)
             assertThat(errorCode(response)).isEqualTo("WORKFLOW_DEFINITION_DEPRECATED")
@@ -532,15 +449,7 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
 
     @Test
     fun `archiving is refused while a non-terminal projection of the exact version is active`() {
-        listOf(
-            "pending",
-            "ready",
-            "running",
-            "waiting_human",
-            "waiting_external",
-            "blocked",
-            "needs_research",
-        ).forEach { status ->
+        listOf("pending", "ready", "running", "waiting_human", "waiting_external", "blocked", "needs_research").forEach { status ->
             val type = "blocked-projection-$status"
             registerTwoVersions(type)
             seedProjection(organizationOf(type), type, lifecycle = "active", status = status)
@@ -581,11 +490,10 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
         pinMigration.migrate()
         // Sort the active instance after all terminal rows, so the second page must be inspected.
         neo4jDriver.session().use { session ->
-            session
-                .run(
-                    "MATCH (i:WorkflowInstance {organizationId: ${'$'}org, pinnedDefinition: ${'$'}pin}) WHERE i.instance CONTAINS 'running' SET i.id = 'zzzz-active-orphan'",
-                    mapOf("org" to org, "pin" to "$type@1.0.0"),
-                ).consume()
+            session.run(
+                "MATCH (i:WorkflowInstance {organizationId: ${'$'}org, pinnedDefinition: ${'$'}pin}) WHERE i.instance CONTAINS 'running' SET i.id = 'zzzz-active-orphan'",
+                mapOf("org" to org, "pin" to "$type@1.0.0"),
+            ).consume()
         }
 
         val response = delete("$REGISTER_PATH/$type/1.0.0", adminToken)
@@ -620,11 +528,10 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     fun `another organization pin does not block definition archiving`() {
         postJson(REGISTER_PATH, adminToken, validDefinition("org-isolated-delete"))
         neo4jDriver.session().use { session ->
-            session
-                .run(
-                    "CREATE (:FactoryRun {id: 'foreign-pin', organizationId: 'foreign-org', status: 'running', pinnedDefinitions: ${'$'}pins})",
-                    mapOf("pins" to listOf("org-isolated-delete@1.0.0")),
-                ).consume()
+            session.run(
+                "CREATE (:FactoryRun {id: 'foreign-pin', organizationId: 'foreign-org', status: 'running', pinnedDefinitions: ${'$'}pins})",
+                mapOf("pins" to listOf("org-isolated-delete@1.0.0")),
+            ).consume()
         }
         assertThat(delete("$REGISTER_PATH/org-isolated-delete/1.0.0", adminToken).statusCode.value()).isEqualTo(200)
     }
@@ -632,40 +539,28 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     @Test
     fun `concurrent pin and archiving serialize on the definition before checking active runs`() {
         postJson(REGISTER_PATH, adminToken, validDefinition("pin-delete-race"))
-        val organizationId =
-            neo4jDriver.session().use { session ->
-                session
-                    .run("MATCH (d:WorkflowDefinition {workflowType: 'pin-delete-race'}) RETURN d.organizationId AS org")
-                    .single()["org"]
-                    .asString()
-            }
+        val organizationId = neo4jDriver.session().use { session ->
+            session.run("MATCH (d:WorkflowDefinition {workflowType: 'pin-delete-race'}) RETURN d.organizationId AS org")
+                .single()["org"].asString()
+        }
         val locked = CountDownLatch(1)
         val release = CountDownLatch(1)
         val executor = Executors.newFixedThreadPool(2)
         try {
-            val pin =
-                executor.submit {
-                    TransactionTemplate(transactionManager).execute {
-                        deletionGuard.assertPinsAvailable(organizationId, mapOf("pin-delete-race" to "1.0.0"))
-                        locked.countDown()
-                        check(release.await(10, TimeUnit.SECONDS))
-                        // Same transaction as the lock, using the production client.
-                        neo4jClient
-                            .query(
-                                "CREATE (:FactoryRun {id: 'race-pin', organizationId: ${'$'}org, pinnedDefinitions: ['pin-delete-race@1.0.0'], flowVersions: ${'$'}versions})",
-                            ).bindAll(
-                                mapOf(
-                                    "org" to organizationId,
-                                    "versions" to objectMapperJson(mapOf("pin-delete-race" to "1.0.0")),
-                                ),
-                            ).run()
-                    }
+            val pin = executor.submit {
+                TransactionTemplate(transactionManager).execute {
+                    deletionGuard.assertPinsAvailable(organizationId, mapOf("pin-delete-race" to "1.0.0"))
+                    locked.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                    // Same transaction as the lock, using the production client.
+                    neo4jClient.query("CREATE (:FactoryRun {id: 'race-pin', organizationId: ${'$'}org, pinnedDefinitions: ['pin-delete-race@1.0.0'], flowVersions: ${'$'}versions})")
+                        .bindAll(mapOf("org" to organizationId, "versions" to objectMapperJson(mapOf("pin-delete-race" to "1.0.0")))).run()
                 }
+            }
             check(locked.await(10, TimeUnit.SECONDS))
-            val delete =
-                executor.submit<ResponseEntity<Map<String, Any?>>> {
-                    delete("$REGISTER_PATH/pin-delete-race/1.0.0", adminToken)
-                }
+            val delete = executor.submit<ResponseEntity<Map<String, Any?>>> {
+                delete("$REGISTER_PATH/pin-delete-race/1.0.0", adminToken)
+            }
             release.countDown()
             pin.get(30, TimeUnit.SECONDS)
             val response = delete.get(30, TimeUnit.SECONDS)
@@ -680,13 +575,10 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
     @Test
     fun `an archiving winning before a pin refuses the stale catalog`() {
         postJson(REGISTER_PATH, adminToken, validDefinition("delete-before-pin"))
-        val organizationId =
-            neo4jDriver.session().use { session ->
-                session
-                    .run("MATCH (d:WorkflowDefinition {workflowType: 'delete-before-pin'}) RETURN d.organizationId AS org")
-                    .single()["org"]
-                    .asString()
-            }
+        val organizationId = neo4jDriver.session().use { session ->
+            session.run("MATCH (d:WorkflowDefinition {workflowType: 'delete-before-pin'}) RETURN d.organizationId AS org")
+                .single()["org"].asString()
+        }
         assertThat(delete("$REGISTER_PATH/delete-before-pin/1.0.0", adminToken).statusCode.value()).isEqualTo(200)
         assertThatThrownBy {
             TransactionTemplate(transactionManager).execute {
@@ -696,7 +588,8 @@ class WorkflowDefinitionAdminIntegrationTest : Neo4jDomainIntegrationTest() {
             .hasMessageContaining("archived")
     }
 
-    private fun objectMapperJson(value: Any?): String = ObjectMapper().writeValueAsString(value)
+    private fun objectMapperJson(value: Any?): String =
+        ObjectMapper().writeValueAsString(value)
 
     companion object {
         private const val REGISTER_PATH = "/api/factory/workflow-definitions"

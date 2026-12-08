@@ -1,5 +1,6 @@
 package io.whozoss.factory.agentattempt.service
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.factory.adapter.agentos.AgentOsExecutionAdapter
 import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.VerdictDeriver
@@ -18,7 +19,6 @@ import mu.KotlinLogging
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 import org.springframework.web.client.RestClientException
-import tools.jackson.databind.JsonNode
 
 /**
  * Accepts the structured result a worker submits through the standard AgentOS
@@ -37,6 +37,7 @@ class WorkerResultSubmissionService(
     @param:Autowired(required = false) private val agentOsExecutionAdapter: AgentOsExecutionAdapter? = null,
     @param:Autowired(required = false) private val workflowRepository: WorkflowRepository? = null,
 ) {
+
     private val logger = KotlinLogging.logger {}
 
     /**
@@ -47,19 +48,13 @@ class WorkerResultSubmissionService(
      */
     sealed interface RefreshOutcome {
         /** The capability was rotated for the latest resumed pause; [attempt] carries the new token. */
-        data class Refreshed(
-            val attempt: DurableAgentAttempt,
-        ) : RefreshOutcome
+        data class Refreshed(val attempt: DurableAgentAttempt) : RefreshOutcome
 
         /** The capability already is the one of the latest resume (or a concurrent writer just rotated it). */
-        data class AlreadyCurrent(
-            val attempt: DurableAgentAttempt,
-        ) : RefreshOutcome
+        data class AlreadyCurrent(val attempt: DurableAgentAttempt) : RefreshOutcome
 
         /** Nothing to refresh: [reason] says why. The submission goes on with the current token. */
-        data class NotApplicable(
-            val reason: String,
-        ) : RefreshOutcome
+        data class NotApplicable(val reason: String) : RefreshOutcome
     }
 
     fun submit(
@@ -78,13 +73,12 @@ class WorkerResultSubmissionService(
         if (attempt.status == AgentAttemptStatus.INDETERMINATE &&
             attempt.failureCode == "AGENT_NEEDS_RESEARCH"
         ) {
-            val latest =
-                durableAttempts.findLatestForStep(
-                    found.scope,
-                    attempt.namespaceId,
-                    attempt.workflowId,
-                    attempt.stepId,
-                )
+            val latest = durableAttempts.findLatestForStep(
+                found.scope,
+                attempt.namespaceId,
+                attempt.workflowId,
+                attempt.stepId,
+            )
             if (latest != null && latest.attemptId != attempt.attemptId && !latest.status.terminal) {
                 effectiveKey = idempotencyKey.replace(attempt.attemptId, latest.attemptId)
                 attempt = latest
@@ -118,18 +112,12 @@ class WorkerResultSubmissionService(
      * True when the projected wait of the step of [attempt] is a **pause** (iteration limit or tool confirmation).
      * A cheap local read: a question wait, or no projection, is not paused.
      */
-    private fun isPausedStep(
-        scope: TenantScope,
-        attempt: DurableAgentAttempt,
-    ): Boolean {
+    private fun isPausedStep(scope: TenantScope, attempt: DurableAgentAttempt): Boolean {
         val repository = workflowRepository ?: return false
-        val waitKind =
-            (
-                repository
-                    .findStepStates(scope, attempt.namespaceId, attempt.workflowId)
-                    .firstOrNull { it.stepId == attempt.stepId }
-                    ?.payload
-                    ?.get("waitingQuestion") as? Map<*, *>
+        val waitKind = (
+            repository.findStepStates(scope, attempt.namespaceId, attempt.workflowId)
+                .firstOrNull { it.stepId == attempt.stepId }
+                ?.payload?.get("waitingQuestion") as? Map<*, *>
             )?.get("waitKind") as? String
         return waitKind != null && waitKind in VerdictDeriver.PAUSE_WAIT_KINDS
     }
@@ -143,66 +131,45 @@ class WorkerResultSubmissionService(
      * the submission continues with the current token. Both the rotation and the replacement are compare-and-set:
      * when one of them loses a race the attempt is re-read and its current token is used.
      */
-    private fun refreshPausedCapability(
-        scope: TenantScope,
-        attempt: DurableAgentAttempt,
-    ): RefreshOutcome {
-        val adapter =
-            agentOsExecutionAdapter
-                ?: return RefreshOutcome.NotApplicable("no AgentOS adapter")
-        val oldToken =
-            attempt.capabilityToken?.takeIf { it.isNotBlank() }
-                ?: return RefreshOutcome.NotApplicable("attempt has no capability")
-        val events =
-            try {
-                adapter.persistedTurnEvents(TurnToken.unbaselined(attempt.caseId, attempt.attemptId, scope))
-            } catch (error: RestClientException) {
-                if (isThreadInterruption(error)) {
-                    Thread.currentThread().interrupt()
-                    throw error
-                }
-                return RefreshOutcome.NotApplicable("AgentOS history unavailable (${error.javaClass.simpleName})")
-            } ?: return RefreshOutcome.NotApplicable("no baseline for the attempt turn")
-        val resumed =
-            VerdictDeriver.lastResumedPause(events)
-                ?: return RefreshOutcome.NotApplicable("the pause was not resumed")
+    private fun refreshPausedCapability(scope: TenantScope, attempt: DurableAgentAttempt): RefreshOutcome {
+        val adapter = agentOsExecutionAdapter
+            ?: return RefreshOutcome.NotApplicable("no AgentOS adapter")
+        val oldToken = attempt.capabilityToken?.takeIf { it.isNotBlank() }
+            ?: return RefreshOutcome.NotApplicable("attempt has no capability")
+        val events = try {
+            adapter.persistedTurnEvents(TurnToken.unbaselined(attempt.caseId, attempt.attemptId, scope))
+        } catch (error: RestClientException) {
+            if (isThreadInterruption(error)) {
+                Thread.currentThread().interrupt()
+                throw error
+            }
+            return RefreshOutcome.NotApplicable("AgentOS history unavailable (${error.javaClass.simpleName})")
+        } ?: return RefreshOutcome.NotApplicable("no baseline for the attempt turn")
+        val resumed = VerdictDeriver.lastResumedPause(events)
+            ?: return RefreshOutcome.NotApplicable("the pause was not resumed")
         val generation = VerdictDeriver.pauseGeneration(resumed.ref, resumed.waitKind, resumed.resumeEvent)
         val key = "agentos-query-user:${attempt.attemptId}:$generation"
         if (results.resolveCapability(scope, oldToken)?.refreshKey == key) return RefreshOutcome.AlreadyCurrent(attempt)
-        val issued =
-            try {
-                results.refresh(
-                    scope,
-                    AgentStepResultObservedIdentity(
-                        attempt.attemptId,
-                        attempt.caseId,
-                        attempt.agentName,
-                        attempt.namespaceId,
-                    ),
-                    AGENTOS_RUNTIME_ID,
-                    key,
-                )
-            } catch (_: ResultAttemptNotRefreshableException) {
-                return RefreshOutcome.AlreadyCurrent(reread(scope, attempt))
-            }
-        val replaced =
-            durableAttempts.replaceCapability(scope, attempt, oldToken, issued.token)
-                ?: return RefreshOutcome.AlreadyCurrent(reread(scope, attempt))
+        val issued = try {
+            results.refresh(
+                scope,
+                AgentStepResultObservedIdentity(attempt.attemptId, attempt.caseId, attempt.agentName, attempt.namespaceId),
+                AGENTOS_RUNTIME_ID,
+                key,
+            )
+        } catch (_: ResultAttemptNotRefreshableException) {
+            return RefreshOutcome.AlreadyCurrent(reread(scope, attempt))
+        }
+        val replaced = durableAttempts.replaceCapability(scope, attempt, oldToken, issued.token)
+            ?: return RefreshOutcome.AlreadyCurrent(reread(scope, attempt))
         return RefreshOutcome.Refreshed(replaced)
     }
 
     /** The attempt as it is now: a concurrent winner never leaves the submission with a stale token. */
-    private fun reread(
-        scope: TenantScope,
-        attempt: DurableAgentAttempt,
-    ): DurableAgentAttempt =
-        durableAttempts.find(scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId)
-            ?: attempt
+    private fun reread(scope: TenantScope, attempt: DurableAgentAttempt): DurableAgentAttempt =
+        durableAttempts.find(scope, attempt.namespaceId, attempt.workflowId, attempt.stepId, attempt.attemptId) ?: attempt
 
-    private fun resolveAttempt(
-        organizationId: String,
-        attemptId: String,
-    ): ScopedDurableAgentAttempt {
+    private fun resolveAttempt(organizationId: String, attemptId: String): ScopedDurableAgentAttempt {
         val matches = durableAttempts.findByOrganizationAndAttemptId(organizationId, attemptId)
         return when (matches.size) {
             0 -> throw ResourceNotFoundException("No durable attempt '$attemptId' exists")

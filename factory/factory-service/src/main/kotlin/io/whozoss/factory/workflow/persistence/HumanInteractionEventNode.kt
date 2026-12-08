@@ -1,10 +1,10 @@
 package io.whozoss.factory.workflow.persistence
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.HumanInteractionEventRecord
 import org.springframework.data.neo4j.core.schema.Id
 import org.springframework.data.neo4j.core.schema.Node
-import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -30,14 +30,13 @@ data class HumanInteractionEventNode(
     val payload: String = "{}",
     val createdAt: Instant = Instant.now(),
 ) {
-    fun toDomain(objectMapper: ObjectMapper): HumanInteractionEventRecord =
-        HumanInteractionEventRecord(
-            eventId = eventId,
-            interactionId = interactionId,
-            eventType = eventType,
-            actorId = actorId,
-            payload = objectMapper.readJsonMap(payload),
-        )
+    fun toDomain(objectMapper: ObjectMapper): HumanInteractionEventRecord = HumanInteractionEventRecord(
+        eventId = eventId,
+        interactionId = interactionId,
+        eventType = eventType,
+        actorId = actorId,
+        payload = objectMapper.readJsonMap(payload),
+    )
 
     companion object {
         fun compositeId(
@@ -55,26 +54,24 @@ data class HumanInteractionEventNode(
             workflowId: String,
             event: HumanInteractionEventRecord,
             objectMapper: ObjectMapper,
-        ): HumanInteractionEventNode =
-            HumanInteractionEventNode(
-                id =
-                    compositeId(
-                        scope.organizationId,
-                        scope.workstreamId,
-                        namespaceId,
-                        workflowId,
-                        event.interactionId,
-                        event.eventId,
-                    ),
-                organizationId = scope.organizationId,
-                workstreamId = scope.workstreamId,
-                namespaceId = namespaceId,
-                workflowId = workflowId,
-                interactionId = event.interactionId,
-                eventId = event.eventId,
-                eventType = event.eventType,
-                actorId = event.actorId,
-                payload = objectMapper.writeJson(event.payload),
-            )
+        ): HumanInteractionEventNode = HumanInteractionEventNode(
+            id = compositeId(
+                scope.organizationId,
+                scope.workstreamId,
+                namespaceId,
+                workflowId,
+                event.interactionId,
+                event.eventId,
+            ),
+            organizationId = scope.organizationId,
+            workstreamId = scope.workstreamId,
+            namespaceId = namespaceId,
+            workflowId = workflowId,
+            interactionId = event.interactionId,
+            eventId = event.eventId,
+            eventType = event.eventType,
+            actorId = event.actorId,
+            payload = objectMapper.writeJson(event.payload),
+        )
     }
 }

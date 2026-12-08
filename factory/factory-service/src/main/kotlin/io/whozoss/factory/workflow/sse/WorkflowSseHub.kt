@@ -1,5 +1,6 @@
 package io.whozoss.factory.workflow.sse
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import mu.KotlinLogging
 import org.springframework.context.ApplicationListener
@@ -10,7 +11,6 @@ import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
-import tools.jackson.databind.ObjectMapper
 import java.io.EOFException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -65,6 +65,7 @@ class WorkflowSseHub(
     private val objectMapper: ObjectMapper,
     private val heartbeatMs: Long = 30_000,
 ) : ApplicationListener<ContextClosedEvent> {
+
     private val logger = KotlinLogging.logger {}
 
     private class Client(
@@ -75,10 +76,9 @@ class WorkflowSseHub(
 
     private val clients = ConcurrentHashMap<String, MutableSet<Client>>()
 
-    private val scheduler: ScheduledExecutorService =
-        Executors.newScheduledThreadPool(1) { runnable ->
-            Thread(runnable, "workflow-sse-heartbeat").apply { isDaemon = true }
-        }
+    private val scheduler: ScheduledExecutorService = Executors.newScheduledThreadPool(1) { runnable ->
+        Thread(runnable, "workflow-sse-heartbeat").apply { isDaemon = true }
+    }
 
     // ------------------------------------------------------------------
     // Registration
@@ -94,32 +94,20 @@ class WorkflowSseHub(
      * unit-test use). Production callers must use the scope-aware overload so
      * connections are partitioned by tenant.
      */
-    fun register(
-        namespaceId: String,
-        emitter: SseEmitter,
-    ): SseEmitter = registerClient(namespaceId, emitter)
+    fun register(namespaceId: String, emitter: SseEmitter): SseEmitter = registerClient(namespaceId, emitter)
 
     /**
      * Registers for [namespaceId] **within** [scope]. A blank/absent namespace is
      * a whole-tenant subscription, still partitioned by [scope] so it can never
      * observe another tenant's invalidations.
      */
-    fun register(
-        scope: TenantScope,
-        namespaceId: String?,
-    ): SseEmitter = register(scope, namespaceId, SseEmitter(0L))
+    fun register(scope: TenantScope, namespaceId: String?): SseEmitter = register(scope, namespaceId, SseEmitter(0L))
 
     /** Registers a caller-provided scoped emitter (used by tests to observe exact frames). */
-    fun register(
-        scope: TenantScope,
-        namespaceId: String?,
-        emitter: SseEmitter,
-    ): SseEmitter = registerClient(subscriptionKey(scope, namespaceId), emitter)
+    fun register(scope: TenantScope, namespaceId: String?, emitter: SseEmitter): SseEmitter =
+        registerClient(subscriptionKey(scope, namespaceId), emitter)
 
-    private fun registerClient(
-        key: String,
-        emitter: SseEmitter,
-    ): SseEmitter {
+    private fun registerClient(key: String, emitter: SseEmitter): SseEmitter {
         val client = Client(emitter)
         clients.computeIfAbsent(key) { ConcurrentHashMap.newKeySet() }.add(client)
 
@@ -137,13 +125,12 @@ class WorkflowSseHub(
             removeClient(key, client)
         }
         emitter.onError { removeClient(key, client) }
-        client.heartbeat =
-            scheduler.scheduleAtFixedRate(
-                { sendHeartbeat(key, client) },
-                heartbeatMs,
-                heartbeatMs,
-                TimeUnit.MILLISECONDS,
-            )
+        client.heartbeat = scheduler.scheduleAtFixedRate(
+            { sendHeartbeat(key, client) },
+            heartbeatMs,
+            heartbeatMs,
+            TimeUnit.MILLISECONDS,
+        )
         // Immediate initial framing: Spring buffers a send performed before the
         // response body emitter is handed back, then flushes it as soon as the
         // stream is initialized — so the client observes an open stream without
@@ -152,10 +139,7 @@ class WorkflowSseHub(
         return emitter
     }
 
-    private fun removeClient(
-        key: String,
-        client: Client,
-    ) {
+    private fun removeClient(key: String, client: Client) {
         if (client.closed) return
         client.closed = true
         client.heartbeat?.cancel(false)
@@ -169,11 +153,7 @@ class WorkflowSseHub(
     // ------------------------------------------------------------------
 
     /** Publishes a named event to every connection of the raw [namespaceId] key. */
-    fun publish(
-        namespaceId: String,
-        payload: Any?,
-        event: String = WorkflowProjectionEvents.UPDATED,
-    ) {
+    fun publish(namespaceId: String, payload: Any?, event: String = WorkflowProjectionEvents.UPDATED) {
         publishAfterCommit { dispatch(namespaceId, payload, event) }
     }
 
@@ -183,12 +163,7 @@ class WorkflowSseHub(
      * the whole-tenant subscribers of the same scope; a blank namespace reaches
      * only the whole-tenant subscribers.
      */
-    fun publish(
-        scope: TenantScope,
-        namespaceId: String?,
-        payload: Any?,
-        event: String = WorkflowProjectionEvents.UPDATED,
-    ) {
+    fun publish(scope: TenantScope, namespaceId: String?, payload: Any?, event: String = WorkflowProjectionEvents.UPDATED) {
         publishAfterCommit { publishScoped(scope, namespaceId, payload, event) }
     }
 
@@ -217,12 +192,7 @@ class WorkflowSseHub(
         block()
     }
 
-    private fun publishScoped(
-        scope: TenantScope,
-        namespaceId: String?,
-        payload: Any?,
-        event: String,
-    ) {
+    private fun publishScoped(scope: TenantScope, namespaceId: String?, payload: Any?, event: String) {
         val concrete = namespaceId?.takeIf { it.isNotBlank() }
         if (concrete == null) {
             dispatch(subscriptionKey(scope, null), payload, event)
@@ -234,20 +204,15 @@ class WorkflowSseHub(
         dispatch(subscriptionKey(scope, null), payload, event)
     }
 
-    private fun dispatch(
-        key: String,
-        payload: Any?,
-        event: String,
-    ) {
+    private fun dispatch(key: String, payload: Any?, event: String) {
         val namespaceClients = clients[key] ?: return
         if (namespaceClients.isEmpty()) return
-        val frame =
-            try {
-                "event: $event\ndata: ${objectMapper.writeValueAsString(payload)}\n\n"
-            } catch (ex: Exception) {
-                logger.warn(ex) { "SSE payload for event '$event' could not be serialized; event dropped" }
-                return
-            }
+        val frame = try {
+            "event: $event\ndata: ${objectMapper.writeValueAsString(payload)}\n\n"
+        } catch (ex: Exception) {
+            logger.warn(ex) { "SSE payload for event '$event' could not be serialized; event dropped" }
+            return
+        }
         for (client in namespaceClients.toList()) {
             sendFrame(key, client, frame, "event '$event'")
         }
@@ -257,10 +222,7 @@ class WorkflowSseHub(
     // Emission + disconnect handling
     // ------------------------------------------------------------------
 
-    private fun sendHeartbeat(
-        key: String,
-        client: Client,
-    ) {
+    private fun sendHeartbeat(key: String, client: Client) {
         sendFrame(key, client, HEARTBEAT_FRAME, "heartbeat")
     }
 
@@ -274,12 +236,7 @@ class WorkflowSseHub(
      * error. Any other failure is logged but, like a disconnect, never rethrown —
      * a slow or dead consumer must never fail the caller's business execution.
      */
-    private fun sendFrame(
-        key: String,
-        client: Client,
-        frame: String,
-        label: String,
-    ) {
+    private fun sendFrame(key: String, client: Client, frame: String, label: String) {
         if (client.closed) return
         try {
             client.emitter.send(RawSseEvent(frame))
@@ -297,10 +254,7 @@ class WorkflowSseHub(
     fun size(namespaceId: String): Int = clients[namespaceId]?.count { !it.closed } ?: 0
 
     /** Number of live connections for a scoped subscription (test/introspection hook). */
-    fun size(
-        scope: TenantScope,
-        namespaceId: String?,
-    ): Int = size(subscriptionKey(scope, namespaceId))
+    fun size(scope: TenantScope, namespaceId: String?): Int = size(subscriptionKey(scope, namespaceId))
 
     /**
      * Completes every live emitter when the context closes.
@@ -337,10 +291,7 @@ class WorkflowSseHub(
      * A blank namespace therefore maps to a *scoped* key, never to a shared
      * global bucket that would leak across tenants.
      */
-    fun subscriptionKey(
-        scope: TenantScope,
-        namespaceId: String?,
-    ): String {
+    fun subscriptionKey(scope: TenantScope, namespaceId: String?): String {
         val concrete = namespaceId?.takeIf { it.isNotBlank() }
         return if (concrete == null) {
             "tenant:${scope.organizationId}:${scope.workstreamId}"
@@ -380,23 +331,13 @@ class WorkflowSseHub(
      * verbatim (no Spring `event:`/`data:` re-formatting), so the wire bytes are
      * exactly the Node hub's.
      */
-    private class RawSseEvent(
-        private val frame: String,
-    ) : SseEmitter.SseEventBuilder {
+    private class RawSseEvent(private val frame: String) : SseEmitter.SseEventBuilder {
         override fun id(id: String): SseEmitter.SseEventBuilder = this
-
         override fun name(eventName: String): SseEmitter.SseEventBuilder = this
-
         override fun reconnectTime(reconnectTime: Long): SseEmitter.SseEventBuilder = this
-
         override fun comment(comment: String): SseEmitter.SseEventBuilder = this
-
         override fun data(`object`: Any): SseEmitter.SseEventBuilder = this
-
-        override fun data(
-            `object`: Any,
-            mediaType: MediaType?,
-        ): SseEmitter.SseEventBuilder = this
+        override fun data(`object`: Any, mediaType: MediaType?): SseEmitter.SseEventBuilder = this
 
         override fun build(): MutableSet<ResponseBodyEmitter.DataWithMediaType> =
             mutableSetOf(ResponseBodyEmitter.DataWithMediaType(frame, MediaType.TEXT_PLAIN))
@@ -415,16 +356,15 @@ class WorkflowSseHub(
         private const val MAX_CAUSE_DEPTH = 10
 
         /** Lower-case message fragments that denote an expected client disconnect. */
-        private val DISCONNECT_MESSAGES =
-            listOf(
-                "broken pipe",
-                "connection reset",
-                "connection abort",
-                "stream closed",
-                "socket closed",
-                "eof",
-                "async request timed out",
-                "asyncrequesttimeout",
-            )
+        private val DISCONNECT_MESSAGES = listOf(
+            "broken pipe",
+            "connection reset",
+            "connection abort",
+            "stream closed",
+            "socket closed",
+            "eof",
+            "async request timed out",
+            "asyncrequesttimeout",
+        )
     }
 }

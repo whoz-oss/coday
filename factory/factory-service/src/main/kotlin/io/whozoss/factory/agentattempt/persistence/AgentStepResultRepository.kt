@@ -1,5 +1,6 @@
 package io.whozoss.factory.agentattempt.persistence
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapability
 import io.whozoss.factory.agentattempt.domain.AgentStepResultCapabilityIdentity
 import io.whozoss.factory.agentattempt.domain.AgentStepResultLimits
@@ -9,7 +10,6 @@ import io.whozoss.factory.agentattempt.domain.AgentStepResultSubmitted
 import io.whozoss.factory.agentattempt.domain.IssuedCapability
 import io.whozoss.factory.agentattempt.domain.SubmitOutcome
 import io.whozoss.factory.persistence.TenantScope
-import tools.jackson.databind.JsonNode
 import java.time.Instant
 
 /**
@@ -38,6 +38,7 @@ data class ScopedReservedCapability(
  * is written to the transactional outbox, all inside one unit of work.
  */
 interface AgentStepResultRepository {
+
     /** Issue a single-use capability bound to an attempt identity. */
     fun issue(
         scope: TenantScope,
@@ -73,10 +74,7 @@ interface AgentStepResultRepository {
      * when the token is unknown in the caller's scope. Read-only: the token is
      * hashed and compared in constant time, nothing is mutated.
      */
-    fun findByToken(
-        scope: TenantScope,
-        token: String,
-    ): AgentStepResultCapability?
+    fun findByToken(scope: TenantScope, token: String): AgentStepResultCapability?
 
     /** The submitted result of one attempt, or `null` when none was recorded. */
     fun getByAttempt(

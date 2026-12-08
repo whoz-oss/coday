@@ -1,10 +1,10 @@
 package io.whozoss.factory.workflow.persistence
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.HumanInteractionRecord
 import org.springframework.data.neo4j.core.schema.Id
 import org.springframework.data.neo4j.core.schema.Node
-import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -33,17 +33,16 @@ data class HumanInteractionNode(
     val createdAt: Instant = Instant.now(),
     val updatedAt: Instant = Instant.now(),
 ) {
-    fun toDomain(objectMapper: ObjectMapper): HumanInteractionRecord =
-        HumanInteractionRecord(
-            interactionId = interactionId,
-            namespaceId = namespaceId,
-            workflowId = workflowId,
-            stepId = stepId,
-            interactionType = interactionType,
-            status = status,
-            revision = revision,
-            payload = objectMapper.readJsonMap(payload),
-        )
+    fun toDomain(objectMapper: ObjectMapper): HumanInteractionRecord = HumanInteractionRecord(
+        interactionId = interactionId,
+        namespaceId = namespaceId,
+        workflowId = workflowId,
+        stepId = stepId,
+        interactionType = interactionType,
+        status = status,
+        revision = revision,
+        payload = objectMapper.readJsonMap(payload),
+    )
 
     companion object {
         fun compositeId(
@@ -60,14 +59,13 @@ data class HumanInteractionNode(
             objectMapper: ObjectMapper,
         ): HumanInteractionNode =
             HumanInteractionNode(
-                id =
-                    compositeId(
-                        scope.organizationId,
-                        scope.workstreamId,
-                        record.namespaceId,
-                        record.workflowId,
-                        record.interactionId,
-                    ),
+                id = compositeId(
+                    scope.organizationId,
+                    scope.workstreamId,
+                    record.namespaceId,
+                    record.workflowId,
+                    record.interactionId,
+                ),
                 organizationId = scope.organizationId,
                 workstreamId = scope.workstreamId,
                 namespaceId = record.namespaceId,

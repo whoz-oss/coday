@@ -1,9 +1,9 @@
 package io.whozoss.factory.oracle.domain
 
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import com.fasterxml.jackson.databind.node.ObjectNode
-import tools.jackson.databind.JsonNode
-import tools.jackson.databind.ObjectMapper
 import java.security.MessageDigest
 
 /**
@@ -18,40 +18,39 @@ import java.security.MessageDigest
  * Pure: no filesystem, no HTTP, no clock — the registry owns I/O.
  */
 object OracleDefinitionValidator {
+
     private val SAFE = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
     private val VERSION = Regex("^\\d+\\.\\d+\\.\\d+$")
     private val FORBIDDEN_ARG_CHARS = Regex("[\\r\\n\\u0000]")
 
-    private val ROOT_FIELDS =
-        setOf(
-            "schemaVersion",
-            "id",
-            "version",
-            "domain",
-            "argv",
-            "cwd",
-            "timeoutMs",
-            "success",
-            "applicable",
-        )
+    private val ROOT_FIELDS = setOf(
+        "schemaVersion",
+        "id",
+        "version",
+        "domain",
+        "argv",
+        "cwd",
+        "timeoutMs",
+        "success",
+        "applicable",
+    )
     private val SUCCESS_FIELDS = setOf("rule", "requireWork")
     private val APPLICABLE_FIELDS = setOf("workflowTypes", "stepIds")
 
     /** Interpreters embedding a second command language in a definition. */
-    private val SHELL_EXECUTABLES =
-        setOf(
-            "sh",
-            "bash",
-            "zsh",
-            "dash",
-            "ksh",
-            "cmd",
-            "cmd.exe",
-            "powershell",
-            "powershell.exe",
-            "pwsh",
-            "pwsh.exe",
-        )
+    private val SHELL_EXECUTABLES = setOf(
+        "sh",
+        "bash",
+        "zsh",
+        "dash",
+        "ksh",
+        "cmd",
+        "cmd.exe",
+        "powershell",
+        "powershell.exe",
+        "pwsh",
+        "pwsh.exe",
+    )
 
     /** Shell-evaluation flags that would turn `argv` into a shell command. */
     private val SHELL_FLAGS = setOf("-c", "--command", "/c", "-command", "-encodedcommand")
@@ -62,30 +61,21 @@ object OracleDefinitionValidator {
     private const val MAX_TIMEOUT_MS = 3_600_000L
 
     /** Validate a raw JSON document and return the strongly-typed definition. */
-    fun validate(
-        json: String,
-        mapper: ObjectMapper,
-    ): OracleDefinition {
-        val node =
-            try {
-                mapper.readTree(json)
-            } catch (exception: Exception) {
-                invalid("Oracle definition is not valid JSON", exception)
-            }
+    fun validate(json: String, mapper: ObjectMapper): OracleDefinition {
+        val node = try {
+            mapper.readTree(json)
+        } catch (exception: Exception) {
+            invalid("Oracle definition is not valid JSON", exception)
+        }
         return validate(node, mapper)
     }
 
     /** Validate a raw map (convenience for tests / in-memory definitions). */
-    fun validate(
-        value: Map<String, Any?>,
-        mapper: ObjectMapper,
-    ): OracleDefinition = validate(mapper.valueToTree<JsonNode>(value), mapper)
+    fun validate(value: Map<String, Any?>, mapper: ObjectMapper): OracleDefinition =
+        validate(mapper.valueToTree<JsonNode>(value), mapper)
 
     /** Validate a parsed JSON tree and return the strongly-typed definition. */
-    fun validate(
-        node: JsonNode,
-        mapper: ObjectMapper,
-    ): OracleDefinition {
+    fun validate(node: JsonNode, mapper: ObjectMapper): OracleDefinition {
         if (node.isNull || !node.isObject) invalid("Oracle definition must be a JSON object")
         val root = node as ObjectNode
         if (root.fieldNames().asSequence().any { it !in ROOT_FIELDS }) {
@@ -138,12 +128,7 @@ object OracleDefinitionValidator {
         }
         // `argv` executes directly without a shell; reject shell interpreters and
         // shell-evaluation flags anyway so a definition stays a fixed contract.
-        val executable =
-            argv
-                .first()
-                .replace('\\', '/')
-                .substringAfterLast('/')
-                .lowercase()
+        val executable = argv.first().replace('\\', '/').substringAfterLast('/').lowercase()
         if (executable.isEmpty() || executable in SHELL_EXECUTABLES) {
             invalid("Oracle argv must not invoke a shell interpreter")
         }
@@ -190,10 +175,7 @@ object OracleDefinitionValidator {
         )
     }
 
-    private fun validateSafeList(
-        node: JsonNode?,
-        field: String,
-    ): List<String> {
+    private fun validateSafeList(node: JsonNode?, field: String): List<String> {
         if (node == null || !node.isArray || node.isEmpty) {
             invalid("Oracle applicable.$field must be a non-empty array")
         }
@@ -207,10 +189,7 @@ object OracleDefinitionValidator {
         return values
     }
 
-    private fun requiredText(
-        node: JsonNode,
-        field: String,
-    ): String {
+    private fun requiredText(node: JsonNode, field: String): String {
         val value = node.get(field) ?: invalid("Oracle definition is missing '$field'")
         if (!value.isTextual) invalid("Oracle definition field '$field' must be a string")
         return value.asText()
@@ -220,20 +199,13 @@ object OracleDefinitionValidator {
      * Canonical JSON: object keys sorted recursively, arrays preserved in order.
      * Two definitions that differ only by key order serialize identically.
      */
-    fun canonicalJson(
-        definition: OracleDefinition,
-        mapper: ObjectMapper,
-    ): String = mapper.writeValueAsString(canonicalize(mapper.valueToTree(definition)))
+    fun canonicalJson(definition: OracleDefinition, mapper: ObjectMapper): String =
+        mapper.writeValueAsString(canonicalize(mapper.valueToTree(definition)))
 
     /** A stable `sha256:<hex>` content hash of a definition, insensitive to key order. */
-    fun hash(
-        definition: OracleDefinition,
-        mapper: ObjectMapper,
-    ): String {
-        val digest =
-            MessageDigest
-                .getInstance("SHA-256")
-                .digest(canonicalJson(definition, mapper).toByteArray(Charsets.UTF_8))
+    fun hash(definition: OracleDefinition, mapper: ObjectMapper): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(canonicalJson(definition, mapper).toByteArray(Charsets.UTF_8))
         return "sha256:" + digest.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
     }
 
@@ -259,8 +231,6 @@ object OracleDefinitionValidator {
         return node
     }
 
-    private fun invalid(
-        message: String,
-        cause: Throwable? = null,
-    ): Nothing = throw InvalidOracleDefinitionException(message, null, cause)
+    private fun invalid(message: String, cause: Throwable? = null): Nothing =
+        throw InvalidOracleDefinitionException(message, null, cause)
 }

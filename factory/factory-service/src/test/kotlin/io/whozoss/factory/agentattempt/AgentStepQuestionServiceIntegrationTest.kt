@@ -1,5 +1,6 @@
 package io.whozoss.factory.agentattempt
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.AgentStepAttemptRecord
@@ -18,7 +19,6 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
-import tools.jackson.databind.ObjectMapper
 
 /**
  * Embedded-Neo4j integration tests of [AgentStepQuestionService] (Phase 4
@@ -36,6 +36,7 @@ import tools.jackson.databind.ObjectMapper
  * test harness, so no Docker is required.
  */
 class AgentStepQuestionServiceIntegrationTest : Neo4jDomainIntegrationTest() {
+
     @Autowired
     private lateinit var questionService: AgentStepQuestionService
 
@@ -70,16 +71,11 @@ class AgentStepQuestionServiceIntegrationTest : Neo4jDomainIntegrationTest() {
 
         // 1) The worker asks: the attempt parks in waiting_human and the durable
         //    interaction is persisted with every link, in the same operation.
-        val asked =
-            questionService.ask(
-                scope,
-                token,
-                attemptId,
-                objectMapper.readTree("""{"prompt":"Proceed?","type":"SINGLE_CHOICE","options":["yes","no"],"contextHash":"sha256:q1"}"""),
-                caseId,
-                agentName,
-                null,
-            )
+        val asked = questionService.ask(
+            scope, token, attemptId,
+            objectMapper.readTree("""{"prompt":"Proceed?","type":"SINGLE_CHOICE","options":["yes","no"],"contextHash":"sha256:q1"}"""),
+            caseId, agentName, null,
+        )
         assertThat(asked.status).isEqualTo("waiting_human")
         assertThat(asked.idempotent).isFalse()
 
@@ -94,16 +90,9 @@ class AgentStepQuestionServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(interaction.revision).isEqualTo(waiting.revision)
 
         // 2) The human answers: audited, revision-safe, single-use.
-        val answered =
-            questionService.answer(
-                scope,
-                namespace,
-                workflow,
-                asked.interactionId,
-                interaction.revision,
-                "yes",
-                "alice",
-            )
+        val answered = questionService.answer(
+            scope, namespace, workflow, asked.interactionId, interaction.revision, "yes", "alice",
+        )
         val successorId = CapabilityExecutionService.retryAttemptId(workflow, step, 2)
         assertThat(answered.supersededAttemptId).isEqualTo(attemptId)
         assertThat(answered.successorAttemptId).isEqualTo(successorId)
@@ -176,28 +165,15 @@ class AgentStepQuestionServiceIntegrationTest : Neo4jDomainIntegrationTest() {
     @Test
     fun `a stale interaction revision on the answer is a conflict`() {
         val token = seedRunningAttemptWithCapability()
-        val asked =
-            questionService.ask(
-                scope,
-                token,
-                attemptId,
-                objectMapper.readTree("""{"prompt":"Sure?","type":"FREE_TEXT","contextHash":"sha256:q2"}"""),
-                caseId,
-                agentName,
-                null,
-            )
+        val asked = questionService.ask(
+            scope, token, attemptId,
+            objectMapper.readTree("""{"prompt":"Sure?","type":"FREE_TEXT","contextHash":"sha256:q2"}"""),
+            caseId, agentName, null,
+        )
         val interaction = interactions.find(scope, namespace, workflow, asked.interactionId)!!
 
         assertThatThrownBy {
-            questionService.answer(
-                scope,
-                namespace,
-                workflow,
-                asked.interactionId,
-                interaction.revision + 1,
-                "yes",
-                "alice",
-            )
+            questionService.answer(scope, namespace, workflow, asked.interactionId, interaction.revision + 1, "yes", "alice")
         }.isInstanceOf(RevisionConflictException::class.java)
         // Nothing was mutated: the attempt still waits and no successor exists.
         assertThat(attemptService.find(scope, namespace, workflow, step, attemptId)!!.status)
@@ -235,18 +211,17 @@ class AgentStepQuestionServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         attemptService.claim(scope, namespace, workflow, step, attemptId, "owner-1", leaseTtlMs = 60_000)
         attemptService.transition(scope, namespace, workflow, step, attemptId, "owner-1", AgentAttemptStatus.STARTING)
         attemptService.transition(scope, namespace, workflow, step, attemptId, "owner-1", AgentAttemptStatus.RUNNING)
-        return resultService
-            .issue(
-                scope,
-                AgentStepResultCapabilityIdentity(
-                    attemptId = attemptId,
-                    workflowId = workflow,
-                    stepId = step,
-                    namespaceId = namespace,
-                    caseId = caseId,
-                    agentName = agentName,
-                    briefHash = "sha256:${"d".repeat(64)}",
-                ),
-            ).token
+        return resultService.issue(
+            scope,
+            AgentStepResultCapabilityIdentity(
+                attemptId = attemptId,
+                workflowId = workflow,
+                stepId = step,
+                namespaceId = namespace,
+                caseId = caseId,
+                agentName = agentName,
+                briefHash = "sha256:${"d".repeat(64)}",
+            ),
+        ).token
     }
 }

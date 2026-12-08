@@ -1,10 +1,10 @@
 package io.whozoss.factory.workflow.persistence
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import org.springframework.data.neo4j.core.schema.Id
 import org.springframework.data.neo4j.core.schema.Node
-import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 
 /**
@@ -39,18 +39,17 @@ data class WorkflowInstanceNode(
     val createdAt: Instant = Instant.now(),
     val updatedAt: Instant = Instant.now(),
 ) {
-    fun toDomain(objectMapper: ObjectMapper): WorkflowInstanceRecord =
-        WorkflowInstanceRecord(
-            namespaceId = namespaceId,
-            workflowId = workflowId,
-            revision = revision,
-            status = status,
-            creationCommandHash = creationCommandHash,
-            instance = objectMapper.readJsonMap(instance),
-            projection = objectMapper.readJsonMap(projection),
-            rootCaseId = rootCaseId,
-            amendmentSeq = amendmentSeq,
-        )
+    fun toDomain(objectMapper: ObjectMapper): WorkflowInstanceRecord = WorkflowInstanceRecord(
+        namespaceId = namespaceId,
+        workflowId = workflowId,
+        revision = revision,
+        status = status,
+        creationCommandHash = creationCommandHash,
+        instance = objectMapper.readJsonMap(instance),
+        projection = objectMapper.readJsonMap(projection),
+        rootCaseId = rootCaseId,
+        amendmentSeq = amendmentSeq,
+    )
 
     companion object {
         fun compositeId(
@@ -78,12 +77,11 @@ data class WorkflowInstanceNode(
                 projection = objectMapper.writeJson(record.projection),
                 rootCaseId = record.rootCaseId,
                 amendmentSeq = record.amendmentSeq,
-                pinnedDefinition =
-                    run {
-                        val type = record.instance["workflowType"] as? String
-                        val version = record.instance["definitionVersion"] as? String
-                        if (!type.isNullOrBlank() && !version.isNullOrBlank()) "$type@$version" else null
-                    },
+                pinnedDefinition = run {
+                    val type = record.instance["workflowType"] as? String
+                    val version = record.instance["definitionVersion"] as? String
+                    if (!type.isNullOrBlank() && !version.isNullOrBlank()) "$type@$version" else null
+                },
             )
     }
 }
