@@ -155,7 +155,7 @@ A service whose endpoint the connection policy lists in `service-endpoints` is c
 - `gmailDrafts.connectedAccountDomains` on MCP reads the address of the account from the People MCP server (`PEOPLE` in `service-endpoints`), whose `get_user_profile` needs the `userinfo.profile` scope. The shipped policy does not offer that scope: with Gmail drafts on MCP, leave `connectedAccountDomains` empty, or keep `GMAIL_DRAFTS` on REST (no endpoint), where the Gmail profile is read with `gmail.compose`.
 - Google requires MCP traffic to be screened against prompt injection (Model Armor, or a documented solution of your own). This is a deployment decision, outside the plugin.
 
-The shipped policy keeps every service on REST; the MCP endpoints are commented out in `application.yml`.
+The shipped policy reads through MCP (`DRIVE`, `CALENDAR`, `GMAIL`) and writes through REST: `CALENDAR_WRITE` and `GMAIL_DRAFTS` answered HTTP 403 through MCP in our tests, and `DRIVE_WRITE` has no MCP route. Their endpoints stay commented out in `application.yml`; removing a line from `service-endpoints` brings a service back to REST, without a release.
 
 **Before enabling an endpoint**, in the Google Cloud project of the OAuth client: enable the MCP service (`drivemcp.googleapis.com`, `calendarmcp.googleapis.com`, `gmailmcp.googleapis.com`), and tick **Use this client for an AI-powered agent** on the client (Google Auth Platform > Clients). Without that box, the MCP servers refuse the token with `UPSTREAM_ERROR (HTTP 401)` while the REST APIs still accept it. Reconnect the account in AgentOS after changing the client, so the token is issued anew.
 

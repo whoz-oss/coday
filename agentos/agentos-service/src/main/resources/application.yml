@@ -139,16 +139,21 @@ agentos:
           - "https://www.googleapis.com"
         # Google Workspace MCP servers, one endpoint per service: a service listed here is called through its MCP server
         # (the /mcp/v1self endpoints: no approval by a person, so lists leave out what Google would ask a person to approve),
-        # the others through the REST APIs of resource-origins. DRIVE_WRITE stays on REST: the Drive MCP server cannot tell
-        # which files an integration uploaded. PEOPLE is the profile lookup of gmailDrafts.connectedAccountDomains.
-        # Enable the MCP services in the Google Cloud project, and mark the OAuth client "for an AI-powered agent".
-        # service-endpoints:
-        #   DRIVE: "https://drivemcp.googleapis.com/mcp/v1self"
-        #   CALENDAR: "https://calendarmcp.googleapis.com/mcp/v1self"
-        #   CALENDAR_WRITE: "https://calendarmcp.googleapis.com/mcp/v1self"
-        #   GMAIL: "https://gmailmcp.googleapis.com/mcp/v1self"
-        #   GMAIL_DRAFTS: "https://gmailmcp.googleapis.com/mcp/v1self"
-        #   PEOPLE: "https://people.googleapis.com/mcp/v1"
+        # the others through the REST APIs of resource-origins.
+        # Requires, in the Google Cloud project of the OAuth client: the MCP services enabled (drivemcp, calendarmcp,
+        # gmailmcp) and the client marked "Use this client for an AI-powered agent" (otherwise HTTP 401).
+        # The reads go through MCP. The writes stay on REST:
+        # - CALENDAR_WRITE and GMAIL_DRAFTS answered HTTP 403 through MCP in our tests; the REST writes are proven;
+        # - DRIVE_WRITE has no MCP route: the Drive MCP server cannot mark nor tell the files an integration uploaded,
+        #   which is what lets drive_update change only those files.
+        # PEOPLE is only needed for gmailDrafts.connectedAccountDomains with GMAIL_DRAFTS on MCP (scope userinfo.profile).
+        service-endpoints:
+          DRIVE: "https://drivemcp.googleapis.com/mcp/v1self"
+          CALENDAR: "https://calendarmcp.googleapis.com/mcp/v1self"
+          GMAIL: "https://gmailmcp.googleapis.com/mcp/v1self"
+          # CALENDAR_WRITE: "https://calendarmcp.googleapis.com/mcp/v1self"
+          # GMAIL_DRAFTS: "https://gmailmcp.googleapis.com/mcp/v1self"
+          # PEOPLE: "https://people.googleapis.com/mcp/v1"
   usage:
     # LLM usage accounting, analytical records and the run-cost guard (the live usage panel of a case, the
     # run-cost threshold and its confirmation). Enabled by default in every profile, including Whoz.
