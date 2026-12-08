@@ -161,21 +161,20 @@
   @if (searching() && filtering() && visibleSections().length > 0) {
     <p class="namespace-sections__empty" role="status">Searching the other namespaces…</p>
   }
-  @if (hiddenNamespaces().length > 0 && !filtering()) {
-    <button
-      type="button"
-      class="namespace-sections__more"
-      title="Type a name in the search to find another namespace"
-      (click)="moreRequested.emit()"
-    >
-      <span class="material-icons" aria-hidden="true">more_horiz</span>
-      <span class="namespace-sections__more-label"
-        >{{ hiddenNamespaces().length }} more {{ hiddenNamespaces().length === 1 ? 'namespace' : 'namespaces' }}</span
-      >
-      @if (hiddenHasUnread()) {
-        <span class="namespace-sections__more-unread" role="img" aria-label="One of them has an unread case"></span>
-      }
-      <span class="namespace-sections__more-hint" aria-hidden="true">Search</span>
-    </button>
+  @if (!filtering()) {
+    @if (hiddenNamespaces().length > 0) {
+      <button type="button" class="namespace-sections__more" aria-expanded="false" (click)="showAllToggled.emit()">
+        <span class="material-icons" aria-hidden="true">expand_more</span>
+        <span class="namespace-sections__more-label">Show {{ hiddenNamespaces().length }} more</span>
+        @if (hiddenHasUnread()) {
+          <span class="namespace-sections__more-unread" role="img" aria-label="One of them has an unread case"></span>
+        }
+      </button>
+    } @else if (canShowLess()) {
+      <button type="button" class="namespace-sections__more" aria-expanded="true" (click)="showAllToggled.emit()">
+        <span class="material-icons" aria-hidden="true">expand_less</span>
+        <span class="namespace-sections__more-label">Show less</span>
+      </button>
+    }
   }
 </div>

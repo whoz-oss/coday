@@ -69,6 +69,8 @@
     [allNamespaces]="allNamespacesMode()"
     [sections]="sections()"
     [hiddenNamespaces]="hiddenNamespaces()"
+    [canShowLessNamespaces]="canShowLessNamespaces()"
+    (namespaceListToggled)="onNamespaceListToggled()"
     [unreadCaseIds]="unreadCaseIds()"
     [unreadNamespaceIds]="unreadNamespaceIds()"
     [searching]="searchLoading()"

@@ -421,37 +421,59 @@ describe('NamespaceSectionsComponent', () => {
   })
 
   describe('more namespaces', () => {
-    function renderWithHidden(hidden: NamespaceListItem[], filterQuery = '', unread: string[] = []): HTMLElement {
+    function renderWithHidden(
+      hidden: NamespaceListItem[],
+      filterQuery = '',
+      unread: string[] = [],
+      canShowLess = false
+    ): HTMLElement {
       fixture = TestBed.createComponent(NamespaceSectionsComponent)
       fixture.componentRef.setInput('sections', [view(ns('a', 'Alpha'))])
       fixture.componentRef.setInput('hiddenNamespaces', hidden)
       fixture.componentRef.setInput('filterQuery', filterQuery)
       fixture.componentRef.setInput('unreadNamespaceIds', new Set(unread))
+      fixture.componentRef.setInput('canShowLess', canShowLess)
       fixture.detectChanges()
       return fixture.nativeElement as HTMLElement
     }
     const more = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-sections__more')
 
-    it('counts the hidden namespaces, and asks for the search on a click', () => {
+    it('counts the hidden namespaces, and asks to show them on a click', () => {
       const el = renderWithHidden([ns('x', 'X'), ns('y', 'Y')])
-      let requested = 0
-      fixture.componentInstance.moreRequested.subscribe(() => requested++)
+      let toggled = 0
+      fixture.componentInstance.showAllToggled.subscribe(() => toggled++)
 
-      expect(more(el)?.textContent).toContain('2 more namespaces')
+      expect(more(el)?.textContent).toContain('Show 2 more')
+      expect(more(el)?.getAttribute('aria-expanded')).toBe('false')
       more(el)!.click()
-      expect(requested).toBe(1)
+      expect(toggled).toBe(1)
     })
 
-    it('says namespace in the singular for one', () => {
-      expect(more(renderWithHidden([ns('x', 'X')]))?.textContent).toContain('1 more namespace')
+    it('has no Search hint any more', () => {
+      const el = renderWithHidden([ns('x', 'X')])
+
+      expect(el.querySelector('.namespace-sections__more-hint')).toBeNull()
+      expect(more(el)?.textContent).not.toContain('Search')
     })
 
     it('is absent when nothing is hidden', () => {
       expect(more(renderWithHidden([]))).toBeNull()
     })
 
+    it('offers Show less when the list is expanded, and asks to collapse on a click', () => {
+      const el = renderWithHidden([], '', [], true)
+      let toggled = 0
+      fixture.componentInstance.showAllToggled.subscribe(() => toggled++)
+
+      expect(more(el)?.textContent).toContain('Show less')
+      expect(more(el)?.getAttribute('aria-expanded')).toBe('true')
+      more(el)!.click()
+      expect(toggled).toBe(1)
+    })
+
     it('is absent while a search runs', () => {
       expect(more(renderWithHidden([ns('x', 'X')], 'alpha'))).toBeNull()
+      expect(more(renderWithHidden([], 'alpha', [], true))).toBeNull()
     })
 
     it('shows a dot when a hidden namespace has an unread case', () => {
