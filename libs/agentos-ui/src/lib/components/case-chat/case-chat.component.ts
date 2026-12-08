@@ -84,6 +84,9 @@ import { OAuthAgentosService } from '../../services/oauth-agentos.service'
 import { questionElementId, QuestionPanelComponent } from '../question-panel/question-panel.component'
 import { ConfigChangeCardComponent } from '../config-change-card/config-change-card.component'
 import { MarkdownRendererService } from '../../services/markdown-renderer.service'
+import { AgentosCaseRefsDirective } from '../case-reference/agentos-case-refs.directive'
+import { caseReference } from '../../services/case-reference.utils'
+import { COPY_FEEDBACK_MS, copyText } from '../../services/clipboard.utils'
 import { DelegationCardComponent } from '../delegation/delegation-card/delegation-card.component'
 import { AgentActivityComponent } from '../agent-activity/agent-activity.component'
 import { AgentActivity, describeAgentActivity, toolActivityLabel } from '../agent-activity/agent-activity.models'
@@ -236,6 +239,7 @@ function hasActiveSelection(): boolean {
   },
   imports: [
     AgentActivityComponent,
+    AgentosCaseRefsDirective,
     AudioMessageComponent,
     AvatarComponent,
     BlueprintDirective,
@@ -766,6 +770,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       this.showUsage()
         ? { key: 'usage', label: 'Hide usage', icon: 'visibility_off' }
         : { key: 'usage', label: 'Show usage', icon: 'bar_chart' },
+      { key: 'copyId', label: 'Copy case ID', icon: 'content_copy' },
     ]
     if (this.canContinue() && !guest) {
       common.push({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
@@ -793,9 +798,23 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     } else if (key === 'favorite') {
       this.starToggled.emit({ id: this.caseId, starred: !this.activeCase()?.favorite })
     } else if (key === 'usage') this.preferences.setShowUsage(!this.showUsage())
+    else if (key === 'copyId') this.copyCaseId()
     else if (key === 'continue') this.continueRequested.emit(this.caseId)
     else if (key === 'stop' && !this.isTerminal()) this.confirmingKill.set(true)
     else if (key === 'delete') this.confirmingDelete.set(true)
+  }
+
+  /** What the live region says about the last "Copy case ID": empty at rest, cleared after [COPY_FEEDBACK_MS]. */
+  protected readonly copyAnnouncement = signal('')
+  private copyAnnouncementTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** Copies the reference of the case (`agentos://case/<uuid>`), the one an agent or a message turns into a link. */
+  private copyCaseId(): void {
+    void copyText(caseReference(this.caseId)).then((ok) => {
+      this.copyAnnouncement.set(ok ? 'Case ID copied' : 'Copy failed')
+      clearTimeout(this.copyAnnouncementTimer)
+      this.copyAnnouncementTimer = setTimeout(() => this.copyAnnouncement.set(''), COPY_FEEDBACK_MS)
+    })
   }
 
   /** The members request in flight, dropped when the chat moves to another case or asks again. */
@@ -1840,6 +1859,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    clearTimeout(this.copyAnnouncementTimer)
     this.drafts.save(this.caseId, this.inputValue())
     if (this.terminalCloseTimer !== null) {
       clearTimeout(this.terminalCloseTimer)

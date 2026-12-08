@@ -288,10 +288,12 @@ class CaseContinuationServiceUnitSpec :
                 it.transcriptExisted shouldBe true
                 val text = (it.content.single() as MessageContent.Text).content
                 text shouldContain "Billing migration"
-                text shouldContain "/agentos/home?ns=${sourceNamespace.id}&case=${f.source.id}"
+                text shouldContain "(agentos://case/${f.source.id})"
+                text shouldNotContain "/agentos/home"
                 text shouldContain "transcript.md"
             }
             f.transcriptOf(case) shouldContain "Where do we stand?"
+            f.transcriptOf(case) shouldContain "- Source case: [Billing migration](agentos://case/${f.source.id})"
             f.transcriptOf(case) shouldContain "- Source namespace: Finance"
             f.transcriptOf(case) shouldContain "- Transcript generated: $now"
         }

@@ -5,7 +5,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   ElementRef,
+  inject,
   input,
   output,
   signal,
@@ -18,6 +20,8 @@ import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph
 import { Case, CaseRoleEnum, CaseStatusEventStatusEnum } from '@whoz-oss/agentos-api-client'
 import { ConfirmDialogComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
 import { CaseItemComponent, CaseListItem } from '../case-item/case-item.component'
+import { caseReference, parseCaseReference } from '../../services/case-reference.utils'
+import { COPY_FEEDBACK_MS, copyText } from '../../services/clipboard.utils'
 
 /**
  * A case list item extended with a recursive children list (parent/child cases).
@@ -254,6 +258,7 @@ export class CaseDrawerComponent {
   private selectedForId: string | null = null
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.copyAnnouncementTimer))
     afterRenderEffect((onCleanup) => {
       const id = this.editingCaseId()
       if (!id) return
@@ -469,6 +474,9 @@ export class CaseDrawerComponent {
         // blur the editor at once and commit it. See [onMenuClosed].
         if (node.canRename) this.pendingRename = node
         break
+      case 'copyId':
+        this.copyCaseId(node.id)
+        break
       case 'stop':
         if (node.canDelete) {
           if (this.mobile()) this.pendingConfirm.set({ kind: 'stop', id: node.id, name: node.name })
@@ -482,6 +490,19 @@ export class CaseDrawerComponent {
         }
         break
     }
+  }
+
+  /** What the live region says about the last "Copy case ID": empty at rest, cleared after [COPY_FEEDBACK_MS]. */
+  protected readonly copyAnnouncement = signal('')
+  private copyAnnouncementTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** Copies the reference of a case (`agentos://case/<uuid>`), the one an agent or a message turns into a link. */
+  private copyCaseId(caseId: string): void {
+    void copyText(caseReference(caseId)).then((ok) => {
+      this.copyAnnouncement.set(ok ? 'Case ID copied' : 'Copy failed')
+      clearTimeout(this.copyAnnouncementTimer)
+      this.copyAnnouncementTimer = setTimeout(() => this.copyAnnouncement.set(''), COPY_FEEDBACK_MS)
+    })
   }
 
   /** The kebab menu closed, its focus restore included: a rename chosen in it can now open its editor. */
@@ -538,7 +559,7 @@ export function showsActivity(node: Pick<CaseTreeItem, 'status' | 'hasRunningDes
   return node.status === CaseStatusEventStatusEnum.RUNNING || node.hasRunningDescendant
 }
 
-export type CaseRowAction = 'subCase' | 'star' | 'rename' | 'stop' | 'delete'
+export type CaseRowAction = 'subCase' | 'star' | 'rename' | 'copyId' | 'stop' | 'delete'
 
 export interface CaseRowActions {
   /** Buttons of the inline bar, in display order (the kebab, when the menu is not empty, comes after them). */
@@ -552,7 +573,8 @@ export interface CaseRowActions {
  * (bar when RUNNING on desktop) and whether it exists (never on KILLED / ERROR).
  *
  * Desktop: star, Stop (RUNNING only) and delete in the bar, the other actions in the menu. Mobile: every action in
- * the menu so the row has one clear, consistently sized touch target.
+ * the menu so the row has one clear, consistently sized touch target. Copy case ID is in the menu of every row, whatever
+ * the rights of the caller: reading a case is enough to hand its reference to an agent.
  */
 export function caseRowActions(
   node: Pick<CaseTreeItem, 'status' | 'canStar' | 'canDelete' | 'canRename' | 'canCreateSubCase'>,
@@ -570,6 +592,7 @@ export function caseRowActions(
     if (node.canCreateSubCase) menu.push('subCase')
     if (node.canStar) menu.push('star')
     if (node.canRename) menu.push('rename')
+    menu.push('copyId')
     if (canStop) menu.push('stop')
     if (node.canDelete) menu.push('delete')
   } else {
@@ -578,6 +601,7 @@ export function caseRowActions(
     if (node.canDelete) bar.push('delete')
     if (node.canCreateSubCase) menu.push('subCase')
     if (node.canRename) menu.push('rename')
+    menu.push('copyId')
     if (canStop && !running) menu.push('stop')
   }
   return { bar, menu }
@@ -587,6 +611,7 @@ export function caseRowActions(
 const MENU_ITEMS: Partial<Record<CaseRowAction, KebabMenuItem>> = {
   subCase: { key: 'subCase', label: 'Create sub-case', icon: 'subdirectory_arrow_right', track: 'CaseDrawer-subCase' },
   rename: { key: 'rename', label: 'Rename', icon: 'edit', track: 'CaseDrawer-rename' },
+  copyId: { key: 'copyId', label: 'Copy case ID', icon: 'content_copy', track: 'CaseDrawer-copyId' },
   stop: { key: 'stop', label: 'Stop case', icon: 'cancel', variant: 'danger', track: 'CaseDrawer-stop' },
   delete: { key: 'delete', label: 'Delete case', icon: 'delete', variant: 'danger', track: 'CaseDrawer-delete' },
 }
@@ -765,6 +790,9 @@ export function caseMatchesQuery(
   item: { name: string; id: string; summary?: string | null },
   lowerCaseQuery: string
 ): boolean {
+  // A pasted reference (`agentos://case/<uuid>`) finds the case by its id, like the bare id does.
+  const referenced = parseCaseReference(lowerCaseQuery)
+  if (referenced) return item.id.toLowerCase() === referenced
   return (
     item.name.toLowerCase().includes(lowerCaseQuery) ||
     item.id.toLowerCase().includes(lowerCaseQuery) ||

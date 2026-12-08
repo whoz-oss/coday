@@ -736,7 +736,10 @@ describe('CaseChatComponent — submit with attachments', () => {
             expect(control(host, 'Interrupt')).toBeNull()
             // The menu is there, with usage only on a wide screen: no Continue, Stop nor Delete.
             expect(host.querySelector('ds-kebab-menu')).not.toBeNull()
-            expect(ref.instance['caseMenuItems']().map((item: { key: string }) => item.key)).toEqual(['usage'])
+            expect(ref.instance['caseMenuItems']().map((item: { key: string }) => item.key)).toEqual([
+              'usage',
+              'copyId',
+            ])
           } finally {
             ref.destroy()
           }
@@ -3154,16 +3157,17 @@ describe('CaseChatComponent — submit with attachments', () => {
         i.variant === 'separator' ? 'sep' : i.key
       )
 
-    it('offers usage, then labelled danger items for stop and delete', () => {
+    it('offers usage, Copy case ID, then labelled danger items for stop and delete', () => {
       const ref = makeComponent()
       const items = ref.instance['caseMenuItems']()
-      expect(keysOf(ref)).toEqual(['usage', 'sep', 'stop', 'delete'])
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'sep', 'stop', 'delete'])
       expect(
         items
           .filter((i: { variant?: string }) => i.variant !== 'separator')
           .map((i: { key: string; label: string }) => [i.key, i.label])
       ).toEqual([
         ['usage', 'Hide usage'],
+        ['copyId', 'Copy case ID'],
         ['stop', 'Stop case'],
         ['delete', 'Delete case'],
       ])
@@ -3179,8 +3183,8 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       const items = ref.instance['caseMenuItems']()
 
-      expect(keysOf(ref)).toEqual(['usage', 'continue', 'sep', 'stop', 'delete'])
-      expect(items[1]).toEqual({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'continue', 'sep', 'stop', 'delete'])
+      expect(items[2]).toEqual({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
     })
 
     it('does not offer it by default, nor when the shell does not allow it', () => {
@@ -3239,14 +3243,55 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(setShowUsage).toHaveBeenLastCalledWith(true)
     })
 
-    it('offers a guest the usage item only: no Continue, Stop nor Delete', () => {
+    it('offers a guest the usage and Copy case ID items only: no Continue, Stop nor Delete', () => {
       const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
       userState.currentUser.set({ id: 'u-0' } as User)
       const ref = makeComponent()
       ref.setInput('canContinue', true)
       ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
 
-      expect(keysOf(ref)).toEqual(['usage'])
+      expect(keysOf(ref)).toEqual(['usage', 'copyId'])
+    })
+
+    describe('Copy case ID', () => {
+      let writeText: jest.Mock
+
+      beforeEach(() => {
+        writeText = jest.fn().mockResolvedValue(undefined)
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      })
+
+      afterEach(() => jest.useRealTimers())
+
+      it('copies the reference of the case and announces it, then clears the announcement', async () => {
+        jest.useFakeTimers()
+        const ref = makeComponent()
+
+        ref.instance['onCaseMenuAction']('copyId')
+        for (let i = 0; i < 10; i++) await Promise.resolve()
+
+        expect(writeText).toHaveBeenCalledWith('agentos://case/c-1')
+        expect(ref.instance['copyAnnouncement']()).toBe('Case ID copied')
+        // Nothing else happened: no confirmation, no request.
+        expect(ref.instance['confirmingKill']()).toBe(false)
+        expect(ref.instance['confirmingDelete']()).toBe(false)
+        expect(http.post).not.toHaveBeenCalled()
+
+        jest.advanceTimersByTime(2000)
+        expect(ref.instance['copyAnnouncement']()).toBe('')
+      })
+
+      it('is available to a guest', async () => {
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        const ref = makeComponent()
+        ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
+
+        ref.instance['onCaseMenuAction']('copyId')
+        await Promise.resolve()
+
+        expect(writeText).toHaveBeenCalledWith('agentos://case/c-1')
+      })
     })
 
     it('disables stop once the case has ended', () => {
@@ -3435,6 +3480,7 @@ describe('CaseChatComponent — submit with attachments', () => {
           'mode',
           'sep',
           'usage',
+          'copyId',
           'continue',
           'sep',
           'stop',
@@ -3470,7 +3516,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         ref.instance['memberCount'].set(2)
 
         expect(ref.instance['isGuest']()).toBe(true)
-        expect(keysOf(ref)).toEqual(['files', 'favorite', 'sep', 'usage'])
+        expect(keysOf(ref)).toEqual(['files', 'favorite', 'sep', 'usage', 'copyId'])
       } finally {
         ref.destroy()
       }

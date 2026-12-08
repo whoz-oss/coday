@@ -115,7 +115,21 @@ class CasePluginConfigurationUnitSpec :
             verify(exactly = 1) { caseHistoryService.listCases(userId, namespaceId, any(), any(), any(), any()) }
         }
 
-        "the plugin it produces is the CASE integration, with its nine tools" {
+        "GetCase gets the card through the CaseToolService of the configuration, with the namespace, the user and the current case of the ToolContext" {
+            val caseId = UUID.randomUUID()
+            val caseToolService = mockk<CaseToolService>()
+            every { caseToolService.findCaseCard(caseId, namespaceId, userId, any()) } returns null
+            val plugin = configuration(caseToolService).caseToolPlugin() as CaseToolPlugin
+            val ctx = context(userId)
+            val getCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<GetCaseTool>().single()
+
+            val result = getCase.execute(GetCaseTool.Input(case = "agentos://case/$caseId"), ctx)
+
+            result.errorType shouldBe "NOT_FOUND"
+            verify(exactly = 1) { caseToolService.findCaseCard(caseId, namespaceId, userId, any()) }
+        }
+
+        "the plugin it produces is the CASE integration, with its ten tools" {
             val plugin = configuration(mockk<CaseToolService>()).caseToolPlugin()
 
             plugin.integrationType shouldBe CaseToolPlugin.INTEGRATION_TYPE
@@ -128,6 +142,7 @@ class CasePluginConfigurationUnitSpec :
                     "ClearContext",
                     "CompactContext",
                     "CurrentCase",
+                    "GetCase",
                     "ListCases",
                     "SearchCases",
                 )

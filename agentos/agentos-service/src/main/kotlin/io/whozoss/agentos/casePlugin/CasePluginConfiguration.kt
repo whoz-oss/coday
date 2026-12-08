@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Configuration
 /**
  * Spring configuration for the CASE internal integration ([CaseToolPlugin]: `ReadCase`,
  * `FreeCaseStarter`, `FreeCaseStarterForUser`, `ShareCase`, `ClearContext`, `CompactContext`, `CurrentCase`,
- * `ListCases` and `SearchCases`).
+ * `GetCase`, `ListCases` and `SearchCases`).
  * The two context tools and `CurrentCase` are stateless and need no service.
  *
  * Declared in a dedicated `@Configuration` class (mirroring
@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Configuration
  *
  * All functional logic lives in services, injected here and wired into the plugin. This class contains no
  * business logic, it only binds dependencies:
- * - [CaseToolService]: the read side (`ReadCase`): existence, namespace isolation and Case READ. It injects
+ * - [CaseToolService]: the read side (`ReadCase`, `GetCase`): existence, namespace isolation and Case READ. It injects
  *   repositories rather than `CaseService`, which would close the cycle.
  * - [CaseStarterService]: the start side. It is safe to inject: it reaches `CaseService` through a `@Lazy`
  *   proxy.
@@ -41,5 +41,6 @@ class CasePluginConfiguration(
             caseStarterService = caseStarterService,
             caseSharingService = caseSharingService,
             caseHistoryService = caseHistoryService,
+            caseToolService = caseToolService,
         )
 }

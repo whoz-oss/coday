@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.effectiveConversation
+import io.whozoss.agentos.casePlugin.CaseReference
 import io.whozoss.agentos.casePlugin.CaseTranscriptMarkdown
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
@@ -154,7 +155,7 @@ class CaseContinuationService(
     ): ContinuedCase {
         // Read before creating, and never through the runtime: the source must not be rehydrated nor touched.
         val events = caseEventService.findByParent(source.id).effectiveConversation()
-        val link = linkTo(source)
+        val link = referenceTo(source)
         val transcriptSource =
             CaseTranscriptMarkdown.TranscriptSource(
                 title = source.title,
@@ -348,8 +349,8 @@ class CaseContinuationService(
             .map { it.lowercase() }
             .toSet()
 
-    /** Relative app route to the source case, resolved by the reader against the origin of the app. */
-    private fun linkTo(source: Case): String = "/agentos/home?ns=${source.namespaceId}&case=${source.id}"
+    /** The reference to the source case (`agentos://case/<uuid>`), which the interface turns into a link that opens it. */
+    private fun referenceTo(source: Case): String = CaseReference.of(source.id)
 
     private fun handoff(
         sourceTitle: String,

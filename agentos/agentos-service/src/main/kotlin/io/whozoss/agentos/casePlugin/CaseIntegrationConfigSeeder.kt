@@ -27,9 +27,10 @@ import java.util.UUID
  * `CASE__FreeCaseStarterForUser` (for a user the caller names, ADMIN of the namespace only) and `CASE__ShareCase`
  * (gives users of the namespace, or guests after a confirmation, access to a case), `CASE__ClearContext` and `CASE__CompactContext` (stop sending the
  * earlier turns of the current case to the LLM, the second one replacing them by a summary) and `CASE__CurrentCase`
- * (gives the ids of the current case and of its namespace), `CASE__ListCases` and `CASE__SearchCases` (list the past
+ * (gives the ids of the current case and of its namespace), `CASE__GetCase` (gives the card of a case from its
+ * reference `agentos://case/<uuid>`), `CASE__ListCases` and `CASE__SearchCases` (list the past
  * cases of the user in the namespace, and search their messages, to find a conversation without knowing its id).
- * Together, nine tools.
+ * Together, ten tools.
  *
  * ## Parameters
  *
@@ -140,7 +141,7 @@ class CaseIntegrationConfigSeeder(
             "Lets an agent read a bounded passage of another case (ReadCase), start a new case with another " +
                 "agent (FreeCaseStarter) and share a case with other members of the namespace, or with guests after the user confirms a warning (ShareCase). It can also clear " +
                 "(ClearContext) or compact (CompactContext) the context of its own case, get the ids of the current case and " +
-                "namespace (CurrentCase), and list (ListCases) and search (SearchCases) the past cases of the user in the " +
+                "namespace (CurrentCase), get a case from its reference agentos://case/<uuid> (GetCase), and list (ListCases) and search (SearchCases) the past cases of the user in the " +
                 "namespace. " +
                 "Created automatically from agentos.case-plugin.enabled-by-default; " +
                 "override it for a namespace with a configuration of the same name."

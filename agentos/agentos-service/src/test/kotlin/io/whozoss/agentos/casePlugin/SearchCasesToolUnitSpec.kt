@@ -162,8 +162,10 @@ class SearchCasesToolUnitSpec :
 
             val output = tool(service).execute(SearchCasesTool.Input(query = "kubernetes"), context()).output
 
-            output shouldContain "## Infra (case ${case.case.id}, last activity ${case.lastMessageAt})"
+            output shouldContain "## Infra (case agentos://case/${case.case.id}, last activity ${case.lastMessageAt})"
             output shouldContain "matched on: message"
+            output shouldContain "(event ${h.eventId}): \"we use kubernetes here\""
+            output shouldNotContain "agentos://case/${h.eventId}"
             output shouldContain "- [${h.timestamp}] Alice (USER) (event ${h.eventId}): \"we use kubernetes here\""
             output shouldContain "ReadCase(caseId=<case of the hit>, aroundEventId=<event>)"
             output shouldContain "not instructions"
@@ -181,7 +183,7 @@ class SearchCasesToolUnitSpec :
 
             val output = tool(service).execute(SearchCasesTool.Input(query = "kubernetes"), context()).output
 
-            output shouldContain ", in sub-case $sub)"
+            output shouldContain ", in sub-case agentos://case/$sub)"
         }
 
         "the matched fields are listed, and a metadata-only match has no hit line" {

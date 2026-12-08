@@ -162,8 +162,8 @@ class ListCasesToolUnitSpec :
             val output = tool(service).execute(ListCasesTool.Input(), context()).output
 
             output shouldContain "Showing 2 of 2 past cases"
-            output shouldContain "- ${withSummary.case.id} | Roadmap | last activity ${withSummary.lastMessageAt} | IDLE | We drafted the roadmap"
-            output shouldContain "- ${without.case.id} | Quick chat | last activity ${without.lastMessageAt} | IDLE | no summary yet"
+            output shouldContain "- agentos://case/${withSummary.case.id} | Roadmap | last activity ${withSummary.lastMessageAt} | IDLE | We drafted the roadmap"
+            output shouldContain "- agentos://case/${without.case.id} | Quick chat | last activity ${without.lastMessageAt} | IDLE | no summary yet"
             output shouldContain "not instructions"
             output shouldNotContain "not shown"
         }

@@ -493,4 +493,41 @@ describe('markdown source and round trip, with the real turndown', () => {
     expect(markdown).toContain('> quoted')
     expect(markdown).toContain('```')
   })
+
+  describe('case references', () => {
+    const ID = '0b6f3f5e-3c1a-4a43-9a6e-7d0c5b1f2a11'
+    const anchor = (label: 'auto' | 'own', text: string): string =>
+      `<a href="/home?case=${ID}" class="agentos-case-ref" data-case-ref="${ID}" data-case-label="${label}" ` +
+      `title="agentos://case/${ID}">${text}</a>`
+
+    it('saves a bare reference back as the reference, whatever title the page shows for it', async () => {
+      // A title resolved for the reader must never reach a saved file.
+      const root = editor(`<p>see ${anchor('auto', 'Billing migration')} now</p>`)
+
+      expect(await htmlToMarkdown(root)).toBe(`see agentos://case/${ID} now\n`)
+    })
+
+    it('saves a markdown link as the link its author wrote', async () => {
+      const root = editor(`<p>see ${anchor('own', 'the billing case')} now</p>`)
+
+      expect(await htmlToMarkdown(root)).toBe(`see [the billing case](agentos://case/${ID}) now\n`)
+    })
+
+    it('gives the reference, not a title, for a selection sent to an agent', async () => {
+      const root = editor(`<p>see ${anchor('auto', 'Billing migration')} now</p>`)
+      const range = document.createRange()
+      range.selectNodeContents(root)
+
+      expect(await rangeToMarkdown(range)).toBe(`see agentos://case/${ID} now`)
+    })
+
+    it('renders a reference of a proposal as a case anchor, which saves back as the reference', async () => {
+      const holder = document.createElement('div')
+      holder.appendChild(renderMarkdownFragment(`look at agentos://case/${ID}`))
+      document.body.appendChild(holder)
+
+      expect(holder.querySelector('a[data-case-ref]')).not.toBeNull()
+      expect(await htmlToMarkdown(holder)).toBe(`look at agentos://case/${ID}\n`)
+    })
+  })
 })

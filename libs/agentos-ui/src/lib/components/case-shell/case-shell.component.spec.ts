@@ -99,6 +99,7 @@ describe('CaseShellComponent', () => {
     renameCase: jest.Mock
     listMode: ReturnType<typeof signal<'mine' | 'all'>>
     setListMode: jest.Mock
+    resolveCaseNamespace: jest.Mock
   }
   let userStateMock: { currentUser: jest.Mock; loadMe: jest.Mock }
   let namespaceControllerMock: { listAllNamespace: jest.Mock; starNamespace: jest.Mock; unstarNamespace: jest.Mock }
@@ -123,6 +124,8 @@ describe('CaseShellComponent', () => {
       listMode?: 'mine' | 'all'
       /** Whether the user opted in to "All at once" (default: off). */
       allNamespaces?: boolean
+      /** The namespace the server gives for the case of a link without `ns` (null: the case cannot be read). */
+      caseNamespace?: string | null
       /** Overrides the single namespace built from namespaceRole, to test a switch between namespaces. */
       namespaces?: Array<{
         id: string
@@ -148,6 +151,7 @@ describe('CaseShellComponent', () => {
       renameCase: jest.fn().mockReturnValue(of(undefined)),
       listMode: signal<'mine' | 'all'>(access.listMode ?? 'mine'),
       setListMode: jest.fn(),
+      resolveCaseNamespace: jest.fn().mockReturnValue(of(access.caseNamespace ?? null)),
     }
     userStateMock = {
       currentUser: jest.fn().mockReturnValue(access.isAdmin ? { isAdmin: true } : null),
@@ -1966,6 +1970,82 @@ describe('CaseShellComponent', () => {
 
       expect(component['selectedNamespace']()?.id).toBe('ns-z')
       expect(routerMock.navigate).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('a case opened without its namespace (a case reference: /home?case=<id>)', () => {
+    const R = NamespaceListItemRoleEnum
+    const list = [
+      { id: 'ns-z', name: 'Zulu', role: R.MEMBER },
+      { id: 'ns-me', name: 'Me', role: R.ADMIN, personal: true },
+    ]
+
+    it('is opened in the namespace of the case, the URL being rewritten with it', () => {
+      makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: 'ns-z' })
+
+      expect(caseStateMock.resolveCaseNamespace).toHaveBeenCalledWith('c-1')
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-z', case: 'c-1' },
+        replaceUrl: true,
+      })
+    })
+
+    it('is opened in the default namespace, the case being kept, when the case cannot be read', () => {
+      makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: null })
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-me', case: 'c-1' },
+        replaceUrl: true,
+      })
+    })
+
+    it('asks once for a case, however often the namespaces or the route change', () => {
+      makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: 'ns-z' })
+
+      queryParams$.next({ case: 'c-1' })
+      TestBed.flushEffects()
+      queryParams$.next({ case: 'c-1' })
+      TestBed.flushEffects()
+
+      expect(caseStateMock.resolveCaseNamespace).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not look anything up when the namespace is given: the behaviour is unchanged', () => {
+      makeComponent({ ns: 'ns-z', case: 'c-1' }, [], { namespaces: list })
+
+      expect(caseStateMock.resolveCaseNamespace).not.toHaveBeenCalled()
+      expect(routerMock.navigate).not.toHaveBeenCalled()
+    })
+
+    it('keeps the plain redirection to the default namespace when neither the namespace nor the case is given', () => {
+      makeComponent({}, [], { namespaces: list })
+
+      expect(caseStateMock.resolveCaseNamespace).not.toHaveBeenCalled()
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-me' },
+        replaceUrl: true,
+      })
+    })
+
+    it('does not loop: once the URL carries the namespace, nothing more is navigated', () => {
+      makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: 'ns-z' })
+      routerMock.navigate.mockClear()
+
+      queryParams$.next({ ns: 'ns-z', case: 'c-1' })
+      TestBed.flushEffects()
+
+      expect(routerMock.navigate).not.toHaveBeenCalled()
+      expect(caseStateMock.resolveCaseNamespace).toHaveBeenCalledTimes(1)
+    })
+
+    it('looks up the next case again when another case is opened without a namespace', () => {
+      makeComponent({ case: 'c-1' }, [], { namespaces: list, caseNamespace: 'ns-z' })
+
+      queryParams$.next({ case: 'c-2' })
+      TestBed.flushEffects()
+
+      expect(caseStateMock.resolveCaseNamespace).toHaveBeenLastCalledWith('c-2')
+      expect(caseStateMock.resolveCaseNamespace).toHaveBeenCalledTimes(2)
     })
   })
 

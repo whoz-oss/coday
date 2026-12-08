@@ -132,7 +132,7 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andReturn()
                 .response.contentAsString.let {
                     it shouldContain "Where do we stand?"
-                    it shouldContain "/agentos/home?ns=${source.id}"
+                    it shouldContain "(agentos://case/${case.id})"
                     it shouldNotContain "SECRET-OUTPUT"
                 }
 
