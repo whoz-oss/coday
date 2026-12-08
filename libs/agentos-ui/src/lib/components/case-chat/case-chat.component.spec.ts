@@ -3554,6 +3554,93 @@ describe('CaseChatComponent — submit with attachments', () => {
         ref.destroy()
       }
     })
+
+    describe('actions under the messages (#2045)', () => {
+      const conversation = [
+        {
+          id: 'm-user',
+          type: 'MessageEvent',
+          caseId: 'c-1',
+          namespaceId: 'ns-1',
+          timestamp: '2026-01-01T10:00:00Z',
+          metadata: { id: '', created: '', modified: '', removed: false },
+          actor: { id: 'u-0', role: ActorRoleEnum.USER, displayName: 'Me' },
+          content: [{ type: 'Text', content: 'hello' }],
+        },
+        {
+          id: 'm-agent',
+          type: 'MessageEvent',
+          caseId: 'c-1',
+          namespaceId: 'ns-1',
+          timestamp: '2026-01-01T10:00:05Z',
+          metadata: { id: '', created: '', modified: '', removed: false },
+          actor: { id: 'a-1', role: ActorRoleEnum.AGENT, displayName: 'Dev' },
+          content: [{ type: 'Text', content: 'hi there' }],
+          llmProvider: 'anthropic',
+          llmModel: 'claude-opus',
+        },
+      ]
+
+      const bars = (host: HTMLElement): HTMLElement[] =>
+        Array.from(host.querySelectorAll<HTMLElement>('agentos-message-actions'))
+
+      it('makes the actions of every message one menu on a phone', () => {
+        const { ref, host } = render()
+        try {
+          ref.instance['events'].set(conversation as never)
+          ref.changeDetectorRef.detectChanges()
+
+          expect(bars(host)).toHaveLength(2)
+          for (const bar of bars(host)) {
+            expect(bar.querySelector('ds-kebab-menu')).not.toBeNull()
+            expect(bar.querySelector('ds-copy-button')).toBeNull()
+          }
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('puts the model of an agent answer first in its menu, and none in the one of a user message', () => {
+        const { ref, host } = render()
+        try {
+          ref.instance['events'].set(conversation as never)
+          ref.changeDetectorRef.detectChanges()
+          const items = (bar: HTMLElement): string[] => {
+            bar.querySelector<HTMLButtonElement>('ds-kebab-menu ds-icon-button button')!.click()
+            ref.changeDetectorRef.detectChanges()
+            const labels = Array.from(document.querySelectorAll<HTMLButtonElement>('button[mat-menu-item]')).map(
+              (item) => item.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+            )
+            document.body.querySelectorAll('.cdk-overlay-container').forEach((overlay) => (overlay.innerHTML = ''))
+            return labels
+          }
+
+          expect(items(bars(host)[1]!)[0]).toContain('anthropic · claude-opus')
+          expect(items(bars(host)[0]!).some((label) => label.includes('claude-opus'))).toBe(false)
+          expect(ref.instance['agentModelAttribution'](conversation[1] as never)).toBe('anthropic · claude-opus')
+          expect(ref.instance['agentModelAttribution'](conversation[0] as never)).toBeNull()
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('keeps the row of buttons on a wide screen', () => {
+        phone$.next({ matches: false })
+        const { ref, host } = render()
+        try {
+          ref.instance['events'].set(conversation as never)
+          ref.changeDetectorRef.detectChanges()
+
+          expect(bars(host)).toHaveLength(2)
+          for (const bar of bars(host)) {
+            expect(bar.querySelector('ds-kebab-menu')).toBeNull()
+            expect(bar.querySelector('ds-copy-button')).not.toBeNull()
+          }
+        } finally {
+          ref.destroy()
+        }
+      })
+    })
   })
 
   describe('selection action from the exchange viewer', () => {
