@@ -3,7 +3,6 @@ package io.whozoss.agentos.caseFlow
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.casePlugin.CaseTranscriptMarkdown
-import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
@@ -43,14 +42,15 @@ data class ContinuedCase(
 )
 
 /**
- * "Continue in...": hands the conversation of a case over to a **new** case of another namespace.
+ * "Continue in...": hands the conversation of a case over to a **new** case, in the namespace of the case or in
+ * another one.
  *
  * The new case holds `transcript.md` (the conversation text of the source, see [CaseTranscriptMarkdown]) at its
  * case root, and starts with a handoff message, posted as the caller, that the default agent of the target
  * namespace answers. The source is only read: its events, status, files and members are never touched, and its
  * runtime is never rehydrated (a running source is read as persisted).
  *
- * Every refusal happens before anything is written: a guest of the source, an unknown or same target namespace, a
+ * Every refusal happens before anything is written: a guest of the source, an unknown target namespace, a
  * caller who cannot read the target, a requested id used by another case. Then the case is created, the caller
  * is given ADMIN on it (mandatory: they must be able to open what they asked for), the transcript is written and
  * the handoff message is sent. A failure of any of these soft-deletes the new case and is rethrown, as
@@ -93,7 +93,6 @@ class CaseContinuationService(
      * @throws ResourceNotFoundException the source or the target namespace does not exist
      * @throws AccessDeniedException the caller is a guest of the source, cannot read the target namespace, or cannot
      *   read the case that owns the files of the source
-     * @throws BadRequestException the target is the namespace of the source
      * @throws ConflictException [requestedCaseId] designates another case, or the files of the source are not
      *   available right now
      * @throws UnprocessableEntityException the files to copy exceed [MAX_COPIED_BYTES]
@@ -112,7 +111,6 @@ class CaseContinuationService(
         val target =
             namespaceService.findById(targetNamespaceId)
                 ?: throw ResourceNotFoundException("Namespace not found: $targetNamespaceId")
-        if (target.id == source.namespaceId) throw BadRequestException("The case already belongs to this namespace")
         if (!permissionService.hasPermission(caller.id.toString(), EntityType.NAMESPACE, target.id.toString(), Action.READ)) {
             throw AccessDeniedException("No access to the namespace ${target.id}")
         }

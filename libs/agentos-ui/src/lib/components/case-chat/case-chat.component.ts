@@ -724,7 +724,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    * Overflow menu of the case header, in sections joined by separators (never a leading, trailing or doubled one):
    * - phones only: Files, Share case (with the member count once shared) and favorite, which the compact header no
    *   longer shows as buttons;
-   * - every size: Show/Hide usage, then "Continue in…" when the shell offers it (see [canContinue]);
+   * - every size: Show/Hide usage, then "Continue in a new case…" when the shell offers it (see [canContinue]);
    * - Stop and Delete, the destructive actions, kept out of the always-visible icons. Both ask for a confirmation
    *   dialog rather than acting directly; Continue opens its own dialog, in the shell. Stop is disabled once the case
    *   ended.
@@ -758,7 +758,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         : { key: 'usage', label: 'Show usage', icon: 'bar_chart' },
     ]
     if (this.canContinue() && !guest) {
-      common.push({ key: 'continue', label: 'Continue in…', icon: 'drive_file_move' })
+      common.push({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
     }
     sections.push(common)
 
@@ -1040,8 +1040,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   readonly updateRequested = output<{ id: string; title?: string; runCostThreshold?: number | null }>()
 
   /**
-   * Whether "Continue in…" is offered in the case menu: the shell knows what the user may do on the case and whether
-   * there is another namespace to continue in. Off by default, so that a chat hosted elsewhere shows no dead entry.
+   * Whether "Continue in a new case…" is offered in the case menu: the shell passes whether the user can write the case.
+   * Off by default, so that a chat hosted elsewhere shows no dead entry.
    */
   readonly canContinue = input(false)
 
@@ -1060,11 +1060,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** (+) was clicked: the shell opens the new case composer. */
   readonly createRequested = output<void>()
 
-  /** The user asked to continue this case in another namespace; the shell opens the dialog. Carries the case id. */
+  /** The user asked to continue this case in a new case (same or another namespace); the shell opens the dialog. Carries the case id. */
   readonly continueRequested = output<string>()
 
   /**
-   * The offer to share the case, made right after "Continue in…": the shell passes it only while the case on display is
+   * The offer to share the case, made right after "Continue in a new case…": the shell passes it only while the case on display is
    * the one it was made for, and null otherwise. Never persisted: it lives in the shell, so a reload makes no offer.
    */
   readonly shareOffer = input<{ namespaceName: string } | null>(null)
