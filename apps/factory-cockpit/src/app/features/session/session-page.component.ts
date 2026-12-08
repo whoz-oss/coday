@@ -77,7 +77,7 @@ export class SessionPageComponent implements OnDestroy {
   private readonly destroyRef = inject(DestroyRef)
   private readonly pageState = inject(SessionPageState)
 
-  protected readonly effectiveRunId = computed(() => this.runId() || this.routeRunId())
+  protected readonly effectiveRunId = computed(() => this.routeRunId() || this.runId())
   protected readonly session = this.pageState.session
   protected readonly parentRun = this.pageState.parentRun
   protected readonly run = this.pageState.run
@@ -132,6 +132,7 @@ export class SessionPageComponent implements OnDestroy {
    * not the latest one.
    */
   protected readonly selectedAttemptCaseId = this.pageState.selectedAttemptCaseId
+  protected readonly selectedCaseCost = this.pageState.selectedCaseCost
 
   /**
    * The `AgentAttempt` for the currently selected attempt, looked up from
@@ -187,7 +188,7 @@ export class SessionPageComponent implements OnDestroy {
     effect(() => {
       // Component input binding may supply the id without a paramMap emission.
       const boundRunId = this.runId()
-      if (boundRunId) this.pageState.selectSession(boundRunId)
+      if (boundRunId && !this.routeRunId()) this.pageState.selectSession(boundRunId)
     })
     effect(() => {
       const s = this.session()
@@ -208,6 +209,7 @@ export class SessionPageComponent implements OnDestroy {
         {
           label: namespaceId && workstreamName !== namespaceId ? capitalizeFirstLetter(workstreamName) : workstreamName,
           link: '/workstreams',
+          queryParams: namespaceId ? { namespaceId } : undefined,
           mono: !namespaceId || workstreamName === namespaceId,
         },
         { label: run?.title || this.effectiveRunId(), mono: !run?.title },

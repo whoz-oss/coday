@@ -203,7 +203,7 @@
       [class.case-tree-node__row--editing]="editingCaseId() === node.id"
       [class.case-tree-node__row--confirming]="isConfirming(node.id)"
     >
-      <!-- Expand toggle (only when children exist) -->
+      <!-- Expand toggle of a parent, or an empty slot of the same size on a leaf: titles of one depth line up -->
       @if (node.children?.length) {
         <button
           type="button"
@@ -229,13 +229,12 @@
             />
           </svg>
         </button>
-        @if (showsActivity(node)) {
-          <agentos-case-status-glyph class="case-tree-node__activity" [status]="Status.RUNNING" [size]="15" />
-        }
       } @else {
-        <!-- Status glyph -->
-        <agentos-case-status-glyph [status]="node.status" [size]="15" />
+        <span class="case-tree-node__toggle-slot" aria-hidden="true"></span>
       }
+
+      <!-- Status glyph: the case status of a leaf, the status of the family of a parent -->
+      <agentos-case-status-glyph [status]="rowGlyphStatus(node)" [size]="15" />
 
       <!--
         Case title: clickable button, swapped whole for the inline editor while renaming.
@@ -268,6 +267,9 @@
           <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">{{
             node.name
           }}</span>
+          @if (rowGlyphStatus(node) !== Status.IDLE) {
+            <span class="sr-only">({{ rowGlyphStatus(node).toLowerCase() }})</span>
+          }
           @if (isUnread(node)) {
             <span class="sr-only">(unread)</span>
           }
@@ -277,19 +279,12 @@
         </button>
       }
 
-      <!-- Case and PR statuses share the same display area, separate from actions. -->
-      <span class="case-tree-node__statuses">
-        <span
-          class="case-tree-node__status-label"
-          [class.case-tree-node__status-label--running]="node.status === Status.RUNNING"
-          [class.case-tree-node__status-label--error]="node.status === Status.ERROR"
-          [class.case-tree-node__status-label--pending]="node.status === Status.PENDING"
-          [class.case-tree-node__status-label--killed]="node.status === Status.KILLED"
-          aria-hidden="true"
-          >{{ node.status.toLowerCase() }}</span
-        >
-        <agentos-case-git-badge [view]="workspaces()[node.id]" />
-      </span>
+      <!-- Git / PR badge, separate from actions; the case status is the glyph at the start. -->
+      @if (workspaces()[node.id]; as view) {
+        <span class="case-tree-node__statuses">
+          <agentos-case-git-badge [view]="view" />
+        </span>
+      }
 
       <!-- Inline actions: star, stop when running, delete and a kebab with the others; or a confirmation -->
       <span class="case-tree-node__actions">
@@ -494,3 +489,6 @@
     (cancelled)="onCancelPending()"
   />
 }
+
+<!-- Announces the result of "Copy case ID" to assistive technologies. -->
+<span class="sr-only" role="status" aria-live="polite">{{ copyAnnouncement() }}</span>

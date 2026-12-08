@@ -97,6 +97,13 @@
   text-overflow: ellipsis;
 }
 
+// A value the case did not choose (the agent's own): italic and a softer colour, so it reads as inherited. The colour
+// is not the only cue: the italic and the tooltip say it too.
+.case-settings__chip-part--inherited {
+  font-style: italic;
+  color: var(--color-neutral-500);
+}
+
 // ── Mobile: the picker is a bottom sheet ───────────────────────────────────────
 // Against the composer, the list would be clipped by the viewport and by the overflow-hidden ancestors (the hero
 // of the case home): it is pinned to the viewport instead, over a backdrop whose tap closes it.

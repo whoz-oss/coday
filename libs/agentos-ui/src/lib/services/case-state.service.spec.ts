@@ -7,6 +7,7 @@ import { CaseStateService } from './case-state.service'
 describe('CaseStateService', () => {
   const caseWith = (id: string, favorite = false): Case => ({ id, namespaceId: 'ns', favorite }) as unknown as Case
   let controllerMock: {
+    getByIdCase: jest.Mock
     listMineByParentCase: jest.Mock
     listByParentCase: jest.Mock
     deleteCase: jest.Mock
@@ -21,6 +22,7 @@ describe('CaseStateService', () => {
   function makeService(listMineMock?: jest.Mock): CaseStateService {
     continuationMock = { continueCase: jest.fn() }
     controllerMock = {
+      getByIdCase: jest.fn().mockReturnValue(of({ id: 'a', namespaceId: 'ns-found', removed: false })),
       listMineByParentCase: listMineMock ?? jest.fn().mockReturnValue(of([])),
       listByParentCase: jest.fn().mockReturnValue(of([])),
       deleteCase: jest.fn().mockReturnValue(of(undefined)),
@@ -125,6 +127,130 @@ describe('CaseStateService', () => {
 
     svc.loadCases('ns-1') // same namespace, reload fails → keep what we had
     expect(svc.cases()).toEqual([caseWith('a')])
+  })
+
+  describe('resolveCaseNamespace', () => {
+    const resolve = (svc: CaseStateService): string | null | undefined => {
+      let result: string | null | undefined
+      svc.resolveCaseNamespace('a').subscribe((value) => (result = value))
+      return result
+    }
+
+    it('gives the namespace of the case', () => {
+      const svc = makeService()
+
+      expect(resolve(svc)).toBe('ns-found')
+      expect(controllerMock.getByIdCase).toHaveBeenCalledWith('a')
+    })
+
+    it('gives null for a case the reader cannot get (404), for any other failure, and for a removed case', () => {
+      const svc = makeService()
+
+      controllerMock.getByIdCase.mockReturnValue(throwError(() => ({ status: 404 })))
+      expect(resolve(svc)).toBeNull()
+      controllerMock.getByIdCase.mockReturnValue(throwError(() => new Error('boom')))
+      expect(resolve(svc)).toBeNull()
+      controllerMock.getByIdCase.mockReturnValue(of({ id: 'a', namespaceId: 'ns-found', removed: true }))
+      expect(resolve(svc)).toBeNull()
+    })
+
+    it('does not touch the list held', () => {
+      const svc = makeService(jest.fn().mockReturnValue(of([caseWith('x')])))
+      svc.loadCases('ns-1')
+
+      resolve(svc)
+
+      expect(svc.cases()).toEqual([caseWith('x')])
+    })
+  })
+
+  describe('listedNamespaceId', () => {
+    it('is null before any load, and until the first answer of a namespace, then names the namespace', () => {
+      const answer = new Subject<Case[]>()
+      const svc = makeService(jest.fn().mockReturnValue(answer))
+      expect(svc.listedNamespaceId()).toBeNull()
+
+      svc.loadCases('ns-a')
+      expect(svc.listedNamespaceId()).toBeNull()
+
+      answer.next([caseWith('a')])
+      expect(svc.listedNamespaceId()).toBe('ns-a')
+    })
+
+    it('goes back to null on a switch to another namespace, and is set again by the next answer', () => {
+      const answerB = new Subject<Case[]>()
+      const svc = makeService(
+        jest
+          .fn()
+          .mockReturnValueOnce(of([caseWith('a')]))
+          .mockReturnValueOnce(answerB)
+      )
+      svc.loadCases('ns-a')
+      expect(svc.listedNamespaceId()).toBe('ns-a')
+
+      svc.loadCases('ns-b')
+      expect(svc.listedNamespaceId()).toBeNull()
+      expect(svc.cases()).toEqual([])
+
+      answerB.next([caseWith('b')])
+      expect(svc.listedNamespaceId()).toBe('ns-b')
+    })
+
+    it('goes back to null when the list mode changes, until the list of the new mode arrives', () => {
+      const allAnswer = new Subject<Case[]>()
+      const svc = makeService(jest.fn().mockReturnValue(of([caseWith('mine')])))
+      controllerMock.listByParentCase.mockReturnValue(allAnswer)
+      svc.loadCases('ns-a')
+      expect(svc.listedNamespaceId()).toBe('ns-a')
+
+      svc.setListMode('all')
+      expect(svc.listedNamespaceId()).toBeNull()
+
+      allAnswer.next([caseWith('all')])
+      expect(svc.listedNamespaceId()).toBe('ns-a')
+    })
+
+    it('stays on the namespace across a same-namespace refresh, while the list is kept', () => {
+      const refresh = new Subject<Case[]>()
+      const svc = makeService(
+        jest
+          .fn()
+          .mockReturnValueOnce(of([caseWith('a')]))
+          .mockReturnValueOnce(refresh)
+      )
+      svc.loadCases('ns-a')
+
+      svc.refreshCases('ns-a')
+
+      expect(svc.listedNamespaceId()).toBe('ns-a')
+      expect(svc.cases()).toEqual([caseWith('a')])
+    })
+
+    it('stays null when the first load of a namespace fails', () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const svc = makeService(
+        jest
+          .fn()
+          .mockReturnValueOnce(of([caseWith('a')]))
+          .mockReturnValueOnce(throwError(() => new Error('boom')))
+      )
+      svc.loadCases('ns-a')
+
+      svc.loadCases('ns-b')
+
+      expect(svc.listedNamespaceId()).toBeNull()
+    })
+
+    it('ignores the late answer of the namespace that was left', () => {
+      const oldLoad = new Subject<Case[]>()
+      const svc = makeService(jest.fn().mockReturnValueOnce(oldLoad).mockReturnValueOnce(new Subject<Case[]>()))
+      svc.loadCases('ns-a')
+      svc.loadCases('ns-b')
+
+      oldLoad.next([caseWith('stale')])
+
+      expect(svc.listedNamespaceId()).toBeNull()
+    })
   })
 
   describe('list mode', () => {

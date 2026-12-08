@@ -38,10 +38,16 @@ class LocalWorktreeResourceIdentityResolverTest {
     }
 
     @Test
-    fun `absent path is refused`() {
-        assertThatThrownBy { resolver.resolve(temp.resolve("missing")) }
+    fun `absent absolute path is normalized as a remote identity`() {
+        val path = temp.resolve("missing/a/../b")
+        assertThat(resolver.resolve(path)).isEqualTo("${LocalWorktreeResourceIdentityResolver.PREFIX}${path.toAbsolutePath().normalize()}")
+    }
+
+    @Test
+    fun `absent relative path is refused`() {
+        assertThatThrownBy { resolver.resolve(Path.of("missing")) }
             .isInstanceOf(IllegalArgumentException::class.java)
-            .hasMessageContaining("does not exist")
+            .hasMessageContaining("must be absolute")
     }
 
     @Test

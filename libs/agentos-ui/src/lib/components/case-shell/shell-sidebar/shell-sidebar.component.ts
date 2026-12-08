@@ -209,6 +209,10 @@ export class ShellSidebarComponent {
   readonly allNamespaces = input(false)
   /** The sections of the "All at once" mode, already ordered and built by the shell. */
   readonly sections = input<NamespaceSectionView[]>([])
+  /** The namespaces the visibility rule hides, for the "Show N more" line. */
+  readonly hiddenNamespaces = input<NamespaceListItem[]>([])
+  /** The namespace list is expanded and above the threshold: the line offers "Show less". */
+  readonly canShowLessNamespaces = input(false)
   /** Ids of the cases with an unread notification: their title is shown in bold. */
   readonly unreadCaseIds = input<ReadonlySet<string>>(new Set<string>())
   /** Ids of the namespaces with an unread case: their section name is shown in bold. */
@@ -257,6 +261,8 @@ export class ShellSidebarComponent {
   readonly namespaceStarToggled = output<{ id: string; starred: boolean }>()
   /** Every click of a namespace section of the "All at once" mode. */
   readonly sectionAction = output<NamespaceSectionAction>()
+  /** The "Show N more" / "Show less" line of the sections was clicked. */
+  readonly namespaceListToggled = output<void>()
   readonly nsMenuToggled = output<void>()
   readonly nsMenuClosed = output<Event>()
   readonly configureNamespaceRequested = output<void>()

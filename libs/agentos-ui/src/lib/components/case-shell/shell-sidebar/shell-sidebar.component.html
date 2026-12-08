@@ -11,9 +11,12 @@
     <div class="shell-sidebar__top" [class.shell-sidebar__top--wide]="effectiveWidth() >= 400">
       <!-- Row 1: Logo + Namespace picker -->
       <div class="shell-sidebar__top-row">
-        <button type="button" class="shell-sidebar__logo" title="Home" (click)="homeClicked.emit()">
-          <img src="CODAY-Logo.png" alt="Coday" class="shell-sidebar__logo-img" />
-        </button>
+        <!-- "All at once" has no logo: the name and the + of each namespace section open its new case page. -->
+        @if (!allNamespaces()) {
+          <button type="button" class="shell-sidebar__logo" title="Home" (click)="homeClicked.emit()">
+            <img src="CODAY-Logo.png" alt="Coday" class="shell-sidebar__logo-img" />
+          </button>
+        }
         <!-- "All at once": every namespace is a section below, so there is no picker. The search input takes its
              place: one row for the whole header. -->
         <div class="shell-sidebar__ns-wrap">
@@ -34,12 +37,16 @@
           } @else {
             <div class="shell-sidebar__ns-picker">
               <button
+                type="button"
                 class="shell-sidebar__ns-trigger"
                 [class.shell-sidebar__ns-trigger--open]="nsMenuOpen()"
                 (click)="nsMenuToggled.emit()"
               >
                 <span class="shell-sidebar__ns-mark">{{ nsInitial(selectedNamespace()?.name) }}</span>
                 <span class="shell-sidebar__ns-name">{{ selectedNamespace()?.name ?? 'Select namespace' }}</span>
+                @if (canConfigureNamespace() && selectedNamespace()) {
+                  <span class="shell-sidebar__ns-gear-slot" aria-hidden="true"></span>
+                }
                 <svg
                   width="12"
                   height="12"
@@ -58,6 +65,18 @@
                 </svg>
               </button>
 
+              @if (canConfigureNamespace() && selectedNamespace(); as ns) {
+                <button
+                  type="button"
+                  class="shell-sidebar__ns-gear"
+                  [attr.aria-label]="'Configure ' + ns.name"
+                  [title]="'Configure ' + ns.name"
+                  (click)="configureNamespaceRequested.emit()"
+                >
+                  <span class="material-icons" aria-hidden="true">settings</span>
+                </button>
+              }
+
               @if (nsMenuOpen()) {
                 <div
                   class="shell-sidebar__ns-backdrop"
@@ -70,10 +89,8 @@
                     [namespaces]="namespaces()"
                     [selectedId]="selectedNamespace()?.id ?? null"
                     [selectedName]="selectedNamespace()?.name ?? null"
-                    [canConfigure]="canConfigureNamespace()"
                     (namespaceSelected)="namespaceSelected.emit($event)"
                     (starToggled)="namespaceStarToggled.emit($event)"
-                    (configureRequested)="configureNamespaceRequested.emit()"
                     (closeRequested)="nsMenuToggled.emit()"
                   />
                 </div>
@@ -182,7 +199,7 @@
         />
       </div>
     }
-    <div class="shell-sidebar__cases-scroll">
+    <div class="shell-sidebar__cases-scroll" [class.shell-sidebar__cases-scroll--sections]="allNamespaces()">
       @if (allNamespaces()) {
         <agentos-namespace-sections
           [sections]="sections()"
@@ -191,7 +208,10 @@
           [unreadCaseIds]="unreadCaseIds()"
           [unreadNamespaceIds]="unreadNamespaceIds()"
           [searching]="searching()"
+          [hiddenNamespaces]="hiddenNamespaces()"
+          [canShowLess]="canShowLessNamespaces()"
           (action)="sectionAction.emit($event)"
+          (showAllToggled)="namespaceListToggled.emit()"
         />
       } @else {
         <agentos-case-drawer
@@ -318,6 +338,7 @@
             [selectedId]="selectedNamespace()?.id ?? null"
             [selectedName]="selectedNamespace()?.name ?? null"
             [canConfigure]="canConfigureNamespace()"
+            [showConfigureEntry]="true"
             (namespaceSelected)="onCompactNsSelected($event)"
             (starToggled)="namespaceStarToggled.emit($event)"
             (configureRequested)="onCompactConfigureNamespace()"

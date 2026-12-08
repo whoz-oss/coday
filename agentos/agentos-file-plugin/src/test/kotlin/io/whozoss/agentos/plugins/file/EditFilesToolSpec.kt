@@ -30,6 +30,16 @@ class EditFilesToolSpec : StringSpec() {
             tempDir.toFile().deleteRecursively()
         }
 
+        "the content and oldPart descriptions say to leave readFile's line numbers out, in a valid schema" {
+            val mapper = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+            val schema = mapper.readTree(EditFilesTool(tempDir).inputSchema)
+            val item = schema["properties"]["edits"]["items"]["properties"]
+
+            item["content"]["description"].asText() shouldContain "without the line numbers readFile shows"
+            item["replacements"]["items"]["properties"]["oldPart"]["description"].asText() shouldContain
+                "without the line numbers readFile shows"
+        }
+
         "write new file should create with content" {
             val tool = EditFilesTool(tempDir)
 

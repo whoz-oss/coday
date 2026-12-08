@@ -1,5 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core'
-import { RouterLink } from '@angular/router'
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core'
+import { ActivatedRoute, Router, RouterLink } from '@angular/router'
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { summarizeRuns } from '../../core/cost-aggregation'
 import { MatButtonModule } from '@angular/material/button'
 import { MatChipsModule } from '@angular/material/chips'
 import { MatDialog } from '@angular/material/dialog'
@@ -12,7 +14,15 @@ import { WorkstreamView } from '../../core/models'
 import { ShellState } from '../../core/shell-state'
 import { TokensPipe, UsdPipe } from '../../shared/pipes/format.pipes'
 import { ConfirmDialogComponent, ConfirmDialogData } from '../admin/confirm-dialog.component'
-import { RUN_STATUS_OPTIONS, RunStatusFilter, RunStatusKey, runStatusKey } from './run-status-filter'
+import {
+  ALL_STATUSES,
+  RUN_STATUS_OPTIONS,
+  RunStatusKey,
+  nextStatusSelection,
+  readStoredStatusFilter,
+  runStatusKey,
+  writeStoredStatusFilter,
+} from './run-status-filter'
 import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-card/workstream-card.component'
 
 @Component({
@@ -35,13 +45,21 @@ import { WorkstreamActionEvent, WorkstreamCardComponent } from './workstream-car
 export class WorkstreamsPageComponent {
   protected readonly store = inject(FactoryStore)
   private readonly dialog = inject(MatDialog)
+  private readonly route = inject(ActivatedRoute)
+  private readonly router = inject(Router)
+  private readonly destroyRef = inject(DestroyRef)
 
-  /** Selected run status, local to the page (not persisted). */
-  protected readonly status = signal<RunStatusFilter>('all')
+  /** Stored selection can include a hidden Destroyed status. */
+  protected readonly status = signal<RunStatusKey[]>(readStoredStatusFilter())
 
-  /** Falls back to 'all' when Destroyed is selected but the Destroyed toggle is switched off. */
-  protected readonly activeStatus = computed<RunStatusFilter>(() =>
-    this.status() === 'destroyed' && !this.store.showDestroyed() ? 'all' : this.status()
+  /** No active statuses means All. */
+  protected readonly activeStatuses = computed<RunStatusKey[]>(() =>
+    this.store.showDestroyed() ? this.status() : this.status().filter((status) => status !== 'destroyed')
+  )
+
+  /** A new array re-synchronises the listbox after every user change. */
+  protected readonly chipValue = computed<string[]>(() =>
+    this.activeStatuses().length === 0 ? [ALL_STATUSES] : [...this.activeStatuses()]
   )
 
   protected readonly statusOptions = computed(() =>
@@ -69,27 +87,53 @@ export class WorkstreamsPageComponent {
     return counts
   })
 
-  /** With 'all' the store reference is returned untouched, keeping the stable refresh of #1705. */
+  /** With no active status the store reference stays untouched, keeping the stable refresh of #1705. */
   protected readonly filteredWorkstreams = computed<WorkstreamView[]>(() => {
-    const active = this.activeStatus()
+    const active = this.activeStatuses()
     const workstreams = this.store.workstreams()
-    if (active === 'all') return workstreams
+    if (active.length === 0) return workstreams
+    const selected = new Set(active)
     return workstreams
-      .map((workstream) => ({ ...workstream, runs: workstream.runs.filter((run) => runStatusKey(run) === active) }))
+      .map((workstream) => ({ ...workstream, runs: workstream.runs.filter((run) => selected.has(runStatusKey(run))) }))
       .filter((workstream) => workstream.runs.length > 0)
+  })
+
+  protected readonly kpis = computed(() => summarizeRuns(this.filteredWorkstreams().flatMap((ws) => ws.runs)))
+  protected readonly kpiScope = computed(() => {
+    const id = this.store.selectedNamespaceId()
+    const name = id ? (this.store.namespaces().get(id) ?? id) : 'All workstreams'
+    const statusScope = this.activeStatuses().length ? ' · filtered by status' : ''
+    const destroyedScope = this.store.showDestroyed() ? ' · destroyed runs included' : ''
+    return name + statusScope + destroyedScope
   })
 
   constructor() {
     inject(ShellState).crumbs.set([{ label: 'Workstreams', link: '/workstreams' }])
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
+      const namespaceId = params.get('namespaceId')?.trim()
+      if (namespaceId && namespaceId !== this.store.selectedNamespaceId()) this.store.selectNamespace(namespaceId)
+    })
+    effect(() => {
+      if (this.store.showDestroyed() && this.store.destroyedRuns().length > 0) this.store.enrichRemovedRunsUsage()
+    })
   }
 
-  /** The listbox emits undefined when the selected chip is clicked again: that means 'all'. */
-  protected selectStatus(value: RunStatusFilter | null | undefined): void {
-    this.status.set(value ?? 'all')
+  /** Persist user changes and always re-synchronise the listbox. */
+  protected selectStatuses(chipValues: unknown): void {
+    const values = Array.isArray(chipValues) ? chipValues : []
+    const next = nextStatusSelection(values, this.activeStatuses(), this.status(), this.store.showDestroyed())
+    writeStoredStatusFilter(next)
+    this.status.set([...next])
   }
 
   protected selectNamespace(namespaceId: string): void {
     this.store.selectNamespace(namespaceId || null, { remember: true })
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { namespaceId: namespaceId || null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    })
   }
 
   /** Actions are always targeted by the exact run identity, never a display name. */

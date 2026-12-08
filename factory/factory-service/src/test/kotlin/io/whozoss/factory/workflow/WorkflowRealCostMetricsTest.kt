@@ -48,9 +48,39 @@ class WorkflowRealCostMetricsTest {
     fun `usage union is the workflow-owned attempt cases and never the shared controller case`() {
         // The controller case is a shared Run root here: counting its tree would add every sibling fragment.
         prepare(CumulativeUsageDto(12.5, 2, 100, 60, 20, 15, 5))
-        service.metrics(scope, "ns", "wf", "self", "reader")
-        verify(exactly = 1) { proxy.getCumulativeUsage(listOf("child"), "reader") }
+        val metrics = service.metrics(scope, "ns", "wf", "self", "reader")
+        assertThat(metrics).doesNotContainKey("caseCosts")
+        verify(exactly = 1) { proxy.getCumulativeUsage(listOf("child"), "reader", false) }
         verify(exactly = 0) { proxy.getCumulativeUsage(match { "parent" in it }, any()) }
+    }
+
+    @Test
+    fun `detail opts into one cumulative read and maps the case breakdown without changing realCost`() {
+        val leaf = CumulativeUsageDto(12.5, 2, 100, 60, 20, 15, 5, 10)
+        prepare(leaf)
+        every { proxy.getCumulativeUsage(listOf("child"), "reader", true) } returns leaf.copy(byCaseId = mapOf("child" to leaf))
+        val overview = service.metrics(scope, "ns", "wf", "self", "reader")
+        val detail = service.metrics(scope, "ns", "wf", "self", "reader", includeCaseCosts = true)
+        assertThat(detail["realCost"]).isEqualTo(overview["realCost"])
+        assertThat(detail["caseCosts"]).isEqualTo(mapOf("child" to mapOf<String, Any>(
+            "cost" to 12.5, "unknownCostCount" to 2L, "totalTokens" to 100L, "inputTokens" to 60L,
+            "outputTokens" to 20L, "cacheReadTokens" to 15L, "cacheWriteTokens" to 5L, "liveTokens" to 10L,
+        )))
+        verify(exactly = 1) { proxy.getCumulativeUsage(listOf("child"), "reader", true) }
+    }
+
+    @Test
+    fun `detail distinguishes unavailable breakdowns from workflows with no case`() {
+        prepare(null)
+        every { proxy.getCumulativeUsage(listOf("child"), "reader", true) } returns null
+        assertThat(service.metrics(scope, "ns", "wf", "self", "reader", true)).containsEntry("caseCosts", null)
+        prepare(null, mapOf("runId" to "run-1"))
+        every { attempts.findByWorkflow(scope, "ns", "wf") } returns emptyList()
+        assertThat(service.metrics(scope, "ns", "wf", "self", "reader", true)).containsEntry("caseCosts", null)
+        prepare(null, emptyMap())
+        every { attempts.findByWorkflow(scope, "ns", "wf") } returns emptyList()
+        assertThat(service.metrics(scope, "ns", "wf", "self", "reader", true)["caseCosts"]).isEqualTo(emptyMap<String, Any>())
+        verify(exactly = 1) { proxy.getCumulativeUsage(any(), any(), true) }
     }
 
     @Test

@@ -242,7 +242,6 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
       expect(component()['roomChat']()).toBe(false)
       expect(lastStreamUrl()).toBe('/api/cases/c-1/events')
       expect(sources).toHaveLength(1)
-      expect(component()['conversationMode']()).toBe('solo')
     })
 
     it('is the collaborative one for a shared case, with or without agents', async () => {
@@ -252,10 +251,10 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
       await openChat()
 
       expect(lastStreamUrl()).toBe('/api/cases/c-1/events?includePreviousEvents=true&collaborative=true')
-      expect(component()['conversationMode']()).toBe('team')
+      expect(component()['teamChat']()).toBe(true)
     })
 
-    it('reopens when the first agent is invited from the Share case panel, and back when the last one leaves', async () => {
+    it('reopens when the first agent is invited from the Participants panel, and back when the last one leaves', async () => {
       invitedAgents = []
       await openChat()
       expect(lastStreamUrl()).toBe('/api/cases/c-1/events')
@@ -334,15 +333,16 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
       expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: 'hello', userId: 'default-user' })
     })
 
-    it('says in the header that the case is a room, listing the agents and opening the Share case panel', async () => {
+    it('says in the header the agents invited into the case, opening the Participants panel', async () => {
       await openChat()
 
-      expect(component()['conversationMode']()).toBe('room')
+      expect(component()['roomChat']()).toBe(true)
       const chip = root().querySelector<HTMLButtonElement>('.case-chat__header-agents')!
       expect(chip.title).toBe('Invited agents: Architect, QA-Architect')
       expect(text(chip)).toContain('smart_toy')
       expect(text(chip)).toContain('2')
-      expect(text(root().querySelector('.case-chat__header-mode'))).toContain('Room')
+      // The conversation mode is no longer a chip of the header.
+      expect(root().querySelector('.case-chat__header-mode')).toBeNull()
 
       chip.click()
 
@@ -350,13 +350,13 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
       expect(component()['exchangeOpen']()).toBe(true)
     })
 
-    it('shows no agents chip, and no Room badge, without invited agents', async () => {
+    it('shows no agents chip without invited agents, and never a mode chip', async () => {
       invitedAgents = []
 
       await openChat()
 
       expect(root().querySelector('.case-chat__header-agents')).toBeNull()
-      expect(text(root().querySelector('.case-chat__header-mode'))).toContain('Solo')
+      expect(root().querySelector('.case-chat__header-mode')).toBeNull()
     })
 
     it('gives a guest the chip as information only: it opens nothing', async () => {

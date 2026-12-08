@@ -496,11 +496,13 @@ class SessionRunService(
                         // The entry agent may have reserved rootCaseId since this session began.
                         val currentInstance = activeInstance(scope, namespaceId, workflowId)
                         val worktreeOwnerId = parentRunId(currentInstance) ?: workflowId
+                        val effectiveName = if (runWorktreeResolver != null) capabilityExecutionService.effectiveCodeVerificationName(scope, namespaceId, workflowId, step) else null
                         val binding = runWorktreeResolver?.resolveBinding(
                             scope, worktreeOwnerId, repoRoot,
                             namespaceId = namespaceId,
                             requireBranch = step.responsibility.name != io.whozoss.factory.capability.PREPARE_WORK_BRANCH,
                             expectedCaseId = currentInstance.rootCaseId,
+                            allowUnmountedWorktree = effectiveName == io.whozoss.factory.capability.GITHUB_PR_CHECKS,
                             branchExpectation = { environmentId ->
                                 // Only Factory control-plane preparation is an expectation, not
                                 // provisioning-time branch observations or agent result prose.

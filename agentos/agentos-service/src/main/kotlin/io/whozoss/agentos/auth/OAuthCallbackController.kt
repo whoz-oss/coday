@@ -72,7 +72,7 @@ class OAuthCallbackController(
         val resolved = pendingRegistry.resolve(request.state, request.code, callerId)
         return when {
             resolved -> {
-                logger.info { "OAuth callback successfully resolved for state=${request.state}" }
+                logger.debug { "OAuth callback successfully resolved for state=${request.state}" }
                 ResponseEntity.ok().build()
             }
             else -> {

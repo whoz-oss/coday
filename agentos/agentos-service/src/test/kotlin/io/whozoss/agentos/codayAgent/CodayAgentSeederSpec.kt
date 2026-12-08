@@ -50,7 +50,7 @@ class CodayAgentSeederSpec :
             }
         }
 
-        "creates an enabled agent owned by the namespace, on BIG, with the config, case-exchange and namespace-exchange integrations" {
+        "creates an enabled agent owned by the namespace, on BIG, with the config, case-exchange, namespace-exchange and past-case read integrations" {
             val f = Fixture()
             f.ownsNothing()
             val created = slot<AgentConfig>()
@@ -71,6 +71,7 @@ class CodayAgentSeederSpec :
                     ConfigAgentIntegration.TYPE to null,
                     ExchangeIntegrationTypes.CASE to null,
                     ExchangeIntegrationTypes.NAMESPACE to null,
+                    "CASE" to listOf("ListCases", "SearchCases", "ReadCase"),
                 )
         }
 

@@ -121,6 +121,7 @@ object WorkflowErrorCodes {
 
     /** 503 — AgentOS could not be reached to verify or post the continuation. Nothing was saved. */
     const val AGENT_CONTINUATION_UNAVAILABLE = "AGENT_CONTINUATION_UNAVAILABLE"
+    const val HUMAN_WAITS_UNAVAILABLE = "HUMAN_WAITS_UNAVAILABLE"
 
     /** 409 — the step has no durable attempt (same status as the answer route). */
     const val AGENT_ATTEMPT_NOT_FOUND = "AGENT_ATTEMPT_NOT_FOUND"
@@ -197,6 +198,7 @@ fun workflowStatusCode(code: String): Int = when (code) {
     WorkflowErrorCodes.METRICS_DATA_INCOMPLETE -> 422
     WorkflowErrorCodes.STOP_RUNTIME_UNAVAILABLE,
     WorkflowErrorCodes.AGENT_CONTINUATION_UNAVAILABLE,
+    WorkflowErrorCodes.HUMAN_WAITS_UNAVAILABLE,
     -> 503
     // Explicit: a sealed (terminal-run) workflow rejects any further mutation
     // as a conflict, like every other optimistic-locking / state-machine code.

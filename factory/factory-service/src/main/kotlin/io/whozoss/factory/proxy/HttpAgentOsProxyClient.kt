@@ -58,12 +58,13 @@ class HttpAgentOsProxyClient(
 
     private class AgentOsNotFound : RuntimeException()
 
-    override fun getCumulativeUsage(caseIds: List<String>, externalUserId: String): CumulativeUsageDto? = try {
+    override fun getCumulativeUsage(caseIds: List<String>, externalUserId: String, includeBreakdown: Boolean): CumulativeUsageDto? = try {
         require(caseIds.isNotEmpty())
         // Validate identifiers before embedding them in a URI; never relay arbitrary query text.
         val ids = caseIds.distinct().map { java.util.UUID.fromString(it).toString() }
+        val breakdownQuery = if (includeBreakdown) "&includeBreakdown=true" else ""
         relay(
-            "/api/usage-records/aggregate/case-trees?caseIds=${ids.joinToString(",")}",
+            "/api/usage-records/aggregate/case-trees?caseIds=${ids.joinToString(",")}$breakdownQuery",
             externalUserId,
             object : ParameterizedTypeReference<CumulativeUsageDto>() {},
         )

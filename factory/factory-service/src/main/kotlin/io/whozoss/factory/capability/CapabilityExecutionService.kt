@@ -428,10 +428,11 @@ class CapabilityExecutionService(
             }
         }
         val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)
+        val effectiveStep = resolveDynamicCodeVerificationStep(scope, namespaceId, workflowId, step)
         val parentRunId = parentRunIdOf(instance)
         // The CI check only reads `.git` files and calls GitHub: it never writes the worktree, so it must not take
         // the exclusive occupancy (a writer holding it would otherwise fail every poll).
-        val readOnlyCiCheck = step.responsibility.name == GITHUB_PR_CHECKS
+        val readOnlyCiCheck = effectiveStep.responsibility.name == GITHUB_PR_CHECKS
         val occupancyService = if (!readOnlyCiCheck && (parentRunId != null || hasAdoptedStandaloneWorkspace(scope, instance))) {
             worktreeExecutionOccupancyService
                 ?: error("Worktree execution occupancy service is required for parent Run code fragments")
@@ -487,7 +488,6 @@ class CapabilityExecutionService(
         }
 
         val modifiedFiles = acceptedFrontendModifiedFiles(scope, namespaceId, workflowId, step)
-        val effectiveStep = resolveDynamicCodeVerificationStep(scope, namespaceId, workflowId, step)
         val outcome = resolver.resolve(
             step = effectiveStep,
             repoRoot = repoRoot,
@@ -496,6 +496,7 @@ class CapabilityExecutionService(
             modifiedFiles = modifiedFiles,
             trustedTicket = trustedWorkflowTicket(scope, namespaceId, workflowId),
             tenantScope = scope,
+            ciContext = if (readOnlyCiCheck) io.whozoss.factory.ci.PullRequestChecksContext(namespaceId, instance?.rootCaseId, resolveExternalUserId(scope, instance)) else null,
         )
         val execution = when (outcome) {
             is CapabilityOutcome.CodeExecuted -> newTransaction { recordCode(scope, namespaceId, workflowId, step, outcome) }
@@ -531,6 +532,10 @@ class CapabilityExecutionService(
      * The resolved verification name is still strictly validated against the
      * target repository's `factory/verification.json` whitelist by [CapabilityResolver].
      */
+    /** The verification name actually dispatched after fragment input overrides. */
+    fun effectiveCodeVerificationName(scope: TenantScope, namespaceId: String, workflowId: String, step: WorkflowStepDefinition): String? =
+        resolveDynamicCodeVerificationStep(scope, namespaceId, workflowId, step).responsibility.name
+
     private fun resolveDynamicCodeVerificationStep(
         scope: TenantScope,
         namespaceId: String,
@@ -3293,6 +3298,7 @@ class CapabilityExecutionService(
 
         /** Resolver codes produced only while loading/validating the target manifest, before execute(). */
         private val PRE_SPAWN_CODE_REFUSALS = setOf(
+            CODE_WORKSPACE_NOT_MOUNTED,
             VERIFICATION_MANIFEST_MISSING,
             VERIFICATION_MANIFEST_INVALID,
             VERIFICATION_NOT_DECLARED,

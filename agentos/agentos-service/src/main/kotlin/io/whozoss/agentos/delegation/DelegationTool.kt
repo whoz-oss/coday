@@ -108,7 +108,7 @@ class DelegationTool(
         val delegations: List<Delegation>,
     )
 
-    override val name = "DELEGATE__delegate"
+    override val name = TOOL_NAME
     override val description: String =
         when {
             allowedAgents.isEmpty() -> {
@@ -448,6 +448,9 @@ class DelegationTool(
     }
 
     companion object : KLogging() {
+        /** The name of the tool, as tool calls and results carry it. */
+        const val TOOL_NAME = "DELEGATE__delegate"
+
         private val objectMapper = jacksonObjectMapper()
         private const val EVENT_LOAD_TIMEOUT_MS = 10_000L
 

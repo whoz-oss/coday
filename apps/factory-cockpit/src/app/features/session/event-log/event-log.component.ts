@@ -9,7 +9,7 @@ import { UsdPipe, DurationPipe } from '../../../shared/pipes/format.pipes'
 import { CaseEventStateService } from '../../../core/case-event-state.service'
 import { CaseMetricsStateService } from '../../../core/case-metrics-state.service'
 import { browserTimeZone, clockZoneLabel } from '../../../core/mappers/utils'
-import { BlockSelection, AgentAttempt, RunEvent, RunEventType } from '../../../core/models'
+import { BlockSelection, AgentAttempt, CaseCost, RunEvent, RunEventType } from '../../../core/models'
 import { MessageDetailDialogComponent, MessageDetailDialogData } from './message-detail-dialog.component'
 import { CodeDiagnosticDialogComponent, CodeDiagnosticDialogData } from './code-diagnostic-dialog.component'
 
@@ -63,6 +63,7 @@ export class EventLogComponent {
    * When absent: the component shows Factory evidence events from `events`.
    */
   readonly caseId = input<string | null | undefined>()
+  readonly caseCost = input<CaseCost | null | undefined>(undefined)
 
   /**
    * Block selection context, used for the header label and filter reset.
@@ -228,7 +229,7 @@ export class EventLogComponent {
       const id = this.caseId()
       const att = this.selectedAttempt()
       if (id) {
-        this.metricsState.activate(id, att)
+        this.metricsState.activate(id, att, this.caseCost())
       } else {
         this.metricsState.clear()
       }

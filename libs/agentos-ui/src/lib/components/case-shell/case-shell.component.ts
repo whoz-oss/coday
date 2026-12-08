@@ -19,7 +19,7 @@ import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
 import { continueTargets } from '../continue-case-dialog/continue-case-targets'
-import { compareNamespaceNames } from './namespace-menu/namespace-menu'
+import { compareNamespaceNames, visibleNamespaces, NamespaceVisibility } from './namespace-visibility'
 import {
   isThemeVariant,
   prefersDarkScheme,
@@ -37,6 +37,7 @@ import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
 import { AvatarComponent } from '@whoz-oss/design-system'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
+import { NamespaceVisibilityStateService } from '../../services/namespace-visibility-state.service'
 import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
 import { NamespaceSectionAction, NamespaceSectionView } from './namespace-sections/namespace-sections.component'
 import { buildNamespaceGroups } from './namespace-sections/namespace-order'
@@ -101,6 +102,7 @@ export class CaseShellComponent {
   private readonly notificationInbox = inject(NotificationInboxStateService)
   private readonly sectionsState = inject(NamespaceSectionsStateService)
   private readonly unreadCases = inject(UnreadCasesStateService)
+  private readonly namespaceVisibility = inject(NamespaceVisibilityStateService)
   private readonly destroyRef = inject(DestroyRef)
 
   // ---------------------------------------------------------------------------
@@ -147,8 +149,13 @@ export class CaseShellComponent {
   // UI state
   // ---------------------------------------------------------------------------
 
+  /** Narrowest the sidebar can be: room for the search beside the macOS traffic lights (80px) in the desktop app. */
+  private static readonly MIN_SIDEBAR_WIDTH = 300
+
   /** Sidebar width in pixels — adjustable via drag handle, persisted in localStorage */
-  protected readonly sidebarWidth = signal(Number(localStorage.getItem('agentos.sidebar.width')) || 400)
+  protected readonly sidebarWidth = signal(
+    Math.max(CaseShellComponent.MIN_SIDEBAR_WIDTH, Number(localStorage.getItem('agentos.sidebar.width')) || 400)
+  )
 
   /** Whether the user context menu is open */
   protected readonly menuOpen = signal(false)
@@ -272,15 +279,13 @@ export class CaseShellComponent {
     return this.canConfigureNamespace() || caseRole === 'ADMIN'
   })
 
-  /** The namespaces the open case can be continued in: personal first, the namespace of the case left out. */
+  /**
+   * The namespaces the open case can be continued in: its own first, then the personal one, then the others
+   * alphabetically.
+   */
   protected readonly continueTargets = computed(() => continueTargets(this.namespaces(), this.namespaceId()))
 
-  /** "Continue in…" is offered to who can write the case, when there is another namespace to go to. */
-  protected readonly canContinueActiveCase = computed(
-    () => this.canWriteActiveCase() && this.continueTargets().length > 0
-  )
-
-  /** The case the "Continue in…" dialog is open on, or null when it is closed. */
+  /** The case the "Continue in a new case…" dialog is open on, or null when it is closed. */
   protected readonly continueSourceId = signal<string | null>(null)
 
   // ---------------------------------------------------------------------------
@@ -293,6 +298,38 @@ export class CaseShellComponent {
   }
 
   /**
+   * The namespaces of the "All at once" sidebar, decided by the one visibility rule (see [visibleNamespaces]): every
+   * namespace up to the threshold or once expanded, else the pinned ones (personal, starred, open). A search adds the
+   * hidden namespaces whose name contains it, and only by name: the sections then match their case titles, but the
+   * lists of the others are not loaded, so a search never reaches hundreds of namespaces while collapsed.
+   */
+  private readonly sidebarNamespaceSplit = computed<NamespaceVisibility>(() => {
+    if (!this.allNamespacesMode()) return { shown: [], hidden: [], collapsible: false }
+    const all = this.namespaces()
+    const activeId = this.namespaceId()
+    const showAll = this.namespaceVisibility.showAll()
+    const rule = visibleNamespaces(all, activeId, '', showAll)
+    const query = this.searchQuery()
+    if (!query) return rule
+    const nameHits = new Set(visibleNamespaces(all, activeId, query, showAll).shown.map((ns) => ns.id))
+    const ruleShown = new Set(rule.shown.map((ns) => ns.id))
+    const isShown = (ns: NamespaceListItem): boolean => ruleShown.has(ns.id) || nameHits.has(ns.id)
+    return { shown: all.filter(isShown), hidden: all.filter((ns) => !isShown(ns)), collapsible: rule.collapsible }
+  })
+
+  /** The namespaces the visibility rule hides, counted on the "Show N more" line. */
+  protected readonly hiddenNamespaces = computed(() => this.sidebarNamespaceSplit().hidden)
+
+  /** The list is expanded and above the threshold: the line offers "Show less". */
+  protected readonly canShowLessNamespaces = computed(
+    () => this.sidebarNamespaceSplit().collapsible && this.namespaceVisibility.showAll()
+  )
+
+  protected onNamespaceListToggled(): void {
+    this.namespaceVisibility.toggleShowAll()
+  }
+
+  /**
    * The sections in display order, without their cases: personal, starred, then the others, a divider between groups.
    * Kept apart from [sections] so that the loading of a list does not recompute what decides which lists to hold.
    */
@@ -300,7 +337,7 @@ export class CaseShellComponent {
     if (!this.allNamespacesMode()) return []
     const activeId = this.namespaceId()
     const overrides = this.sectionsState.overrides()
-    return buildNamespaceGroups(this.namespaces()).flatMap((group, groupIndex) =>
+    return buildNamespaceGroups(this.sidebarNamespaceSplit().shown).flatMap((group, groupIndex) =>
       group.map((namespace, index) => ({
         namespace,
         separatorBefore: groupIndex > 0 && index === 0,
@@ -308,6 +345,19 @@ export class CaseShellComponent {
         expanded: isSectionExpanded(namespace, activeId, overrides),
       }))
     )
+  })
+
+  /**
+   * The list the active section shows. `cases` is cleared on a namespace switch, so it only counts once
+   * CaseStateService says it holds the list of the active namespace; until then the section keeps the last list known for
+   * it (cached while it was a non-active section), or null ("Loading…") when there is none. Never `[]` for a namespace
+   * whose list has simply not arrived: that would blank the section ("No cases yet…") on every switch.
+   */
+  private readonly activeCases = computed<Case[] | null>(() => {
+    const namespaceId = this.namespaceId()
+    if (!namespaceId) return null
+    if (this.caseState.listedNamespaceId() === namespaceId) return this.cases()
+    return this.sectionsState.casesOf(namespaceId)
   })
 
   /**
@@ -325,7 +375,7 @@ export class CaseShellComponent {
         separatorBefore,
         active,
         expanded: open,
-        cases: active ? this.cases() : open ? this.sectionsState.casesOf(namespace.id) : null,
+        cases: active ? this.activeCases() : open ? this.sectionsState.casesOf(namespace.id) : null,
         workspaces: active ? this.workspaceService.byRoot() : {},
         canConfigure: this.canConfigure(namespace),
         canSwitchListMode: listing === AdminCaseListing.SWITCH,
@@ -345,7 +395,15 @@ export class CaseShellComponent {
   private readonly heldSections = new Set<string>()
 
   /**
-   * The offer to share the case that "Continue in…" just created, with the name of the namespace it lives in. Held in
+   * The last list CaseStateService held for the active namespace, kept so it can be handed to the sections service when
+   * that namespace stops being active. It is only replaced once the next namespace's list has arrived, so during a
+   * switch it still is the list of the namespace just left. The list mode is kept with it: the section of the namespace
+   * left must know which list it was handed.
+   */
+  private lastActiveList: { namespaceId: string; cases: Case[]; mode: CaseListMode } | null = null
+
+  /**
+   * The offer to share the case that "Continue in a new case…" just created, with the name of the namespace it lives in. Held in
    * memory by the shell, which performs the navigation and lives exactly as long as the page: a reload, a later visit or
    * another user never see it (router state would survive a reload, a query parameter would need a clean-up navigation).
    */
@@ -359,6 +417,15 @@ export class CaseShellComponent {
     const offer = this.shareOffer()
     return offer && offer.caseId === this.activeCaseId() ? { namespaceName: offer.namespaceName } : null
   })
+
+  /**
+   * The namespace of the case a link named without `ns` (`/home?case=<uuid>`): looked up once per case id, and kept
+   * here so that the effect that rewrites the URL reads the answer. `namespaceId` is null when the case cannot be read.
+   */
+  private readonly caseNamespaceLookup = signal<{ caseId: string; namespaceId: string | null } | null>(null)
+
+  /** The case id whose namespace is being (or was) looked up: it is looked up once, whatever the effect re-runs. */
+  private resolvingCaseId: string | null = null
 
   constructor() {
     this.namespaceController
@@ -402,9 +469,30 @@ export class CaseShellComponent {
 
     // Sync selectedNamespace whenever namespaces load or the ?ns param changes.
     // When no ?ns is present, auto-select the personal namespace (else the first one by name) and update the URL.
+    // A link that names a case only (`?case=<uuid>`, what a case reference opens) is given the namespace of that case
+    // instead, and keeps its case when it cannot be resolved (the chat then shows its usual unavailable state).
     effect(() => {
       const nsList = this.namespaces()
       const nsId = this.namespaceId()
+      const caseId = this.activeCaseId()
+      const lookup = this.caseNamespaceLookup()
+      const answered = lookup !== null && lookup.caseId === caseId ? lookup : null
+      if (!nsId && caseId) {
+        if (this.resolvingCaseId !== caseId) {
+          this.resolvingCaseId = caseId
+          untracked(() => this.lookUpNamespaceOf(caseId))
+          return
+        }
+        // Found: no need to wait for the namespace list. Straight to `/home`: the `/agentos` shim redirects through a
+        // UrlTree, which does not carry `replaceUrl` and would leave a history entry (a Back trap).
+        if (answered?.namespaceId) {
+          this.router.navigate(['/home'], {
+            queryParams: { ns: answered.namespaceId, case: caseId },
+            replaceUrl: true,
+          })
+          return
+        }
+      }
       if (!nsList.length) return
       this.shellContext.rememberNamespaceNames(nsList)
       const defaultNamespace = nsList.find((ns) => ns.personal) ?? [...nsList].sort(compareNamespaceNames)[0]
@@ -418,6 +506,14 @@ export class CaseShellComponent {
         // Sync into the shared service so other parts of the app (e.g. ShellTopbarComponent)
         // can read the current namespace without needing the query param.
         this.namespaceState.selectNamespace(nsId)
+      } else if (caseId) {
+        // Not found: the default namespace, with the case kept. Nothing to do while the lookup has not answered.
+        if (answered && defaultNamespace?.id) {
+          this.router.navigate(['/home'], {
+            queryParams: { ns: defaultNamespace.id, case: caseId },
+            replaceUrl: true,
+          })
+        }
       } else {
         if (defaultNamespace?.id) {
           this.router.navigate(['/agentos/home'], { queryParams: { ns: defaultNamespace.id }, replaceUrl: true })
@@ -463,6 +559,15 @@ export class CaseShellComponent {
       this.shellContext.rememberCase(this.namespaceId(), this.activeCaseId())
     })
 
+    // Follow the list of the active namespace (live patches included), for the hand-over below. A list marked as
+    // listed is always of the mode in force: a change of mode resets it until the new list arrives.
+    effect(() => {
+      const listed = this.caseState.listedNamespaceId()
+      const cases = this.caseState.cases()
+      const mode = this.caseState.listMode()
+      if (listed !== null && listed === this.namespaceId()) this.lastActiveList = { namespaceId: listed, cases, mode }
+    })
+
     // "All at once": keep fresh exactly the expanded namespaces that are not the active one (the active one is
     // CaseStateService's), and every namespace while a search runs. Leaving the mode, collapsing a section or ending
     // the search releases it.
@@ -481,9 +586,18 @@ export class CaseShellComponent {
           this.heldSections.delete(namespaceId)
         }
         for (const [namespaceId, forced] of wanted) {
+          // The namespace just left has no list here yet (it was the active one): hand it the one the chat kept live, so
+          // its section does not blank while the request below runs. Its mode goes with it, so that the hold does not
+          // wipe the list to apply the mode it imposes. Handed over once, so a stale copy never comes back.
+          if (this.lastActiveList?.namespaceId === namespaceId) {
+            this.sectionsState.seed(namespaceId, this.lastActiveList.cases, this.lastActiveList.mode)
+            this.lastActiveList = null
+          }
           this.sectionsState.hold(namespaceId, forced)
           this.heldSections.add(namespaceId)
         }
+        // A namespace left collapsed is not held: drop its copy now, rather than seed it, stale, when it is expanded later.
+        if (this.lastActiveList && this.lastActiveList.namespaceId !== this.namespaceId()) this.lastActiveList = null
       })
     })
 
@@ -499,6 +613,14 @@ export class CaseShellComponent {
   // ---------------------------------------------------------------------------
   // Namespace
   // ---------------------------------------------------------------------------
+
+  /** Asks which namespace a case lives in, once, and hands the answer to the effect that rewrites the URL. */
+  private lookUpNamespaceOf(caseId: string): void {
+    this.caseState
+      .resolveCaseNamespace(caseId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((namespaceId) => this.caseNamespaceLookup.set({ caseId, namespaceId }))
+  }
 
   protected onNamespaceSelected(ns: NamespaceListItem): void {
     this.selectedNamespace.set(ns)
@@ -564,8 +686,7 @@ export class CaseShellComponent {
 
     switch (action.kind) {
       case 'toggle':
-        // The namespace the user works in stays open.
-        if (isActive || !namespace) return
+        if (!namespace) return
         this.sectionsState.setExpanded(
           namespaceId,
           !isSectionExpanded(namespace, this.namespaceId(), this.sectionsState.overrides())
@@ -702,8 +823,9 @@ export class CaseShellComponent {
   }
 
   /**
-   * The "Continue in…" dialog created the new case: close it and open that case, in its namespace. The list of the
-   * target namespace is loaded by the shell on the navigation, like for any other namespace switch.
+   * The "Continue in a new case…" dialog created the new case: close it and open that case, in its namespace (the one of
+   * the source or another). The list of the target namespace is loaded by the shell on the navigation, like for any other
+   * namespace switch.
    */
   protected onCaseContinued(created: Case): void {
     this.continueSourceId.set(null)
@@ -881,7 +1003,8 @@ export class CaseShellComponent {
 
     const startX = event.clientX
     const startWidth = this.sidebarWidth()
-    const maxWidth = Math.floor(window.innerWidth * 0.5)
+    const minWidth = CaseShellComponent.MIN_SIDEBAR_WIDTH
+    const maxWidth = Math.max(minWidth, Math.floor(window.innerWidth * 0.5))
 
     // Grab the sidebar element directly — avoids going through Angular bindings
     const sidebarEl = this.hostEl.nativeElement.querySelector(
@@ -899,7 +1022,7 @@ export class CaseShellComponent {
 
     const onMove = (e: MouseEvent): void => {
       const delta = e.clientX - startX
-      currentWidth = Math.max(200, Math.min(maxWidth, startWidth + delta))
+      currentWidth = Math.max(minWidth, Math.min(maxWidth, startWidth + delta))
       // Direct DOM mutation — no Angular involvement
       if (sidebarEl) sidebarEl.style.width = `${currentWidth}px`
     }

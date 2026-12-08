@@ -9,6 +9,9 @@ import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.usage.CostRunStopped
+import io.whozoss.agentos.util.MAX_CAUSE_DEPTH
+import io.whozoss.agentos.util.causeChain
 import io.whozoss.agentos.util.sanitizeProviderBody
 import io.whozoss.agentos.util.unwrapToProviderAiException
 import kotlinx.coroutines.CancellationException
@@ -16,6 +19,7 @@ import kotlinx.coroutines.flow.FlowCollector
 import mu.KLogger
 import org.springframework.ai.retry.NonTransientAiException
 import org.springframework.ai.retry.TransientAiException
+import org.springframework.web.reactive.function.client.WebClientResponseException
 import java.util.UUID
 
 /**
@@ -108,7 +112,11 @@ suspend fun FlowCollector<CaseEvent>.emitMaxIterationsWarning(
  * agent's provider and model only), never with the raw request.
  *
  * If [e] is not a provider HTTP error, the function falls back to the original generic
- * behaviour: log at ERROR level and emit a [WarnEvent].
+ * behaviour: log at ERROR level and emit a [WarnEvent] followed by [AgentFinishedEvent].
+ *
+ * A [CostRunStopped] within the first [MAX_CAUSE_DEPTH] throwables (root included) takes precedence and emits
+ * only [AgentFinishedEvent]. Otherwise a [CancellationException] within the same window takes the generic path,
+ * even if an HTTP error also appears in the chain. The cancellation is deliberately not rethrown here.
  *
  * This function is the single point of streaming-path exception enrichment. Every agent
  * that follows the `catch (e: NonTransientAiException) { … } catch (e: Exception) { … }`
@@ -124,7 +132,7 @@ suspend fun FlowCollector<CaseEvent>.handleGenericAgentException(
     requestSummary: ProviderRequestSummary = ProviderRequestSummary(agent.llmProvider, agent.llmModel),
     exposeResponseBody: Boolean = AiProviderErrorProperties().exposeResponseBody,
 ) {
-    if (generateSequence<Throwable>(e) { it.cause }.any { it is io.whozoss.agentos.usage.CostRunStopped }) {
+    if (e.causeChain().any { it is CostRunStopped }) {
         emit(
             AgentFinishedEvent(
                 namespaceId = namespaceId,
@@ -137,9 +145,15 @@ suspend fun FlowCollector<CaseEvent>.handleGenericAgentException(
         )
         return
     }
-    val cancelled = generateSequence<Throwable>(e) { it.cause }.take(10).any { it is CancellationException }
-    val provider = if (cancelled) null else e.unwrapToProviderAiException(exposeResponseBody) ?: e.springAiProviderExceptionInChain()
-    when (val providerException = provider) {
+    val cancelled = e.causeChain().any { it is CancellationException }
+    when (
+        val providerException =
+            if (cancelled) {
+                null
+            } else {
+                e.unwrapToProviderAiException(exposeResponseBody) ?: e.springAiProviderExceptionInChain()
+            }
+    ) {
         is NonTransientAiException ->
             emitProviderErrorAndFinishEvents(agent, providerException, namespaceId, caseId, logger, requestSummary)
         is TransientAiException -> {
@@ -196,13 +210,9 @@ suspend fun FlowCollector<CaseEvent>.handleGenericAgentException(
     }
 }
 
-private fun Throwable.springAiProviderExceptionInChain(): Exception? {
-    val chain = generateSequence(this) { it.cause }.take(10).toList()
-    return when {
-        chain.any { it is CancellationException } -> null
-        else -> chain.firstOrNull { it is TransientAiException || it is NonTransientAiException } as? Exception
-    }
-}
+/** Finds a Spring AI provider exception; the caller has already excluded cancelled chains. */
+private fun Throwable.springAiProviderExceptionInChain(): Exception? =
+    causeChain().firstOrNull { it is TransientAiException || it is NonTransientAiException } as? Exception
 
 /**
  * Emits [AgentFinishedEvent] to close the current agent's turn, then emits
@@ -242,7 +252,7 @@ suspend fun FlowCollector<CaseEvent>.emitInterruptAndFinishEvents(
         }
 
         is AgentInterrupt.AwaitAnswer -> {
-            logger.info { "[${agent.name}] awaiting user answer: ${e.question}" }
+            logger.debug { "[${agent.name}] awaiting user answer: ${e.question}" }
             emit(
                 QuestionEvent(
                     metadata = EntityMetadata(id = e.questionId),

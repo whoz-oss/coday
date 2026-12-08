@@ -18,20 +18,28 @@
     <!-- Duration = attempt.completedAt - attempt.startedAt (not total case duration) -->
     @if (metricsState.hasMetrics() && metricsState.metrics(); as m) {
       <span class="metrics-group">
-        @if (m.runCost !== null) {
-          <span
-            class="metric-chip"
-            [class.metric-chip--partial]="m.runCostPartial"
-            [title]="
-              m.runCostPartial
-                ? 'Partial cost (some models have no price data) — lower bound for attempt case ' + m.caseId
-                : 'Cost of the AgentOS case for this attempt (not the workflow total)'
-            "
-          >
-            <span class="metric-icon">paid</span>
-            {{ m.runCost | usd: 4 : (m.runCostPartial === null ? null : m.runCostPartial ? 1 : 0) }}
-          </span>
-        }
+        <span
+          class="metric-chip"
+          [class.metric-chip--partial]="m.costState === 'ready' && m.runCostPartial"
+          [class.metric-chip--muted]="m.costState !== 'ready'"
+          [title]="
+            'Cumulative real cost of this step case, including its delegations — not the workflow total' +
+            (m.runCostPartial ? ' (lower bound: some calls have no price)' : '')
+          "
+        >
+          <span class="metric-icon" aria-hidden="true">paid</span>
+          @switch (m.costState) {
+            @case ('ready') {
+              {{ m.runCost | usd: 4 : (m.runCostPartial ? 1 : 0) }}
+            }
+            @case ('unavailable') {
+              &mdash;
+            }
+            @case ('loading') {
+              &hellip;
+            }
+          }
+        </span>
         @if (m.attemptDurationSec !== null) {
           <span
             class="metric-chip metric-chip--duration"
@@ -40,7 +48,7 @@
             <span class="metric-icon">timer</span>
             {{ m.attemptDurationSec | duration }}
           </span>
-        } @else if (m.runCost !== null) {
+        } @else {
           <span
             class="metric-chip metric-chip--muted"
             title="Attempt duration unavailable (attempt still running or no timestamp)"
@@ -50,8 +58,6 @@
           </span>
         }
       </span>
-    } @else if (metricsState.isLoading()) {
-      <span class="metric-chip metric-chip--muted">...</span>
     }
 
     <span class="sf-spacer"></span>

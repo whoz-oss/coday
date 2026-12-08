@@ -28,6 +28,7 @@ api/integration-config-controller.service.ts
 api/integration-type-controller.service.ts
 api/namespace-controller.service.ts
 api/namespace-default-agent-controller.service.ts
+api/namespace-effective-settings-controller.service.ts
 api/namespace-git-controller.service.ts
 api/namespace-membership-controller.service.ts
 api/namespace-permission-endpoints.service.ts
@@ -102,6 +103,7 @@ model/continue-case-request.ts
 model/continue-cost-request.ts
 model/cost-breakdown-dto.ts
 model/cumulative-usage-dto.ts
+model/effective-settings.ts
 model/enrichment-phase-trace.ts
 model/entity-metadata.ts
 model/error-event.ts

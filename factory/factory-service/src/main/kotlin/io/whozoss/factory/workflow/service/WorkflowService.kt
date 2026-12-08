@@ -2444,7 +2444,14 @@ class WorkflowService(
     }
 
     @Transactional(readOnly = true)
-    fun metrics(scope: TenantScope, namespaceId: String, workflowId: String, scopeName: String, actorId: String): Map<String, Any?> {
+    fun metrics(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        scopeName: String,
+        actorId: String,
+        includeCaseCosts: Boolean = false,
+    ): Map<String, Any?> {
         val timing = timing(scope, namespaceId, workflowId)
         val retries = retries(scope, namespaceId, workflowId)
         val evidence = evidenceRepository.list(scope, namespaceId, workflowId)
@@ -2453,7 +2460,7 @@ class WorkflowService(
         val caseIds = resolveWorkflowUsageCaseIds(scope, namespaceId, workflowId)
         val usage = when {
             caseIds.isNotEmpty() -> runCatching {
-                agentOsProxyClient?.getCumulativeUsage(caseIds, actorId)
+                agentOsProxyClient?.getCumulativeUsage(caseIds, actorId, includeCaseCosts)
             }.getOrNull()
             // A parent-Run fragment without attempts shares its root case with its siblings: unavailable, not zero (D1).
             repository.findInstance(scope, namespaceId, workflowId)?.let(::isParentRunFragment) == true -> null
@@ -2467,6 +2474,7 @@ class WorkflowService(
                 cacheReadTokens = 0L,
                 cacheWriteTokens = 0L,
                 liveTokens = 0L,
+                byCaseId = if (includeCaseCosts) emptyMap() else null,
             )
         }
         val cumulativeCost = realCost.toJson() + mapOf(
@@ -2489,7 +2497,22 @@ class WorkflowService(
             "evidenceCount" to evidence.size,
             "interactionCount" to interactions.size,
             "realCost" to cumulativeCost,
-        )
+        ) + if (includeCaseCosts) {
+            mapOf("caseCosts" to usage?.byCaseId?.mapValues { (_, entry) ->
+                mapOf(
+                    "cost" to entry.cost,
+                    "unknownCostCount" to entry.unknownCostCount,
+                    "totalTokens" to entry.totalTokens,
+                    "inputTokens" to entry.inputTokens,
+                    "outputTokens" to entry.outputTokens,
+                    "cacheReadTokens" to entry.cacheReadTokens,
+                    "cacheWriteTokens" to entry.cacheWriteTokens,
+                    "liveTokens" to entry.liveTokens,
+                )
+            })
+        } else {
+            emptyMap()
+        }
     }
 
     /** Aggregated real run cost of a workflow, as exposed under `realCost` in [metrics]. */

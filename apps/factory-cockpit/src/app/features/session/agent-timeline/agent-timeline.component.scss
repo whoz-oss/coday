@@ -239,6 +239,28 @@
   justify-content: center;
 }
 
+.block--human-wait {
+  border-style: dashed;
+  text-decoration: none;
+}
+.block--unconfirmed {
+  opacity: 0.7;
+  border-style: dotted;
+}
+.block--stacked {
+  padding: 2px 8px;
+  overflow: hidden;
+
+  .block-title {
+    white-space: nowrap;
+  }
+  .block-desc,
+  .block-meta,
+  .ticks {
+    display: none;
+  }
+}
+
 .block-title {
   display: flex;
   align-items: center;

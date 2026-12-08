@@ -1,5 +1,10 @@
 package io.whozoss.agentos.usage
 
+import java.util.UUID
+
+/** Persisted usage of one case, with lineage from the queried root to the case, inclusive. */
+data class CaseUsageSlice(val caseId: UUID, val lineage: List<UUID>, val aggregate: UsageAggregate)
+
 /**
  * Aggregated usage totals for a group of [UsageRecord]s.
  *

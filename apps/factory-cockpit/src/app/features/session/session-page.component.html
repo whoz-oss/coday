@@ -63,8 +63,9 @@
             target="_blank"
             rel="noopener"
             title="Open the AgentOS controller conversation"
-            >Conversation</a
           >
+            <mat-icon aria-hidden="true">forum</mat-icon><span class="label">Conversation</span>
+          </a>
         } @else {
           <button
             mat-stroked-button
@@ -72,7 +73,7 @@
             disabled
             title="AgentOS controller case unavailable (no agent step executed for this workflow yet)"
           >
-            Conversation
+            <mat-icon aria-hidden="true">forum</mat-icon><span class="label">Conversation</span>
           </button>
         }
         @if (run(); as r) {
@@ -278,6 +279,12 @@
       (blockSelect)="selectBlock($event)"
     />
 
+    @if (s.humanWaitsUnreadableCaseIds?.length; as count) {
+      <p class="sf-muted timeline-note" data-human-waits-incomplete>
+        Some human waits are not shown: you cannot read {{ count }} case(s) of this run in AgentOS.
+      </p>
+    }
+
     <!-- Phase detail + events -->
     <div class="bottom">
       @if (selectedPhase(); as phase) {
@@ -404,6 +411,7 @@
         [selectionContext]="selection()"
         [caseId]="selectedAttemptCaseId()"
         [selectedAttempt]="selectedAttempt()"
+        [caseCost]="selectedCaseCost()"
         [activityLabel]="(selectedPhase()?.agentName || selectedPhase()?.owner || 'agent') + ' is working…'"
       />
     </div>

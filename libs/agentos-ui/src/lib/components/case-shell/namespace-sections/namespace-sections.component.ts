@@ -45,6 +45,10 @@ export type NamespaceSectionAction =
  * NamespaceSectionsComponent — every namespace at once, as collapsible sections each listing its cases (the "All at
  * once" sidebar mode, like the channel groups of Slack).
  *
+ * The sections share the height they are given: every header stays on screen, and an expanded section scrolls inside
+ * its own body (see the stylesheet). The header has three targets: the chevron folds the section, the name and the +
+ * open the new case page of the namespace.
+ *
  * Presentational: it draws the sections it is given, in the order it is given, and reports every click as one
  * {@link NamespaceSectionAction}. The shell owns the data, the navigation and the mutations.
  */
@@ -66,8 +70,14 @@ export class NamespaceSectionsComponent {
   readonly unreadNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
   /** The lists of the namespaces a search reaches are still loading: no match yet is not "no match". */
   readonly searching = input(false)
+  /** The namespaces the visibility rule hides, counted on the "Show N more" line. */
+  readonly hiddenNamespaces = input<NamespaceListItem[]>([])
+  /** The list is expanded and above the threshold: the line offers "Show less". */
+  readonly canShowLess = input(false)
 
   readonly action = output<NamespaceSectionAction>()
+  /** The "Show N more" / "Show less" line was clicked. */
+  readonly showAllToggled = output<void>()
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
@@ -85,6 +95,12 @@ export class NamespaceSectionsComponent {
   })
 
   protected readonly filtering = computed(() => this.query() !== '')
+
+  /** One of the hidden namespaces has an unread case: the "Show N more" line says so, so that nothing slips by unseen. */
+  protected readonly hiddenHasUnread = computed(() => {
+    const unread = this.unreadNamespaceIds()
+    return this.hiddenNamespaces().some((namespace) => unread.has(namespace.id))
+  })
 
   protected initials(name: string): string {
     return namespaceInitials(name)

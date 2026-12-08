@@ -156,6 +156,48 @@ class ParentRunCodeOccupancyIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(occupancyRepository.find(LocalWorktreeResourceIdentityResolver().resolve(root))!!.status.name).isEqualTo("RELEASED")
     }
 
+    @Test fun `effective override controls occupancy and dispatch in both directions`() {
+        val checks = mockk<io.whozoss.factory.ci.PullRequestChecksCapability>()
+        val pending = CapabilityOutcome.ExternalPending("verify", "ci-checks", "pending", "waiting")
+        every { checks.check(any(), any(), any()) } returns pending
+        val f = fixture("override", "exit 0", 1000, CapabilityResolver(pullRequestChecks = checks))
+        val original = workflows.findInstance(scope, namespace, f.workflowId)!!
+        fun override(name: String) {
+            val current = workflows.findInstance(scope, namespace, f.workflowId)!!
+            check(workflows.updateInstance(scope, namespace, f.workflowId, current.revision, current.copy(
+                revision = current.revision + 1,
+                instance = current.instance + ("fragmentInputs" to mapOf("verifications" to mapOf("verify" to name))),
+            )))
+        }
+        val ci = WorkflowStepDefinition("verify", "Verify", WorkflowStepResponsibility(ResponsibilityKind.CODE, GITHUB_PR_CHECKS), emptyList())
+        val build = ci.copy(responsibility = ci.responsibility.copy(name = "check"))
+        assertThat(f.service.effectiveCodeVerificationName(scope, namespace, f.workflowId, ci)).isEqualTo(GITHUB_PR_CHECKS)
+        override("check")
+        assertThat(f.service.effectiveCodeVerificationName(scope, namespace, f.workflowId, ci)).isEqualTo("check")
+        assertThat(f.execute(ci).outcome).isInstanceOf(CapabilityOutcome.CodeExecuted::class.java)
+        assertThat(evidence.list(scope, namespace, f.workflowId).count { it.kind == "worktree-occupancy" }).isEqualTo(1)
+        assertThat(occupancyRepository.find(LocalWorktreeResourceIdentityResolver().resolve(root))!!.status.name).isEqualTo("RELEASED")
+        override(GITHUB_PR_CHECKS)
+        assertThat(f.service.effectiveCodeVerificationName(scope, namespace, f.workflowId, build)).isEqualTo(GITHUB_PR_CHECKS)
+        assertThat(f.execute(build).outcome).isEqualTo(pending)
+        assertThat(evidence.list(scope, namespace, f.workflowId).count { it.kind == "worktree-occupancy" }).isEqualTo(1)
+        io.mockk.verify(exactly = 1) { checks.check("verify", root, io.whozoss.factory.ci.PullRequestChecksContext(namespace, original.rootCaseId, null)) }
+    }
+
+    @Test fun `overridden local verification refuses absent workspace and releases occupation`() {
+        val f = fixture("remote-override", "exit 0", 1000)
+        val remote = root.resolve("absent")
+        val env = environments.findLatestByWorkflowId(scope, f.runId)!!
+        environments.updateState(scope, env.copy(worktreePath = remote.toString(), repoRoot = remote.toString()), env.revision, java.time.Instant.now())
+        val instance = workflows.findInstance(scope, namespace, f.workflowId)!!
+        check(workflows.updateInstance(scope, namespace, f.workflowId, instance.revision, instance.copy(revision = instance.revision + 1,
+            instance = instance.instance + ("fragmentInputs" to mapOf("verifications" to mapOf("verify" to "check"))))))
+        val step = WorkflowStepDefinition("verify", "Verify", WorkflowStepResponsibility(ResponsibilityKind.CODE, GITHUB_PR_CHECKS), emptyList())
+        val outcome = f.service.resolveAndRecord(scope, namespace, f.workflowId, step, remote).outcome as CapabilityOutcome.CodeRefused
+        assertThat(outcome.code).isEqualTo(CODE_WORKSPACE_NOT_MOUNTED)
+        assertThat(occupancyRepository.find(LocalWorktreeResourceIdentityResolver().resolve(remote))!!.status.name).isEqualTo("RELEASED")
+    }
+
     private inner class Fixture(val workflowId:String,val runId:String,val occupancy:WorktreeExecutionOccupancyService,val service:CapabilityExecutionService) {
         fun execute(step: WorkflowStepDefinition = WorkflowStepDefinition("verify","Verify",WorkflowStepResponsibility(ResponsibilityKind.CODE,"check"),emptyList()))=
             service.resolveAndRecord(scope,namespace,workflowId,step,root)

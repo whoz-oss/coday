@@ -1,6 +1,7 @@
 import { Injectable, NgZone, inject, signal } from '@angular/core'
 import { MatSnackBar } from '@angular/material/snack-bar'
 import { CompanionNavigationService } from './companion-navigation.service'
+import { presentNotification } from '../utils/notification-content'
 import { CompanionNotification } from './companion-state.service'
 
 const STORAGE_KEY = 'agentos.notifications.enabled'
@@ -89,7 +90,8 @@ export class BrowserNotificationService {
     // Avoid duplicate notifications for the same notification id
     if (this.activeNotifications.has(n.id)) return
 
-    const body = this.formatBody(n)
+    const { title, detail } = presentNotification(n)
+    const body = detail ? `${title}\n${detail}` : title
     try {
       const notification = new Notification(caseTitle, {
         body,
@@ -148,21 +150,6 @@ export class BrowserNotificationService {
       } catch {
         // Ignore
       }
-    }
-  }
-
-  private formatBody(n: CompanionNotification): string {
-    switch (n.kind) {
-      case 'confirmation':
-        return `Confirmation needed — ${n.toolName}\n${n.inputPreview}`
-      case 'question':
-        return `${n.agentName} asks: ${n.question}`
-      case 'finished':
-        return `${n.agentName} finished`
-      case 'error':
-        return `Error: ${n.message}`
-      case 'mention':
-        return `${n.byName} mentioned you: ${n.snippet}`
     }
   }
 

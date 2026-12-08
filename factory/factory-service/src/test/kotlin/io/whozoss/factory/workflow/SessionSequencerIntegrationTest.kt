@@ -795,6 +795,7 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
             }
         }
         val capability = mockk<CapabilityExecutionService>()
+        every { capability.effectiveCodeVerificationName(any(), any(), any(), any()) } answers { arg<WorkflowStepDefinition>(3).responsibility.name }
         val runner = SessionRunService(workflowRepository, evidenceRepository, interactionRepository, capability, sseHub,
             runWorktreeResolver = io.whozoss.factory.workspace.RunWorktreeResolver(io.whozoss.factory.workspace.WorkspaceStateWaiter(port)))
 
@@ -831,15 +832,35 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
                 CapabilityExecution(CapabilityOutcome.CodeRefused("build", "build", "VERIFICATION_MANIFEST_MISSING", "missing"))
             }
         }
+        every { capability.effectiveCodeVerificationName(any(), any(), any(), any()) } answers { arg<WorkflowStepDefinition>(3).responsibility.name }
         val resolver = mockk<io.whozoss.factory.workspace.RunWorktreeResolver>()
-        every { resolver.resolveBinding(any(), any(), any(), any(), any(), any(), any()) } answers {
+        every { resolver.resolveBinding(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             assertThat(invocation.args[5]).isEqualTo("fresh-root")
             io.whozoss.factory.workspace.CodeWorkspaceBinding(repoRoot, "run-environment", workflowId)
         }
         val runner = SessionRunService(workflowRepository, evidenceRepository, interactionRepository, capability, sseHub,
             runWorktreeResolver = resolver)
         assertThat(runner.runSession(scope, namespace, workflowId, repoRoot).status).isEqualTo(WorkflowStatuses.FAILED)
-        verify(exactly = 1) { resolver.resolveBinding(any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 1) { resolver.resolveBinding(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `remote binding permission follows effective verification rather than declared name`() {
+        listOf("github-pr-checks" to "build", "build" to "github-pr-checks").forEachIndexed { index, (declared, effective) ->
+            val workflowId = "wf-remote-override-$index"
+            startSession(workflowId, workflowId, listOf(stepJson("verify", "code", declared, emptyList())))
+            val capability = mockk<CapabilityExecutionService>()
+            every { capability.effectiveCodeVerificationName(any(), any(), any(), any()) } returns effective
+            every { capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) } returns
+                CapabilityExecution(CapabilityOutcome.CodeRefused("verify", effective, "test", "test"))
+            val resolver = mockk<io.whozoss.factory.workspace.RunWorktreeResolver>()
+            val permissions = mutableListOf<Boolean>()
+            every { resolver.resolveBinding(any(), any(), any(), any(), any(), any(), any(), capture(permissions)) } returns
+                io.whozoss.factory.workspace.CodeWorkspaceBinding(repoRoot, "test", workflowId)
+            SessionRunService(workflowRepository, evidenceRepository, interactionRepository, capability, sseHub,
+                runWorktreeResolver = resolver).runSession(scope, namespace, workflowId, repoRoot)
+            assertThat(permissions).containsExactly(effective == "github-pr-checks")
+        }
     }
 
     @Test

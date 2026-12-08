@@ -378,6 +378,35 @@ class StandaloneWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTes
         verify(exactly = 0) { proxy.ensureRunRootCase(any(), any(), any(), any()) }
     }
 
+    @Test fun `remote READY workspace adopts facts without local git and validates replay`() {
+        val remote = root.resolve("remote/worktree")
+        val base = "a".repeat(40)
+        val proxy = mockk<AgentOsProxyClient>()
+        var response: Map<String, Any?> = mapOf("equipped" to true, "status" to "READY", "path" to remote.toString(), "branch" to "work/x", "changes" to mapOf("base" to base))
+        every { proxy.fetchWorkspaceChanges("case", "alice") } answers { response }
+        val reserved = environments.insert(scope, WorkEnvironment(scope.organizationId, scope.workstreamId,
+            "intent", "wf", "wf", "ns", "case", "", "", null, "", createdBy = "alice"))
+        val adoption = RootCaseWorkspaceAdoption(environments, proxy, transactions, RunProvisioningTiming(0, 1),
+            io.whozoss.factory.environment.port.GitCommandRunner { _, _ -> error("git must not run") })
+        val adopted = adoption.awaitReady(scope, reserved, "alice", inspectGit = true)
+        assertThat(adopted.worktreePath).isEqualTo(remote.toString())
+        assertThat(adopted.branch).isEqualTo("work/x")
+        assertThat(adopted.baseCommit).isEqualTo(base)
+        assertThat(adoption.awaitReady(scope, adopted, "alice", inspectGit = true)).isEqualTo(adopted)
+        response = response + ("path" to root.resolve("other").toString())
+        assertThatThrownBy { adoption.awaitReady(scope, adopted, "alice", inspectGit = true) }
+            .isInstanceOf(TerminalWorkspaceAdoptionException::class.java).hasMessageContaining("physical identity")
+        response = response - "changes"
+        assertThatThrownBy { adoption.awaitReady(scope, adopted, "alice", inspectGit = true) }
+            .isInstanceOf(WorkspaceAdoptionUnavailableException::class.java)
+        assertThat(environments.findByEnvironmentId(scope, "intent")).isEqualTo(adopted)
+        response = response + ("path" to remote.toString()) + ("changes" to mapOf("base" to base))
+        every { proxy.ensureRunRootCase("case", "ns", "Title", "alice") } returns Unit
+        StandaloneWorkspaceProvisioningService(environments, proxy, transactions, RunProvisioningTiming(0, 1), WorkspaceProperties())
+            .ensureReady(scope, "ns", "another", "case", "Title", "alice")
+        assertThat(environments.findLatestByWorkflowId(scope, "another")!!.baseCommit).isEqualTo(base)
+    }
+
     @Test fun `negative ancestry is terminal but Git inspection failure is transient`() {
         val reserved = environments.insert(scope, WorkEnvironment(scope.organizationId, scope.workstreamId,
             "intent", "wf", "wf", "ns", "case", "", "", null, "", createdBy = "alice"))

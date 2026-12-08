@@ -1,6 +1,7 @@
 package io.whozoss.agentos.agent
 
 import io.whozoss.agentos.sdk.caseEvent.ErrorEventCodes
+import io.whozoss.agentos.util.causeChain
 import org.springframework.ai.retry.TransientAiException
 import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.reactive.function.client.WebClientResponseException
@@ -15,7 +16,7 @@ internal object ProviderErrorClassifier {
     )
 
     fun classify(e: Throwable): ProviderErrorClassification {
-        val response = generateSequence(e) { it.cause }.take(10)
+        val response = e.causeChain()
             .firstOrNull { it is WebClientResponseException || it is RestClientResponseException }
         val status = when (response) {
             is WebClientResponseException -> response.statusCode.value()

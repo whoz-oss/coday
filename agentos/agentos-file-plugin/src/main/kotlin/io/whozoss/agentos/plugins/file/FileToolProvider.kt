@@ -105,7 +105,7 @@ class FileToolProvider : ToolPlugin {
                 documentMaxCellChars = documentMaxCellChars,
             ),
             ReadSpreadsheetTool(rootPath, configName, readMaxSizeBytes, denyPatterns),
-            SearchFilesTool(rootPath, configName, denyPatterns),
+            SearchFilesTool(rootPath, configName, denyPatterns, readMaxSizeBytes = readMaxSizeBytes),
         )
 
         val writeTools = listOf(

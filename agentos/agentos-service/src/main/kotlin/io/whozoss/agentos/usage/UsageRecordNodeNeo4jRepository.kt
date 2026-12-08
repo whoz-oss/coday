@@ -100,6 +100,24 @@ interface UsageRecordNodeNeo4jRepository : Neo4jRepository<UsageRecordNode, Stri
     )
     fun aggregateByCaseTree(rootCaseId: String): List<Map<String, Any>>
 
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH path = (root:Case {id: $rootCaseId})-[:PARENT_OF*0..10]->(d:Case)
+            MATCH (u:UsageRecord)
+            WHERE u.caseId = d.id AND (u.removed IS NULL OR u.removed = false)
+            WITH d.id AS caseId, [n IN nodes(path) | n.id] AS lineage,
+                 count(u) AS recordCount, sum(u.inputTokens) AS inputTokens, sum(u.outputTokens) AS outputTokens,
+                 sum(u.cacheReadTokens) AS cacheReadTokens, sum(u.cacheWriteTokens) AS cacheWriteTokens,
+                 sum(u.totalTokens) AS totalTokens,
+                 sum(CASE WHEN u.cost IS NOT NULL THEN u.cost ELSE 0 END) AS partialCostSum,
+                 sum(CASE WHEN u.cost IS NULL THEN 1 ELSE 0 END) AS nullCostCount
+            RETURN collect({caseId: caseId, lineage: lineage, recordCount: recordCount, inputTokens: inputTokens,
+                outputTokens: outputTokens, cacheReadTokens: cacheReadTokens, cacheWriteTokens: cacheWriteTokens,
+                totalTokens: totalTokens, partialCostSum: partialCostSum, nullCostCount: nullCostCount})
+            """,
+    )
+    fun aggregateSlicesByCaseTree(rootCaseId: String): List<Map<String, Any>>
+
     /** Aggregate active records for a user in a namespace over a time window. */
     @Transactional(readOnly = true)
     @Query(
