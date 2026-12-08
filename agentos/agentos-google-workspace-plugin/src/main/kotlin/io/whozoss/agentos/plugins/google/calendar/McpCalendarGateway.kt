@@ -6,6 +6,8 @@ import io.whozoss.agentos.plugins.google.Page
 import io.whozoss.agentos.plugins.google.RestClient
 import io.whozoss.agentos.plugins.google.mcp.McpClient
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
@@ -53,5 +55,15 @@ internal class McpCalendarGateway(private val mcp: McpClient) : CalendarGateway 
     override fun primaryOwner(): String =
         RestClient.text(mcp.call("list_events", nodes.objectNode().put("calendarId", GooglePolicy.MY_CALENDAR).put("pageSize", 1)), "summary")
 
-    private fun start(time: CalendarTime): String = time.dateTime ?: "${time.date}T00:00:00"
+    /**
+     * The start or end as `create_event` takes it. With a time zone, the local time in that zone **without offset**: the
+     * server refuses an offset together with `timeZone` (HTTP 400). Without, the date-time with its offset as given.
+     * An all-day event is midnight to midnight.
+     */
+    private fun start(time: CalendarTime): String = when {
+        time.date != null -> "${time.date}T00:00:00"
+        time.timeZone != null -> OffsetDateTime.parse(time.dateTime).atZoneSameInstant(ZoneId.of(time.timeZone)).toLocalDateTime()
+            .format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+        else -> time.dateTime!!
+    }
 }

@@ -62,9 +62,22 @@ internal class McpClient(private val transport: McpTransport, private val token:
     private val mapper = jacksonObjectMapper()
     private var lastId = 0
 
-    /** The object a tool answered: its `structuredContent`, or the JSON of its first text content. */
+    /**
+     * The object a tool answered: its `structuredContent`, or the JSON of its first text content. A refusal of Google
+     * names the tool that was refused (`get_user_profile: HTTP 403, insufficient_scope`): one tool call can make
+     * several, and the name of a tool carries no data.
+     */
     fun call(tool: String, arguments: ObjectNode, maxBytes: Long = GoogleRequest.METADATA_MAX_BYTES): JsonNode {
         requireGoverned(tool in tools && tool !in McpTools.FORBIDDEN, "UNSUPPORTED")
+        return try {
+            send(tool, arguments, maxBytes)
+        } catch (e: Refusal) {
+            if (e.code != "UPSTREAM_ERROR" && e.code != "NOT_FOUND") throw e
+            throw Refusal(e.code, e.field, tool + (e.reason?.let { ": $it" } ?: ""))
+        }
+    }
+
+    private fun send(tool: String, arguments: ObjectNode, maxBytes: Long): JsonNode {
         val id = ++lastId
         val message = mapper.createObjectNode().put("jsonrpc", "2.0").put("id", id).put("method", "tools/call")
         val params = message.putObject("params").put("name", tool)

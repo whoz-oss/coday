@@ -59,19 +59,19 @@ class McpClientUnitSpec : StringSpec({
     }
     "every failure is a stable code, never the text of Google" {
         val cases = listOf(
-            { _: Int -> GoogleResponse(403, "", ByteArray(0)) } to ("UPSTREAM_ERROR" to "HTTP 403"),
-            { id: Int -> json("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32602,"message":"SECRET detail"}}""") } to ("UPSTREAM_ERROR" to "MCP -32602"),
+            { _: Int -> GoogleResponse(403, "", ByteArray(0)) } to ("UPSTREAM_ERROR" to "get_file_metadata: HTTP 403"),
+            { id: Int -> json("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32602,"message":"SECRET detail"}}""") } to ("UPSTREAM_ERROR" to "get_file_metadata: MCP -32602"),
             { id: Int -> json("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32600,"message":"MissingRequiredClientCapability: SECRET"}}""") } to
                 ("APPROVAL_REQUIRED" to McpClient.APPROVAL),
             { id: Int -> json("""{"jsonrpc":"2.0","id":$id,"result":{"resultType":"input_required","requestState":"SECRET"}}""") } to
                 ("APPROVAL_REQUIRED" to McpClient.APPROVAL),
             { id: Int -> json("""{"jsonrpc":"2.0","id":$id,"result":{"isError":true,"content":[{"type":"text","text":"File not found: SECRET"}]}}""") } to
-                ("NOT_FOUND" to "MCP"),
+                ("NOT_FOUND" to "get_file_metadata: MCP"),
             { id: Int -> json("""{"jsonrpc":"2.0","id":$id,"result":{"isError":true,"content":[{"type":"text","text":"quota SECRET"}]}}""") } to
-                ("UPSTREAM_ERROR" to "MCP tool error"),
-            { id: Int -> json("""{"jsonrpc":"2.0","id":${id + 1},"result":{"structuredContent":{}}}""") } to ("UPSTREAM_ERROR" to null),
-            { _: Int -> GoogleResponse(200, "text/html", "<html>SECRET</html>") } to ("UPSTREAM_ERROR" to null),
-            { id: Int -> json("""{"jsonrpc":"2.0","id":$id}""") } to ("UPSTREAM_ERROR" to null),
+                ("UPSTREAM_ERROR" to "get_file_metadata: MCP tool error"),
+            { id: Int -> json("""{"jsonrpc":"2.0","id":${id + 1},"result":{"structuredContent":{}}}""") } to ("UPSTREAM_ERROR" to "get_file_metadata"),
+            { _: Int -> GoogleResponse(200, "text/html", "<html>SECRET</html>") } to ("UPSTREAM_ERROR" to "get_file_metadata"),
+            { id: Int -> json("""{"jsonrpc":"2.0","id":$id}""") } to ("UPSTREAM_ERROR" to "get_file_metadata"),
         )
         cases.forEach { (answer, expected) ->
             val refusal = shouldThrow<Refusal> { client(answer = answer).call("get_file_metadata", args) }
@@ -86,7 +86,7 @@ class McpClientUnitSpec : StringSpec({
                 .call("get_file_metadata", args)
         }
         refusal.code shouldBe "UPSTREAM_ERROR"
-        refusal.reason shouldBe "HTTP 403, insufficient_scope, needs https://www.googleapis.com/auth/calendar.events"
+        refusal.reason shouldBe "get_file_metadata: HTTP 403, insufficient_scope, needs https://www.googleapis.com/auth/calendar.events"
     }
     "a message larger than a request may be is never sent" {
         val big = JsonNodeFactory.instance.objectNode().put("fileId", "x".repeat(GoogleRequest.MAX_REQUEST_BODY_BYTES))
