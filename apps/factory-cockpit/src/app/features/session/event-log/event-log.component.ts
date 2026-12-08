@@ -8,6 +8,7 @@ import { MatIconModule } from '@angular/material/icon'
 import { UsdPipe, DurationPipe } from '../../../shared/pipes/format.pipes'
 import { CaseEventStateService } from '../../../core/case-event-state.service'
 import { CaseMetricsStateService } from '../../../core/case-metrics-state.service'
+import { browserTimeZone, clockZoneLabel } from '../../../core/mappers/utils'
 import { BlockSelection, AgentAttempt, RunEvent, RunEventType } from '../../../core/models'
 import { MessageDetailDialogComponent, MessageDetailDialogData } from './message-detail-dialog.component'
 import { CodeDiagnosticDialogComponent, CodeDiagnosticDialogData } from './code-diagnostic-dialog.component'
@@ -84,6 +85,13 @@ export class EventLogComponent {
     { value: 'tool_call', label: 'tool_call' },
     { value: 'agent_message', label: 'agent_message' },
   ]
+
+  /**
+   * The time zone the `time` column of the events is read in: the one of the browser (the instants themselves stay UTC).
+   * Named once in the header rather than on each row, whose clock column is narrow.
+   */
+  protected readonly clockZone = browserTimeZone()
+  protected readonly clockZoneTitle = `Event times are shown in your browser's time zone: ${this.clockZone} (${clockZoneLabel()} now)`
 
   // ── Service state (AgentOS) ──────────────────────────────────────────────
 

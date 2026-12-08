@@ -67,6 +67,7 @@ import {
   SweepView,
   WatchSummary,
 } from '../../core/models'
+import { formatInstant } from '../../core/time'
 import {
   CategoryComponent,
   IncidentStatusComponent,
@@ -144,7 +145,8 @@ const OPEN: IncidentStatus[] = ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW', '
     }
     .log {
       display: grid;
-      grid-template-columns: 150px 1fr;
+      /* Wide enough for a date, a clock and its zone (15/01/2024, 14:03:05 GMT+1) on one line. */
+      grid-template-columns: 220px 1fr;
       gap: 4px 12px;
       padding: 8px 0;
       border-bottom: 1px solid color-mix(in srgb, var(--color-text, #1d1f20) 8%, transparent);
@@ -460,8 +462,9 @@ export class WatchDetailComponent implements OnInit {
     return slotLabel(slot)
   }
 
+  /** An instant of the service (UTC) in the time zone of the browser, zone named: `15/01/2024, 14:03:05 GMT+1`. */
   protected time(iso: string | undefined): string {
-    return iso ? new Date(iso).toLocaleString('en-GB') : '—'
+    return formatInstant(iso)
   }
 
   private run(call: Observable<unknown>, done: string): void {

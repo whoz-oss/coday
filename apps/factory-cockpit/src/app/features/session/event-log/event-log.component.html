@@ -10,6 +10,7 @@
     <span class="source-badge" [class.source-badge--agentos]="isAgentOsMode()">
       {{ sourceLabel() }}
     </span>
+    <span class="context-label sf-mono zone-label" [title]="clockZoneTitle">{{ clockZone }}</span>
     <span class="count sf-mono">{{ isLoading() ? '...' : resolvedEvents().length }}</span>
 
     <!-- Attempt-level metrics in the Events panel header -->

@@ -30,6 +30,7 @@ import {
 } from '../../core/labels'
 import { pullRequestNumber } from '../../core/links'
 import { Incident, IncidentStatus, KIND_DATADOG, Watch, isAlertOnlyKind, isGithubKind } from '../../core/models'
+import { formatInstant } from '../../core/time'
 import {
   CategoryComponent,
   IncidentStatusComponent,
@@ -532,7 +533,8 @@ export class IncidentComponent implements OnInit {
     })
   }
 
-  protected time(iso: string): string {
-    return new Date(iso).toLocaleString('en-GB')
+  /** An instant of the service (UTC) in the time zone of the browser, zone named: `15/01/2024, 14:03:05 GMT+1`. */
+  protected time(iso: string | undefined): string {
+    return formatInstant(iso)
   }
 }

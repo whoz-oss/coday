@@ -1,5 +1,6 @@
 import { IncidentCategory, IncidentStatus, SourceKind, SweepStatus, WatchMode } from './models'
 import type { DiagnosisClass, DiagnosisPhase, FailureResponse, TicketPhase } from './models'
+import { NO_TIME, formatInstantShort } from './time'
 
 export const STATUS_LABELS: Record<IncidentStatus, string> = {
   DETECTED: 'Detected',
@@ -166,8 +167,14 @@ export function relativeTime(iso: string | undefined, now: Date = new Date()): s
   return `${Math.round(hours / 24)} d ago`
 }
 
-/** Sweep slot "20260101T1015" → "01/01 10:15" (dd/MM). */
-export function slotLabel(slot: string): string {
+/**
+ * Sweep slot "20260101T1015" (the service names a slot after its start in UTC) → "01/01 10:15 UTC", read in the time
+ * zone of the browser (or in [timeZone], an IANA name): "01/01 11:15 GMT+1" in Paris in winter. A slot that is not of
+ * that shape is returned as it is.
+ */
+export function slotLabel(slot: string, timeZone?: string): string {
   const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})$/.exec(slot)
-  return match ? `${match[3]}/${match[2]} ${match[4]}:${match[5]}` : slot
+  if (!match) return slot
+  const label = formatInstantShort(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:00Z`, timeZone)
+  return label === NO_TIME ? slot : label
 }
