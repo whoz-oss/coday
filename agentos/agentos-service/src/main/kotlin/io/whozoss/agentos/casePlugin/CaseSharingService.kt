@@ -398,12 +398,15 @@ class CaseSharingService(
         return entries
     }
 
-    /** Logs and throws the refusal: the business rule that failed, before anything is written. */
+    /**
+     * Logs and throws the refusal: the business rule that failed, before anything is written. Only the reason is
+     * logged: [message] names users (emails, external ids) and goes to the tool caller only.
+     */
     private fun refuse(
         reason: CaseShareRefusal,
         message: String,
     ): Nothing {
-        logger.info { "[CaseSharing] refused ($reason): $message" }
+        logger.info { "[CaseSharing] refused ($reason)" }
         throw CaseShareRefusedException(reason = reason, message = message)
     }
 

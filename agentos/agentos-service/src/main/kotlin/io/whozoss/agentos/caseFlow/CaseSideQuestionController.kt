@@ -85,7 +85,7 @@ class CaseSideQuestionController(
             throw BadRequestException("The question must not exceed $MAX_QUESTION_LENGTH characters")
         }
         // The question is the user's text: it stays out of the logs.
-        logger.info { "Side question asked on case $caseId (${question.length} chars)" }
+        logger.debug { "Side question asked on case $caseId (${question.length} chars)" }
         return SideQuestionResponse(answer = sideQuestionService.answer(caseId, question))
     }
 

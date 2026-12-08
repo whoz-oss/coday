@@ -944,7 +944,7 @@ class CaseServiceImpl(
                     )
                 when {
                     resolvedName != null -> {
-                        logger.info { "Agent mention resolved: @$mentionedName -> $resolvedName" }
+                        logger.debug { "Agent mention resolved: @$mentionedName -> $resolvedName" }
                         listOf(agentSelectedEvent(resolvedName, namespaceId, caseId))
                     }
 
