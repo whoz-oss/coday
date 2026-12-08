@@ -16,6 +16,7 @@ import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.tool.StandardTool
+import io.whozoss.agentos.usage.CostRunStopped
 import kotlinx.coroutines.flow.toList
 import org.springframework.ai.chat.client.ChatClient
 import org.springframework.ai.chat.prompt.Prompt
@@ -285,7 +286,19 @@ class AgentSimpleProviderErrorUnitSpec :
         // Non-HTTP exception — must still produce WarnEvent (original behaviour)
         // -----------------------------------------------------------------------
 
-        "streaming generic RuntimeException still produces WarnEvent (no regression)" {
+        "a wrapped streaming cost stop finishes the run without warning" {
+        val chatClient = failingChatClient(RuntimeException("wrapper", CostRunStopped()))
+
+        val events =
+            makeAgent(UUID.randomUUID(), chatClient)
+                .run(listOf(userMessage(UUID.randomUUID(), UUID.randomUUID())))
+                .toList()
+
+        events.last().shouldBeInstanceOf<AgentFinishedEvent>()
+        events.filterIsInstance<WarnEvent>() shouldBe emptyList<WarnEvent>()
+    }
+
+    "streaming generic RuntimeException still produces WarnEvent (no regression)" {
             val namespaceId = UUID.randomUUID()
             val caseId = UUID.randomUUID()
             val agentId = UUID.randomUUID()

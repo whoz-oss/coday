@@ -23,6 +23,7 @@ import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.usage.CostRunStopped
+import io.whozoss.agentos.util.causeChain
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -313,7 +314,7 @@ class AgentSimple(
             } catch (e: NonTransientAiException) {
                 emitProviderErrorAndFinishEvents(this@AgentSimple, e, namespaceId, caseId, logger, requestSummary())
             } catch (e: Exception) {
-                if (generateSequence<Throwable>(e) { it.cause }.any { it is CostRunStopped }) {
+                if (e.causeChain().any { it is CostRunStopped }) {
                     // Tool-only rounds may still have events buffered when a cost stop arrives.
                     toolEventChannel.close()
                     for (toolEvent in toolEventChannel) {
