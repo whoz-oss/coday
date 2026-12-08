@@ -23,7 +23,7 @@
   </div>
 
   <div dsDrawerContent class="case-chat__host">
-    <!-- ── Case header: glyph + title + status badge ─────────────────────── -->
+    <!-- ── Case header: glyph + title ─────────────────────── -->
     <header class="case-chat__header">
       @if (isEditing()) {
         <!-- ── Edit mode ── -->
@@ -75,32 +75,18 @@
         }
         <!-- Title + status group — flex:1 pushes actions to the right -->
         <div class="case-chat__header-title-group">
-          <agentos-case-status-glyph [status]="caseStatus()" [size]="16" />
+          <span
+            class="case-chat__header-status"
+            role="img"
+            [attr.title]="statusLabel()"
+            [attr.aria-label]="statusLabel()"
+          >
+            <agentos-case-status-glyph [status]="caseStatus()" [size]="16" />
+          </span>
           <button type="button" class="case-chat__header-title" title="Edit title and cost limit" (click)="startEdit()">
             {{ activeCase()?.title ?? '' }}
           </button>
           @if (!isPhone()) {
-            <span
-              class="case-chat__header-badge"
-              [class.case-chat__header-badge--running]="caseStatus() === CaseStatusEnum.RUNNING"
-              [class.case-chat__header-badge--error]="caseStatus() === CaseStatusEnum.ERROR"
-              [class.case-chat__header-badge--pending]="caseStatus() === CaseStatusEnum.PENDING"
-              [class.case-chat__header-badge--killed]="caseStatus() === CaseStatusEnum.KILLED"
-              >{{ caseStatus().toLowerCase() }}</span
-            >
-            @if (conversationMode(); as mode) {
-              <span
-                class="case-chat__header-mode"
-                [class.case-chat__header-mode--team]="mode === 'team'"
-                [class.case-chat__header-mode--room]="mode === 'room'"
-                [title]="conversationModeHint()"
-              >
-                <span class="material-icons" aria-hidden="true">{{
-                  mode === 'team' ? 'groups' : mode === 'room' ? 'forum' : 'person'
-                }}</span>
-                {{ mode === 'team' ? 'Team' : mode === 'room' ? 'Room' : 'Solo' }}
-              </span>
-            }
             @if (invitedAgents().length > 0) {
               <!-- The agents listening to the discussion: the chip opens the Share case panel, where they are managed. -->
               <button
@@ -114,11 +100,6 @@
                 <span class="material-icons" aria-hidden="true">smart_toy</span>
                 {{ invitedAgents().length }}
               </button>
-            }
-            @if (activeCase()?.runCostThreshold !== null && activeCase()?.runCostThreshold !== undefined) {
-              <span class="case-chat__header-cost-threshold" title="Run cost threshold">
-                max {{ activeCase()!.runCostThreshold }}
-              </span>
             }
           }
         </div>
@@ -154,7 +135,12 @@
 
           <!-- Share case: a guest cannot share, the case is not theirs to manage -->
           @if (!isGuest()) {
-            <ds-icon-button icon="group_add" variant="default" title="Share case" (action)="openMembersPanel()" />
+            <div class="case-chat__header-share">
+              <ds-icon-button icon="group_add" variant="default" [title]="shareTitle()" (action)="openMembersPanel()" />
+              @if (memberCount() > 1) {
+                <span class="case-chat__share-badge" aria-hidden="true">{{ memberCount() }}</span>
+              }
+            </div>
           }
 
           <!-- Separator -->
@@ -190,6 +176,8 @@
         }
       }
     </header>
+    <!-- Announces the result of "Copy case ID" to assistive technologies. -->
+    <span class="case-chat__sr-only" role="status" aria-live="polite">{{ copyAnnouncement() }}</span>
     @if (caseId && showUsage()) {
       <agentos-case-usage [context]="contextUsage()" />
     }
@@ -308,7 +296,11 @@
                               </ul>
                             }
                             @if (messageText(item).trim()) {
-                              <div class="case-chat__message-text--markdown" [innerHTML]="item.html"></div>
+                              <div
+                                class="case-chat__message-text--markdown"
+                                agentosCaseRefs
+                                [innerHTML]="item.html"
+                              ></div>
                             }
                             @if (item.files.length > 0) {
                               <div class="case-chat__bubble-files">
@@ -344,6 +336,7 @@
                           <div
                             class="case-chat__bubble case-chat__message-text--markdown"
                             dsBlueprint
+                            agentosCaseRefs
                             [innerHTML]="item.html"
                           ></div>
                         }
@@ -354,6 +347,7 @@
                           class="case-chat__bubble case-chat__message-text--markdown"
                           [attr.data-message-id]="item.event.id"
                           [attr.data-annotatable]="canAnnotate() ? '' : null"
+                          agentosCaseRefs
                           [innerHTML]="item.html"
                         ></div>
                       }
@@ -376,6 +370,8 @@
                       [editable]="canEditMessage(item.event)"
                       [rewindable]="canRewindMessage(item.event)"
                       [deletable]="canDeleteMessage(item.event)"
+                      [compact]="isPhone()"
+                      [detail]="agentModelAttribution(item.event)"
                       (reloadRequested)="reloadMessage(item.event)"
                       (editRequested)="startMessageEdit(item.event)"
                       (rewindRequested)="askRewind(item.event)"
@@ -418,7 +414,11 @@
               } @else if (item.kind === 'streaming') {
                 <div class="case-chat__turn case-chat__turn--agent case-chat__turn--ai case-chat__turn--streaming">
                   <ng-container *ngTemplateOutlet="agentAuthor; context: { label: agentDisplayName(), model: null }" />
-                  <div class="case-chat__bubble case-chat__message-text--markdown" [innerHTML]="streamingHtml()"></div>
+                  <div
+                    class="case-chat__bubble case-chat__message-text--markdown"
+                    agentosCaseRefs
+                    [innerHTML]="streamingHtml()"
+                  ></div>
                 </div>
               } @else if (item.kind === 'notice') {
                 <div
@@ -485,7 +485,11 @@
                         >{{ formatMessageTime(item.event.timestamp) }}
                       </time>
                     </div>
-                    <agentos-message-actions class="case-chat__message-actions" [text]="item.event.question" />
+                    <agentos-message-actions
+                      class="case-chat__message-actions"
+                      [text]="item.event.question"
+                      [compact]="isPhone()"
+                    />
                     @if (!item.answer) {
                       <div [attr.data-question-controls]="item.event.id" class="case-chat__question-controls">
                         @if (configChangeQuestionIds().has(item.event.id)) {
@@ -535,7 +539,11 @@
                         </time>
                       </div>
                       @if (!isTeammate(answer.actor)) {
-                        <agentos-message-actions class="case-chat__message-actions" [text]="answer.answer" />
+                        <agentos-message-actions
+                          class="case-chat__message-actions"
+                          [text]="answer.answer"
+                          [compact]="isPhone()"
+                        />
                       }
                     </div>
                   }
@@ -655,7 +663,11 @@
           } @else if (sideQuestions.error(); as sideError) {
             <p class="case-chat__aside-error" role="alert">{{ sideError }}</p>
           } @else if (sideQuestions.answer(); as sideAnswer) {
-            <div class="case-chat__aside-answer case-chat__message-text--markdown" [innerHTML]="sideAnswerHtml()"></div>
+            <div
+              class="case-chat__aside-answer case-chat__message-text--markdown"
+              agentosCaseRefs
+              [innerHTML]="sideAnswerHtml()"
+            ></div>
             <ds-copy-button class="case-chat__aside-copy" [text]="sideAnswer" title="Copy answer" />
           }
         </section>
@@ -820,6 +832,7 @@
                 [effort]="activeCase()?.reasoningEffort ?? null"
                 [disabled]="isTerminal() || settingsAwaitAgent()"
                 [disabledHint]="settingsHint()"
+                [effective]="effectiveSettings()"
                 (modelSelected)="onModelSelected($event)"
                 (effortSelected)="onEffortSelected($event)"
               />

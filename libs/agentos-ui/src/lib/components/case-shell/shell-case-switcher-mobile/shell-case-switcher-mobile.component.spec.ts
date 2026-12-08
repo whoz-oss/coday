@@ -232,14 +232,11 @@ describe('ShellCaseSwitcherMobileComponent', () => {
       expect(paths).toEqual(['/agentos/user'])
     })
 
-    it('opens the notification preferences from "Notification preferences"', () => {
+    it('has no "Notification preferences" item: they live in the user settings', () => {
       const fixture = mount([makeCase('a')])
-      const paths: string[] = []
-      fixture.componentInstance.navigateTo.subscribe((path) => paths.push(path))
 
-      menuItem(fixture, 'Notification preferences')!.click()
-
-      expect(paths).toEqual(['/agentos/notifications'])
+      expect(menuItem(fixture, 'User settings')).toBeDefined()
+      expect(menuItem(fixture, 'Notification preferences')).toBeUndefined()
     })
   })
 

@@ -101,7 +101,7 @@ class CaseEventSseController(
         @RequestParam(defaultValue = "true") includePreviousEvents: Boolean = true,
         @RequestParam(defaultValue = "false") collaborative: Boolean = false,
     ): SseEmitter {
-        logger.info { "Client connecting to event stream for case: $caseId" }
+        logger.debug { "Client connecting to event stream for case: $caseId" }
 
         // A case that is gone must be refused, never served as an empty stream: EventSource
         // reads a stream that ended as a transport hiccup and reconnects three seconds later,
@@ -147,7 +147,7 @@ class CaseEventSseController(
             scope.cancel()
         }
 
-        logger.info { "SSE connection established for case: $caseId" }
+        logger.debug { "SSE connection established for case: $caseId" }
         return emitter
     }
 

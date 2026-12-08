@@ -80,6 +80,19 @@
   flex: none;
 }
 
+// Visually hidden, read by assistive technologies (the live region of "Copy case ID").
+.case-chat__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 // Star active state — ds-icon-button doesn't have a built-in active variant.
 // We override the color token consumed by variant-default directly on the host tag.
 .case-chat__header-star--active {
@@ -120,61 +133,11 @@
   }
 }
 
-.case-chat__header-badge {
-  @include ds.status-tag;
-
+// The status glyph, in words on hover (and for screen readers): the glyph itself ignores the pointer.
+.case-chat__header-status {
+  display: inline-grid;
+  place-items: center;
   flex: none;
-  padding: 2px 8px;
-  border-color: var(--color-neutral-500);
-  color: var(--color-neutral-600);
-
-  @media (max-width: 600px) {
-    display: none;
-  }
-}
-
-.case-chat__header-cost-threshold {
-  flex: none;
-  font-family: var(--font-heading);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-neutral-600);
-  letter-spacing: 0.02em;
-  padding: 2px 7px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-pill, 0);
-  white-space: nowrap;
-
-  @media (max-width: 600px) {
-    display: none;
-  }
-}
-
-// Who the next message reaches: solo (the agent answers every message) or team (only when @mentioned).
-.case-chat__header-mode {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  font-family: var(--font-heading);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-neutral-600);
-  padding: 2px 7px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-pill, 0);
-  white-space: nowrap;
-
-  .material-icons {
-    font-size: 14px;
-  }
-
-  &--team,
-  &--room {
-    color: var(--color-accent-800);
-    border-color: var(--color-accent-300);
-    background: var(--color-accent-200);
-  }
 }
 
 // The agents invited into the case (the room): a chip that opens the Share case panel, where they are managed.
@@ -484,8 +447,9 @@
   @extend %header-edit-btn;
 }
 
-// Exchange toggle — inline in header
-.case-chat__header-exchange {
+// Exchange toggle and Share case — inline in header, each carrying its badge
+.case-chat__header-exchange,
+.case-chat__header-share {
   position: relative;
   flex: none;
 }
@@ -541,7 +505,8 @@
   flex: none;
 }
 
-.case-chat__exchange-badge {
+.case-chat__exchange-badge,
+.case-chat__share-badge {
   position: absolute;
   top: -2px;
   right: -2px;
@@ -568,6 +533,20 @@
   gap: 1rem;
   position: relative;
   background: var(--color-bg);
+
+  // Conversation typography: desktop values here, phone values in the single mobile block below (#2045).
+  --chat-font-size: 16px;
+  --chat-line-height: 1.6;
+  --chat-font-weight: normal;
+  --chat-text-color: var(--color-text);
+  --chat-message-padding: 16px 18px 28px;
+
+  @media #{bp.$mobile-shell-query} {
+    --chat-font-size: 18px;
+    --chat-font-weight: 450; // the 500 face with static fonts, 450 with a variable one
+    --chat-message-padding: 0 0 22px; // no card: plain text, room left at the bottom for the timestamp
+    --chat-paragraph-spacing: 1em;
+  }
 
   @media (min-width: 900px) {
     padding: 1.5rem;
@@ -690,6 +669,14 @@
       color: var(--color-text-tertiary);
       text-transform: none;
       letter-spacing: normal;
+    }
+  }
+
+  // Phone (#2045): the agent's name only; the model is in the message's actions menu (MessageActions `detail`).
+  @media #{bp.$mobile-shell-query} {
+    &__agent-author &__agent-avatar,
+    &__agent-author &__role-model {
+      display: none;
     }
   }
 
@@ -889,9 +876,10 @@
   }
 
   &__bubble {
-    padding: 16px 18px 28px;
-    font-size: 16px;
-    line-height: 1.6;
+    padding: var(--chat-message-padding);
+    font-size: var(--chat-font-size);
+    line-height: var(--chat-line-height);
+    font-weight: var(--chat-font-weight);
     width: 100%;
     min-width: 0;
     max-width: 100%;
@@ -900,14 +888,7 @@
     background: var(--color-neutral-100);
     border-left: 2px solid var(--color-accent-300);
     border-radius: var(--radius-md, 0);
-    color: var(--color-text);
-
-    @media (max-width: 600px) {
-      font-size: 14px;
-      padding: 12px 14px 26px;
-      width: 100%;
-      box-sizing: border-box;
-    }
+    color: var(--chat-text-color);
 
     .case-chat__turn--user & {
       background: var(--color-accent-200);
@@ -952,6 +933,25 @@
       flex-direction: column;
       align-items: stretch;
       gap: 0.5rem;
+    }
+  }
+
+  // Phone (#2045): agent answers are plain text, every bubble reads in the conversation size and colour.
+  @media #{bp.$mobile-shell-query} {
+    .case-chat__turn--ai &__bubble {
+      background: transparent;
+      border-left: none;
+      border-radius: 0;
+    }
+
+    .case-chat__turn--user &__bubble {
+      color: var(--chat-text-color);
+    }
+
+    .case-chat__turn--teammate &__bubble,
+    .case-chat__turn--team &__bubble {
+      font-size: var(--chat-font-size);
+      line-height: var(--chat-line-height);
     }
   }
 
@@ -1866,6 +1866,54 @@
   &__attachments {
     display: block;
     padding: 0.75rem 0.75rem 0;
+  }
+}
+
+// Rendered markdown of the messages, on phones only (#2045). innerHTML carries no component attribute: only ::ng-deep
+// reaches it. Desktop keeps what it shows today (the block in .case-chat never matches the markdown, see
+// docs/plans/2045.md, 4.1).
+@media #{bp.$mobile-shell-query} {
+  :host ::ng-deep .case-chat__message-text--markdown {
+    p,
+    ul,
+    ol,
+    blockquote {
+      margin: 0 0 var(--chat-paragraph-spacing, 1em);
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6 {
+      margin: 1.1em 0 0.4em;
+      font-size: 1em;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+
+    h1 {
+      font-size: 1.2em;
+    }
+
+    h2 {
+      font-size: 1.1em;
+    }
+
+    blockquote {
+      padding-left: 0.8em;
+      border-left: 2px solid var(--color-divider);
+      color: inherit;
+    }
+
+    > :first-child {
+      margin-top: 0;
+    }
+
+    > :last-child {
+      margin-bottom: 0;
+    }
   }
 }
 

@@ -31,6 +31,8 @@ import org.springframework.stereotype.Component
  * development verification name — the core knows none, it only reads the target
  * repository manifest.
  */
+const val CODE_WORKSPACE_NOT_MOUNTED = "CODE_WORKSPACE_NOT_MOUNTED"
+
 @Component
 class CapabilityResolver(
     private val agentTurnCapability: AgentTurnCapability = NoOpAgentTurnCapability(),
@@ -51,9 +53,10 @@ class CapabilityResolver(
         modifiedFiles: List<String> = emptyList(),
         trustedTicket: String? = null,
         tenantScope: TenantScope? = null,
+        ciContext: io.whozoss.factory.ci.PullRequestChecksContext? = null,
     ): CapabilityOutcome =
         when (step.responsibility.kind) {
-            ResponsibilityKind.CODE -> resolveCode(step, repoRoot, workflowId, modifiedFiles, trustedTicket, tenantScope)
+            ResponsibilityKind.CODE -> resolveCode(step, repoRoot, workflowId, modifiedFiles, trustedTicket, tenantScope, ciContext)
             ResponsibilityKind.AGENT -> resolveAgent(step, repoRoot, namespaceId, workflowId, brief, attemptId, capabilityToken, caseId)
             ResponsibilityKind.HUMAN ->
                 CapabilityOutcome.HumanCheckpointRequired(step.id, step.responsibility.name)
@@ -66,6 +69,7 @@ class CapabilityResolver(
         modifiedFiles: List<String>,
         trustedTicket: String?,
         tenantScope: TenantScope?,
+        ciContext: io.whozoss.factory.ci.PullRequestChecksContext?,
     ): CapabilityOutcome {
         if (step.responsibility.name == PREPARE_WORK_BRANCH) {
             val preparation = branchPreparation
@@ -91,8 +95,12 @@ class CapabilityResolver(
         }
         if (step.responsibility.name == GITHUB_PR_CHECKS) {
             // Deterministic CI check: reads the GitHub checks of the run PR, spawns no process, calls no LLM.
-            return pullRequestChecks?.check(step.id, repoRoot)
+            return pullRequestChecks?.check(step.id, repoRoot, ciContext)
                 ?: CapabilityOutcome.CodeRefused(step.id, GITHUB_PR_CHECKS, "CI_GITHUB_NOT_CONFIGURED", "The GitHub PR checks capability is unavailable.")
+        }
+        if (!Files.isDirectory(repoRoot)) {
+            return CapabilityOutcome.CodeRefused(step.id, step.responsibility.name, CODE_WORKSPACE_NOT_MOUNTED,
+                "The run worktree is not available on this Factory filesystem; local verification '${step.responsibility.name}' cannot run.")
         }
         val headBefore = observedGitHead(repoRoot)
         val branchBefore = observedGitBranch(repoRoot)

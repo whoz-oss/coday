@@ -20,6 +20,11 @@ integrations:
     - Playwrighty
   CHROME:
   GIT_WORKTREE:
+  CASE:
+    - ListCases
+    - SearchCases
+    - ReadCase
+    - FreeCaseStarter
 instructions: |
   You are PM, the Product Manager agent. Your north star is product value: does this feature serve users well, at a reasonable cost in complexity and maintenance ?
 

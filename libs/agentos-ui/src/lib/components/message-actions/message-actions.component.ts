@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
-import { CopyButtonComponent, IconButtonComponent } from '@whoz-oss/design-system'
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
+import { CopyButtonComponent, IconButtonComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
+import { injectCopyFeedback } from '../../services/clipboard.utils'
 
 /**
  * What the pencil of a user message says: a re-run starts the conversation again from that message, and
@@ -37,6 +38,10 @@ export const DELETE_MESSAGE_TOOLTIP = 'Delete this message permanently'
  * The delete button is offered only when the host says the message can be deleted: it asks the host to delete it for
  * good (the host confirms first).
  *
+ * In the compact mode (phone layout) the same actions are one menu (a kebab button) instead of a row of buttons.
+ * The menu starts with the `detail` of the message (the model of an agent answer) as a disabled item, then offers
+ * the same actions in the same order, with short labels because a touch screen has no tooltip.
+ *
  * Usage:
  *   <agentos-message-actions
  *     [text]="text"
@@ -51,7 +56,7 @@ export const DELETE_MESSAGE_TOOLTIP = 'Delete this message permanently'
  */
 @Component({
   selector: 'agentos-message-actions',
-  imports: [CopyButtonComponent, IconButtonComponent],
+  imports: [CopyButtonComponent, IconButtonComponent, KebabMenuComponent],
   templateUrl: './message-actions.component.html',
   styleUrl: './message-actions.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -65,6 +70,13 @@ export class MessageActionsComponent {
   readonly rewindable = input(false)
   /** Whether the message can be deleted for good. */
   readonly deletable = input(false)
+  /** Phone layout: the actions are one menu instead of a row of buttons (#2045). */
+  readonly compact = input(false)
+  /**
+   * What the message says about itself, shown first in the compact menu, not clickable: the model of an agent answer.
+   * Ignored outside the compact mode (the header of the turn shows it there).
+   */
+  readonly detail = input<string | null>(null)
 
   readonly editRequested = output<void>()
   /** Run the message again, text untouched. */
@@ -78,4 +90,55 @@ export class MessageActionsComponent {
   protected readonly reloadTooltip = RELOAD_TOOLTIP
   protected readonly rewindTooltip = REWIND_TOOLTIP
   protected readonly deleteTooltip = DELETE_MESSAGE_TOOLTIP
+
+  private readonly copyFeedback = injectCopyFeedback()
+  protected readonly copyState = this.copyFeedback.state
+
+  /** The compact menu: the same actions as the buttons, in the same order. */
+  protected readonly menuItems = computed<KebabMenuItem[]>(() => {
+    const items: KebabMenuItem[] = []
+    const detail = this.detail()
+    if (detail) {
+      items.push({ key: 'detail', label: detail, icon: 'smart_toy', disabled: true })
+      items.push({ key: 'sep-detail', label: '', variant: 'separator' })
+    }
+    items.push({ key: 'copy', label: 'Copy message', icon: 'content_copy' })
+    if (this.editable()) {
+      items.push({ key: 'reload', label: 'Reload', icon: 'refresh', track: 'CaseChat-reloadMessage' })
+      items.push({ key: 'edit', label: 'Edit and re-run', icon: 'edit', track: 'CaseChat-editMessage' })
+    }
+    if (this.rewindable()) {
+      items.push({ key: 'rewind', label: REWIND_TOOLTIP, icon: 'history', track: 'CaseChat-rewindMessage' })
+    }
+    if (this.deletable()) {
+      items.push({
+        key: 'delete',
+        label: 'Delete message',
+        icon: 'delete',
+        variant: 'danger',
+        track: 'CaseChat-deleteMessage',
+      })
+    }
+    return items
+  })
+
+  protected onMenuAction(key: string): void {
+    switch (key) {
+      case 'copy':
+        void this.copyFeedback.copy(this.text())
+        break
+      case 'reload':
+        this.reloadRequested.emit()
+        break
+      case 'edit':
+        this.editRequested.emit()
+        break
+      case 'rewind':
+        this.rewindRequested.emit()
+        break
+      case 'delete':
+        this.deleteRequested.emit()
+        break
+    }
+  }
 }

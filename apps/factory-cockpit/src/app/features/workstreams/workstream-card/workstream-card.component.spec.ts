@@ -131,14 +131,11 @@ describe('WorkstreamCardComponent', () => {
       ],
     })
 
-    // Statuses live on the run cards only: one chip per card, driven by cardState.
-    const chips = Array.from(host.querySelectorAll('sf-run-card')).map(
-      (card) => card.querySelector('.head sf-status-chip')?.textContent?.trim() ?? ''
+    // Statuses live on the run cards only: one state line per card, driven by cardState.
+    const states = Array.from(host.querySelectorAll('sf-run-card')).map(
+      (card) => card.querySelector('.state-label')?.textContent?.trim() ?? ''
     )
-    expect(chips).toHaveLength(3)
-    expect(chips[0]).toContain('running')
-    expect(chips[1]).toContain('waiting')
-    expect(chips[2]).toContain('destroyed')
+    expect(states).toEqual(['Running', 'Waiting', 'Destroyed'])
   })
 
   it('exposes accessible aria-labels for the workstream and its runs', async () => {
@@ -165,9 +162,14 @@ describe('WorkstreamCardComponent', () => {
     const events: WorkstreamActionEvent[] = []
     fixture.componentInstance.action.subscribe((event) => events.push(event))
 
-    const remove = Array.from(host.querySelectorAll('.actions button')).find(
-      (button) => button.textContent?.trim() === 'Remove'
-    ) as HTMLButtonElement | undefined
+    // Remove lives in the ⋮ menu, which renders in the CDK overlay once opened.
+    host.querySelector<HTMLButtonElement>('[data-run-menu]')?.click()
+    fixture.detectChanges()
+    await fixture.whenStable()
+    fixture.detectChanges()
+    const remove = Array.from(document.querySelectorAll<HTMLElement>('.mat-mdc-menu-item')).find((item) =>
+      (item.textContent ?? '').trim().endsWith('Remove')
+    )
     remove?.click()
 
     expect(events).toEqual([{ runId: 'wf-42', action: 'remove' }])

@@ -25,8 +25,9 @@ class MathPlugin : Plugin() {
  * Tool provider for the Math integration.
  *
  * Declares [configSchema] so the service exposes it via IntegrationTypeRegistry, and instantiates [CalculateTool]
- * with the `precision` drawn from the persisted IntegrationConfig parameters (34 when none is stored). A precision
- * outside 1..100 is clamped, a value that is not an integer falls back to the default.
+ * with the `precision` and the `maxExpressionLength` drawn from the persisted IntegrationConfig parameters (34 and
+ * 10000 when none is stored). A precision outside 1..100 and a maximum expression length outside 1..100000 are
+ * clamped, a value that is not an integer falls back to the default.
  */
 @Extension
 class MathToolProvider : ToolPlugin {
@@ -46,12 +47,26 @@ class MathToolProvider : ToolPlugin {
                 ?.asInt()
                 ?.coerceIn(MIN_PRECISION, MAX_PRECISION)
                 ?: CalculateTool.DEFAULT_PRECISION
-        return listOf(CalculateTool(precision = precision, configName = configName))
+        val maxExpressionLength =
+            config
+                ?.get("maxExpressionLength")
+                ?.takeIf { it.isIntegralNumber && it.canConvertToInt() }
+                ?.asInt()
+                ?.coerceIn(MIN_MAX_EXPRESSION_LENGTH, ExpressionEvaluator.MAX_LENGTH_CEILING)
+                ?: CalculateTool.DEFAULT_MAX_EXPRESSION_LENGTH
+        return listOf(
+            CalculateTool(
+                precision = precision,
+                configName = configName,
+                maxExpressionLength = maxExpressionLength,
+            ),
+        )
     }
 
     companion object : KLogging() {
         private const val MIN_PRECISION = 1
         private const val MAX_PRECISION = 100
+        private const val MIN_MAX_EXPRESSION_LENGTH = 1
 
         private val CONFIG_SCHEMA: JsonNode =
             jacksonObjectMapper().readTree(
@@ -68,6 +83,14 @@ class MathToolProvider : ToolPlugin {
                             "default": 34,
                             "minimum": 1,
                             "maximum": 100
+                        },
+                        "maxExpressionLength": {
+                            "type": "integer",
+                            "title": "Max expression length",
+                            "description": "Maximum number of characters of an expression (1 to 100000). Longer expressions are rejected.",
+                            "default": 10000,
+                            "minimum": 1,
+                            "maximum": 100000
                         }
                     },
                     "additionalProperties": false

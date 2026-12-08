@@ -11,13 +11,15 @@ import java.math.MathContext
  * Tool that evaluates an arithmetic expression exactly and safely (see [ExpressionEvaluator]).
  *
  * [precision] is the number of significant digits of decimal results, injected at construction time from the
- * integration config.
+ * integration config. [maxExpressionLength] is the maximum number of characters of an expression, injected the
+ * same way.
  */
 class CalculateTool(
     private val precision: Int = DEFAULT_PRECISION,
     configName: String? = null,
+    private val maxExpressionLength: Int = DEFAULT_MAX_EXPRESSION_LENGTH,
 ) : StandardTool<CalculateTool.Input> {
-    private val evaluator = ExpressionEvaluator(MathContext(precision))
+    private val evaluator = ExpressionEvaluator(MathContext(precision), maxExpressionLength)
 
     override val name: String = prefixedToolName(configName, "Calculate")
 
@@ -31,6 +33,7 @@ class CalculateTool(
         Functions: sqrt, abs, round, floor, ceil, ln, log10, exp, sin, cos, tan (one argument, angles in radians)
         and min, max (one or more arguments separated by commas).
         Decimal results are rounded to $precision significant digits.
+        Expressions are limited to $maxExpressionLength characters.
         """.trimIndent()
 
     override val version: String = "1.0.0"
@@ -113,6 +116,7 @@ class CalculateTool(
 
     companion object {
         const val DEFAULT_PRECISION = ExpressionEvaluator.DEFAULT_PRECISION
+        const val DEFAULT_MAX_EXPRESSION_LENGTH = ExpressionEvaluator.DEFAULT_MAX_LENGTH
         private const val MAX_PLAIN_LENGTH = 100
     }
 }

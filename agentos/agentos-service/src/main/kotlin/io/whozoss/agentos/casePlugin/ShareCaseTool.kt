@@ -3,15 +3,18 @@ package io.whozoss.agentos.casePlugin
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import io.whozoss.agentos.agent.AgentInterrupt
 import io.whozoss.agentos.permissions.PermissionRelation
+import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import java.util.UUID
 
 /**
- * Tool that shares a case with other members of its namespace: it gives each of them the MEMBER or ADMIN role on
- * the case, as the Share dialog does (`PATCH /api/cases/{id}/members`).
+ * Tool that shares a case with other members of its namespace, or with guests outside it after the requester
+ * confirmed a warning: it gives each of them the MEMBER or ADMIN role on the case, as the Share dialog does
+ * (`PATCH /api/cases/{id}/members`).
  *
  * The target is the case given by `caseId`, by default the case the tool runs in. Who is calling, in which
  * namespace and from which case comes from the [ToolContext], never from what the LLM sent. Every rule (the caller
@@ -19,6 +22,16 @@ import java.util.UUID
  * ignored) is owned by [CaseSharingService]; the tool only validates its input, hands the request over and turns a
  * refusal ([CaseShareRefusedException]) into an error result whose `errorType` is the refusal reason. Any other
  * failure is not caught: like any tool failure, it reaches the agent layer.
+ *
+ * ## Guests
+ *
+ * When the share adds a user outside the namespace, [CaseSharingService] throws
+ * [CaseGuestConfirmationRequiredException] and writes nothing. The tool turns it into [AgentInterrupt.AwaitAnswer]: a
+ * `SINGLE_CHOICE` question, written by the server, addressed to the requester, with the options "Share with guest"
+ * and "Cancel". The frozen proposal rides as the structured output of the interrupted call (the same pattern as the
+ * config agent), which is not the member list described by [OUTPUT_SCHEMA]: that schema describes the successful
+ * result only. Both agent runtimes handle this interrupt. Once the requester chose "Share with guest", the agent's
+ * identical next call applies the share. The tool never catches [AgentInterrupt].
  *
  * The tool only grants or changes roles. It never removes anyone.
  *
@@ -60,7 +73,11 @@ class ShareCaseTool(
         "Share a case with other members of the current namespace: each user given gets the MEMBER role (can read " +
             "the case and take part in it) or the ADMIN role (can also share and manage it). By default the " +
             "current case is shared; pass caseId to share another one. Users are designated by userId or by " +
-            "externalId (usually their email). Only users who already belong to the namespace can be invited. " +
+            "externalId (usually their email). A user outside the namespace can be invited as a guest (MEMBER only, " +
+            "can read the case and its files and chat, cannot address agents nor see the namespace files): the tool " +
+            "then shows the current user a warning and waits for their answer, without sharing anything. When they " +
+            "answer \"${CaseGuestShareOptions.CONFIRM}\", call ShareCase again with exactly the same members to apply " +
+            "it. When they answer \"${CaseGuestShareOptions.CANCEL}\", do not call it again. " +
             "The current user must be able to manage the case. The tool never removes anyone, and ignores the " +
             "current user if given. A user who is a guest of the case (no role on the namespace) can only be MEMBER. " +
             "If any user cannot be shared with, nothing is shared. It returns the members " +
@@ -106,6 +123,7 @@ class ShareCaseTool(
                         callerNamespaceId = context.namespaceId,
                         caseId = caseId,
                         members = entries,
+                        runCaseId = context.caseId,
                     ),
                 )
             ToolExecutionResult.success(
@@ -116,6 +134,15 @@ class ShareCaseTool(
             )
         } catch (refusal: CaseShareRefusedException) {
             ToolExecutionResult.error(refusal.message, errorType = refusal.reason.name)
+        } catch (confirmation: CaseGuestConfirmationRequiredException) {
+            throw AgentInterrupt.AwaitAnswer(
+                question = confirmation.question,
+                options = listOf(CaseGuestShareOptions.CONFIRM, CaseGuestShareOptions.CANCEL),
+                questionType = QuestionType.SINGLE_CHOICE,
+                userId = callerId,
+                questionId = confirmation.proposal.questionId,
+                structuredOutput = objectMapper.valueToTree(confirmation.proposal),
+            )
         }
     }
 

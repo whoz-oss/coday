@@ -64,7 +64,7 @@ class UserServiceImpl(
                 // Check if this is the first user in the system
                 val isFirstUser = userRepository.count() == 0L
 
-                logger.info { "[UserService] Auto-creating user for externalId='$externalId', isAdmin=$isFirstUser" }
+                logger.info { "[UserService] Auto-creating user, isAdmin=$isFirstUser" }
 
                 create(
                     User(
@@ -73,7 +73,7 @@ class UserServiceImpl(
                         email = extractEmailFromExternalId(externalId),
                         isAdmin = isFirstUser, // First user = super-admin
                     ),
-                )
+                ).also { logger.info { "[UserService] Auto-created user ${it.id}" } }
             }
         }
 

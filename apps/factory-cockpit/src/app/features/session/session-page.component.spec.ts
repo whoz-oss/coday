@@ -167,15 +167,65 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('[data-session-relaunch]')).toBeNull()
   })
 
+  it.each([
+    ['enabled', 'case-ctl', '.title-row a[href*="case-ctl"]'],
+    ['disabled', undefined, '.title-row button[disabled]'],
+  ])('renders the forum icon and label on the %s Conversation control', (_label, controllerCaseId, selector) => {
+    const session = { ...sessionBase(), controllerCaseId }
+    const store = {
+      ...makeStore([runWithNs('ns-1')], session),
+      parentRunFor: jest.fn().mockReturnValue(undefined),
+      renameFeedback: signal(null),
+      renamingRunId: signal(null),
+      stopFeedback: signal(null),
+      resumingResearchStepId: signal(null),
+      researchResumptionFeedback: signal(null),
+      retryingStepId: signal(null),
+      retryFeedback: signal(null),
+      decidingCorrectionInteractionId: signal(null),
+      correctionDecisionFeedback: signal(null),
+      continuingAgentStepIds: signal(new Set<string>()),
+      continueAgentFeedback: signal(null),
+    }
+    TestBed.configureTestingModule({
+      imports: [SessionPageComponent],
+      providers: [
+        provideRouter([]),
+        { provide: FactoryStore, useValue: store },
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) },
+        },
+      ],
+    })
+    const fixture = TestBed.createComponent(SessionPageComponent)
+    fixture.detectChanges()
+    const control = (fixture.nativeElement as HTMLElement).querySelector(selector)
+    expect(control).not.toBeNull()
+    expect(control?.classList.contains('sf-secondary')).toBe(true)
+    expect(control?.querySelector('mat-icon')?.textContent?.trim()).toBe('forum')
+    expect(control?.querySelector('mat-icon')?.getAttribute('aria-hidden')).toBe('true')
+    expect(control?.querySelector('.label')?.textContent?.trim()).toBe('Conversation')
+  })
+
   it('renders the routing and correction panels with the padded panel layout', () => {
     const session = sessionBase()
     session.routingSteps = [
       { id: 'design', name: 'Design' },
-      { id: 'build', name: 'Build', dependsOn: ['design'], outcomeTransitions: { fail: { action: 'return', target: 'design' } } },
+      {
+        id: 'build',
+        name: 'Build',
+        dependsOn: ['design'],
+        outcomeTransitions: { fail: { action: 'return', target: 'design' } },
+      },
     ]
     session.correction = {
-      cycleId: 'c', cycleNumber: 1, maxCycles: 2, status: 'running',
-      triggeringStepId: 'build', returnTargetStepId: 'design',
+      cycleId: 'c',
+      cycleNumber: 1,
+      maxCycles: 2,
+      status: 'running',
+      triggeringStepId: 'build',
+      returnTargetStepId: 'design',
     }
     const store = {
       ...makeStore([runWithNs('ns-1')], session),
@@ -197,7 +247,10 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
       providers: [
         provideRouter([]),
         { provide: FactoryStore, useValue: store },
-        { provide: ActivatedRoute, useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) } },
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) },
+        },
       ],
     })
     const fixture = TestBed.createComponent(SessionPageComponent)

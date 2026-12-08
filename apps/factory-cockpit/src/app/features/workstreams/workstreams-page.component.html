@@ -35,10 +35,11 @@
   <!-- Status filter -->
   <div class="filters">
     <mat-chip-listbox
+      multiple
       aria-label="Filter runs by status"
       data-workstreams-status-filter
-      [value]="activeStatus()"
-      (change)="selectStatus($event.value)"
+      [value]="chipValue()"
+      (change)="selectStatuses($event.value)"
     >
       <mat-chip-option value="all">All · {{ statusCounts().all }}</mat-chip-option>
       @for (option of statusOptions(); track option.value) {
@@ -89,7 +90,7 @@
     @for (ws of filteredWorkstreams(); track ws.namespaceId) {
       <sf-workstream-card [workstream]="ws" (action)="onAction($event)" />
     } @empty {
-      @if (activeStatus() !== 'all' && store.workstreams().length > 0) {
+      @if (activeStatuses().length > 0 && store.workstreams().length > 0) {
         <p class="empty sf-panel sf-muted" data-workstreams-status-empty>No run matches the selected status filter.</p>
       } @else if (store.workstreamMappingMissing()) {
         <p class="empty sf-panel sf-muted" data-workstreams-no-mapping>

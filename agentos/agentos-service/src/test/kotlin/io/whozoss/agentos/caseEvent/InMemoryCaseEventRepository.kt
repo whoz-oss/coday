@@ -31,6 +31,24 @@ class InMemoryCaseEventRepository : CaseEventRepository {
         delegate.hardDelete(eventIds.filter { id -> delegate.findByIds(listOf(id), withRemoved = true).any { it.caseId == caseId } })
 
     /**
+     * Non-removed [MessageEvent]s of [caseIds] whose text contains [term] (ignoring case), newest first.
+     * The in-memory store has no serialised form: it matches the text of the message, which is what the real
+     * query is post-filtered on.
+     */
+    override fun searchMessages(caseIds: Collection<UUID>, term: String, maxRows: Int): List<MessageEvent> =
+        when {
+            caseIds.isEmpty() || term.isBlank() -> emptyList()
+            else ->
+                delegate
+                    .findAll()
+                    .filterIsInstance<MessageEvent>()
+                    .filter { it.caseId in caseIds && !it.metadata.removed }
+                    .filter { it.content.summaryText().contains(term, ignoreCase = true) }
+                    .sortedByDescending { it.timestamp }
+                    .take(maxRows)
+        }
+
+    /**
      * Returns the timestamp of the most recent [MessageEvent] per case id.
      * Cases with no messages are absent from the result.
      */

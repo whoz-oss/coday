@@ -223,6 +223,23 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
   HTTP traffic. Local debugging only.
 - **Rule**: tool arguments, tool outputs, prompts and secrets are never logged above TRACE.
 
+### Sensitive data in logs
+
+1. **Content stays at TRACE.** Tool arguments and outputs, prompts, the text of user and assistant messages
+   (and anything derived from them, such as a generated case title) and secrets are never logged above TRACE.
+   At INFO/DEBUG log an id, a length or a count, not the text.
+2. **Users are identified by their UUID** (`user.id`), never by email, `externalId`, username or
+   `preferred_username`. Where no UUID exists yet (identity resolution in `AuthSecurityService`), log which
+   header or claim was used, not its value.
+3. **Controllers log at DEBUG.** A per-request line (polled endpoints such as `/api/namespaces`, SSE connections,
+   case actions) is DEBUG. INFO is kept for rare, operator-relevant events: permission changes
+   (`NamespacePermissionEndpoints`, case members, guest invitation), user creation by a super-admin, namespace
+   Git association, credential reset, filesystem cache clear.
+4. **A class that holds a secret overrides `toString()`** and prints `***` for it, so that an accidental
+   `"$entity"` in a log cannot leak it. Data class equality, `copy` and serialization are unaffected. Examples:
+   the `AuthSetting` subtypes, `Credential` (keys only), `AiProvider`, `IntegrationConfig` (parameter keys only),
+   `GitCredentials.UsernamePassword`.
+
 ## Detailed Documentation
 
 - **Full architecture**: [docs/ARCHITECTURE.md](docs/to-rework/ARCHITECTURE.md)

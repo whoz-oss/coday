@@ -106,6 +106,33 @@ class WorktreeExecutionOccupancyServiceIntegrationTest : Neo4jDomainIntegrationT
             .hasMessageContaining("not READY")
     }
 
+    @Test fun `remote path acquires and releases fenced occupation`() {
+        val path = temp.resolve("remote/tree")
+        insert(scope, "remote-env", "remote-wf", path)
+        val handle = service().acquireForEnvironment(scope, "remote-env", "agent", "first")
+        assertThat(handle.resourceIdentity).isEqualTo("${LocalWorktreeResourceIdentityResolver.PREFIX}${path.normalize()}")
+        assertThatThrownBy { service().acquireForEnvironment(scope, "remote-env", "agent", "second") }
+            .isInstanceOf(WorktreeExecutionOccupancyConflict::class.java)
+        service().release(handle)
+        assertThat(occupations.find(handle.resourceIdentity)!!.status.name).isEqualTo("RELEASED")
+    }
+
+    @Test fun `preflight accepts matching remote workspace`() {
+        val path = temp.resolve("remote/preflight")
+        val environment = environments.insert(scope, WorkEnvironment(scope.organizationId, scope.workstreamId,
+            "preflight-env", "wu", "parent", "ns", "root", path.toString(), "main", null, path.toString(),
+            lifecycleState = WorkEnvironmentState.READY, createdBy = "alice"))
+        val proxy = io.mockk.mockk<io.whozoss.factory.proxy.AgentOsProxyClient>()
+        io.mockk.every { proxy.fetchWorkspaceChanges("root", "alice") } returns mapOf("equipped" to true, "status" to "READY", "path" to path.toString())
+        val instance = io.whozoss.factory.workflow.domain.WorkflowInstanceRecord("ns", "fragment", 1, "active", "hash",
+            mapOf("runId" to "parent"), emptyMap(), rootCaseId = "root")
+        val attempt = io.whozoss.factory.agentattempt.domain.DurableAgentAttempt("a", "root", "ns", "fragment", "step", 1, "Agent",
+            environmentRef = environment.environmentId, expectedEnvironmentRevision = environment.revision)
+        val binding = io.whozoss.factory.adapter.agentos.TrustedCaseBinding(caseId = "root", namespaceId = "ns", attemptId = "a",
+            agentName = "Agent", externalUserId = "alice")
+        ParentRunWorkspacePreflight(environments, AgentOsWorkspaceIdentityValidator(proxy)).validate(scope, "ns", instance, attempt, binding)
+    }
+
     private fun insert(ownerScope: TenantScope, environmentId: String, workflowId: String, path: Path) {
         environments.insert(
             ownerScope,
