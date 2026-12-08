@@ -245,11 +245,18 @@ class AgentServiceImpl(
         resolvedUser: User?,
         subCaseManager: SubCaseManager? = null,
     ): ResolvedAgentDefinition {
-        val baseModel =
-            findCaseModelOverride(agentConfig, context)
-                ?: agentConfig.modelName?.let { aiModelService.findAiModel(context.namespaceId, it) }
-                ?: findDefaultModelConfig(context.namespaceId)
-        if (baseModel == null && agentConfig.resolvedExecutionMode == ExecutionMode.LOOP) {
+        val resolvedModel =
+            agentModelResolver.resolve(
+                agentModelName = agentConfig.modelName,
+                namespaceId = context.namespaceId,
+                userId = context.userId,
+                caseModelName = context.modelName,
+                caseReasoningEffort = context.reasoningEffort,
+                caseId = context.caseId,
+                agentName = agentConfig.name,
+            )
+
+        if (resolvedModel == null && agentConfig.resolvedExecutionMode == ExecutionMode.LOOP) {
             // An AgentLoop never calls an LLM: no model is needed, a sentinel keeps the definition's types intact.
             return resolveAgentDefinitionWith(
                 agentConfig = agentConfig,
@@ -260,37 +267,21 @@ class AgentServiceImpl(
                 providerConfig = LOOP_SENTINEL_PROVIDER,
             )
         }
-        val resolvedBaseModel =
-            baseModel
+
+        val requiredModel =
+            resolvedModel
                 ?: throw IllegalArgumentException(
                     "AgentConfig '${agentConfig.name}' could not resolve an AiModel " +
-                        "(modelName=${agentConfig.modelName}, namespace=${context.namespaceId}).",
+                            "(modelName=${agentConfig.modelName}, namespace=${context.namespaceId}).",
                 )
-        val (modelConfig, providerConfig) =
-            applyOverlaysToModel(
-                baseModel = resolvedBaseModel,
-        val resolvedModel =
-            agentModelResolver.resolve(
-                agentModelName = agentConfig.modelName,
-                namespaceId = context.namespaceId,
-                userId = context.userId,
-                caseModelName = context.modelName,
-                caseReasoningEffort = context.reasoningEffort,
-                caseId = context.caseId,
-                agentName = agentConfig.name,
-            ) ?: throw IllegalArgumentException(
-                "AgentConfig '${agentConfig.name}' could not resolve an AiModel " +
-                    "(modelName=${agentConfig.modelName}, namespace=${context.namespaceId}).",
-            )
-        val modelConfig = resolvedModel.model
-        val providerConfig = resolvedModel.provider
+
         return resolveAgentDefinitionWith(
             agentConfig = agentConfig,
             context = context,
             resolvedUser = resolvedUser,
             subCaseManager = subCaseManager,
-            modelConfig = modelConfig,
-            providerConfig = providerConfig,
+            modelConfig = requiredModel.model,
+            providerConfig = requiredModel.provider,
         )
     }
 
