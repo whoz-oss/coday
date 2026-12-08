@@ -88,6 +88,11 @@ internal class ToolImagesProduced : RuntimeException("A tool produced images", n
  * [MAX_IMAGE_CONTINUATIONS] such restarts happen per run; past it, a tool with images behaves as before and
  * its images are only attached from the next user turn on.
  *
+ * A tool may also end the run with an [AgentInterrupt] (a question to the user, a redirect). What the model streamed
+ * before calling it is not lost: it is stored as the agent's message, ahead of the [AgentFinishedEvent] that closes the
+ * turn and of the question or redirect that follows, and the replay leaves it out of the assistant message of the
+ * tool calls, which already carries it ([ToolRequestEvent.roundText]).
+ *
  * This is simpler but gives less control over the orchestration loop
  * compared to AgentAdvanced.
  *
@@ -240,6 +245,23 @@ class AgentSimple(
                             llmTurnIndex,
                         )
 
+                    val interrupt = outcome.interrupt
+                    if (interrupt != null) {
+                        // A tool interrupted the run (question, redirect) after the model streamed some text: that
+                        // text is the agent's message of this turn, stored before the turn is closed so that it is
+                        // shown above the question and survives a reload. Tool events come first, as in the normal path.
+                        toolEventChannel.close()
+                        for (toolEvent in toolEventChannel) {
+                            emit(toolEvent)
+                        }
+                        val interruptedText = outcome.content.stripConversationTags()
+                        if (interruptedText.isNotEmpty()) {
+                            emit(agentMessage(namespaceId, caseId, interruptedText))
+                        }
+                        emitInterruptAndFinishEvents(this@AgentSimple, interrupt, namespaceId, caseId, logger)
+                        return@flow
+                    }
+
                     if (!outcome.imagesProduced) {
                         // Strip any conversation tags the LLM may have hallucinated in its response.
                         // TextChunkEvents are left as-is (tags split across chunks are harmless noise
@@ -300,7 +322,9 @@ class AgentSimple(
                     ),
                 )
             } catch (e: AgentInterrupt) {
-                // Not an error: a tool requested a structured interruption of this agent run.
+                // Fallback for an interrupt raised outside streamOnce, which reports its own as a [StreamOutcome]
+                // (with the text streamed before it). Not an error: a tool requested a structured interruption of
+                // this agent run.
                 // Drain any pending tool events before emitting orchestration events so the
                 // event stream is always well-ordered: request → response → interrupt handling.
                 toolEventChannel.close()
@@ -337,6 +361,11 @@ class AgentSimple(
         val maxIterationsReached: Int?,
         /** True when the call was cut short because a tool produced images ([ToolImagesProduced]). */
         val imagesProduced: Boolean,
+        /**
+         * The [AgentInterrupt] a tool ended the call with, when it did. [content] then holds the text the model
+         * streamed before calling that tool, which would otherwise die with the exception.
+         */
+        val interrupt: AgentInterrupt? = null,
     )
 
     private fun agentMessage(
@@ -370,8 +399,13 @@ class AgentSimple(
      * Runs one streamed call of [messages] with [toolCallbacks], emitting text chunks and tool events live.
      *
      * Returns normally when the call completed, or with [StreamOutcome.imagesProduced] when a tool callback
-     * ended it with [ToolImagesProduced]. In that case the tool events still queued are emitted before
-     * returning. Every durable tool event of the call is added to [durableEvents].
+     * ended it with [ToolImagesProduced], or with [StreamOutcome.interrupt] when it ended it with an
+     * [AgentInterrupt]. In both cases the tool events still queued are emitted before returning, and the outcome
+     * holds the text streamed so far. Every durable tool event of the call is added to [durableEvents].
+     *
+     * The text of a model response always precedes its tool calls (Spring AI runs a tool once the response is
+     * complete), so the stream is read before the tool events: the chunks buffered when a tool interrupts the run are
+     * all received, and emitted, before the failure that closed the stream surfaces.
      */
     private suspend fun FlowCollector<CaseEvent>.streamOnce(
         messages: List<Message>,
@@ -439,20 +473,10 @@ class AgentSimple(
                 var streamCompleted = false
                 while (!streamCompleted) {
                     select<Unit> {
-                        toolEventChannel.onReceiveCatching { received ->
-                            received.exceptionOrNull()?.let { throw it }
-                            received.getOrNull()?.let { toolEvent ->
-                                emit(toolEvent)
-                                if (toolEvent is ToolRequestEvent) durableEvents.add(toolEvent)
-                                if (toolEvent is ToolResponseEvent) {
-                                    durableEvents.add(toolEvent)
-                                    currentTurnLogged = false
-                                    // The tool response has been handed back to Spring AI.
-                                    // Tell live consumers that the next LLM turn is underway.
-                                    emit(ThinkingEvent(namespaceId = namespaceId, caseId = caseId))
-                                }
-                            }
-                        }
+                        // Listed first on purpose: select favours its first ready clause, and the text of a model
+                        // response precedes its tool calls, so chunks still buffered must not be overtaken by the
+                        // tool events (and the interrupt) that follow them. A tool running long does not hide
+                        // behind the text: the stream is only ready when it has something to deliver.
                         textChunkChannel.onReceiveCatching { received ->
                             received.exceptionOrNull()?.let { throw it }
                             val chunk = received.getOrNull()
@@ -478,15 +502,36 @@ class AgentSimple(
                                 )
                             }
                         }
+                        toolEventChannel.onReceiveCatching { received ->
+                            received.exceptionOrNull()?.let { throw it }
+                            received.getOrNull()?.let { toolEvent ->
+                                emit(toolEvent)
+                                if (toolEvent is ToolRequestEvent) durableEvents.add(toolEvent)
+                                if (toolEvent is ToolResponseEvent) {
+                                    durableEvents.add(toolEvent)
+                                    currentTurnLogged = false
+                                    // The tool response has been handed back to Spring AI.
+                                    // Tell live consumers that the next LLM turn is underway.
+                                    emit(ThinkingEvent(namespaceId = namespaceId, caseId = caseId))
+                                }
+                            }
+                        }
                     }
                 }
                 streamJob.join()
             }
         } catch (e: Exception) {
-            if (generateSequence<Throwable>(e) { it.cause }.none { it is ToolImagesProduced }) throw e
+            val causes = generateSequence<Throwable>(e) { it.cause }.toList()
+            val interrupt = causes.filterIsInstance<AgentInterrupt>().firstOrNull()
+            if (interrupt == null && causes.none { it is ToolImagesProduced }) throw e
             // The tool response was queued just before the signal: it may not have been received yet.
             drainToolEvents(toolEventChannel, durableEvents)
-            return StreamOutcome(contentBuilder.toString(), maxIterationsReached, imagesProduced = true)
+            return StreamOutcome(
+                contentBuilder.toString(),
+                maxIterationsReached,
+                imagesProduced = interrupt == null,
+                interrupt = interrupt,
+            )
         }
         return StreamOutcome(contentBuilder.toString(), maxIterationsReached, imagesProduced = false)
     }

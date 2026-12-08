@@ -13,9 +13,11 @@ import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
+import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
+import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -235,6 +237,67 @@ class AgentSimpleReplaySpec :
             (message.content.single() as MessageContent.Text).content shouldBe "Let me look.Done."
         }
 
+        "a message stored before a question is not replayed twice when the tool requests carry its text" {
+            val draft = "Here is the ticket draft."
+            val question =
+                QuestionEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    agentId = agentId,
+                    agentName = "test",
+                    question = "Create it?",
+                )
+            val events =
+                listOf(
+                    userMessage("Draft the ticket"),
+                    request("r1", roundId = "round-1", roundText = draft, providerCallId = "toolu_a"),
+                    toolResponse("r1"),
+                    agentMessage(draft),
+                    AgentFinishedEvent(namespaceId = namespaceId, caseId = caseId, agentId = agentId, agentName = "test"),
+                    question,
+                    AnswerEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        questionId = question.id,
+                        actor = Actor("user", "User", ActorRole.USER),
+                        answer = "Yes",
+                    ),
+                )
+
+            val replayed = replayAgent().convertEventsToMessages(events)
+
+            replayed.map(::shape).count { it.contains(draft) } shouldBe 1
+            replayed shouldHaveSize 5
+            shape(replayed[1]) shouldBe "assistant text=$draft calls=[toolu_a testTool {}]"
+            shape(replayed.last()) shouldBe "user Yes"
+        }
+
+        "without the round text on the tool requests, the stored message is replayed after the tool exchange" {
+            val draft = "Here is the ticket draft."
+            val events =
+                listOf(
+                    userMessage("Draft the ticket"),
+                    request("r1"),
+                    toolResponse("r1"),
+                    agentMessage(draft),
+                    AgentFinishedEvent(namespaceId = namespaceId, caseId = caseId, agentId = agentId, agentName = "test"),
+                    QuestionEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        agentId = agentId,
+                        agentName = "test",
+                        question = "Create it?",
+                    ),
+                )
+
+            val replayed = replayAgent().convertEventsToMessages(events)
+
+            // The text is kept once; the question's assistant message follows it directly.
+            replayed.map(::shape).count { it.contains(draft) } shouldBe 1
+            replayed shouldHaveSize 5
+            (replayed[3] is AssistantMessage && replayed[4] is AssistantMessage) shouldBe true
+        }
+
         "an agent message made only of the replayed response texts is left out" {
             // The message a tool with images stores after cutting the call short: it repeats the response's text.
             val events =
@@ -371,7 +434,7 @@ class AgentSimpleReplaySpec :
                 agent(CopyOnWriteArrayList(), listOf(redirectTool), id = UUID.randomUUID(), name = "A") { index ->
                     if (index == 0) {
                         val redirect = AssistantMessage.ToolCall("toolu_r", "function", redirectTool.name, "{}")
-                        response("Handing over.", redirect)
+                        response("", redirect)
                     } else {
                         error("A is not called again after its redirect")
                     }
