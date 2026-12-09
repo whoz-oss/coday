@@ -226,11 +226,12 @@ tasks.withType<Test> {
 // Dependency alignment guards (check and bootJar)
 // ========================================
 // The SDK and the plugins pin Jackson in the version catalog: they have no Spring Boot BOM. The service runs on the
-// version the Boot BOM resolves, and the plugins run against the service's classes. A drift compiles fine and fails
-// at runtime in the plugin classloader (NoSuchMethodError), so it is caught here instead.
+// version Gradle resolves for it (the Boot BOM's, or higher when a dependency such as swagger-core asks for it), and
+// the plugins run against the service's classes. A drift compiles fine and fails at runtime in the plugin classloader
+// (NoSuchMethodError), so it is caught here instead.
 val checkJacksonAlignment by tasks.registering {
     group = "verification"
-    description = "Fails when the catalog Jackson version differs from the one the Spring Boot BOM resolves."
+    description = "Fails when the catalog Jackson version differs from the one the service resolves."
     val pinned = libs.versions.jackson.get()
     val resolved =
         configurations.runtimeClasspath.flatMap { classpath ->
@@ -255,31 +256,14 @@ val checkJacksonAlignment by tasks.registering {
     doLast {
         val actual = resolved.get()
         check(actual == pinned) {
-            "Jackson drift: gradle/libs.versions.toml pins jackson = $pinned, the Spring Boot BOM resolves $actual. " +
-                "Align the catalog with the BOM: the SDK and the plugins compile against the catalog version."
+            "Jackson drift: gradle/libs.versions.toml pins jackson = $pinned, the service resolves $actual. " +
+                "Align the catalog with it: the SDK and the plugins compile against the catalog version."
         }
     }
 }
 
-// springdoc runs on a snapshot until 3.2.1 is released (see libs.versions.toml): a snapshot makes the build
-// non-reproducible. Every build that packages or checks the service says so, until the catalog is switched.
-val checkSpringdocRelease by tasks.registering {
-    group = "verification"
-    description = "Warns while springdoc is a snapshot."
-    val springdoc = libs.versions.springdoc.get()
-    inputs.property("springdoc", springdoc)
-    doLast {
-        if (springdoc.endsWith("-SNAPSHOT")) {
-            logger.warn(
-                "WARNING: springdoc $springdoc is a snapshot (non-reproducible build). " +
-                    "Switch gradle/libs.versions.toml to its release once published.",
-            )
-        }
-    }
-}
-
-tasks.named("check") { dependsOn(checkJacksonAlignment, checkSpringdocRelease) }
-tasks.named("bootJar") { dependsOn(checkJacksonAlignment, checkSpringdocRelease) }
+tasks.named("check") { dependsOn(checkJacksonAlignment) }
+tasks.named("bootJar") { dependsOn(checkJacksonAlignment) }
 
 // Neo4j 2026.x ships org.neo4j:neo4j-slf4j-provider which registers SLF4JLogBridge
 // as an SLF4J service provider. When it wins the ServiceLoader race over Logback,

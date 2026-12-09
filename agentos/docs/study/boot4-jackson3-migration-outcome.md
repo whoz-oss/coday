@@ -36,8 +36,10 @@ Google GenAI), embedded Neo4j, springdoc, Eureka. Removing it is out of AgentOS'
 ## Build guards
 
 - `checkJacksonAlignment` (agentos-service, run by `check` and `bootJar`) fails when the catalog `jackson` version,
-  which the SDK and the plugins compile against, differs from the one the Spring Boot BOM resolves for the service.
-- `checkSpringdocRelease` warns while `springdoc` is a snapshot (`3.2.1-SNAPSHOT`, the first line on swagger-core 3).
+  which the SDK and the plugins compile against, differs from the one the service resolves. That is not always the Boot
+  BOM's: swagger-core 3.0.0, through springdoc 3.2.1, brings Jackson 3.2.3 above Boot 4.1.2's 3.1.7, and Gradle keeps
+  the highest version. The catalog follows what the service actually runs on.
+- springdoc is on the 3.2.1 release (the snapshot and its repository are gone).
 - The `spring-security-crypto` catalog entry (pinned to Boot 3's 6.5.7, used by no build) was removed.
 
 ## For plugin authors
