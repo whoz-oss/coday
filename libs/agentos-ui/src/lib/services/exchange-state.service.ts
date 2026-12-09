@@ -1,4 +1,4 @@
-import { computed, inject, Injectable, Signal, signal } from '@angular/core'
+import { computed, inject, Injectable, Injector, Signal, signal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import {
   CaseWorkspaceViewStatusEnum,
@@ -39,6 +39,7 @@ import {
   timer,
 } from 'rxjs'
 import { CaseWorkspaceService } from './case-workspace.service'
+import { ExchangeArchiveApiService, ExchangeArchiveScope } from './exchange-archive-api.service'
 
 /** Scope of an exchange (matches the generated `ExchangeFileEntryScopeEnum`). */
 export type ExchangeScope = ExchangeFileEntryScopeEnum
@@ -80,6 +81,14 @@ export type ExchangeScopeStatus = 'loading' | 'preparing' | 'ready' | 'forbidden
 export interface ExchangeFileRef {
   scope: ExchangeScope
   path: string
+  /** Path of the zip archive, relative to the scope root, when [path] is an entry inside it. Absent for a real file. */
+  archive?: string
+}
+
+/** Where a scope is browsed: a folder, and the zip archive it is inside when there is one (then [path] is inside it). */
+export interface ExchangeLocation {
+  path: string
+  archive?: string
 }
 
 /** A request from outside the drawer (the chat) to show a file. [seq] makes two clicks on the same file distinct. */
@@ -133,6 +142,8 @@ interface ExchangeScopeView {
   entries: ExchangeDirectoryEntry[]
   /** Directory currently browsed, relative to the scope root. Empty string is the root. */
   path: string
+  /** The zip archive being browsed as a folder, when there is one: then [path] is relative to its root. */
+  archive: string | null
   /** Total entries in this directory, which may exceed those loaded so far. */
   totalEntries: number
   hasMore: boolean
@@ -151,6 +162,7 @@ const NEUTRAL_LOADING: ExchangeScopeView = {
   status: 'loading',
   entries: [],
   path: '',
+  archive: null,
   totalEntries: 0,
   hasMore: false,
   capability: ExchangeDirectoryListingCapabilityEnum.NONE,
@@ -202,14 +214,45 @@ interface MutationError {
 export interface ExchangePathSegment {
   label: string
   path: string
+  /** The zip archive this segment is inside (or is the root of). Absent outside an archive. */
+  archive?: string
 }
 
-/** Split a directory path into navigable breadcrumb segments, root first. */
-export function toBreadcrumb(path: string): ExchangePathSegment[] {
+/** Whether [path] names a zip file, by its extension. */
+export function isZipPath(path: string): boolean {
+  return /\.zip$/i.test(path)
+}
+
+/** The name of the folder an extraction of the zip file [path] creates: its name without `.zip`. */
+export function extractFolderName(path: string): string {
+  const leaf =
+    path
+      .replace(/^\/+|\/+$/g, '')
+      .split('/')
+      .pop() ?? path
+  return leaf.replace(/\.zip$/i, '')
+}
+
+/**
+ * Split a directory path into navigable breadcrumb segments, root first.
+ *
+ * Inside a zip archive, the crumbs are those of the folder holding the archive, then the archive itself (its root),
+ * then the folders inside it; every crumb from the archive on carries [archive].
+ */
+export function toBreadcrumb(path: string, archive?: string | null): ExchangePathSegment[] {
   const trimmed = path.replace(/^\/+|\/+$/g, '')
-  if (!trimmed) return []
-  const parts = trimmed.split('/')
-  return parts.map((label, index) => ({ label, path: parts.slice(0, index + 1).join('/') }))
+  const parts = trimmed ? trimmed.split('/') : []
+  if (!archive) return parts.map((label, index) => ({ label, path: parts.slice(0, index + 1).join('/') }))
+  const archiveLabel =
+    archive
+      .replace(/^\/+|\/+$/g, '')
+      .split('/')
+      .pop() ?? archive
+  return [
+    ...toBreadcrumb(parentEntryPath(archive)),
+    { label: archiveLabel, path: '', archive },
+    ...parts.map((label, index) => ({ label, path: parts.slice(0, index + 1).join('/'), archive })),
+  ]
 }
 
 /**
@@ -229,6 +272,16 @@ export function toBreadcrumb(path: string): ExchangePathSegment[] {
 export class ExchangeStateService {
   private readonly controller = inject(ExchangeControllerService)
   private readonly workspaces = inject(CaseWorkspaceService)
+  private readonly injector = inject(Injector)
+
+  /** Resolved on first use: only the calls that carry an archive need it. */
+  private get archiveApi(): ExchangeArchiveApiService {
+    return this.injector.get(ExchangeArchiveApiService)
+  }
+
+  private archiveScope(scope: ExchangeScope): ExchangeArchiveScope {
+    return scope === ExchangeFileEntryScopeEnum.CASE ? 'cases' : 'namespaces'
+  }
 
   private namespaceId: string | null = null
   private caseId: string | null = null
@@ -243,6 +296,12 @@ export class ExchangeStateService {
   // instead of snapping back to the root.
   private casePath = ''
   private namespacePath = ''
+  // The zip archive being browsed as a folder, per scope; null when browsing real folders.
+  private caseArchive: string | null = null
+  private namespaceArchive: string | null = null
+  /** Why the archive was left on its own (corrupt, renamed or deleted meanwhile); cleared by the next navigation. */
+  readonly caseArchiveError = signal<string | null>(null)
+  readonly namespaceArchiveError = signal<string | null>(null)
   private casePage = 0
   private namespacePage = 0
   readonly caseLoadingMore = signal(false)
@@ -270,21 +329,26 @@ export class ExchangeStateService {
     this.caseRefresh$,
     () => this.caseId,
     () => this.casePath,
+    () => this.caseArchive,
     ExchangeFileEntryScopeEnum.CASE,
     (id) =>
-      this.loadScope(() => this.loadDirectory(ExchangeFileEntryScopeEnum.CASE, id), id).pipe(
-        finalize(() => this.caseLoadingMore.set(false))
-      )
+      this.loadScope(
+        () => this.loadDirectory(ExchangeFileEntryScopeEnum.CASE, id),
+        () => this.caseArchive,
+        id
+      ).pipe(finalize(() => this.caseLoadingMore.set(false)))
   )
   private readonly namespaceView = this.buildScopeView(
     this.namespaceRefresh$,
     () => this.namespaceId,
     () => this.namespacePath,
+    () => this.namespaceArchive,
     ExchangeFileEntryScopeEnum.NAMESPACE,
     (id) =>
-      this.loadScope(() => this.loadDirectory(ExchangeFileEntryScopeEnum.NAMESPACE, id)).pipe(
-        finalize(() => this.namespaceLoadingMore.set(false))
-      )
+      this.loadScope(
+        () => this.loadDirectory(ExchangeFileEntryScopeEnum.NAMESPACE, id),
+        () => this.namespaceArchive
+      ).pipe(finalize(() => this.namespaceLoadingMore.set(false)))
   )
 
   // Mask all shared consumers until a current browse revalidation succeeds.
@@ -306,8 +370,13 @@ export class ExchangeStateService {
 
   readonly caseBrowsePath = computed(() => this.safeCaseView().path)
   readonly namespaceBrowsePath = computed(() => this.safeNamespaceView().path)
-  readonly caseBreadcrumb = computed(() => toBreadcrumb(this.safeCaseView().path))
-  readonly namespaceBreadcrumb = computed(() => toBreadcrumb(this.safeNamespaceView().path))
+  /** The zip archive browsed as a folder, or null. Browsing inside it is read-only. */
+  readonly caseBrowseArchive = computed(() => this.safeCaseView().archive)
+  readonly namespaceBrowseArchive = computed(() => this.safeNamespaceView().archive)
+  readonly caseBreadcrumb = computed(() => toBreadcrumb(this.safeCaseView().path, this.safeCaseView().archive))
+  readonly namespaceBreadcrumb = computed(() =>
+    toBreadcrumb(this.safeNamespaceView().path, this.safeNamespaceView().archive)
+  )
   readonly caseHasMore = computed(() => this.safeCaseView().hasMore)
   readonly namespaceHasMore = computed(() => this.safeNamespaceView().hasMore)
 
@@ -332,15 +401,22 @@ export class ExchangeStateService {
   private loadDirectory(scope: ExchangeScope, id: string): Observable<ExchangeDirectoryListing> {
     const isCase = scope === ExchangeFileEntryScopeEnum.CASE
     const path = isCase ? this.casePath : this.namespacePath
+    const archive = (isCase ? this.caseArchive : this.namespaceArchive) ?? undefined
+    const archiveError = isCase ? this.caseArchiveError : this.namespaceArchiveError
     const lastPage = isCase ? this.casePage : this.namespacePage
     const loading = isCase ? this.caseLoadingMore : this.namespaceLoadingMore
     loading.set(lastPage > 0)
     // Read once per load, so every page of this load uses the same order.
     const sort = isCase ? this._caseSort() : this._namespaceSort()
-    const browse = (directory: string, page: number) =>
+    const browseReal = (directory: string, page: number) =>
       isCase
         ? this.controller.browseCaseFilesExchange(id, directory, page, undefined, sort)
         : this.controller.browseNamespaceFilesExchange(id, directory, page, undefined, sort)
+    // Inside a zip archive the listing comes from the hand-written service: the generated client has no `archive`.
+    const browse = (directory: string, page: number) =>
+      archive
+        ? this.archiveApi.browse(this.archiveScope(scope), id, archive, directory, page, sort)
+        : browseReal(directory, page)
     return browse(path, 0).pipe(
       expand((listing, index) => (listing.hasMore && index < lastPage ? browse(path, index + 1) : EMPTY)),
       scan(
@@ -356,6 +432,23 @@ export class ExchangeStateService {
       ),
       take(1),
       catchError((err: { status?: number }) => {
+        if (archive && (err.status === 404 || err.status === 400)) {
+          // The archive is gone, renamed or corrupt: back to the scope root, with a message, not a scope error.
+          return browseReal('', 0).pipe(
+            tap(() => {
+              if (isCase) {
+                this.casePath = ''
+                this.casePage = 0
+                this.caseArchive = null
+              } else {
+                this.namespacePath = ''
+                this.namespacePage = 0
+                this.namespaceArchive = null
+              }
+              archiveError.set('This archive could not be opened.')
+            })
+          )
+        }
         if (err.status !== 404 || !path) return throwError(() => err)
         // A missing subdirectory is not a revoked scope. Check the authorized root before
         // restoring navigation; a genuine 403/404 still reaches the fail-closed error path.
@@ -376,6 +469,7 @@ export class ExchangeStateService {
 
   private loadScope(
     loader: () => Observable<ExchangeDirectoryListing>,
+    archiveOf: () => string | null,
     caseId?: string
   ): Observable<ExchangeScopeView> {
     return loader().pipe(
@@ -385,6 +479,8 @@ export class ExchangeStateService {
         // rather than re-sorting here, which would break the paging.
         entries: listing.entries ?? [],
         path: listing.path ?? '',
+        // Read once the listing is in: the load may have left an archive that could not be opened.
+        archive: archiveOf(),
         totalEntries: listing.totalEntries ?? 0,
         hasMore: listing.hasMore ?? false,
         capability: listing.capability ?? ExchangeDirectoryListingCapabilityEnum.NONE,
@@ -392,14 +488,17 @@ export class ExchangeStateService {
       catchError((err: { status?: number }) => {
         // A 409 can also mean failed preparation or cleanup. Only the workspace state
         // can tell us whether waiting is appropriate; never infer it from the HTTP code alone.
-        return err?.status === 409 && caseId ? this.waitForWorkspace(caseId, loader) : of(this.scopeError(err))
+        return err?.status === 409 && caseId
+          ? this.waitForWorkspace(caseId, loader, archiveOf)
+          : of(this.scopeError(err))
       })
     )
   }
 
   private waitForWorkspace(
     caseId: string,
-    loader: () => Observable<ExchangeDirectoryListing>
+    loader: () => Observable<ExchangeDirectoryListing>,
+    archiveOf: () => string | null
   ): Observable<ExchangeScopeView> {
     return this.workspaces.watch(caseId).pipe(
       takeWhile(
@@ -424,7 +523,7 @@ export class ExchangeStateService {
           workspace.status === CaseWorkspaceViewStatusEnum.REMOVED
         ) {
           // Retry once after the shared state becomes ready; another conflict is a file error.
-          return this.loadScope(loader)
+          return this.loadScope(loader, archiveOf)
         }
         return of(this.scopeError({}))
       }),
@@ -447,16 +546,18 @@ export class ExchangeStateService {
     refresh$: Observable<void>,
     getId: () => string | null,
     getPath: () => string,
+    getArchive: () => string | null,
     scope: ExchangeScope,
     load: (id: string) => Observable<ExchangeScopeView>
   ): Signal<ExchangeScopeView> {
     let previousId: string | null = null
-    let previousPath = ''
+    // Folder and archive together: the same path inside another archive is another listing.
+    let previousLocation = JSON.stringify([null, ''])
     let latestView = NEUTRAL_LOADING
     const view$ = refresh$.pipe(
       switchMap(() => {
         const id = getId()
-        const path = getPath()
+        const location = JSON.stringify([getArchive(), getPath()])
         // Updating the directory already on screen must not replace its DOM with a spinner:
         // that collapses the list height and loses the user's scroll position. A new scope or
         // folder still clears immediately; errors and revoked permissions remain fail-closed.
@@ -464,9 +565,9 @@ export class ExchangeStateService {
         // A reused case id in another namespace is still a different context.
         const contextKey = scope === ExchangeFileEntryScopeEnum.CASE ? JSON.stringify([this.namespaceId, id]) : id
         const keepListing =
-          !forceReload && contextKey === previousId && path === previousPath && latestView.status === 'ready'
+          !forceReload && contextKey === previousId && location === previousLocation && latestView.status === 'ready'
         previousId = contextKey
-        previousPath = path
+        previousLocation = location
         if (!id) return of(NEUTRAL_LOADING)
         const loaded = load(id)
         const accessGeneration = this.browseAccessGeneration.get(scope) ?? 0
@@ -484,7 +585,7 @@ export class ExchangeStateService {
       }),
       tap((view) => {
         latestView = view
-        if (view.status === 'ready') previousPath = view.path
+        if (view.status === 'ready') previousLocation = JSON.stringify([view.archive, view.path])
       }),
       shareReplay({ bufferSize: 1, refCount: true })
     )
@@ -496,8 +597,16 @@ export class ExchangeStateService {
     const namespaceChanged = this.namespaceId !== namespaceId
     if (namespaceChanged) this.resetBrowseAccess(ExchangeFileEntryScopeEnum.NAMESPACE)
     if (namespaceChanged || this.caseId !== caseId) this.resetBrowseAccess(ExchangeFileEntryScopeEnum.CASE)
-    if (namespaceChanged) this.namespacePath = ''
-    if (this.caseId !== caseId) this.casePath = ''
+    if (namespaceChanged) {
+      this.namespacePath = ''
+      this.namespaceArchive = null
+      this.namespaceArchiveError.set(null)
+    }
+    if (this.caseId !== caseId) {
+      this.casePath = ''
+      this.caseArchive = null
+      this.caseArchiveError.set(null)
+    }
     this.namespaceId = namespaceId
     this.caseId = caseId
     this.casePage = 0
@@ -515,12 +624,16 @@ export class ExchangeStateService {
   initializeForNamespace(namespaceId: string): void {
     if (this.namespaceId !== namespaceId) {
       this.namespacePath = ''
+      this.namespaceArchive = null
+      this.namespaceArchiveError.set(null)
       this.resetBrowseAccess(ExchangeFileEntryScopeEnum.NAMESPACE)
     }
     this.resetBrowseAccess(ExchangeFileEntryScopeEnum.CASE)
     this.namespaceId = namespaceId
     this.caseId = null
     this.casePath = ''
+    this.caseArchive = null
+    this.caseArchiveError.set(null)
     this.casePage = 0
     this.namespacePage = 0
     this.invalidateManifest(ExchangeFileEntryScopeEnum.CASE)
@@ -536,23 +649,32 @@ export class ExchangeStateService {
     this.caseId = null
     this.casePath = ''
     this.namespacePath = ''
+    this.caseArchive = null
+    this.namespaceArchive = null
+    this.caseArchiveError.set(null)
+    this.namespaceArchiveError.set(null)
     this.refreshManifest()
   }
 
   /**
    * Browse into a directory of the case scope, or back to a breadcrumb level.
    *
-   * Passing the empty string returns to the scope root.
+   * Passing the empty string returns to the scope root. With [archive] (the path of a zip file of the scope), [path] is
+   * a folder inside that archive, browsed read-only; a call without it leaves any archive.
    */
-  browseCase(path: string): void {
+  browseCase(path: string, archive: string | null = null): void {
     this.casePath = path.replace(/^\/+|\/+$/g, '')
+    this.caseArchive = archive
+    this.caseArchiveError.set(null)
     this.casePage = 0
     this.caseRefresh$.next()
   }
 
-  /** Browse into a directory of the namespace scope, or back to a breadcrumb level. */
-  browseNamespace(path: string): void {
+  /** Browse into a directory of the namespace scope, or back to a breadcrumb level. See [browseCase]. */
+  browseNamespace(path: string, archive: string | null = null): void {
     this.namespacePath = path.replace(/^\/+|\/+$/g, '')
+    this.namespaceArchive = archive
+    this.namespaceArchiveError.set(null)
     this.namespacePage = 0
     this.namespaceRefresh$.next()
   }
@@ -724,10 +846,11 @@ export class ExchangeStateService {
     return this.fileManifest(ExchangeFileEntryScopeEnum.NAMESPACE)
   }
 
-  getContent(scope: ExchangeScope, path: string): Observable<ExchangeFileContent> {
+  getContent(scope: ExchangeScope, path: string, archive?: string): Observable<ExchangeFileContent> {
     const isCase = scope === ExchangeFileEntryScopeEnum.CASE
     const id = isCase ? this.caseId : this.namespaceId
     if (!id) return throwError(() => new Error('No active scope for content request'))
+    if (archive) return this.archiveApi.content(this.archiveScope(scope), id, archive, path)
     return isCase
       ? this.controller.getCaseFileContentExchange(id, path)
       : this.controller.getNamespaceFileContentExchange(id, path)
@@ -736,13 +859,13 @@ export class ExchangeStateService {
   /**
    * Binary content of a file, for previews the text endpoint cannot serve (images).
    *
-   * Goes through the download endpoints, which stream the raw bytes.
+   * Goes through the download endpoints, which stream the raw bytes. With [archive], [path] is an entry of that zip.
    */
-  getBlob(scope: ExchangeScope, path: string): Observable<Blob> {
+  getBlob(scope: ExchangeScope, path: string, archive?: string): Observable<Blob> {
     const isCase = scope === ExchangeFileEntryScopeEnum.CASE
     const id = isCase ? this.caseId : this.namespaceId
     if (!id) return throwError(() => new Error('No active scope for blob request'))
-    return this.downloadStream(scope, id, path)
+    return this.downloadStream(scope, id, path, archive)
   }
 
   /**
@@ -756,7 +879,8 @@ export class ExchangeStateService {
   }
 
   /** Download endpoint of a scope. Typed Observable<string> but requests responseType:'blob', so it yields a Blob. */
-  private downloadStream(scope: ExchangeScope, id: string, path: string): Observable<Blob> {
+  private downloadStream(scope: ExchangeScope, id: string, path: string, archive?: string): Observable<Blob> {
+    if (archive) return this.archiveApi.download(this.archiveScope(scope), id, archive, path)
     const download$ =
       scope === ExchangeFileEntryScopeEnum.CASE
         ? this.controller.downloadCaseFileExchange(id, path)
@@ -765,9 +889,15 @@ export class ExchangeStateService {
   }
 
   // ── Writes (case + namespace, gated per scope by the server-computed capability) ──
-  /** Folder being browsed in a scope, where an upload or a new folder goes. */
+  /**
+   * Folder being browsed in a scope, where an upload or a new folder goes. Inside a zip archive, which is read-only,
+   * it is the folder that holds the archive.
+   */
   currentDirectory(scope: ExchangeScope): string {
-    return scope === ExchangeFileEntryScopeEnum.CASE ? this.casePath : this.namespacePath
+    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
+    const archive = isCase ? this.caseArchive : this.namespaceArchive
+    if (archive) return parentEntryPath(archive)
+    return isCase ? this.casePath : this.namespacePath
   }
 
   /**
@@ -872,6 +1002,54 @@ export class ExchangeStateService {
         ? this.controller.deleteCaseFolderExchange(id, path)
         : this.controller.deleteNamespaceFolderExchange(id, path)
     )
+  }
+
+  /**
+   * Extract the zip file at [path] into the folder next to it that bears its name. On success the listing leaves the
+   * archive and shows the new folder. The server never overwrites: an existing folder is a conflict, and a refused or
+   * failed extraction leaves nothing behind.
+   */
+  extract(scope: ExchangeScope, path: string): Promise<ExchangeMutationResult> {
+    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
+    const id = isCase ? this.caseId : this.namespaceId
+    if (!id) return Promise.resolve({ success: false, error: 'No active scope' })
+    const name = extractFolderName(path)
+    return new Promise((resolve) => {
+      this.archiveApi.extract(this.archiveScope(scope), id, path).subscribe({
+        next: (entry) => {
+          // A slow answer must not move another case.
+          if (id === (isCase ? this.caseId : this.namespaceId)) {
+            this.invalidateManifest(scope)
+            if (isCase) this.browseCase(entry.path)
+            else this.browseNamespace(entry.path)
+          }
+          resolve({ success: true })
+        },
+        error: (err: MutationError) => resolve({ success: false, error: this.extractErrorMessage(err, name) }),
+      })
+    })
+  }
+
+  /** Maps the error of an extraction to a user-facing message. Never shows a server path. */
+  private extractErrorMessage(err: MutationError, name: string): string {
+    const serverMessage = err?.error?.message
+    switch (err?.status) {
+      case 400:
+        return serverMessage ?? 'This archive cannot be extracted.'
+      case 403:
+        return 'You do not have permission to change these files.'
+      case 404:
+        return 'This item no longer exists.'
+      case 409:
+        // A Git workspace that is not usable yet shares this status: only then show the server's reason.
+        return serverMessage && /workspace/i.test(serverMessage)
+          ? serverMessage
+          : `A folder named "${name}" already exists.`
+      case 422:
+        return serverMessage ?? 'This archive exceeds the extraction limits.'
+      default:
+        return err?.message ?? 'The archive could not be extracted.'
+    }
   }
 
   /**
@@ -998,16 +1176,21 @@ export class ExchangeStateService {
   }
 
   // ── Download ──────────────────────────────────────────────────────────────────
-  downloadFile(scope: ExchangeScope, path: string): Promise<{ success: boolean; error?: string }> {
+  downloadFile(scope: ExchangeScope, path: string, archive?: string): Promise<{ success: boolean; error?: string }> {
     const isCase = scope === ExchangeFileEntryScopeEnum.CASE
     const id = isCase ? this.caseId : this.namespaceId
     if (!id) return Promise.resolve({ success: false, error: 'No active scope' })
-    return this.downloadFrom(scope, id, path)
+    return this.downloadFrom(scope, id, path, archive)
   }
 
-  private downloadFrom(scope: ExchangeScope, id: string, path: string): Promise<{ success: boolean; error?: string }> {
+  private downloadFrom(
+    scope: ExchangeScope,
+    id: string,
+    path: string,
+    archive?: string
+  ): Promise<{ success: boolean; error?: string }> {
     const filename = path.split('/').pop() ?? path
-    const downloadBlob$ = this.downloadStream(scope, id, path)
+    const downloadBlob$ = this.downloadStream(scope, id, path, archive)
     return new Promise((resolve) => {
       downloadBlob$.subscribe({
         next: (body) => {
