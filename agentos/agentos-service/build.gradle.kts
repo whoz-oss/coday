@@ -217,15 +217,69 @@ tasks.withType<Test> {
     // than Gradle's default 512m. 2g gives comfortable headroom for the embedded engine,
     // cached Spring contexts, and parallel coroutine execution (Dispatchers.IO).
     maxHeapSize = "2g"
-    // Docker Engine 29.x raised its minimum API version to 1.40.
-    // Testcontainers 1.x / docker-java 3.4.x defaults to API v1.32 which is
-    // rejected with HTTP 400. Force a supported version until Testcontainers
-    // is upgraded to 2.x (which ships docker-java 3.7+ defaulting to 1.44).
-    systemProperty("api.version", "1.44")
     // Disable JVM fast-throw optimisation so MockK can read the ClassCastException
     // message and auto-hint the correct type for mocked calls.
     jvmArgs("-XX:-OmitStackTraceInFastThrow")
 }
+
+// ========================================
+// Dependency alignment guards (check and bootJar)
+// ========================================
+// The SDK and the plugins pin Jackson in the version catalog: they have no Spring Boot BOM. The service runs on the
+// version the Boot BOM resolves, and the plugins run against the service's classes. A drift compiles fine and fails
+// at runtime in the plugin classloader (NoSuchMethodError), so it is caught here instead.
+val checkJacksonAlignment by tasks.registering {
+    group = "verification"
+    description = "Fails when the catalog Jackson version differs from the one the Spring Boot BOM resolves."
+    val pinned = libs.versions.jackson.get()
+    val resolved =
+        configurations.runtimeClasspath.flatMap { classpath ->
+            classpath.incoming.resolutionResult.rootComponent.map { root ->
+                val seen = mutableSetOf<org.gradle.api.artifacts.result.ResolvedComponentResult>()
+                val queue = ArrayDeque(listOf(root))
+                var version: String? = null
+                while (version == null && queue.isNotEmpty()) {
+                    val component = queue.removeFirst()
+                    if (!seen.add(component)) continue
+                    val id = component.moduleVersion
+                    if (id?.group == "tools.jackson.core" && id.name == "jackson-databind") version = id.version
+                    component.dependencies
+                        .filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
+                        .forEach { queue.add(it.selected) }
+                }
+                version.orEmpty()
+            }
+        }
+    inputs.property("pinned", pinned)
+    inputs.property("resolved", resolved)
+    doLast {
+        val actual = resolved.get()
+        check(actual == pinned) {
+            "Jackson drift: gradle/libs.versions.toml pins jackson = $pinned, the Spring Boot BOM resolves $actual. " +
+                "Align the catalog with the BOM: the SDK and the plugins compile against the catalog version."
+        }
+    }
+}
+
+// springdoc runs on a snapshot until 3.2.1 is released (see libs.versions.toml): a snapshot makes the build
+// non-reproducible. Every build that packages or checks the service says so, until the catalog is switched.
+val checkSpringdocRelease by tasks.registering {
+    group = "verification"
+    description = "Warns while springdoc is a snapshot."
+    val springdoc = libs.versions.springdoc.get()
+    inputs.property("springdoc", springdoc)
+    doLast {
+        if (springdoc.endsWith("-SNAPSHOT")) {
+            logger.warn(
+                "WARNING: springdoc $springdoc is a snapshot (non-reproducible build). " +
+                    "Switch gradle/libs.versions.toml to its release once published.",
+            )
+        }
+    }
+}
+
+tasks.named("check") { dependsOn(checkJacksonAlignment, checkSpringdocRelease) }
+tasks.named("bootJar") { dependsOn(checkJacksonAlignment, checkSpringdocRelease) }
 
 // Neo4j 2026.x ships org.neo4j:neo4j-slf4j-provider which registers SLF4JLogBridge
 // as an SLF4J service provider. When it wins the ServiceLoader race over Logback,

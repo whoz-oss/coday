@@ -10,7 +10,8 @@ import org.springframework.ai.tool.definition.ToolDefinition
 import org.springframework.ai.tool.resolution.ToolCallbackResolver
 
 /**
- * The tool calling manager of every chat model AgentOS builds ([ChatModelFactory], [UsageTrackingChatModel]).
+ * The tool calling manager behind both tool loops of AgentOS ([UsageTrackingChatModel] and the `ChatClient` advisor),
+ * through [io.whozoss.agentos.agent.RoundAwareToolCallingManager]. Chat models themselves never execute tools.
  *
  * Spring AI looks a tool call up among the callbacks of the request, then asks its [ToolCallbackResolver]. When that
  * one finds nothing either, it throws, and the run ends without the model ever hearing of its mistake. Here the

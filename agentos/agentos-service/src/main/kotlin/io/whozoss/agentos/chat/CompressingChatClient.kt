@@ -308,41 +308,44 @@ class CompressingChatClient(
      * - [AssistantMessage] with tool calls: each tool call's arguments JSON is
      *   compressed individually; plain-text assistant messages are compressed as usual.
      * - [ToolResponseMessage]: each tool response body is compressed individually.
+     *
+     * Spring AI 2 types the text of a message as nullable: a message without text has nothing to compress and is
+     * returned as is.
      */
     private fun Message.compress(buffer: MessageCompressorBuffer): Message {
-        return when (this) {
+        val text = this.text
+        return when {
             // mutate() preserves media (image attachments) and metadata: rebuilding with
             // UserMessage(text) would silently strip them. Media byte arrays are never
             // regex-scanned; only the text goes through the compressor.
-            is UserMessage -> {
-                this.mutate().text(compressorService.compress(this.text ?: return this, buffer)).build()
+            this is UserMessage && text != null -> {
+                this.mutate().text(compressorService.compress(text, buffer)).build()
             }
 
-            is SystemMessage -> {
-                SystemMessage(compressorService.compress(this.text ?: return this, buffer))
+            this is SystemMessage && text != null -> {
+                SystemMessage(compressorService.compress(text, buffer))
             }
 
-            is AssistantMessage -> {
-                val toolCalls = this.toolCalls
-                if (toolCalls.isEmpty()) {
-                    // Plain assistant text message
-                    AssistantMessage(compressorService.compress(this.text ?: return this, buffer))
-                } else {
-                    // Tool-call message: compress each call's arguments JSON
-                    val compressedCalls =
-                        toolCalls.map { call ->
-                            AssistantMessage.ToolCall(
-                                call.id(),
-                                call.type(),
-                                call.name(),
-                                compressorService.compress(call.arguments(), buffer),
-                            )
-                        }
-                    AssistantMessage.builder().toolCalls(compressedCalls).build()
-                }
+            this is AssistantMessage && this.toolCalls.isNotEmpty() -> {
+                // Tool-call message: compress each call's arguments JSON
+                val compressedCalls =
+                    this.toolCalls.map { call ->
+                        AssistantMessage.ToolCall(
+                            call.id(),
+                            call.type(),
+                            call.name(),
+                            compressorService.compress(call.arguments(), buffer),
+                        )
+                    }
+                AssistantMessage.builder().toolCalls(compressedCalls).build()
             }
 
-            is ToolResponseMessage -> {
+            this is AssistantMessage && text != null -> {
+                // Plain assistant text message
+                AssistantMessage(compressorService.compress(text, buffer))
+            }
+
+            this is ToolResponseMessage -> {
                 // Compress each tool response body
                 val compressedResponses =
                     this.responses.map { r ->

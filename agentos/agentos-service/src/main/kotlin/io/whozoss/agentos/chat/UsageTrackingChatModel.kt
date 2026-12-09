@@ -22,7 +22,6 @@ import org.springframework.ai.chat.model.Generation
 import org.springframework.ai.chat.model.MessageAggregator
 import org.springframework.ai.chat.prompt.ChatOptions
 import org.springframework.ai.chat.prompt.Prompt
-import org.springframework.ai.model.tool.ToolCallingChatOptions
 import org.springframework.ai.model.tool.ToolCallingManager
 import org.springframework.ai.model.tool.ToolExecutionResult
 import reactor.core.publisher.Flux
@@ -329,13 +328,7 @@ class UsageTrackingChatModel(
 
     /** The tool manager reads the tool callbacks from the prompt options: fall back to the model defaults. */
     private fun withResolvedOptions(prompt: Prompt): Prompt =
-        if (prompt.options !=
-            null
-        ) {
-            prompt
-        } else {
-            Prompt(prompt.instructions, delegate.options)
-        }
+        if (prompt.options != null) prompt else Prompt(prompt.instructions, delegate.options)
 
     private fun awaitPermission() {
         try {

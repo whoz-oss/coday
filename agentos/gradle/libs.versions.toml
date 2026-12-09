@@ -19,7 +19,8 @@ mockk-spring = "3.1.2"
 kotest = "5.9.1"
 kotest-spring = "1.3.0"
 klogger = "2.0.4"
-# Snapshot: first line built on Boot 4.1.2 / swagger-core 3 (Jackson 3). Switch to 3.2.1 once released.
+# Snapshot: first line built on Boot 4.1.2 / swagger-core 3 (Jackson 3). Switch to 3.2.1 once released:
+# checkSpringdocRelease of agentos-service warns on every check and bootJar while it is a snapshot.
 springdoc = "3.2.1-SNAPSHOT"
 springdocPlugin = "1.9.0"
 # Calendar-versioned release line — keep neo4jTestcontainers in Neo4jContainerSupport.NEO4J_IMAGE in sync
@@ -29,7 +30,8 @@ neo4jEmbedded = "2026.02.2"
 springCloud = "2025.1.3"
 
 # Jackson 3 — the SDK and the plugins have no Spring Boot BOM: the version is pinned here and must
-# stay aligned with the one managed by the Spring Boot BOM (jackson-bom.version) used by agentos-service.
+# stay aligned with the one managed by the Spring Boot BOM (jacksonVersion of spring-boot-dependencies)
+# used by agentos-service. Enforced by the checkJacksonAlignment task of agentos-service (check, bootJar).
 jackson = "3.1.7"
 # Jackson 3 keeps the 2.x annotations artifact (com.fasterxml.jackson.annotation): latest 2.x at the
 # time the 3.x minor was released (see tools.jackson:jackson-bom).
@@ -105,20 +107,6 @@ spring-boot = { module = "org.springframework.boot:spring-boot", version.ref = "
 spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
 spring-boot-starter-actuator = { module = "org.springframework.boot:spring-boot-starter-actuator" }
 spring-boot-starter-security = { module = "org.springframework.boot:spring-boot-starter-security" }
-#
-# agentos-service does NOT declare it: it arrives transitively through
-# spring-boot-starter-security (-> spring-security-config / -web) with its version imposed
-# by the Spring Boot BOM. Plugins apply no Spring BOM, so they need an explicit version to
-# compile against — hence this entry. It is compileOnly on the plugin side and never
-# bundled: the class actually loaded at runtime is the service's.
-#
-# MUST stay aligned with what Spring Boot (springBoot above) really resolves, because a
-# divergence is SILENT: the plugin compiles against one version and runs against another.
-# Verified for Spring Boot 3.5.9 -> 6.5.7 via:
-#   ./gradlew :agentos-service:dependencyInsight \
-#     --dependency spring-security-crypto --configuration runtimeClasspath
-# Re-run that command and update this value whenever springBoot changes.
-spring-security-crypto = { module = "org.springframework.security:spring-security-crypto", version = "6.5.7" }
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
 spring-boot-starter-webmvc-test = { module = "org.springframework.boot:spring-boot-starter-webmvc-test" }
 spring-security-test = { module = "org.springframework.security:spring-security-test" }

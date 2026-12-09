@@ -1,11 +1,13 @@
 # AgentOS — Spring Boot 4 / Jackson 3 Migration Study
 
-> Status: **implemented** in one PR (issue #1588) — see [Outcome](boot4-jackson3-migration-outcome.md). The sections below are the
-> original proposal, kept for context.
+> Status: **implemented** in one PR (issue #1588): see [Outcome](boot4-jackson3-migration-outcome.md) for what was
+> done and decided. **Everything below is the original proposal, written before the work started, and is no longer
+> accurate**: the build is not broken, Option A was chosen, Spring AI is 2.0.2, and the phased plan was dropped
+> (the phases could not compile independently). Kept for the reasoning only.
 > Goal: align `agentos/gradle/libs.versions.toml` and the build on the Whoz reference catalog
 > (Kotlin 2.4.20, Spring Boot 4.1.2, Spring Cloud 2025.1.3, Jackson 3, JVM 25).
 
-## Current state
+## State when the study was written
 
 The migration has already started in the working tree: `agentos/gradle/libs.versions.toml` is modified
 (Kotlin 2.3.20 → 2.4.20, Boot 3.5.9 → 4.1.2, `jackson` version removed). Nothing else has followed yet.
@@ -87,7 +89,7 @@ One less resolution mechanism, and the documented composite-build workaround dis
 
 Not in the reference catalog: which 2.0.x version is validated at Whoz?
 
-## Proposed plan
+## Proposed plan (superseded: done in one PR, see the outcome)
 
 One PR per phase:
 

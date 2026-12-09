@@ -4,22 +4,30 @@ import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.ModelPricing
 import io.whozoss.agentos.sdk.usage.LlmUsage
+import mu.KLogging
 import org.springframework.ai.chat.metadata.Usage
 import org.springframework.ai.chat.model.ChatResponse
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Normalises provider token counts into [LlmUsage] without introducing provider dependencies in the SDK.
  *
  * Since Spring AI 2.0 the portable [Usage] contract carries the prompt-cache counts
  * ([Usage.getCacheReadInputTokens], [Usage.getCacheWriteInputTokens]), so no provider-native type is read.
- * The providers still differ on what the prompt count means:
- * - Anthropic: `input_tokens` already excludes cache reads and writes.
- * - OpenAI / vLLM: `prompt_tokens` includes the cached tokens, which are subtracted to avoid double-counting.
+ * The providers still differ on what the prompt count means (checked in the Spring AI 2.0.2 sources):
+ * - Anthropic: `promptTokens` is the native `input_tokens`, which already excludes cache reads and writes; the cache
+ *   counts are `cache_read_input_tokens` and `cache_creation_input_tokens` (on `message_delta` when streaming).
+ * - OpenAI / vLLM: `promptTokens` is `prompt_tokens`, which includes `prompt_tokens_details.cached_tokens` (the cache
+ *   read count): they are subtracted to avoid double-counting. There is no cache write count.
  *
- * A response without provider usage (no native usage object) is unknown cost, never a zero-input estimate.
+ * A response without provider usage (no native usage object) is unknown cost, never a zero-input estimate. Spring AI
+ * only drops the native usage when it sums several responses; AgentOS never asks it to, so a response that carries
+ * token counts without one is logged once per provider: cost accounting is then off for that provider.
  * Prices are snapshotted from the model used by the call; historical costs never change.
  */
-object CostCalculator {
+object CostCalculator : KLogging() {
+    private val warned = ConcurrentHashMap.newKeySet<AiApiType>()
+
     private data class Input(
         val tokens: Long,
         val read: Long,
@@ -85,7 +93,13 @@ object CostCalculator {
         usage: Usage,
         apiType: AiApiType,
     ): Input? {
-        if (usage.nativeUsage == null) return null
+        if (usage.nativeUsage == null) {
+            val counted = (usage.promptTokens ?: 0) > 0 || (usage.completionTokens ?: 0) > 0
+            if (counted && warned.add(apiType)) {
+                logger.warn { "Usage of $apiType carries token counts without provider usage: its cost stays unknown" }
+            }
+            return null
+        }
         val prompt = usage.promptTokens.nonNegative()
         val read = usage.cacheReadInputTokens.nonNegative()
         val write = usage.cacheWriteInputTokens.nonNegative()

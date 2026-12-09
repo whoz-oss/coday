@@ -13,6 +13,7 @@ import org.springframework.ai.anthropic.AnthropicChatOptions
 import org.springframework.ai.chat.model.ChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions
+import org.springframework.ai.model.tool.ToolCallingManager
 import org.springframework.ai.ollama.OllamaChatModel
 import org.springframework.ai.ollama.api.OllamaApi
 import org.springframework.ai.ollama.api.OllamaChatOptions
@@ -48,6 +49,12 @@ data class AnthropicProperties(
 
 /**
  * Builds the provider-specific [ChatModel] for an [AiApiType].
+ *
+ * Spring AI 2 chat models never execute tools (checked in the 2.0.2 sources of the OpenAI, Anthropic, Google GenAI
+ * and Ollama models): they only read the tool definitions of the request and return the tool calls. Tools run in
+ * [UsageTrackingChatModel] or in the `ChatClient` advisor, both through [io.whozoss.agentos.agent.RoundAwareToolCallingManager]
+ * (see [ChatClientProvider]). So no tool calling manager is given to the OpenAI and Anthropic builders (the setter is
+ * deprecated for removal), and Gemini and Ollama, whose constructors require one, get [DEFINITIONS_ONLY].
  *
  * [requestyPromptCache] tells which models get the explicit prompt cache markers through Requesty.
  * [isRequestyBaseUrl] tells whether a base URL is the Requesty router. Spring always uses the public constructor,
@@ -211,7 +218,6 @@ class ChatModelFactory internal constructor(
             .options(options)
             .observationRegistry(observationRegistry)
             .httpClientBuilderCustomizers(httpCustomizers)
-            .toolCallingManager(agentToolCallingManager())
             .build()
     }
 
@@ -246,7 +252,6 @@ class ChatModelFactory internal constructor(
             .builder()
             .options(options)
             .observationRegistry(observationRegistry)
-            .toolCallingManager(agentToolCallingManager())
             .build()
     }
 
@@ -282,7 +287,6 @@ class ChatModelFactory internal constructor(
             .builder()
             .options(options.build())
             .observationRegistry(observationRegistry)
-            .toolCallingManager(agentToolCallingManager())
             .build()
     }
 
@@ -307,7 +311,7 @@ class ChatModelFactory internal constructor(
         return GoogleGenAiChatModel(
             api,
             options,
-            agentToolCallingManager(),
+            DEFINITIONS_ONLY,
             RetryUtils.DEFAULT_RETRY_TEMPLATE,
             observationRegistry,
         )
@@ -335,7 +339,7 @@ class ChatModelFactory internal constructor(
         return OllamaChatModel(
             api,
             options,
-            agentToolCallingManager(),
+            DEFINITIONS_ONLY,
             observationRegistry,
             ModelManagementOptions
                 .builder()
@@ -357,6 +361,9 @@ class ChatModelFactory internal constructor(
         }
 
         private const val DEFAULT_TEMPERATURE = 1.0
+
+        /** Only used by Gemini and Ollama to read the tool definitions of a request: they never execute tools. */
+        private val DEFINITIONS_ONLY: ToolCallingManager = ToolCallingManager.builder().build()
         private const val OPENAI_DEFAULT_BASE_URL = "https://api.openai.com"
         private const val ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com"
         private const val OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434"

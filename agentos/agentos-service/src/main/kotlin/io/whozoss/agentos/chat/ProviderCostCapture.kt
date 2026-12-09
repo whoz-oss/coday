@@ -9,19 +9,9 @@ import okio.Buffer
 import okio.ForwardingSource
 import okio.Source
 import okio.buffer
-import org.springframework.core.io.buffer.DataBuffer
-import org.springframework.http.HttpHeaders
-import org.springframework.http.HttpStatusCode
-import org.springframework.http.MediaType
-import org.springframework.http.client.ClientHttpRequestInterceptor
-import org.springframework.http.client.ClientHttpResponse
-import org.springframework.web.reactive.function.client.ExchangeFilterFunction
-import reactor.core.publisher.Mono
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.InputStream
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -60,8 +50,15 @@ object ProviderCostCapture : KLogging() {
     private const val SSE_DATA_PREFIX = "data:"
 
     /**
+     * Above this size a JSON response is passed on unread: its cost falls back to the pricing estimate. A chat
+     * completion is far below it; the cap keeps a huge or unbounded body out of memory, chunked or not.
+     */
+    const val MAX_JSON_BODY_BYTES = 8L * 1024 * 1024
+
+    /**
      * OkHttp hook, the transport of the OpenAI SDK behind Spring AI 2, for blocking and streaming calls alike:
-     * a JSON body is buffered, read and replayed; an SSE body is scanned as the SDK reads it, never buffered.
+     * a JSON body up to [MAX_JSON_BODY_BYTES] is buffered, read and replayed; an SSE body is scanned as the SDK
+     * reads it, never buffered.
      */
     fun okHttpInterceptor(sink: ProviderReportedCost): Interceptor =
         object : Interceptor {
@@ -77,9 +74,16 @@ object ProviderCostCapture : KLogging() {
                     }
 
                     type?.type == "application" && type.subtype == "json" -> {
-                        val bytes = body.bytes()
-                        report(bytes, sink)
-                        response.newBuilder().body(bytes.toResponseBody(type)).build()
+                        // request() buffers without consuming: past the cap, the SDK still reads the whole body.
+                        val source = body.source()
+                        if (source.request(MAX_JSON_BODY_BYTES + 1)) {
+                            logger.debug { "Provider response above $MAX_JSON_BODY_BYTES bytes; reported cost ignored" }
+                            response
+                        } else {
+                            val bytes = source.buffer.readByteArray()
+                            report(bytes, sink)
+                            response.newBuilder().body(bytes.toResponseBody(type)).build()
+                        }
                     }
 
                     else -> {
@@ -107,27 +111,6 @@ object ProviderCostCapture : KLogging() {
             return read
         }
     }
-
-    /** Blocking path (`call()`): buffers the JSON body, reads the cost, and replays the body. */
-    fun interceptor(sink: ProviderReportedCost): ClientHttpRequestInterceptor =
-        ClientHttpRequestInterceptor { request, body, execution ->
-            val response = execution.execute(request, body)
-            val isJson = response.headers.contentType?.isCompatibleWith(MediaType.APPLICATION_JSON) == true
-            if (!response.statusCode.is2xxSuccessful || !isJson) return@ClientHttpRequestInterceptor response
-            val bytes = response.body.use { it.readAllBytes() }
-            report(bytes, sink)
-            BufferedResponse(response, bytes)
-        }
-
-    /** Streaming path (`stream()`): scans SSE `data:` lines, including lines split across buffers. */
-    fun filter(sink: ProviderReportedCost): ExchangeFilterFunction =
-        ExchangeFilterFunction.ofResponseProcessor { response ->
-            if (!response.statusCode().is2xxSuccessful) return@ofResponseProcessor Mono.just(response)
-            val scanner = SseCostScanner(sink)
-            Mono.just(
-                response.mutate().body { body -> body.doOnNext(scanner::accept) }.build(),
-            )
-        }
 
     internal fun extractCost(json: ByteArray): Double? = usageOf(json)?.let(::costOf)
 
@@ -171,12 +154,6 @@ object ProviderCostCapture : KLogging() {
     ) {
         private val pending = ByteArrayOutputStream()
 
-        fun accept(buffer: DataBuffer) {
-            // Absolute reads leave the read position untouched for Spring AI's decoder.
-            val start = buffer.readPosition()
-            accept(ByteArray(buffer.readableByteCount()) { buffer.getByte(start + it) })
-        }
-
         @Synchronized
         fun accept(bytes: ByteArray) {
             var start = 0
@@ -197,20 +174,5 @@ object ProviderCostCapture : KLogging() {
             if (!text.contains(COST_FIELD) && !text.contains(CACHE_WRITES_FIELD)) return
             report(text.removePrefix(SSE_DATA_PREFIX).trim().toByteArray(), sink)
         }
-    }
-
-    private class BufferedResponse(
-        private val delegate: ClientHttpResponse,
-        private val bytes: ByteArray,
-    ) : ClientHttpResponse {
-        override fun getStatusCode(): HttpStatusCode = delegate.statusCode
-
-        override fun getStatusText(): String = delegate.statusText
-
-        override fun getHeaders(): HttpHeaders = delegate.headers
-
-        override fun getBody(): InputStream = ByteArrayInputStream(bytes)
-
-        override fun close() = delegate.close()
     }
 }

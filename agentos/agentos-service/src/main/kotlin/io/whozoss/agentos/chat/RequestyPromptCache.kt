@@ -6,19 +6,8 @@ import okhttp3.Interceptor
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.Buffer
-import org.reactivestreams.Publisher
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.bind.DefaultValue
-import org.springframework.core.io.buffer.DataBuffer
-import org.springframework.core.io.buffer.DataBufferUtils
-import org.springframework.http.client.ClientHttpRequestInterceptor
-import org.springframework.http.client.reactive.ClientHttpRequest
-import org.springframework.http.client.reactive.ClientHttpRequestDecorator
-import org.springframework.web.reactive.function.BodyInserter
-import org.springframework.web.reactive.function.client.ClientRequest
-import org.springframework.web.reactive.function.client.ExchangeFilterFunction
-import reactor.core.publisher.Flux
-import reactor.core.publisher.Mono
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
@@ -36,11 +25,11 @@ import java.net.URI
  * that request is billed in full and writes nothing, even when the same system prompt and tools were cached a
  * minute earlier, and only the second request writes the prefix. Explicit `cache_control` markers make the
  * first request write it and the next run's first request read it. Spring AI cannot express them on OpenAI
- * messages: [interceptor] (blocking calls, RestClient) and [filter] (streaming calls, WebClient) rewrite the
- * outgoing `/chat/completions` JSON body with [addCacheControl] instead. The markers last 5 minutes for
- * [PromptCacheTtl.STANDARD] and one hour for [PromptCacheTtl.EXTENDED].
+ * messages: [okHttpInterceptor], on the OkHttp transport of the OpenAI SDK behind Spring AI 2 (blocking and
+ * streaming calls alike), rewrites the outgoing `/chat/completions` JSON body with [addCacheControl] instead.
+ * The markers last 5 minutes for [PromptCacheTtl.STANDARD] and one hour for [PromptCacheTtl.EXTENDED].
  *
- * [ChatModelFactory] only installs the hooks when the base URL [isRequesty] and the model matches
+ * [ChatModelFactory] only installs the hook when the base URL [isRequesty] and the model matches
  * [RequestyPromptCacheProperties.modelPattern]. Otherwise nothing is installed and the request stays the one
  * Spring AI builds.
  *
@@ -106,36 +95,6 @@ internal object RequestyPromptCache : KLogging() {
                 return chain.proceed(
                     request.newBuilder().method(request.method, rewritten.toRequestBody(body.contentType())).build(),
                 )
-            }
-        }
-
-    /** RestClient hook (blocking calls): rewrites the body of `/chat/completions` requests with [ttl] markers. */
-    fun interceptor(ttl: PromptCacheTtl): ClientHttpRequestInterceptor =
-        ClientHttpRequestInterceptor { request, body, execution ->
-            val rewritten = rewriteChatCompletionsBody(request.uri.path, body, ttl)
-            if (rewritten !== body && request.headers.contentLength >= 0) {
-                request.headers.contentLength = rewritten.size.toLong()
-            }
-            execution.execute(request, rewritten)
-        }
-
-    /**
-     * WebClient hook (streaming calls): the request body is a `BodyInserter`, not bytes. The filter wraps it in
-     * an inserter that renders the original one into [RewritingClientHttpRequest], which collects the encoded
-     * buffers, rewrites them and only then writes them, with a matching `Content-Length`, to the real request.
-     */
-    fun filter(ttl: PromptCacheTtl): ExchangeFilterFunction =
-        ExchangeFilterFunction { request, next ->
-            val path = request.url().path
-            if (!isChatCompletions(path)) {
-                next.exchange(request)
-            } else {
-                val original = request.body()
-                val rewritingInserter =
-                    BodyInserter<Any, ClientHttpRequest> { outputMessage, context ->
-                        original.insert(RewritingClientHttpRequest(outputMessage, path, ttl), context)
-                    }
-                next.exchange(ClientRequest.from(request).body(rewritingInserter).build())
             }
         }
 
@@ -276,67 +235,6 @@ internal object RequestyPromptCache : KLogging() {
             } ?: return false
         part.set("cache_control", cacheControl(ttl))
         return true
-    }
-
-    /**
-     * Collects what the original body inserter writes, rewrites it with [rewriteChatCompletionsBody], fixes
-     * `Content-Length` (the JDK connector sizes the body from it) and writes the result to [delegate].
-     *
-     * The whole body is collected before deciding, as references to the encoder's buffers (nothing is copied at
-     * this stage): Spring AI hands over one buffer that Jackson already encoded in full, so collecting adds no
-     * memory. [MAX_REWRITE_BYTES] therefore bounds the parsing and re-serialisation, not the collection: above
-     * it, the original buffers are written unchanged, with the original `Content-Length`.
-     *
-     * Deciding only once the body is complete is also what the JDK connector needs: its `writeWith` completes
-     * before it subscribes to the body, so the body handed to it must be a complete, replayable sequence of
-     * buffers, never a live view of the source. Buffers still held when the write is cancelled or fails are
-     * released.
-     */
-    private class RewritingClientHttpRequest(
-        delegate: ClientHttpRequest,
-        private val path: String,
-        private val ttl: PromptCacheTtl,
-    ) : ClientHttpRequestDecorator(delegate) {
-        override fun writeWith(body: Publisher<out DataBuffer>): Mono<Void> =
-            Flux
-                .from<DataBuffer>(body)
-                .collectList()
-                .flatMap { buffers ->
-                    val size = buffers.sumOf { it.readableByteCount().toLong() }
-                    if (size > MAX_REWRITE_BYTES) {
-                        logger.debug { "Requesty cache: body of $path is $size bytes, above $MAX_REWRITE_BYTES, sent unchanged" }
-                        delegate.writeWith(Flux.fromIterable(buffers))
-                    } else {
-                        writeRewritten(buffers)
-                    }
-                }.doOnDiscard(DataBuffer::class.java) { DataBufferUtils.release(it) }
-
-        /** Flushing boundaries do not matter for a JSON request body: it goes through the same rewrite. */
-        override fun writeAndFlushWith(body: Publisher<out Publisher<out DataBuffer>>): Mono<Void> =
-            writeWith(Flux.from(body).concatMap { Flux.from<DataBuffer>(it) })
-
-        private fun writeRewritten(buffers: List<DataBuffer>): Mono<Void> {
-            val bytes = buffers.drainTo(buffers.sumOf { it.readableByteCount() })
-            val rewritten = rewriteChatCompletionsBody(path, bytes, ttl)
-            if (rewritten !== bytes) delegate.headers.contentLength = rewritten.size.toLong()
-            return delegate.writeWith(Mono.just(delegate.bufferFactory().wrap(rewritten)))
-        }
-
-        /** Copies the buffers into one array and releases them. */
-        private fun List<DataBuffer>.drainTo(size: Int): ByteArray {
-            val bytes = ByteArray(size)
-            var offset = 0
-            try {
-                forEach { buffer ->
-                    val count = buffer.readableByteCount()
-                    buffer.read(bytes, offset, count)
-                    offset += count
-                }
-            } finally {
-                forEach { DataBufferUtils.release(it) }
-            }
-            return bytes
-        }
     }
 }
 

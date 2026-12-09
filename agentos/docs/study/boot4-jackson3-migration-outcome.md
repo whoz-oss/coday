@@ -14,7 +14,11 @@ Issue #1588. Complements the original study [`boot4-jackson3-migration.md`](boot
 
 | Area | Change | Handling |
 |---|---|---|
-| Tool loop | Spring AI 2 models never execute tools; `ChatClient` installs a `ToolCallingAdvisor` running its own loop. | `UsageTrackingChatModel` keeps owning the loop (per-round accounting, cost gate **before** each tool) and builds its `ChatClient` with an advisor that never executes (`UsageTrackingChatModel.chatClient()`). Without accounting, the default advisor executes tools. |
+| Tool loop | Spring AI 2 models never execute tools; `ChatClient` installs a `ToolCallingAdvisor` running its own loop. | `UsageTrackingChatModel` keeps owning the loop (per-round accounting, cost gate **before** each tool) and builds its `ChatClient` with an advisor that never executes (`UsageTrackingChatModel.chatClient()`). Without accounting, the default advisor executes tools. Both loops run tools through the same `RoundAwareToolCallingManager` (round recorded on each tool request) over `agentToolCallingManager()` (undeclared tools answered with a failed result). |
+| Tool calling manager | Spring AI 2.0.1 only consults the `ToolCallbackResolver` for tools absent from the request when `resolutionFallbackEnabled` is on, and 2.0 caps a turn at 40 calls per tool and 150 in total (throwing past them). | `agentToolCallingManager()` enables the fallback (its resolver only ever returns the failing `UnknownToolCallback`) and lifts both caps: AgentOS bounds a run itself (tool round limit, cost guard). |
+| Streamed Anthropic tool calls | Spring AI 1.1.2 dropped all but the last tool call of a streamed Anthropic response in its own loop. | Fixed upstream in 2.0: every call runs. |
+| HTTP hooks | The OpenAI SDK talks over OkHttp: Spring `RestClient` / `WebClient` hooks no longer run. | Requesty cache markers and provider cost capture are OkHttp interceptors only; the Spring hooks were removed. |
+| Transcription base URL | Same `/v1` expectation as the chat models. | `TranscriptionModelFactory` normalises with `ChatModelFactory.toOpenAiSdkBaseUrl`. |
 | Kotlin delegation | `ChatModel.getOptions()` is a Java default method: `ChatModel by delegate` does not forward it, so `ChatClient` silently dropped the tool callbacks. | Explicit `getOptions()` override. |
 | OpenAI base URL | The official SDK expects the base URL to end with `/v1` (Spring AI 1.x appended it). | `ChatModelFactory.toOpenAiSdkBaseUrl` normalises existing provider configurations. |
 | Cost | Native usage types changed (`Optional` getters); reflection-based reading silently lost cache counts. | `CostCalculator` reads the portable `Usage.cacheRead/WriteInputTokens` (Spring AI 2.0) — no reflection. |
@@ -28,3 +32,14 @@ Issue #1588. Complements the original study [`boot4-jackson3-migration.md`](boot
 AgentOS code no longer references Jackson 2 (only `jackson-annotations`, shared by Jackson 3). Jackson 2 stays on the
 runtime classpath transitively, aligned by the Boot BOM: vendor SDKs used by Spring AI 2.0.2 (OpenAI, Anthropic,
 Google GenAI), embedded Neo4j, springdoc, Eureka. Removing it is out of AgentOS's control.
+
+## Build guards
+
+- `checkJacksonAlignment` (agentos-service, run by `check` and `bootJar`) fails when the catalog `jackson` version,
+  which the SDK and the plugins compile against, differs from the one the Spring Boot BOM resolves for the service.
+- `checkSpringdocRelease` warns while `springdoc` is a snapshot (`3.2.1-SNAPSHOT`, the first line on swagger-core 3).
+- The `spring-security-crypto` catalog entry (pinned to Boot 3's 6.5.7, used by no build) was removed.
+
+## For plugin authors
+
+See the migration note in [`agentos-sdk/README.md`](../../agentos-sdk/README.md#migrating-a-plugin-to-sdk-400).
