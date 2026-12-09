@@ -216,12 +216,11 @@
     <div
       class="case-tree-node__row"
       [attr.title]="node.summary || null"
-      [class.case-tree-node__row--leaf]="!lead.toggle"
       [class.case-tree-node__row--active]="node.id === activeCaseId()"
       [class.case-tree-node__row--editing]="editingCaseId() === node.id"
       [class.case-tree-node__row--confirming]="isConfirming(node.id)"
     >
-      <!-- Expand toggle of a parent. A leaf has none and no placeholder: its row pads by the toggle width instead -->
+      <!-- Expand toggle of a parent: hangs in the row padding, out of flow. A leaf has none and no placeholder -->
       @if (lead.toggle) {
         <button
           type="button"
@@ -248,16 +247,6 @@
           </svg>
         </button>
       }
-
-      <!--
-        Glyph column: always reserved (16px) so titles of one depth line up, empty for IDLE.
-        Shows the own status of a leaf or an expanded parent, the family status of a collapsed parent.
-      -->
-      <span class="case-tree-node__glyph-slot" aria-hidden="true">
-        @if (lead.glyph) {
-          <agentos-case-status-glyph [status]="lead.status" [size]="16" />
-        }
-      </span>
 
       <!--
         Case title: clickable button, swapped whole for the inline editor while renaming.
@@ -302,10 +291,20 @@
         </button>
       }
 
-      <!-- Git / PR badge, separate from actions; the case status is the glyph at the start. -->
+      <!-- Git / PR badge, separate from actions; the case status is the glyph after it. -->
       @if (workspaces()[node.id]; as view) {
         <span class="case-tree-node__statuses">
           <agentos-case-git-badge [view]="view" />
+        </span>
+      }
+
+      <!--
+        Case status, at the end of the row: own status of a leaf or an expanded parent, family status of a
+        collapsed parent. Nothing when IDLE (no reserved column).
+      -->
+      @if (lead.glyph) {
+        <span class="case-tree-node__glyph" aria-hidden="true">
+          <agentos-case-status-glyph [status]="lead.status" [size]="16" />
         </span>
       }
 
@@ -432,6 +431,7 @@
           @if (actions.menu.length > 0) {
             <ds-kebab-menu
               class="case-tree-node__menu"
+              appearance="inline"
               [items]="menuItemsFor(node)"
               [label]="'Actions for ' + node.name"
               [trackId]="'CaseDrawer-menu_' + node.id"

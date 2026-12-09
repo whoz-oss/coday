@@ -516,7 +516,7 @@ describe('CaseDrawerComponent', () => {
       const ref = makeComponentRef([IDLE])
       render(ref)
 
-      rowByName(ref, 'Idle one').querySelector<HTMLButtonElement>('ds-kebab-menu ds-icon-button button')!.click()
+      rowByName(ref, 'Idle one').querySelector<HTMLButtonElement>('ds-kebab-menu button')!.click()
       render(ref)
 
       const tracks = Array.from(document.querySelectorAll('.mat-mdc-menu-panel [data-track]')).map((el) =>
@@ -870,9 +870,9 @@ describe('CaseDrawerComponent', () => {
       ref.instance['toggleExpand'](new Event('click'), 'C')
       render(ref)
 
-      // R and C are IDLE themselves: expanded, they show their own status, so no glyph, the column stays.
+      // R and C are IDLE themselves: expanded, they show their own status, so no glyph and no column.
       for (const id of ['R', 'C']) {
-        expect(rowOf(ref, id).querySelector('.case-tree-node__glyph-slot')).not.toBeNull()
+        expect(rowOf(ref, id).querySelector('.case-tree-node__glyph')).toBeNull()
         expect(rowOf(ref, id).querySelectorAll('agentos-case-status-glyph')).toHaveLength(0)
       }
       // The running leaf keeps its own glyph, one and only one.
@@ -912,7 +912,7 @@ describe('CaseDrawerComponent', () => {
       const glyphsOf = (row: HTMLElement) => row.querySelectorAll('agentos-case-status-glyph')
       const selectOf = (row: HTMLElement) => row.querySelector('.case-tree-node__select')!
 
-      it('shows one glyph column on every row, a glyph only when not idle, and no status label', () => {
+      it('renders a glyph only on non-idle rows, after the title and before the actions, and no status label', () => {
         const ref = makeComponentRef(family())
         ref.instance['toggleExpand'](new Event('click'), 'R')
         ref.instance['toggleExpand'](new Event('click'), 'C')
@@ -920,29 +920,66 @@ describe('CaseDrawerComponent', () => {
 
         const rows = Array.from(host(ref).querySelectorAll<HTMLElement>('.case-tree-node__row'))
         expect(rows.length).toBeGreaterThan(0)
-        for (const row of rows) expect(row.querySelectorAll('.case-tree-node__glyph-slot')).toHaveLength(1)
+        for (const row of rows) expect(row.querySelector('.case-tree-node__glyph-slot')).toBeNull()
         // Every case is idle but G, and the expanded parents show their own status.
+        expect(host(ref).querySelectorAll('.case-tree-node__glyph')).toHaveLength(1)
         expect(host(ref).querySelectorAll('agentos-case-status-glyph')).toHaveLength(1)
         expect(glyphsOf(rowOf(ref, 'G'))).toHaveLength(1)
         expect(host(ref).querySelector('.case-tree-node__status-label')).toBeNull()
+
+        const children = Array.from(rowOf(ref, 'G').children)
+        const indexOf = (cls: string) => children.findIndex((el) => el.classList.contains(cls))
+        expect(indexOf('case-tree-node__select')).toBeGreaterThanOrEqual(0)
+        expect(indexOf('case-tree-node__glyph')).toBeGreaterThan(indexOf('case-tree-node__select'))
+        expect(indexOf('case-tree-node__actions')).toBeGreaterThan(indexOf('case-tree-node__glyph'))
       })
 
-      it('draws no glyph on an idle leaf, but keeps its glyph column', () => {
+      it('puts the git badge before the glyph, the glyph before the actions', () => {
+        const ref = makeComponentRef([mk('Run', 'RUNNING')])
+        ref.setInput('workspaces', { Run: { equipped: true } as WorkspaceView })
+        render(ref)
+
+        const children = Array.from(rowOf(ref, 'Run').children)
+        const indexOf = (cls: string) => children.findIndex((el) => el.classList.contains(cls))
+        expect(indexOf('case-tree-node__statuses')).toBeGreaterThanOrEqual(0)
+        expect(indexOf('case-tree-node__glyph')).toBeGreaterThan(indexOf('case-tree-node__statuses'))
+        expect(indexOf('case-tree-node__actions')).toBeGreaterThan(indexOf('case-tree-node__glyph'))
+      })
+
+      it('holds exactly one status glyph in an aria-hidden wrapper', () => {
+        const ref = makeComponentRef([mk('Run', 'RUNNING')])
+        render(ref)
+
+        const wrapper = rowOf(ref, 'Run').querySelector('.case-tree-node__glyph')!
+        expect(wrapper.getAttribute('aria-hidden')).toBe('true')
+        expect(wrapper.querySelectorAll('agentos-case-status-glyph')).toHaveLength(1)
+      })
+
+      it('draws no glyph on an idle leaf, and reserves no column', () => {
         const ref = makeComponentRef([mk('Idle', 'IDLE')])
         render(ref)
 
         const row = rowOf(ref, 'Idle')
-        expect(row.querySelector('.case-tree-node__glyph-slot')).not.toBeNull()
+        expect(row.querySelector('.case-tree-node__glyph')).toBeNull()
         expect(glyphsOf(row)).toHaveLength(0)
       })
 
-      it('draws no glyph on an idle parent whose children are idle, but keeps its glyph column', () => {
+      it('draws no glyph on an idle parent whose children are idle, and reserves no column', () => {
         const ref = makeComponentRef([mk('Q', 'IDLE'), mk('L', 'IDLE', 'Q')])
         render(ref)
 
         const row = rowOf(ref, 'Q')
-        expect(row.querySelector('.case-tree-node__glyph-slot')).not.toBeNull()
+        expect(row.querySelector('.case-tree-node__glyph')).toBeNull()
         expect(glyphsOf(row)).toHaveLength(0)
+      })
+
+      it('draws the kebab of a desktop row as an inline button', () => {
+        const ref = makeComponentRef([mk('Idle', 'IDLE')])
+        render(ref)
+
+        const row = rowOf(ref, 'Idle')
+        expect(row.querySelector('ds-kebab-menu button.ds-kebab__inline')).not.toBeNull()
+        expect(row.querySelector('ds-kebab-menu ds-icon-button')).toBeNull()
       })
 
       it('shows a collapsed parent the running status of its family, with its chevron', () => {
@@ -1026,7 +1063,9 @@ describe('CaseDrawerComponent', () => {
         const leaf = rowOf(ref, 'G')
         expect(leaf.querySelector('.case-tree-node__toggle')).toBeNull()
         expect(leaf.querySelector('.case-tree-node__toggle-slot')).toBeNull()
-        expect(leaf.classList).toContain('case-tree-node__row--leaf')
+        // No modifier either: the leaf pads like any row, the chevron hangs out of flow
+        expect(leaf.classList).not.toContain('case-tree-node__row--leaf')
+        expect(host(ref).querySelector('.case-tree-node__row--leaf')).toBeNull()
       })
 
       it('exposes the status as a text for assistive technologies, except IDLE', () => {

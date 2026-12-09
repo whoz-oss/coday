@@ -592,8 +592,9 @@ export class CaseDrawerComponent {
   protected readonly Status = CaseStatusEventStatusEnum
 
   /**
-   * Start of a row: chevron, glyph status, empty idle column. Expanded means the children are rendered under the
-   * row, which never happens in search mode (the list is flat there).
+   * What the row shows of the tree and the status: chevron, glyph status (shown at the end of the row, nothing for
+   * IDLE). Expanded means the children are rendered under the row, which never happens in search mode (the list is
+   * flat there).
    */
   protected rowLead(node: CaseTreeItem): CaseRowLead {
     return caseRowLead(node, !this.isSearchActive() && this.isExpanded(node.id))
@@ -683,13 +684,13 @@ export function rowGlyphStatus(
   return node.children.length && !expanded ? compactGlyphStatus(node) : node.status
 }
 
-/** What the start of an expanded-list row shows, before the title. */
+/** Tree and status shown by an expanded-list row: the chevron at the start, the glyph at the end. */
 export interface CaseRowLead {
   /** The row has a chevron (the case has children). A leaf has none and no placeholder. */
   toggle: boolean
-  /** Status of the glyph column: [rowGlyphStatus]. */
+  /** Status of the glyph: [rowGlyphStatus]. */
   status: string
-  /** False for IDLE: the column stays reserved but empty, so the title does not move on idle <-> running. */
+  /** False for IDLE: no glyph is rendered (no reserved column; the title start does not depend on it). */
   glyph: boolean
 }
 
