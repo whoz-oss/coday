@@ -55,6 +55,9 @@ class FakeAgentOsCases(private val journal: MutableList<String> = mutableListOf(
 
     /** The next N creations fail with a refusal (a 5xx on a creation is safe to repeat: the id is ours). */
     var openFailures = 0
+
+    /** Creations of these case ids are refused (a 5xx), whatever the counter says. */
+    val openRefused = mutableSetOf<String>()
     val openCalls = mutableListOf<String>()
     val availabilityChecks = mutableListOf<String>()
     val postAttempts = mutableListOf<Pair<String, String>>()
@@ -82,6 +85,7 @@ class FakeAgentOsCases(private val journal: MutableList<String> = mutableListOf(
         worktree: Boolean?,
     ) {
         openCalls += caseId
+        if (caseId in openRefused) throw AgentOsCaseException("AgentOS 503 on the creation of the case")
         if (openFailures > 0) {
             openFailures--
             throw AgentOsCaseException("AgentOS 503 on the creation of the case")

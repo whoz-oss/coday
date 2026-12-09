@@ -8,7 +8,9 @@ import io.whozoss.durable.agentos.AgentOsScheduler
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.domain.IncidentStatus
+import io.whozoss.durable.domain.PendingRotation
 import io.whozoss.durable.domain.PhaseStatus
+import io.whozoss.durable.domain.SupervisorCaseState
 import io.whozoss.durable.domain.ActionKind
 import io.whozoss.durable.domain.SupervisorWakeup
 import io.whozoss.durable.domain.Sweep
@@ -19,6 +21,7 @@ import io.whozoss.durable.domain.WatchMode
 import io.whozoss.durable.domain.WorkItem
 import io.whozoss.durable.domain.effectiveSupervisorWakeup
 import io.whozoss.durable.store.IncidentRepository
+import io.whozoss.durable.store.SupervisorCaseRepository
 import io.whozoss.durable.store.SweepRepository
 import io.whozoss.durable.store.WatchRepository
 import mu.KLogging
@@ -27,6 +30,9 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What the cockpit's Supervisor drawer reads and sends
@@ -136,6 +142,21 @@ data class SequencingAck(
  *
  * A supervisor AgentOS case (`durable.supervisor.agent`, else the architect agent) can be talked to from the drawer; it is advisory (it reads a bounded
  * digest of the state, never the tickets) and everything it is asked to do goes through the same commands the user has.
+ *
+ * **Renewal of the supervisor case.** The context of a case only grows, so when the last agent run used [DurableProperties.Rotation.contextRatio] of
+ * its model's window (or, when the case reports no metrics, [DurableProperties.Rotation.fallbackMaxEvents] events), the NEXT post goes to a new
+ * sub-case of the same parent (same namespace and owner) whose first message is a deterministic handoff ([SupervisorHandoff]). The old case is left
+ * intact. Which case is current is stored in [SupervisorCaseRepository] (the legacy deterministic id is generation 0). Rules:
+ * - never while the case is RUNNING / PENDING, nor while a question, confirmation or configuration plan is open, nor when its events cannot be read;
+ * - [resolveTarget] and [feed] only READ the pointer; the three writers (a free message, a sweep wakeup, a failure notice) resolve the pointer and post
+ *   under one lock per base case ([withBase]), never a global one;
+ * - the post to the new case is written ahead ([PendingRotation]) and a post whose outcome is unknown is NEVER repeated: the marker is looked for in the
+ *   new case, and while it is not found the renewal stays pending and the supervisor refuses new posts (explicit error). A refusal AgentOS made before
+ *   storing anything clears the pending state and may be retried. The pointer moves only once the post is confirmed or its marker found;
+ * - human answers (to a question or a confirmation) are never rotated: they go to the case where the prompt lives.
+ *
+ * The lock and the compare-and-set of the store protect ONE coday-durable instance (the shipped setup: embedded Neo4j). The CAS makes a second writer
+ * fail rather than overwrite, but nothing here claims safety across several instances posting at the same time.
  */
 @Service
 class RunSequencingService(
@@ -148,7 +169,17 @@ class RunSequencingService(
     private val directory: AgentOsDirectory? = null,
     private val scheduler: AgentOsScheduler? = null,
     private val settings: DurableSettingsService = DurableSettingsService(properties),
+    /** Without it the supervisor case is always the legacy deterministic one and is never renewed. */
+    private val caseStates: SupervisorCaseRepository? = null,
 ) {
+    private val rotation = properties.supervisor.rotation
+    private val baseLocks = ConcurrentHashMap<String, ReentrantLock>()
+
+    private val rotationEnabled: Boolean get() = caseStates != null && rotation.contextRatio > 0.0
+
+    /** Runs [block] holding the lock of ONE base supervisor case (the HTTP calls of its writers included, never a lock shared by all the cases). */
+    private fun <T> withBase(baseCaseId: String, block: () -> T): T = baseLocks.computeIfAbsent(baseCaseId) { ReentrantLock() }.withLock(block)
+
     private fun configuredAgent(): String? = settings.current().supervisorAgent.trim().ifEmpty { settings.current().defaultArchitectAgent.trim() }.ifEmpty { null }
     private fun configuredNamespaceId(): String? = settings.current().supervisorNamespaceId.trim().ifEmpty { null }
 
@@ -346,28 +377,35 @@ class RunSequencingService(
             if (sweep.id in wokenSweeps) return false
         }
         return runCatching {
-            ensureSupervisorHierarchy(resolved)
-            val existing = runCatching { cases.events(resolved.caseId, resolved.owner) }.getOrDefault(emptyList())
-            val isRunning = existing.lastOrNull { it.type == "CaseStatusEvent" }?.status == "RUNNING"
-            if (isRunning) {
-                logger.debug { "[Supervisor] Skip sweep wakeup for ${watch.name}: case ${resolved.caseId} is RUNNING" }
-                return false
-            }
-            if (hasOpenHumanPrompt(existing)) {
-                logger.debug { "[Supervisor] Skip sweep wakeup for ${watch.name}: case ${resolved.caseId} awaits user input" }
-                return false
-            }
-            if (existing.any { it.type == "MessageEvent" && marker in it.text }) {
-                synchronized(lock) { wokenSweeps.add(sweep.id) }
-                return false
-            }
             val prompt = buildSweepWakeupPrompt(watch, sweep, all, awaitingOrder, marker, resolved.agent)
-            cases.post(resolved.caseId, resolved.owner, prompt)
-            synchronized(lock) {
-                wokenSweeps.add(sweep.id)
-                if (wokenSweeps.size > MAX_WOKEN_SWEEPS) wokenSweeps.remove(wokenSweeps.first())
+            val posted = withBase(resolved.baseCaseId) {
+                // The gate reads the events of the CURRENT case; a case whose events cannot be read is skipped, never guessed.
+                postLocked(resolved, watch, prompt, rotate = true, dedupeKey = marker) { existing ->
+                    val status = existing.lastOrNull { it.type == "CaseStatusEvent" }?.status
+                    when {
+                        status == "RUNNING" || status == "PENDING" -> {
+                            logger.debug { "[Supervisor] Skip sweep wakeup for ${watch.name}: the supervisor case is $status" }
+                            false
+                        }
+                        hasOpenHumanPrompt(existing) -> {
+                            logger.debug { "[Supervisor] Skip sweep wakeup for ${watch.name}: the supervisor case awaits user input" }
+                            false
+                        }
+                        existing.any { it.type == "MessageEvent" && marker in it.text } -> {
+                            synchronized(lock) { wokenSweeps.add(sweep.id) }
+                            false
+                        }
+                        else -> true
+                    }
+                }
             }
-            true
+            if (posted) {
+                synchronized(lock) {
+                    wokenSweeps.add(sweep.id)
+                    if (wokenSweeps.size > MAX_WOKEN_SWEEPS) wokenSweeps.remove(wokenSweeps.first())
+                }
+            }
+            posted
         }.onFailure {
             logger.warn { "[Supervisor] Could not wake supervisor case after sweep ${sweep.id}: ${it.message}" }
         }.getOrDefault(false)
@@ -461,13 +499,9 @@ class RunSequencingService(
         }
         val resolved = resolveTarget(watch, watch.owner) ?: return
         runCatching {
-            ensureSupervisorHierarchy(resolved)
-            cases.post(
-                resolved.caseId,
-                resolved.owner,
-                "@${resolved.agent} [durable-supervisor-event] Factory workflow `${failedItem.workflowId}` for ticket **$key** (${failedItem.title ?: key}) just FAILED ($reasonText). " +
-                    "Briefly explain why it failed from this diagnostic (or inspect it if you have Factory tools) and tell the user whether they should retry it or check a blocker first.",
-            )
+            val text = "@${resolved.agent} [durable-supervisor-event] Factory workflow `${failedItem.workflowId}` for ticket **$key** (${failedItem.title ?: key}) just FAILED ($reasonText). " +
+                "Briefly explain why it failed from this diagnostic (or inspect it if you have Factory tools) and tell the user whether they should retry it or check a blocker first."
+            withBase(resolved.baseCaseId) { postLocked(resolved, watch, text, rotate = true, dedupeKey = text) }
         }.onFailure { logger.warn { "[Supervisor] Could not notify supervisor case of failed workflow ${failedItem.workflowId}: ${it.message}" } }
     }
 
@@ -629,23 +663,25 @@ class RunSequencingService(
             return SupervisorMessageResult(reply, applied = false, posted = false)
         }
         return try {
-            val caseId = resolved.caseId
-            ensureSupervisorHierarchy(resolved)
             val openPrompts = synchronized(lock) { casePromptsByKey[resolved.logKey].orEmpty() }
             val targetQuestionId = explicitAnswerId
                 ?: openPrompts.lastOrNull { it.kind == "QUESTION" }?.eventId
             val hasPendingConfirmation = openPrompts.any { it.kind == "CONFIRMATION" }
-            if (targetQuestionId != null) {
-                // Answer an open AgentOS QuestionEvent (`queryUser`): pass answerToEventId and raw text (no @mention / digest prefix).
-                cases.post(caseId, resolved.owner, text, answerToEventId = targetQuestionId)
-            } else if (hasPendingConfirmation) {
-                // Reply to an open AgentOS PendingConfirmationEvent: send raw user confirmation text (no digest wrapper that could confuse ConfirmationManager).
-                cases.post(caseId, resolved.owner, text)
-            } else {
-                if (whenBusy.equals("interrupt", ignoreCase = true) && busy(caseId, resolved.owner)) {
-                    runCatching { cases.kill(caseId, resolved.owner) }
+            withBase(resolved.baseCaseId) {
+                if (targetQuestionId != null) {
+                    // Answer an open AgentOS QuestionEvent (`queryUser`): answerToEventId and raw text (no @mention / digest prefix), never rotated.
+                    postLocked(resolved, watch, text, answerToEventId = targetQuestionId, rotate = false)
+                } else if (hasPendingConfirmation) {
+                    // Reply to an open PendingConfirmationEvent: raw confirmation text (no digest wrapper that could confuse ConfirmationManager), never rotated.
+                    postLocked(resolved, watch, text, rotate = false)
+                } else {
+                    if (whenBusy.equals("interrupt", ignoreCase = true)) {
+                        val current = currentCaseId(resolved)
+                        if (busy(current, resolved.owner)) runCatching { cases.kill(current, resolved.owner) }
+                    }
+                    // The key is the user's raw text: the digest in front of it changes from one call to the next.
+                    postLocked(resolved, watch, "@${resolved.agent} ${digest(watch)}\n\nUser: $text", rotate = true, dedupeKey = text)
                 }
-                cases.post(caseId, resolved.owner, "@${resolved.agent} ${digest(watch)}\n\nUser: $text")
             }
             // The message lives in the case now: the feed reads it back from there, with the agent's answer.
             SupervisorMessageResult("Sent to ${resolved.agent}.", applied = false, posted = true)
@@ -675,7 +711,10 @@ class RunSequencingService(
         val agent: String,
         val modelName: String,
         val availableModels: List<String>,
+        /** The CURRENT case: the base one, or the generation the store points to (read only, see [currentCaseId]). */
         val caseId: String,
+        /** The legacy deterministic case id (generation 0): the key of the store and of the lock. */
+        val baseCaseId: String,
         val caseTitle: String,
         val parentCaseId: String? = null,
         val parentCaseTitle: String? = null,
@@ -726,11 +765,13 @@ class RunSequencingService(
         } else {
             "coday-durable · All watches"
         }
-        val subCaseId = if (watch != null && configuredNamespaceId == null) {
+        val baseCaseId = if (watch != null && configuredNamespaceId == null) {
             caseIdOf(watch)
         } else {
             UUID.nameUUIDFromBytes("durable-supervisor-subcase|$ns|${effectiveWatch?.id ?: ALL}".toByteArray()).toString()
         }
+        // Pure read: a store that cannot be read shows the legacy case here; the writers never do that (they read the state strictly).
+        val subCaseId = runCatching { caseStates?.find(baseCaseId)?.caseId }.getOrNull() ?: baseCaseId
         val subCaseTitle = if (effectiveWatch != null) {
             "Supervisor · ${effectiveWatch.name}"
         } else {
@@ -744,6 +785,7 @@ class RunSequencingService(
             modelName = modelName,
             availableModels = models,
             caseId = subCaseId,
+            baseCaseId = baseCaseId,
             caseTitle = subCaseTitle,
             parentCaseId = parentCaseId,
             parentCaseTitle = parentCaseTitle,
@@ -817,6 +859,179 @@ class RunSequencingService(
                 val target = resolveOne(command.target, pool)
                 sequenceItem(target, emptyList(), incidents.findByWatch(target.watchId), null).message
             }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Renewal of the supervisor case (callers hold withBase(target.baseCaseId))
+    // ---------------------------------------------------------------------------------------
+
+    /** The stored state of the base case of [target]; read strictly (a store failure is an error, never the legacy case). */
+    private fun loadState(target: SupervisorTarget): SupervisorCaseState =
+        caseStates?.find(target.baseCaseId) ?: SupervisorCaseState(baseCaseId = target.baseCaseId, caseId = target.baseCaseId)
+
+    private fun currentCaseId(target: SupervisorTarget): String = loadState(target).caseId
+
+    /**
+     * Posts [content] to the current supervisor case, renewing the case first when [rotate] is true and it is due and allowed. Returns false only when
+     * [gate] (given the events of the current case) says not to post. Throws [AgentOsCaseException] when the post failed or its outcome is unknown.
+     */
+    private fun postLocked(
+        target0: SupervisorTarget,
+        watch: Watch?,
+        content: String,
+        answerToEventId: String? = null,
+        rotate: Boolean,
+        dedupeKey: String? = null,
+        gate: ((List<io.whozoss.durable.agentos.CaseEventView>) -> Boolean)? = null,
+    ): Boolean {
+        var state = loadState(target0)
+        val pendingBefore = state.pending
+        if (rotate && pendingBefore != null) {
+            state = settle(state, target0) ?: throw AgentOsCaseException(
+                "The supervisor is moving to a new case (${pendingBefore.newCaseId}) and its first post is not confirmed yet: nothing is sent until it is, to never duplicate it",
+                ambiguous = true,
+            )
+            // The renewal landed. If this call is the very request that triggered it (a retry after an error), it is already in the new case.
+            if (dedupeKey != null && dedupeKey == pendingBefore.triggerKey) return true
+        }
+        val target = target0.copy(caseId = state.caseId)
+        ensureSupervisorHierarchy(target)
+        val events = if (gate != null || (rotate && rotationEnabled)) runCatching { cases.events(target.caseId, target.owner) }.getOrNull() else null
+        if (gate != null && (events == null || !gate(events))) return false
+        if (rotate && rotationEnabled && events != null && state.pending == null &&
+            !SupervisorRotationPolicy.blocked(events) &&
+            SupervisorRotationPolicy.due(events, rotation.contextRatio, rotation.fallbackMaxEvents)
+        ) {
+            if (rotateAndPost(state, target, watch, events, content, dedupeKey)) return true
+        }
+        cases.post(target.caseId, target.owner, content, answerToEventId)
+        return true
+    }
+
+    /**
+     * Opens the next generation, writes the pending state, posts the handoff + [content] and moves the pointer. Returns false when nothing was emitted
+     * (the new case could not be opened, or the state could not be written): the caller then posts to the old case as if nothing happened.
+     */
+    private fun rotateAndPost(
+        state: SupervisorCaseState,
+        target: SupervisorTarget,
+        watch: Watch?,
+        events: List<io.whozoss.durable.agentos.CaseEventView>,
+        content: String,
+        dedupeKey: String?,
+    ): Boolean {
+        val generation = state.generation + 1
+        val newCaseId = SupervisorHandoff.generationCaseId(state.baseCaseId, generation)
+        val marker = SupervisorHandoff.marker(state.baseCaseId, generation)
+        val brief = SupervisorHandoff.build(
+            agent = target.agent,
+            marker = marker,
+            generation = generation,
+            watchLabel = watch?.let { "the watch \"${it.name}\" (watchId=${it.id})" } ?: "the FIX watches",
+            itemLines = handoffItemLines(watch),
+            humans = SupervisorHandoff.humanEntries(events),
+            previousCaseIds = state.previousCaseIds + state.caseId,
+            eventsWereCapped = events.size >= AgentOsCases.MAX_EVENTS,
+            inheritedHandoff = events.any { it.type == "MessageEvent" && SupervisorHandoff.PREFIX in it.text },
+            itemsChars = rotation.briefItemsChars,
+            humanChars = rotation.briefHumanChars,
+        )
+        val full = brief + content
+        try {
+            cases.open(target.namespaceId, target.owner, newCaseId, "${target.caseTitle} · ${generation + 1}", parentCaseId = target.parentCaseId)
+        } catch (e: AgentOsCaseException) {
+            logger.warn { "[Supervisor] Renewal skipped, the new case could not be opened: ${e.message}" }
+            return false
+        }
+        // Write-ahead: from here the post MAY exist, whatever happens next.
+        val pendingState = caseStates!!.save(
+            state.copy(
+                pending = PendingRotation(generation, newCaseId, marker, full, triggerKey = dedupeKey, createdAt = clock.instant()),
+                updatedAt = clock.instant(),
+            ),
+        )
+        if (pendingState == null) {
+            logger.warn { "[Supervisor] Renewal skipped, the supervisor case state changed concurrently" }
+            return false
+        }
+        try {
+            cases.post(newCaseId, target.owner, full)
+        } catch (e: AgentOsCaseException) {
+            if (!e.ambiguous) {
+                clearPending(pendingState)
+                throw e
+            }
+            // Unknown outcome: never post again. Look for the marker once; otherwise stay pending (settled by the next call).
+            val landed = runCatching { cases.events(newCaseId, target.owner) }.getOrNull()?.any { it.type == "MessageEvent" && marker in it.text } == true
+            if (!landed) throw e
+        }
+        commit(pendingState)
+        return true
+    }
+
+    /** Resolves a pending renewal: the new case holds the marker (the post landed) -> the pointer moves; otherwise null, nothing is posted again. */
+    private fun settle(state: SupervisorCaseState, target: SupervisorTarget): SupervisorCaseState? {
+        val pending = state.pending ?: return state
+        val events = try {
+            cases.open(target.namespaceId, target.owner, pending.newCaseId, "${target.caseTitle} · ${pending.toGeneration + 1}", parentCaseId = target.parentCaseId)
+            cases.events(pending.newCaseId, target.owner)
+        } catch (e: AgentOsCaseException) {
+            logger.warn { "[Supervisor] Pending renewal to ${pending.newCaseId} cannot be checked: ${e.message}" }
+            return null
+        }
+        if (events.none { it.type == "MessageEvent" && pending.marker in it.text }) return null
+        return commit(state)
+    }
+
+    /** Moves the pointer to the pending case (compare-and-set, re-read on conflict). */
+    private fun commit(state: SupervisorCaseState): SupervisorCaseState {
+        val store = caseStates!!
+        var current = state
+        repeat(3) {
+            val pending = current.pending ?: return current
+            val next = current.copy(
+                generation = pending.toGeneration, caseId = pending.newCaseId, previousCaseIds = current.previousCaseIds + current.caseId,
+                pending = null, updatedAt = clock.instant(),
+            )
+            store.save(next)?.let { return it }
+            current = store.find(state.baseCaseId) ?: return current
+        }
+        throw AgentOsCaseException("The supervisor case pointer could not be saved (concurrent change); it is retried at the next call", ambiguous = true)
+    }
+
+    /** AgentOS certainly refused the handoff: nothing exists in the new case, the renewal can be tried again. */
+    private fun clearPending(state: SupervisorCaseState) {
+        val store = caseStates!!
+        var current = state
+        repeat(3) {
+            if (current.pending == null) return
+            if (store.save(current.copy(pending = null, updatedAt = clock.instant())) != null) return
+            current = store.find(state.baseCaseId) ?: return
+        }
+    }
+
+    /** One line per open item (never a ticket), with the decisions stored on it: the business state the new case starts from. All of them, the budget cuts. */
+    private fun handoffItemLines(watch: Watch?): List<String> {
+        val targetWatches = if (watch != null) listOf(watch) else watches.findAll().filter { it.actions.mode == WatchMode.FIX }.ifEmpty { watches.findAll() }
+        return targetWatches.flatMap { w ->
+            val all = incidents.findByWatch(w.id)
+            all.filter { it.status.open }
+                .sortedWith(compareByDescending<WorkItem> { it.impact }.thenBy { it.createdAt }.thenBy { it.id })
+                .map { item ->
+                    val state = RunSequencingState.of(item.attributes)
+                    val gate = RunSequencing.gate(item, all)
+                    buildString {
+                        append("- [${w.name}] ${RunSequencing.keyOf(item)} ${item.status}")
+                        item.workflowId?.let { append(" wf=$it") }
+                        item.pullRequestUrl?.let { append(" pr=$it") }
+                        if (gate.held) append(" HELD(${gate.note})")
+                        if (state?.manual == true) append(" DECIDED-BY-USER")
+                        state?.question?.takeIf { it.open }?.let { append(" OPEN-QUESTION(${it.id})") }
+                        state?.reason?.takeIf { it.isNotBlank() }?.let { append(" reason: ${it.take(160)}") }
+                        state?.footprint?.files?.take(3)?.takeIf { it.isNotEmpty() }?.let { append(" files: ${it.joinToString()}") }
+                    }
+                }
         }
     }
 

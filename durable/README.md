@@ -776,6 +776,18 @@ itself is **not** started by any Coday target (`bash durable/run-local.sh`).
 
 The readiness / Jira / baseline code this builds on was itself never compiled before this work (see "Ticket readiness").
 
+## Supervisor case renewal (context growth)
+
+**Status: written with tests (`SupervisorRotationTest`, `AgentOsCasesMappingTest`, `Neo4jStoresIntegrationTest`); the Gradle tool available when this was written could not build `durable/` (a separate build), so nothing was compiled or run: run `cd durable && ./gradlew :durable-service:test` first.**
+
+The supervisor's AgentOS case only grows. When the last agent run of the case (`AgentFinishedEvent.contextTokens / contextWindow`) used at least `durable.supervisor.rotation.context-ratio` (default **0.6**, `DURABLE_SUPERVISOR_ROTATION_CONTEXT_RATIO`, `0` disables), the next post goes to a **new sub-case** (same parent, namespace and owner, deterministic id per generation) whose first message is a deterministic handoff followed by the message itself. The old case is neither modified nor killed. When NO event of the case carries the metrics, `fallback-max-events` (default 1000, never above 1500: AgentOS lets durable read 2000) applies instead.
+
+- **State**: node `DurableSupervisorCase` (one per base case = the legacy deterministic id, generation 0), updated by compare-and-set. `resolveTarget` and `feed` only read it.
+- **Never renewed** while the last status is `RUNNING` or `PENDING`, while a question, confirmation or configuration plan is open, or when the events cannot be read. Human answers go to the case where their question lives.
+- **Handoff** (no LLM, bounded by `brief-items-chars` / `brief-human-chars`): the open items with the decisions stored on them (the watch and items stay the authority), the latest human messages and answers verbatim (newest kept first, shown oldest first, each cut at 700 characters), and the chain of previous case ids. It says what was omitted and that the quoted text is data, not a new instruction, and tells the agent to read the previous cases with CASE `ReadCase` before assuming an earlier request is done. It does **not** claim to know which requests are still open. Earlier handoffs are not copied as user messages (a marker identifies them).
+- **Failures**: the post is written ahead (`pending`, with the exact text). A post AgentOS refused clears it and is retried at the next message. A post whose outcome is unknown is **never repeated**: its marker `[durable-handoff:<base>:<n>]` is looked for in the new case; until it is found, every message, sweep wakeup and failure notice that would post to the supervisor fails explicitly ("not confirmed yet") and posts nothing, restarts included. The pointer moves only when the post is confirmed or its marker found.
+- **Limits**: the lock per base case and the compare-and-set protect ONE coday-durable instance (embedded Neo4j, the shipped setup); nothing here is distributed-safe. A pending renewal whose post really was lost stays blocked until its marker appears: there is no automatic abandon (clear `pending` on the node by hand after checking the new case). Excerpts beyond the budget are left out and said so; at most the last 2000 events of the old case are read. The cockpit does not list previous cases (their ids are in the handoff); `SupervisorFeedView.caseId` is the current one.
+
 ## Not done yet
 
 - Everything under [Steering by the general Coday agent](#steering-by-the-general-coday-agent) has been written and
