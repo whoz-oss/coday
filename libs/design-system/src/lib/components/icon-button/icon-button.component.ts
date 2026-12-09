@@ -2,13 +2,17 @@ import { Component, EventEmitter, Input, Output, ChangeDetectionStrategy } from 
 import { MatIconButton } from '@angular/material/button'
 import { MatIcon } from '@angular/material/icon'
 
-export type IconButtonVariant = 'default' | 'primary' | 'danger'
+export type IconButtonVariant = 'default' | 'primary' | 'danger' | 'neutral' | 'filled'
 
 /**
  * WhozIconButton — a rounded Material icon button with variant support.
  *
  * Encapsulates mat-icon-button + mat-icon with design-system styling.
  * Contextual animations (pulse, gradient shift...) remain the host's responsibility.
+ *
+ * The `neutral` and `filled` variants are the composer toolbar controls: round, fixed size (36px, 40px on a
+ * coarse pointer), outlined icon font, no hover scale. `neutral` is a quiet tinted button, `filled` is the single
+ * accent-filled primary action of a toolbar.
  *
  * CSS contract: relies on --color-primary, --color-error, --color-text-secondary,
  * --color-text-inverse, --color-bg-hover from the host theme.
@@ -17,6 +21,8 @@ export type IconButtonVariant = 'default' | 'primary' | 'danger'
  * <whoz-icon-button icon="send" variant="primary" title="Send" (action)="send()" />
  * <whoz-icon-button icon="stop" variant="danger" title="Stop" (action)="stop()" />
  * <whoz-icon-button icon="mic" [disabled]="isRecording" (action)="toggle()" />
+ * <ds-icon-button icon="attach_file" variant="neutral" title="Attach files" (action)="attach()" />
+ * <ds-icon-button icon="arrow_upward" variant="filled" title="Send" (action)="send()" />
  */
 @Component({
   selector: 'ds-icon-button',
@@ -24,6 +30,7 @@ export type IconButtonVariant = 'default' | 'primary' | 'danger'
   templateUrl: './icon-button.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './icon-button.component.scss',
+  host: { '[class.ds-icon-button--round]': 'isRound' },
 })
 export class IconButtonComponent {
   @Input({ required: true }) icon!: string
@@ -34,6 +41,15 @@ export class IconButtonComponent {
   @Input() inputTrack: string | null = null
 
   @Output() action = new EventEmitter<void>()
+
+  /** Round toolbar variants use the outlined icon font; an empty font set keeps the registry default. */
+  protected get iconFontSet(): string {
+    return this.isRound ? 'material-icons-outlined' : ''
+  }
+
+  get isRound(): boolean {
+    return this.variant === 'neutral' || this.variant === 'filled'
+  }
 
   protected onClick(): void {
     // Guard needed: Angular Material's mat-icon-button emits click events even
