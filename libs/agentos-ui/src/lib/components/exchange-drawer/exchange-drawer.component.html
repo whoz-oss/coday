@@ -152,7 +152,7 @@
                         [breadcrumb]="caseBreadcrumb()"
                         [scope]="CASE"
                         [canWrite]="canWriteCase()"
-                        (navigated)="onFolderOpen(CASE, $event)"
+                        (navigated)="onFolderOpen(CASE, $event.path, $event.archive)"
                         (moveDropped)="onMoveDropped($event)"
                         (filesDropped)="onFilesDropped($event)"
                       />
@@ -335,7 +335,7 @@
                         [breadcrumb]="namespaceBreadcrumb()"
                         [scope]="NAMESPACE"
                         [canWrite]="canWriteNamespace()"
-                        (navigated)="onFolderOpen(NAMESPACE, $event)"
+                        (navigated)="onFolderOpen(NAMESPACE, $event.path, $event.archive)"
                         (moveDropped)="onMoveDropped($event)"
                         (filesDropped)="onFilesDropped($event)"
                       />

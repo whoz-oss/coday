@@ -192,8 +192,8 @@ export class ExchangeDrawerComponent {
   readonly requestCleared = output<string>()
   /** Whether the viewer holds unsaved edits. */
   readonly dirtyChanged = output<boolean>()
-  /** A directory was opened, or a breadcrumb level was clicked. Empty path means the scope root. */
-  readonly folderOpened = output<{ scope: ExchangeScope; path: string }>()
+  /** A directory was opened, or a breadcrumb level was clicked. Empty path means the scope root (or archive root). */
+  readonly folderOpened = output<{ scope: ExchangeScope; path: string; archive?: string }>()
   readonly loadMoreRequested = output<ExchangeScope>()
   /** The user switched the order of a section's listing. */
   readonly sortChanged = output<{ scope: ExchangeScope; sort: ExchangeSortOrder }>()
@@ -699,8 +699,8 @@ export class ExchangeDrawerComponent {
     }
   }
 
-  protected onFolderOpen(scope: ExchangeScope, path: string): void {
-    this.folderOpened.emit({ scope, path })
+  protected onFolderOpen(scope: ExchangeScope, path: string, archive?: string): void {
+    this.folderOpened.emit(archive ? { scope, path, archive } : { scope, path })
   }
 
   /** Icon of the sort button: the current order. */
