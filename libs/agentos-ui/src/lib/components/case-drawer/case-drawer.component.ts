@@ -5,7 +5,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   ElementRef,
+  inject,
   input,
   output,
   signal,
@@ -16,7 +18,12 @@ import {
 import { NgTemplateOutlet } from '@angular/common'
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { Case, CaseRoleEnum, CaseStatusEventStatusEnum } from '@whoz-oss/agentos-api-client'
+import { ConfirmDialogComponent, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/design-system'
 import { CaseItemComponent, CaseListItem } from '../case-item/case-item.component'
+import { caseReference, parseCaseReference } from '../../services/case-reference.utils'
+import { COPY_FEEDBACK_MS, copyText } from '../../services/clipboard.utils'
+import { relativeTime } from '../../utils/relative-time'
+import { CaseVisibility, REVEAL_BATCH, visibleCases } from './case-visibility'
 
 /**
  * A case list item extended with a recursive children list (parent/child cases).
@@ -34,7 +41,13 @@ export interface CaseTreeItem extends CaseListItem {
    * included. Lets a collapsed parent row show that work is going on in its branch.
    */
   hasRunningDescendant: boolean
+  /** The case has an unread notification (its title is shown in bold). */
+  unread?: boolean
+  /** A case below this one, at any depth, is unread: shown on the row while its branch is collapsed. */
+  hasUnreadDescendant?: boolean
 }
+
+const NO_UNREAD: ReadonlySet<string> = new Set<string>()
 
 /**
  * CaseDrawerComponent — presentational drawer for the case list.
@@ -53,10 +66,17 @@ export interface CaseTreeItem extends CaseListItem {
  */
 @Component({
   selector: 'agentos-case-drawer',
-  imports: [NgTemplateOutlet, CaseStatusGlyphComponent, CaseGitBadgeComponent],
+  imports: [
+    NgTemplateOutlet,
+    CaseStatusGlyphComponent,
+    CaseGitBadgeComponent,
+    ConfirmDialogComponent,
+    KebabMenuComponent,
+  ],
   templateUrl: './case-drawer.component.html',
   styleUrl: './case-drawer.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.case-drawer--mobile]': 'mobile()' },
 })
 export class CaseDrawerComponent {
   readonly workspaces = input<Record<string, WorkspaceView>>({})
@@ -65,6 +85,16 @@ export class CaseDrawerComponent {
   readonly compact = input<boolean>(false)
   /** External filter query (from the sidebar search input). Overrides internal search when provided. */
   readonly filterQuery = input<string>('')
+  /** Ids of the cases with an unread notification: their title is shown in bold. */
+  readonly unreadCaseIds = input<ReadonlySet<string>>(NO_UNREAD)
+  /** Mobile drawer: star and kebab always visible, every other action in the kebab. */
+  readonly mobile = input<boolean>(false)
+  /** Start of the recency window. Null (default): no limit, every root is listed (menu mode, mobile switcher). */
+  readonly recencyWindowStart = input<Date | null>(null)
+  /** The section is the namespace of the URL: it always lists a floor of recent cases. */
+  readonly isActiveNamespace = input<boolean>(false)
+  /** "Show N more" clicks so far, owned by the parent. */
+  readonly revealedBatches = input<number>(0)
 
   readonly caseSelected = output<string>()
   readonly createRequested = output<void>()
@@ -73,6 +103,8 @@ export class CaseDrawerComponent {
   readonly killRequested = output<string>()
   readonly starToggled = output<{ id: string; starred: boolean }>()
   readonly renameRequested = output<{ id: string; title: string }>()
+  readonly showMoreRequested = output<void>()
+  readonly showLessRequested = output<void>()
 
   @ViewChild('caseRowTpl', { static: true }) caseRowTpl!: TemplateRef<{ node: CaseTreeItem; depth: number }>
 
@@ -89,10 +121,41 @@ export class CaseDrawerComponent {
    * Favorited cases are promoted to a "Pinned" group at the top;
    * remaining cases are grouped by recency (Today / Yesterday / Previous 7 days / Older).
    */
-  protected readonly rootItems = computed(() => {
-    const cases = this.cases()
-    const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
-    return promoteFavoritesAndGroup(buildTree(cases), modifiedAt)
+  protected readonly rootItems = computed(() =>
+    promoteFavoritesAndGroup(buildTree(this.cases(), this.unreadCaseIds()), this.modifiedAt())
+  )
+
+  /** Id → `modified ?? created`, the timestamp of the grouping, the ordering and the recency window. */
+  private readonly modifiedAt = computed(
+    () => new Map(this.cases().map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
+  )
+
+  /**
+   * The root cases the tree lists. Without a recency window every root is listed; with one, the rest waits behind the
+   * "Show N more" line. Search and the compact rail read [rootItems] and ignore the limit.
+   */
+  protected readonly limitedRoots = computed((): CaseVisibility<CaseTreeItem> => {
+    const windowStart = this.recencyWindowStart()
+    if (!windowStart) return { shown: this.rootItems(), hidden: [], latestHiddenAt: null }
+    return visibleCases(this.rootItems(), {
+      windowStart,
+      activeCaseId: this.activeCaseId(),
+      isActiveNamespace: this.isActiveNamespace(),
+      revealed: this.revealedBatches(),
+      modifiedAt: this.modifiedAt(),
+    })
+  })
+
+  /** Root cases left behind the "Show N more" line. */
+  protected readonly hiddenCount = computed(() => this.limitedRoots().hidden.length)
+
+  /** Cases the next "Show N more" click reveals. */
+  protected readonly nextBatchSize = computed(() => Math.min(REVEAL_BATCH, this.hiddenCount()))
+
+  /** When the most recent hidden case was last active, for a section that shows nothing else. */
+  protected readonly lastActivity = computed(() => {
+    const latest = this.limitedRoots().latestHiddenAt
+    return latest ? relativeTime(latest) : ''
   })
 
   /**
@@ -129,7 +192,7 @@ export class CaseDrawerComponent {
    * - root tree nodes otherwise
    */
   protected readonly displayItems = computed((): CaseTreeItem[] =>
-    this.isSearchActive() ? this.flatFilteredItems() : this.rootItems()
+    this.isSearchActive() ? this.flatFilteredItems() : this.limitedRoots().shown
   )
 
   /**
@@ -236,6 +299,7 @@ export class CaseDrawerComponent {
   private selectedForId: string | null = null
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.copyAnnouncementTimer))
     afterRenderEffect((onCleanup) => {
       const id = this.editingCaseId()
       if (!id) return
@@ -269,6 +333,11 @@ export class CaseDrawerComponent {
 
   protected isExpanded(id: string): boolean {
     return this.expandOverrides().get(id) ?? this.autoExpandedIds().has(id)
+  }
+
+  /** Whether a row's title is bold: the case is unread, or a case below it is while the branch is collapsed. */
+  protected isUnread(node: Pick<CaseTreeItem, 'id' | 'unread' | 'hasUnreadDescendant'>): boolean {
+    return !!node.unread || (!!node.hasUnreadDescendant && !this.isExpanded(node.id))
   }
 
   protected toggleExpand(event: Event, id: string): void {
@@ -381,28 +450,136 @@ export class CaseDrawerComponent {
     this.renameError.set(null)
   }
 
-  /**
-   * @internal Used by tests via component['menuItemsFor']
-   * Kept for backward-compat with existing specs.
-   */
-  protected menuItemsFor(node: CaseTreeItem): Array<{ key: string; label: string; variant?: string }> {
-    const items: Array<{ key: string; label: string; variant?: string }> = []
-    if (node.canStar) {
-      items.push({ key: 'star', label: node.favorite ? 'Remove from favorites' : 'Add to favorites' })
-    }
-    if (node.canDelete) {
-      items.push({ key: 'delete', label: 'Delete', variant: 'danger' })
-    }
-    return items
+  /** Case whose rename was chosen in the kebab menu, started once the menu has closed (see [onMenuClosed]). */
+  private pendingRename: CaseTreeItem | null = null
+
+  /** Stop or delete waiting for explicit confirmation from the mobile action menu. */
+  protected readonly pendingConfirm = signal<{ kind: 'stop' | 'delete'; id: string; name: string } | null>(null)
+
+  protected readonly pendingConfirmTitle = computed(() =>
+    this.pendingConfirm()?.kind === 'stop' ? 'Stop this case?' : 'Delete this case?'
+  )
+
+  protected readonly pendingConfirmMessage = computed(() => {
+    const pending = this.pendingConfirm()
+    if (!pending) return ''
+    return pending.kind === 'stop'
+      ? 'The agent will be stopped immediately. Any running sub-cases will also be terminated and the current turn will be lost. The case history and files are preserved — you can reopen the case afterwards.'
+      : `"${pending.name}" and its history will be deleted. This cannot be undone.`
+  })
+
+  protected readonly pendingConfirmLabel = computed(() =>
+    this.pendingConfirm()?.kind === 'stop' ? 'Stop case' : 'Delete case'
+  )
+
+  /** What a row offers, from the caller's rights, the case status and the display mode. */
+  protected rowActions(node: CaseTreeItem): CaseRowActions {
+    return caseRowActions(node, this.mobile())
   }
 
-  /**
-   * @internal Used by tests via component['onMenuAction']
-   * Kept for backward-compat with existing specs.
-   */
+  /** Entries of the kebab menu of a row, in display order. */
+  protected menuItemsFor(node: CaseTreeItem): KebabMenuItem[] {
+    const actions = this.rowActions(node).menu
+    const safe = actions.filter((action) => action !== 'stop' && action !== 'delete')
+    const danger = actions.filter((action) => action === 'stop' || action === 'delete')
+    const itemFor = (action: CaseRowAction): KebabMenuItem | null => {
+      if (action === 'star') {
+        return {
+          key: 'star',
+          label: node.favorite ? 'Remove from favorites' : 'Add to favorites',
+          icon: node.favorite ? 'star' : 'star_border',
+          track: 'CaseDrawer-star',
+        }
+      }
+      return MENU_ITEMS[action] ?? null
+    }
+    const safeItems = safe.map(itemFor).filter((item): item is KebabMenuItem => item !== null)
+    const dangerItems = danger.map(itemFor).filter((item): item is KebabMenuItem => item !== null)
+    const separator: KebabMenuItem[] =
+      this.mobile() && safeItems.length > 0 && dangerItems.length > 0
+        ? [{ key: 'sep', label: '', variant: 'separator' }]
+        : []
+    return [...safeItems, ...separator, ...dangerItems]
+  }
+
   protected onMenuAction(node: CaseTreeItem, action: string): void {
-    if (action === 'star' && node.canStar) this.onStarToggled(node)
-    if (action === 'delete') this.onDeleteRequested(node.id)
+    switch (action) {
+      case 'subCase':
+        if (node.canCreateSubCase) this.subCaseCreateRequested.emit(node.id)
+        break
+      case 'star':
+        if (this.mobile() && node.canStar) this.onStarToggled(node)
+        break
+      case 'rename':
+        // Not started here: the menu gives the focus back to its trigger when it closes, which would
+        // blur the editor at once and commit it. See [onMenuClosed].
+        if (node.canRename) this.pendingRename = node
+        break
+      case 'copyId':
+        this.copyCaseId(node.id)
+        break
+      case 'stop':
+        if (node.canDelete) {
+          if (this.mobile()) this.pendingConfirm.set({ kind: 'stop', id: node.id, name: node.name })
+          else this.askKill(node.id)
+        }
+        break
+      case 'delete':
+        if (node.canDelete) {
+          if (this.mobile()) this.pendingConfirm.set({ kind: 'delete', id: node.id, name: node.name })
+          else this.askDelete(node.id)
+        }
+        break
+    }
+  }
+
+  /** What the live region says about the last "Copy case ID": empty at rest, cleared after [COPY_FEEDBACK_MS]. */
+  protected readonly copyAnnouncement = signal('')
+  private copyAnnouncementTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** Copies the reference of a case (`agentos://case/<uuid>`), the one an agent or a message turns into a link. */
+  private copyCaseId(caseId: string): void {
+    void copyText(caseReference(caseId)).then((ok) => {
+      this.copyAnnouncement.set(ok ? 'Case ID copied' : 'Copy failed')
+      clearTimeout(this.copyAnnouncementTimer)
+      this.copyAnnouncementTimer = setTimeout(() => this.copyAnnouncement.set(''), COPY_FEEDBACK_MS)
+    })
+  }
+
+  /** The kebab menu closed, its focus restore included: a rename chosen in it can now open its editor. */
+  protected onMenuClosed(): void {
+    const node = this.pendingRename
+    this.pendingRename = null
+    if (node) this.startRename(node)
+  }
+
+  /** Opens the inline stop confirmation of a row, closing any delete confirmation. */
+  protected askKill(id: string): void {
+    this.expandedConfirmingDeleteId.set(null)
+    this.expandedConfirmingKillId.set(id)
+  }
+
+  /** Opens the inline delete confirmation of a row, closing any stop confirmation. */
+  protected askDelete(id: string): void {
+    this.expandedConfirmingKillId.set(null)
+    this.expandedConfirmingDeleteId.set(id)
+  }
+
+  /** Whether a row waits for the answer to a stop or delete confirmation. */
+  protected isConfirming(id: string): boolean {
+    return this.expandedConfirmingKillId() === id || this.expandedConfirmingDeleteId() === id
+  }
+
+  protected onConfirmPending(): void {
+    const pending = this.pendingConfirm()
+    this.pendingConfirm.set(null)
+    if (!pending) return
+    if (pending.kind === 'stop') this.onKillRequested(pending.id)
+    else this.onDeleteRequested(pending.id)
+  }
+
+  protected onCancelPending(): void {
+    this.pendingConfirm.set(null)
   }
 
   protected onStarToggled(item: CaseListItem): void {
@@ -414,13 +591,76 @@ export class CaseDrawerComponent {
   // Exposed to the template for use in @switch / [class] bindings
   protected readonly Status = CaseStatusEventStatusEnum
 
-  /** Exposed to the template: whether a parent row shows the running spinner. */
-  protected readonly showsActivity = showsActivity
+  /**
+   * What the row shows of the tree and the status: chevron, glyph status (shown at the end of the row, nothing for
+   * IDLE). Expanded means the children are rendered under the row, which never happens in search mode (the list is
+   * flat there).
+   */
+  protected rowLead(node: CaseTreeItem): CaseRowLead {
+    return caseRowLead(node, !this.isSearchActive() && this.isExpanded(node.id))
+  }
 }
 
 /** Whether a row shows the running spinner: the case itself runs, or a case below it does. */
 export function showsActivity(node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant'>): boolean {
   return node.status === CaseStatusEventStatusEnum.RUNNING || node.hasRunningDescendant
+}
+
+export type CaseRowAction = 'subCase' | 'star' | 'rename' | 'copyId' | 'stop' | 'delete'
+
+export interface CaseRowActions {
+  /** Buttons of the inline bar, in display order (the kebab, when the menu is not empty, comes after them). */
+  bar: CaseRowAction[]
+  /** Entries of the kebab menu, in display order. */
+  menu: CaseRowAction[]
+}
+
+/**
+ * What a case row offers, from the caller's rights and the case status. The status only decides where Stop goes
+ * (bar when RUNNING on desktop) and whether it exists (never on KILLED / ERROR).
+ *
+ * Desktop: star, Stop (RUNNING only) and delete in the bar, the other actions in the menu. Mobile: every action in
+ * the menu so the row has one clear, consistently sized touch target. Copy case ID is in the menu of every row, whatever
+ * the rights of the caller: reading a case is enough to hand its reference to an agent.
+ */
+export function caseRowActions(
+  node: Pick<CaseTreeItem, 'status' | 'canStar' | 'canDelete' | 'canRename' | 'canCreateSubCase'>,
+  mobile: boolean
+): CaseRowActions {
+  const running = node.status === CaseStatusEventStatusEnum.RUNNING
+  const canStop =
+    node.canDelete &&
+    node.status !== CaseStatusEventStatusEnum.KILLED &&
+    node.status !== CaseStatusEventStatusEnum.ERROR
+
+  const bar: CaseRowAction[] = []
+  const menu: CaseRowAction[] = []
+  if (mobile) {
+    if (node.canCreateSubCase) menu.push('subCase')
+    if (node.canStar) menu.push('star')
+    if (node.canRename) menu.push('rename')
+    menu.push('copyId')
+    if (canStop) menu.push('stop')
+    if (node.canDelete) menu.push('delete')
+  } else {
+    if (node.canStar) bar.push('star')
+    if (canStop && running) bar.push('stop')
+    if (node.canDelete) bar.push('delete')
+    if (node.canCreateSubCase) menu.push('subCase')
+    if (node.canRename) menu.push('rename')
+    menu.push('copyId')
+    if (canStop && !running) menu.push('stop')
+  }
+  return { bar, menu }
+}
+
+/** Kebab entry of each action that can sit in the menu. */
+const MENU_ITEMS: Partial<Record<CaseRowAction, KebabMenuItem>> = {
+  subCase: { key: 'subCase', label: 'Create sub-case', icon: 'subdirectory_arrow_right', track: 'CaseDrawer-subCase' },
+  rename: { key: 'rename', label: 'Rename', icon: 'edit', track: 'CaseDrawer-rename' },
+  copyId: { key: 'copyId', label: 'Copy case ID', icon: 'content_copy', track: 'CaseDrawer-copyId' },
+  stop: { key: 'stop', label: 'Stop case', icon: 'cancel', variant: 'danger', track: 'CaseDrawer-stop' },
+  delete: { key: 'delete', label: 'Delete case', icon: 'delete', variant: 'danger', track: 'CaseDrawer-delete' },
 }
 
 /**
@@ -430,6 +670,36 @@ export function showsActivity(node: Pick<CaseTreeItem, 'status' | 'hasRunningDes
 export function compactGlyphStatus(node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant'>): string {
   const ended = node.status === CaseStatusEventStatusEnum.ERROR || node.status === CaseStatusEventStatusEnum.KILLED
   return !ended && showsActivity(node) ? CaseStatusEventStatusEnum.RUNNING : node.status
+}
+
+/**
+ * Status the glyph of an expanded-list row shows. A leaf, or a parent whose children are shown, shows its own
+ * status. A collapsed parent shows the status of its family, the compact rail rule: RUNNING while a case below it
+ * runs, unless the parent itself ended in ERROR or KILLED (those stay visible).
+ */
+export function rowGlyphStatus(
+  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children'>,
+  expanded: boolean
+): string {
+  return node.children.length && !expanded ? compactGlyphStatus(node) : node.status
+}
+
+/** Tree and status shown by an expanded-list row: the chevron at the start, the glyph at the end. */
+export interface CaseRowLead {
+  /** The row has a chevron (the case has children). A leaf has none and no placeholder. */
+  toggle: boolean
+  /** Status of the glyph: [rowGlyphStatus]. */
+  status: string
+  /** False for IDLE: no glyph is rendered (no reserved column; the title start does not depend on it). */
+  glyph: boolean
+}
+
+export function caseRowLead(
+  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children'>,
+  expanded: boolean
+): CaseRowLead {
+  const status = rowGlyphStatus(node, expanded)
+  return { toggle: node.children.length > 0, status, glyph: status !== CaseStatusEventStatusEnum.IDLE }
 }
 
 /** Longest title a user may set, matching the legacy thread rename input. */
@@ -468,7 +738,7 @@ function getInitials(name: string): string {
  * Build a tree of CaseTreeItem from a flat Case list, sorted newest first at every level.
  * Uses `modified` (falling back to `created`) so the list reflects recent activity.
  */
-function buildTree(cases: Case[]): CaseTreeItem[] {
+function buildTree(cases: Case[], unreadIds: ReadonlySet<string> = NO_UNREAD): CaseTreeItem[] {
   const allIds = new Set(cases.map((c) => c.id ?? ''))
   const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
 
@@ -481,6 +751,8 @@ function buildTree(cases: Case[]): CaseTreeItem[] {
     canCreateSubCase: !c.parentCaseId && c.role === CaseRoleEnum.ADMIN,
     children: [],
     hasRunningDescendant: false,
+    unread: unreadIds.has(c.id ?? ''),
+    hasUnreadDescendant: false,
   })
 
   const nodeMap = new Map<string, CaseTreeItem>()
@@ -507,7 +779,8 @@ function buildTree(cases: Case[]): CaseTreeItem[] {
         const hasRunningDescendant = children.some(
           (child) => child.status === CaseStatusEventStatusEnum.RUNNING || child.hasRunningDescendant
         )
-        return { ...item, children, hasRunningDescendant }
+        const hasUnreadDescendant = children.some((child) => child.unread || child.hasUnreadDescendant)
+        return { ...item, children, hasRunningDescendant, hasUnreadDescendant }
       })
 
   return sortDesc(roots)
@@ -578,17 +851,31 @@ function liftFavoriteSubtrees(node: CaseTreeItem, favorites: CaseTreeItem[]): Ca
 }
 
 /**
+ * Whether a case (its displayed name, id or summary) contains the query, case-insensitively. [lowerCaseQuery] is
+ * already lower-cased by the caller. Shared by the drawer search and the namespace sections filter, so both agree.
+ */
+export function caseMatchesQuery(
+  item: { name: string; id: string; summary?: string | null },
+  lowerCaseQuery: string
+): boolean {
+  // A pasted reference (`agentos://case/<uuid>`) finds the case by its id, like the bare id does.
+  const referenced = parseCaseReference(lowerCaseQuery)
+  if (referenced) return item.id.toLowerCase() === referenced
+  return (
+    item.name.toLowerCase().includes(lowerCaseQuery) ||
+    item.id.toLowerCase().includes(lowerCaseQuery) ||
+    (item.summary?.toLowerCase().includes(lowerCaseQuery) ?? false)
+  )
+}
+
+/**
  * Recursively collect all tree nodes (at any depth) whose name, id or summary
  * contains the given query string (case-insensitive).
  * Returns a flat list — hierarchy is not preserved in search results.
  */
 function collectMatching(nodes: CaseTreeItem[], query: string): CaseTreeItem[] {
   return nodes.reduce<CaseTreeItem[]>((acc, node) => {
-    const matches =
-      node.name.toLowerCase().includes(query) ||
-      node.id.toLowerCase().includes(query) ||
-      (node.summary?.toLowerCase().includes(query) ?? false)
-    if (matches) acc.push(node)
+    if (caseMatchesQuery(node, query)) acc.push(node)
     if (node.children.length) acc.push(...collectMatching(node.children, query))
     return acc
   }, [])

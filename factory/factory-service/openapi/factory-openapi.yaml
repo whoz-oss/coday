@@ -394,7 +394,7 @@ paths:
     post:
       tags:
       - workstream-service
-      summary: Request a governed retry of a blocked step.
+      summary: Request a governed retry of a failed step.
       operationId: requestRetryWorkstreamService
       parameters:
       - name: namespaceId
@@ -405,6 +405,11 @@ paths:
       - name: workflowId
         in: path
         required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: false
         schema:
           type: string
       requestBody:
@@ -572,6 +577,60 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+  /api/factory/workflows/{workflowId}/steps/{stepId}/sub-case-retries:
+    post:
+      tags:
+      - workflows
+      summary: Retry a CONTEXT_TOO_LARGE step in a new sub-case.
+      operationId: retryFailedStepInSubCaseWorkflow
+      parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: stepId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        description: Client-chosen key making the command replay-safe (1 to 128 characters).
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FailedStepRetryRequestDto"
+        required: true
+      responses:
+        "201":
+          description: Sub-case retry created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+        "200":
+          description: Idempotent replay of an identical sub-case retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+        "400":
+          description: INVALID_REQUEST
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: "Refused, see error.code and error.details.reason"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows/{workflowId}/steps/{stepId}/research-resumptions:
     post:
       tags:
@@ -652,7 +711,7 @@ paths:
     post:
       tags:
       - workflows
-      summary: Retry a failed agent step as a new attempt of the same run and case.
+      summary: Retry a failed agent or code step as a new execution of the same run.
       operationId: retryFailedStepWorkflow
       parameters:
       - name: workflowId
@@ -679,7 +738,7 @@ paths:
         required: true
       responses:
         "201":
-          description: "Retry created: the step re-runs as the returned attempt."
+          description: "Retry created: the step is queued for another execution."
           content:
             application/json:
               schema:
@@ -692,17 +751,19 @@ paths:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
         "400":
           description: "INVALID_REQUEST (unknown field, context over 4000 characters,\
-            \ missing Idempotency-Key, repository root not resolvable)"
+            \ additionalContext on a code step, missing Idempotency-Key, repository\
+            \ root not resolvable)"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: "REVISION_CONFLICT, IDEMPOTENCY_KEY_COLLISION, INTERACTION_STALE\
-            \ (run still active, step not failed, attempt not finished or without\
-            \ frozen context), ACTION_NOT_ALLOWED (not an agent step, outcome-managed\
-            \ run or parent Run fragment) or WORKFLOW_SEALED (completed or cancelled\
-            \ run)"
+            \ (run still active, step not failed, stale execution or attempt, no frozen\
+            \ context), ACTION_NOT_ALLOWED (human step, parent Run fragment, CONTEXT_TOO_LARGE,\
+            \ exhausted correction budget, business FAIL or red CI routed by fail.return,\
+            \ branch preparation or automatic oracle) or WORKFLOW_SEALED (completed\
+            \ or cancelled run)"
           content:
             application/json:
               schema:
@@ -1598,6 +1659,55 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+  /api/factory/workflows/{workflowId}/correction-decisions:
+    post:
+      tags:
+      - workflows
+      summary: Decide an exhausted correction budget.
+      operationId: decideCorrectionWorkflow
+      parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CorrectionDecisionRequestDto"
+        required: true
+      responses:
+        "200":
+          description: Decision recorded or idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeObject"
+        "400":
+          description: INVALID_REQUEST
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: INTERACTION_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: "REVISION_CONFLICT, IDEMPOTENCY_KEY_COLLISION, INTERACTION_STALE,\
+            \ ACTION_NOT_ALLOWED or WORKFLOW_SEALED"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows/{workflowId}/continue:
     post:
       tags:
@@ -2531,6 +2641,11 @@ paths:
         required: false
         schema:
           type: string
+      - name: includeCaseCosts
+        in: query
+        required: false
+        schema:
+          type: boolean
       responses:
         "200":
           description: OK
@@ -2538,6 +2653,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+  /api/factory/workflows/{workflowId}/human-waits:
+    get:
+      tags:
+      - workflows
+      summary: "List the human-answer waits (AgentOS queryUser questions and their\
+        \ answers) of a workflow, for timeline observability."
+      operationId: listHumanWaitsWorkflow
+      parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: namespaceId
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeHumanWaitsResponseDto"
+        "503":
+          description: "HUMAN_WAITS_UNAVAILABLE: AgentOS case history could not be\
+            \ read"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/factory/workflows/{workflowId}/environment:
     get:
       tags:
@@ -2965,6 +3112,26 @@ components:
           $ref: "#/components/schemas/ErrorDetail"
       required:
       - error
+    FailedStepRetryRequestDto:
+      type: object
+      description: Retry of a failed agent step. No other field is accepted.
+      properties:
+        namespaceId:
+          type: string
+          description: Namespace of the workflow.
+        expectedRevision:
+          type: integer
+          format: int32
+          description: "Instance revision the retry is fenced on, as advertised by\
+            \ the `retry` allowed action."
+        additionalContext:
+          type: string
+          description: "Optional information for the agent. Absent, null and blank\
+            \ all mean none. At most 4000 characters after trimming."
+          maxLength: 4000
+      required:
+      - expectedRevision
+      - namespaceId
     OracleRunRequest:
       type: object
       properties:
@@ -3015,26 +3182,6 @@ components:
       - status
       - stepId
       - workflowId
-    FailedStepRetryRequestDto:
-      type: object
-      description: Retry of a failed agent step. No other field is accepted.
-      properties:
-        namespaceId:
-          type: string
-          description: Namespace of the workflow.
-        expectedRevision:
-          type: integer
-          format: int32
-          description: "Instance revision the retry is fenced on, as advertised by\
-            \ the `retry` allowed action."
-        additionalContext:
-          type: string
-          description: "Optional information for the agent. Absent, null and blank\
-            \ all mean none. At most 4000 characters after trimming."
-          maxLength: 4000
-      required:
-      - expectedRevision
-      - namespaceId
     AgentContinuationRequestDto:
       type: object
       description: Continuation of an agent paused at its iteration limit. No other
@@ -3196,6 +3343,31 @@ components:
         data: {}
       required:
       - data
+    CorrectionDecisionRequestDto:
+      type: object
+      description: Human decision on an exhausted correction budget
+      properties:
+        namespaceId:
+          type: string
+        interactionId:
+          type: string
+        expectedRevision:
+          type: integer
+          format: int32
+        decision:
+          type: string
+          enum:
+          - continue_correction
+          - stop_correction
+          - recheck_ci
+        guidance:
+          type: string
+          maxLength: 4000
+      required:
+      - decision
+      - expectedRevision
+      - interactionId
+      - namespaceId
     DependencyChangeDto:
       type: object
       properties:
@@ -3860,6 +4032,72 @@ components:
       - recentChanges
       - sourceRevision
       - workstreamId
+    HumanWaitDto:
+      type: object
+      properties:
+        questionEventId:
+          type: string
+        caseId:
+          type: string
+        attemptId:
+          type: string
+        attemptNumber:
+          type: integer
+          format: int32
+        stepId:
+          type: string
+        executionId:
+          type: string
+        agentName:
+          type: string
+        questionType:
+          type: string
+        question:
+          type: string
+        startedAt:
+          type: string
+        endedAt:
+          type: string
+        state:
+          type: string
+          enum:
+          - waiting
+          - answered
+          - interrupted
+        answerEventId:
+          type: string
+      required:
+      - agentName
+      - attemptId
+      - attemptNumber
+      - caseId
+      - question
+      - questionEventId
+      - questionType
+      - startedAt
+      - state
+      - stepId
+    HumanWaitsResponseDto:
+      type: object
+      properties:
+        waits:
+          type: array
+          items:
+            $ref: "#/components/schemas/HumanWaitDto"
+        unreadableCaseIds:
+          type: array
+          items:
+            type: string
+      required:
+      - unreadableCaseIds
+      - waits
+    WorkflowDataEnvelopeHumanWaitsResponseDto:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/HumanWaitsResponseDto"
+      required:
+      - data
     DurableAgentAttemptDto:
       type: object
       properties:
@@ -3985,6 +4223,8 @@ components:
         label:
           type: string
         pauseEventId:
+          type: string
+        stepKind:
           type: string
       required:
       - expectedRevision

@@ -17,14 +17,19 @@ import {
   showErrorDialog,
   parseDeepLink,
   navigateToDeepLink,
+  checkForUpdate,
+  downloadInstaller,
+  parseUpdateChannel,
+  installerAssetName,
 } from '@coday/desktop-core'
 
-const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron') as {
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron') as {
   app: App & { isQuitting?: boolean }
   BrowserWindow: typeof import('electron').BrowserWindow
   dialog: typeof import('electron').dialog
   ipcMain: typeof import('electron').ipcMain
   Menu: typeof import('electron').Menu
+  shell: typeof import('electron').shell
 }
 const { join } = require('path') as typeof import('path')
 const fs = require('fs') as typeof import('fs')
@@ -51,6 +56,11 @@ let serverUrl: string | null = null
 let pendingDeepLink: string | null = null
 let storageHandlersRegistered = false
 let isInitializing = false
+let updateInProgress = false
+let autoUpdateCheckScheduled = false
+
+// Delay of the silent update check after the main window is shown
+const AUTO_UPDATE_CHECK_DELAY_MS = 5000
 
 // ---------------------------------------------------------------------------
 // Logger init
@@ -91,7 +101,14 @@ function setupApplicationMenu(): void {
   const template = isMac
     ? macMenuTemplate(editMenu, viewMenu)
     : [
-        { label: 'File', submenu: [{ role: 'quit', label: 'Exit' }] },
+        {
+          label: 'File',
+          submenu: [
+            { label: 'Check for Updates…', click: () => void runUpdateCheck(true) },
+            { type: 'separator' },
+            { role: 'quit', label: 'Exit' },
+          ],
+        },
         editMenu,
         viewMenu,
         {
@@ -114,6 +131,7 @@ function macMenuTemplate(editMenu: object, viewMenu: object): object[] {
       label: 'Coday',
       submenu: [
         { role: 'about', label: 'About Coday' },
+        { label: 'Check for Updates…', click: () => void runUpdateCheck(true) },
         { type: 'separator' },
         { role: 'services', label: 'Services' },
         { type: 'separator' },
@@ -136,6 +154,107 @@ function macMenuTemplate(editMenu: object, viewMenu: object): object[] {
       ],
     },
   ]
+}
+
+// ---------------------------------------------------------------------------
+// Updates
+// ---------------------------------------------------------------------------
+
+async function showInfoDialog(message: string, detail?: string): Promise<void> {
+  const options = { type: 'info' as const, buttons: ['OK'], message, ...(detail ? { detail } : {}) }
+  if (mainWindow) {
+    await dialog.showMessageBox(mainWindow, options)
+  } else {
+    await dialog.showMessageBox(options)
+  }
+}
+
+/**
+ * Look for a newer installer of the running app's channel on GitHub releases and, on the user's confirmation,
+ * download it, open it and quit so the installer can replace the app.
+ * @param interactive true for the menu entry (always reports a result), false for the silent check at startup
+ *   (only reports when an update is found)
+ */
+async function runUpdateCheck(interactive: boolean): Promise<void> {
+  if (updateInProgress) {
+    log('INFO', 'Update check or download already in progress, ignoring')
+    return
+  }
+  updateInProgress = true
+
+  try {
+    if (!app.isPackaged) {
+      log('INFO', 'Unpackaged run, update check skipped')
+      if (interactive) await showInfoDialog('Updates are only available in the installed app')
+      return
+    }
+
+    const currentVersion = app.getVersion()
+    let update: Awaited<ReturnType<typeof checkForUpdate>>
+    try {
+      update = await checkForUpdate({ currentVersion })
+    } catch (error) {
+      log('ERROR', 'Update check failed:', error)
+      if (interactive) {
+        const message = error instanceof Error ? error.message : String(error)
+        showErrorDialog(dialog, 'Coday - Update', `Could not check for updates: ${message}`)
+      }
+      return
+    }
+
+    if (!update) {
+      if (interactive) {
+        const supported = parseUpdateChannel(currentVersion) && installerAssetName(process.platform, currentVersion)
+        await showInfoDialog(
+          supported ? `Coday ${currentVersion} is up to date.` : 'Updates are not available for this build.'
+        )
+      }
+      return
+    }
+
+    const options = {
+      type: 'info' as const,
+      buttons: ['Download and Install', 'Later'],
+      defaultId: 0,
+      cancelId: 1,
+      message: `Coday ${update.version} is available`,
+      detail: `You have ${currentVersion}. The installer will be downloaded to your Downloads folder, then Coday will quit to let it run.`,
+    }
+    const { response } = mainWindow
+      ? await dialog.showMessageBox(mainWindow, options)
+      : await dialog.showMessageBox(options)
+    if (response !== 0) {
+      log('INFO', 'Update postponed by the user')
+      return
+    }
+
+    let file: string
+    mainWindow?.setProgressBar(2)
+    try {
+      file = await downloadInstaller({
+        url: update.downloadUrl,
+        destPath: join(app.getPath('downloads'), update.assetName),
+      })
+    } catch (error) {
+      log('ERROR', 'Installer download failed:', error)
+      const message = error instanceof Error ? error.message : String(error)
+      showErrorDialog(dialog, 'Coday - Update', `Download failed: ${message}`)
+      return
+    } finally {
+      mainWindow?.setProgressBar(-1)
+    }
+
+    const openError = await shell.openPath(file)
+    if (openError) {
+      log('ERROR', 'Could not open the installer:', openError)
+      showErrorDialog(dialog, 'Coday - Update', `Could not open the installer (${file}): ${openError}`)
+      return
+    }
+    log('INFO', 'Installer opened, quitting to let it run:', file)
+    app.quit()
+  } finally {
+    updateInProgress = false
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -219,6 +338,14 @@ function createWindow(): void {
 
   // Setup menu after window is created
   setupApplicationMenu()
+
+  // Silent update check, once per launch (not again when the macOS window is recreated)
+  if (!autoUpdateCheckScheduled) {
+    autoUpdateCheckScheduled = true
+    mainWindow.once('ready-to-show', () => {
+      setTimeout(() => void runUpdateCheck(false), AUTO_UPDATE_CHECK_DELAY_MS)
+    })
+  }
 
   mainWindow.on('closed', () => {
     log('INFO', 'Main window closed')

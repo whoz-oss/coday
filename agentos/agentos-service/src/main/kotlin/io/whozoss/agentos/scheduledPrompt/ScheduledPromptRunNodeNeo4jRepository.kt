@@ -52,12 +52,16 @@ interface ScheduledPromptRunNodeNeo4jRepository : Neo4jRepository<ScheduledPromp
      *
      * SKIPPED runs represent slots that fired but overlapped with an active run —
      * the slot still occurred and counts toward the occurrence quota.
+     *
+     * MANUAL runs ("run now") are excluded: they never consume the occurrence quota. Nodes written
+     * before the trigger existed have no value and count as SCHEDULE.
      */
     @Query(
         $$"""
         MATCH (r:ScheduledPromptRun)
         WHERE r.scheduledPromptId = $scheduledPromptId
         AND r.scheduledFor >= $startInstant
+        AND coalesce(r.trigger, 'SCHEDULE') <> 'MANUAL'
         RETURN count(r)
         """,
     )

@@ -472,7 +472,7 @@ class ScheduledPromptExecutor(
                 defaultTitle = scheduledPrompt.name,
                 preferredLanguage = preferredLanguage,
                 namespaceId = namespaceId,
-                userExternalId = user.externalId,
+                userId = userRun.userId,
             )
 
         return UserRunContext(
@@ -659,7 +659,7 @@ class ScheduledPromptExecutor(
         defaultTitle: String,
         preferredLanguage: String?,
         namespaceId: UUID,
-        userExternalId: String,
+        userId: UUID,
     ): Pair<String, String> {
         val needsTranslation =
             preferredLanguage != null &&
@@ -675,12 +675,12 @@ class ScheduledPromptExecutor(
                     )
                 }.onSuccess {
                     logger.info {
-                        "[Executor] Prompt translated for user=$userExternalId" +
+                        "[Executor] Prompt translated for user=$userId" +
                             " (promptId=${prompt.id})"
                     }
                 }.onFailure { e ->
                     logger.warn(e) {
-                        "[Executor] Prompt translation failed for user=$userExternalId" +
+                        "[Executor] Prompt translation failed for user=$userId" +
                             " (promptId=${prompt.id})" +
                             " — using original content and title"
                     }

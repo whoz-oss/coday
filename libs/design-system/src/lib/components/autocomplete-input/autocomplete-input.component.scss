@@ -50,6 +50,18 @@
       cursor: not-allowed;
     }
   }
+
+  // Compact look of the side panels, close to their "Filter files…" field.
+  &--compact input {
+    padding: 6px 8px;
+    font-size: 12px;
+    border-radius: var(--radius-md, 0);
+    background: var(--color-bg, #f2f2f3);
+
+    &:focus {
+      box-shadow: none;
+    }
+  }
 }
 
 .autocomplete-dropdown {

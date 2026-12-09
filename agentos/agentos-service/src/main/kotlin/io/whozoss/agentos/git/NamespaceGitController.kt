@@ -54,11 +54,20 @@ class NamespaceGitController(
                 // A stored-but-unusable association must still be visible in the screen that can
                 // repair it, so report it rather than failing the whole page.
                 logger.warn(e) { "Namespace $namespaceId has an unusable Git association" }
-                return NamespaceGitResource(associated = true, checkoutStatus = RepositoryCheckoutStatus.FAILED,
-                    checkoutFailureReason = "Cannot load the saved Git association. Retry before changing its settings.")
+                return NamespaceGitResource(
+                    associated = true,
+                    checkoutStatus = RepositoryCheckoutStatus.FAILED,
+                    checkoutFailureReason = "Cannot load the saved Git association. Retry before changing its settings.",
+                )
             } ?: return NamespaceGitResource(associated = false)
 
         val checkout = checkoutService.findByNamespaceId(namespaceId)
+        // What the saved expressions resolve to now, for the admin screen. Pure computation, no filesystem
+        // access, and only when a Git root is set: reading never depends on the host, like the other fields.
+        val locations =
+            settings.gitRootPath?.let {
+                GitWorkspaceLocations.resolveOrNull(it, settings.worktreesPath, namespaceService.findById(namespaceId)?.configPath)
+            }
         return NamespaceGitResource(
             associated = true,
             repositoryUrl = settings.repositoryUrl,
@@ -67,6 +76,10 @@ class NamespaceGitController(
             serviceAuthSettingId = settings.serviceAuthSettingId,
             autoWorktreeForRootCases = settings.autoWorktreeForRootCases,
             setupCommand = settings.setupCommand,
+            gitRootPath = settings.gitRootPath,
+            worktreesPath = settings.worktreesPath,
+            resolvedGitRootPath = locations?.gitRoot?.toString(),
+            resolvedWorktreesPath = locations?.worktreesRoot?.toString(),
             checkoutStatus = checkout?.status,
             checkoutFailureReason = checkout?.failureReason,
             lastFetchedAt = checkout?.lastFetchedAt,
@@ -77,7 +90,9 @@ class NamespaceGitController(
      * Associate a repository, or update the existing association.
      *
      * Idempotent by namespace: there is at most one association, so this creates it or edits it in
-     * place. Values are validated server-side before anything is stored.
+     * place. Values are validated server-side before anything is stored: the shape here and in the
+     * settings factory, the rest (locations, remote, checkout) by [GitRepositoryConfigPolicy] on the
+     * `unsecuredCreate` / `unsecuredUpdate` below, which go through the same policies as the generic CRUD.
      */
     @PutMapping(
         "/api/namespaces/{namespaceId}/git",
@@ -115,6 +130,13 @@ class NamespaceGitController(
                     request.setupCommand?.trim()?.takeIf { it.isNotEmpty() }?.let {
                         put(GitRepositoryIntegration.PARAM_SETUP_COMMAND, it)
                     }
+                    // Stored as entered (trimmed): the expressions are the admin's, resolved only when used.
+                    request.gitRootPath?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                        put(GitRepositoryIntegration.PARAM_GIT_ROOT_PATH, it)
+                    }
+                    request.worktreesPath?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                        put(GitRepositoryIntegration.PARAM_WORKTREES_PATH, it)
+                    }
                 },
             )
 
@@ -133,7 +155,7 @@ class NamespaceGitController(
             null -> integrationConfigService.unsecuredCreate(config)
             else -> integrationConfigService.unsecuredUpdate(config)
         }
-        logger.info { "Namespace $namespaceId associated with ${request.repositoryUrl}" }
+        logger.info { "Namespace $namespaceId associated with a repository" }
 
         return getAssociation(namespaceId)
     }

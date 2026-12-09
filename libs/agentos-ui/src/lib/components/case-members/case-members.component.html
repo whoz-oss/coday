@@ -1,32 +1,25 @@
-<div class="case-members">
-  <header class="case-members__header">
-    <h2 class="case-members__title">Share case</h2>
-    <button class="case-members__close" type="button" title="Close" (click)="cancel()">
-      <span class="material-icons" aria-hidden="true">close</span>
-    </button>
-  </header>
-
+<ds-side-panel icon="group" heading="Participants" closeLabel="Close participants panel" (closed)="cancel()">
   @if (isLoading()) {
     <p class="case-members__loading">Loading&hellip;</p>
   } @else {
-    <div class="case-members__body">
-      <fieldset class="case-members__section">
-        <legend class="case-members__label">
-          Members
-          <span class="case-members__label-hint">ADMIN or MEMBER</span>
-        </legend>
-
+    <div class="case-members__sections">
+      <ds-panel-section class="case-members__section" heading="Members" hint="ADMIN or MEMBER">
         @if (members().length === 0) {
           <p class="case-members__empty-hint">No members yet.</p>
         } @else {
           <ul class="case-members__members">
             @for (member of members(); track member.userId) {
-              <li
-                class="case-members__member"
-                [class.case-members__member--self]="member.userId === currentUserId()?.id"
-              >
+              <li class="case-members__member">
+                <span class="case-members__avatar" [style.--participant-hue]="hue(member.userId)" aria-hidden="true">
+                  <ds-avatar [src]="avatarOf(member.userId)" [initials]="initials(member.label)" />
+                </span>
                 <div class="case-members__member-info">
-                  <span class="case-members__member-name">{{ member.label }}</span>
+                  <span class="case-members__member-name"
+                    >{{ member.label }}
+                    @if (member.userId === currentUserId()?.id) {
+                      <span class="case-members__you">(you)</span>
+                    }
+                  </span>
                   @if (member.email && member.email !== member.label) {
                     <span class="case-members__member-email">{{ member.email }}</span>
                   }
@@ -46,12 +39,15 @@
                 }
                 @if (member.userId !== currentUserId()?.id) {
                   <button
+                    dsButton
+                    variant="icon-danger"
                     class="case-members__member-remove"
                     type="button"
                     [title]="'Remove ' + member.label"
+                    [attr.aria-label]="'Remove ' + member.label"
                     (click)="removeMember(member.userId)"
                   >
-                    &#215;
+                    <span class="material-icons" aria-hidden="true">close</span>
                   </button>
                 }
               </li>
@@ -64,24 +60,23 @@
         }
 
         <ds-autocomplete-input
+          appearance="compact"
           [dataSource]="memberDataSource"
           placeholder="Add a member…"
           (itemSelected)="onMemberSelected($event)"
         />
-      </fieldset>
+      </ds-panel-section>
 
-      <fieldset class="case-members__section">
-        <legend class="case-members__label">
-          Guests
-          <span class="case-members__label-hint">outside the namespace</span>
-        </legend>
-
+      <ds-panel-section class="case-members__section" heading="Guests" hint="outside the namespace">
         @if (guests().length === 0) {
           <p class="case-members__empty-hint">No guests.</p>
         } @else {
           <ul class="case-members__members case-members__guests">
             @for (guest of guests(); track guest.userId) {
               <li class="case-members__member">
+                <span class="case-members__avatar" [style.--participant-hue]="hue(guest.userId)" aria-hidden="true">
+                  <ds-avatar [src]="avatarOf(guest.userId)" [initials]="initials(guest.label)" />
+                </span>
                 <div class="case-members__member-info">
                   <span class="case-members__member-name">{{ guest.label }}</span>
                   @if (guest.email && guest.email !== guest.label) {
@@ -90,12 +85,15 @@
                 </div>
                 <span class="case-members__member-role-badge">{{ guest.role | lowercase }}</span>
                 <button
+                  dsButton
+                  variant="icon-danger"
                   class="case-members__member-remove"
                   type="button"
                   [title]="'Remove ' + guest.label"
+                  [attr.aria-label]="'Remove ' + guest.label"
                   (click)="removeMember(guest.userId)"
                 >
-                  &#215;
+                  <span class="material-icons" aria-hidden="true">close</span>
                 </button>
               </li>
             }
@@ -109,6 +107,7 @@
         }
 
         <ds-autocomplete-input
+          appearance="compact"
           [dataSource]="guestDataSource"
           placeholder="Invite someone outside the namespace…"
           (itemSelected)="onGuestPicked($event)"
@@ -119,30 +118,38 @@
             <ds-copy-button [text]="caseLink" title="Copy the link to this case" />
           </p>
         }
-      </fieldset>
+      </ds-panel-section>
 
-      <fieldset class="case-members__section">
-        <legend class="case-members__label">
-          Agents
-          <span class="case-members__label-hint">listening to the discussion</span>
-        </legend>
-
+      <ds-panel-section class="case-members__section" heading="Agents" hint="listening to the discussion">
         @if (selectedAgents().length === 0) {
           <p class="case-members__empty-hint">No agents invited.</p>
         } @else {
           <ul class="case-members__members case-members__agents">
             @for (agent of selectedAgents(); track agent.name) {
               <li class="case-members__member">
+                <span class="case-members__agent-avatar" aria-hidden="true">
+                  <span class="material-icons">smart_toy</span>
+                </span>
                 <div class="case-members__member-info">
                   <span class="case-members__member-name" [title]="'@' + agent.name">&#64;{{ agent.name }}</span>
+                  @if (!agent.description?.trim()) {
+                    <span
+                      class="case-members__agent-warning"
+                      title="The room judges when an agent should speak from its description: without one, it can only guess from the start of its instructions."
+                      >No description: may raise its hand at the wrong time</span
+                    >
+                  }
                 </div>
                 <button
+                  dsButton
+                  variant="icon-danger"
                   class="case-members__member-remove"
                   type="button"
                   [title]="'Remove ' + agent.name"
+                  [attr.aria-label]="'Remove ' + agent.name"
                   (click)="removeAgent(agent.name)"
                 >
-                  &#215;
+                  <span class="material-icons" aria-hidden="true">close</span>
                 </button>
               </li>
             }
@@ -159,31 +166,35 @@
         }
 
         <ds-autocomplete-input
+          appearance="compact"
           [dataSource]="agentDataSource"
           [disabled]="agentLimitReached()"
           placeholder="Invite an agent…"
           (itemSelected)="onAgentSelected($event)"
         />
-      </fieldset>
+      </ds-panel-section>
+    </div>
 
-      @if (errorMessage()) {
-        <p class="case-members__error">{{ errorMessage() }}</p>
-      }
+    @if (errorMessage()) {
+      <p class="case-members__error">{{ errorMessage() }}</p>
+    }
+  }
 
-      <div class="case-members__actions">
-        <button
-          class="case-members__btn case-members__btn--primary"
-          type="button"
-          [disabled]="isSubmitting() || wouldLockOutAdmins()"
-          (click)="submit()"
-        >
-          Save
-        </button>
-        <button class="case-members__btn" type="button" (click)="cancel()">Cancel</button>
-      </div>
+  @if (!isLoading()) {
+    <div panelFooter class="case-members__actions">
+      <button
+        dsButton
+        variant="primary"
+        type="button"
+        [disabled]="isSubmitting() || wouldLockOutAdmins()"
+        (click)="submit()"
+      >
+        Save
+      </button>
+      <button dsButton type="button" (click)="cancel()">Cancel</button>
     </div>
   }
-</div>
+</ds-side-panel>
 
 <ds-confirm-dialog
   [open]="confirmingGuest()"

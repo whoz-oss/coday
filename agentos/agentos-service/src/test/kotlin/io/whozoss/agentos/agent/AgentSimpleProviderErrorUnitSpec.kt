@@ -17,6 +17,7 @@ import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.tool.StandardTool
+import io.whozoss.agentos.usage.CostRunStopped
 import kotlinx.coroutines.flow.toList
 import org.springframework.ai.chat.client.ChatClient
 import org.springframework.ai.chat.prompt.Prompt
@@ -115,7 +116,9 @@ class AgentSimpleProviderErrorUnitSpec : StringSpec({
         // Must emit ErrorEvent (not WarnEvent) so the case lifecycle terminates correctly
         val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
         errorEvent shouldNotBe null
-        errorEvent!!.message shouldContain "AI provider"
+        errorEvent!!.errorCode shouldBe "PROVIDER_CLIENT_ERROR"
+        errorEvent.httpStatus shouldBe 400
+        errorEvent.message shouldContain "AI provider"
         errorEvent.message shouldContain "400 BAD_REQUEST"
         errorEvent.message shouldNotContain body
         errorEvent.message shouldNotContain "tools.9.custom.name"
@@ -184,6 +187,8 @@ class AgentSimpleProviderErrorUnitSpec : StringSpec({
         val errorEvent = events.filterIsInstance<ErrorEvent>().firstOrNull()
         errorEvent shouldNotBe null
         errorEvent!!.message shouldContain "AI provider"
+        errorEvent.errorCode shouldBe "PROVIDER_SERVER_ERROR"
+        errorEvent.httpStatus shouldBe 503
         errorEvent.message shouldContain "transient error"
         errorEvent.message shouldContain "503 SERVICE_UNAVAILABLE"
         errorEvent.message shouldNotContain body
@@ -263,6 +268,18 @@ class AgentSimpleProviderErrorUnitSpec : StringSpec({
     // -----------------------------------------------------------------------
     // Non-HTTP exception — must still produce WarnEvent (original behaviour)
     // -----------------------------------------------------------------------
+
+    "a wrapped streaming cost stop finishes the run without warning" {
+        val chatClient = failingChatClient(RuntimeException("wrapper", CostRunStopped()))
+
+        val events =
+            makeAgent(UUID.randomUUID(), chatClient)
+                .run(listOf(userMessage(UUID.randomUUID(), UUID.randomUUID())))
+                .toList()
+
+        events.last().shouldBeInstanceOf<AgentFinishedEvent>()
+        events.filterIsInstance<WarnEvent>() shouldBe emptyList<WarnEvent>()
+    }
 
     "streaming generic RuntimeException still produces WarnEvent (no regression)" {
         val namespaceId = UUID.randomUUID()

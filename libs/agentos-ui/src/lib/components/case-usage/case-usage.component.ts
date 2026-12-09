@@ -10,6 +10,9 @@ import { costParts, stackedSegments, thresholdRatio, tokenParts } from './usage-
 const WARNING_RATIO = 0.7
 /** Ratio of the context window from which its bar turns to an error. */
 const CONTEXT_CRITICAL_RATIO = 0.9
+/** Radius of the context ring, in the 18x18 viewBox of its svg. */
+const GAUGE_RADIUS = 7
+const GAUGE_CIRCUMFERENCE = 2 * Math.PI * GAUGE_RADIUS
 
 /** The three metrics of the strip, each one opens its own breakdown. */
 export type UsageMetric = 'cost' | 'tokens' | 'context'
@@ -23,7 +26,8 @@ export type UsageMetric = 'cost' | 'tokens' | 'context'
  * The cost is the one the threshold guards: the run since the last message of the user, delegated work included. Its
  * stacked bar splits that same cost; what the service could not attribute to a category is shown as `Other`.
  * The context is the one of the latest turn, derived by the chat from the events and passed in; without it (unknown
- * figures) the metric is left out.
+ * figures) the metric is left out. In the strip the Context metric carries a ring (decorative), and its popover the
+ * single bar (the meter).
  */
 @Component({
   selector: 'agentos-case-usage',
@@ -78,6 +82,11 @@ export class CaseUsageComponent {
     const ratio = this.costRatio() ?? 0
     return ratio >= 1 ? 'critical' : ratio >= WARNING_RATIO ? 'warning' : 'ok'
   })
+
+  protected readonly gaugeRadius = GAUGE_RADIUS
+  protected readonly gaugeCircumference = GAUGE_CIRCUMFERENCE
+  /** How much of the ring is left empty: the ring fills clockwise by the context ratio. */
+  protected readonly contextDashOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - (this.context()?.ratio ?? 0)))
 
   protected readonly contextPercent = computed(() => Math.round((this.context()?.ratio ?? 0) * 100))
   protected readonly contextLevel = computed<'ok' | 'warning' | 'critical'>(() => {

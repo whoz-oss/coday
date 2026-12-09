@@ -4,7 +4,6 @@ modelName: BIG
 integrations:
   FACTORY_WORKER:
   FILES:
-  FILES_NAMESPACE:
   FETCH:
   AI:
   MEMORY:

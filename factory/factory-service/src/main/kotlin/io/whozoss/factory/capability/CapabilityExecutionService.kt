@@ -7,6 +7,7 @@ import io.whozoss.factory.adapter.agentos.ObservationEscalationPolicy
 import io.whozoss.factory.adapter.agentos.TrustedCaseBinding
 import io.whozoss.factory.adapter.agentos.stepCaseTitle
 import io.whozoss.factory.adapter.agentos.rootCaseTitle
+import io.whozoss.factory.adapter.agentos.shortStepName
 import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
 import io.whozoss.factory.adapter.agentos.VerdictDeriver
@@ -58,6 +59,7 @@ import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
 import io.whozoss.factory.workflow.domain.WorkflowStepResponsibility
+import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
@@ -248,10 +250,14 @@ class CapabilityExecutionService(
         if (parentRunIdOf(instance) != null ||
             !projectedSteps(scope, namespaceId, workflowId).any { it.responsibility.kind == ResponsibilityKind.CODE } ||
             durableAgentAttemptService.findLatestForStep(scope, namespaceId, workflowId, step.id) != null) return
-        val entry = requireSingleEntryAgentStep(scope, namespaceId, workflowId)?.id
+        val entryStep = requireSingleEntryAgentStep(scope, namespaceId, workflowId)
+        val entry = entryStep?.id
         val family = resolveCaseFamily(scope, namespaceId, workflowId, step, entry)
+        // Same rule as the run title and the binding title (R7); the generic fallbacks only apply without any title.
+        val rootTitle = instance?.instance?.let { rootCaseTitle(it, entryStep?.name) }
+            ?: instance?.instance?.get("title") as? String ?: workflowId
         provisioning.ensureReady(scope, namespaceId, workflowId, requireNotNull(family.rootCaseId),
-            instance?.instance?.get("title") as? String ?: workflowId, resolveExternalUserId(scope, instance),
+            rootTitle, resolveExternalUserId(scope, instance),
             modelName = step.responsibility.model.takeIf { step.id == entry })
     }
 
@@ -409,10 +415,11 @@ class CapabilityExecutionService(
         repoRoot: Path,
     ): CapabilityExecution {
         val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)
+        val effectiveStep = resolveDynamicCodeVerificationStep(scope, namespaceId, workflowId, step)
         val parentRunId = parentRunIdOf(instance)
         // The CI check only reads `.git` files and calls GitHub: it never writes the worktree, so it must not take
         // the exclusive occupancy (a writer holding it would otherwise fail every poll).
-        val readOnlyCiCheck = step.responsibility.name == GITHUB_PR_CHECKS
+        val readOnlyCiCheck = effectiveStep.responsibility.name == GITHUB_PR_CHECKS
         val occupancyService = if (!readOnlyCiCheck && (parentRunId != null || hasAdoptedStandaloneWorkspace(scope, instance))) {
             worktreeExecutionOccupancyService
                 ?: error("Worktree execution occupancy service is required for parent Run code fragments")
@@ -440,8 +447,34 @@ class CapabilityExecutionService(
             )
         }
 
+        if (occupancy != null) {
+            val evidenceKey = "worktree-occupancy:$ownerId"
+            try {
+                newTransaction {
+                    val result = evidenceRepository.append(scope, namespaceId, workflowId, WorkflowEvidenceItem(
+                        evidenceId = UUID.randomUUID().toString(), namespaceId = namespaceId, workflowId = workflowId,
+                        stepId = step.id, kind = WORKTREE_OCCUPANCY_EVIDENCE_KIND, outcome = "acquired",
+                        source = mapOf("kind" to "factory-code-occupancy"),
+                        facts = mapOf(
+                            "stepId" to step.id,
+                            "executionId" to currentExecution(scope, namespaceId, workflowId, step.id)?.get("executionId"),
+                            "environmentId" to occupancy.environmentId,
+                            "resourceIdentity" to occupancy.resourceIdentity,
+                            "ownerKind" to occupancy.ownerKind,
+                            "ownerId" to occupancy.ownerId,
+                            "generation" to occupancy.generation,
+                        ).filterValues { it != null },
+                        idempotencyKey = evidenceKey, createdAt = null,
+                    ))
+                    check(result !is EvidenceAppendResult.Collision) { "TRUSTED_EVIDENCE_KEY_COLLISION: $evidenceKey" }
+                }
+            } catch (error: Exception) {
+                runCatching { occupancyService!!.release(occupancy) }.onFailure(error::addSuppressed)
+                throw error
+            }
+        }
+
         val modifiedFiles = acceptedFrontendModifiedFiles(scope, namespaceId, workflowId, step)
-        val effectiveStep = resolveDynamicCodeVerificationStep(scope, namespaceId, workflowId, step)
         val outcome = resolver.resolve(
             step = effectiveStep,
             repoRoot = repoRoot,
@@ -450,6 +483,7 @@ class CapabilityExecutionService(
             modifiedFiles = modifiedFiles,
             trustedTicket = trustedWorkflowTicket(scope, namespaceId, workflowId),
             tenantScope = scope,
+            ciContext = if (readOnlyCiCheck) io.whozoss.factory.ci.PullRequestChecksContext(namespaceId, instance?.rootCaseId, resolveExternalUserId(scope, instance)) else null,
         )
         val execution = when (outcome) {
             is CapabilityOutcome.CodeExecuted -> newTransaction { recordCode(scope, namespaceId, workflowId, step, outcome) }
@@ -485,6 +519,10 @@ class CapabilityExecutionService(
      * The resolved verification name is still strictly validated against the
      * target repository's `factory/verification.json` whitelist by [CapabilityResolver].
      */
+    /** The verification name actually dispatched after fragment input overrides. */
+    fun effectiveCodeVerificationName(scope: TenantScope, namespaceId: String, workflowId: String, step: WorkflowStepDefinition): String? =
+        resolveDynamicCodeVerificationStep(scope, namespaceId, workflowId, step).responsibility.name
+
     private fun resolveDynamicCodeVerificationStep(
         scope: TenantScope,
         namespaceId: String,
@@ -2145,6 +2183,14 @@ class CapabilityExecutionService(
                 "EXECUTION_GENERATION_FENCED"
             }
         }
+        // Short-circuit: a sub-case (parent set) never needs the entry-step lookup, which reads the repository and
+        // may throw on an ambiguous definition.
+        val entryStepOfWorkflow = if (reservation.parentCaseId == null) {
+            requireSingleEntryAgentStep(scope, namespaceId, workflowId)
+        } else {
+            null
+        }
+        val isRootCase = reservation.parentCaseId == null && step.id == entryStepOfWorkflow?.id
         val binding = TrustedCaseBinding(
             caseId = reservation.caseId,
             namespaceId = namespaceId,
@@ -2152,15 +2198,13 @@ class CapabilityExecutionService(
             // The entry-agent/root case retains its workflow title. Child cases
             // use the step label and persisted attempt number; recovery never
             // updates an existing AgentOS case.
-            title = if (reservation.parentCaseId == null && step.id == requireSingleEntryAgentStep(
-                    scope, namespaceId, workflowId,
-                )?.id
-            ) {
+            title = if (isRootCase) {
                 val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)?.instance
-                instance?.let { rootCaseTitle(it) }
+                instance?.let { rootCaseTitle(it, entryStepOfWorkflow?.name) }
             } else {
                 stepCaseTitle(stepLabel = step.name, attemptNumber = persistedAttempt.attemptNumber)
             },
+            stepTitleBase = if (isRootCase) null else shortStepName(step.name).takeIf { it.isNotBlank() },
             attemptId = reservation.attemptId,
             capabilityToken = reservation.capabilityToken,
             agentName = agentId,
@@ -3074,6 +3118,7 @@ class CapabilityExecutionService(
     }
 
     companion object {
+        const val WORKTREE_OCCUPANCY_EVIDENCE_KIND = "worktree-occupancy"
         /** Evidence kind carrying the durable, structured outputs of an agent step. */
         const val AGENT_RESULT_EVIDENCE_KIND = "agent-result"
         /** Evidence kind of the deterministic GitHub PR checks step. */
@@ -3149,6 +3194,7 @@ class CapabilityExecutionService(
 
         /** Resolver codes produced only while loading/validating the target manifest, before execute(). */
         private val PRE_SPAWN_CODE_REFUSALS = setOf(
+            CODE_WORKSPACE_NOT_MOUNTED,
             VERIFICATION_MANIFEST_MISSING,
             VERIFICATION_MANIFEST_INVALID,
             VERIFICATION_NOT_DECLARED,

@@ -9,7 +9,13 @@
     @if (isPlatformMode) {
       <ds-tag headerMeta variant="outline">Platform level</ds-tag>
     }
+    @if (configFile()) {
+      <agentos-config-file-tag headerMeta [file]="configFile()" />
+    }
   </ds-section-header>
+  @if (configFile()) {
+    <agentos-config-file-panel [file]="configFile()" noun="agent config" savingCreatesCopy (settled)="cancel()" />
+  }
 
   @if (isLoading()) {
     <p class="ds-hint">Loading&hellip;</p>
@@ -152,7 +158,14 @@
                   <span class="ds-meta">{{ row.config.integrationType }}</span>
                 }
               </label>
-              @if (row.enabled()) {
+              @if (row.enabled() && row.optedOut()) {
+                <p class="ds-hint ds-indent">
+                  No tools: this agent opts out of this integration, even when it is granted to every agent.
+                </p>
+                <div class="ds-indent">
+                  <button dsButton variant="ghost" type="button" (click)="allowTools(row)">Allow tools</button>
+                </div>
+              } @else if (row.enabled()) {
                 <input
                   dsControl
                   class="ds-indent"
@@ -206,7 +219,8 @@
       <ds-fieldset legend="Skills">
         <p class="ds-hint">
           Instruction bundles this agent can read on demand. Selecting at least one grants it the
-          <code>readSkill</code> and <code>readSkillResource</code> tools; selecting none grants neither.
+          <code>readSkill</code> and <code>readSkillResource</code> tools; selecting none grants neither. A skill adds
+          no integration or tool: give this agent, above, the integrations its skills rely on.
           @if (isPlatformMode) {
             A platform config can only list platform skills here: namespace skills are resolved per namespace when the
             agent runs.

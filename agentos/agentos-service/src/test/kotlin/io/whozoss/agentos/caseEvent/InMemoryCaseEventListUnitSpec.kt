@@ -232,6 +232,31 @@ class InMemoryCaseEventListUnitSpec :
             eventList.getAll() shouldBe listOf(event1, event3)
         }
 
+        "removeAll drops the given events wherever they stand and keeps the order of the others" {
+            val event1 = createMessageEvent(timestamp = Instant.ofEpochMilli(1000))
+            val event2 = createMessageEvent(timestamp = Instant.ofEpochMilli(2000))
+            val event3 = createMessageEvent(timestamp = Instant.ofEpochMilli(3000))
+            val event4 = createMessageEvent(timestamp = Instant.ofEpochMilli(4000))
+            val eventList = InMemoryCaseEventList(listOf(event1, event2, event3, event4))
+
+            eventList.removeAll(listOf(event2.id, event4.id)) shouldBe 2
+
+            eventList.getAll() shouldBe listOf(event1, event3)
+            eventList.getById(event2.id) shouldBe null
+            eventList.getById(event4.id) shouldBe null
+            eventList.getById(event3.id) shouldBe event3
+        }
+
+        "removeAll returns 0 and changes nothing for unknown events or an empty list" {
+            val event1 = createMessageEvent(timestamp = Instant.ofEpochMilli(1000))
+            val eventList = InMemoryCaseEventList(listOf(event1))
+
+            eventList.removeAll(listOf(UUID.randomUUID())) shouldBe 0
+            eventList.removeAll(emptyList()) shouldBe 0
+
+            eventList.getAll() shouldBe listOf(event1)
+        }
+
         "getById should be O(1) efficient" {
             val eventList = InMemoryCaseEventList()
 

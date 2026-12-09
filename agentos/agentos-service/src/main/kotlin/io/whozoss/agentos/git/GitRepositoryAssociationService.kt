@@ -29,17 +29,25 @@ class GitRepositoryAssociationService(
     fun findSettings(namespaceId: UUID): GitRepositorySettings? =
         activeConfig(namespaceId)?.let { gitRepoSettingsFactory.fromConfig(it, validateRemote = false) }
 
-    /** Whether the namespace equips each new root case. Reads that switch alone, never the other fields. */
-    fun automationEnabled(namespaceId: UUID): Boolean =
-        activeConfig(namespaceId)?.let { GitRepositoryIntegration.autoWorktree(it.parameters) } ?: false
+    /**
+     * What the namespace's settings mean for a new root case: [WorktreeAutomation.ENABLED] only when the
+     * switch is on **and** a Git root path is set. The switch (`autoWorktreeForRootCases`) stays as stored
+     * for the settings screen, but a worktree needs a Git root to be placed from and that has no default,
+     * so a namespace with the switch on and no Git root equips nothing ([WorktreeAutomation.MISSING_GIT_ROOT]).
+     * Reads the two raw parameters only, never the other fields, so a case creation never parses the rest.
+     */
+    fun worktreeAutomation(namespaceId: UUID): WorktreeAutomation =
+        activeConfig(namespaceId)?.let { GitRepositoryIntegration.worktreeAutomation(it.parameters) }
+            ?: WorktreeAutomation.DISABLED
 
     /**
      * Disabled automation must never make ordinary conversation creation depend on Git. The saved
-     * shape is parsed here. DNS and transport checks belong to actual Git execution.
+     * shape is parsed here. DNS and transport checks belong to actual Git execution. Null as well when
+     * automation is on without a Git root path: nothing can be equipped then ([worktreeAutomation]).
      */
     fun findAutomaticSettings(namespaceId: UUID): GitRepositorySettings? =
         activeConfig(namespaceId)
-            ?.takeIf { GitRepositoryIntegration.autoWorktree(it.parameters) }
+            ?.takeIf { GitRepositoryIntegration.worktreeAutomation(it.parameters) == WorktreeAutomation.ENABLED }
             ?.let { gitRepoSettingsFactory.fromConfig(it, validateRemote = false) }
 
     private fun activeConfig(namespaceId: UUID): IntegrationConfig? =

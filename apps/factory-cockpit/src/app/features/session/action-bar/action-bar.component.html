@@ -121,6 +121,64 @@
     </header>
 
     <div class="actions-body">
+      @for (group of correctionGroups(); track group.id) {
+        <div class="action-card correction-decision">
+          <div class="action-title">
+            <mat-icon aria-hidden="true">rule</mat-icon>
+            <span>Correction budget exhausted</span>
+          </div>
+          @if (correction(); as cycle) {
+            <p class="action-prompt">
+              Cycle {{ cycle.cycleNumber }} of {{ cycle.maxCycles }} · FAIL/NEEDS_RESEARCH from
+              {{ cycle.triggeringStepId }} returns to {{ cycle.returnTargetStepId }}
+            </p>
+          }
+          @if (correctionBlocker(group.actions[0]?.stepId); as label) {
+            <p class="action-prompt">{{ label }}</p>
+          }
+          @if (group.actions[0]; as first) {
+            <label class="context-label" [for]="'guidance-' + group.id"> Guidance for the next cycle (optional) </label>
+            <textarea
+              class="context-field"
+              [id]="'guidance-' + group.id"
+              [attr.maxlength]="guidanceMaxLength"
+              [attr.aria-describedby]="'guidance-help-' + group.id"
+              [disabled]="decidingCorrectionInteractionId() !== null"
+              [value]="draftFor(group.id)"
+              (input)="onGuidanceInput(group.id, $event)"
+            ></textarea>
+            <span class="context-help" [id]="'guidance-help-' + group.id">
+              {{ draftFor(group.id).length }} / {{ guidanceMaxLength }} characters
+            </span>
+            <div class="action-row">
+              @for (action of group.actions; track action.type) {
+                <button
+                  mat-stroked-button
+                  [class.sf-primary]="action.type === 'continue_correction'"
+                  [class.sf-secondary]="action.type === 'recheck_ci'"
+                  [class.sf-danger]="action.type === 'stop_correction'"
+                  [disabled]="decidingCorrectionInteractionId() !== null"
+                  (click)="requestCorrection(action)"
+                >
+                  {{ action.label }}
+                </button>
+              }
+            </div>
+            @if (correctionDecisionFeedback(); as feedback) {
+              @if (feedback.stepId === first.stepId) {
+                <p
+                  class="action-feedback"
+                  [class.action-feedback--conflict]="feedback.kind === 'conflict'"
+                  [class.action-feedback--error]="feedback.kind !== 'conflict'"
+                  role="alert"
+                >
+                  {{ feedback.message }}
+                </p>
+              }
+            }
+          }
+        </div>
+      }
       @if (agentQuestionsError(); as error) {
         <div class="action-card agent-question">
           <div class="action-title">
@@ -272,6 +330,48 @@
         </div>
       }
 
+      @for (action of codeRetryActions(); track action.stepId ?? $index) {
+        @if (action.stepId && action.expectedRevision !== undefined) {
+          <div class="action-card code-step-retry">
+            <div class="action-title">
+              <mat-icon aria-hidden="true">refresh</mat-icon>
+              <span>{{ action.label ?? 'Retry failed step' }}</span>
+            </div>
+            @if (codeRetryFailureCodes().get(action.stepId); as failureCode) {
+              <p class="sf-mono">{{ failureCode }}</p>
+            }
+            <p class="action-prompt sf-muted">
+              Reruns this code step alone in the same run. Upstream steps are not rerun; a polling step gets a new
+              30-minute window. If the previous run still holds the worktree, retrying releases it under your name: make
+              sure nothing from that run is still writing.
+            </p>
+            <div class="action-row">
+              <button
+                type="button"
+                mat-flat-button
+                class="sf-primary"
+                [disabled]="retryingStepId() !== null"
+                (click)="requestRetry(action, '')"
+              >
+                {{ retryingStepId() === action.stepId ? 'Retrying…' : 'Retry step' }}
+              </button>
+            </div>
+            @if (retryFeedback(); as feedback) {
+              @if (feedback.stepId === action.stepId) {
+                <p
+                  class="action-feedback"
+                  [class.action-feedback--conflict]="feedback.kind !== 'error'"
+                  [class.action-feedback--error]="feedback.kind === 'error'"
+                  role="alert"
+                >
+                  {{ feedback.message }}
+                </p>
+              }
+            }
+          </div>
+        }
+      }
+
       @for (action of retryActions(); track action.stepId ?? $index) {
         @if (action.stepId && action.expectedRevision !== undefined) {
           <sf-step-context-form
@@ -287,6 +387,29 @@
             [feedback]="retryFeedback()"
             (contextSubmitted)="requestRetry(action, $event)"
           />
+        }
+      }
+
+      @for (action of subCaseRetryActions(); track action.stepId ?? $index) {
+        @if (action.stepId && action.expectedRevision !== undefined) {
+          <sf-step-context-form
+            cardClass="sub-case-retry"
+            icon="call_split"
+            [stepId]="action.stepId"
+            [title]="action.label ?? 'Relaunch in new sub-case'"
+            help="The context of the previous attempt was too large. Starts a new attempt of this step in a new sub-case of the root case, with the same worktree and branch. The previous conversation is not carried over."
+            fieldLabel="Additional information (optional)"
+            submitLabel="Relaunch in new sub-case"
+            busyLabel="Relaunching…"
+            [inFlightStepId]="retryingStepId()"
+            [feedback]="retryFeedback()"
+            (contextSubmitted)="requestSubCaseRetry(action, $event)"
+          />
+          @if (action.caseId) {
+            <div class="action-row">
+              <a mat-stroked-button [href]="caseLink(action.caseId)">Open Case</a>
+            </div>
+          }
         }
       }
 

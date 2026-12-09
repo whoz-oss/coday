@@ -206,6 +206,108 @@ class DefaultAgentOsExecutionAdapterTest {
         server.verify()
     }
 
+    private fun subCaseBinding(title: String, base: String? = "Step B", parent: String? = "root-1", user: String? = "actor-1") =
+        TrustedCaseBinding(
+            caseId = "case-1",
+            attemptId = "attempt-2",
+            namespaceId = "ns-1",
+            parentCaseId = parent,
+            externalUserId = user,
+            title = title,
+            stepTitleBase = base,
+        )
+
+    private fun remoteCase(title: String, parent: String = "root-1") =
+        withSuccess(
+            """{"id":"case-1","namespaceId":"ns-1","parentCaseId":"$parent","title":"$title"}""",
+            MediaType.APPLICATION_JSON,
+        )
+
+    @Test
+    fun `a reused sub-case still titled with its step name is renamed once to the new attempt title`() {
+        for (current in listOf("Step B", "Step B #2")) {
+            val (adapter, server) = build()
+            server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(remoteCase(current))
+            server.expect(requestTo("$baseUrl/api/cases/case-1"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.method(org.springframework.http.HttpMethod.PUT))
+                .andExpect(header("X-External-User-Id", "actor-1"))
+                .andExpect(jsonPath("$.title").value("Step B #3"))
+                .andExpect(jsonPath("$.namespaceId").value("ns-1"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON))
+
+            val handle = adapter.createOrRecoverExecution(subCaseBinding("Step B #3"), "wf-1", "step-b")
+
+            assertThat(handle.recovered).isTrue()
+            server.verify()
+        }
+    }
+
+    @Test
+    fun `a reused sub-case already carrying the target title is not renamed`() {
+        val (adapter, server) = build()
+        server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(remoteCase("Step B #2"))
+
+        adapter.createOrRecoverExecution(subCaseBinding("Step B #2"), "wf-1", "step-b")
+
+        server.verify() // GET only: no PUT
+    }
+
+    @Test
+    fun `a sub-case renamed by hand or titled differently is never touched`() {
+        for (current in listOf("My notes", "Step B revisited", "Step B #x", "Step B #2 bis", "Other step #2")) {
+            val (adapter, server) = build()
+            server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(remoteCase(current))
+
+            adapter.createOrRecoverExecution(subCaseBinding("Step B #3"), "wf-1", "step-b")
+
+            server.verify()
+        }
+    }
+
+    @Test
+    fun `a root binding without step title base is never renamed`() {
+        val (adapter, server) = build()
+        server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(remoteCase("Step B", parent = ""))
+
+        adapter.createOrRecoverExecution(
+            subCaseBinding("Entry", base = null, parent = null),
+            "wf-1",
+            "step-a",
+        )
+
+        server.verify()
+    }
+
+    @Test
+    fun `a rename refused or failing never fails the turn`() {
+        for (failure in listOf(withStatus(HttpStatus.FORBIDDEN), withServerError())) {
+            val (adapter, server) = build()
+            server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(remoteCase("Step B"))
+            server.expect(requestTo("$baseUrl/api/cases/case-1"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.method(org.springframework.http.HttpMethod.PUT))
+                .andRespond(failure)
+
+            val handle = adapter.createOrRecoverExecution(subCaseBinding("Step B #2"), "wf-1", "step-b")
+
+            assertThat(handle).isEqualTo(CaseHandle("case-1", "ns-1", recovered = true))
+            server.verify()
+        }
+    }
+
+    @Test
+    fun `without a remote case the title travels in the creation POST and nothing is renamed`() {
+        val (adapter, server) = build()
+        server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(withStatus(HttpStatus.NOT_FOUND))
+        server.expect(requestTo("$baseUrl/api/cases"))
+            .andExpect(jsonPath("$.title").value("Step B #2"))
+            .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1","parentCaseId":"root-1"}""", MediaType.APPLICATION_JSON))
+
+        val handle = adapter.createOrRecoverExecution(subCaseBinding("Step B #2"), "wf-1", "step-b")
+
+        assertThat(handle.recovered).isFalse()
+        server.verify()
+    }
+
     @Test
     fun `parentCaseId is sent in the POST body when present`() {
         val (adapter, server) = build()
@@ -544,6 +646,28 @@ class DefaultAgentOsExecutionAdapterTest {
       {"id":"foreign","type":"CaseStatusEvent","status":"IDLE","caseId":"case-2","timestamp":"2026-01-01T00:00:02Z"},
       {"id":"fresh-idle","type":"CaseStatusEvent","status":"IDLE","caseId":"case-1","timestamp":"2026-01-01T00:00:03Z"}
     ]"""
+
+    @Test
+    fun `persistedEventsAs reads cold history as the reader and filters foreign and transient events`() {
+        val (adapter, server) = build()
+        server.expect(requestTo(eventsUrl)).andExpect(header("X-External-User-Id", "reader-1"))
+            .andRespond(withSuccess(persistedEventsJson, MediaType.APPLICATION_JSON))
+
+        assertThat(adapter.persistedEventsAs("case-1", "reader-1").map { it.eventId })
+            .containsExactly("old", "base", "fresh-run", "fresh-idle")
+        server.verify()
+    }
+
+    @Test
+    fun `persistedEventsAs surfaces a case access refusal`() {
+        val (adapter, server) = build()
+        server.expect(requestTo(eventsUrl)).andExpect(header("X-External-User-Id", "reader-1"))
+            .andRespond(withStatus(HttpStatus.FORBIDDEN))
+
+        assertThatThrownBy { adapter.persistedEventsAs("case-1", "reader-1") }
+            .isInstanceOf(org.springframework.web.client.HttpClientErrorException.Forbidden::class.java)
+        server.verify()
+    }
 
     @Test
     fun `persistedTurnEvents with a positioned baseline drops the covered, transient and foreign events`() {

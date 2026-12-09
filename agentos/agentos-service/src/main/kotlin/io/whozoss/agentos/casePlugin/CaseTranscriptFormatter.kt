@@ -11,6 +11,7 @@ import io.whozoss.agentos.sdk.caseEvent.ConfirmationResolvedEvent
 import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
 import io.whozoss.agentos.sdk.caseEvent.IntentionGeneratedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageDeletedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.PendingConfirmationEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
@@ -23,6 +24,7 @@ import io.whozoss.agentos.sdk.caseEvent.CaseUpdatedEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseEvent.SubCaseStartedEvent
 import io.whozoss.agentos.sdk.caseEvent.SubCaseFinishedEvent
+import java.util.UUID
 
 /**
  * Converts a list of [CaseEvent]s into a human-readable chronological transcript.
@@ -43,13 +45,18 @@ object CaseTranscriptFormatter {
     private const val TOOL_RESPONSE_MAX_CHARS = 2000
     private const val TRUNCATION_SUFFIX = "... [truncated]"
 
-    fun format(events: List<CaseEvent>, includesTechnicalEvents: Boolean): String {
-        val lines = events.mapNotNull { event ->
+    /** One rendered event of a transcript: the id of the event and its line, `[<timestamp>] <body>`. */
+    data class Entry(val eventId: UUID, val text: String)
+
+    /** The rendered events, in the order of [events], without those that [includesTechnicalEvents] hides. */
+    fun entries(events: List<CaseEvent>, includesTechnicalEvents: Boolean): List<Entry> =
+        events.mapNotNull { event ->
             val body = renderBody(event, includesTechnicalEvents) ?: return@mapNotNull null
-            "[${event.timestamp}] $body"
+            Entry(event.id, "[${event.timestamp}] $body")
         }
-        return lines.joinToString("\n")
-    }
+
+    fun format(events: List<CaseEvent>, includesTechnicalEvents: Boolean): String =
+        entries(events, includesTechnicalEvents).joinToString("\n") { it.text }
 
     private fun renderBody(event: CaseEvent, includesTechnicalEvents: Boolean): String? =
         when (event) {
@@ -108,6 +115,7 @@ object CaseTranscriptFormatter {
             is ThinkingEvent -> null
             is TextChunkEvent -> null
             is CaseUpdatedEvent -> null
+            is MessageDeletedEvent -> null
         }
 
     private fun renderContent(content: MessageContent): String =

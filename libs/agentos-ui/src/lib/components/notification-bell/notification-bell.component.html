@@ -40,35 +40,75 @@
     </div>
 
     <div class="notification-bell__list">
-      @for (view of views(); track view.item.id) {
-        <button
-          type="button"
-          class="notification-bell__item"
-          [class.notification-bell__item--unread]="view.unread"
-          (click)="select(view)"
-        >
-          <span class="notification-bell__dot" aria-hidden="true"></span>
-          <span class="notification-bell__item-body">
-            <span class="notification-bell__item-title">
-              {{ view.item.title }}
-              @if (view.unread) {
-                <span class="sr-only">(unread)</span>
+      @for (group of groups(); track group.key) {
+        <div class="notification-bell__group">
+          @if (group.title !== null) {
+            <div class="notification-bell__group-header">
+              <span class="notification-bell__group-title" [title]="group.title">{{ group.title }}</span>
+              @if (group.unreadCount > 0) {
+                <span class="notification-bell__group-count">{{ group.unreadCount }} unread</span>
               }
-            </span>
-            @if (view.caseTitle) {
-              <span class="notification-bell__item-case">{{ view.caseTitle }}</span>
-            }
-            <span class="notification-bell__item-meta">
-              @if (view.resolved) {
-                Resolved ·
-              }
-              @if (view.initiatorName) {
-                by {{ view.initiatorName }} ·
-              }
-              {{ view.when }}
-            </span>
-          </span>
-        </button>
+              <button
+                type="button"
+                class="notification-bell__group-open"
+                [attr.aria-label]="'Open case ' + group.title"
+                (click)="openCase(group)"
+              >
+                Open case
+              </button>
+              <button
+                type="button"
+                class="notification-bell__group-delete"
+                [attr.aria-label]="'Delete the notifications of ' + group.title"
+                title="Delete"
+                (click)="deleteGroup(group)"
+              >
+                <span class="material-icons" aria-hidden="true">delete</span>
+              </button>
+            </div>
+          }
+          @for (view of group.entries; track view.item.id) {
+            <div class="notification-bell__row">
+              <button
+                type="button"
+                class="notification-bell__item"
+                [class.notification-bell__item--unread]="view.unread"
+                (click)="select(view)"
+              >
+                <span class="notification-bell__dot" aria-hidden="true"></span>
+                <span class="notification-bell__item-body">
+                  <span class="notification-bell__item-title">
+                    {{ view.title }}
+                    @if (view.unread) {
+                      <span class="sr-only">(unread)</span>
+                    }
+                  </span>
+                  @if (view.detail) {
+                    <span class="notification-bell__item-detail">{{ view.detail }}</span>
+                  }
+                  @if (view.caseTitle && view.caseTitle !== group.title) {
+                    <span class="notification-bell__item-case">{{ view.caseTitle }}</span>
+                  }
+                  <span class="notification-bell__item-meta">
+                    @if (view.resolved) {
+                      Resolved ·
+                    }
+                    {{ view.when }}
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                class="notification-bell__item-delete"
+                [attr.aria-label]="'Delete notification ' + view.title"
+                title="Delete"
+                (click)="deleteEntry(view)"
+              >
+                <span class="material-icons" aria-hidden="true">delete</span>
+              </button>
+            </div>
+          }
+        </div>
       } @empty {
         @if (!loading()) {
           <p class="notification-bell__empty">No notifications.</p>
@@ -83,7 +123,7 @@
     </div>
 
     <div class="notification-bell__footer">
-      <a routerLink="/notifications" class="notification-bell__link" (click)="onPreferencesClick()">
+      <a routerLink="/user" class="notification-bell__link" (click)="onPreferencesClick()">
         Notification preferences
       </a>
     </div>

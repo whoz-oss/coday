@@ -15,13 +15,15 @@ import {
   untracked,
   viewChild,
 } from '@angular/core'
-import { ReasoningEffort } from '@whoz-oss/agentos-api-client'
+import { EffectiveSettings, ReasoningEffort } from '@whoz-oss/agentos-api-client'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
-import { EffortOption, effortLabel, effortOption } from '../composer-autocomplete/effort-command'
-import { AGENT_MODEL_CHOICE, ModelChoice, modelLabel } from '../composer-autocomplete/model-command'
+import { EffortOption, effortOption } from '../composer-autocomplete/effort-command'
+import { AGENT_MODEL_CHOICE, ModelChoice, sameModel } from '../composer-autocomplete/model-command'
 import { EffortAutocompleteComponent } from '../effort-autocomplete/effort-autocomplete.component'
 import { ModelAutocompleteComponent } from '../model-autocomplete/model-autocomplete.component'
-import { ModelEffortPopoverComponent, ModelEffortView } from '../model-effort-popover/model-effort-popover.component'
+import { ModelEffortPopoverComponent } from '../model-effort-popover/model-effort-popover.component'
+import { RecentModelsService } from '../../services/recent-models.service'
+import { chipText, chipView } from './effective-settings-label'
 
 /** Source of the id prefix of each instance. */
 let nextInstanceId = 0
@@ -45,33 +47,43 @@ const FOCUSABLE = 'button, input, select, textarea, [tabindex], [role="slider"],
  *
  * Shared by the case chat (where a choice is saved on the case) and the case home (where it is held until the
  * case is created): the host owns the sink, this component owns what the user sees. One chip, `<effort> · <model>`,
- * opens one popover (`agentos-model-effort-popover`): the effort on a stepped slider and, behind the model shown
- * under it, the list of models. The typed commands keep their own, inline, pickers: `/model` and `/effort` fill the
+ * opens one popover (`agentos-model-effort-popover`), a single keyboard-first surface: a search field (focused on
+ * opening), the list of models (the recent ones first, see [RecentModelsService]) and the effort on a stepped slider,
+ * which is greyed out when the model in use takes no effort. Choosing a model saves it, closes the popover and gives
+ * the focus back to the chip. The typed commands keep their own, inline, pickers: `/model` and `/effort` fill the
  * suggestions of the host's [ComposerAutocompleteService], which this component renders above the composer; the
  * picker components are exposed so that the host can hand them to `ComposerAutocompleteService.onKeydown`. The
  * popover follows the same gating and the same model list as the commands, read through that service, so that a
  * host enables both with the same two calls.
  *
- * Place it in the actions row of a composer: the host element generates no box, so the chip takes part in the row,
- * and the popover and the pickers are positioned against the composer (the nearest positioned ancestor), above it.
+ * Place it in the actions row of a composer: the host element generates no box, so the chip takes part in the row.
+ * The popover is anchored on the chip (it opens just above it, left-aligned); the pickers of the typed commands are
+ * positioned against the composer (the nearest positioned ancestor), above it.
  *
  * The effort is saved once the slider has rested for a moment ([EFFORT_COMMIT_DELAY_MS]), and at once when the
  * popover closes or this component is destroyed; until then the level of the slider is the one shown. The reset
  * button saves at once. A model is saved as soon as it is picked.
  *
+ * Effective settings: when the host gives [effective] (what the server resolves for the agent that answers the next
+ * message), the chip shows that model (its API name) and effort instead of "agent default", and a value the case did
+ * not choose is shown in italic, so that it reads as inherited rather than chosen. The effort is left out when the
+ * model takes none, and reads `auto` when the model keeps the provider's own level. The tooltip names the agent and the
+ * alias. Without [effective] (loading, or nothing resolves) the chip keeps its usual display. What the case stores does
+ * not change: Default stays a null model and a null effort.
+ *
  * Dismissal: while the popover or a picker is open, a pointerdown outside this component (its chip, popover and
- * pickers are inside) closes it, and so does Escape anywhere — in the models list of the popover it goes back to the
- * slider first. The textarea delegation of [ComposerAutocompleteService.onKeydown] only sees the keys typed in the
- * textarea, not those typed with the focus in the popover. The two document listeners are registered once, in the
- * capture phase, and return at once while nothing is open: the capture phase lets the Escape that closes a popover
- * be stopped before it reaches a surrounding drawer, and a permanent registration does not depend on when an effect
- * would run. They are registered outside the zone, so that a key or a click elsewhere does not trigger a change
- * detection; closing re-enters it. Clicking the chip of the open popover closes it, and so does the focus leaving
- * for something outside. Up to 600px wide the popover and the pickers are a bottom sheet over a backdrop.
+ * pickers are inside) closes it, and so does Escape anywhere, without changing the model. The textarea delegation of
+ * [ComposerAutocompleteService.onKeydown] only sees the keys typed in the textarea, not those typed with the focus in
+ * the popover. The two document listeners are registered once, in the capture phase, and return at once while nothing
+ * is open: the capture phase lets the Escape that closes a popover be stopped before it reaches a surrounding drawer,
+ * and a permanent registration does not depend on when an effect would run. They are registered outside the zone, so
+ * that a key or a click elsewhere does not trigger a change detection; closing re-enters it. Clicking the chip of the
+ * open popover closes it, and so does the focus leaving for something outside. Up to 600px wide the popover and the
+ * pickers are a bottom sheet over a backdrop.
  *
  * Accessibility: the chip is a button with `aria-haspopup="dialog"`, `aria-expanded` and, while open,
  * `aria-controls`; its accessible name contains the text it shows. ArrowDown, Enter and Space open the popover, and
- * the focus moves to the slider; Escape gives it back to the chip. A popover or picker opened by the `/model` or
+ * the focus moves to its search field; Escape gives it back to the chip. A popover or picker opened by the `/model` or
  * `/effort` command keeps the focus in the textarea, which owns the keyboard then.
  */
 @Component({
@@ -85,6 +97,7 @@ const FOCUSABLE = 'button, input, select, textarea, [tabindex], [role="slider"],
 })
 export class CaseSettingsComponent implements OnDestroy {
   protected readonly autocomplete = inject(ComposerAutocompleteService)
+  protected readonly recentModels = inject(RecentModelsService)
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef)
   private readonly document = inject(DOCUMENT)
   private readonly zone = inject(NgZone)
@@ -108,6 +121,9 @@ export class CaseSettingsComponent implements OnDestroy {
   /** Why the chip is inert, shown as its tooltip while it is disabled; null keeps the usual tooltip. */
   readonly disabledHint = input<string | null>(null)
 
+  /** What the server resolves for the agent that answers the next message; null while unknown. */
+  readonly effective = input<EffectiveSettings | null>(null)
+
   /** The entry picked as the model; null model = back to each agent's own. */
   readonly modelSelected = output<ModelChoice>()
 
@@ -119,7 +135,6 @@ export class CaseSettingsComponent implements OnDestroy {
   readonly effortPicker = viewChild(EffortAutocompleteComponent)
 
   private readonly chip = viewChild<ElementRef<HTMLButtonElement>>('chip')
-  private readonly popover = viewChild(ModelEffortPopoverComponent)
 
   // The inline pickers of the typed commands.
   protected readonly modelOpen = computed(() => this.autocomplete.modelSuggestions().length > 0)
@@ -128,8 +143,20 @@ export class CaseSettingsComponent implements OnDestroy {
 
   // The popover of the chip.
   protected readonly popoverOpen = signal(false)
-  protected readonly popoverView = signal<ModelEffortView>('effort')
   protected readonly popoverModels = signal<ModelChoice[]>([])
+
+  /**
+   * True when the model in use is known to take no reasoning effort (Anthropic, Gemini): the slider is inert. With
+   * Default, the model the agent will run on says it.
+   */
+  protected readonly effortDisabled = computed(() => {
+    const model = this.model()
+    if (model === null) return this.effective()?.effortApplies === false
+    return (
+      this.popoverModels().find((choice) => choice.model !== null && sameModel(choice.model, model))
+        ?.effortSupported === false
+    )
+  })
 
   /** Whatever dims the page on a phone: a popover or a picker. */
   protected readonly sheetOpen = computed(() => this.anyOpen() || this.popoverOpen())
@@ -142,9 +169,13 @@ export class CaseSettingsComponent implements OnDestroy {
   protected readonly pendingEffort = signal<ReasoningEffort | undefined>(undefined)
   protected readonly shownEffort = computed(() => this.pendingEffort() ?? this.effort())
 
-  protected readonly chipText = computed(() => `${effortLabel(this.shownEffort())} · ${modelLabel(this.model())}`)
+  protected readonly view = computed(() => chipView(this.model(), this.shownEffort(), this.effective()))
 
-  protected readonly chipTitle = computed(() => (this.disabled() ? this.disabledHint() : null) ?? DEFAULT_CHIP_TITLE)
+  protected readonly chipText = computed(() => chipText(this.view()))
+
+  protected readonly chipTitle = computed(
+    () => (this.disabled() ? this.disabledHint() : null) ?? this.view().title ?? DEFAULT_CHIP_TITLE
+  )
 
   private effortTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -182,7 +213,7 @@ export class CaseSettingsComponent implements OnDestroy {
   }
 
   /**
-   * Opens the popover on the slider, unless nothing can be changed now: the chip is disabled, or the host says
+   * Opens the popover on its search field, unless nothing can be changed now: the chip is disabled, or the host says
    * neither the effort nor the model can be saved (the gate of the typed commands).
    */
   private openPopover(): void {
@@ -193,7 +224,6 @@ export class CaseSettingsComponent implements OnDestroy {
     this.autocomplete.effortSuggestions.set([])
     // Read now, not reactively: the host's list may load late and is not a signal here.
     this.popoverModels.set(this.autocomplete.modelChoiceList())
-    this.popoverView.set('effort')
     this.popoverOpen.set(true)
   }
 
@@ -202,7 +232,6 @@ export class CaseSettingsComponent implements OnDestroy {
     if (!this.popoverOpen()) return
     this.flushEffort()
     this.popoverOpen.set(false)
-    this.popoverView.set('effort')
   }
 
   /**
@@ -257,10 +286,16 @@ export class CaseSettingsComponent implements OnDestroy {
     }, EFFORT_COMMIT_DELAY_MS)
   }
 
-  /** A model picked in the list; null = "Default", each agent's own. */
+  /**
+   * A model picked in the list; null = "Default", each agent's own. It is saved and remembered, the popover closes and
+   * the focus goes back to the chip (taken first: the field that has it goes away with the popover).
+   */
   protected onPopoverModel(model: string | null): void {
     const choice = this.popoverModels().find((candidate) => candidate.model === model)
     this.modelSelected.emit(choice ?? (model === null ? AGENT_MODEL_CHOICE : { model, label: model, description: '' }))
+    this.recentModels.record(model)
+    this.chip()?.nativeElement.focus()
+    this.closePopover()
   }
 
   /**
@@ -283,6 +318,7 @@ export class CaseSettingsComponent implements OnDestroy {
 
   protected onModelPicked(choice: ModelChoice): void {
     this.modelSelected.emit(choice)
+    this.recentModels.record(choice.model)
     this.restoreFocus()
   }
 
@@ -317,19 +353,12 @@ export class CaseSettingsComponent implements OnDestroy {
     this.zone.run(() => this.closePickers())
   }
 
-  /**
-   * Escape anywhere dismisses what is open, and gives the focus back to the chip. In the models list of the popover
-   * it only goes back to the slider.
-   */
+  /** Escape anywhere dismisses what is open, changes no model, and gives the focus back to the chip. */
   private onDocumentKeydown(event: KeyboardEvent): void {
     if (event.key !== 'Escape' || !this.sheetOpen()) return
     event.preventDefault()
     event.stopPropagation()
     const focusInside = this.host.nativeElement.contains(this.document.activeElement)
-    if (this.popoverOpen() && this.popoverView() === 'models') {
-      this.zone.run(() => this.popover()?.back())
-      return
-    }
     this.zone.run(() => this.closePickers())
     if (focusInside) this.chip()?.nativeElement.focus()
   }

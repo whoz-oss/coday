@@ -36,8 +36,8 @@ export class CaseContinuationControllerService extends BaseService {
   }
 
   /**
-   * Continue a case in another namespace
-   * POST /api/cases/{id}/continue: creates a new case in the target namespace that holds the conversation of this one as transcript.md and starts with a handoff message answered by the default agent of that namespace. The source case is not modified. 400 when the target is the namespace of the case, 403 without write access to the case, as a guest of it or without read access to the target, 404 for an unknown target namespace, 409 when caseId designates another case or, with includeFiles, when the files of the case are not available right now, 422 when the files to copy exceed the 50 MB limit (nothing is created). With includeFiles the files of the case (never repo/) are copied and listed in transcript.md.
+   * Continue a case in a new case
+   * POST /api/cases/{id}/continue: creates a new case in the target namespace (the namespace of the case or another one the caller can read) that holds the conversation of this one as transcript.md and starts with a handoff message answered by the default agent of that namespace. The source case is not modified. 400 for an invalid body, 403 without write access to the case, as a guest of it or without read access to the target, 404 for an unknown target namespace, 409 when caseId designates another case or, with includeFiles, when the files of the case are not available right now, 422 when the files to copy exceed the 50 MB limit (nothing is created). With includeFiles the files of the case (never repo/) are copied and listed in transcript.md.
    * @param id
    * @param continueCaseRequest
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.

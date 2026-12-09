@@ -23,7 +23,7 @@
   </div>
 
   <div dsDrawerContent class="case-chat__host">
-    <!-- ── Case header: glyph + title + status badge ─────────────────────── -->
+    <!-- ── Case header: glyph + title ─────────────────────── -->
     <header class="case-chat__header">
       @if (isEditing()) {
         <!-- ── Edit mode ── -->
@@ -58,89 +58,107 @@
         </div>
       } @else {
         <!-- ── View mode ── -->
+        @if (compactNav() && isPhone()) {
+          <!-- Phone: the case bar carries the way to the case list (the shell hides its own top bar while a case is open). -->
+          <span class="case-chat__header-nav-wrap">
+            <ds-icon-button
+              icon="menu"
+              variant="default"
+              class="case-chat__header-nav"
+              [title]="navUnread() ? 'Cases, unread notifications' : 'Cases'"
+              (action)="navRequested.emit()"
+            />
+            @if (navUnread()) {
+              <span class="case-chat__header-nav-dot" aria-hidden="true"></span>
+            }
+          </span>
+        }
         <!-- Title + status group — flex:1 pushes actions to the right -->
         <div class="case-chat__header-title-group">
-          <agentos-case-status-glyph [status]="caseStatus()" [size]="16" />
+          <span
+            class="case-chat__header-status"
+            role="img"
+            [attr.title]="statusLabel()"
+            [attr.aria-label]="statusLabel()"
+          >
+            <agentos-case-status-glyph [status]="caseStatus()" [size]="16" />
+          </span>
           <button type="button" class="case-chat__header-title" title="Edit title and cost limit" (click)="startEdit()">
             {{ activeCase()?.title ?? '' }}
           </button>
-          <span
-            class="case-chat__header-badge"
-            [class.case-chat__header-badge--running]="caseStatus() === CaseStatusEnum.RUNNING"
-            [class.case-chat__header-badge--error]="caseStatus() === CaseStatusEnum.ERROR"
-            [class.case-chat__header-badge--pending]="caseStatus() === CaseStatusEnum.PENDING"
-            [class.case-chat__header-badge--killed]="caseStatus() === CaseStatusEnum.KILLED"
-            >{{ caseStatus().toLowerCase() }}</span
-          >
-          @if (conversationMode(); as mode) {
-            <span
-              class="case-chat__header-mode"
-              [class.case-chat__header-mode--team]="mode === 'team'"
-              [class.case-chat__header-mode--room]="mode === 'room'"
-              [title]="conversationModeHint()"
-            >
-              <span class="material-icons" aria-hidden="true">{{
-                mode === 'team' ? 'groups' : mode === 'room' ? 'forum' : 'person'
-              }}</span>
-              {{ mode === 'team' ? 'Team' : mode === 'room' ? 'Room' : 'Solo' }}
-            </span>
-          }
-          @if (invitedAgents().length > 0) {
-            <!-- The agents listening to the discussion: the chip opens the Share case panel, where they are managed. -->
-            <button
-              type="button"
-              class="case-chat__header-agents"
-              [title]="invitedAgentsTitle()"
-              [attr.aria-label]="invitedAgentsTitle()"
-              [disabled]="isGuest()"
-              (click)="onInvitedAgentsClick()"
-            >
-              <span class="material-icons" aria-hidden="true">smart_toy</span>
-              {{ invitedAgents().length }}
-            </button>
-          }
-          @if (activeCase()?.runCostThreshold !== null && activeCase()?.runCostThreshold !== undefined) {
-            <span class="case-chat__header-cost-threshold" title="Run cost threshold">
-              max {{ activeCase()!.runCostThreshold }}
-            </span>
-          }
-        </div>
-
-        <!-- Who else has this shared case open right now: first of the icons, like a document editor's -->
-        @if (presentPeople().length > 0) {
-          <ul class="case-chat__presence" [attr.aria-label]="presenceTitle()" [title]="presenceTitle()">
-            @for (person of presentPeople(); track person.id) {
-              <li class="case-chat__presence-person" [style.--presence-hue]="person.hue" [title]="person.label">
-                <ds-avatar [src]="memberAvatars().get(person.id.toLowerCase()) ?? null" [initials]="person.initials" />
-              </li>
+          @if (!isPhone()) {
+            @if (invitedAgents().length > 0) {
+              <!-- The agents listening to the discussion: the chip opens the Participants panel, where they are managed. -->
+              <button
+                type="button"
+                class="case-chat__header-agents"
+                [title]="invitedAgentsTitle()"
+                [attr.aria-label]="invitedAgentsTitle()"
+                [disabled]="isGuest()"
+                (click)="onInvitedAgentsClick()"
+              >
+                <span class="material-icons" aria-hidden="true">smart_toy</span>
+                {{ invitedAgents().length }}
+              </button>
             }
-          </ul>
-        }
-
-        <!-- Exchange toggle -->
-        <div class="case-chat__header-exchange">
-          <ds-icon-button
-            icon="folder"
-            variant="default"
-            inputTrack="CaseChat-openFiles"
-            [title]="filesButtonTitle()"
-            (action)="openFilesPanel()"
-          />
-          @if ((changedFileCount() ?? 0) > 0 && !exchangeOpen()) {
-            <span class="case-chat__exchange-badge" aria-hidden="true">{{ changedFileCount() }}</span>
           }
         </div>
 
-        <!-- Share case: a guest cannot share, the case is not theirs to manage -->
-        @if (!isGuest()) {
-          <ds-icon-button icon="group_add" variant="default" title="Share case" (action)="openMembersPanel()" />
+        @if (!isPhone()) {
+          <!-- Who else has this shared case open right now: first of the icons, like a document editor's -->
+          @if (presentPeople().length > 0) {
+            <ul class="case-chat__presence" [attr.aria-label]="presenceTitle()" [title]="presenceTitle()">
+              @for (person of presentPeople(); track person.id) {
+                <li class="case-chat__presence-person" [style.--presence-hue]="person.hue" [title]="person.label">
+                  <ds-avatar
+                    [src]="memberAvatars().get(person.id.toLowerCase()) ?? null"
+                    [initials]="person.initials"
+                  />
+                </li>
+              }
+            </ul>
+          }
+
+          <!-- Exchange toggle -->
+          <div class="case-chat__header-exchange">
+            <ds-icon-button
+              icon="folder"
+              variant="default"
+              inputTrack="CaseChat-openFiles"
+              [title]="filesButtonTitle()"
+              (action)="openFilesPanel()"
+            />
+            @if ((changedFileCount() ?? 0) > 0 && !exchangeOpen()) {
+              <span class="case-chat__exchange-badge" aria-hidden="true">{{ changedFileCount() }}</span>
+            }
+          </div>
+
+          <!-- Participants: a guest cannot share, the case is not theirs to manage -->
+          @if (!isGuest()) {
+            <div class="case-chat__header-share">
+              <ds-icon-button icon="group_add" variant="default" [title]="shareTitle()" (action)="openMembersPanel()" />
+              @if (memberCount() > 1) {
+                <span class="case-chat__share-badge" aria-hidden="true">{{ memberCount() }}</span>
+              }
+            </div>
+          }
+
+          <!-- Separator -->
+          <span class="case-chat__header-sep"></span>
         }
 
-        <!-- Separator -->
-        <span class="case-chat__header-sep"></span>
+        @if (compactNav() && isPhone()) {
+          <ds-icon-button
+            icon="add"
+            variant="primary"
+            class="case-chat__header-new"
+            title="New case"
+            (action)="createRequested.emit()"
+          />
+        }
 
-        <!-- Header actions: star + delete (or confirmation) -->
-        @if (!confirmingDelete()) {
+        <!-- Header actions: star, then the overflow menu. -->
+        @if (!isPhone()) {
           <!-- Star -->
           <ds-icon-button
             [icon]="activeCase()?.favorite ? 'star' : 'star_border'"
@@ -150,37 +168,28 @@
             [class.case-chat__header-star--active]="activeCase()?.favorite"
             (action)="starToggled.emit({ id: caseId, starred: !activeCase()?.favorite })"
           />
-          <!-- Destructive actions (stop, delete) live in the overflow menu: both still ask for confirmation. A guest has none. -->
-          @if (!isGuest()) {
-            <ds-kebab-menu [items]="caseMenuItems()" (itemSelected)="onCaseMenuAction($event)" />
-          }
-        } @else {
-          <!-- Confirmation inline -->
-          <span class="case-chat__header-confirm">
-            <span class="case-chat__header-confirm-label">Delete this case?</span>
-            <button
-              type="button"
-              class="case-chat__header-confirm-yes"
-              title="Confirm delete"
-              (click)="deleteRequested.emit(caseId); confirmingDelete.set(false)"
-            >
-              <span class="material-icons" aria-hidden="true">check</span>
-              Delete
-            </button>
-            <button
-              type="button"
-              class="case-chat__header-confirm-no"
-              title="Cancel"
-              (click)="confirmingDelete.set(false)"
-            >
-              <span class="material-icons" aria-hidden="true">close</span>
-            </button>
-          </span>
+        }
+        <!-- Usage, Continue and the destructive actions (stop, delete) live in the overflow menu: stop and delete still
+             ask for confirmation. A guest only gets the harmless items. -->
+        @if (caseMenuItems().length > 0) {
+          <ds-kebab-menu [items]="caseMenuItems()" (itemSelected)="onCaseMenuAction($event)" />
         }
       }
     </header>
-    @if (caseId) {
+    <!-- Announces the result of "Copy case ID" to assistive technologies. -->
+    <span class="case-chat__sr-only" role="status" aria-live="polite">{{ copyAnnouncement() }}</span>
+    @if (caseId && showUsage()) {
       <agentos-case-usage [context]="contextUsage()" />
+    }
+    @if (shareOffer(); as offer) {
+      <!-- Right after "Continue in…": a guest has no share panel, so none is offered to them. -->
+      @if (!isGuest()) {
+        <agentos-share-offer-banner
+          [namespaceName]="offer.namespaceName"
+          (shareRequested)="onShareOfferAccepted()"
+          (dismissed)="onShareOfferDismissed()"
+        />
+      }
     }
 
     <div
@@ -287,7 +296,11 @@
                               </ul>
                             }
                             @if (messageText(item).trim()) {
-                              <div class="case-chat__message-text--markdown" [innerHTML]="item.html"></div>
+                              <div
+                                class="case-chat__message-text--markdown"
+                                agentosCaseRefs
+                                [innerHTML]="item.html"
+                              ></div>
                             }
                             @if (item.files.length > 0) {
                               <div class="case-chat__bubble-files">
@@ -299,6 +312,8 @@
                                       [scope]="file.scope"
                                       [path]="file.path"
                                       [name]="file.name"
+                                      [deletable]="canDeleteFile(file)"
+                                      (deleteRequested)="askDeleteFile(file)"
                                     />
                                   } @else {
                                     <agentos-file-chip
@@ -306,7 +321,11 @@
                                       [path]="file.path"
                                       [scope]="file.scope"
                                       [openable]="true"
+                                      [removable]="canDeleteFile(file)"
+                                      removeIcon="delete"
+                                      removeLabel="Delete"
                                       (opened)="openExchangeFile({ scope: file.scope, path: file.path })"
+                                      (removed)="askDeleteFile(file)"
                                     />
                                   }
                                 }
@@ -317,6 +336,7 @@
                           <div
                             class="case-chat__bubble case-chat__message-text--markdown"
                             dsBlueprint
+                            agentosCaseRefs
                             [innerHTML]="item.html"
                           ></div>
                         }
@@ -327,6 +347,7 @@
                           class="case-chat__bubble case-chat__message-text--markdown"
                           [attr.data-message-id]="item.event.id"
                           [attr.data-annotatable]="canAnnotate() ? '' : null"
+                          agentosCaseRefs
                           [innerHTML]="item.html"
                         ></div>
                       }
@@ -348,9 +369,13 @@
                       [text]="messageText(item)"
                       [editable]="canEditMessage(item.event)"
                       [rewindable]="canRewindMessage(item.event)"
+                      [deletable]="canDeleteMessage(item.event)"
+                      [compact]="isPhone()"
+                      [detail]="agentModelAttribution(item.event)"
                       (reloadRequested)="reloadMessage(item.event)"
                       (editRequested)="startMessageEdit(item.event)"
                       (rewindRequested)="askRewind(item.event)"
+                      (deleteRequested)="askDeleteMessage(item.event)"
                     />
                   }
                   @if (rerunErrorOf(item.event); as rerunFailure) {
@@ -389,7 +414,11 @@
               } @else if (item.kind === 'streaming') {
                 <div class="case-chat__turn case-chat__turn--agent case-chat__turn--ai case-chat__turn--streaming">
                   <ng-container *ngTemplateOutlet="agentAuthor; context: { label: agentDisplayName(), model: null }" />
-                  <div class="case-chat__bubble case-chat__message-text--markdown" [innerHTML]="streamingHtml()"></div>
+                  <div
+                    class="case-chat__bubble case-chat__message-text--markdown"
+                    agentosCaseRefs
+                    [innerHTML]="streamingHtml()"
+                  ></div>
                 </div>
               } @else if (item.kind === 'notice') {
                 <div
@@ -456,7 +485,11 @@
                         >{{ formatMessageTime(item.event.timestamp) }}
                       </time>
                     </div>
-                    <agentos-message-actions class="case-chat__message-actions" [text]="item.event.question" />
+                    <agentos-message-actions
+                      class="case-chat__message-actions"
+                      [text]="item.event.question"
+                      [compact]="isPhone()"
+                    />
                     @if (!item.answer) {
                       <div [attr.data-question-controls]="item.event.id" class="case-chat__question-controls">
                         @if (configChangeQuestionIds().has(item.event.id)) {
@@ -506,7 +539,11 @@
                         </time>
                       </div>
                       @if (!isTeammate(answer.actor)) {
-                        <agentos-message-actions class="case-chat__message-actions" [text]="answer.answer" />
+                        <agentos-message-actions
+                          class="case-chat__message-actions"
+                          [text]="answer.answer"
+                          [compact]="isPhone()"
+                        />
                       }
                     </div>
                   }
@@ -626,7 +663,11 @@
           } @else if (sideQuestions.error(); as sideError) {
             <p class="case-chat__aside-error" role="alert">{{ sideError }}</p>
           } @else if (sideQuestions.answer(); as sideAnswer) {
-            <div class="case-chat__aside-answer case-chat__message-text--markdown" [innerHTML]="sideAnswerHtml()"></div>
+            <div
+              class="case-chat__aside-answer case-chat__message-text--markdown"
+              agentosCaseRefs
+              [innerHTML]="sideAnswerHtml()"
+            ></div>
             <ds-copy-button class="case-chat__aside-copy" [text]="sideAnswer" title="Copy answer" />
           }
         </section>
@@ -760,7 +801,7 @@
                       ? 'Agent is working — use /btw to ask a side question'
                       : 'Reply…'
             "
-            rows="3"
+            rows="1"
             [value]="inputValue()"
             [hidden]="voice.isActive()"
             [disabled]="composerClosed() || attachments.isUploading()"
@@ -791,6 +832,7 @@
                 [effort]="activeCase()?.reasoningEffort ?? null"
                 [disabled]="isTerminal() || settingsAwaitAgent()"
                 [disabledHint]="settingsHint()"
+                [effective]="effectiveSettings()"
                 (modelSelected)="onModelSelected($event)"
                 (effortSelected)="onEffortSelected($event)"
               />
@@ -804,13 +846,6 @@
             @if (sendError()) {
               <div class="case-chat__notice-bar" role="alert">{{ sendError() }}</div>
             }
-            <agentos-voice-recorder
-              [state]="voice.state()"
-              [elapsedMs]="voice.elapsedMs()"
-              [error]="voice.error()"
-              [sendKey]="sendKeyLabel"
-              (keyPressed)="onRecordingKeydown($event)"
-            />
             <div class="case-chat__actions">
               <!-- Right next to the send button, on its left -->
               @if (voiceCapability.available() && !isGuest()) {
@@ -1056,6 +1091,16 @@
 />
 
 <ds-confirm-dialog
+  [open]="confirmingDelete()"
+  title="Delete this case?"
+  message="The case, its sub-cases and its conversation will be deleted. This cannot be undone."
+  confirmLabel="Delete case"
+  cancelLabel="Cancel"
+  (confirmed)="deleteRequested.emit(caseId); confirmingDelete.set(false)"
+  (cancelled)="confirmingDelete.set(false)"
+/>
+
+<ds-confirm-dialog
   [open]="rewindTarget() !== null"
   title="Rewind to this message?"
   message="This message and everything after it will be removed from the conversation. Its text goes back in the composer so you can edit and resend it. Files, sub-cases and costs already spent are kept."
@@ -1063,4 +1108,24 @@
   cancelLabel="Cancel"
   (confirmed)="rewind()"
   (cancelled)="rewindTarget.set(null)"
+/>
+
+<ds-confirm-dialog
+  [open]="deleteMessageTarget() !== null"
+  title="Delete this message?"
+  message="This message will be permanently deleted, for everyone, and the agents will no longer see it. This cannot be undone."
+  confirmLabel="Delete"
+  cancelLabel="Cancel"
+  (confirmed)="deleteMessage()"
+  (cancelled)="deleteMessageTarget.set(null)"
+/>
+
+<ds-confirm-dialog
+  [open]="deleteFileTarget() !== null"
+  title="Delete this file?"
+  [message]="deleteFileMessage()"
+  confirmLabel="Delete"
+  cancelLabel="Cancel"
+  (confirmed)="deleteFile()"
+  (cancelled)="deleteFileTarget.set(null)"
 />

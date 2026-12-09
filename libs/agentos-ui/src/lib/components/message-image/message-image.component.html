@@ -8,15 +8,27 @@
   >
     <img [src]="src" [alt]="name()" />
   </button>
+  @if (deletable()) {
+    <ds-icon-button
+      class="message-image__delete"
+      icon="delete"
+      [title]="'Delete ' + name()"
+      (action)="deleteRequested.emit()"
+    />
+  }
   @if (opened()) {
-    <div class="message-image__overlay" role="dialog" aria-modal="true" [attr.aria-label]="name()">
-      <button type="button" class="message-image__backdrop" aria-label="Close image" (click)="close()"></button>
-      <img class="message-image__full" [src]="src" [alt]="name()" />
-      <ds-icon-button class="message-image__close" icon="close" title="Close (Esc)" (action)="close()" />
-    </div>
+    <agentos-image-lightbox [src]="src" [name]="name()" (closed)="close()" />
   }
 } @else if (failed()) {
-  <agentos-file-chip [name]="name()" [path]="path()" [scope]="scope()" />
+  <agentos-file-chip
+    [name]="name()"
+    [path]="path()"
+    [scope]="scope()"
+    [removable]="deletable()"
+    removeIcon="delete"
+    removeLabel="Delete"
+    (removed)="deleteRequested.emit()"
+  />
 } @else {
   <span class="message-image__placeholder" role="status" aria-label="Loading image"></span>
 }

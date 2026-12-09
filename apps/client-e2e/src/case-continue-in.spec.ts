@@ -1,6 +1,7 @@
 import { expect, type Page, test } from '@playwright/test'
 
-// "Continue in…" (#1887): from the case menu, a case ADMIN continues the conversation in another namespace. Browser test
+// "Continue in a new case…" (#1887, #2021): from the case menu, a case ADMIN continues the conversation in a new case,
+// in the namespace of the case or in another one. Browser test
 // with synthetic API responses, not a real backend authorization test: every request that is not one of the expected
 // ones is refused, so a stray mutation could never reach a real service. The server rules (authorization, transcript,
 // idempotence) are covered by the AgentOS specs.
@@ -13,7 +14,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const CASE = { id: SOURCE_CASE, namespaceId: SOURCE_NS, title: 'Billing migration', status: 'IDLE', role: 'ADMIN' }
 
-/** The namespaces of the user: the source (listed first and not personal), another one, and the personal one. */
+/** The namespaces of the user: the source (listed first, it is the case namespace), another one, and the personal one. */
 const NAMESPACES = [
   { id: SOURCE_NS, name: 'Finance', role: 'ADMIN', personal: false },
   { id: OTHER_NS, name: 'Alpha', role: 'MEMBER', personal: false },
@@ -25,15 +26,25 @@ interface ContinueCall {
   body: { targetNamespaceId: string; caseId: string; includeFiles: boolean }
 }
 
+/** The people of the target namespace, as the share panel lists them when the new case offers to be shared. */
+const OTHER_NS_MEMBERS = [
+  { id: 'user-1', externalId: 'user-1', email: 'e2e@example.test', firstname: 'Test', lastname: 'U', role: 'ADMIN' },
+  { id: 'user-2', externalId: 'user-2', email: 'bob@example.test', firstname: 'Bob', lastname: 'B', role: 'MEMBER' },
+]
+
 /**
  * Mocks the AgentOS API. `continueAnswer` decides what the continue endpoint answers; the calls it received are
- * returned, so that the test can check what the dialog sent.
+ * returned, so that the test can check what the dialog sent. The case the server created (when it answered 200) can then
+ * be opened in its namespace, and every other mutation is refused and listed in `mutations`.
  */
 async function mockApi(
   page: Page,
   continueAnswer: (call: ContinueCall, attempt: number) => { status: number; body: unknown } | 'abort'
-): Promise<{ calls: ContinueCall[] }> {
+): Promise<{ calls: ContinueCall[]; mutations: string[] }> {
   const calls: ContinueCall[] = []
+  const mutations: string[] = []
+  /** The case the continue endpoint created, once it answered 200: the user is its ADMIN. */
+  let created: { id: string; namespaceId: string; title: string; status: string; role: string } | null = null
   await page.addInitScript(() => {
     class FakeEventSource extends EventTarget {
       readonly readyState = 1
@@ -60,9 +71,16 @@ async function mockApi(
       const answer = continueAnswer(call, calls.length)
       // A network failure: the browser gets no answer at all (status 0).
       if (answer === 'abort') return route.abort('failed')
+      if (answer.status === 200) {
+        const body = answer.body as { id: string; namespaceId: string }
+        created = { ...body, title: 'Continued: Billing migration', status: 'IDLE', role: 'ADMIN' }
+      }
       return json(answer.status, answer.body)
     }
-    if (method !== 'GET') return json(405, { message: `Unexpected ${method} ${path}` })
+    if (method !== 'GET') {
+      mutations.push(`${method} ${path}`)
+      return json(405, { message: `Unexpected ${method} ${path}` })
+    }
 
     if (path.endsWith('/users/me')) {
       return json(200, {
@@ -74,9 +92,15 @@ async function mockApi(
       })
     }
     if (path.endsWith('/namespaces')) return json(200, NAMESPACES)
-    if (path.endsWith(`/cases/by-parentId/${SOURCE_NS}/mine`)) return json(200, [CASE])
+    if (path.endsWith(`/cases/by-parentId/${SOURCE_NS}/mine`)) {
+      return json(200, created && created.namespaceId === SOURCE_NS ? [CASE, created] : [CASE])
+    }
+    if (created && path.endsWith(`/cases/by-parentId/${created.namespaceId}/mine`)) return json(200, [created])
     if (path.endsWith('/mine')) return json(200, [])
     if (path.endsWith(`/cases/${SOURCE_CASE}`)) return json(200, CASE)
+    if (created && path.endsWith(`/cases/${created.id}`)) return json(200, created)
+    if (created && path.endsWith(`/cases/${created.id}/members`)) return json(200, OTHER_NS_MEMBERS.slice(0, 1))
+    if (path.endsWith(`/namespaces/${OTHER_NS}/members`)) return json(200, OTHER_NS_MEMBERS)
     if (path.endsWith('/directory')) {
       return json(200, { path: '', entries: [], totalEntries: 0, hasMore: false, page: 0, capability: 'READ_WRITE' })
     }
@@ -89,7 +113,7 @@ async function mockApi(
     }
     return json(404, {})
   })
-  return { calls }
+  return { calls, mutations }
 }
 
 /** The overflow menu of the case header: the one of the sidebar rows is not the one of the open case. */
@@ -100,28 +124,40 @@ async function openCaseMenu(page: Page): Promise<void> {
 async function openDialog(page: Page): Promise<void> {
   await page.goto(`/home?ns=${SOURCE_NS}&case=${SOURCE_CASE}`)
   await openCaseMenu(page)
-  await page.getByRole('menuitem', { name: 'Continue in…' }).click()
+  await page.getByRole('menuitem', { name: 'Continue in a new case…' }).click()
 }
 
-test('continue in: the dialog lists the other namespaces, personal first, and opens the new case', async ({ page }) => {
+const DIALOG_NAME = 'Continue in a new case'
+
+/** The dialog starts on the namespace of the case: a test that goes elsewhere picks the target explicitly. */
+async function pickNamespace(page: Page, namespaceId: string): Promise<void> {
+  await page.getByRole('dialog', { name: DIALOG_NAME }).locator('select').selectOption(namespaceId)
+}
+
+test('continue in: the dialog lists the case namespace first, then the personal one, and opens the new case', async ({
+  page,
+}) => {
   const { calls } = await mockApi(page, (call) => ({
     status: 200,
     body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId, title: 'Continued: Billing migration' },
   }))
   await openDialog(page)
 
-  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+  const dialog = page.getByRole('dialog', { name: DIALOG_NAME })
   await expect(dialog).toBeVisible()
-  // The namespace of the case is not offered, the personal one comes first.
+  // The namespace of the case comes first and is preselected, then the personal one, then the others.
   const options = await dialog.locator('select option').allTextContents()
-  expect(options.map((option) => option.trim())).toEqual(['Me (personal)', 'Alpha'])
-  await expect(dialog).toContainText('A new case will be created in Me with the text of this conversation.')
-  await expect(dialog).toContainText('Tool calls and tool outputs are not copied.')
+  expect(options.map((option) => option.trim())).toEqual(['Finance (this namespace)', 'Me (personal)', 'Alpha'])
+  await expect(dialog.locator('select')).toHaveValue(SOURCE_NS)
+  await expect(dialog).toContainText('Start a fresh conversation that picks up where this one left off.')
+  await expect(dialog).toContainText('Only the messages are carried over, not the tool calls.')
+  // No warning about admins on the namespace of the case.
+  await expect(dialog).not.toContainText('Admins of')
   // The files are copied unless the user says otherwise.
-  await expect(dialog.getByLabel('Also copy the case files')).toBeChecked()
+  await expect(dialog.getByLabel('Copy the case files')).toBeChecked()
 
   await dialog.locator('select').selectOption(OTHER_NS)
-  await expect(dialog).toContainText('A new case will be created in Alpha')
+  await expect(dialog).toContainText('Admins of Alpha will be able to see it.')
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
 
   // The request names the chosen namespace and carries the id of the case to create: the URL follows it.
@@ -133,15 +169,38 @@ test('continue in: the dialog lists the other namespaces, personal first, and op
   await expect(dialog).toHaveCount(0)
 })
 
+test('continue in: continuing in the same namespace creates a new case there, and still offers to share it', async ({
+  page,
+}) => {
+  const { calls, mutations } = await mockApi(page, (call) => ({
+    status: 200,
+    body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId },
+  }))
+  await openDialog(page)
+  const dialog = page.getByRole('dialog', { name: DIALOG_NAME })
+
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+
+  await expect.poll(() => calls.length).toBe(1)
+  expect(calls[0]!.body.targetNamespaceId).toBe(SOURCE_NS)
+  await expect(page).toHaveURL(new RegExp(`ns=${SOURCE_NS}&case=${calls[0]!.body.caseId}`))
+  await expect(dialog).toHaveCount(0)
+  // The new case is in the list of the namespace, next to the source.
+  await expect(page.getByText('Continued: Billing migration').first()).toBeVisible()
+  await expect(page.locator('agentos-share-offer-banner')).toContainText('Share this case with people in Finance?')
+  expect(mutations).toEqual([])
+})
+
 test('continue in: unchecking the box continues without the files', async ({ page }) => {
   const { calls } = await mockApi(page, (call) => ({
     status: 200,
     body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId },
   }))
   await openDialog(page)
-  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+  const dialog = page.getByRole('dialog', { name: DIALOG_NAME })
+  await pickNamespace(page, PERSONAL_NS)
 
-  await dialog.getByLabel('Also copy the case files').uncheck()
+  await dialog.getByLabel('Copy the case files').uncheck()
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
 
   await expect.poll(() => calls.length).toBe(1)
@@ -159,7 +218,8 @@ test('continue in: files over the limit show the message of the server, create n
       : { status: 200, body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId } }
   )
   await openDialog(page)
-  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+  const dialog = page.getByRole('dialog', { name: DIALOG_NAME })
+  await pickNamespace(page, PERSONAL_NS)
 
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
 
@@ -168,7 +228,7 @@ test('continue in: files over the limit show the message of the server, create n
   await expect(dialog).toBeVisible()
 
   // Unchecking the box is another request: another case id, without the files.
-  await dialog.getByLabel('Also copy the case files').uncheck()
+  await dialog.getByLabel('Copy the case files').uncheck()
   await expect(dialog.getByRole('alert')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
   await expect.poll(() => calls.length).toBe(2)
@@ -186,7 +246,8 @@ test('continue in: after an answer of the server the retry asks for a new case, 
       : { status: 200, body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId } }
   )
   await openDialog(page)
-  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+  const dialog = page.getByRole('dialog', { name: DIALOG_NAME })
+  await pickNamespace(page, PERSONAL_NS)
 
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
 
@@ -209,7 +270,8 @@ test('continue in: after a network failure the retry asks for the same case, whi
     attempt === 1 ? 'abort' : { status: 200, body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId } }
   )
   await openDialog(page)
-  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+  const dialog = page.getByRole('dialog', { name: DIALOG_NAME })
+  await pickNamespace(page, PERSONAL_NS)
 
   await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
 
@@ -225,11 +287,90 @@ test('continue in: after a network failure the retry asks for the same case, whi
 test('continue in: cancelling creates nothing', async ({ page }) => {
   const { calls } = await mockApi(page, () => ({ status: 500, body: {} }))
   await openDialog(page)
-  const dialog = page.getByRole('dialog', { name: 'Continue in another namespace' })
+  const dialog = page.getByRole('dialog', { name: DIALOG_NAME })
 
   await dialog.getByRole('button', { name: 'Cancel' }).click()
 
   await expect(dialog).toHaveCount(0)
   expect(calls).toHaveLength(0)
   await expect(page).toHaveURL(new RegExp(`ns=${SOURCE_NS}&case=${SOURCE_CASE}`))
+})
+
+// The offer to share the new case (#1902): right after "Continue in a new case…", a banner offers to share it with the people of the
+// target namespace. It is held in memory by the page, so it is shown once and never after a reload.
+
+const SHARE_QUESTION = 'Share this case with people in Alpha?'
+
+/** Continues the source case in Alpha (a namespace the user is a plain member of) and waits for the new case. */
+async function continueInAlpha(page: Page, calls: ContinueCall[]): Promise<void> {
+  await openDialog(page)
+  const dialog = page.getByRole('dialog', { name: DIALOG_NAME })
+  await dialog.locator('select').selectOption(OTHER_NS)
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect.poll(() => calls.length).toBe(1)
+  await expect(page).toHaveURL(new RegExp(`ns=${OTHER_NS}&case=${calls[0]!.body.caseId}`))
+}
+
+const continuedOk = (call: ContinueCall) => ({
+  status: 200,
+  body: { id: call.body.caseId, namespaceId: call.body.targetNamespaceId },
+})
+
+test('continue in: the new case offers to share it with the people of the target namespace', async ({ page }) => {
+  const { calls, mutations } = await mockApi(page, continuedOk)
+  await continueInAlpha(page, calls)
+  const banner = page.locator('agentos-share-offer-banner')
+  const panel = page.locator('agentos-case-members')
+
+  await expect(banner).toContainText(SHARE_QUESTION)
+  await expect(panel).toHaveCount(0)
+
+  await banner.getByRole('button', { name: 'Share...' }).click()
+
+  // The share panel of the new case opens, with the people of the target namespace to pick from, and the banner is gone.
+  await expect(panel.getByRole('heading', { name: 'Participants' })).toBeVisible()
+  await expect(banner).toHaveCount(0)
+
+  await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(banner).toHaveCount(0)
+  expect(mutations).toEqual([])
+})
+
+test('continue in: Not now closes the banner and changes nothing', async ({ page }) => {
+  const { calls, mutations } = await mockApi(page, continuedOk)
+  await continueInAlpha(page, calls)
+  const banner = page.locator('agentos-share-offer-banner')
+  await expect(banner).toContainText(SHARE_QUESTION)
+  const url = page.url()
+
+  await banner.getByRole('button', { name: 'Not now' }).click()
+
+  await expect(banner).toHaveCount(0)
+  await expect(page.locator('agentos-case-members')).toHaveCount(0)
+  expect(page.url()).toBe(url)
+  // Nothing was written: no request other than the reads the page makes.
+  expect(mutations).toEqual([])
+  expect(calls).toHaveLength(1)
+})
+
+test('continue in: the banner is not shown again after a reload', async ({ page }) => {
+  const { calls } = await mockApi(page, continuedOk)
+  await continueInAlpha(page, calls)
+  await expect(page.locator('agentos-share-offer-banner')).toContainText(SHARE_QUESTION)
+
+  await page.reload()
+
+  await expect(page).toHaveURL(new RegExp(`ns=${OTHER_NS}&case=${calls[0]!.body.caseId}`))
+  await expect(page.locator('.case-chat__header')).toBeVisible()
+  await expect(page.locator('agentos-share-offer-banner')).toHaveCount(0)
+})
+
+test('continue in: a case opened directly never shows the banner', async ({ page }) => {
+  await mockApi(page, continuedOk)
+
+  await page.goto(`/home?ns=${SOURCE_NS}&case=${SOURCE_CASE}`)
+
+  await expect(page.locator('.case-chat__header')).toBeVisible()
+  await expect(page.locator('agentos-share-offer-banner')).toHaveCount(0)
 })

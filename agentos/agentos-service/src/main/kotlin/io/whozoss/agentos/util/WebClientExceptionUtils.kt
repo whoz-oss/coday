@@ -38,8 +38,8 @@ private const val BODY_PREFIX = " — provider response: "
  *
  * Reactor frequently wraps exceptions via [Exceptions.propagate] or composite exceptions.
  * [Exceptions.unwrap] strips the Reactor envelope (one level). If the root cause is still
- * not a [WebClientResponseException], the function walks the [Throwable.cause] chain up to
- * [MAX_CAUSE_DEPTH] levels deep, covering nested wrapping patterns.
+ * not a [WebClientResponseException], the function inspects up to [MAX_CAUSE_DEPTH] throwables
+ * per [causeChain] walk, including the root.
  *
  * [CancellationException] is never converted: Kotlin coroutine cancellation must propagate
  * unchanged so the cooperative cancellation protocol is respected.
@@ -54,29 +54,11 @@ fun Throwable.unwrapToProviderAiException(exposeBody: Boolean = false): Exceptio
         ?: findWebClientException(this, exposeBody)
 }
 
-/** Maximum depth when walking [Throwable.cause] chains. */
-private const val MAX_CAUSE_DEPTH = 10
-
-/**
- * Recursively walks the cause chain of [root] up to [MAX_CAUSE_DEPTH] levels,
- * returning the first [WebClientResponseException] found as a Spring AI exception,
- * or `null` when none is found.
- */
+/** Returns the first [WebClientResponseException] in the bounded [causeChain] as a Spring AI exception. */
 private fun findWebClientException(
     root: Throwable,
     exposeBody: Boolean,
-): Exception? {
-    var current: Throwable? = root
-    var depth = 0
-    while (current != null && depth < MAX_CAUSE_DEPTH) {
-        if (current is WebClientResponseException) {
-            return current.toProviderAiException(exposeBody)
-        }
-        current = current.cause
-        depth++
-    }
-    return null
-}
+): Exception? = root.causeChain().filterIsInstance<WebClientResponseException>().firstOrNull()?.toProviderAiException(exposeBody)
 
 /**
  * Converts a [WebClientResponseException] to the appropriate Spring AI exception type.

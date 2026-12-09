@@ -20,11 +20,11 @@ class GitWorkspaceMonitorSpec : StringSpec({
         ))
     }
 
-    /** Every family resolves to its own Exchange directory, bound to its stored workspace. */
-    fun resolver(bindings: InMemoryCaseResourceBindingService) = mockk<GitExchangeRootResolver> {
-        every { resolveGit(any<UUID>()) } answers {
-            val rootCaseId = firstArg<UUID>()
-            GitExchangeRoot(Path.of("/exchange/$rootCaseId"), bindings.findByRootCaseId(rootCaseId), rootCaseId)
+    /** Every family's worktree is `repo/` of its own exchange, as a legacy binding says. */
+    fun resolver(bindings: InMemoryCaseResourceBindingService) = mockk<CaseWorkspaceResolver> {
+        every { of(any()) } answers {
+            val binding = firstArg<CaseResourceBinding>()
+            CaseWorkspace(binding, Path.of(binding.worktreePath ?: "/exchange/${binding.rootCaseId}/repo"))
         }
     }
 
@@ -117,13 +117,15 @@ class GitWorkspaceMonitorSpec : StringSpec({
         meters.get(GitWorkspaceMonitor.ERROR_COUNTER).counter().count() shouldBe 2.0
     }
 
-    "each workspace is observed in the repository directory of its own family" {
+    "each workspace is observed in the worktree of its own family, wherever its binding says it is" {
         val bindings = InMemoryCaseResourceBindingService()
         val rows = rows(bindings, 2)
+        val relocated = bindings.update(rows[1].copy(worktreePath = "/srv/clone-worktrees/${rows[1].rootCaseId}"))
         val statuses = observer(mutableListOf())
 
         GitWorkspaceMonitor(bindings, resolver(bindings), statuses).poll()
 
-        rows.forEach { verify(exactly = 1) { statuses.refresh(it, Path.of("/exchange/${it.rootCaseId}/repo")) } }
+        verify(exactly = 1) { statuses.refresh(rows[0], Path.of("/exchange/${rows[0].rootCaseId}/repo")) }
+        verify(exactly = 1) { statuses.refresh(relocated, Path.of("/srv/clone-worktrees/${rows[1].rootCaseId}")) }
     }
 })

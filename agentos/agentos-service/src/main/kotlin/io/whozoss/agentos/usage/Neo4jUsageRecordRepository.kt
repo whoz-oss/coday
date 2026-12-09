@@ -54,6 +54,15 @@ open class Neo4jUsageRecordRepository(
     override fun aggregateByCaseTree(rootCaseId: UUID): UsageAggregate =
         mapToAggregate(usageRecordNodeNeo4jRepository.aggregateByCaseTree(rootCaseId.toString()))
 
+    override fun aggregateSlicesByCaseTree(rootCaseId: UUID): List<CaseUsageSlice> =
+        usageRecordNodeNeo4jRepository.aggregateSlicesByCaseTree(rootCaseId.toString()).map { row ->
+            CaseUsageSlice(
+                caseId = UUID.fromString(row["caseId"] as String),
+                lineage = (row["lineage"] as List<*>).map { UUID.fromString(it as String) },
+                aggregate = mapToAggregate(listOf(row)),
+            )
+        }
+
     override fun aggregateByUser(
         userId: UUID,
         namespaceId: UUID,

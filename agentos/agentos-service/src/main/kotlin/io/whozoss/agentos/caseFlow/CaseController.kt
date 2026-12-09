@@ -1,6 +1,7 @@
 package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.caseEvent.CaseEventService
+import io.swagger.v3.oas.annotations.Operation
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -214,7 +215,7 @@ class CaseController(
                     entityId = saved.id.toString(),
                     relation = PermissionRelation.ADMIN,
                 )
-                logger.info { "User $userId created case ${saved.id} with auto-ADMIN grant" }
+                logger.debug { "User $userId created case ${saved.id} with auto-ADMIN grant" }
             }.onFailure { e ->
                 logger.warn(e) {
                     "Auto-ADMIN grant failed for case ${saved.id} (user $userId) — case persisted. " +
@@ -275,7 +276,7 @@ class CaseController(
         @RequestBody request: CaseReasoningEffortRequest,
     ): CaseDto {
         val updated = caseService.setReasoningEffort(id, request.reasoningEffort)
-        logger.info { "Case $id reasoning effort set to ${request.reasoningEffort}" }
+        logger.debug { "Case $id reasoning effort set to ${request.reasoningEffort}" }
         return updated.withCallerMeta(userService.getCurrentUser().id.toString())
     }
 
@@ -290,7 +291,7 @@ class CaseController(
         @RequestBody request: CaseModelRequest,
     ): CaseDto {
         val updated = caseService.setModel(id, request.modelName)
-        logger.info { "Case $id model set to ${request.modelName}" }
+        logger.debug { "Case $id model set to ${request.modelName}" }
         return updated.withCallerMeta(userService.getCurrentUser().id.toString())
     }
 
@@ -322,7 +323,7 @@ class CaseController(
         val user =
             userService.findByExternalId(externalId)
                 ?: throw ResourceNotFoundException("User not found: $externalId")
-        logger.debug { "Listing cases for user ${user.id} (externalId=$externalId)" }
+        logger.debug { "Listing cases for user ${user.id}" }
         val caller = userService.getCurrentUser()
         val cases = caseService.findConcerningUser(user.id)
         // Enrich with caller's meta only when the caller is the target user;
@@ -367,7 +368,7 @@ class CaseController(
         ) {
             throw AccessDeniedException("Only a case admin can address an agent")
         }
-        logger.info { "Adding message to case: $caseId" }
+        logger.debug { "Adding message to case: $caseId" }
         val displayName =
             listOfNotNull(user.firstname, user.lastname)
                 .joinToString(" ")
@@ -383,7 +384,7 @@ class CaseController(
             rerunOf = request.rerunOf,
             sessionContext = request.sessionContext,
         )
-        logger.info { "Message added to case: $caseId" }
+        logger.debug { "Message added to case: $caseId" }
     }
 
     @PostMapping("/{caseId}/interrupt")
@@ -391,9 +392,9 @@ class CaseController(
     override fun interruptCase(
         @PathVariable caseId: UUID,
     ) {
-        logger.info { "Interrupting case: $caseId" }
+        logger.debug { "Interrupting case: $caseId" }
         caseService.interruptCase(caseId)
-        logger.info { "Case interrupted: $caseId" }
+        logger.debug { "Case interrupted: $caseId" }
     }
 
     @PostMapping("/{caseId}/kill")
@@ -401,9 +402,9 @@ class CaseController(
     override fun killCase(
         @PathVariable caseId: UUID,
     ) {
-        logger.info { "Killing case: $caseId" }
+        logger.debug { "Killing case: $caseId" }
         caseService.killCase(caseId)
-        logger.info { "Case killed: $caseId" }
+        logger.debug { "Case killed: $caseId" }
     }
 
     /** POST /api/cases/{caseId}/reopen — reopen a terminal case, transitioning it back to IDLE. */
@@ -413,10 +414,10 @@ class CaseController(
     override fun reopenCase(
         @PathVariable caseId: UUID,
     ): CaseDto {
-        logger.info { "Reopening case: $caseId" }
+        logger.debug { "Reopening case: $caseId" }
         val userId = userService.getCurrentUser().id.toString()
         val reopened = caseService.reopenCase(caseId)
-        logger.info { "Case reopened: $caseId" }
+        logger.debug { "Case reopened: $caseId" }
         return reopened.withCallerMeta(userId)
     }
 
@@ -428,10 +429,29 @@ class CaseController(
         @PathVariable caseId: UUID,
         @RequestBody request: RewindCaseRequest,
     ): CaseDto {
-        logger.info { "Rewinding case: $caseId to event ${request.eventId}" }
+        logger.debug { "Rewinding case: $caseId to event ${request.eventId}" }
         val userId = userService.getCurrentUser().id.toString()
         val rewound = caseService.rewindCase(caseId, request.eventId)
         return rewound.withCallerMeta(userId)
+    }
+
+    /**
+     * DELETE /api/cases/{caseId}/messages/{eventId}: hard-delete one message of an idle case.
+     *
+     * Additive: it is not part of [CaseApi], whose abstract methods would break its external implementers. A user
+     * message can only be deleted by its author (403 otherwise); see [CaseService.deleteMessage] for the other
+     * statuses (404, 400, 409).
+     */
+    @Operation(summary = "Delete a message", description = "Hard-deletes one message of an idle case.")
+    @DeleteMapping("/{caseId}/messages/{eventId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    fun deleteMessage(
+        @PathVariable caseId: UUID,
+        @PathVariable eventId: UUID,
+    ) {
+        logger.debug { "Deleting message $eventId of case: $caseId" }
+        caseService.deleteMessage(caseId, eventId, userService.getCurrentUser().id.toString())
     }
 
     /** POST /api/cases/{caseId}/read — record that the current user has read this case. Returns the updated case. */
@@ -466,7 +486,7 @@ class CaseController(
     ) {
         val userId = userService.getCurrentUser().id.toString()
         callFavoriteService(userId = userId, id = id, favorite = true)
-        logger.info { "User $userId favorited case $id" }
+        logger.debug { "User $userId favorited case $id" }
     }
 
     /** DELETE /api/cases/{id}/star — remove the case from the current user's favorites. */
@@ -478,7 +498,7 @@ class CaseController(
     ) {
         val userId = userService.getCurrentUser().id.toString()
         callFavoriteService(userId = userId, id = id, favorite = false)
-        logger.info { "User $userId unfavorited case $id" }
+        logger.debug { "User $userId unfavorited case $id" }
     }
 
     private fun callFavoriteService(

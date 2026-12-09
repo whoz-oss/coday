@@ -13,6 +13,12 @@
 @if (deletion.error()) {
   <p class="settings-table__error" role="alert">{{ deletion.error() }}</p>
 }
+@if (runError()) {
+  <p class="settings-table__error" role="alert">{{ runError() }}</p>
+}
+@if (runStatus()) {
+  <p class="settings-table__status" role="status">{{ runStatus() }}</p>
+}
 @if (isLoading()) {
   <p class="settings-table__status" role="status">Loading scheduled prompts…</p>
 } @else if (rows().length === 0) {
@@ -26,6 +32,7 @@
         <tr role="row">
           <th role="columnheader">Name</th>
           <th role="columnheader">Schedule</th>
+          <th role="columnheader">Next run</th>
           <th role="columnheader">Status</th>
           <th role="columnheader">Scope</th>
           <th role="columnheader"><span class="sr-only">Actions</span></th>
@@ -41,6 +48,7 @@
               }
             </td>
             <td role="cell" data-label="Schedule">{{ scheduleLabel(row.prompt) }}</td>
+            <td role="cell" data-label="Next run">{{ nextRunLabel(row.prompt) }}</td>
             <td role="cell" data-label="Status">
               <ds-tag [variant]="row.prompt.enabled ? 'accent' : 'outline'">{{
                 row.prompt.enabled ? 'Enabled' : 'Disabled'
@@ -60,6 +68,14 @@
               <div class="settings-table__actions">
                 @if (row.scope === 'namespace') {
                   @if (deletion.confirmingId() !== row.key) {
+                    <button
+                      type="button"
+                      [attr.aria-label]="'Run ' + row.prompt.name + ' now'"
+                      [disabled]="runningKey() === row.key"
+                      (click)="runNow(row)"
+                    >
+                      Run now
+                    </button>
                     <button type="button" (click)="toggle(row)">{{ row.prompt.enabled ? 'Disable' : 'Enable' }}</button>
                     <button type="button" [attr.aria-label]="'Edit ' + row.prompt.name" (click)="edit(row)">
                       Edit

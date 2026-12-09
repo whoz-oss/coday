@@ -122,6 +122,97 @@ describe('CaseMembersComponent', () => {
     expect(await suggestedIds(fixture)).toEqual([])
   })
 
+  describe('Participants panel', () => {
+    const colleague: MemberItem = {
+      id: 'ns-colleague',
+      externalId: 'colleague',
+      email: 'colleague@example.com',
+      role: MemberItemRoleEnum.MEMBER,
+      guest: false,
+    }
+    const rowOf = (fixture: ReturnType<typeof render>, text: string): HTMLElement =>
+      Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('.case-members__member')).find((row) =>
+        row.textContent?.includes(text)
+      )!
+
+    it('is a side panel titled Participants, with its icon', () => {
+      const fixture = render(false)
+
+      const title = fixture.nativeElement.querySelector('.ds-side-panel__title')
+      expect(title.textContent).toContain('Participants')
+      expect(title.querySelector('.material-icons').textContent.trim()).toBe('group')
+      expect(fixture.nativeElement.textContent).not.toContain('Share case')
+    })
+
+    it('closes through the close button of the header', () => {
+      const fixture = render(false)
+      const closed = jest.fn()
+      fixture.componentInstance.closeRequested.subscribe(closed)
+
+      fixture.nativeElement.querySelector('.ds-side-panel__header button[title="Close participants panel"]').click()
+
+      expect(closed).toHaveBeenCalledTimes(1)
+    })
+
+    it('has flat sections, with no fieldset', () => {
+      const fixture = render(false)
+
+      expect(fixture.nativeElement.querySelector('fieldset')).toBeNull()
+      expect(fixture.nativeElement.querySelectorAll('ds-panel-section')).toHaveLength(3)
+    })
+
+    it('shows an avatar for a person and a robot for an agent', () => {
+      caseMembership.getMembersCaseMembership.mockReturnValue(of([...caseMembers, colleague]))
+      agentRoom.listAgents.mockReturnValue(of([{ name: 'Architect', description: 'Reviews the design' }]))
+      const fixture = render(false)
+
+      expect(rowOf(fixture, 'colleague@example.com').querySelector('ds-avatar')).not.toBeNull()
+      const agentRow = rowOf(fixture, '@Architect')
+      expect(agentRow.querySelector('ds-avatar')).toBeNull()
+      expect(agentRow.querySelector('.case-members__agent-avatar .material-icons')?.textContent).toBe('smart_toy')
+    })
+
+    it('says (you) on the row of the current user, who has neither a role select nor a remove button', () => {
+      caseMembership.getMembersCaseMembership.mockReturnValue(of([...caseMembers, colleague]))
+      const fixture = render(false)
+
+      const me = rowOf(fixture, 'me@example.com')
+      expect(me.querySelector('.case-members__you')?.textContent).toContain('(you)')
+      expect(me.querySelector('select')).toBeNull()
+      expect(me.querySelector('.case-members__member-remove')).toBeNull()
+      expect(rowOf(fixture, 'colleague@example.com').querySelector('.case-members__you')).toBeNull()
+    })
+
+    it('removes a person with an icon-danger button', () => {
+      caseMembership.getMembersCaseMembership.mockReturnValue(of([...caseMembers, colleague]))
+      const fixture = render(false)
+
+      const remove: HTMLButtonElement = rowOf(fixture, 'colleague@example.com').querySelector(
+        'button.ds-button--icon-danger'
+      )!
+      expect(remove.getAttribute('aria-label')).toBe('Remove colleague@example.com')
+      remove.click()
+      fixture.detectChanges()
+
+      expect(rowOf(fixture, 'colleague@example.com')).toBeUndefined()
+    })
+
+    it('keeps Save and Cancel in the footer of the panel', () => {
+      const fixture = render(false)
+
+      const footer: HTMLElement = fixture.nativeElement.querySelector('.ds-side-panel__footer')
+      const labels = Array.from(footer.querySelectorAll('button')).map((b) => b.textContent?.trim())
+      expect(labels).toEqual(['Save', 'Cancel'])
+    })
+
+    it('gives the add fields the compact look', () => {
+      const fixture = render(false)
+
+      const fields = fixture.nativeElement.querySelectorAll('ds-autocomplete-input .autocomplete-container--compact')
+      expect(fields).toHaveLength(3)
+    })
+  })
+
   describe('agents invited into the room', () => {
     const architect = { name: 'Architect', description: 'Reviews the design' }
     const qa = { name: 'QA-Architect', description: 'Looks for test gaps' }
@@ -154,8 +245,8 @@ describe('CaseMembersComponent', () => {
       const fixture = render(false)
 
       const section = agentsSection(fixture)
-      expect(section.querySelector('legend')?.textContent).toContain('Agents')
-      expect(section.querySelector('.case-members__label-hint')?.textContent).toContain('listening to the discussion')
+      expect(section.querySelector('.ds-panel-section__title')?.textContent).toContain('Agents')
+      expect(section.querySelector('.ds-panel-section__hint')?.textContent).toContain('listening to the discussion')
       expect(section.textContent).toContain('No agents invited.')
       expect(section.querySelector('ds-autocomplete-input')).not.toBeNull()
       expect(agentRoom.listAgents).toHaveBeenCalledWith(CASE_ID)
@@ -174,6 +265,18 @@ describe('CaseMembersComponent', () => {
       expect(rows[0]!.querySelector('.case-members__member-remove')).not.toBeNull()
       expect(agentsSection(fixture).textContent).toContain('listen silently and raise their hand')
       expect(agentsSection(fixture).textContent).not.toContain('No agents invited.')
+    })
+
+    it('warns about an invited agent that has no description, and only about that one', () => {
+      agentRoom.listAgents.mockReturnValue(
+        of([architect, { name: 'Dev', description: null }, { name: 'Ops', description: ' ' }])
+      )
+      const fixture = render(false)
+
+      const rows = Array.from(agentsSection(fixture).querySelectorAll<HTMLElement>('.case-members__member'))
+      expect(rows[0]!.querySelector('.case-members__agent-warning')).toBeNull()
+      expect(rows[1]!.querySelector('.case-members__agent-warning')?.textContent).toContain('No description')
+      expect(rows[2]!.querySelector('.case-members__agent-warning')).not.toBeNull()
     })
 
     it('suggests the agents of the namespace by name or description, never the ones already invited', async () => {

@@ -1,6 +1,8 @@
 import { signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { ActivatedRoute, Router, provideRouter } from '@angular/router'
+import { ActivatedRoute, Router, provideRouter, withComponentInputBinding } from '@angular/router'
+import { RouterTestingHarness } from '@angular/router/testing'
+import { routes } from '../../app.routes'
 import { MatDialog } from '@angular/material/dialog'
 import { BehaviorSubject, of } from 'rxjs'
 import { FactoryStore } from '../../core/factory.store'
@@ -146,6 +148,8 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
       researchResumptionFeedback: signal(null),
       retryingStepId: signal(null),
       retryFeedback: signal(null),
+      decidingCorrectionInteractionId: signal(null),
+      correctionDecisionFeedback: signal(null),
       continuingAgentStepIds: signal(new Set<string>()),
       continueAgentFeedback: signal(null),
     }
@@ -163,6 +167,143 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     const fixture = TestBed.createComponent(SessionPageComponent)
     fixture.detectChanges()
     expect((fixture.nativeElement as HTMLElement).querySelector('[data-session-relaunch]')).toBeNull()
+  })
+
+  it.each([
+    ['enabled', 'case-ctl', '.title-row a[href*="case-ctl"]'],
+    ['disabled', undefined, '.title-row button[disabled]'],
+  ])('renders the forum icon and label on the %s Conversation control', (_label, controllerCaseId, selector) => {
+    const session = { ...sessionBase(), controllerCaseId }
+    const store = {
+      ...makeStore([runWithNs('ns-1')], session),
+      parentRunFor: jest.fn().mockReturnValue(undefined),
+      renameFeedback: signal(null),
+      renamingRunId: signal(null),
+      stopFeedback: signal(null),
+      resumingResearchStepId: signal(null),
+      researchResumptionFeedback: signal(null),
+      retryingStepId: signal(null),
+      retryFeedback: signal(null),
+      decidingCorrectionInteractionId: signal(null),
+      correctionDecisionFeedback: signal(null),
+      continuingAgentStepIds: signal(new Set<string>()),
+      continueAgentFeedback: signal(null),
+    }
+    TestBed.configureTestingModule({
+      imports: [SessionPageComponent],
+      providers: [
+        provideRouter([]),
+        { provide: FactoryStore, useValue: store },
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) },
+        },
+      ],
+    })
+    const fixture = TestBed.createComponent(SessionPageComponent)
+    fixture.detectChanges()
+    const control = (fixture.nativeElement as HTMLElement).querySelector(selector)
+    expect(control).not.toBeNull()
+    expect(control?.classList.contains('sf-secondary')).toBe(true)
+    expect(control?.querySelector('mat-icon')?.textContent?.trim()).toBe('forum')
+    expect(control?.querySelector('mat-icon')?.getAttribute('aria-hidden')).toBe('true')
+    expect(control?.querySelector('.label')?.textContent?.trim()).toBe('Conversation')
+  })
+
+  it.each([[[]], [['case-1', 'case-2']]])(
+    'renders the wait visibility note only for unreadable cases (%j)',
+    (caseIds) => {
+      const session = { ...sessionBase(), humanWaitsUnreadableCaseIds: caseIds }
+      const store = {
+        ...makeStore([runWithNs('ns-1')], session),
+        parentRunFor: jest.fn().mockReturnValue(undefined),
+        renameFeedback: signal(null),
+        renamingRunId: signal(null),
+        stopFeedback: signal(null),
+        resumingResearchStepId: signal(null),
+        researchResumptionFeedback: signal(null),
+        retryingStepId: signal(null),
+        retryFeedback: signal(null),
+        decidingCorrectionInteractionId: signal(null),
+        correctionDecisionFeedback: signal(null),
+        continuingAgentStepIds: signal(new Set<string>()),
+        continueAgentFeedback: signal(null),
+      }
+      TestBed.configureTestingModule({
+        imports: [SessionPageComponent],
+        providers: [
+          provideRouter([]),
+          { provide: FactoryStore, useValue: store },
+          {
+            provide: ActivatedRoute,
+            useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) },
+          },
+        ],
+      })
+      const fixture = TestBed.createComponent(SessionPageComponent)
+      fixture.detectChanges()
+      const note = (fixture.nativeElement as HTMLElement).querySelector('[data-human-waits-incomplete]')
+      if (caseIds.length > 0) expect(note?.textContent).toContain(`cannot read ${caseIds.length} case(s)`)
+      else expect(note).toBeNull()
+    }
+  )
+
+  it('renders the routing and correction panels with the padded panel layout', () => {
+    const session = sessionBase()
+    session.routingSteps = [
+      { id: 'design', name: 'Design' },
+      {
+        id: 'build',
+        name: 'Build',
+        dependsOn: ['design'],
+        outcomeTransitions: { fail: { action: 'return', target: 'design' } },
+      },
+    ]
+    session.correction = {
+      cycleId: 'c',
+      cycleNumber: 1,
+      maxCycles: 2,
+      status: 'running',
+      triggeringStepId: 'build',
+      returnTargetStepId: 'design',
+    }
+    const store = {
+      ...makeStore([runWithNs('ns-1')], session),
+      parentRunFor: jest.fn().mockReturnValue(undefined),
+      renameFeedback: signal(null),
+      renamingRunId: signal(null),
+      stopFeedback: signal(null),
+      resumingResearchStepId: signal(null),
+      researchResumptionFeedback: signal(null),
+      retryingStepId: signal(null),
+      retryFeedback: signal(null),
+      decidingCorrectionInteractionId: signal(null),
+      correctionDecisionFeedback: signal(null),
+      continuingAgentStepIds: signal(new Set<string>()),
+      continueAgentFeedback: signal(null),
+    }
+    TestBed.configureTestingModule({
+      imports: [SessionPageComponent],
+      providers: [
+        provideRouter([]),
+        { provide: FactoryStore, useValue: store },
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) },
+        },
+      ],
+    })
+    const fixture = TestBed.createComponent(SessionPageComponent)
+    fixture.detectChanges()
+    const host = fixture.nativeElement as HTMLElement
+    const routing = host.querySelector('section[aria-label="Conditional routing state"]')!
+    const correction = host.querySelector('section[aria-label="Correction cycle"]')!
+    for (const panel of [routing, correction]) {
+      expect(panel.classList.contains('sf-panel')).toBe(true)
+      expect(panel.classList.contains('flow-panel')).toBe(true)
+    }
+    expect(routing.querySelector('p')?.classList.contains('sf-muted')).toBe(true)
+    expect(routing.querySelectorAll('sf-workflow-definition-diagram [data-step-node]')).toHaveLength(2)
   })
 
   it('returns run.namespaceId when the run is loaded — primary source', () => {
@@ -246,6 +387,21 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
 
     const link = component['caseLink']('case-xyz')
     expect(link).toBe('/agentos/home?case=case-xyz')
+  })
+
+  it('keeps a deep link scoped with real router input binding', async () => {
+    const store = { ...makeStore([runWithNs('ns-b')]), selectedNamespaceId: signal(null) }
+    TestBed.configureTestingModule({
+      providers: [provideRouter(routes, withComponentInputBinding()), { provide: FactoryStore, useValue: store }],
+    })
+    const harness = await RouterTestingHarness.create()
+    await harness.navigateByUrl('/sessions/wf-1?namespaceId=ns-b', SessionPageComponent)
+    expect(store.selectSession.mock.calls).toEqual([['wf-1', 'ns-b']])
+    expect(store.clearSessionSelection).not.toHaveBeenCalled()
+    expect(TestBed.inject(ShellState).crumbs()[1]).toMatchObject({
+      link: '/workstreams',
+      queryParams: { namespaceId: 'ns-b' },
+    })
   })
 
   it('switches scoped store selection from route A to B and clears on destroy', () => {

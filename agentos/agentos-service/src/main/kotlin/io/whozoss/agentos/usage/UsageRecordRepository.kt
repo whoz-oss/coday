@@ -39,6 +39,8 @@ interface UsageRecordRepository {
      */
     fun aggregateByCaseTree(rootCaseId: UUID): UsageAggregate
 
+    fun aggregateSlicesByCaseTree(rootCaseId: UUID): List<CaseUsageSlice>
+
     /**
      * Aggregate active usage records for a user within a namespace and time window.
      *

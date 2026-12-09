@@ -173,9 +173,9 @@
     display: flex;
     align-items: flex-start;
     gap: 10px;
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
     padding: 10px 12px;
-    border-bottom: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
     color: var(--color-text);
     text-align: left;
     cursor: pointer;
@@ -197,6 +197,88 @@
     &--unread .notification-bell__item-title {
       font-weight: 600;
     }
+  }
+
+  &__group-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px 6px 12px;
+    background: color-mix(in srgb, var(--color-text) 4%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
+  }
+
+  &__group-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-heading);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  &__group-count {
+    flex: none;
+    color: var(--color-text-secondary, var(--color-neutral-600));
+    font-size: 11px;
+  }
+
+  &__group-open {
+    @include ds.button-reset;
+
+    flex: none;
+    color: var(--color-accent-700, var(--color-accent));
+    font-size: 13px;
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+  }
+
+  &__row {
+    display: flex;
+    align-items: flex-start;
+    border-bottom: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
+  }
+
+  &__item-delete,
+  &__group-delete {
+    @include ds.button-reset;
+
+    flex: none;
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-neutral-600);
+    cursor: pointer;
+    transition: color 140ms;
+
+    .material-icons {
+      font-size: 18px;
+    }
+
+    &:hover {
+      color: var(--color-accent);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
+  }
+
+  &__item-delete {
+    margin: 6px 8px 0 0;
   }
 
   &__dot {
@@ -224,6 +306,19 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  &__item-detail {
+    color: var(--color-text-secondary, var(--color-neutral-600));
+    font-size: 12px;
+    // Two lines at most, like the Companion card.
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    word-break: break-word;
+    white-space: pre-wrap;
   }
 
   &__item-meta {

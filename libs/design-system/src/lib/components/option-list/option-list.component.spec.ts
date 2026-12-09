@@ -31,6 +31,127 @@ class HostComponent {
   readonly picked: (string | null)[] = []
 }
 
+const GROUPED: OptionListItem<string | null>[] = [
+  { value: 'A', label: 'A', group: 'Recent' },
+  { value: 'B', label: 'B', group: 'Other' },
+  { value: 'C', label: 'C', group: 'Other' },
+  { value: 'D', label: 'D' },
+]
+
+@Component({
+  standalone: true,
+  imports: [OptionListComponent],
+  template: `
+    <ds-option-list
+      [options]="options()"
+      [selected]="selected()"
+      [(active)]="active"
+      idPrefix="grp"
+      (optionSelected)="picked.push($event)"
+    />
+  `,
+})
+class ControlledHostComponent {
+  readonly options = signal<OptionListItem<string | null>[]>(GROUPED)
+  readonly selected = signal<string | null>(null)
+  readonly active = signal<number | null>(null)
+  readonly picked: (string | null)[] = []
+}
+
+describe('OptionListComponent groups and controlled active option', () => {
+  function setup() {
+    TestBed.configureTestingModule({ imports: [ControlledHostComponent] })
+    const fixture = TestBed.createComponent(ControlledHostComponent)
+    fixture.detectChanges()
+    const el = fixture.nativeElement as HTMLElement
+    const list = () => el.querySelector<HTMLElement>('[role="listbox"]')!
+    const options = () => Array.from(el.querySelectorAll<HTMLElement>('[role="option"]'))
+    const press = (name: string) => {
+      list().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+      fixture.detectChanges()
+    }
+    const instance = () => fixture.debugElement.children[0]!.componentInstance as OptionListComponent<string | null>
+    return { fixture, host: fixture.componentInstance, el, list, options, press, instance }
+  }
+
+  beforeAll(() => {
+    Element.prototype.scrollIntoView = jest.fn()
+  })
+  afterEach(() => TestBed.resetTestingModule())
+
+  it('renders a presentational header once per change of group, without changing option ids', () => {
+    const { el, options } = setup()
+
+    const headers = Array.from(el.querySelectorAll<HTMLElement>('.ds-option-list__group'))
+
+    expect(headers.map((h) => h.textContent?.trim())).toEqual(['Recent', 'Other'])
+    expect(headers.every((h) => h.getAttribute('role') === 'presentation')).toBe(true)
+    expect(options().map((o) => o.id)).toEqual(['grp-option-0', 'grp-option-1', 'grp-option-2', 'grp-option-3'])
+  })
+
+  it('shows no header when no option has a group', () => {
+    const { el, host, fixture } = setup()
+
+    host.options.set([{ value: 'A', label: 'A' }])
+    fixture.detectChanges()
+
+    expect(el.querySelectorAll('.ds-option-list__group')).toHaveLength(0)
+  })
+
+  it('follows the active index given by the host, clamped, over the selected option', () => {
+    const { list, host, fixture } = setup()
+    host.selected.set('C')
+    fixture.detectChanges()
+    expect(list().getAttribute('aria-activedescendant')).toBe('grp-option-2')
+
+    host.active.set(1)
+    fixture.detectChanges()
+    expect(list().getAttribute('aria-activedescendant')).toBe('grp-option-1')
+
+    host.active.set(99)
+    fixture.detectChanges()
+    expect(list().getAttribute('aria-activedescendant')).toBe('grp-option-3')
+  })
+
+  it('writes the keys and the hover back to the host', () => {
+    const { host, options, press, fixture } = setup()
+    host.active.set(0)
+    fixture.detectChanges()
+
+    press('ArrowDown')
+    expect(host.active()).toBe(1)
+    press('End')
+    expect(host.active()).toBe(3)
+    options()[2]!.dispatchEvent(new MouseEvent('mouseenter'))
+    expect(host.active()).toBe(2)
+  })
+
+  it('can be driven with navigate(), Enter included', () => {
+    const { host, instance, fixture } = setup()
+    host.active.set(0)
+    fixture.detectChanges()
+
+    instance().navigate('ArrowDown')
+    instance().navigate('ArrowDown')
+    instance().navigate('ArrowUp')
+    instance().navigate('Enter')
+
+    expect(host.active()).toBe(1)
+    expect(host.picked).toEqual(['B'])
+  })
+
+  it('exposes the id of the active option, and null without options', () => {
+    const { host, instance, fixture } = setup()
+    host.active.set(2)
+    fixture.detectChanges()
+    expect(instance().activeOptionId()).toBe('grp-option-2')
+
+    host.options.set([])
+    fixture.detectChanges()
+    expect(instance().activeOptionId()).toBeNull()
+  })
+})
+
 describe('OptionListComponent', () => {
   function setup(selected: string | null = null) {
     TestBed.configureTestingModule({ imports: [HostComponent] })

@@ -53,6 +53,7 @@ class InMemoryScheduledPromptRunRepository : ScheduledPromptRunRepository {
     override fun countCompletedRuns(scheduledPromptId: UUID, startInstant: Instant): Int =
         store.values.count {
             it.scheduledPromptId == scheduledPromptId &&
+                it.trigger != RunTrigger.MANUAL &&
                 !it.scheduledFor.isBefore(startInstant)
         }
 

@@ -117,9 +117,11 @@ startup). They exist for both scopes and follow the same gates as the existing w
 | `GET .../folders/summary?path=` | Counts what a folder holds (`files`, `directories`, the folder itself excluded), for the confirmation before a delete. Changes nothing. | 400 not a folder / root / protected entries, 404 missing or hidden |
 | `DELETE .../folders?path=` | Deletes a folder and everything in it, answering `Deleted N items`. | 400 not a folder / root / protected entries (nothing deleted), 404 missing |
 
-A case write goes through the same mutation hook as every other one, so the owner rule for a directory
-shared with another case applies: the owner's `WRITE` is required, and a workspace that is not usable
-answers 409.
+Every case has its **own** exchange directory, whether its family is equipped with a Git worktree or not,
+and whatever the case hierarchy is: a sub-case never sees its parent's files, and no file access depends on
+the state of a worktree or takes a family lock. The worktree of an equipped family is a separate directory
+(see [git-workspaces.md](git-workspaces.md)); only a family equipped before worktrees were moved out of the
+exchange still has one inside its root case's exchange, as `repo/`.
 
 ## Agent Tools
 
@@ -186,6 +188,41 @@ in turn round-trips the agent's own choice in both directions: a built-in key ma
 re-importing an agent keeps its exchange stance. Granted tool names follow `<configName>__<tool>`
 (for example `case-exchange__editFiles`).
 
+### File operations
+
+The file-plugin tools exist once per granted scope, named `<configName>__<tool>`. The scope-bound tools
+work inside **one** scope; `exchange__transferFile` is the only way to go from one scope to the other.
+
+| Tool | Scope | What it does | Available when |
+|---|---|---|---|
+| `listFiles`, `readFile`, `readAsImage`, `readDocument`, `readSpreadsheet`, `searchFiles` | each granted scope | Read: list, read text, look at an image, read a document or a spreadsheet, search | the scope is granted |
+| `editFiles` | each granted scope | Writes or patches **text** files | the scope is writable |
+| `moveFile` | each granted scope | Moves or renames a file or folder, binary-safe. A refusal (destination exists, source missing, protected path) is an error result | the scope is writable |
+| `copyFile` | each granted scope | Copies one file to a new path of the same scope, **byte for byte** (images, PDFs, any binary). Create-only, no directory copy | the scope is writable |
+| `remove` | each granted scope | Removes a file | the scope is writable |
+| `embedImages` | each granted scope | Makes an HTML file self-contained: every `src` pointing by relative path to an image of the scope becomes a `data:` URI. Writes in place, or to `output`. Without `output` the file is rewritten in place and the change cannot be undone: pass `output` to keep the original | the scope is writable |
+| `exchange__transferFile` | case <-> namespace | Copies (default) or moves one file between the two scopes, byte for byte, create-only | both scopes are granted and at least one is writable; the destination scope must be writable, and for a move the source scope must also leave a way to remove (`moveFile` or `remove` in the allowlist) |
+
+"Writable" folds the invoking user's right (Case `WRITE`, Namespace `WRITE`) and the agent's own tool
+allowlist, the same rule as the `## File scopes` block. Every refusal is an explicit tool error with an
+`errorType` (`DESTINATION_EXISTS`, `NOT_FOUND`, `ACCESS_DENIED`, `SCOPE_READ_ONLY`, `INVALID_INPUT`...); no
+message carries an absolute server path. The sensitive-file deny-list, the reserved entries (`.git`) and the
+path containment apply to every operation above, `exchange__transferFile` included.
+`exchange__transferFile` is built per run by the service, not by the plugin (a plugin instance only knows one
+root), and is never registered globally. Transfers between arbitrary `FILE_ACCESS` integrations (project
+folders) are not covered.
+
+### Images in HTML
+
+To put an image into an HTML report, the agent copies it next to the page (`copyFile`, or
+`exchange__transferFile` from the other scope) and references it by relative path: that works once the page
+is downloaded. The Files preview shows an HTML file in a sandboxed `srcdoc` iframe that cannot load relative
+resources, so the agent then runs `embedImages` on the page: the images become `data:` URIs and the preview
+shows them. Only `src` attributes pointing to image files (png, jpg, gif, webp, svg, bmp, ico, up to 5 MB each
+and 20 MB in total) are embedded; CSS `url(...)`, `srcset` and non-image files are left untouched. The tool's
+report never repeats a `src` in full: an existing `data:` URI is only counted (`already embedded`), any other
+reference is cut to 120 characters, and at most 50 references are listed.
+
 ### Telling the two scopes apart
 
 An agent granted **both** scopes sees two sets of file tools whose names differ only by their prefix
@@ -199,7 +236,7 @@ namespace get rewritten by a run that only meant to produce its own.
 | Carrier | Where it lands | Why |
 |---|---|---|
 | `buildBlock` | a `## File scopes` block in the agent's instructions | the advanced intention prompt explicitly orders the model to reason from `<instructions>`, and prose can afford to say what a case and a namespace are |
-| `CASE_TOOL_GUIDANCE` / `NAMESPACE_TOOL_GUIDANCE` | appended to the description of `editFiles`, `moveFile` and `remove` | restates the decision where the choice is actually made |
+| `CASE_TOOL_GUIDANCE` / `NAMESPACE_TOOL_GUIDANCE` | appended to the description of every write tool (`editFiles`, `moveFile`, `remove`, `copyFile`, `embedImages`) | restates the decision where the choice is actually made |
 
 Both carriers are written **only when both scopes are granted**, which with both platform defaults on is
 now the usual case for an agent run by a user holding Namespace `READ`: one file surface cannot be confused
@@ -237,41 +274,36 @@ instead of a path, anywhere in an integration's parameters:
 
 | Token | Resolves to | Available |
 |---|---|---|
-| `{{CASE_EXCHANGE}}` | the running case's exchange directory | only within a run (a definition preview has no case). No permission query when the run's own case owns the directory, and the owner's Case `WRITE` when it is a family's shared one, owned by another case |
+| `{{CASE_EXCHANGE}}` | the running case's own exchange directory, for its files | only within a run (a definition preview has no case). The invoking user already holds Case `WRITE` on the case to have reached this point |
 | `{{NAMESPACE_EXCHANGE}}` | the namespace's shared directory | only for a user who holds Namespace `WRITE` |
 
 ```yaml
-# BASH, running the case's own checkout
-workingDirectory: "{{CASE_EXCHANGE}}/repo"
+# BASH, working on the case's own files
+workingDirectory: "{{CASE_EXCHANGE}}"
 ```
 
 They are the upper-case spelling of the `case-exchange` / `namespace-exchange` tool prefixes on
 purpose: `{{CASE_EXCHANGE}}` designates exactly the directory the agent's own `case-exchange__*`
-tools are rooted at. They name the exchange root itself and say nothing about Git — in an equipped
-family the worktree is `repo/` underneath (see [git-workspaces.md](git-workspaces.md)), hence the
-`/repo` above. A token whose meaning changed with `agentos.git.workspaces.enabled` would be
-implicit in a way nothing else here is.
+tools are rooted at. They name an exchange and say nothing about Git: the worktree of an equipped case
+is **not** in its exchange.
 
-An integration that must also work in a case **without** a worktree, where `repo/` does not exist,
-roots itself at the exchange and enters the checkout only when it is there, in its command:
+An integration that must run **in the code** (the build, the scripts, a `gh` that needs the checkout) uses
+`{{NAMESPACE_CONFIG_PATH}}` instead ([plugin-system.md](plugin-system.md)):
 
 ```yaml
-# BASH, usable with and without a worktree (the namespace's GITHUB integration does this)
-workingDirectory: "{{CASE_EXCHANGE}}"
-tools:
-  - command: "if [ -d repo ]; then cd repo; fi; gh PARAMETERS"
+# BASH, running in the code: the main clone without a worktree, the case worktree with one
+workingDirectory: "{{NAMESPACE_CONFIG_PATH}}"
 ```
 
-`{{CASE_EXCHANGE}}/repo` as the working directory makes every command fail before it starts in such
-a case, since `ProcessBuilder.directory` refuses a missing directory and only the exchange root itself
-is created on resolution. That is the right answer for tools that are meaningless without a checkout
-(git, the build, the file tools on the repository), not for one whose operations mostly go through a
-remote API.
+It is resolved for each run, to the namespace `configPath` or, for a case whose family has a ready worktree
+that the user may write (Case `WRITE` on the root case), to the same location inside that worktree. When the
+worktree cannot serve it (not ready, directory missing, permission refused), the integration is left out of the
+run: it is never pointed at the main clone instead.
 
 Substitution is textual and positional, so a token also works mid-string (`cd
-{{CASE_EXCHANGE}}/repo && pnpm test`) and inside nested objects and arrays. Resolution is skipped
+{{CASE_EXCHANGE}}/notes && ls`) and inside nested objects and arrays. Resolution is skipped
 entirely when no integration config of the namespace carries a token, since resolving the case one
-costs a read of the case and of its family binding. The granularity is the namespace, not the agent:
+costs a read of the case. The granularity is the namespace, not the agent:
 a customizer is handed every effective config before anything is filtered by what the agent
 declares, so one token-carrying config makes every agent resolution of that namespace pay the scan
 of those parameters and one token resolution.
@@ -279,8 +311,7 @@ of those parameters and one token resolution.
 Each token asks for a permission at least as strict as the agent's own file tools on the same
 directory, because a directory handed to a shell is a write surface. `{{CASE_EXCHANGE}}`: the run's
 own directory needs no gate, since the invoking user holds Case `WRITE` on that case to have reached
-this point, but a directory owned by *another* case — a family's shared workspace — additionally
-requires that user's permission on the owner, because delegation does not confer its rights.
+this point, and no other case's directory is ever handed out.
 `{{NAMESPACE_EXCHANGE}}`: Namespace `WRITE`, which is stricter than the Namespace `READ` that gets
 the namespace file tools granted, since those tools are read-only without `WRITE` and a shell has no
 read-only mode.
@@ -305,15 +336,14 @@ its connection pool key. Each of those runs or writes somewhere nobody looks, an
 in the customizer costs no per-plugin knowledge, which is the whole reason this is a token rather
 than a rebinding of each plugin's own parameter names.
 
-A case whose workspace is still being prepared or has failed is one more unresolvable token, not an
-exception: the customizer sees every integration config of the namespace rather than the ones the
-agent declares, so raising from there would abort the resolution of every agent of that namespace,
-including one that references no integration at all.
+A token that cannot be resolved for another reason (no live case, a user without Namespace `WRITE`) is the same
+unresolvable token. The case exchange does not depend on a Git workspace, so a worktree still being prepared never
+makes it unresolvable; that only concerns `{{NAMESPACE_CONFIG_PATH}}`, whose drop for an unusable worktree follows
+the same rule and never aborts the resolution of every agent of the namespace.
 
-This shares the `{{TOKEN}}` spelling of `{{NAMESPACE_CONFIG_PATH}}`
-([plugin-system.md](plugin-system.md)) but not its lifecycle: that one is resolved once, when a
-filesystem YAML config is loaded, and only for those; these are resolved on every run, for configs
-of every origin.
+This shares the `{{TOKEN}}` spelling and the lifecycle of `{{NAMESPACE_CONFIG_PATH}}`
+([plugin-system.md](plugin-system.md)): both are resolved on every run, for configs of every
+origin, each by its own customizer.
 
 ### Environment tokens
 

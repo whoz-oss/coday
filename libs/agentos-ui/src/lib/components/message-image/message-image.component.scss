@@ -1,10 +1,20 @@
 :host {
+  position: relative;
   display: inline-block;
   min-width: 0;
   max-width: 100%;
 }
 
 .message-image {
+  // Over the corner of the thumbnail, outside of the button that opens it.
+  &__delete {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    background: var(--color-surface);
+    border-radius: var(--radius-md, 0);
+  }
+
   &__thumb {
     display: block;
     max-width: 100%;
@@ -35,39 +45,5 @@
     border: 1px solid var(--color-divider);
     border-radius: var(--radius-md, 0);
     background: var(--color-neutral-100);
-  }
-
-  &__overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 1000;
-    display: grid;
-    place-items: center;
-    padding: 2rem;
-  }
-
-  &__backdrop {
-    position: absolute;
-    inset: 0;
-    padding: 0;
-    border: 0;
-    background: color-mix(in srgb, var(--color-text) 75%, transparent);
-    cursor: zoom-out;
-  }
-
-  &__full {
-    position: relative;
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-    background: var(--color-surface);
-    box-shadow: var(--shadow-lg);
-  }
-
-  &__close {
-    position: absolute;
-    top: 1rem;
-    right: 1rem;
-    background: var(--color-surface);
   }
 }

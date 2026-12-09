@@ -19,6 +19,7 @@ describe('NotificationBellComponent', () => {
     markRead: jest.Mock
     markAllRead: jest.Mock
     loadMore: jest.Mock
+    delete: jest.Mock
   }
   let navigateTo: jest.Mock
 
@@ -59,6 +60,7 @@ describe('NotificationBellComponent', () => {
       markRead: jest.fn(),
       markAllRead: jest.fn(),
       loadMore: jest.fn(),
+      delete: jest.fn(),
     }
     navigateTo = jest.fn()
     TestBed.configureTestingModule({
@@ -118,19 +120,63 @@ describe('NotificationBellComponent', () => {
       expect(button().getAttribute('aria-expanded')).toBe('true')
     })
 
-    it('lists the entries with their label, case, initiator and age, the unread one marked', () => {
+    it('lists the entries with their wording, case and age, the unread one marked', () => {
       inbox.items.set([item('a'), item('b', { readAt: '2026-12-01T10:00:00Z' })])
       openPanel()
 
       const entries = element().querySelectorAll('.notification-bell__item')
       expect(entries).toHaveLength(2)
-      expect(entries[0].textContent).toContain('Added to a case')
-      expect(entries[0].textContent).toContain('Quarterly plan')
-      expect(entries[0].textContent).toContain('by Ada Lovelace')
+      expect(entries[0].textContent).toContain('Ada Lovelace added you to a case')
+      // The case title is the header of the group, shown once for the entries of the case.
+      expect(element().querySelector('.notification-bell__group-title')?.textContent).toContain('Quarterly plan')
+      expect(entries[0].textContent).not.toContain('by Ada Lovelace')
       expect(entries[0].textContent).toContain('5 min ago')
       expect(entries[0].classList).toContain('notification-bell__item--unread')
       expect(entries[0].textContent).toContain('(unread)')
       expect(entries[1].classList).not.toContain('notification-bell__item--unread')
+    })
+
+    it('words an entry like the Companion card: the agent in the title, the question as the detail', () => {
+      inbox.items.set([
+        item('a', {
+          typeId: 'agent.finished',
+          title: 'Agent finished',
+          variables: { caseTitle: 'Quarterly plan', namespaceId, agentName: 'Archay' },
+        }),
+        item('b', {
+          typeId: 'agent.question',
+          title: 'An agent asks you a question',
+          variables: { caseTitle: 'Quarterly plan', namespaceId, agentName: 'Archay', question: 'Which branch?' },
+        }),
+      ])
+      openPanel()
+
+      const entries = element().querySelectorAll('.notification-bell__item')
+      expect(entries[0].textContent).toContain('Archay finished')
+      expect(entries[0].textContent).not.toContain('Agent finished')
+      expect(entries[0].querySelector('.notification-bell__item-detail')).toBeNull()
+      expect(entries[1].textContent).toContain('Archay asks')
+      expect(entries[1].querySelector('.notification-bell__item-detail')?.textContent).toContain('Which branch?')
+    })
+
+    it('shows the title of the server, with no detail, for a type the client does not know', () => {
+      inbox.items.set([item('a', { typeId: 'plugin.report', title: 'Report ready' })])
+      openPanel()
+
+      const entry = element().querySelector('.notification-bell__item') as HTMLElement
+      expect(entry.textContent).toContain('Report ready')
+      expect(entry.querySelector('.notification-bell__item-detail')).toBeNull()
+    })
+
+    it('keeps the kind of an entry whose case can no longer be read, with the fallback names', () => {
+      inbox.items.set([
+        item('a', { typeId: 'agent.finished', title: 'Agent finished', entity: undefined, variables: {} }),
+      ])
+      openPanel()
+
+      const entry = element().querySelector('.notification-bell__item') as HTMLElement
+      expect(entry.textContent).toContain('The agent finished')
+      expect(entry.querySelector('.notification-bell__item-detail')).toBeNull()
     })
 
     it('says an entry is resolved once the action it asked for was done, and not before', () => {
@@ -234,7 +280,7 @@ describe('NotificationBellComponent', () => {
       const link = element().querySelector('.notification-bell__footer a') as HTMLAnchorElement
 
       expect(link.textContent).toContain('Notification preferences')
-      expect(link.getAttribute('href')).toBe('/notifications')
+      expect(link.getAttribute('href')).toBe('/user')
     })
   })
 
@@ -275,6 +321,89 @@ describe('NotificationBellComponent', () => {
       openPanel()
 
       expect(element().querySelector('.notification-bell__item')?.tagName).toBe('BUTTON')
+    })
+  })
+
+  describe('groups', () => {
+    const subCaseItem = (id: string): NotificationItem =>
+      item(id, {
+        entity: { type: 'Case', id: 'sub-1' },
+        variables: {
+          caseTitle: 'Sub task',
+          rootCaseId: caseId,
+          rootCaseTitle: 'Quarterly plan',
+          namespaceId,
+        },
+      })
+
+    it('renders the entries of one case under one header, with the sub-case title on its own entry', () => {
+      inbox.items.set([item('a'), subCaseItem('b')])
+      openPanel()
+
+      expect(element().querySelectorAll('.notification-bell__group')).toHaveLength(1)
+      expect(element().querySelectorAll('.notification-bell__group-header')).toHaveLength(1)
+      expect(element().querySelector('.notification-bell__group-title')?.textContent).toContain('Quarterly plan')
+      const entries = element().querySelectorAll('.notification-bell__item')
+      expect(entries).toHaveLength(2)
+      expect(entries[0].textContent).not.toContain('Quarterly plan')
+      expect(entries[1].textContent).toContain('Sub task')
+    })
+
+    it('opens the root case from the header, closes the panel and marks nothing read', () => {
+      inbox.items.set([item('a')])
+      openPanel()
+      ;(element().querySelector('.notification-bell__group-open') as HTMLButtonElement).click()
+      render()
+
+      expect(navigateTo).toHaveBeenCalledWith(namespaceId, caseId)
+      expect(inbox.markRead).not.toHaveBeenCalled()
+      expect(element().querySelector('[role="dialog"]')).toBeNull()
+    })
+
+    it('deletes one entry from its own button, without opening its case or marking it read', () => {
+      inbox.items.set([item('a'), item('b')])
+      openPanel()
+      ;(element().querySelectorAll('.notification-bell__item-delete')[1] as HTMLButtonElement).click()
+
+      expect(inbox.delete).toHaveBeenCalledWith(['b'])
+      expect(navigateTo).not.toHaveBeenCalled()
+      expect(inbox.markRead).not.toHaveBeenCalled()
+    })
+
+    it('deletes every entry of a group from the header', () => {
+      inbox.items.set([item('a'), subCaseItem('b')])
+      openPanel()
+      ;(element().querySelector('.notification-bell__group-delete') as HTMLButtonElement).click()
+
+      expect(inbox.delete).toHaveBeenCalledWith(['a', 'b'])
+    })
+
+    it('gives the delete buttons an accessible name', () => {
+      inbox.items.set([item('a')])
+      openPanel()
+
+      expect(element().querySelector('.notification-bell__group-delete')?.getAttribute('aria-label')).toBe(
+        'Delete the notifications of Quarterly plan'
+      )
+      expect(element().querySelector('.notification-bell__item-delete')?.getAttribute('aria-label')).toBe(
+        'Delete notification Ada Lovelace added you to a case'
+      )
+    })
+
+    it('shows an entry with no readable case alone, with no header', () => {
+      inbox.items.set([item('a', { entity: undefined, variables: {} })])
+      openPanel()
+
+      expect(element().querySelector('.notification-bell__group-header')).toBeNull()
+      expect(element().querySelectorAll('.notification-bell__item')).toHaveLength(1)
+      expect(element().querySelectorAll('.notification-bell__item-delete')).toHaveLength(1)
+    })
+
+    it('never nests a button in a button', () => {
+      inbox.items.set([item('a'), subCaseItem('b')])
+      openPanel()
+
+      expect(element().querySelectorAll('button button')).toHaveLength(0)
     })
   })
 

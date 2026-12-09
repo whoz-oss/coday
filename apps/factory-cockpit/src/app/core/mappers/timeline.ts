@@ -5,6 +5,7 @@
 
 import {
   AgentAttempt,
+  HumanWait,
   PhaseSegment,
   RunStatus,
   RunSummary,
@@ -176,7 +177,8 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
     if (classifyActorKind(obj) !== 'agent' || !history?.length) return [step]
 
     const ordered = [...history].sort(compareAttempts)
-    return ordered.map((attempt) => {
+    return ordered.map((attempt, index) => {
+      const previousCaseId = ordered[index - 1]?.caseId
       const terminal = TERMINAL_ATTEMPT_STATUSES.has(attempt.status.toLowerCase())
       return {
         ...obj,
@@ -190,6 +192,7 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
         attemptId: attempt.attemptId,
         attemptNumber: attempt.attemptNumber,
         caseId: attempt.caseId || undefined,
+        subCase: Boolean(attempt.caseId && previousCaseId && attempt.caseId !== previousCaseId),
         failureCode: attempt.failureCode || undefined,
         responsibility: {
           ...(asObject(obj['responsibility']) ?? {}),
@@ -213,7 +216,8 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
   for (const [stepId, history] of byStep.entries()) {
     if (knownStepIds.has(stepId) || !history.length) continue
     const ordered = [...history].sort(compareAttempts)
-    for (const attempt of ordered) {
+    for (const [index, attempt] of ordered.entries()) {
+      const previousCaseId = ordered[index - 1]?.caseId
       const terminal = TERMINAL_ATTEMPT_STATUSES.has(attempt.status.toLowerCase())
       const baseLabel = attempt.agentName || stepId
       syntheticSteps.push({
@@ -224,6 +228,7 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
         attemptId: attempt.attemptId,
         attemptNumber: attempt.attemptNumber,
         caseId: attempt.caseId || undefined,
+        subCase: Boolean(attempt.caseId && previousCaseId && attempt.caseId !== previousCaseId),
         failureCode: attempt.failureCode || undefined,
         responsibility: {
           kind: 'agent',
@@ -240,12 +245,15 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
     }
   }
 
+  const previousExecutionCases = new Map<string, string>()
   const executionSteps = executions.map((execution) => {
     const declared = steps.find((step) => getString(asObject(step), 'id') === execution.stepId)
     const base = asObject(declared) ?? {}
     const attempt = execution.attemptId
       ? attempts.find((candidate) => candidate.attemptId === execution.attemptId)
       : undefined
+    const previousCaseId = previousExecutionCases.get(execution.stepId)
+    if (attempt?.caseId) previousExecutionCases.set(execution.stepId, attempt.caseId)
     return {
       ...base,
       id: `${execution.stepId}:execution:${execution.executionId}`,
@@ -256,6 +264,7 @@ export function timelineSteps(steps: unknown[], attempts: AgentAttempt[], execut
       attemptNumber: attempt?.attemptNumber,
       agentName: attempt?.agentName,
       caseId: attempt?.caseId,
+      subCase: Boolean(attempt?.caseId && previousCaseId && attempt.caseId !== previousCaseId),
       failureCode: attempt?.failureCode,
       startedAt: execution.startedAt ?? attempt?.startedAt ?? attempt?.activeSince ?? attempt?.createdAt,
       completedAt: execution.completedAt ?? attempt?.completedAt,
@@ -392,14 +401,16 @@ export function mapProjectionToLanes(
   input: unknown,
   timing?: unknown,
   attempts?: unknown,
-  executions: StepExecution[] = []
+  executions: StepExecution[] = [],
+  humanWaits: HumanWait[] = [],
+  options: { frozenOpenWaitEndMs?: number } = {}
 ): TimelineLane[] {
   const snapshot = asObject(input) ?? {}
   const projection = asObject(snapshot['projection']) ?? snapshot
   const steps = timelineSteps(asArray(projection['steps']), extractAttempts(attempts), executions)
   const controllerRequest = readControllerRequest(snapshot, projection)
   const creationMs = workflowCreationMs(snapshot, projection)
-  if (steps.length === 0 && !controllerRequest && creationMs === null) return []
+  if (steps.length === 0 && !controllerRequest && creationMs === null && humanWaits.length === 0) return []
 
   const stepStarts = steps
     .map((step) => toEpochMs(asObject(step)?.['startedAt']))
@@ -539,6 +550,7 @@ export function mapProjectionToLanes(
     if (blockAttemptNumber !== undefined) block.attemptNumber = blockAttemptNumber
     const blockCaseId = getString(entry.obj, 'caseId')
     if (blockCaseId) block.caseId = blockCaseId
+    if (entry.obj['subCase'] === true) block.subCase = true
     const blockFailureCode = getString(entry.obj, 'failureCode')
     if (blockFailureCode) block.failureCode = blockFailureCode
     const executionId = getString(entry.obj, 'executionId')
@@ -599,6 +611,43 @@ export function mapProjectionToLanes(
     }
     if (controllerRequest?.actorId && (!lane.subtitle || lane.subtitle === 'workspace' || lane.subtitle === 'human')) {
       lane.subtitle = controllerRequest.actorId
+    }
+  }
+
+  if (humanWaits.length > 0) {
+    const lane: TimelineLane = lanes.get('engineer') ?? {
+      id: 'engineer',
+      label: 'engineer',
+      subtitle: 'human',
+      kind: 'human',
+      tone: 'amber',
+      blocks: [],
+    }
+    lanes.set('engineer', lane)
+    for (const wait of humanWaits) {
+      const startSec = Math.max((Date.parse(wait.startedAt) - t0) / 1000, 0)
+      const waiting = wait.state === 'waiting'
+      const endMs = waiting ? (options.frozenOpenWaitEndMs ?? Date.now()) : Date.parse(wait.endedAt ?? '')
+      const endSec = Number.isFinite(endMs) ? Math.max((endMs - t0) / 1000, startSec) : startSec
+      lane.blocks.push({
+        kind: 'human_wait',
+        label: `Awaiting answer · ${wait.agentName}`,
+        waitId: wait.questionEventId,
+        waitState: wait.state,
+        ...(waiting ? {} : { waitEndRecorded: Number.isFinite(endMs) }),
+        ...(waiting && options.frozenOpenWaitEndMs !== undefined ? { waitUnconfirmed: true } : {}),
+        question: wait.question,
+        description: wait.question,
+        stepId: wait.stepId,
+        attemptId: wait.attemptId,
+        attemptNumber: wait.attemptNumber,
+        caseId: wait.caseId,
+        agentName: wait.agentName,
+        ...(wait.executionId ? { executionId: wait.executionId } : {}),
+        startSec,
+        endSec,
+        status: waiting ? 'waiting_human' : wait.state === 'answered' ? 'completed' : 'cancelled',
+      })
     }
   }
 

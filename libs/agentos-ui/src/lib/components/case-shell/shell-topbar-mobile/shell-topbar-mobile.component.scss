@@ -1,4 +1,5 @@
 @use 'libs/design-system/src/styles' as ds;
+@use '../../../layout/breakpoints' as bp;
 
 :host {
   display: none;
@@ -43,6 +44,68 @@
   object-fit: cover;
   object-position: left center;
   display: block;
+}
+
+// ── "All at once": hamburger with its unread dot, and the active namespace as a label ──────────────
+
+.shell-topbar-mobile__hamburger-wrap {
+  position: relative;
+  flex: none;
+}
+
+.shell-topbar-mobile__hamburger-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-bg);
+  pointer-events: none;
+}
+
+// A label, not a picker: no border, no chevron. Tapping it opens the drawer.
+.shell-topbar-mobile__ns-label {
+  @include ds.button-reset;
+
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-text);
+  text-align: left;
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+  }
+}
+
+.shell-topbar-mobile__ns-label-mark {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm, 0);
+  background: var(--color-accent-900);
+  color: var(--color-accent-100);
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.shell-topbar-mobile__ns-label-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 14px;
 }
 
 // ── Namespace picker ──────────────────────────────────────────────────────────
@@ -105,6 +168,50 @@
   opacity: 0.6;
 }
 
+// Room reserved in the trigger for the gear, which is a sibling button laid over it (a button cannot nest a button).
+// Only rendered when the gear is: the trigger of a non-admin is unchanged.
+.shell-topbar-mobile__ns-gear-slot {
+  width: 28px;
+  height: 18px;
+  flex: none;
+}
+
+// Sits over the slot: right = trigger padding-right (9) + chevron (13) + gap (7). Above the menu backdrop (30) so that
+// one click works while the menu is open.
+.shell-topbar-mobile__ns-gear {
+  @include ds.button-reset;
+
+  position: absolute;
+  top: 50%;
+  right: 29px;
+  transform: translateY(-50%);
+  z-index: 31;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm, 0);
+  color: var(--color-neutral-500);
+  cursor: pointer;
+  transition:
+    color 140ms,
+    background 140ms;
+
+  .material-icons {
+    font-size: 18px;
+  }
+
+  &:hover {
+    color: var(--color-accent);
+    background: var(--color-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
 .shell-topbar-mobile__ns-backdrop {
   position: fixed;
   inset: 0;
@@ -144,7 +251,7 @@
 
 // ── Media query — show on mobile ──────────────────────────────────────────────
 
-@media (max-width: 900px) {
+@media #{bp.$mobile-shell-query} {
   :host {
     display: flex;
     align-items: center;

@@ -4,8 +4,10 @@ import {
   extractAllowedActions,
   extractAttempts,
   extractBlockers,
+  extractHumanWaits,
   extractInteractions,
   extractRealCost,
+  extractCaseCosts,
   filterEventsForSelection,
   mapProjectionToFactoryRun,
   mapSnapshotToRelaunchContext,
@@ -91,6 +93,87 @@ const snapshotWithControllerRequest = {
 }
 
 describe('mappers', () => {
+  describe('human wait projection', () => {
+    const createdAt = '2027-02-01T10:00:00Z'
+    const startedAt = '2027-02-01T10:00:01Z'
+    const fetchedAt = '2027-02-01T10:00:04Z'
+    const wait = {
+      questionEventId: 'q',
+      caseId: 'case',
+      attemptId: 'a',
+      attemptNumber: 1,
+      stepId: 'design',
+      agentName: 'Architect',
+      questionType: 'FREE_TEXT',
+      question: 'Choose',
+      startedAt,
+      state: 'waiting' as const,
+    }
+    const findWait = (lanes: ReturnType<typeof mapProjectionToLanes>) =>
+      lanes.find((lane) => lane.id === 'engineer')?.blocks.find((block) => block.waitId === 'q')
+
+    it('accepts the envelope and drops invalid questions and unreadable case entries', () => {
+      expect(
+        extractHumanWaits({
+          data: {
+            waits: [wait, { ...wait, startedAt: 'bad' }, { ...wait, state: '?' }],
+            unreadableCaseIds: ['hidden', null],
+          },
+        })
+      ).toEqual({ waits: [wait], unreadableCaseIds: ['hidden'] })
+      expect(extractHumanWaits({ waits: [wait] })).toEqual({ waits: [wait], unreadableCaseIds: [] })
+    })
+
+    it('projects answered and interrupted waits using only recorded business times', () => {
+      const snapshot = { createdAt, projection: { steps: [] } }
+      const answered = mapProjectionToLanes(
+        snapshot,
+        undefined,
+        undefined,
+        [],
+        [{ ...wait, state: 'answered', endedAt: fetchedAt }]
+      )
+      expect(findWait(answered)).toMatchObject({ kind: 'human_wait', startSec: 1, endSec: 4, status: 'completed' })
+      expect(findWait(answered)?.stackIndex).toBeUndefined()
+      expect(answered[0]?.request).toEqual(mapProjectionToLanes(snapshot)[0]?.request)
+      expect(mapProjectionToLanes(snapshot, undefined, undefined, [], [])).toEqual(mapProjectionToLanes(snapshot))
+      expect(
+        findWait(mapProjectionToLanes(snapshot, undefined, undefined, [], [{ ...wait, state: 'interrupted' }]))
+      ).toMatchObject({ startSec: 1, endSec: 1, status: 'cancelled' })
+    })
+
+    it('advances a confirmed wait without changing run counters and freezes stale or terminal waits', () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-02-01T10:00:15Z'))
+      try {
+        const session = (status: string, stale = false) =>
+          mapProjectionToSessionDetail(
+            { createdAt, projection: { status, steps: [] } },
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            { waits: [wait], fetchedAt, unreadableCaseIds: [] },
+            stale
+          )
+        const live = session('waiting_human')
+        expect(live).toMatchObject({ nowSec: 15, activelyRunning: false, durationSec: 0 })
+        expect(findWait(live.lanes)).toMatchObject({ endSec: 15 })
+        expect(live.phaseByWaitId?.get('q')).toMatchObject({ agentName: 'Architect', stepId: 'design', caseId: 'case' })
+        for (const frozen of [session('waiting_human', true), session('completed')]) {
+          expect(frozen.nowSec).toBe(4)
+          expect(findWait(frozen.lanes)).toMatchObject({ endSec: 4, waitUnconfirmed: true })
+          expect(frozen.phaseByWaitId?.get('q')?.durationSec).toBe(3)
+        }
+      } finally {
+        now.mockRestore()
+      }
+    })
+  })
+
   describe('classification', () => {
     it('prefers the explicit lane then the responsibility kind', () => {
       expect(classifyActorKind({ lane: 'code', responsibility: { kind: 'agent' } })).toBe('code')
@@ -305,6 +388,16 @@ describe('mappers', () => {
     it('does not inject a user request segment when there is no controllerRequest', () => {
       const run = mapProjectionToRunSummary(snapshot)
       expect(run.phases.map((p) => p.key)).toEqual(['request', 'plan', 'build'])
+    })
+  })
+
+  it('maps absent, unavailable, empty and partial case-cost payloads', () => {
+    expect(extractCaseCosts({})).toBeUndefined()
+    expect(extractCaseCosts({ caseCosts: null })).toBeNull()
+    expect(extractCaseCosts({ caseCosts: [] })).toBeNull()
+    expect(extractCaseCosts({ caseCosts: {} })).toEqual({})
+    expect(extractCaseCosts({ caseCosts: { a: { cost: 0, unknownCostCount: 1 } } })).toEqual({
+      a: { cost: 0, unknownCostCount: 1, totalTokens: null },
     })
   })
 
@@ -665,6 +758,37 @@ describe('mappers', () => {
         failureCode: 'VERIFICATION_FAILED',
         status: 'failed',
       })
+    })
+
+    it.each([false, true])('marks only the case change in the timeline (ledger: %s)', (useLedger) => {
+      const steps = [
+        { id: 'build', name: 'Build', status: 'failed', responsibility: { kind: 'agent', name: 'builder' } },
+      ]
+      const attempts = ['root', 'root', 'child', 'child'].map((caseId, index) => ({
+        attemptId: `a-${index + 1}`,
+        attemptNumber: index + 1,
+        stepId: 'build',
+        agentName: 'builder',
+        status: 'failed',
+        startedAt: isoOffset(index * 30),
+        completedAt: isoOffset(index * 30 + 20),
+        caseId,
+      }))
+      const executions = useLedger
+        ? attempts.map((attempt) => ({
+            executionId: `e-${attempt.attemptNumber}`,
+            executionNumber: attempt.attemptNumber,
+            attemptId: attempt.attemptId,
+            stepId: 'build',
+            status: 'failed' as const,
+          }))
+        : []
+      const blocks = mapProjectionToLanes({ projection: { steps } }, undefined, attempts, executions).flatMap(
+        (lane) => lane.blocks
+      )
+      expect(blocks.filter((block) => block.subCase).map((block) => [block.attemptId, block.caseId])).toEqual([
+        ['a-3', 'child'],
+      ])
     })
 
     it('uses terminal timestamps in finishedAt, completedAt, endedAt priority order', () => {
@@ -1766,6 +1890,20 @@ describe('mappers', () => {
       ])
     })
 
+    it('maps retry step kinds and ignores unknown kinds', () => {
+      expect(
+        extractAllowedActions([
+          { type: 'retry', stepId: 'ci', stepKind: 'code', expectedRevision: 9 },
+          { type: 'retry_in_sub_case', stepId: 'build', stepKind: 'agent' },
+          { type: 'retry', stepId: 'legacy', stepKind: 'unknown' },
+        ])
+      ).toEqual([
+        { type: 'retry', stepId: 'ci', stepKind: 'code', expectedRevision: 9 },
+        { type: 'retry_in_sub_case', stepId: 'build', stepKind: 'agent' },
+        { type: 'retry', stepId: 'legacy' },
+      ])
+    })
+
     it('accepts the { allowedActions } block and drops entries without a type', () => {
       expect(extractAllowedActions({ allowedActions: [{ type: 'retry', stepId: 'x' }, { stepId: 'y' }] })).toEqual([
         { type: 'retry', stepId: 'x' },
@@ -2493,6 +2631,12 @@ describe('mappers', () => {
 
       expect(session.executionState).toBe('waiting_human')
       expect(session.status).toBe('running')
+      const summary = mapSessionDetailToRunSummary({ workflowId: 'wz-36374' }, session)
+      expect(summary.correctionExhausted).toEqual({
+        cycleNumber: 2,
+        maxCycles: 2,
+        triggeringStepId: 'code-review',
+      })
     })
 
     it('still ends as failed when the backend publishes a terminal failed status (technical failure)', () => {

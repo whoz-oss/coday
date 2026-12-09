@@ -8,6 +8,7 @@ import {
   AgentQuestion,
   CorrectionCycle,
   FactoryRun,
+  HumanWaitsResult,
   RunStatus,
   SandboxStatus,
   SessionDetail,
@@ -31,6 +32,7 @@ import {
   resolveTimelineOriginMs,
 } from './timeline'
 import {
+  buildHumanWaitDetail,
   buildLaunchRequestDetail,
   buildPhaseDetail,
   filterEventsForSelection,
@@ -180,7 +182,9 @@ export function mapProjectionToSessionDetail(
   attempts?: unknown,
   actions?: unknown,
   agentQuestions?: AgentQuestion[],
-  attemptsLoadError?: string
+  attemptsLoadError?: string,
+  humanWaits?: HumanWaitsResult,
+  humanWaitsStale = false
 ): SessionDetail {
   const snapshot = asObject(workflow) ?? {}
   const projection = asObject(snapshot['projection']) ?? snapshot
@@ -291,7 +295,13 @@ export function mapProjectionToSessionDetail(
   const enrichedSnapshot = { ...snapshot, projection: { ...projection, steps } }
   const timelineOriginMs = resolveTimelineOriginMs(enrichedSnapshot, timing, mappedAttempts, stepExecutions)
   const timelineOriginAt = new Date(timelineOriginMs).toISOString()
-  const lanes = mapProjectionToLanes(enrichedSnapshot, timing, mappedAttempts, stepExecutions)
+  const waits = humanWaits?.waits ?? []
+  const waitsMayGrow = status === 'running' && !humanWaitsStale
+  const hasOpenHumanWait = waitsMayGrow && waits.some((wait) => wait.state === 'waiting')
+  const frozenOpenWaitEndMs = humanWaits && !waitsMayGrow ? Date.parse(humanWaits.fetchedAt) : undefined
+  const lanes = mapProjectionToLanes(enrichedSnapshot, timing, mappedAttempts, stepExecutions, waits, {
+    frozenOpenWaitEndMs,
+  })
   const laneEnd = lanes.reduce((max, lane) => {
     const requestEnd = lane.request?.endSec ?? 0
     const blocksEnd = lane.blocks.reduce((end, block) => Math.max(end, block.endSec), 0)
@@ -456,7 +466,9 @@ export function mapProjectionToSessionDetail(
     steps: mapStepsToSessionSteps(steps, blockedStepIds),
     lanes,
     nowSec: Math.round(
-      activelyRunning ? Math.max(laneEnd, Math.max((Date.now() - timelineOriginMs) / 1000, 0)) : laneEnd
+      activelyRunning || hasOpenHumanWait
+        ? Math.max(laneEnd, Math.max((Date.now() - timelineOriginMs) / 1000, 0))
+        : laneEnd
     ),
     events: [...mapEvidenceToEvents(evidenceItems, steps), ...mapInteractionsToEvents(mappedInteractions)],
     phase: buildPhaseDetail(
@@ -473,6 +485,11 @@ export function mapProjectionToSessionDetail(
     phaseByStepId,
     phaseByAttemptId,
     phaseByExecutionId,
+    humanWaits: waits,
+    humanWaitsUnreadableCaseIds: humanWaits?.unreadableCaseIds ?? [],
+    phaseByWaitId: new Map(
+      waits.map((wait) => [wait.questionEventId, buildHumanWaitDetail(wait, frozenOpenWaitEndMs)])
+    ),
     interactions: mappedInteractions,
     attempts: mappedAttempts,
     ...(attemptsLoadError ? { attemptsLoadError } : {}),
@@ -710,6 +727,10 @@ export function mapSessionDetailToRunSummary(snapshot: unknown, detail: SessionD
   summary.costUsd = detail.costUsd
   summary.unknownCostCount = detail.unknownCostCount
   summary.waitingHuman = detail.executionState === 'waiting_human'
+  if (detail.correction?.status === 'waiting_human') {
+    const { cycleNumber, maxCycles, triggeringStepId } = detail.correction
+    summary.correctionExhausted = { cycleNumber, maxCycles, triggeringStepId }
+  }
   if (detail.mainCaseId) summary.mainCaseId = detail.mainCaseId
   // The pre-check refusal reason is derived here from the authoritative blocker, never in a component (WZ-36423).
   const precheckRefusal = (detail.blockers ?? []).find((blocker) => blocker.code === 'WORKSPACE_PRECHECK_FAILED')

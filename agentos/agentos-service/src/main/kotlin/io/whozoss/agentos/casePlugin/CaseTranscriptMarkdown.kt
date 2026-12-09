@@ -13,6 +13,7 @@ import io.whozoss.agentos.sdk.caseEvent.ConfirmationResolvedEvent
 import io.whozoss.agentos.sdk.caseEvent.ErrorEvent
 import io.whozoss.agentos.sdk.caseEvent.IntentionGeneratedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.sdk.caseEvent.MessageDeletedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.PendingConfirmationEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
@@ -66,7 +67,8 @@ object CaseTranscriptMarkdown {
     /**
      * What the header says about the source case.
      *
-     * @param link Relative app link to the source case, resolved by the reader against the origin of the app.
+     * @param link Reference to the source case (`agentos://case/<uuid>`, see [CaseReference]), which the UI renders as
+     *   a link that opens the case.
      * @param guestIds Lower-case ids of the authors of the source that are guests of it; their name gets a suffix.
      * @param files What happened to the files of the source case.
      */
@@ -160,6 +162,7 @@ object CaseTranscriptMarkdown {
             is AgentFinishedEvent,
             is CaseStatusEvent,
             is CaseUpdatedEvent,
+            is MessageDeletedEvent,
             is PendingConfirmationEvent,
             is ConfirmationResolvedEvent,
             is SubCaseStartedEvent,

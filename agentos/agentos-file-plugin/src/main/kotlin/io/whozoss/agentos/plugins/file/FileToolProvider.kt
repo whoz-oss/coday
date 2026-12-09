@@ -3,7 +3,9 @@ package io.whozoss.agentos.plugins.file
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.file.image.ImageProcessor
+import io.whozoss.agentos.plugins.file.tools.CopyFileTool
 import io.whozoss.agentos.plugins.file.tools.EditFilesTool
+import io.whozoss.agentos.plugins.file.tools.EmbedImagesTool
 import io.whozoss.agentos.plugins.file.tools.ListFilesTool
 import io.whozoss.agentos.plugins.file.tools.MoveFileTool
 import io.whozoss.agentos.plugins.file.tools.ReadAsImageTool
@@ -27,7 +29,7 @@ import java.nio.file.Path
  * IntegrationConfig parameters.
  *
  * When [readOnly] is true, only the read tools (list, read, readAsImage, readDocument,
- * readSpreadsheet, search) are provided. Write tools (edit, remove, move) are not
+ * readSpreadsheet, search) are provided. Write tools (edit, remove, move, copy, embedImages) are not
  * included at all, so the agent is never aware of their existence.
  *
  * The `scopeGuidance` config key, when the config carries one, is appended to the description of
@@ -103,13 +105,15 @@ class FileToolProvider : ToolPlugin {
                 documentMaxCellChars = documentMaxCellChars,
             ),
             ReadSpreadsheetTool(rootPath, configName, readMaxSizeBytes, denyPatterns),
-            SearchFilesTool(rootPath, configName, denyPatterns),
+            SearchFilesTool(rootPath, configName, denyPatterns, readMaxSizeBytes = readMaxSizeBytes),
         )
 
         val writeTools = listOf(
             EditFilesTool(rootPath, configName, denyPatterns, scopeGuidance),
             RemoveFileTool(rootPath, configName, denyPatterns, scopeGuidance),
             MoveFileTool(rootPath, configName, denyPatterns, scopeGuidance),
+            CopyFileTool(rootPath, configName, denyPatterns, scopeGuidance),
+            EmbedImagesTool(rootPath, configName, denyPatterns, scopeGuidance),
         )
 
         return if (readOnly) readTools else readTools + writeTools
@@ -192,7 +196,7 @@ class FileToolProvider : ToolPlugin {
                         "type": "string",
                         "maxLength": 400,
                         "title": "Scope Guidance",
-                        "description": "One sentence appended to the description of the write tools (editFiles, remove, moveFile), telling the model which surface they write to. Set it when the agent holds several file integrations it has to choose between. Only the write tools carry it: providers cap a tool description and the read tools are already close to that cap."
+                        "description": "One sentence appended to the description of the write tools (editFiles, remove, moveFile, copyFile, embedImages), telling the model which surface they write to. Set it when the agent holds several file integrations it has to choose between. Only the write tools carry it: providers cap a tool description and the read tools are already close to that cap."
                     },
                     "extraDenyPatterns": {
                         "type": "array",

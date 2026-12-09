@@ -12,6 +12,12 @@ import { MatIcon } from '@angular/material/icon'
 import { MatMenu, MatMenuModule } from '@angular/material/menu'
 import { IconButtonComponent } from '../icon-button/icon-button.component'
 
+/**
+ * `inline`: a native square button matching `ds.action-btn` row actions (star / delete);
+ * `default`: the Material icon button.
+ */
+export type KebabMenuAppearance = 'default' | 'inline'
+
 export interface KebabMenuItem {
   /** Unique key identifying this action — emitted on selection. */
   key: string
@@ -38,6 +44,9 @@ export interface KebabMenuItem {
  *
  * @example
  * <ds-kebab-menu [items]="menuItems" (itemSelected)="onAction($event)" />
+ *
+ * @example Row action, drawn like the other inline action buttons (size: --ds-kebab-size, icon: --ds-kebab-icon-size)
+ * <ds-kebab-menu [items]="menuItems" appearance="inline" (itemSelected)="onAction($event)" />
  */
 @Component({
   selector: 'ds-kebab-menu',
@@ -56,8 +65,17 @@ export class KebabMenuComponent implements AfterViewInit {
   /** Optional automation identifier forwarded to the trigger button as `data-track`. */
   @Input() trackId: string | null = null
 
+  /**
+   * Look of the trigger. `inline`: a native square button matching `ds.action-btn` row actions
+   * (star / delete); `default`: the Material icon button.
+   */
+  @Input() appearance: KebabMenuAppearance = 'default'
+
   /** Emits the `key` of the selected menu item. */
   @Output() itemSelected = new EventEmitter<string>()
+
+  /** Emits when the menu has closed, after the focus went back to the trigger. */
+  @Output() closed = new EventEmitter<void>()
 
   @ViewChild('menu') private menu!: MatMenu
 

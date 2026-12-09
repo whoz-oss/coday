@@ -27,6 +27,18 @@ data class NamespaceGitResource(
     /** Whether a new root case gets a detached worktree. */
     val autoWorktreeForRootCases: Boolean = false,
     val setupCommand: String? = null,
+    @Schema(description = "Git root expression as saved, possibly starting with {{NAMESPACE_CONFIG_PATH}}")
+    val gitRootPath: String? = null,
+    @Schema(description = "Worktrees folder expression as saved. Null when the default is used")
+    val worktreesPath: String? = null,
+    @Schema(description = "Absolute Git root the expression resolves to now. Null when none is set or it cannot be resolved")
+    val resolvedGitRootPath: String? = null,
+    @Schema(
+        description =
+            "Absolute folder that holds the case worktrees (the default when worktreesPath is not set). " +
+                "Null when it cannot be resolved",
+    )
+    val resolvedWorktreesPath: String? = null,
     @Schema(description = "Preparation state of the namespace repository. Null while no clone has been attempted")
     val checkoutStatus: RepositoryCheckoutStatus? = null,
     /** Operator-facing reason when the checkout failed. Never a secret. */

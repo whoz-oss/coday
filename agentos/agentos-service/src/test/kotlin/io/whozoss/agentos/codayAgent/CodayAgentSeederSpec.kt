@@ -50,7 +50,7 @@ class CodayAgentSeederSpec :
             }
         }
 
-        "creates an enabled agent owned by the namespace, on BIG, with the config, case-exchange and namespace-exchange integrations" {
+        "creates an enabled agent owned by the namespace, on BIG, with the config, case-exchange, namespace-exchange and past-case read integrations" {
             val f = Fixture()
             f.ownsNothing()
             val created = slot<AgentConfig>()
@@ -71,6 +71,7 @@ class CodayAgentSeederSpec :
                     ConfigAgentIntegration.TYPE to null,
                     ExchangeIntegrationTypes.CASE to null,
                     ExchangeIntegrationTypes.NAMESPACE to null,
+                    "CASE" to listOf("ListCases", "SearchCases", "ReadCase"),
                 )
         }
 
@@ -113,6 +114,20 @@ class CodayAgentSeederSpec :
             instructions shouldContain "AI_PROVIDER"
             instructions shouldContain "personal scope"
             instructions shouldContain "namespace-exchange"
+        }
+
+        "ships instructions that explain agent vs skill: a skill brings no integration and shared methods go in skills" {
+            val f = Fixture()
+            f.ownsNothing()
+            val created = slot<AgentConfig>()
+            every { f.agents.create(capture(created)) } answers { created.captured }
+
+            f.seeder.ensureIn(namespaceId)
+
+            val instructions = created.captured.instructions!!
+            instructions shouldContain "Agent or skill?"
+            instructions shouldContain "no integration, tool or credential of its own"
+            instructions shouldContain "several agents"
         }
 
         "declares existence, not content: an agent the namespace already owns is returned untouched" {

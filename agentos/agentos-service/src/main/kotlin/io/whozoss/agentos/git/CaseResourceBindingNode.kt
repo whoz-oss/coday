@@ -51,6 +51,10 @@ data class CaseResourceBindingNode(
     val cleanupReason: String? = null,
     /** A [SetupState] name, like [status]. */
     val setupState: String = SetupState.NOT_STARTED.name,
+    /** Frozen absolute worktree path of a binding allocated with the new layout; absent on legacy rows. */
+    val worktreePath: String? = null,
+    /** Frozen config path relative to the Git root; empty string means the same directory, absent means none. */
+    val configPathInRepository: String? = null,
     // EntityMetadata fields
     @Version val version: Long? = null,
     @CreatedDate val created: Instant = Instant.now(),
@@ -82,6 +86,8 @@ data class CaseResourceBindingNode(
             summary = read(id, summaryJson, "workspace summary"),
             cleanupReason = cleanupReason,
             setup = SetupState.valueOf(setupState),
+            worktreePath = worktreePath,
+            configPathInRepository = configPathInRepository,
         )
 
     companion object : KLogging() {
@@ -117,6 +123,8 @@ data class CaseResourceBindingNode(
                 summaryJson = binding.summary?.let { MAPPER.writeValueAsString(it) },
                 cleanupReason = binding.cleanupReason,
                 setupState = binding.setup.name,
+                worktreePath = binding.worktreePath,
+                configPathInRepository = binding.configPathInRepository,
                 version = binding.metadata.version,
                 created = binding.metadata.created,
                 createdBy = binding.metadata.createdBy,

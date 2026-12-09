@@ -2,8 +2,62 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import { FullWorkflowStep } from '../../core/factory-api.service'
 import { CorrectionCycle, StepExecution } from '../../core/models'
 
+const PAD = 24
+const CARD_WIDTH = 216
+const COLUMN_GAP = 360
+const MIN_CARD_HEIGHT = 80
+const ROW_GAP = 32
+const RETURN_BASE_DEPTH = 32
+const RETURN_LANE_GAP = 22
+const RETURN_ANCHOR_INSET = 32
+const RETURN_ANCHOR_STEP = 28
+const LABEL_OFFSET = 12
+
+export interface DiagramRunContext {
+  executions?: StepExecution[]
+  correction?: CorrectionCycle
+}
+
+export function currentExecutionOf(stepId: string, executions: StepExecution[] = []): StepExecution | undefined {
+  return executions.filter((execution) => execution.stepId === stepId).at(-1)
+}
+
+export function correctionOf(stepId: string, correction?: CorrectionCycle): CorrectionCycle | undefined {
+  return correction?.triggeringStepId === stepId || correction?.returnTargetStepId === stepId ? correction : undefined
+}
+
+export function stepCardLines(step: FullWorkflowStep, context: DiagramRunContext = {}): string[] {
+  const lines = [`${step.responsibility?.kind ?? ''} · ${step.responsibility?.name ?? ''}`]
+  if (step.decision) lines.push(`Decision · ${step.decision.mode}`)
+  if (step.join) lines.push(`Join · ${step.join}`)
+  if (step.status) lines.push(`${step.status} · ${step.activation ?? ''}`)
+  const fail = step.outcomeTransitions?.fail
+  if (fail?.action === 'return') lines.push(`FAIL → ${fail.target ?? ''} · ≤${fail.maxCycles ?? 2} cycles`)
+  const research = step.outcomeTransitions?.needsResearch
+  if (research?.action === 'return') {
+    lines.push(`NEEDS_RESEARCH → ${research.target ?? ''} · ≤${research.maxCycles ?? 2} cycles`)
+  }
+  const execution = currentExecutionOf(step.id, context.executions)
+  if (execution) {
+    lines.push(`execution ${execution.executionNumber} · cycle ${execution.cycleNumber ?? 0} · ${execution.status}`)
+  }
+  const correction = correctionOf(step.id, context.correction)
+  if (correction) lines.push(`correction ${correction.cycleNumber}/${correction.maxCycles} · ${correction.status}`)
+  if (step.routeDecision) lines.push(`Selected: ${step.routeDecision.selectedRoutes.join(', ')}`)
+  return lines
+}
+
+export function estimateCardHeight(name: string, lines: string[]): number {
+  const titleLines = Math.min(2, Math.max(1, Math.ceil(name.length / 22)))
+  const body = lines.reduce((sum, line) => sum + 4 + Math.max(1, Math.ceil(line.length / 26)) * 16, 0)
+  return Math.max(MIN_CARD_HEIGHT, 2 + 24 + titleLines * 18 + body)
+}
+
 /** Deterministic DAG layout; definition order breaks ties, never changes dependency data. */
-export function layoutDefinition(steps: FullWorkflowStep[]): {
+export function layoutDefinition(
+  steps: FullWorkflowStep[],
+  context: DiagramRunContext = {}
+): {
   nodes: { step: FullWorkflowStep; x: number; y: number }[]
   edges: {
     from: string
@@ -16,6 +70,7 @@ export function layoutDefinition(steps: FullWorkflowStep[]): {
   }[]
   width: number
   height: number
+  cardHeight: number
 } {
   const levels = new Map<string, number>()
   const index = new Map(steps.map((step) => [step.id, step]))
@@ -28,19 +83,39 @@ export function layoutDefinition(steps: FullWorkflowStep[]): {
     levels.set(id, value)
     return value
   }
+  const cardHeight = Math.max(
+    MIN_CARD_HEIGHT,
+    ...steps.map((step) => estimateCardHeight(step.name ?? '', stepCardLines(step, context)))
+  )
+  const returnSpecs = steps.flatMap((step) => {
+    const specs = [
+      { kind: 'fail-return' as const, outcome: step.outcomeTransitions?.fail, label: 'FAIL' },
+      { kind: 'research-return' as const, outcome: step.outcomeTransitions?.needsResearch, label: 'NEEDS_RESEARCH' },
+    ]
+    return specs.flatMap((spec) =>
+      spec.outcome?.action === 'return' && spec.outcome.target && index.has(spec.outcome.target)
+        ? [{ ...spec, from: step.id, to: spec.outcome.target }]
+        : []
+    )
+  })
+  const returnBand =
+    returnSpecs.length === 0
+      ? 0
+      : Math.ceil(0.75 * (RETURN_BASE_DEPTH + (returnSpecs.length - 1) * RETURN_LANE_GAP)) + LABEL_OFFSET + 12
+  const rowSpacing = cardHeight + returnBand + ROW_GAP
   const rows = new Map<number, number>()
   const nodes = steps.map((step) => {
     const column = level(step.id)
     const row = rows.get(column) ?? 0
     rows.set(column, row + 1)
-    return { step, x: column * 360 + 16, y: row * 180 + 16 }
+    return { step, x: column * COLUMN_GAP + PAD, y: row * rowSpacing + PAD }
   })
   const positioned = new Map(nodes.map((node) => [node.step.id, node]))
   const edges = nodes.flatMap((node) =>
     (node.step.dependsOn ?? []).flatMap((id) => {
       const parent = positioned.get(id)
       if (!parent) return []
-      const x1 = parent.x + 216
+      const x1 = parent.x + CARD_WIDTH
       const y1 = parent.y + 40
       const x2 = node.x
       const y2 = node.y + 40
@@ -59,42 +134,37 @@ export function layoutDefinition(steps: FullWorkflowStep[]): {
       ]
     })
   )
-  const returnEdges = nodes.flatMap((node) => {
-    const fail = node.step.outcomeTransitions?.fail
-    const research = node.step.outcomeTransitions?.needsResearch
-    const specs = [
-      { kind: 'fail-return' as const, outcome: fail, label: 'FAIL', depth: 56 },
-      // Deeper curve and lower label, so a step returning on both triggers keeps two readable edges.
-      { kind: 'research-return' as const, outcome: research, label: 'NEEDS_RESEARCH', depth: 84 },
-    ]
-    return specs.flatMap(({ kind, outcome, label, depth }) => {
-      const target = outcome?.action === 'return' && outcome.target ? positioned.get(outcome.target) : undefined
-      if (!target) return []
-      // Offset horizontally too, so the two curves leave and enter the cards at distinct points.
-      const shift = kind === 'research-return' ? 24 : 0
-      const x1 = node.x + 108 + shift
-      const y1 = node.y + 80
-      const x2 = target.x + 108 + shift
-      const y2 = target.y + 80
-      const budget = outcome?.maxCycles ?? 2
-      return [
-        {
-          from: node.step.id,
-          to: target.step.id,
-          kind,
-          label: `${label} → correction (≤${budget})`,
-          x: (x1 + x2) / 2,
-          y: Math.max(y1, y2) + (kind === 'research-return' ? 44 : 26),
-          path: `M ${x1} ${y1} C ${x1} ${y1 + depth}, ${x2} ${y2 + depth}, ${x2} ${y2}`,
-        },
-      ]
-    })
+  const leaving = new Map<string, number>()
+  const entering = new Map<string, number>()
+  const clampAnchor = (x: number, cardX: number) => Math.max(cardX + 12, Math.min(cardX + CARD_WIDTH - 12, x))
+  const returnEdges = returnSpecs.map(({ from, to, kind, outcome, label }, lane) => {
+    const source = positioned.get(from)!
+    const target = positioned.get(to)!
+    const k = leaving.get(from) ?? 0
+    const j = entering.get(to) ?? 0
+    leaving.set(from, k + 1)
+    entering.set(to, j + 1)
+    const x1 = clampAnchor(source.x + CARD_WIDTH - RETURN_ANCHOR_INSET - k * RETURN_ANCHOR_STEP, source.x)
+    const x2 = clampAnchor(target.x + RETURN_ANCHOR_INSET + j * RETURN_ANCHOR_STEP, target.x)
+    const y1 = source.y + cardHeight
+    const y2 = target.y + cardHeight
+    const depth = RETURN_BASE_DEPTH + lane * RETURN_LANE_GAP
+    return {
+      from,
+      to,
+      kind,
+      label: `${label} → correction (≤${outcome?.maxCycles ?? 2})`,
+      x: (x1 + x2) / 2,
+      y: Math.max(y1, y2) + Math.round(0.75 * depth) + LABEL_OFFSET,
+      path: `M ${x1} ${y1} C ${x1} ${y1 + depth}, ${x2} ${y2 + depth}, ${x2} ${y2}`,
+    }
   })
   return {
     nodes,
     edges: [...edges, ...returnEdges],
-    width: Math.max(260, ...nodes.map((node) => node.x + 240)),
-    height: Math.max(180, ...nodes.map((node) => node.y + 164)),
+    width: Math.max(260, ...nodes.map((node) => node.x + CARD_WIDTH + PAD)),
+    height: Math.max(180, ...nodes.map((node) => node.y + cardHeight + returnBand + PAD)),
+    cardHeight,
   }
 }
 
@@ -137,49 +207,15 @@ export function layoutDefinition(steps: FullWorkflowStep[]): {
             type="button"
             [style.left.px]="node.x"
             [style.top.px]="node.y"
+            [style.min-height.px]="layout().cardHeight"
             [attr.data-step-node]="node.step.id"
             [attr.aria-pressed]="selectedId() === node.step.id"
             [disabled]="disabled()"
             (click)="selected.emit(node.step.id)"
           >
             <strong>{{ node.step.name }}</strong>
-            <span>{{ node.step.responsibility?.kind }} · {{ node.step.responsibility?.name }}</span>
-            @if (node.step.decision) {
-              <span>Decision · {{ node.step.decision.mode }}</span>
-            }
-            @if (node.step.join) {
-              <span>Join · {{ node.step.join }}</span>
-            }
-            @if (node.step.status) {
-              <span>{{ node.step.status }} · {{ node.step.activation }}</span>
-            }
-            @if (node.step.outcomeTransitions?.fail?.action === 'return') {
-              <span
-                >FAIL → {{ node.step.outcomeTransitions?.fail?.target }} · ≤{{
-                  node.step.outcomeTransitions?.fail?.maxCycles ?? 2
-                }}
-                cycles</span
-              >
-            }
-            @if (node.step.outcomeTransitions?.needsResearch?.action === 'return') {
-              <span
-                >NEEDS_RESEARCH → {{ node.step.outcomeTransitions?.needsResearch?.target }} · ≤{{
-                  node.step.outcomeTransitions?.needsResearch?.maxCycles ?? 2
-                }}
-                cycles</span
-              >
-            }
-            @if (currentExecution(node.step.id); as execution) {
-              <span
-                >execution {{ execution.executionNumber }} · cycle {{ execution.cycleNumber ?? 0 }} ·
-                {{ execution.status }}</span
-              >
-            }
-            @if (correctionFor(node.step.id); as correction) {
-              <span>correction {{ correction.cycleNumber }}/{{ correction.maxCycles }} · {{ correction.status }}</span>
-            }
-            @if (node.step.routeDecision) {
-              <span>Selected: {{ node.step.routeDecision.selectedRoutes.join(', ') }}</span>
+            @for (line of cardLines(node.step); track $index) {
+              <span>{{ line }}</span>
             }
             <span class="sr-only">Depends on: {{ node.step.dependsOn?.join(', ') || 'none' }}</span>
             @for (route of node.step.decision?.routes ?? []; track route.name) {
@@ -212,6 +248,11 @@ export function layoutDefinition(steps: FullWorkflowStep[]): {
       pointer-events: none;
       fill: var(--sf-text-secondary, currentColor);
     }
+    svg text {
+      paint-order: stroke;
+      stroke: var(--color-bg);
+      stroke-width: 3px;
+    }
     .edge {
       fill: none;
       stroke: var(--sf-text-secondary, currentColor);
@@ -228,7 +269,6 @@ export function layoutDefinition(steps: FullWorkflowStep[]): {
     button {
       position: absolute;
       width: 216px;
-      min-height: 80px;
       padding: 12px;
       border: 1px solid var(--sf-outline);
       border-radius: 8px;
@@ -275,14 +315,10 @@ export class WorkflowDefinitionDiagramComponent {
   readonly correction = input<CorrectionCycle | undefined>()
   readonly disabled = input(false)
   readonly selected = output<string>()
-  readonly layout = computed(() => layoutDefinition(this.steps()))
-  protected currentExecution(stepId: string): StepExecution | undefined {
-    return this.executions()
-      .filter((execution) => execution.stepId === stepId)
-      .at(-1)
-  }
-  protected correctionFor(stepId: string): CorrectionCycle | undefined {
-    const correction = this.correction()
-    return correction?.triggeringStepId === stepId || correction?.returnTargetStepId === stepId ? correction : undefined
+  readonly layout = computed(() =>
+    layoutDefinition(this.steps(), { executions: this.executions(), correction: this.correction() })
+  )
+  protected cardLines(step: FullWorkflowStep): string[] {
+    return stepCardLines(step, { executions: this.executions(), correction: this.correction() })
   }
 }

@@ -108,7 +108,7 @@ class GlobalCaseEventSseController(
         val user = userService.getCurrentUser()
         val userId = user.id
         val authentication = AgentOsAuthentication(user)
-        logger.info { "Client connecting to global event stream for user: $userId" }
+        logger.debug { "Client connecting to global event stream for user: $userId" }
 
         val emitter = SseEmitter(0L) // Infinite timeout
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -140,7 +140,7 @@ class GlobalCaseEventSseController(
             scope.cancel()
         }
 
-        logger.info { "Global SSE connection established for user: $userId" }
+        logger.debug { "Global SSE connection established for user: $userId" }
         return emitter
     }
 

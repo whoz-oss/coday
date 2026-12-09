@@ -28,6 +28,7 @@ import {
 import { SupervisorCaseFacade } from './supervisor-case.facade'
 import {
   extractAttempts,
+  extractCaseCosts,
   mapProjectionToFactoryRun,
   mapSnapshotToRelaunchContext,
   RelaunchContext,
@@ -38,7 +39,10 @@ import {
 } from './mappers'
 import {
   AgentQuestion,
+  HumanWaitsResult,
+  CaseCost,
   CostSummary,
+  CorrectionDecision,
   FactoryRun,
   GetActionsResponse,
   ParentRunDetail,
@@ -53,7 +57,7 @@ import {
 import { SESSION_872641A8 } from './mock-data'
 import { SseService } from './sse.service'
 import { StepFeedback, stepCommandFeedback } from './step-command-feedback'
-import { aggregateRuns } from './cost-aggregation'
+import { summarizeRuns } from './cost-aggregation'
 
 /**
  * Build a relative AgentOS deep-link URL (`/agentos/home?ns=…&case=…`) for a case.
@@ -69,6 +73,13 @@ export function buildAgentOsCaseUrl(caseId: string, namespaceId: string | undefi
   const params = new URLSearchParams()
   if (namespaceId) params.set('ns', namespaceId)
   params.set('case', caseId)
+  return `/agentos/home?${params.toString()}`
+}
+
+/** Relative AgentOS URL of a namespace home (`/agentos/home?ns=…`), listing its cases. */
+export function buildAgentOsNamespaceUrl(namespaceId: string): string {
+  const params = new URLSearchParams()
+  params.set('ns', namespaceId)
   return `/agentos/home?${params.toString()}`
 }
 
@@ -121,7 +132,7 @@ export class FactoryStore implements OnDestroy {
   readonly parentRuns = signal<Map<string, ParentRunDetail>>(new Map())
   /** No real recent-teardown API exists yet; kept empty for backwards-compat. */
   readonly recentTasks = signal<RecentTask[]>([])
-  readonly showDestroyed = signal(false)
+  readonly showDestroyed = signal(readStoredShowDestroyed())
   readonly answeringQuestionId = signal<string | null>(null)
   readonly questionFeedback = signal<{ interactionId: string; kind: 'conflict' | 'error'; message: string } | null>(
     null
@@ -134,6 +145,10 @@ export class FactoryStore implements OnDestroy {
   readonly retryingStepId = signal<string | null>(null)
   readonly retryFeedback = signal<StepFeedback | null>(null)
   private readonly retryKeys = new Map<string, { payload: string; key: string }>()
+  private readonly subCaseRetryKeys = new Map<string, { payload: string; key: string }>()
+  readonly decidingCorrectionInteractionId = signal<string | null>(null)
+  readonly correctionDecisionFeedback = signal<StepFeedback | null>(null)
+  private readonly correctionDecisionKeys = new Map<string, { payload: string; key: string }>()
   /** Steps whose agent continuation is in flight: the guard is per step, so another step is never blocked. */
   readonly continuingAgentStepIds = signal<ReadonlySet<string>>(new Set())
   readonly continueAgentFeedback = signal<StepFeedback | null>(null)
@@ -197,19 +212,17 @@ export class FactoryStore implements OnDestroy {
     return this.workstreamViews
   })
 
+  private readonly viewedNamespaceId = signal<string | null>(null)
+  readonly costScopeNamespaceId = computed(() => this.selectedNamespaceId() ?? this.viewedNamespaceId())
+  readonly costScopeLabel = computed(() => {
+    const id = this.costScopeNamespaceId()
+    return id ? (this.namespaces().get(id) ?? id) : 'All workstreams'
+  })
   readonly costs = computed<CostSummary>(
     () => {
-      // Each run contributes its own known figure: one unavailable run is a lower bound, never a collapse of the
-      // whole dashboard into —. A wholly empty dashboard legitimately totals 0.
-      const aggregate = aggregateRuns(this.activeRuns())
-      return {
-        active: this.activeRuns().length,
-        workflowsUsd: aggregate.workflowsUsd,
-        totalUsd: aggregate.workflowsUsd,
-        unknownCostCount: aggregate.unknownCostCount,
-        totalTokens: aggregate.totalTokens,
-        unknownTokenCount: aggregate.unknownTokenCount,
-      }
+      const scope = this.costScopeNamespaceId()
+      const runs = this.activeRuns()
+      return summarizeRuns(scope ? runs.filter((run) => run.namespaceId === scope) : runs)
     },
     { equal: sameCardData }
   )
@@ -248,7 +261,10 @@ export class FactoryStore implements OnDestroy {
       timer(4000, 4000).subscribe(() => {
         if (this.selectedWorkflowId) {
           const current = this.sessions().get(this.selectedWorkflowId)
-          if (current && (current.status === 'running' || current.status === 'queued')) {
+          if (
+            current &&
+            (current.status === 'running' || current.status === 'queued' || this.needsHumanWaitRetry(current.id))
+          ) {
             this.refreshSelectedSession()
           }
         }
@@ -312,6 +328,12 @@ export class FactoryStore implements OnDestroy {
     }
     this.sse.connect(namespace)
     this.load()
+  }
+
+  /** Shows or hides destroyed runs and remembers the choice in this browser. */
+  setShowDestroyed(show: boolean): void {
+    writeStoredShowDestroyed(show)
+    this.showDestroyed.set(show)
   }
 
   private loadNamespaceOptions(): void {
@@ -413,6 +435,7 @@ export class FactoryStore implements OnDestroy {
       this.clearSessionSelection()
       return
     }
+    if (namespace) this.viewedNamespaceId.set(namespace)
     if (id === this.selectedWorkflowId) {
       if (namespace && namespace !== this.detailNamespaceId) {
         this.detailNamespaceId = namespace
@@ -434,6 +457,7 @@ export class FactoryStore implements OnDestroy {
     if (workflowId && workflowId !== this.selectedWorkflowId) return
     this.selectedWorkflowId = null
     this.detailNamespaceId = null
+    this.viewedNamespaceId.set(null)
     this.cancelDetailRequest()
   }
 
@@ -701,8 +725,11 @@ export class FactoryStore implements OnDestroy {
         existing?.attempts,
         existing?.actions,
         existing?.agentQuestions,
-        existing?.attemptsLoadError
+        existing?.attemptsLoadError,
+        existing?.humanWaits,
+        (existing?.humanWaitsFailures ?? 0) > 0
       )
+      detail.caseCostsByCaseId = caseCostsOf(existing)
       if (existing?.agentQuestionsError) detail.agentQuestionsError = existing.agentQuestionsError
       sessionMap.set(detail.id, detail)
     }
@@ -755,6 +782,14 @@ export class FactoryStore implements OnDestroy {
     return this.workflows().find((item) => workflowIdOf(item) === workflowId)
   }
 
+  private needsHumanWaitRetry(workflowId: string): boolean {
+    const cached = this.enrichment.get(workflowId)
+    return (
+      (cached?.humanWaitsFailures ?? 0) < 15 &&
+      (cached?.humanWaits?.waits.some((wait) => wait.state === 'waiting') ?? false)
+    )
+  }
+
   private refreshSelectedSession(): void {
     if (this.selectedWorkflowId) this.queueDetailRefresh(this.selectedWorkflowId)
   }
@@ -774,19 +809,21 @@ export class FactoryStore implements OnDestroy {
     // very same endpoints: adopt it as the detail request instead of issuing a
     // duplicate set. Cancelling the detail then cancels it (see
     // queueOverviewEnrichment's finalize for the trailing-refresh hand-over).
+    const snapshot = this.workflowSnapshot(workflowId)
+    const namespaceId = snapshot ? namespaceOf(snapshot) : this.detailNamespaceId
+    if (namespaceId) this.viewedNamespaceId.set(namespaceId)
     const inFlight = this.overviewEnrichmentRequests.get(workflowId)
     if (inFlight) {
       this.detailRequest = inFlight
+      this.detailRefreshPending = true
       return
     }
-    const snapshot = this.workflowSnapshot(workflowId)
-    const namespaceId = snapshot ? namespaceOf(snapshot) : this.detailNamespaceId
     // A copied legacy URL may not carry namespaceId. In that case wait for the
     // authorized overview to resolve the workflow; never issue an unscoped detail GET.
     if (!snapshot && !namespaceId) return
     let request: Subscription | null = null
     const detailLoad = snapshot
-      ? this.enrichSession(snapshot)
+      ? this.enrichSession(snapshot, true)
       : this.loadSelectedWorkflow(workflowId, namespaceId as string)
     request = detailLoad
       .pipe(
@@ -827,6 +864,7 @@ export class FactoryStore implements OnDestroy {
         )
           return of(undefined)
         if (workflowIdOf(snapshot) !== workflowId) return of(undefined)
+        this.viewedNamespaceId.set(namespaceOf(snapshot) ?? namespaceId)
         const current = this.workflows()
         if (!current.some((item) => workflowIdOf(item) === workflowId)) {
           this.workflows.set([...current, snapshot])
@@ -834,13 +872,13 @@ export class FactoryStore implements OnDestroy {
           const detail = mapProjectionToSessionDetail(snapshot)
           this.sessions.update((sessions) => new Map(sessions).set(detail.id, detail))
         }
-        return this.enrichSession(snapshot)
+        return this.enrichSession(snapshot, true)
       }),
       catchError(() => of(undefined))
     )
   }
 
-  private enrichSession(snapshot: unknown): Observable<void> {
+  private enrichSession(snapshot: unknown, detail = false): Observable<void> {
     const id = workflowIdOf(snapshot)
     if (!id) return of(undefined)
     const namespaceId = namespaceOf(snapshot)
@@ -853,10 +891,26 @@ export class FactoryStore implements OnDestroy {
     const optional = <T>(request: Observable<T>): Observable<T | undefined> =>
       request.pipe(catchError(() => of(undefined)))
 
+    const metrics = this.api.getMetrics(id, namespaceId, { includeCaseCosts: detail })
+    const metricsPartial: Observable<EnrichmentPartial> = detail
+      ? metrics.pipe(
+          map((payload) => ({ metrics: payload, caseCosts: extractCaseCosts(payload) ?? null, caseCostsError: false })),
+          catchError(() => of({ caseCostsError: true }))
+        )
+      : optional(metrics).pipe(map((payload) => (payload === undefined ? {} : { metrics: payload })))
+
+    const humanWaitsPartial: Observable<EnrichmentPartial> = detail
+      ? this.api.getHumanWaits(id, namespaceId).pipe(
+          map((humanWaits) => ({ humanWaits, humanWaitsFailures: 0 })),
+          catchError(() => of({ humanWaitsFailures: (this.enrichment.get(id)?.humanWaitsFailures ?? 0) + 1 }))
+        )
+      : of({})
+
     return forkJoin({
+      humanWaitsPartial,
       timing: optional(this.api.getTiming(id, namespaceId)),
       evidence: optional(this.api.getEvidence(id, namespaceId)),
-      metrics: optional(this.api.getMetrics(id, namespaceId)),
+      metricsPartial,
       interactions: optional(this.api.getInteractions(id, namespaceId)),
       attempts: this.api.getAttempts(id, namespaceId).pipe(
         map((attempts) => ({ attempts })),
@@ -877,8 +931,12 @@ export class FactoryStore implements OnDestroy {
         // outer switchMap guarantees an obsolete A request cannot overwrite B.
         const attemptResult = result.attempts as { attempts?: unknown; attemptsLoadError?: string } | undefined
         const partial = Object.fromEntries(
-          Object.entries(result).filter(([key, value]) => key !== 'attempts' && value !== undefined)
+          Object.entries(result).filter(
+            ([key, value]) =>
+              key !== 'attempts' && key !== 'metricsPartial' && key !== 'humanWaitsPartial' && value !== undefined
+          )
         ) as Parameters<typeof merge>[0]
+        Object.assign(partial, result.metricsPartial, result.humanWaitsPartial)
         if (attemptResult?.attempts !== undefined) {
           partial.attempts = attemptResult.attempts
           // A successful retry clears a previous stale-attempt warning.
@@ -921,8 +979,11 @@ export class FactoryStore implements OnDestroy {
       next.attempts,
       next.actions,
       next.agentQuestions,
-      next.attemptsLoadError
+      next.attemptsLoadError,
+      next.humanWaits,
+      (next.humanWaitsFailures ?? 0) > 0
     )
+    detail.caseCostsByCaseId = caseCostsOf(next)
     if (next.agentQuestionsError) detail.agentQuestionsError = next.agentQuestionsError
     this.sessions.update((map) => {
       const updated = new Map(map)
@@ -999,6 +1060,7 @@ export class FactoryStore implements OnDestroy {
     if (this.detailNamespaceId !== this.selectedNamespaceId()) {
       this.selectedWorkflowId = null
       this.detailNamespaceId = null
+      this.viewedNamespaceId.set(null)
     }
   }
 
@@ -1117,6 +1179,71 @@ export class FactoryStore implements OnDestroy {
   }
 
   /**
+   * Decide an exhausted correction budget (continue, stop or recheck CI), for an explicitly authorized action. The
+   * guidance is optional, sent only with Continue and bounded to 4000 characters. A stable idempotency key is kept
+   * for the same decision payload so a transport-ambiguous resend replays the original command.
+   */
+  decideCorrection(
+    workflowId: string,
+    intent: {
+      interactionId: string
+      stepId: string
+      expectedRevision: number
+      decision: CorrectionDecision
+      guidance?: string
+    },
+    namespaceId?: string
+  ): void {
+    if (this.decidingCorrectionInteractionId()) return
+    const ns = namespaceId?.trim() || this.namespaceFor(workflowId)
+    if (!ns) {
+      this.correctionDecisionFeedback.set({
+        stepId: intent.stepId,
+        kind: 'error',
+        message: 'The run namespace is unknown; refresh the page.',
+      })
+      return
+    }
+    const guidance = (intent.guidance ?? '').trim()
+    if (guidance.length > 4000) {
+      this.correctionDecisionFeedback.set({
+        stepId: intent.stepId,
+        kind: 'error',
+        message: 'Guidance must not exceed 4000 characters.',
+      })
+      return
+    }
+
+    const body = {
+      namespaceId: ns,
+      interactionId: intent.interactionId,
+      expectedRevision: intent.expectedRevision,
+      decision: intent.decision,
+      ...(intent.decision === 'continue_correction' && guidance ? { guidance } : {}),
+    }
+    const fingerprint = JSON.stringify(body)
+    const target = `${workflowId}:${intent.interactionId}`
+    const previous = this.correctionDecisionKeys.get(target)
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateRetryKey()
+    this.correctionDecisionKeys.set(target, { payload: fingerprint, key: idempotencyKey })
+    this.decidingCorrectionInteractionId.set(intent.interactionId)
+    this.correctionDecisionFeedback.set(null)
+
+    this.api.decideCorrection(workflowId, body, idempotencyKey).subscribe({
+      next: () => {
+        this.decidingCorrectionInteractionId.set(null)
+        this.correctionDecisionKeys.delete(target)
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.decidingCorrectionInteractionId.set(null)
+        this.correctionDecisionFeedback.set(stepCommandFeedback(intent.stepId, error, 'decision'))
+        if (error.status === 409) this.refreshAfterAction(workflowId)
+      },
+    })
+  }
+
+  /**
    * Retry a FAILED agent step as a new attempt of the same run and case, for an explicitly authorized
    * `retry` action. The operator text is optional (0 to 4000 characters). A stable idempotency key is kept
    * for the same workflow/step/revision/context payload so a transport-ambiguous resend replays the original
@@ -1163,6 +1290,40 @@ export class FactoryStore implements OnDestroy {
           if (error.status === 409) this.refreshAfterAction(workflowId)
         },
       })
+  }
+
+  /** Relaunch an eligible context-overflow step in a new sub-case. */
+  retryFailedStepInSubCase(
+    workflowId: string,
+    payload: { stepId: string; expectedRevision: number; additionalContext?: string },
+    namespaceId?: string
+  ): void {
+    if (this.retryingStepId()) return
+    const ns = namespaceId ?? this.namespaceFor(workflowId)
+    const additionalContext = (payload.additionalContext ?? '').trim()
+    if (!ns || additionalContext.length > 4000) return
+
+    const request = { namespaceId: ns, expectedRevision: payload.expectedRevision, additionalContext }
+    const fingerprint = JSON.stringify(request)
+    const target = `${workflowId}:${payload.stepId}`
+    const previous = this.subCaseRetryKeys.get(target)
+    const idempotencyKey = previous?.payload === fingerprint ? previous.key : generateSubCaseRetryKey()
+    this.subCaseRetryKeys.set(target, { payload: fingerprint, key: idempotencyKey })
+    this.retryingStepId.set(payload.stepId)
+    this.retryFeedback.set(null)
+
+    this.api.retryFailedStepInSubCase(workflowId, payload.stepId, request, idempotencyKey).subscribe({
+      next: () => {
+        this.retryingStepId.set(null)
+        this.subCaseRetryKeys.delete(target)
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.retryingStepId.set(null)
+        this.retryFeedback.set(stepCommandFeedback(payload.stepId, error, 'sub-case retry'))
+        if (error.status === 409) this.refreshAfterAction(workflowId)
+      },
+    })
   }
 
   /**
@@ -1464,6 +1625,26 @@ function withSummary(run: FactoryRun, summary: RunSummary): FactoryRun {
 /** localStorage key of the workstream the user picked in the Workstreams selector. */
 export const SELECTED_NAMESPACE_STORAGE_KEY = 'factory-cockpit.selected-namespace'
 
+/** localStorage key of the Destroyed runs toggle. */
+export const SHOW_DESTROYED_STORAGE_KEY = 'factory-cockpit.show-destroyed'
+
+function readStoredShowDestroyed(): boolean {
+  try {
+    return localStorage.getItem(SHOW_DESTROYED_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function writeStoredShowDestroyed(show: boolean): void {
+  try {
+    if (show) localStorage.setItem(SHOW_DESTROYED_STORAGE_KEY, 'true')
+    else localStorage.removeItem(SHOW_DESTROYED_STORAGE_KEY)
+  } catch {
+    // Storage unavailable: the choice is not remembered.
+  }
+}
+
 /** The remembered workstream, or `null` when none is stored or the storage is unavailable. */
 function readStoredNamespace(): string | null {
   try {
@@ -1502,6 +1683,7 @@ function withRemovedUsage(run: FactoryRun, usage: CumulativeUsage): FactoryRun {
   return {
     ...run,
     costUsd: usage.cost,
+    unknownCostCount: usage.unknownCostCount,
     finalCostUsd: usage.cost,
     tokens,
     ...(run.run ? { run: { ...run.run, costUsd: usage.cost, unknownCostCount: usage.unknownCostCount, tokens } } : {}),
@@ -1532,8 +1714,16 @@ function sameCardData(left: unknown, right: unknown): boolean {
   )
 }
 
+/** Keep the last detail result, or report a first failed read as unavailable. */
+function caseCostsOf(enrichment: EnrichmentPartial | undefined): Record<string, CaseCost> | null | undefined {
+  if (enrichment?.caseCosts !== undefined) return enrichment.caseCosts
+  return enrichment?.caseCostsError ? null : undefined
+}
+
 /** Parts of a run's enrichment that a single read can update. */
 interface EnrichmentPartial {
+  caseCosts?: Record<string, CaseCost> | null
+  caseCostsError?: boolean
   timing?: unknown
   evidence?: unknown
   metrics?: unknown
@@ -1542,6 +1732,8 @@ interface EnrichmentPartial {
   attemptsLoadError?: string
   actions?: GetActionsResponse
   agentQuestions?: AgentQuestion[]
+  humanWaits?: HumanWaitsResult
+  humanWaitsFailures?: number
   agentQuestionsError?: SessionDetail['agentQuestionsError']
 }
 
@@ -1561,6 +1753,12 @@ function generateRetryKey(): string {
   const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
   if (typeof cryptoRef?.randomUUID === 'function') return cryptoRef.randomUUID()
   return `failed-step-retry-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function generateSubCaseRetryKey(): string {
+  const cryptoRef = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  const suffix = cryptoRef?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  return `sub-case-retry-${suffix}`
 }
 
 function generateContinueAgentKey(): string {

@@ -37,6 +37,7 @@ export interface RunSummary {
    * sandbox badge is not affected — only the run detail chip changes.
    */
   waitingHuman?: boolean
+  correctionExhausted?: { cycleNumber: number; maxCycles: number; triggeringStepId: string }
   goal: string
   /** Run-wide real cost; null when analytics are unavailable. */
   costUsd: number | null
@@ -74,6 +75,7 @@ export interface RunSummary {
 export interface FactoryRun {
   /** Unique run identity (workflow id). */
   id: string
+  unknownCostCount?: number | null
   /** Workflow type (e.g. `adw_simple_sdlc`), when known. */
   workflowType?: string
   governed: boolean
@@ -150,22 +152,9 @@ export interface RecentTask {
 }
 
 export interface CostSummary {
-  /** Number of active workflows (= number of derived sandbox cards). */
-  active: number
-  /** Sum of real workflow costs; null when any active run is unavailable. */
-  workflowsUsd: number | null
-  /** Real total: currently equal to `workflowsUsd` (no other real source). */
-  totalUsd: number | null
-  /** @deprecated no real source: was a mocked Archay orchestrator cost. */
-  archayUsd?: number
-  /** @deprecated no real source: was a mocked destroyed-sandbox total. */
-  destroyedUsd?: number
-  /**
-   * Sum of the {@link RunSummary.unknownCostCount} of the active runs. When
-   * > 0 the aggregated `workflowsUsd`/`totalUsd` are lower bounds; null means
-   * completeness cannot be established because analytics are unavailable.
-   */
-  unknownCostCount?: number | null
+  inProgress: number
+  costUsd: number | null
+  unknownCostCount: number | null
   /** Sum of the known run token totals; null when no active run has known tokens. */
   totalTokens: number | null
   /**
@@ -198,8 +187,16 @@ export type TimelineStepStatus =
 
 export interface TimelineBlock {
   label: string
-  /** Identifies the real run-creation request independently from workflow steps. */
-  kind?: 'launch_request'
+  subCase?: boolean
+  /** Identifies an observability block independently from workflow steps. */
+  kind?: 'launch_request' | 'human_wait'
+  waitId?: string
+  waitState?: HumanWaitState
+  waitUnconfirmed?: boolean
+  waitEndRecorded?: boolean
+  question?: string
+  stackIndex?: number
+  stackSize?: number
   /**
    * Stable step id (source step, not the attempt-suffixed composite id).
    * Used as the selection key so clicking any attempt of the same step
@@ -345,8 +342,9 @@ export interface CorrectionCycle {
  * user clicked an older retry bar.
  */
 export interface BlockSelection {
-  /** Distinguishes the run-creation request from workflow step selections. */
-  kind?: 'launch_request'
+  /** Distinguishes observability selections from workflow step selections. */
+  kind?: 'launch_request' | 'human_wait'
+  waitId?: string
   /** Stable selection id — used as the panel key and SSE-refresh anchor. */
   stepId: string
   /** Specific attempt id of the clicked block, when known. */
@@ -413,6 +411,30 @@ export interface PhaseDetail {
   sections: PhaseSection[]
 }
 
+export type HumanWaitState = 'waiting' | 'answered' | 'interrupted'
+
+export interface HumanWait {
+  questionEventId: string
+  caseId: string
+  attemptId: string
+  attemptNumber: number
+  stepId: string
+  executionId?: string
+  agentName: string
+  questionType: string
+  question: string
+  startedAt: string
+  endedAt?: string
+  state: HumanWaitState
+  answerEventId?: string
+}
+
+export interface HumanWaitsResult {
+  waits: HumanWait[]
+  unreadableCaseIds: string[]
+  fetchedAt: string
+}
+
 export type AgentQuestionType = 'FREE_TEXT' | 'SINGLE_CHOICE' | 'OPEN_CHOICE' | string
 
 export interface AgentQuestion {
@@ -475,11 +497,17 @@ export interface HumanInteraction {
 export type AllowedActionType =
   | 'reply'
   | 'retry'
+  | 'retry_in_sub_case'
   | 'resume_research'
   | 'cancel_attempt'
   | 'continue_cost'
   | 'stop_cost'
   | 'continue_agent'
+  | 'continue_correction'
+  | 'stop_correction'
+  | 'recheck_ci'
+
+export type CorrectionDecision = 'continue_correction' | 'stop_correction' | 'recheck_ci'
 
 /**
  * One action the backend explicitly authorizes from the workflow's current
@@ -489,6 +517,7 @@ export type AllowedActionType =
  */
 export interface AllowedAction {
   type: AllowedActionType
+  stepKind?: 'agent' | 'code'
   label?: string
   interactionId?: string
   stepId?: string
@@ -600,7 +629,15 @@ export interface ParentRunDetail {
   activeEscalation?: ParentRunEscalation | null
 }
 
+export interface CaseCost {
+  cost: number | null
+  unknownCostCount: number | null
+  totalTokens: number | null
+}
+
 export interface SessionDetail {
+  /** Undefined before the detail read; null when unavailable. */
+  caseCostsByCaseId?: Record<string, CaseCost> | null
   /** Authoritative routing diagram including inactive never-executed steps. */
   routingSteps?: import('./factory-api.service').FullWorkflowStep[]
   id: string
@@ -688,6 +725,9 @@ export interface SessionDetail {
   blockers?: WorkflowBlocker[]
   /** Active durable AgentOS queryUser questions projected for this workflow. */
   agentQuestions?: AgentQuestion[]
+  humanWaits?: HumanWait[]
+  humanWaitsUnreadableCaseIds?: string[]
+  phaseByWaitId?: Map<string, PhaseDetail>
   /** Read failure of the question projection; case metadata enables a safe fallback link. */
   agentQuestionsError?: {
     code: string

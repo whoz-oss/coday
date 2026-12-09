@@ -40,6 +40,13 @@ class EditFilesTool(
         private const val IO_TIMEOUT = 30L
         private const val WRITE_SIZE_THRESHOLD = 64 * 1024 // 64 KB
         private const val PATCH_MIN_CHUNK = 15
+
+        /** readFile numbers the lines it shows: text copied from it must leave the "12<tab>" prefixes out. */
+        private const val CONTENT_DESCRIPTION =
+            "Full file content, without the line numbers readFile shows. Required for \\\"write\\\" operation."
+        private const val OLD_PART_DESCRIPTION =
+            "Existing content to replace, exactly as in the file, without the line numbers readFile shows " +
+                "(must be unique and at least $PATCH_MIN_CHUNK chars)."
         private val PID = ProcessHandle.current().pid()
         private val objectMapper = jacksonObjectMapper()
     }
@@ -81,7 +88,7 @@ class EditFilesTool(
                             },
                             "content": {
                                 "type": "string",
-                                "description": "Full file content. Required for \"write\" operation."
+                                "description": "$$CONTENT_DESCRIPTION"
                             },
                             "replacements": {
                                 "type": "array",
@@ -91,7 +98,7 @@ class EditFilesTool(
                                     "properties": {
                                         "oldPart": {
                                             "type": "string",
-                                            "description": "Existing content to replace (must be unique and at least 15 chars)."
+                                            "description": "$$OLD_PART_DESCRIPTION"
                                         },
                                         "newPart": {
                                             "type": "string",

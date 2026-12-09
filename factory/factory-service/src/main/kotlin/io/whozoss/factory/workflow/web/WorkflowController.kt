@@ -14,11 +14,14 @@ import io.whozoss.factory.agentattempt.service.BridgeCancellationService
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
 import io.whozoss.factory.config.SessionProperties
 import io.whozoss.factory.error.ErrorResponse
+import io.whozoss.factory.capability.CapabilityExecutionService
+import io.whozoss.factory.capability.NeedsResearchRouter
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.web.AuthenticatedUser
 import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.ControllerRequestInput
+import io.whozoss.factory.workflow.domain.HumanWaitsResponseDto
 import io.whozoss.factory.workflow.domain.WorkflowActionsResponseDto
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowIdentifiers
@@ -32,6 +35,7 @@ import io.whozoss.factory.workflow.service.RelaunchWorkflowRunService
 import io.whozoss.factory.workflow.service.SessionRunService
 import io.whozoss.factory.workflow.service.SessionRunSubmissionService
 import io.whozoss.factory.workflow.service.WorkflowHttpResult
+import io.whozoss.factory.workflow.service.HumanWaitProjectionService
 import io.whozoss.factory.workflow.service.WorkflowService
 import io.whozoss.factory.workstream.WorkstreamService
 import io.whozoss.factory.workstream.domain.WorkstreamStatus
@@ -97,6 +101,7 @@ class WorkflowController(
      * otherwise.
      */
     private val bridgeCancellationService: BridgeCancellationService? = null,
+    private val humanWaitProjectionService: HumanWaitProjectionService? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -854,27 +859,93 @@ class WorkflowController(
         )
     }
 
+    @PostMapping(path = ["/{workflowId}/correction-decisions"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Decide an exhausted correction budget.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(
+        required = true,
+        content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = CorrectionDecisionRequestDto::class))],
+    )
+    @ApiResponses(
+        ApiResponse(responseCode = "200", description = "Decision recorded or idempotent replay."),
+        ApiResponse(
+            responseCode = "400",
+            description = "INVALID_REQUEST",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "404",
+            description = "INTERACTION_NOT_FOUND",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+        ApiResponse(
+            responseCode = "409",
+            description = "REVISION_CONFLICT, IDEMPOTENCY_KEY_COLLISION, INTERACTION_STALE, ACTION_NOT_ALLOWED or WORKFLOW_SEALED",
+            content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+        ),
+    )
+    fun decideCorrection(
+        @PathVariable workflowId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @Parameter(required = true)
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): ResponseEntity<WorkflowDataEnvelope<Any?>> {
+        val request = requireBody(body)
+        if (request.keys.any { it !in setOf("namespaceId", "interactionId", "expectedRevision", "decision", "guidance") }) {
+            throw workflowException(
+                WorkflowErrorCodes.INVALID_REQUEST,
+                "Only namespaceId, interactionId, expectedRevision, decision and guidance are accepted.",
+            )
+        }
+        if (request.containsKey("guidance") && request["guidance"] != null && request["guidance"] !is String) {
+            throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "guidance must be a string.")
+        }
+        val interactionId = (request["interactionId"] as? String)?.takeIf { it.isNotBlank() }
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "interactionId is required.")
+        val expectedRevision = (request["expectedRevision"] as? Number)?.toInt()
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "expectedRevision is required.")
+        val decision = request["decision"] as? String
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "decision is required.")
+        val key = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
+            ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Idempotency-Key is required and must not exceed 128 characters.")
+        val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
+        return respond(
+            service.decideCorrection(
+                caller.scope,
+                caller.namespaceId,
+                workflowId,
+                interactionId,
+                expectedRevision,
+                decision,
+                request["guidance"] as? String,
+                caller.actorId,
+                key,
+            ),
+        )
+    }
+
     // ----- failed-step retry ----------------------------------------------
 
     @PostMapping(path = ["/{workflowId}/steps/{stepId}/failed-step-retries"], produces = [MediaType.APPLICATION_JSON_VALUE])
-    @Operation(summary = "Retry a failed agent step as a new attempt of the same run and case.")
+    @Operation(summary = "Retry a failed agent or code step as a new execution of the same run.")
     @io.swagger.v3.oas.annotations.parameters.RequestBody(
         required = true,
         content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = FailedStepRetryRequestDto::class))],
     )
     @ApiResponses(
-        ApiResponse(responseCode = "201", description = "Retry created: the step re-runs as the returned attempt."),
+        ApiResponse(responseCode = "201", description = "Retry created: the step is queued for another execution."),
         ApiResponse(responseCode = "200", description = "Idempotent replay of an identical retry (`idempotent: true`)."),
         ApiResponse(
             responseCode = "400",
-            description = "INVALID_REQUEST (unknown field, context over 4000 characters, missing Idempotency-Key, repository root not resolvable)",
+            description = "INVALID_REQUEST (unknown field, context over 4000 characters, additionalContext on a code step, missing Idempotency-Key, repository root not resolvable)",
             content = [Content(schema = Schema(implementation = ErrorResponse::class))],
         ),
         ApiResponse(
             responseCode = "409",
             description = "REVISION_CONFLICT, IDEMPOTENCY_KEY_COLLISION, INTERACTION_STALE (run still active, step not failed, " +
-                "attempt not finished or without frozen context), ACTION_NOT_ALLOWED (not an agent step, outcome-managed run or " +
-                "parent Run fragment) or WORKFLOW_SEALED (completed or cancelled run)",
+                "stale execution or attempt, no frozen context), ACTION_NOT_ALLOWED (human step, parent Run fragment, " +
+                "CONTEXT_TOO_LARGE, exhausted correction budget, business FAIL or red CI routed by fail.return, " +
+                "branch preparation or automatic oracle) or WORKFLOW_SEALED (completed or cancelled run)",
             content = [Content(schema = Schema(implementation = ErrorResponse::class))],
         ),
     )
@@ -888,6 +959,46 @@ class WorkflowController(
         )
         @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
         @Parameter(hidden = true) user: AuthenticatedUser,
+    ): ResponseEntity<WorkflowDataEnvelope<Any?>> =
+        retryFailedStepRequest(workflowId, stepId, body, idempotencyKey, user) { s, ns, wf, st, rev, ctx, actor, key ->
+            service.retryFailedStep(s, ns, wf, st, rev, ctx, actor, key)
+        }
+
+    /**
+     * Conflicts: `REVISION_CONFLICT`, `IDEMPOTENCY_KEY_COLLISION`, `INTERACTION_STALE`, `ACTION_NOT_ALLOWED`,
+     * `WORKFLOW_SEALED`, or `SUB_CASE_RECOVERY_REFUSED` with `details.reason`.
+     */
+    @PostMapping(path = ["/{workflowId}/steps/{stepId}/sub-case-retries"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "Retry a CONTEXT_TOO_LARGE step in a new sub-case.")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(
+        required = true,
+        content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = FailedStepRetryRequestDto::class))],
+    )
+    @ApiResponses(
+        ApiResponse(responseCode = "201", description = "Sub-case retry created."),
+        ApiResponse(responseCode = "200", description = "Idempotent replay of an identical sub-case retry."),
+        ApiResponse(responseCode = "400", description = "INVALID_REQUEST", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+        ApiResponse(responseCode = "409", description = "Refused, see error.code and error.details.reason", content = [Content(schema = Schema(implementation = ErrorResponse::class))]),
+    )
+    fun retryFailedStepInSubCase(
+        @PathVariable workflowId: String,
+        @PathVariable stepId: String,
+        @RequestBody(required = false) body: Map<String, Any?>?,
+        @Parameter(required = true, description = "Client-chosen key making the command replay-safe (1 to 128 characters).")
+        @RequestHeader(name = "Idempotency-Key", required = false) idempotencyKey: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): ResponseEntity<WorkflowDataEnvelope<Any?>> =
+        retryFailedStepRequest(workflowId, stepId, body, idempotencyKey, user) { s, ns, wf, st, rev, ctx, actor, key ->
+            service.retryFailedStepInSubCase(s, ns, wf, st, rev, ctx, actor, key)
+        }
+
+    private fun retryFailedStepRequest(
+        workflowId: String,
+        stepId: String,
+        body: Map<String, Any?>?,
+        idempotencyKey: String?,
+        user: AuthenticatedUser,
+        retry: (TenantScope, String, String, String, Int, String?, String, String) -> WorkflowHttpResult,
     ): ResponseEntity<WorkflowDataEnvelope<Any?>> {
         val request = requireBody(body)
         if (request.keys.any { it !in setOf("namespaceId", "expectedRevision", "additionalContext") }) {
@@ -903,11 +1014,7 @@ class WorkflowController(
         val key = idempotencyKey?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
             ?: throw workflowException(WorkflowErrorCodes.INVALID_REQUEST, "Idempotency-Key is required and must not exceed 128 characters.")
         val caller = resolveWorkflowCaller(user, request["namespaceId"] as? String, workstreamService = workstreamService)
-        return respond(
-            service.retryFailedStep(
-                caller.scope, caller.namespaceId, workflowId, stepId, expectedRevision, rawContext, caller.actorId, key,
-            ),
-        )
+        return respond(retry(caller.scope, caller.namespaceId, workflowId, stepId, expectedRevision, rawContext, caller.actorId, key))
     }
 
     // ----- lifecycle -----------------------------------------------------
@@ -980,6 +1087,7 @@ class WorkflowController(
         @PathVariable workflowId: String,
         @RequestParam(name = "namespaceId", required = false) namespaceId: String?,
         @RequestParam(name = "scope", required = false) scope: String?,
+        @RequestParam(name = "includeCaseCosts", required = false) includeCaseCosts: Boolean?,
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): WorkflowDataEnvelope<Map<String, Any?>> {
         val caller = resolveWorkflowCaller(user, namespaceId, workstreamService = workstreamService)
@@ -987,7 +1095,9 @@ class WorkflowController(
         if (resolvedScope !in setOf("self", "descendants")) {
             throw workflowException("INVALID_METRICS_SCOPE", "scope must be self or descendants.")
         }
-        return WorkflowDataEnvelope(service.metrics(caller.scope, caller.namespaceId, workflowId, resolvedScope, caller.actorId))
+        return WorkflowDataEnvelope(
+            service.metrics(caller.scope, caller.namespaceId, workflowId, resolvedScope, caller.actorId, includeCaseCosts == true),
+        )
     }
 
     // ----- evidence ------------------------------------------------------
@@ -1032,6 +1142,25 @@ class WorkflowController(
     ): WorkflowDataEnvelope<List<Map<String, Any?>>> {
         val caller = resolveWorkflowCaller(user, namespaceId, workstreamService = workstreamService)
         return WorkflowDataEnvelope(service.listAgentQuestions(caller.scope, caller.namespaceId, workflowId))
+    }
+
+    @GetMapping(path = ["/{workflowId}/human-waits"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "List the human-answer waits (AgentOS queryUser questions and their answers) of a workflow, for timeline observability.")
+    @ApiResponse(responseCode = "200", description = "OK")
+    @ApiResponse(
+        responseCode = "503",
+        description = "HUMAN_WAITS_UNAVAILABLE: AgentOS case history could not be read",
+        content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+    )
+    fun listHumanWaits(
+        @PathVariable workflowId: String,
+        @RequestParam(name = "namespaceId", required = false) namespaceId: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): WorkflowDataEnvelope<HumanWaitsResponseDto> {
+        val caller = resolveWorkflowCaller(user, namespaceId, workstreamService = workstreamService)
+        val projection = humanWaitProjectionService
+            ?: throw workflowException(WorkflowErrorCodes.HUMAN_WAITS_UNAVAILABLE, "The human-wait projection is unavailable.")
+        return WorkflowDataEnvelope(projection.listHumanWaits(caller.scope, caller.namespaceId, workflowId, caller.actorId))
     }
 
     @PostMapping(path = ["/{workflowId}/agent-questions/{questionEventId}/answer"], produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -1349,6 +1478,7 @@ class WorkflowController(
         )
     }
 
+    /** Public keys are isolated from internal writers. A pre-prefix public key is not matched on its first replay. */
     private fun parseEvidence(raw: Any?, workflowId: String, namespaceId: String): WorkflowEvidenceItem {
         val evidence = (raw as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
             ?: throw workflowException(WorkflowErrorCodes.INVALID_EVIDENCE)
@@ -1358,7 +1488,11 @@ class WorkflowController(
         }
         val kind = evidence["kind"] as? String
         if (kind.isNullOrBlank()) throw workflowException(WorkflowErrorCodes.INVALID_EVIDENCE)
-        if (kind in setOf("oracle-result", "human-decision", "branch-preparation")) {
+        if (kind in setOf(
+                "oracle-result", "human-decision", "branch-preparation", NeedsResearchRouter.SUB_CASE_RETRY_EVIDENCE_KIND,
+                NeedsResearchRouter.FAILED_STEP_RETRY_EVIDENCE_KIND, CapabilityExecutionService.WORKTREE_OCCUPANCY_EVIDENCE_KIND,
+            )
+        ) {
             throw workflowException(
                 WorkflowErrorCodes.FACTORY_ONLY_EVIDENCE,
                 "$kind evidence is produced only by a trusted Factory control-plane route.",
@@ -1375,7 +1509,7 @@ class WorkflowController(
             outcome = outcome,
             source = mapOf("kind" to "factory-control-plane", "runtimeId" to "factory-dashboard"),
             facts = (evidence["facts"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: emptyMap(),
-            idempotencyKey = evidence["idempotencyKey"] as? String,
+            idempotencyKey = (evidence["idempotencyKey"] as? String)?.let { "public:$it" },
             createdAt = null,
         )
     }

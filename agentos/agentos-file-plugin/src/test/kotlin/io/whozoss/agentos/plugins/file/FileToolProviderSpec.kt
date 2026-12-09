@@ -35,11 +35,11 @@ class FileToolProviderSpec : StringSpec() {
             provider.provideTools(null) shouldBe emptyList()
         }
 
-        "read-write config produces 9 tools" {
+        "read-write config produces 11 tools" {
             val config = jacksonObjectMapper().readTree("""{"rootPath": "${tempDir.pathString}"}"""
             .trimIndent())
             val tools = FileToolProvider().provideTools(config, "TEST")
-            tools.size shouldBe 9
+            tools.size shouldBe 11
             tools.map { it.name } shouldContainAll listOf(
                 "TEST__listFiles",
                 "TEST__readFile",
@@ -50,6 +50,8 @@ class FileToolProviderSpec : StringSpec() {
                 "TEST__editFiles",
                 "TEST__remove",
                 "TEST__moveFile",
+                "TEST__copyFile",
+                "TEST__embedImages",
             )
         }
 
@@ -75,7 +77,13 @@ class FileToolProviderSpec : StringSpec() {
             )
             val tools = FileToolProvider().provideTools(config, "TEST")
 
-            listOf("TEST__editFiles", "TEST__remove", "TEST__moveFile").forEach { name ->
+            listOf(
+                "TEST__editFiles",
+                "TEST__remove",
+                "TEST__moveFile",
+                "TEST__copyFile",
+                "TEST__embedImages",
+            ).forEach { name ->
                 tools.first { it.name == name }.description shouldEndWith "\nScope: the shared files."
             }
             // The read tools are deliberately left alone: providers cap a tool description (OpenAI
@@ -136,10 +144,10 @@ class FileToolProviderSpec : StringSpec() {
             guidance.any { it.isSurrogate() } shouldBe false
         }
 
-        "the write tools are exactly the three names the service and the frontend mirror" {
-            // AgentOS keeps the same three names in ExchangeIntegrationTypes.MUTATING_TOOLS, and the
+        "the write tools are exactly the five names the service and the frontend mirror" {
+            // AgentOS keeps the same names in ExchangeIntegrationTypes.MUTATING_TOOLS, and the
             // frontend in its exchange-mutation matcher, to answer whether an allowlist left a scope
-            // a way to write. Neither can import this module, so this is where a fourth write tool
+            // a way to write. Neither can import this module, so this is where a sixth write tool
             // has to be noticed: add it to both mirrors.
             val all = jacksonObjectMapper().readTree("""{"rootPath": "${tempDir.pathString}"}""")
             val readOnly = jacksonObjectMapper().readTree(
@@ -151,7 +159,7 @@ class FileToolProviderSpec : StringSpec() {
                     FileToolProvider().provideTools(readOnly, "TEST").map { it.name }.toSet()
 
             writeTools.map { it.removePrefix("TEST__") }.toSet() shouldBe
-                setOf("editFiles", "moveFile", "remove")
+                setOf("editFiles", "moveFile", "remove", "copyFile", "embedImages")
         }
 
         "a guidance past the clamp is truncated, and every description stays within the provider cap" {
@@ -192,6 +200,22 @@ class FileToolProviderSpec : StringSpec() {
             result.output shouldContain "exceeds maximum size"
         }
 
+        "readMaxSizeMb propagation to SearchFilesTool".config(
+            enabled = runCatching { ProcessBuilder("rg", "--version").start().waitFor() == 0 }.getOrDefault(false),
+        ) {
+            // A 2 MB line, its match past the 10000 columns ripgrep prints: read again only within the limit.
+            tempDir.resolve("bundle.js").writeText("x".repeat(2 * 1024 * 1024) + "needle")
+            val search = { limitMb: Int ->
+                val config =
+                    jacksonObjectMapper().readTree("""{"rootPath": "${tempDir.pathString}", "readMaxSizeMb": $limitMb}""")
+                FileToolProvider().provideTools(config, "TEST").first { it.name.contains("searchFiles") }
+            }
+
+            val query = """{"fileContent": "needle"}"""
+            search(1).executeWithJson(query, ctx).output shouldContain "line longer than 10000 bytes"
+            search(10).executeWithJson(query, ctx).output shouldContain "match at character 2097153"
+        }
+
         "extraDenyPatterns propagation to tools" {
             val secretFile = tempDir.resolve("data.custom-secret")
             secretFile.writeText("secret data")
@@ -211,7 +235,7 @@ class FileToolProviderSpec : StringSpec() {
                 """{"rootPath": "${tempDir.pathString}", "extraDenyPatterns": null}""",
             )
             val tools = FileToolProvider().provideTools(config, "TEST")
-            tools.size shouldBe 9
+            tools.size shouldBe 11
         }
 
         "readMaxSizeMb propagation to ReadAsImageTool" {

@@ -62,6 +62,7 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
         val parentCaseId: String?,
         val title: String? = null,
         val modelName: String? = null,
+        val stepTitleBase: String? = null,
     )
 
     private class FakeAdapter(
@@ -87,7 +88,7 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
 
         override fun createOrRecoverExecution(binding: TrustedCaseBinding, workflowId: String, stepId: String): CaseHandle {
             createCallCount.incrementAndGet()
-            createCalls.add(CreateCall(binding.caseId, binding.attemptId, binding.parentCaseId, binding.title, binding.modelName))
+            createCalls.add(CreateCall(binding.caseId, binding.attemptId, binding.parentCaseId, binding.title, binding.modelName, binding.stepTitleBase))
             return CaseHandle(binding.caseId, binding.namespaceId, false)
         }
 
@@ -339,6 +340,89 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
         assertThat(create.attemptId).isEqualTo("attempt-redrive-child")
         assertThat(create.parentCaseId).isEqualTo(root)
         assertThat(create.title).isEqualTo("Technical assessment #2")
+        assertThat(create.stepTitleBase).isEqualTo("Technical assessment")
+    }
+
+    @Test
+    fun `a re-driven first attempt of a sub-case is titled with the bare step name`() {
+        val root = caseIdFor("root-attempt")
+        insertAutonomousWorkflow()
+        attempts.register(scope, attempt("attempt-redrive-first", brief = "recover me", parentCaseId = root))
+        val adapter = FakeAdapter(
+            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("no events yet") },
+            observeVerdict = { AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "ok")) },
+        )
+
+        BridgeRecoveryWorker(attempts, adapter, workflowRepository = workflowRepository).recover()
+
+        val create = adapter.createCalls.single()
+        assertThat(create.title).isEqualTo("Technical assessment")
+        assertThat(create.stepTitleBase).isEqualTo("Technical assessment")
+    }
+
+    @Test
+    fun `a re-driven root case gets the root title, falling back to the entry step name, and no step title base`() {
+        workflowRepository.insertInstance(
+            scope,
+            WorkflowInstanceRecord(
+                namespaceId = namespace,
+                workflowId = "wf-recovery",
+                revision = 1,
+                status = "active",
+                creationCommandHash = "recovery-root-title",
+                instance = mapOf(
+                    "workflowId" to "wf-recovery",
+                    "workflowType" to "recovery-test",
+                    "caseTitleExplicit" to false,
+                ),
+                projection = mapOf("steps" to listOf(mapOf(
+                    "id" to "step-1", "name" to "Technical assessment",
+                    "responsibility" to mapOf("kind" to "agent"),
+                ))),
+            ),
+        )
+        attempts.register(scope, attempt("attempt-redrive-root", brief = "recover me"))
+        val adapter = FakeAdapter(
+            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("no events yet") },
+            observeVerdict = { AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "ok")) },
+        )
+
+        BridgeRecoveryWorker(attempts, adapter, workflowRepository = workflowRepository).recover()
+
+        val create = adapter.createCalls.single()
+        assertThat(create.title).isEqualTo("Technical assessment")
+        assertThat(create.stepTitleBase).isNull()
+    }
+
+    @Test
+    fun `a re-driven attempt without parent and without projected steps keeps the root title rule`() {
+        workflowRepository.insertInstance(
+            scope,
+            WorkflowInstanceRecord(
+                namespaceId = namespace,
+                workflowId = "wf-recovery",
+                revision = 1,
+                status = "active",
+                creationCommandHash = "recovery-no-steps",
+                instance = mapOf(
+                    "workflowId" to "wf-recovery",
+                    "workflowType" to "recovery-test",
+                    "title" to "Legacy root title",
+                ),
+                projection = emptyMap(),
+            ),
+        )
+        attempts.register(scope, attempt("attempt-redrive-no-steps", brief = "recover me"))
+        val adapter = FakeAdapter(
+            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("no events yet") },
+            observeVerdict = { AgentOsExecutionVerdict.Succeeded(mapOf("summary" to "ok")) },
+        )
+
+        BridgeRecoveryWorker(attempts, adapter, workflowRepository = workflowRepository).recover()
+
+        val create = adapter.createCalls.single()
+        assertThat(create.title).isEqualTo("Legacy root title")
+        assertThat(create.stepTitleBase).isNull()
     }
 
     @Test

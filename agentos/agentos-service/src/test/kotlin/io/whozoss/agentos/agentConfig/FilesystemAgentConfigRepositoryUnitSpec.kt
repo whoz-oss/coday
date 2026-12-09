@@ -749,6 +749,30 @@ class FilesystemAgentConfigRepositoryUnitSpec :
             result.single().id shouldBe fsId
         }
 
+        "findByIds with removed configs gives the file, not the deleted copy that kept its id" {
+            val root = tempDir()
+            writeYaml(agentsDir(root), "dev.yaml", agentYaml("Dev"))
+
+            val delegate = mockk<AgentConfigRepository>()
+            val nsRepo = mockk<NamespaceRepository>()
+            val fsId = filesystemEntityId(FilesystemEntityKind.AGENT, namespaceId, "Dev")
+            val deletedCopy =
+                persistedConfig(namespaceId, "Dev").let {
+                    it.copy(metadata = it.metadata.copy(id = fsId, removed = true), description = "discarded")
+                }
+
+            every { delegate.findByIds(listOf(fsId), withRemoved = true) } returns listOf(deletedCopy)
+            every { nsRepo.findByParent(NamespaceRepository.NAMESPACE_PARENT_KEY) } returns
+                listOf(Namespace(metadata = EntityMetadata(id = namespaceId), name = "ns", configPath = root.toString()))
+            every { nsRepo.findByIds(listOf(namespaceId)) } returns
+                listOf(Namespace(metadata = EntityMetadata(id = namespaceId), name = "ns", configPath = root.toString()))
+
+            val result = buildRepo(delegate, nsRepo).findByIds(listOf(fsId), withRemoved = true)
+
+            result.single().metadata.removed shouldBe false
+            result.single().description shouldNotBe "discarded"
+        }
+
         "findByIds mixes Neo4j and filesystem results for a batch of ids" {
             val root = tempDir()
             writeYaml(agentsDir(root), "dev.yaml", agentYaml("Dev"))

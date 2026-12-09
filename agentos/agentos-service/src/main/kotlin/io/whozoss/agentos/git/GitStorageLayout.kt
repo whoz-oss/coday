@@ -23,6 +23,16 @@ fun ExchangeStorageService.workspaceSupportDirectory(
 /** Git's administrative directory for the worktree of [rootCaseId], in this namespace repository. */
 fun Path.worktreeRegistration(rootCaseId: UUID): Path = resolve(GitLayout.WORKTREES_DIR).resolve(rootCaseId.toString())
 
+/**
+ * Hidden folder of a worktrees root where a checkout interrupted before its workspace was ever ready is
+ * set aside, as `<rootCaseId>-<millis>`. In the worktrees root so the move is a same-volume rename, and
+ * dot-prefixed so it can never collide with a root case id, which names the worktrees.
+ */
+internal const val INTERRUPTED_CHECKOUTS_DIRECTORY = ".interrupted"
+
+/** Where the checkouts set aside next to the worktree [worktree] (new layout) are kept. */
+internal fun interruptedCheckoutsDirectory(worktree: Path): Path = worktree.parent.resolve(INTERRUPTED_CHECKOUTS_DIRECTORY)
+
 /** Delete [path] and its content. Symbolic links are deleted themselves, never followed to their targets. */
 internal fun deleteTreeWithoutFollowingLinks(path: Path) {
     if (Files.exists(path, NOFOLLOW_LINKS)) {

@@ -9,9 +9,92 @@ import {
   AllowedActionType,
   BlockerCode,
   HumanInteraction,
+  HumanWait,
+  HumanWaitsResult,
   WorkflowBlocker,
 } from '../models'
 import { asObject, getString, getNumber, getBoolean, asList } from './utils'
+import type { CaseCost } from '../models'
+
+export function extractHumanWaits(payload: unknown): Omit<HumanWaitsResult, 'fetchedAt'> {
+  const envelope = asObject(payload)
+  const data = asObject(envelope?.['data']) ?? envelope
+  const rows = data?.['waits']
+  const unreadable = data?.['unreadableCaseIds']
+  const waits = (Array.isArray(rows) ? rows : []).flatMap((row: unknown): HumanWait[] => {
+    const item = asObject(row)
+    const questionEventId = getString(item, 'questionEventId')
+    const caseId = getString(item, 'caseId')
+    const attemptId = getString(item, 'attemptId')
+    const stepId = getString(item, 'stepId')
+    const startedAt = getString(item, 'startedAt')
+    const state = getString(item, 'state')
+    const attemptNumber = getNumber(item, 'attemptNumber')
+    const agentName = getString(item, 'agentName')
+    const questionType = getString(item, 'questionType')
+    const question = item?.['question']
+    if (
+      !questionEventId ||
+      !caseId ||
+      !attemptId ||
+      !stepId ||
+      !startedAt ||
+      !Number.isFinite(Date.parse(startedAt)) ||
+      (state !== 'waiting' && state !== 'answered' && state !== 'interrupted') ||
+      attemptNumber === undefined ||
+      agentName === undefined ||
+      questionType === undefined ||
+      typeof question !== 'string'
+    )
+      return []
+    const executionId = getString(item, 'executionId')
+    const endedAt = getString(item, 'endedAt')
+    const answerEventId = getString(item, 'answerEventId')
+    return [
+      {
+        questionEventId,
+        caseId,
+        attemptId,
+        stepId,
+        startedAt,
+        state,
+        attemptNumber,
+        agentName,
+        questionType,
+        question,
+        ...(executionId ? { executionId } : {}),
+        ...(endedAt && Number.isFinite(Date.parse(endedAt)) ? { endedAt } : {}),
+        ...(answerEventId ? { answerEventId } : {}),
+      },
+    ]
+  })
+  return {
+    waits,
+    unreadableCaseIds: Array.isArray(unreadable)
+      ? unreadable.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : [],
+  }
+}
+
+export function extractCaseCosts(metrics: unknown): Record<string, CaseCost> | null | undefined {
+  const payload = asObject(metrics)
+  if (!payload || !Object.hasOwn(payload, 'caseCosts')) return undefined
+  const cases = asObject(payload['caseCosts'])
+  if (!cases) return null
+  return Object.fromEntries(
+    Object.entries(cases).map(([id, value]) => {
+      const entry = asObject(value)
+      return [
+        id,
+        {
+          cost: getNumber(entry, 'cost') ?? null,
+          unknownCostCount: getNumber(entry, 'unknownCostCount') ?? null,
+          totalTokens: getNumber(entry, 'totalTokens') ?? null,
+        },
+      ]
+    })
+  )
+}
 
 // ---------------------------------------------------------------------------
 // Real cost
@@ -234,6 +317,8 @@ export function extractAllowedActions(payload: unknown): AllowedAction[] {
     const type = getString(obj, 'type')
     if (!type) continue
     const action: AllowedAction = { type: type as AllowedActionType }
+    const stepKind = getString(obj, 'stepKind')
+    if (stepKind === 'agent' || stepKind === 'code') action.stepKind = stepKind
     const label = getString(obj, 'label')
     if (label) action.label = label
     const interactionId = getString(obj, 'interactionId')

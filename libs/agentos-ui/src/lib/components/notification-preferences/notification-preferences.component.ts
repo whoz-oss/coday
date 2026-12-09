@@ -1,17 +1,25 @@
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit } from '@angular/core'
-import { NotificationCategory, NotificationCategoryPolicyEnum } from '@whoz-oss/agentos-api-client'
+import { NotificationCategory } from '@whoz-oss/agentos-api-client'
 import { DS_PAGE_KIT, TableDirective } from '@whoz-oss/design-system'
 import { NotificationPreferencesStateService } from '../../services/notification-preferences-state.service'
 
-/** What a category says about how it is received by default, in the words of the screen. */
-const POLICY_SENTENCES: Record<NotificationCategoryPolicyEnum, string> = {
-  [NotificationCategoryPolicyEnum.OPT_OUT]: 'You receive these by default. Turn off what you no longer want.',
-  [NotificationCategoryPolicyEnum.OPT_IN]: 'Turn on only what you need.',
-  [NotificationCategoryPolicyEnum.MIXED]: 'Defaults differ by channel.',
+/**
+ * The definition of a category as it reads after its title: the description without its final full stop, its first
+ * letter lowercased only when the second one is lowercase too (an acronym such as "API calls" keeps its capitals).
+ */
+function definitionOf(description: string): string {
+  const text = description.trim().replace(/\.$/, '')
+  const first = text.charAt(0)
+  const second = text.charAt(1)
+  return text.length > 1 && first === first.toUpperCase() && second === second.toLowerCase()
+    ? first.toLowerCase() + text.slice(1)
+    : text
 }
 
 /**
- * The notification preferences screen: one table per category, one row per type, one column per channel.
+ * The notification preferences: one table per category, one row per type, one column per channel.
+ * A category heading carries its definition on the same line ("Shared cases: cases other people share with you").
+ * Embedded in the user settings page (`UserProfileComponent`); it has no page or route of its own (#2016).
  *
  * Built from the catalog the server describes and nothing else: it names no type, no category and no channel, so a type
  * added on the server (by the service or by a plugin) appears here with its default, with no change on this side.
@@ -37,8 +45,8 @@ export class NotificationPreferencesComponent implements OnInit {
     this.state.load()
   }
 
-  protected policySentence(category: NotificationCategory): string {
-    return POLICY_SENTENCES[category.policy]
+  protected heading(category: NotificationCategory): string {
+    return category.description?.trim() ? `${category.title}: ${definitionOf(category.description)}` : category.title
   }
 
   /** The cell of a type for a channel, or null when the type does not offer that channel. */

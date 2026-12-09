@@ -98,6 +98,20 @@ open class Neo4jNotificationRepository(
     ): Int = notificationNodeRepository.markAllRead(userId.toString(), now)
 
     @Transactional
+    override fun softDelete(
+        userId: UUID,
+        ids: Collection<UUID>,
+        now: Instant,
+    ): List<UUID> =
+        when {
+            ids.isEmpty() -> emptyList()
+            else ->
+                notificationNodeRepository
+                    .softDelete(userId.toString(), ids.map { it.toString() }, now)
+                    .map { UUID.fromString(it) }
+        }
+
+    @Transactional
     override fun deleteExpired(
         now: Instant,
         batch: Int,

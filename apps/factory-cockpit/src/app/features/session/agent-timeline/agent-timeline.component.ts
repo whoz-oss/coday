@@ -4,6 +4,8 @@ import { MatTooltipModule } from '@angular/material/tooltip'
 import { BlockSelection, TimelineBlock, TimelineLane } from '../../../core/models'
 import { DurationPipe } from '../../../shared/pipes/format.pipes'
 
+const MIN_WIDTH_PCT = 3.5
+
 /** Agent timeline with one lane per actor (human, workspace, agents). */
 @Component({
   selector: 'sf-agent-timeline',
@@ -27,9 +29,16 @@ export class AgentTimelineComponent {
   /** Local wall clock; read by effectiveNowSec so signal writes refresh OnPush views. */
   private readonly clockMs = signal(Date.now())
 
+  private readonly isOpenWait = (block: TimelineBlock): boolean =>
+    block.kind === 'human_wait' && block.waitState === 'waiting' && !block.waitUnconfirmed
+
+  protected readonly liveClock = computed(
+    () => this.activelyRunning() || this.lanes().some((lane) => lane.blocks.some(this.isOpenWait))
+  )
+
   constructor() {
     effect((onCleanup) => {
-      if (!this.activelyRunning()) return
+      if (!this.liveClock()) return
       this.clockMs.set(Date.now())
       const handle = setInterval(() => this.clockMs.set(Date.now()), 1000)
       onCleanup(() => clearInterval(handle))
@@ -39,7 +48,7 @@ export class AgentTimelineComponent {
   /** Active runs never regress behind their persisted snapshot; terminal runs freeze on it. */
   protected readonly effectiveNowSec = computed(() => {
     const snapshotNow = Math.max(this.nowSec(), 0)
-    if (!this.activelyRunning()) return snapshotNow
+    if (!this.liveClock()) return snapshotNow
     const originMs = Date.parse(this.timelineOriginAt() ?? '')
     if (!Number.isFinite(originMs)) return snapshotNow
     const wallNow = Math.max((this.clockMs() - originMs) / 1000, 0)
@@ -56,7 +65,9 @@ export class AgentTimelineComponent {
       block.executionId !== undefined ||
       block.attemptId !== undefined
     const extend = (block: TimelineBlock): TimelineBlock => {
-      if (block.status !== 'running' || now <= block.endSec) return block
+      if (now <= block.endSec) return block
+      if (block.kind === 'human_wait') return this.isOpenWait(block) ? { ...block, endSec: now } : block
+      if (block.status !== 'running') return block
       const deltaSec = now - block.endSec
       return {
         ...block,
@@ -64,11 +75,17 @@ export class AgentTimelineComponent {
         ...(block.activeDurationSec !== undefined ? { activeDurationSec: block.activeDurationSec + deltaSec } : {}),
       }
     }
-    return this.lanes().map((lane) => ({
-      ...lane,
-      request: lane.request && isVisible(lane.request) ? extend(lane.request) : undefined,
-      blocks: lane.blocks.filter(isVisible).map(extend),
-    }))
+    return this.lanes().map((lane) => {
+      const blocks = lane.blocks.filter(isVisible).map(extend)
+      return {
+        ...lane,
+        request: lane.request && isVisible(lane.request) ? extend(lane.request) : undefined,
+        blocks:
+          lane.kind === 'human' && blocks.some((block) => block.kind === 'human_wait')
+            ? this.stackHumanBlocks(blocks)
+            : blocks,
+      }
+    })
   })
 
   /** Axis end: now + ~5%, rounded up to the next tick */
@@ -91,13 +108,46 @@ export class AgentTimelineComponent {
   }
 
   protected widthPct(b: TimelineBlock): number {
-    return Math.min(Math.max(this.pct(b.endSec - b.startSec), 3.5), 100)
+    return Math.min(Math.max(this.pct(b.endSec - b.startSec), MIN_WIDTH_PCT), 100)
+  }
+
+  private stackHumanBlocks(blocks: TimelineBlock[]): TimelineBlock[] {
+    const axisEnd = this.axisEnd()
+    const ordered = [...blocks].sort(
+      (a, b) =>
+        a.startSec - b.startSec || (a.waitId ?? a.stepId ?? a.label).localeCompare(b.waitId ?? b.stepId ?? b.label)
+    )
+    const rowEnds: number[] = []
+    const rows = new Map<TimelineBlock, number>()
+    for (const block of ordered) {
+      const availableRow = rowEnds.findIndex((end) => end <= block.startSec)
+      const row = availableRow < 0 ? rowEnds.length : availableRow
+      rowEnds[row] = block.startSec + (this.widthPct(block) / 100) * axisEnd
+      rows.set(block, row)
+    }
+    return rowEnds.length > 1
+      ? blocks.map((block) => ({ ...block, stackIndex: rows.get(block), stackSize: rowEnds.length }))
+      : blocks
+  }
+
+  protected laneHeight(lane: TimelineLane): number | null {
+    const rows = lane.blocks.reduce((max, block) => Math.max(max, block.stackSize ?? 0), 0)
+    return rows > 1 ? Math.max(96, 16 + rows * 26) : null
+  }
+
+  protected isWaitMarker(block: TimelineBlock): boolean {
+    return (
+      block.kind === 'human_wait' &&
+      block.endSec === block.startSec &&
+      block.waitState !== 'waiting' &&
+      block.waitEndRecorded === false
+    )
   }
 
   protected trackBlock(block: TimelineBlock): string {
     // The durable outcome execution is the unique history unit. An attempt is
     // subordinate metadata and must not collapse two projected executions.
-    return block.executionId ?? block.attemptId ?? block.stepId ?? block.label
+    return block.waitId ?? block.executionId ?? block.attemptId ?? block.stepId ?? block.label
   }
 
   protected iconFor(lane: TimelineLane): string {
@@ -124,6 +174,16 @@ export class AgentTimelineComponent {
   }
 
   protected statusLabel(block: TimelineBlock): string {
+    if (block.kind === 'human_wait') {
+      if (block.waitUnconfirmed) return 'awaiting a human answer (not confirmed)'
+      const state =
+        block.waitState === 'waiting'
+          ? 'awaiting a human answer'
+          : block.waitState === 'answered'
+            ? 'answered'
+            : 'interrupted without answer'
+      return this.isWaitMarker(block) ? `${state} (no end recorded)` : state
+    }
     switch (block.status) {
       case 'pending':
         return 'waiting'
@@ -154,6 +214,7 @@ export class AgentTimelineComponent {
    */
   protected blockTooltip(block: TimelineBlock): string {
     const parts: string[] = [block.label, this.statusLabel(block)]
+    if (block.kind === 'human_wait' && block.question) parts.push(`question: ${block.question.slice(0, 200)}`)
     if (block.stepId && block.stepId !== block.label) parts.push(`step: ${block.stepId}`)
     if (block.agentName) parts.push(`agent: ${block.agentName}`)
     if (block.attemptNumber !== undefined) parts.push(`attempt #${block.attemptNumber}`)
@@ -168,6 +229,8 @@ export class AgentTimelineComponent {
   protected isSelected(block: TimelineBlock): boolean {
     const selection = this.selected()
     if (!selection) return false
+    if (selection.kind === 'human_wait') return block.kind === 'human_wait' && block.waitId === selection.waitId
+    if (block.kind === 'human_wait') return false
     if (selection.kind === 'launch_request') return block.kind === 'launch_request'
     // Outcome executions are the authoritative generation identity; an attempt
     // is a linked agent detail, not a reason to broaden this highlight.

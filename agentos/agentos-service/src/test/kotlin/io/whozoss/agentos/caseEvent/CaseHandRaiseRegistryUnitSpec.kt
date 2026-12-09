@@ -112,7 +112,7 @@ class CaseHandRaiseRegistryUnitSpec :
             dismissed?.reason shouldBe "flaky test"
             seen shouldBe listOf(caseId)
             registry.list(caseId).map { it.agentName } shouldBe listOf("architect")
-            registry.dismissedOf(caseId) shouldBe listOf(DismissedHandRaise("qa", "flaky test"))
+            registry.dismissedOf(caseId).map { it.agentName to it.reason } shouldBe listOf("qa" to "flaky test")
         }
 
         "dismiss without recording lowers the hand but remembers nothing: the agent was answered, not ignored" {
@@ -134,7 +134,25 @@ class CaseHandRaiseRegistryUnitSpec :
             registry.dismiss(caseId, "qa-architect")?.agentName shouldBe "QA-Architect"
 
             registry.list(caseId) shouldBe emptyList()
-            registry.dismissedOf(caseId) shouldBe listOf(DismissedHandRaise("QA-Architect", "No rollback plan"))
+            registry.dismissedOf(caseId).map { it.agentName to it.reason } shouldBe listOf("QA-Architect" to "No rollback plan")
+        }
+
+        "the same point dismissed twice is remembered once, with the time of the last dismissal" {
+            val registry = CaseHandRaiseRegistry()
+            val caseId = UUID.randomUUID()
+            registry.replaceAll(caseId, listOf(hand("qa", "No rollback plan")))
+            registry.dismiss(caseId, "qa")
+            val first = registry.dismissedOf(caseId).single().dismissedAt
+            registry.replaceAll(caseId, listOf(hand("architect", "Other point")))
+            registry.dismiss(caseId, "architect")
+            Thread.sleep(5)
+            registry.replaceAll(caseId, listOf(hand("qa", "no rollback plan")))
+
+            registry.dismiss(caseId, "qa")
+
+            val remembered = registry.dismissedOf(caseId)
+            remembered.map { it.agentName } shouldBe listOf("architect", "qa")
+            (remembered.last().dismissedAt > first) shouldBe true
         }
 
         "dismissing a hand that is not up returns null, remembers nothing and announces nothing" {

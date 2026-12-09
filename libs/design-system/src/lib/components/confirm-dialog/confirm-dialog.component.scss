@@ -18,10 +18,10 @@
   gap: 0.75rem;
   padding: 1.5rem;
 
-  background: var(--color-bg-secondary, #ffffff);
-  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.1));
+  background: var(--color-modal-bg, #ffffff);
+  border: 1px solid var(--color-modal-border, rgba(0, 0, 0, 0.12));
   border-radius: 14px;
-  box-shadow: 0 12px 40px var(--color-shadow, rgba(0, 0, 0, 0.18));
+  box-shadow: var(--color-modal-shadow, 0 12px 40px rgba(0, 0, 0, 0.18));
 
   &:focus {
     outline: none;

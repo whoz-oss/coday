@@ -39,6 +39,15 @@ describe('FactoryApiService', () => {
     expect(result).toEqual([{ workflowId: 'wf-removed' }])
   })
 
+  it('reads human waits in the workflow namespace and timestamps the successful response', () => {
+    const result = jest.fn()
+    service.getHumanWaits('wf/1', 'ns-1').subscribe(result)
+    const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf%2F1/human-waits')
+    expect(request.request.params.get('namespaceId')).toBe('ns-1')
+    request.flush({ data: { waits: [], unreadableCaseIds: ['case-2'] } })
+    expect(result).toHaveBeenCalledWith({ waits: [], unreadableCaseIds: ['case-2'], fetchedAt: expect.any(String) })
+  })
+
   it('always scopes workflow detail reads by namespace', () => {
     service.getWorkflow('wf-1', '  ns-1  ').subscribe()
 
@@ -65,6 +74,18 @@ describe('FactoryApiService', () => {
     expect(request.request.params.has('namespaceId')).toBe(false)
     expect(request.request.headers.has('X-Namespace-Id')).toBe(false)
     request.flush({ data: { items: [] } })
+  })
+
+  it('only opts into case costs when requested', () => {
+    service.getMetrics('wf-1', 'ns-1').subscribe()
+    const overview = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+    expect(overview.request.params.has('includeCaseCosts')).toBe(false)
+    overview.flush({ data: {} })
+    service.getMetrics('wf-1', 'ns-1', { includeCaseCosts: true }).subscribe()
+    const detail = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+    expect(detail.request.params.get('includeCaseCosts')).toBe('true')
+    expect(detail.request.params.get('namespaceId')).toBe('ns-1')
+    detail.flush({ data: { caseCosts: {} } })
   })
 
   it('normalizes HTTP failures into a structured error', () => {
@@ -359,6 +380,31 @@ describe('FactoryApiService', () => {
   })
 
   describe('governed action POSTs', () => {
+    it('posts correction decisions with scoped identity and omits absent guidance', () => {
+      service
+        .decideCorrection(
+          'wf/1',
+          {
+            namespaceId: 'ns-1',
+            interactionId: 'i',
+            expectedRevision: 4,
+            decision: 'stop_correction',
+          },
+          'key-1'
+        )
+        .subscribe()
+      const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf%2F1/correction-decisions')
+      expect(request.request.body).toEqual({
+        namespaceId: 'ns-1',
+        interactionId: 'i',
+        expectedRevision: 4,
+        decision: 'stop_correction',
+      })
+      expect(request.request.headers.get('Idempotency-Key')).toBe('key-1')
+      expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-1')
+      expect(request.request.params.get('namespaceId')).toBe('ns-1')
+      request.flush({ data: {} })
+    })
     it('posts a continuation with the exact body, encoded ids, namespace and idempotency key', () => {
       let result: unknown
       service
@@ -541,6 +587,21 @@ describe('FactoryApiService', () => {
         service.retryFailedStep('wf-1', 'build', { namespaceId: '  ', expectedRevision: 8 }, 'retry-key-3')
       ).toThrow('requires namespaceId')
       http.expectNone(() => true)
+    })
+
+    it('posts sub-case retry with the namespace and caller idempotency key', () => {
+      const payload = { namespaceId: 'ns-1', expectedRevision: 8 }
+      service.retryFailedStepInSubCase('wf/1', 'build/step', payload, 'sub-case-retry-key').subscribe((result) => {
+        expect(result.caseId).toBe('child-case')
+        expect(result.executionId).toBe('execution-2')
+      })
+      const request = http.expectOne((r) => r.url.endsWith('/wf%2F1/steps/build%2Fstep/sub-case-retries'))
+      expect(request.request.method).toBe('POST')
+      expect(request.request.body).toEqual(payload)
+      expect(request.request.params.get('namespaceId')).toBe('ns-1')
+      expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-1')
+      expect(request.request.headers.get('Idempotency-Key')).toBe('sub-case-retry-key')
+      request.flush({ data: { caseId: 'child-case', executionId: 'execution-2' } })
     })
 
     it('cancelAttempt posts to /attempts/:id/cancel and encodes ids', () => {

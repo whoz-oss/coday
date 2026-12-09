@@ -6,6 +6,8 @@ import io.whozoss.factory.adapter.agentos.AgentOsExecutionVerdict
 import io.whozoss.factory.adapter.agentos.CaseEventView
 import io.whozoss.factory.adapter.agentos.TrustedCaseBinding
 import io.whozoss.factory.adapter.agentos.stepCaseTitle
+import io.whozoss.factory.adapter.agentos.shortStepName
+import io.whozoss.factory.adapter.agentos.entryAgentStepName
 import io.whozoss.factory.adapter.agentos.rootCaseTitle
 import io.whozoss.factory.adapter.agentos.TurnToken
 import io.whozoss.factory.adapter.agentos.AgentOsObservationResult
@@ -32,6 +34,8 @@ import java.util.concurrent.atomic.AtomicReference
 import org.springframework.web.client.RestClientException
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
+import io.whozoss.factory.workflow.domain.ResponsibilityKind
+import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
 import io.whozoss.factory.workflow.domain.WorkflowStepResponsibility
 import io.whozoss.factory.capability.CapabilityExecutionService
 import io.whozoss.factory.proxy.AgentOsProxyClient
@@ -525,17 +529,28 @@ class BridgeRecoveryWorker(
             ?: error("Recovery attempt disappeared after occupancy binding")
         val projectionStep = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>()
             ?.firstOrNull { it["id"] == attempt.stepId }
+        // Same kind of case as the service chooses: the root case is the entry agent step run without a parent.
+        // Without projected steps nothing can be checked: keep the previous rule (no parent means root).
+        val projectedSteps = (instance.projection["steps"] as? List<*>)?.filterIsInstance<Map<*, *>>()
+            ?.mapNotNull(WorkflowStepDefinition::fromProjection).orEmpty()
+        val entryStepName = entryAgentStepName(projectedSteps)
+        val isRootCase = attempt.parentCaseId == null && (
+            projectedSteps.isEmpty() || projectedSteps.singleOrNull {
+                it.responsibility.kind == ResponsibilityKind.AGENT && it.dependsOn.isEmpty()
+            }?.id == attempt.stepId
+            )
+        val stepLabel = (projectionStep?.get("name") as? String)?.takeIf { it.isNotBlank() } ?: attempt.stepId
         val binding = TrustedCaseBinding(
             caseId = attempt.caseId,
             attemptId = attempt.attemptId,
             namespaceId = attempt.namespaceId,
             parentCaseId = attempt.parentCaseId,
-            title = if (attempt.parentCaseId != null) {
-                val label = projectionStep?.get("name") as? String
-                stepCaseTitle(stepLabel = label?.takeIf { it.isNotBlank() } ?: attempt.stepId, attemptNumber = attempt.attemptNumber)
+            title = if (isRootCase) {
+                rootCaseTitle(instance.instance, entryStepName)
             } else {
-                rootCaseTitle(instance.instance)
+                stepCaseTitle(stepLabel = stepLabel, attemptNumber = attempt.attemptNumber)
             },
+            stepTitleBase = if (isRootCase) null else shortStepName(stepLabel),
             capabilityToken = attempt.capabilityToken,
             agentName = attempt.agentName,
             environmentRef = attempt.environmentRef,

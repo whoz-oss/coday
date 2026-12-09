@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import io.whozoss.agentos.namespace.NamespaceRepository
+import io.whozoss.agentos.plugin.filesystem.ConfigFile
+import io.whozoss.agentos.plugin.filesystem.configPathOf
 import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
 import io.whozoss.agentos.plugin.filesystem.FilesystemYamlCacheRegistry
 import io.whozoss.agentos.plugin.filesystem.filesystemEntityId
@@ -123,7 +125,8 @@ class FilesystemPromptRepository(
         withRemoved: Boolean,
     ): List<Prompt> {
         val fromDelegate = delegate.findByIds(ids, withRemoved)
-        val foundIds = fromDelegate.mapTo(HashSet()) { it.metadata.id }
+        // The deleted database copy of a prompt file keeps the file's id (withRemoved): the file is what AgentOS reads.
+        val foundIds = fromDelegate.filterNot { it.metadata.removed }.mapTo(HashSet()) { it.metadata.id }
         val missing = ids.filter { it !in foundIds }
         if (missing.isEmpty()) return fromDelegate
 
@@ -136,7 +139,8 @@ class FilesystemPromptRepository(
                     .filter { it.metadata.id in missingSet }
             }
 
-        return fromDelegate + fromFilesystem
+        val fileIds = fromFilesystem.mapTo(HashSet()) { it.metadata.id }
+        return fromDelegate.filterNot { it.metadata.id in fileIds } + fromFilesystem
     }
 
     /**
@@ -160,13 +164,29 @@ class FilesystemPromptRepository(
     // Internal helpers
     // -------------------------------------------------------------------------
 
+    /**
+     * Every prompt file of [namespaceId]'s `configPath`, with the persisted namespace-shared prompt that
+     * masks it, if any (the rule of [findByParent]). Personal prompts never mask a file.
+     */
+    override fun configFiles(namespaceId: UUID): List<ConfigFile<Prompt>> {
+        val configPath = namespaceRepository.configPathOf(namespaceId) ?: return emptyList()
+        val entries = cacheRegistry.getEntries(Path.of(configPath, PROMPTS_SUBDIR))
+        if (entries.isEmpty()) return emptyList()
+        val persisted = delegate.findByParent(namespaceId).associateBy { it.name.lowercase() }
+        return entries
+            .map { ConfigFile(it.value.inNamespace(namespaceId), Path.of(configPath), it.file, persisted[it.value.name.lowercase()]) }
+            .sortedBy { it.entity.name }
+    }
+
+    override fun reloadConfigFiles(namespaceId: UUID) {
+        namespaceRepository.configPathOf(namespaceId)?.let { cacheRegistry.invalidate(Path.of(it, PROMPTS_SUBDIR)) }
+    }
+
     private fun filesystemPrompts(
         namespaceId: UUID,
         excludeNames: Set<String> = emptySet(),
     ): List<Prompt> {
-        val configPath =
-            namespaceRepository.findByIds(listOf(namespaceId)).firstOrNull()?.configPath
-                ?: return emptyList()
+        val configPath = namespaceRepository.configPathOf(namespaceId) ?: return emptyList()
         val directory = Path.of(configPath, PROMPTS_SUBDIR)
         return cacheRegistry
             .getAll(directory)

@@ -55,8 +55,22 @@ class MoveFileToolSpec : StringSpec() {
 
             val result = tool.execute(MoveFileTool.Input(from = "source.txt", to = "dest.txt"), ctx)
 
-            // Destination already exists is returned from moveFile() as a plain string — success=true
+            result.success shouldBe false
+            result.errorType shouldBe "DESTINATION_EXISTS"
             result.output shouldContain "Destination already exists"
+            tempDir.resolve("source.txt").readText() shouldBe "source"
+            tempDir.resolve("dest.txt").readText() shouldBe "dest"
+        }
+
+        "move should preserve binary content byte for byte" {
+            val bytes = byteArrayOf(0x00, 0xFF.toByte(), 0x89.toByte(), 0x50, 0x4E, 0x47, 0xC3.toByte(), 0x28, 0x00, 0x7F)
+            tempDir.resolve("logo.png").toFile().writeBytes(bytes)
+
+            val result = MoveFileTool(tempDir).execute(MoveFileTool.Input(from = "logo.png", to = "img/logo.png"), ctx)
+
+            result.success shouldBe true
+            tempDir.resolve("logo.png").exists() shouldBe false
+            tempDir.resolve("img/logo.png").toFile().readBytes().contentEquals(bytes) shouldBe true
         }
 
         "move should create parent directories in destination" {

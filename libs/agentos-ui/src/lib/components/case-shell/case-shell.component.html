@@ -1,25 +1,35 @@
-<div class="case-shell">
+<div class="case-shell" [class.case-shell--user-avatar]="allNamespacesMode()">
   <!-- ═══ MOBILE TOP BAR ═══
        hamburger | {C} | NS picker | spacer | + New case
+       Only while no case is open: with a case, the case bar of the chat carries ☰ and (+), and the drawer carries the
+       namespace picker and the notification bell.
   -->
-  <agentos-shell-topbar-mobile
-    [selectedNamespace]="selectedNamespace()"
-    [namespaces]="namespaces()"
-    [nsMenuOpen]="nsMenuOpen()"
-    [canConfigureNamespace]="canConfigureNamespace()"
-    [newCaseDisabled]="isOnNewCaseComposer()"
-    (drawerToggled)="toggleMobileDrawer()"
-    (createRequested)="onMobileCreateCase()"
-    (namespaceSelected)="onNamespaceSelected($event)"
-    (namespaceStarToggled)="onNamespaceStarToggled($event)"
-    (nsMenuToggled)="toggleNsMenu($event)"
-    (nsMenuClosed)="closeNsMenu($event)"
-    (configureNamespaceRequested)="onConfigureNamespace()"
-  />
+  @if (!activeCaseId()) {
+    <agentos-shell-topbar-mobile
+      [selectedNamespace]="selectedNamespace()"
+      [namespaces]="namespaces()"
+      [nsMenuOpen]="nsMenuOpen()"
+      [canConfigureNamespace]="canConfigureNamespace()"
+      [newCaseDisabled]="isOnNewCaseComposer()"
+      [allNamespaces]="allNamespacesMode()"
+      [navUnread]="hasUnreadNotifications()"
+      (drawerToggled)="toggleMobileDrawer()"
+      (createRequested)="onMobileCreateCase()"
+      (namespaceSelected)="onNamespaceSelected($event)"
+      (namespaceStarToggled)="onNamespaceStarToggled($event)"
+      (nsMenuToggled)="toggleNsMenu($event)"
+      (nsMenuClosed)="closeNsMenu($event)"
+      (configureNamespaceRequested)="onConfigureNamespace()"
+    />
+  }
 
   <!-- ═══ MOBILE CASE DRAWER (overlay slide-in) ═══ -->
   <agentos-shell-case-switcher-mobile
     [open]="mobileDrawerOpen()"
+    [selectedNamespace]="selectedNamespace()"
+    [namespaces]="namespaces()"
+    [nsMenuOpen]="nsMenuOpen()"
+    [canConfigureNamespace]="canConfigureNamespace()"
     [cases]="cases()"
     [workspaces]="workspaceService.byRoot()"
     [activeCaseId]="activeCaseId()"
@@ -32,7 +42,21 @@
     [showToolCalls]="showToolCalls()"
     [canSwitchListMode]="canSwitchListMode()"
     [listMode]="effectiveListMode()"
+    [unreadCaseIds]="unreadCaseIds()"
+    [allNamespaces]="allNamespacesMode()"
+    [sections]="sections()"
+    [unreadNamespaceIds]="unreadNamespaceIds()"
+    [searching]="searchLoading()"
+    [hiddenNamespaces]="hiddenNamespaces()"
+    [canShowLess]="canShowLessNamespaces()"
+    [themeVariant]="themeVariant()"
+    [(filterQuery)]="mobileFilter"
     (closed)="mobileDrawerOpen.set(false)"
+    (namespaceSelected)="onNamespaceSelected($event)"
+    (namespaceStarToggled)="onNamespaceStarToggled($event)"
+    (nsMenuToggled)="toggleNsMenu($event)"
+    (nsMenuClosed)="closeNsMenu($event)"
+    (configureNamespaceRequested)="onConfigureNamespace()"
     (listModeChanged)="onListModeChanged($event)"
     (caseSelected)="onMobileCaseSelect($event)"
     (subCaseCreateRequested)="onSubCaseCreateRequested($event)"
@@ -43,6 +67,9 @@
     (navigateTo)="onMenuNavigate($event)"
     (themeToggled)="onMenuToggleTheme()"
     (toolCallsToggled)="onMenuToggleToolCalls()"
+    (sectionAction)="onMobileSectionAction($event)"
+    (namespaceListToggled)="onNamespaceListToggled()"
+    (themeVariantChanged)="onMenuThemeVariantChanged($event)"
   />
 
   <!-- ═══ DESKTOP SIDEBAR ═══ -->
@@ -52,6 +79,16 @@
     [selectedNamespace]="selectedNamespace()"
     [namespaces]="namespaces()"
     [showNsPicker]="showNsPicker()"
+    [allNamespaces]="allNamespacesMode()"
+    [sections]="sections()"
+    [hiddenNamespaces]="hiddenNamespaces()"
+    [canShowLessNamespaces]="canShowLessNamespaces()"
+    (namespaceListToggled)="onNamespaceListToggled()"
+    [unreadCaseIds]="unreadCaseIds()"
+    [unreadNamespaceIds]="unreadNamespaceIds()"
+    [searching]="searchLoading()"
+    [(caseFilter)]="sidebarFilter"
+    [(isCompact)]="sidebarCompact"
     [nsMenuOpen]="nsMenuOpen()"
     [canConfigureNamespace]="canConfigureNamespace()"
     [cases]="cases()"
@@ -72,6 +109,7 @@
     (collapseRequested)="collapseSidebar()"
     (listModeChanged)="onListModeChanged($event)"
     (homeClicked)="navigateHome()"
+    (sectionAction)="onSectionAction($event)"
     (namespaceSelected)="onNamespaceSelected($event)"
     (namespaceStarToggled)="onNamespaceStarToggled($event)"
     (nsMenuToggled)="toggleNsMenu()"
@@ -119,7 +157,13 @@
       @for (chatNamespace of [namespaceId()]; track chatNamespace) {
         <agentos-case-chat
           [showToolCallsOverride]="showToolCalls()"
-          [canContinue]="canContinueActiveCase()"
+          [canContinue]="canWriteActiveCase()"
+          [compactNav]="true"
+          [navUnread]="hasUnreadNotifications()"
+          [shareOffer]="activeShareOffer()"
+          (navRequested)="toggleMobileDrawer()"
+          (createRequested)="onMobileCreateCase()"
+          (shareOfferClosed)="onShareOfferClosed()"
           (starToggled)="onStarToggled($event)"
           (deleteRequested)="onDeleteRequested($event)"
           (continueRequested)="continueSourceId.set($event)"
@@ -131,10 +175,45 @@
     }
   </main>
 
+  <!-- ═══ USER MENU, top right of the screen ("All at once" only: the sidebar has no bottom bar there) ═══
+       Rendered after the main area on purpose. The desktop app applies its window drag regions in document order, a
+       later region covering an earlier one whatever the z-index: placed before <main>, the avatar's no-drag box was
+       covered by the drag region of the case header and swallowed every click with a case open. Do not move it up. -->
+  @if (allNamespacesMode()) {
+    <div class="case-shell__user">
+      <button
+        type="button"
+        class="case-shell__user-btn"
+        [title]="userName() || 'User menu'"
+        aria-label="User menu"
+        aria-haspopup="menu"
+        [attr.aria-expanded]="menuOpen()"
+        (click)="toggleMenu($event)"
+      >
+        <ds-avatar [src]="userAvatarUrl()" [initials]="userInitials() || '?'" />
+      </button>
+      <agentos-shell-user-menu
+        [open]="menuOpen()"
+        [isAdmin]="isAdmin()"
+        [isDark]="isDark()"
+        [canToggleMode]="canToggleMode()"
+        [themeVariant]="themeVariant()"
+        [showToolCalls]="showToolCalls()"
+        variant="topbar"
+        (navigateTo)="onMenuNavigate($event)"
+        (themeToggled)="onMenuToggleTheme()"
+        (themeVariantChanged)="onMenuThemeVariantChanged($event)"
+        (toolCallsToggled)="onMenuToggleToolCalls()"
+        (closed)="closeMenu($event)"
+      />
+    </div>
+  }
+
   <agentos-continue-case-dialog
     [open]="continueSourceId() !== null"
     [caseId]="continueSourceId()"
     [targets]="continueTargets()"
+    [currentNamespaceId]="namespaceId()"
     (continued)="onCaseContinued($event)"
     (cancelled)="continueSourceId.set(null)"
   />

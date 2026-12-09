@@ -38,6 +38,10 @@ class AgentOsWorkspaceIdentityValidator(
         } catch (error: Exception) {
             throw AgentOsWorkspaceIdentityValidationException("AgentOS workspace path is invalid", error)
         }
+        if (!observed.isAbsolute) throw AgentOsWorkspaceIdentityValidationException("AgentOS workspace path must be absolute")
+        if (identities.isMounted(persistedWorktreePath) && !identities.isMounted(observed)) {
+            throw AgentOsWorkspaceIdentityValidationException("AgentOS workspace is not available locally")
+        }
         val actual = resolve("AgentOS workspace", observed)
         if (actual != expected) {
             throw AgentOsWorkspaceIdentityValidationException("AgentOS workspace does not match the persisted worktree")
@@ -48,7 +52,7 @@ class AgentOsWorkspaceIdentityValidator(
     private fun resolve(label: String, path: Path): String = try {
         identities.resolve(path)
     } catch (error: Exception) {
-        throw AgentOsWorkspaceIdentityValidationException("$label cannot be resolved locally", error)
+        throw AgentOsWorkspaceIdentityValidationException("$label cannot be resolved", error)
     }
 
     companion object {

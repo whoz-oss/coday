@@ -66,6 +66,23 @@ describe('SkillFormComponent', () => {
     expect(root.querySelector('input#skill-name')).not.toBeNull()
   })
 
+  describe('scope hint', () => {
+    const hintText = (root: HTMLElement) =>
+      root.querySelector('[data-testid="skill-scope-hint"]')?.textContent?.replace(/\s+/g, ' ')
+
+    it('says in create mode that a skill brings no integration, tool or credential', () => {
+      const root = render()
+
+      expect(hintText(root)).toContain('brings no integration, tool or credential')
+    })
+
+    it('says it in edit mode too', () => {
+      const root = render('skill-1')
+
+      expect(hintText(root)).toContain('brings no integration, tool or credential')
+    })
+  })
+
   describe('create mode', () => {
     it('does not offer the YAML export, there is nothing to export yet', () => {
       const root = render()

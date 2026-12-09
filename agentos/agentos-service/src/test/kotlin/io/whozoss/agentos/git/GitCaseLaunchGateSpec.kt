@@ -22,16 +22,18 @@ class GitCaseLaunchGateSpec : StringSpec({
     val root = UUID.randomUUID()
     val child = UUID.randomUUID()
     val binding = CaseResourceBinding(rootCaseId = root, namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID())
-    val roots = mockk<GitExchangeRootResolver>()
+    val roots = mockk<CaseWorkspaceResolver>()
     val cases = InMemoryCaseRepository()
     val gate = GitCaseLaunchGate(roots, cases)
+
+    fun workspace(status: CaseResourceStatus) = CaseWorkspace(binding.copy(status = status), Path.of("/tmp/case/repo"))
 
     beforeTest {
         cases.save(Case(metadata = EntityMetadata(id = child), namespaceId = binding.namespaceId))
     }
 
     "an ordinary case has no resource restriction even after a terminal status" {
-        every { roots.resolveGit(child) } returns GitExchangeRoot(Path.of("/tmp/case"), null, child)
+        every { roots.resolve(child) } returns null
         for (status in listOf(CaseStatus.PENDING, CaseStatus.KILLED, CaseStatus.ERROR)) {
             cases.save(cases.findById(child)!!.copy(status = status))
             gate.requireAccepting(child)
@@ -43,21 +45,21 @@ class GitCaseLaunchGateSpec : StringSpec({
         }
     }
     "a workspace lookup failure is reported rather than treated as a workspace still preparing" {
-        every { roots.resolveGit(child) } throws IllegalStateException("Neo4j session expired")
+        every { roots.resolve(child) } throws IllegalStateException("Neo4j session expired")
 
         // A pending answer would park the turn forever: nothing resumes a case without a workspace.
         shouldThrow<IllegalStateException> { gate.launchDecision(child) }
     }
     "a child waits for its shared worktree while still accepting input" {
-        every { roots.resolveGit(child) } returns GitExchangeRoot(Path.of("/tmp/case"), binding.copy(status = CaseResourceStatus.PREPARING), root)
+        every { roots.resolve(child) } returns workspace(CaseResourceStatus.PREPARING)
         gate.requireAccepting(child)
         gate.keepOpenOnShutdown(child) shouldBe true
         gate.launchDecision(child).shouldBeInstanceOf<LaunchDecision.Wait>()
-        every { roots.resolveGit(child) } returns GitExchangeRoot(Path.of("/tmp/case"), binding.copy(status = CaseResourceStatus.READY), root)
+        every { roots.resolve(child) } returns workspace(CaseResourceStatus.READY)
         gate.launchDecision(child) shouldBe LaunchDecision.Admit
     }
     "an equipped terminal case refuses fresh input and a previously admitted launch" {
-        every { roots.resolveGit(child) } returns GitExchangeRoot(Path.of("/tmp/case"), binding.copy(status = CaseResourceStatus.READY), root)
+        every { roots.resolve(child) } returns workspace(CaseResourceStatus.READY)
         for (status in listOf(CaseStatus.KILLED, CaseStatus.ERROR)) {
             cases.save(cases.findById(child)!!.copy(status = status))
             shouldThrow<ConflictException> { gate.requireAccepting(child) }
@@ -66,14 +68,14 @@ class GitCaseLaunchGateSpec : StringSpec({
     }
     "a deleted workspace permanently refuses execution for all family members" {
         for (status in listOf(CaseResourceStatus.DELETING, CaseResourceStatus.REMOVED)) {
-            every { roots.resolveGit(child) } returns GitExchangeRoot(Path.of("/tmp/case"), binding.copy(status = status), root)
+            every { roots.resolve(child) } returns workspace(status)
             shouldThrow<ConflictException> { gate.requireAccepting(child) }
             // Refuse (not Wait): these states will never become usable on their own.
             gate.launchDecision(child).shouldBeInstanceOf<LaunchDecision.Refuse>()
         }
     }
     "a FAILED workspace is permanently refused, not held waiting" {
-        every { roots.resolveGit(child) } returns GitExchangeRoot(Path.of("/tmp/case"), binding.copy(status = CaseResourceStatus.FAILED), root)
+        every { roots.resolve(child) } returns workspace(CaseResourceStatus.FAILED)
         // FAILED must return Refuse so the caller emits a WarnEvent and returns to IDLE
         // instead of keeping the case PENDING indefinitely with nothing to resume it.
         gate.launchDecision(child).shouldBeInstanceOf<LaunchDecision.Refuse>()
@@ -81,7 +83,7 @@ class GitCaseLaunchGateSpec : StringSpec({
     "requireReopenable allows a terminal case whose workspace is still intact" {
         // A killed/errored case with a READY workspace must be reopenable.
         // requireReopenable must NOT check the terminal status — that is the condition we are undoing.
-        every { roots.resolveGit(child) } returns GitExchangeRoot(Path.of("/tmp/case"), binding.copy(status = CaseResourceStatus.READY), root)
+        every { roots.resolve(child) } returns workspace(CaseResourceStatus.READY)
         for (status in listOf(CaseStatus.KILLED, CaseStatus.ERROR)) {
             cases.save(cases.findById(child)!!.copy(status = status))
             gate.requireReopenable(child) // must not throw
@@ -89,12 +91,12 @@ class GitCaseLaunchGateSpec : StringSpec({
     }
     "requireReopenable rejects a case whose workspace removal has started" {
         for (status in listOf(CaseResourceStatus.DELETING, CaseResourceStatus.REMOVED)) {
-            every { roots.resolveGit(child) } returns GitExchangeRoot(Path.of("/tmp/case"), binding.copy(status = status), root)
+            every { roots.resolve(child) } returns workspace(status)
             shouldThrow<ConflictException> { gate.requireReopenable(child) }
         }
     }
     "requireReopenable allows a case with no workspace binding (non-git case)" {
-        every { roots.resolveGit(child) } returns GitExchangeRoot(Path.of("/tmp/case"), null, child)
+        every { roots.resolve(child) } returns null
         gate.requireReopenable(child) // must not throw
     }
     "an admission deferred by cleanup rechecks readiness when the resource lock becomes available" {
@@ -103,12 +105,12 @@ class GitCaseLaunchGateSpec : StringSpec({
         val completed = CountDownLatch(1)
         val attempts = AtomicInteger()
         val admitted = AtomicInteger()
-        every { roots.resolveGit(child) } returns GitExchangeRoot(Path.of("/tmp/case"), binding.copy(status = CaseResourceStatus.READY), root)
+        every { roots.resolve(child) } returns workspace(CaseResourceStatus.READY)
         val holder = Thread {
             WorkspaceLifecycleLocks.withRoot(root) {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
-                every { roots.resolveGit(child) } returns GitExchangeRoot(Path.of("/tmp/case"), binding.copy(status = CaseResourceStatus.REMOVED), root)
+                every { roots.resolve(child) } returns workspace(CaseResourceStatus.REMOVED)
             }
         }
         try {

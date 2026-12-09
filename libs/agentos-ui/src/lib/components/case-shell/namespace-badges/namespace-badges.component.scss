@@ -1,0 +1,101 @@
+@use 'libs/design-system/src/styles' as ds;
+
+:host {
+  display: block;
+  width: 100%;
+  // A long list scrolls on its own and leaves room for the case glyphs below it.
+  max-height: 40%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  flex: none;
+
+  &::-webkit-scrollbar {
+    width: 4px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: var(--color-divider);
+  }
+}
+
+.namespace-badges {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 0;
+
+  &__item {
+    @include ds.button-reset;
+
+    width: 30px;
+    height: 30px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius-sm, 0);
+    background: var(--color-accent-900);
+    color: var(--color-accent-100);
+    font-family: var(--font-heading);
+    font-weight: 600;
+    font-size: 12px;
+    cursor: pointer;
+    transition:
+      border-color 140ms,
+      box-shadow 140ms;
+
+    &:hover {
+      border-color: var(--color-accent);
+    }
+
+    &--active {
+      border-color: var(--color-accent);
+      box-shadow: 0 0 0 2px var(--color-accent);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+  }
+
+  &__more {
+    @include ds.button-reset;
+
+    width: 30px;
+    height: 30px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius-sm, 0);
+    background: transparent;
+    color: var(--color-neutral-600);
+    font-family: var(--font-heading);
+    font-weight: 600;
+    font-size: 11px;
+    cursor: pointer;
+    transition: border-color 140ms;
+
+    .material-icons {
+      font-size: 18px;
+    }
+
+    &:hover {
+      border-color: var(--color-accent);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+  }
+
+  &__sep {
+    width: 24px;
+    height: 1px;
+    flex: none;
+    background: var(--color-divider);
+  }
+}

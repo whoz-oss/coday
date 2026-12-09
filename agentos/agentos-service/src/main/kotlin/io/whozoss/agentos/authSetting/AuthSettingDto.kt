@@ -75,7 +75,10 @@ data class ApiKeyAuthSettingDto(
     override val description: String? = null,
     override val authType: AuthType? = AuthType.API_KEY,
     val apiKey: String? = null,
-) : AuthSettingDto
+) : AuthSettingDto {
+    /** Never prints [apiKey]. */
+    override fun toString(): String = "ApiKeyAuthSettingDto(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, apiKey=***)"
+}
 
 @Schema(name = "BearerTokenAuthSetting")
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -90,7 +93,10 @@ data class BearerTokenAuthSettingDto(
     override val description: String? = null,
     override val authType: AuthType? = AuthType.BEARER_TOKEN,
     val token: String? = null,
-) : AuthSettingDto
+) : AuthSettingDto {
+    /** Never prints [token]. */
+    override fun toString(): String = "BearerTokenAuthSettingDto(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, token=***)"
+}
 
 @Schema(name = "BasicAuthAuthSetting")
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -106,7 +112,11 @@ data class BasicAuthAuthSettingDto(
     override val authType: AuthType? = AuthType.BASIC_AUTH,
     val username: String? = null,
     val password: String? = null,
-) : AuthSettingDto
+) : AuthSettingDto {
+    /** Never prints [password]; the username is an identity and is left out as well. */
+    override fun toString(): String =
+        "BasicAuthAuthSettingDto(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, username=***, password=***)"
+}
 
 @Schema(name = "OAuthDiscoverableAuthSetting")
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -124,7 +134,12 @@ data class OAuthDiscoverableAuthSettingDto(
     val clientId: String? = null,
     val clientSecret: String? = null,
     val scopes: String? = null,
-) : AuthSettingDto
+) : AuthSettingDto {
+    /** Never prints [clientSecret]. */
+    override fun toString(): String =
+        "OAuthDiscoverableAuthSettingDto(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, " +
+            "discoveryUrl=$discoveryUrl, clientId=$clientId, clientSecret=***, scopes=$scopes)"
+}
 
 @Schema(name = "OAuthRegisteredAuthSetting")
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -143,7 +158,12 @@ data class OAuthRegisteredAuthSettingDto(
     val authorizationUrl: String? = null,
     val tokenUrl: String? = null,
     val scopes: String? = null,
-) : AuthSettingDto
+) : AuthSettingDto {
+    /** Never prints [clientSecret]. */
+    override fun toString(): String =
+        "OAuthRegisteredAuthSettingDto(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, " +
+            "clientId=$clientId, clientSecret=***, authorizationUrl=$authorizationUrl, tokenUrl=$tokenUrl, scopes=$scopes)"
+}
 
 @Schema(name = "OAuthCustomAuthSetting")
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -162,7 +182,12 @@ data class OAuthCustomAuthSettingDto(
     val authorizationUrl: String? = null,
     val tokenUrl: String? = null,
     val scopes: String? = null,
-) : AuthSettingDto
+) : AuthSettingDto {
+    /** Never prints [clientSecret]. */
+    override fun toString(): String =
+        "OAuthCustomAuthSettingDto(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, " +
+            "clientId=$clientId, clientSecret=***, authorizationUrl=$authorizationUrl, tokenUrl=$tokenUrl, scopes=$scopes)"
+}
 
 @Schema(name = "OAuthMcpDiscoverableAuthSetting")
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -180,4 +205,9 @@ data class OAuthMcpDiscoverableAuthSettingDto(
     val clientId: String? = null,
     val clientSecret: String? = null,
     val scopes: String? = null,
-) : AuthSettingDto
+) : AuthSettingDto {
+    /** Never prints [clientSecret]. */
+    override fun toString(): String =
+        "OAuthMcpDiscoverableAuthSettingDto(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, " +
+            "resourceUrl=$resourceUrl, clientId=$clientId, clientSecret=***, scopes=$scopes)"
+}

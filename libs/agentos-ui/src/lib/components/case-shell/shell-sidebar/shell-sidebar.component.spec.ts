@@ -149,13 +149,47 @@ describe('ShellSidebarComponent', () => {
       ref.changeDetectorRef.detectChanges()
     }
 
-    it('renders no configure gear, even for a namespace administrator', () => {
+    it('renders the configure gear for a namespace administrator with a selected namespace', () => {
       const ref = makeComponentRef()
       ref.setInput('canConfigureNamespace', true)
       ref.setInput('selectedNamespace', { id: 'ns-1', name: 'whoz-sprint' } as NamespaceListItem)
       ref.changeDetectorRef.detectChanges()
 
-      expect(query(ref, '.shell-sidebar__ns-config-btn')).toBeNull()
+      const gear = query<HTMLButtonElement>(ref, '.shell-sidebar__ns-gear')!
+      expect(gear).not.toBeNull()
+      expect(gear.getAttribute('aria-label')).toBe('Configure whoz-sprint')
+      expect(gear.title).toBe('Configure whoz-sprint')
+      // A button cannot nest a button: the gear is a sibling of the trigger
+      expect(query(ref, '.shell-sidebar__ns-trigger')!.contains(gear)).toBe(false)
+      expect(query(ref, '.shell-sidebar__ns-gear-slot')).not.toBeNull()
+    })
+
+    it('renders neither the gear nor its slot without the right to configure', () => {
+      const ref = makeComponentRef()
+      ref.setInput('selectedNamespace', { id: 'ns-1', name: 'whoz-sprint' } as NamespaceListItem)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__ns-gear')).toBeNull()
+      expect(query(ref, '.shell-sidebar__ns-gear-slot')).toBeNull()
+    })
+
+    it('renders neither the gear nor its slot without a selected namespace', () => {
+      const ref = makeComponentRef()
+      ref.setInput('canConfigureNamespace', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__ns-gear')).toBeNull()
+      expect(query(ref, '.shell-sidebar__ns-gear-slot')).toBeNull()
+    })
+
+    it('shows the logo in menu mode, and none in "All at once"', () => {
+      const ref = makeComponentRef()
+      expect(query(ref, '.shell-sidebar__top .shell-sidebar__logo')).not.toBeNull()
+
+      ref.setInput('allNamespaces', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__top .shell-sidebar__logo')).toBeNull()
     })
 
     it('hides the filter input by default and offers a closed search toggle', () => {
@@ -317,6 +351,309 @@ describe('ShellSidebarComponent', () => {
       )
 
       expect(counts).toEqual({ closed: 0, toggled: 1, selected: 0 })
+    })
+
+    describe('configure gear', () => {
+      /** Same as makeRef, for a namespace administrator. */
+      function makeAdminRef(nsMenuOpen: boolean): ComponentRef<ShellSidebarComponent> {
+        const ref = makeRef(nsMenuOpen)
+        ref.setInput('canConfigureNamespace', true)
+        ref.changeDetectorRef.detectChanges()
+        return ref
+      }
+
+      /** Counts the configure requests, on top of the namespace menu outputs. */
+      function spyConfigure(ref: ComponentRef<ShellSidebarComponent>) {
+        const counts = { configure: 0 }
+        ref.instance.configureNamespaceRequested.subscribe(() => counts.configure++)
+        return counts
+      }
+
+      it('emits configureNamespaceRequested, and does not toggle the menu, when it is closed', () => {
+        const ref = makeAdminRef(false)
+        const counts = spyOutputs(ref)
+        const configure = spyConfigure(ref)
+
+        query<HTMLButtonElement>(ref, '.shell-sidebar__ns-gear')!.click()
+
+        expect(configure.configure).toBe(1)
+        expect(counts).toEqual({ closed: 0, toggled: 0, selected: 0 })
+      })
+
+      it('emits configureNamespaceRequested once, and neither toggles nor closes the menu, when it is open', () => {
+        const ref = makeAdminRef(true)
+        const counts = spyOutputs(ref)
+        const configure = spyConfigure(ref)
+
+        query<HTMLButtonElement>(ref, '.shell-sidebar__ns-gear')!.click()
+
+        expect(configure.configure).toBe(1)
+        expect(counts).toEqual({ closed: 0, toggled: 0, selected: 0 })
+      })
+
+      it('leaves a click on the trigger toggling the menu, without configuring', () => {
+        const ref = makeAdminRef(false)
+        const counts = spyOutputs(ref)
+        const configure = spyConfigure(ref)
+
+        query<HTMLButtonElement>(ref, '.shell-sidebar__ns-trigger')!.click()
+
+        expect(counts).toEqual({ closed: 0, toggled: 1, selected: 0 })
+        expect(configure.configure).toBe(0)
+      })
+
+      it('has no Configure row in the open dropdown, even for an administrator', () => {
+        const ref = makeAdminRef(true)
+
+        expect(query(ref, 'agentos-namespace-menu')).not.toBeNull()
+        expect(query(ref, '.namespace-menu__item--config')).toBeNull()
+      })
+    })
+  })
+
+  describe('Namespace menu, compact rail', () => {
+    it('keeps the Configure row in the dropdown and renders no gear', () => {
+      const namespaces = [{ id: 'ns-1', name: 'whoz-sprint', favorite: true }] as NamespaceListItem[]
+      const ref = makeComponentRef()
+      ref.setInput('namespaces', namespaces)
+      ref.setInput('selectedNamespace', namespaces[0])
+      ref.setInput('showNsPicker', true)
+      ref.setInput('canConfigureNamespace', true)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      host(ref).querySelector<HTMLButtonElement>('.shell-sidebar__compact-ns-btn')!.click()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('.namespace-menu__item--config')).not.toBeNull()
+      expect(host(ref).querySelector('.shell-sidebar__ns-gear')).toBeNull()
+    })
+  })
+
+  describe('All at once', () => {
+    const namespaces = [
+      { id: 'ns-1', name: 'whoz-sprint', favorite: true, personal: false },
+      { id: 'ns-2', name: 'whoz-core', favorite: false, personal: false },
+    ] as NamespaceListItem[]
+
+    const query = <T extends HTMLElement>(ref: ComponentRef<ShellSidebarComponent>, selector: string): T | null =>
+      host(ref).querySelector<T>(selector)
+
+    function makeRef(allNamespaces: boolean): ComponentRef<ShellSidebarComponent> {
+      const ref = makeComponentRef()
+      ref.setInput('namespaces', namespaces)
+      ref.setInput('selectedNamespace', namespaces[0])
+      ref.setInput('showNsPicker', true)
+      ref.setInput('allNamespaces', allNamespaces)
+      ref.setInput(
+        'sections',
+        namespaces.map((namespace, index) => ({
+          namespace,
+          separatorBefore: index > 0,
+          expanded: true,
+          active: index === 0,
+          cases: [],
+          workspaces: {},
+          canConfigure: false,
+          canSwitchListMode: false,
+          listMode: 'mine',
+        }))
+      )
+      ref.changeDetectorRef.detectChanges()
+      return ref
+    }
+
+    it('renders no namespace picker, and one section per namespace', () => {
+      const ref = makeRef(true)
+
+      expect(query(ref, '.shell-sidebar__ns-trigger')).toBeNull()
+      expect(query(ref, 'agentos-namespace-menu')).toBeNull()
+      expect(host(ref).querySelectorAll('.namespace-section')).toHaveLength(2)
+    })
+
+    it("keeps today's picker and single case list when the mode is off", () => {
+      const ref = makeRef(false)
+
+      expect(query(ref, '.shell-sidebar__ns-trigger')).not.toBeNull()
+      expect(query(ref, 'agentos-namespace-sections')).toBeNull()
+      expect(query(ref, 'agentos-case-drawer')).not.toBeNull()
+    })
+
+    it('re-emits the more/less line of the sections as namespaceListToggled, and does not move the focus', () => {
+      const ref = makeRef(true)
+      ref.setInput('hiddenNamespaces', [{ id: 'ns-3', name: 'whoz-extra', favorite: false, personal: false }])
+      ref.changeDetectorRef.detectChanges()
+      let toggled = 0
+      ref.instance.namespaceListToggled.subscribe(() => toggled++)
+      const searchInput = query<HTMLInputElement>(ref, 'input[type=search]')
+      const focusSpy = searchInput ? jest.spyOn(searchInput, 'focus') : null
+
+      const more = query<HTMLButtonElement>(ref, '.namespace-sections__more')!
+      expect(more.textContent).toContain('Show 1 more')
+      more.click()
+
+      expect(toggled).toBe(1)
+      expect(focusSpy?.mock.calls.length ?? 0).toBe(0)
+    })
+
+    it('offers Show less to the sections when canShowLessNamespaces is set', () => {
+      const ref = makeRef(true)
+      ref.setInput('canShowLessNamespaces', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.namespace-sections__more')?.textContent).toContain('Show less')
+    })
+
+    it('has no New case button in the header: each section has its own +', () => {
+      const ref = makeRef(true)
+
+      expect(query(ref, 'button.shell-sidebar__new-case-btn')).toBeNull()
+      expect(host(ref).querySelector('button[aria-label="New case in whoz-sprint"]')).not.toBeNull()
+    })
+
+    it('keeps the New case button in menu mode, titled New case', () => {
+      const ref = makeRef(false)
+
+      expect(newCaseButton(ref).title).toBe('New case')
+    })
+
+    it('says in the title of the compact New case button which namespace the case is created in', () => {
+      const ref = makeRef(true)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(newCaseButton(ref).title).toBe('New case in whoz-sprint')
+    })
+
+    it('keeps the explanation of a disabled compact New case button', () => {
+      const ref = makeRef(true)
+      ref.instance['toggleCompact']()
+      ref.setInput('newCaseDisabled', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(newCaseButton(ref).title).toBe('Already on a new case')
+    })
+
+    it('shows the search input at all times, with no toggle and no second row', () => {
+      const ref = makeRef(true)
+
+      expect(query(ref, 'input.shell-sidebar__search')).not.toBeNull()
+      expect(query(ref, 'button.shell-sidebar__search-toggle')).toBeNull()
+      expect(query(ref, '.shell-sidebar__bottom-row')).toBeNull()
+      expect(query<HTMLInputElement>(ref, 'input.shell-sidebar__search')!.getAttribute('aria-label')).toBe(
+        'Search cases in every namespace'
+      )
+    })
+
+    it('keeps the search toggle and the New case row in menu mode', () => {
+      const ref = makeRef(false)
+
+      expect(query(ref, 'button.shell-sidebar__search-toggle')).not.toBeNull()
+      expect(query(ref, '.shell-sidebar__bottom-row')).not.toBeNull()
+    })
+
+    it('puts the collapse button in the header, and renders no bottom bar nor user menu', () => {
+      const ref = makeRef(true)
+
+      expect(query(ref, '.shell-sidebar__top-row button.shell-sidebar__collapse-btn')).not.toBeNull()
+      expect(query(ref, '.shell-sidebar__bottom')).toBeNull()
+      expect(query(ref, 'agentos-shell-user-menu')).toBeNull()
+    })
+
+    it('keeps the bottom bar, with the user menu, in menu mode', () => {
+      const ref = makeRef(false)
+
+      expect(query(ref, '.shell-sidebar__bottom')).not.toBeNull()
+      expect(query(ref, 'agentos-shell-user-menu')).not.toBeNull()
+    })
+
+    it('collapses from the header button, and the compact rail has no user button either', () => {
+      const ref = makeRef(true)
+
+      query<HTMLButtonElement>(ref, '.shell-sidebar__top-row button.shell-sidebar__collapse-btn')!.click()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(ref.instance.isCompact()).toBe(true)
+      expect(query(ref, '.shell-sidebar__user-avatar-btn')).toBeNull()
+      expect(query(ref, 'agentos-shell-user-menu')).toBeNull()
+    })
+
+    it('keeps the user button in the compact rail in menu mode', () => {
+      const ref = makeRef(false)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__user-avatar-btn')).not.toBeNull()
+    })
+
+    it('hands the unread cases to the sections, and the unread namespaces', () => {
+      const ref = makeRef(true)
+      ref.setInput('unreadNamespaceIds', new Set(['ns-2']))
+      ref.changeDetectorRef.detectChanges()
+
+      const names = Array.from(host(ref).querySelectorAll('.namespace-section__name'))
+      expect(names.map((name) => name.classList.contains('namespace-section__name--unread'))).toEqual([false, true])
+    })
+
+    it('forwards the actions of a section', () => {
+      const ref = makeRef(true)
+      const actions: unknown[] = []
+      ref.instance.sectionAction.subscribe((action) => actions.push(action))
+
+      query<HTMLButtonElement>(ref, '.namespace-section__toggle')!.click()
+
+      expect(actions).toEqual([{ kind: 'toggle', namespaceId: 'ns-1' }])
+    })
+
+    it('hands the filter of the sidebar to the sections', () => {
+      const ref = makeRef(true)
+      ref.instance['caseFilter'].set('core')
+      ref.changeDetectorRef.detectChanges()
+
+      const names = Array.from(host(ref).querySelectorAll('.namespace-section__name')).map((name) =>
+        name.textContent?.trim()
+      )
+      expect(names).toEqual(['whoz-core'])
+    })
+
+    it('shows no top-level Mine / All switch: it lives in the sections', () => {
+      const ref = makeRef(true)
+      ref.setInput('canSwitchListMode', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__list-mode')).toBeNull()
+    })
+
+    it('shows a badge per namespace instead of the namespace button once compact', () => {
+      const ref = makeRef(true)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__compact-ns-btn')).toBeNull()
+      const badges = host(ref).querySelectorAll('.namespace-badges__item')
+      expect(badges).toHaveLength(2)
+      expect(query(ref, '.namespace-badges__item--active')?.getAttribute('aria-label')).toBe('whoz-sprint')
+    })
+
+    it('switches namespace from a badge once compact', () => {
+      const ref = makeRef(true)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+      const selected: NamespaceListItem[] = []
+      ref.instance.namespaceSelected.subscribe((item) => selected.push(item))
+
+      host(ref).querySelectorAll<HTMLButtonElement>('.namespace-badges__item')[1].click()
+
+      expect(selected.map((item) => item.id)).toEqual(['ns-2'])
+    })
+
+    it('keeps the single namespace button once compact when the mode is off', () => {
+      const ref = makeRef(false)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-sidebar__compact-ns-btn')).not.toBeNull()
+      expect(query(ref, 'agentos-namespace-badges')).toBeNull()
     })
   })
 

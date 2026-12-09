@@ -2,11 +2,33 @@ import { ChangeDetectionStrategy, Component, computed, input, output, signal } f
 import { MatButtonModule } from '@angular/material/button'
 import { MatIconModule } from '@angular/material/icon'
 
-import { AgentQuestion, AllowedAction, HumanInteraction, StopFeedback, WorkflowBlocker } from '../../../core/models'
+import {
+  AgentQuestion,
+  AllowedAction,
+  CorrectionCycle,
+  CorrectionDecision,
+  HumanInteraction,
+  StopFeedback,
+  WorkflowBlocker,
+} from '../../../core/models'
 import { blockerGroupTitle, blockerIcon, classifyBlockers } from '../../../core/blocker-classification'
 import { buildAgentOsCaseUrl } from '../../../core/factory.store'
 import { StepFeedback } from '../../../core/step-command-feedback'
 import { StepContextFormComponent } from '../step-context-form/step-context-form.component'
+
+/** The action types that belong to a correction budget decision card. */
+const CORRECTION_ACTION_TYPES: readonly string[] = ['continue_correction', 'stop_correction', 'recheck_ci']
+
+/** Maximum length of the optional guidance, mirrored by the backend. */
+const CORRECTION_GUIDANCE_MAX_LENGTH = 4000
+
+export interface CorrectionDecisionIntent {
+  interactionId: string
+  stepId: string
+  expectedRevision: number
+  decision: CorrectionDecision
+  guidance?: string
+}
 
 export interface ReplyIntent {
   interactionId: string
@@ -66,6 +88,10 @@ export interface ContinueCostIntent {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ActionBarComponent {
+  readonly correction = input<CorrectionCycle | undefined>()
+  readonly decidingCorrectionInteractionId = input<string | null>(null)
+  readonly correctionDecisionFeedback = input<StepFeedback | null>(null)
+  readonly correctionDecisionRequested = output<CorrectionDecisionIntent>()
   readonly allowedActions = input<AllowedAction[]>([])
   readonly blockers = input<WorkflowBlocker[]>([])
   readonly interactions = input<HumanInteraction[]>([])
@@ -95,11 +121,46 @@ export class ActionBarComponent {
   readonly stopFeedback = input<StopFeedback | null>(null)
   readonly agentQuestionAnswered = output<AgentQuestionAnswerIntent>()
   readonly retryRequested = output<RetryIntent>()
+  readonly subCaseRetryRequested = output<RetryIntent>()
   readonly researchResumptionRequested = output<ResearchResumptionIntent>()
   readonly continueAgentRequested = output<ContinueAgentIntent>()
   readonly cancelAttempt = output<CancelIntent>()
   readonly continueCost = output<ContinueCostIntent>()
   readonly stopCost = output<void>()
+
+  protected readonly guidanceMaxLength = CORRECTION_GUIDANCE_MAX_LENGTH
+
+  protected readonly correctionGroups = computed(() => {
+    const order: Record<string, number> = { continue_correction: 0, recheck_ci: 1, stop_correction: 2 }
+    const groups = new Map<string, AllowedAction[]>()
+    for (const action of this.allowedActions()) {
+      if (!action.interactionId || !CORRECTION_ACTION_TYPES.includes(action.type)) continue
+      groups.set(action.interactionId, [...(groups.get(action.interactionId) ?? []), action])
+    }
+    return [...groups.entries()].map(([id, actions]) => ({
+      id,
+      actions: [...actions].sort((left, right) => (order[left.type] ?? 9) - (order[right.type] ?? 9)),
+    }))
+  })
+
+  protected correctionBlocker(stepId?: string): string | undefined {
+    return this.blockers().find((blocker) => blocker.stepId === stepId && blocker.details === 'CORRECTION_EXHAUSTED')
+      ?.label
+  }
+
+  protected requestCorrection(action: AllowedAction): void {
+    if (!action.interactionId || !action.stepId || action.expectedRevision === undefined) return
+    if (this.decidingCorrectionInteractionId()) return
+    const decision = action.type as CorrectionDecision
+    const guidance = this.draftFor(action.interactionId).trim()
+    this.correctionDecisionRequested.emit({
+      interactionId: action.interactionId,
+      stepId: action.stepId,
+      expectedRevision: action.expectedRevision,
+      decision,
+      ...(decision === 'continue_correction' && guidance ? { guidance } : {}),
+    })
+  }
 
   protected readonly replyActions = computed(() =>
     this.allowedActions().filter(
@@ -112,7 +173,23 @@ export class ActionBarComponent {
   protected readonly continueAgentActions = computed(() =>
     this.allowedActions().filter((action) => action.type === 'continue_agent')
   )
-  protected readonly retryActions = computed(() => this.allowedActions().filter((action) => action.type === 'retry'))
+  protected readonly retryActions = computed(() =>
+    this.allowedActions().filter((action) => action.type === 'retry' && action.stepKind !== 'code')
+  )
+  protected readonly codeRetryActions = computed(() =>
+    this.allowedActions().filter((action) => action.type === 'retry' && action.stepKind === 'code')
+  )
+  protected readonly codeRetryFailureCodes = computed(
+    () =>
+      new Map(
+        this.blockers()
+          .filter((blocker) => blocker.code === 'ATTEMPT_FAILED')
+          .map((blocker) => [blocker.stepId, blocker.details])
+      )
+  )
+  protected readonly subCaseRetryActions = computed(() =>
+    this.allowedActions().filter((action) => action.type === 'retry_in_sub_case')
+  )
   protected readonly researchResumptionActions = computed(() =>
     this.allowedActions().filter((action) => action.type === 'resume_research')
   )
@@ -143,6 +220,11 @@ export class ActionBarComponent {
 
   protected setDraft(interactionId: string, value: string): void {
     this.drafts.update((current) => ({ ...current, [interactionId]: value }))
+  }
+
+  /** Typed handler of the guidance textarea of a correction decision card. */
+  protected onGuidanceInput(interactionId: string, event: Event): void {
+    this.setDraft(interactionId, (event.target as HTMLTextAreaElement).value)
   }
 
   protected interactionFor(action: AllowedAction): HumanInteraction | undefined {
@@ -180,6 +262,15 @@ export class ActionBarComponent {
   protected requestRetry(action: AllowedAction, additionalContext: string): void {
     if (!action.stepId || action.expectedRevision === undefined || this.retryingStepId()) return
     this.retryRequested.emit({ stepId: action.stepId, expectedRevision: action.expectedRevision, additionalContext })
+  }
+
+  protected requestSubCaseRetry(action: AllowedAction, additionalContext: string): void {
+    if (!action.stepId || action.expectedRevision === undefined || this.retryingStepId()) return
+    this.subCaseRetryRequested.emit({
+      stepId: action.stepId,
+      expectedRevision: action.expectedRevision,
+      additionalContext,
+    })
   }
 
   protected submitResearchResumption(action: AllowedAction, additionalContext: string): void {
