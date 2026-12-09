@@ -14,11 +14,13 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Since Spring AI 2.0 the portable [Usage] contract carries the prompt-cache counts
  * ([Usage.getCacheReadInputTokens], [Usage.getCacheWriteInputTokens]), so no provider-native type is read.
- * The providers still differ on what the prompt count means (checked in the Spring AI 2.0.2 sources):
- * - Anthropic: `promptTokens` is the native `input_tokens`, which already excludes cache reads and writes; the cache
- *   counts are `cache_read_input_tokens` and `cache_creation_input_tokens` (on `message_delta` when streaming).
+ * Since Spring AI 2.1 the prompt count includes the cached tokens for every provider (checked in the 2.1.0 sources),
+ * so the cache counts are subtracted from it to avoid double-counting:
+ * - Anthropic: `promptTokens` is the native `input_tokens` plus `cache_read_input_tokens` and
+ *   `cache_creation_input_tokens` (on `message_delta` when streaming), which are the cache read and write counts.
+ *   Spring AI 2.0 reported `input_tokens` alone.
  * - OpenAI / vLLM: `promptTokens` is `prompt_tokens`, which includes `prompt_tokens_details.cached_tokens` (the cache
- *   read count): they are subtracted to avoid double-counting. There is no cache write count.
+ *   read count). There is no cache write count.
  *
  * A response without provider usage (no native usage object) is unknown cost, never a zero-input estimate. Spring AI
  * only drops the native usage when it sums several responses; AgentOS never asks it to, so a response that carries
@@ -104,7 +106,7 @@ object CostCalculator : KLogging() {
         val read = usage.cacheReadInputTokens.nonNegative()
         val write = usage.cacheWriteInputTokens.nonNegative()
         return when (apiType) {
-            AiApiType.Anthropic -> Input(prompt, read, write)
+            AiApiType.Anthropic -> Input((prompt - read - write).coerceAtLeast(0), read, write)
             AiApiType.OpenAI, AiApiType.vLLM -> Input((prompt - read).coerceAtLeast(0), read, 0)
             else -> null // Counts cannot be reliably normalised for these providers yet.
         }

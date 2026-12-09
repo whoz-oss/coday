@@ -24,7 +24,7 @@ private data class Cache(
     val write: Long? = null,
 )
 
-/** Anthropic: `input_tokens` excludes the cache; reads and writes are reported separately. */
+/** Anthropic: since Spring AI 2.1 `promptTokens` is `input_tokens` plus the cache reads and writes. */
 private fun anthropicCache(
     read: Long = 0,
     write: Long = 0,
@@ -95,7 +95,7 @@ private fun modelWithPricing(
  * asserted to be non-zero when the usage carries them.
  *
  * Key invariants verified:
- * - Anthropic: inputTokens already excludes cache — no subtraction.
+ * - Anthropic: inputTokens = promptTokens - cache reads - cache writes (Spring AI 2.1 includes the cache in the prompt).
  * - OpenAI: inputTokens = max(0, promptTokens - cachedTokens) — no double-counting.
  * - No pricing config: estimatedCostUsd is null (not zero).
  * - Absent usage metadata: returns LlmUsage.ZERO.
@@ -104,7 +104,7 @@ class CostCalculatorUnitSpec :
     StringSpec({
 
         "cache-only Anthropic metadata is retained when generic counters are zero" {
-            val response = chatResponse(promptTokens = 0, completionTokens = 0, cache = anthropicCache(read = 100))
+            val response = chatResponse(promptTokens = 100, completionTokens = 0, cache = anthropicCache(read = 100))
             val usage = CostCalculator.extract(response, AiApiType.Anthropic, modelWithPricing())
             usage.cacheReadTokens shouldBe 100L
         }
@@ -114,7 +114,7 @@ class CostCalculatorUnitSpec :
         // -------------------------------------------------------------------------
 
         "Anthropic anti-fallback: cache tokens are non-zero when the usage carries them" {
-            val response = chatResponse(promptTokens = 800, completionTokens = 150, cache = anthropicCache(read = 200, write = 100))
+            val response = chatResponse(promptTokens = 1100, completionTokens = 150, cache = anthropicCache(read = 200, write = 100))
 
             val usage = CostCalculator.extract(response, AiApiType.Anthropic, modelWithPricing(inputRate = 3.0))
 
@@ -135,21 +135,21 @@ class CostCalculatorUnitSpec :
         // Anthropic
         // -------------------------------------------------------------------------
 
-        "Anthropic: inputTokens excludes cache — no subtraction applied" {
-            val response = chatResponse(promptTokens = 800, completionTokens = 150, cache = anthropicCache(read = 200, write = 100))
+        "Anthropic: inputTokens is the prompt minus the cache reads and writes" {
+            val response = chatResponse(promptTokens = 1100, completionTokens = 150, cache = anthropicCache(read = 200, write = 100))
             val model = modelWithPricing(inputRate = 3.0, outputRate = 15.0, cacheReadRate = 0.3, cacheWriteRate = 3.75)
 
             val usage = CostCalculator.extract(response, AiApiType.Anthropic, model)
 
-            usage.inputTokens shouldBe 800L // Anthropic already excludes cache
+            usage.inputTokens shouldBe 800L // 1100 - 200 - 100
             usage.outputTokens shouldBe 150L
             usage.cacheReadTokens shouldBe 200L
             usage.cacheWriteTokens shouldBe 100L
-            usage.totalTokens shouldBe 950L
+            usage.totalTokens shouldBe 1250L // prompt (1100) + completion (150)
         }
 
         "Anthropic with cache read and write: cost is correct" {
-            val response = chatResponse(promptTokens = 800, completionTokens = 150, cache = anthropicCache(read = 200, write = 100))
+            val response = chatResponse(promptTokens = 1100, completionTokens = 150, cache = anthropicCache(read = 200, write = 100))
             val model = modelWithPricing(inputRate = 3.0, outputRate = 15.0, cacheReadRate = 0.3, cacheWriteRate = 3.75)
 
             val usage = CostCalculator.extract(response, AiApiType.Anthropic, model)
@@ -319,7 +319,7 @@ class CostCalculatorUnitSpec :
         // -------------------------------------------------------------------------
 
         "split: Anthropic parts add up to the estimate" {
-            val response = chatResponse(promptTokens = 800, completionTokens = 150, cache = anthropicCache(read = 200, write = 100))
+            val response = chatResponse(promptTokens = 1100, completionTokens = 150, cache = anthropicCache(read = 200, write = 100))
             val model = modelWithPricing(inputRate = 3.0, outputRate = 15.0, cacheReadRate = 0.3, cacheWriteRate = 3.75)
             val usage = CostCalculator.extract(response, AiApiType.Anthropic, model)
 

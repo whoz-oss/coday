@@ -56,6 +56,15 @@ class McpJsonMapperFactoryUnitSpec :
             McpJsonMapperFactory.createObjectMapper().typeFactory.classLoader shouldBe CallToolResult::class.java.classLoader
         }
 
+        "the schema validator works although the thread context class loader cannot see the plugin services" {
+            val schema = mapOf("type" to "object", "properties" to mapOf("n" to mapOf("type" to "integer")))
+
+            withBlindContextClassLoader {
+                McpJsonMapperFactory.schemaValidator.validate(schema, """{"n":1}""").valid shouldBe true
+                McpJsonMapperFactory.schemaValidator.validate(schema, """{"n":"x"}""").valid shouldBe false
+            }
+        }
+
         "ignores unknown properties" {
             val json = """{"content":[{"type":"text","text":"a","unknown":1}],"isError":false,"extra":true}"""
             McpJsonMapperFactory.mapper
