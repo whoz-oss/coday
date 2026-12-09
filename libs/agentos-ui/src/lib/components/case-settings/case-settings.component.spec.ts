@@ -142,11 +142,11 @@ describe('CaseSettingsComponent', () => {
       expect(chip(host).hasAttribute('role')).toBe(false)
     })
 
-    it('has an icon, a brain, that assistive technologies do not read, and a name that is still the text', () => {
+    it('has an icon, a lightbulb, that assistive technologies do not read, and a name that is still the text', () => {
       const { host } = render({ model: 'BIG', effort: ReasoningEffort.HIGH })
 
       const icon = chip(host).querySelector('.case-settings__chip-icon')!
-      expect(icon.textContent?.trim()).toBe('psychology')
+      expect(icon.textContent?.trim()).toBe('lightbulb')
       expect(icon.getAttribute('aria-hidden')).toBe('true')
       expect(chip(host).getAttribute('aria-label')).toBe('Model and reasoning effort: high · BIG')
     })
