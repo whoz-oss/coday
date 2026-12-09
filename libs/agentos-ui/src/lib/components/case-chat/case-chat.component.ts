@@ -4,7 +4,7 @@ import { CaseGitChangesStateService } from '../../services/case-git-changes-stat
 import { HttpClient, HttpErrorResponse } from '@angular/common/http'
 import { BreakpointObserver } from '@angular/cdk/layout'
 import { JsonPipe, NgTemplateOutlet } from '@angular/common'
-import { firstValueFrom, from, map, Subscription, switchMap, tap } from 'rxjs'
+import { catchError, defer, firstValueFrom, from, map, of, Subscription, switchMap, tap } from 'rxjs'
 import {
   afterNextRender,
   ChangeDetectionStrategy,
@@ -76,6 +76,9 @@ import { CaseMemberStateService } from '../../services/case-member-state.service
 import { CaseAgentRoomStateService } from '../../services/case-agent-room-state.service'
 import { CaseHandRaise, CaseInvitedAgent } from '../../services/case-agent-room.models'
 import { leadingMentionOf, yieldFloorErrorMessage } from '../../services/case-agent-room.utils'
+import { DefaultAgentStateService } from '../../services/default-agent-state.service'
+import { RecipientOption, RecipientPillComponent } from '../recipient-pill/recipient-pill.component'
+import { ComposerRecipient, RecipientChoice, resolveRecipient, stripOffPrefix } from './composer-recipient'
 import { MemberMention, memberMentions } from '../composer-autocomplete/member-mention'
 import { memberLabel } from '../namespace-members/namespace-members.util'
 import { avatarUrlsOf, hueOf, initialsOf, PresentMember, presentMembers } from './case-presence'
@@ -263,6 +266,7 @@ function hasActiveSelection(): boolean {
     MessageEditorComponent,
     NgTemplateOutlet,
     QuestionPanelComponent,
+    RecipientPillComponent,
     ShareOfferBannerComponent,
     TokenCountPipe,
     ComposerAttachmentsComponent,
@@ -318,6 +322,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private readonly userState = inject(UserStateService)
   private readonly memberState = inject(CaseMemberStateService)
   private readonly agentRoom = inject(CaseAgentRoomStateService)
+  /** The default agent of the namespace: who a message goes to in a new room, before any agent has been selected. */
+  private readonly defaultAgents = inject(DefaultAgentStateService)
   /** The reply typed and not sent, kept per case until it is sent (#1812). */
   private readonly drafts = inject(ComposerDraftService)
 
@@ -598,6 +604,12 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly sendError = signal('')
   /** A message is on its way: its comments are already taken, removing one now would not take it out of it. */
   protected readonly sending = signal(false)
+  /** Why the last send went to the team instead of an agent (a turn started meanwhile), shown as a status. */
+  protected readonly sendHint = signal('')
+  /** What the user chose in the recipient pill: reset on a case switch, never stored. */
+  private readonly recipientChoice = signal<RecipientChoice>({ kind: 'auto' })
+  /** The default agent of the namespace, read once when the chat opens; null while unknown or when there is none. */
+  private readonly defaultAgentName = signal<string | null>(null)
   private readonly selectedTeamAgent = signal<string | null>(null)
 
   /**
@@ -610,14 +622,97 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     )
   )
 
-  protected readonly addressedAgent = computed(() => {
-    if (this.isGuest()) return null
-    const text = this.inputValue().trimStart()
-    const name = this.selectedTeamAgent()
-    if (name && (text === `@${name}` || text.startsWith(`@${name} `) || text.startsWith(`@${name}\n`))) return name
-    // An invited agent typed by hand (`@Architect hello`) is addressed as well as one picked in the suggestions.
-    const typed = leadingMentionOf(text)
-    return typed && this.invitedAgents().some((agent) => agent.name === typed) ? typed : null
+  /**
+   * Whether the user may start an agent turn from this composer: not a guest, and holding Case WRITE (the server
+   * refuses `AGENT` with a 403 otherwise). False until the rights are known, so the safe default is the team.
+   */
+  protected readonly canAddressAgents = computed(() => this.canManageRoom())
+
+  /** Who receives the message being typed: the single decision read by the pill, the send button and the post. */
+  protected readonly recipient = computed<ComposerRecipient>(() =>
+    resolveRecipient({
+      text: this.inputValue(),
+      room: this.roomChat() || this.isGuest(),
+      canAddressAgents: this.canAddressAgents(),
+      running: this.isRunning(),
+      choice: this.recipientChoice(),
+      pickedAgent: this.selectedTeamAgent(),
+      invitedAgents: this.invitedAgents().map((agent) => agent.name),
+      knownAgents: this.autocomplete.agentNames(),
+      memberHandles: this.mentionableMembers().map((member) => member.handle),
+      lastAgent: this.lastSelectedAgent(),
+      defaultAgent: this.defaultAgentName(),
+    })
+  )
+
+  /** The agent the next message goes to, null when it goes to the team (or in a solo case). */
+  private readonly recipientAgentName = computed(() => {
+    const recipient = this.recipient()
+    return recipient.kind === 'agent' ? recipient.agentName : null
+  })
+
+  /** The lines of the menu of the pill: the agent of the last turn, the invited ones, the default one, the team. */
+  protected readonly recipientOptions = computed<RecipientOption[]>(() => {
+    const choice = this.recipientChoice()
+    const autoAgent = this.lastSelectedAgent() ?? this.defaultAgentName()
+    const candidates: Array<{ name: string; label: string; choice: RecipientChoice }> = []
+    if (autoAgent) {
+      candidates.push({
+        name: autoAgent,
+        label: this.lastSelectedAgent() ? `@${autoAgent} · last turn` : `@${autoAgent} · default`,
+        choice: { kind: 'auto' },
+      })
+    }
+    for (const agent of this.invitedAgents()) {
+      candidates.push({ name: agent.name, label: `@${agent.name}`, choice: { kind: 'agent', agentName: agent.name } })
+    }
+    const defaultAgent = this.defaultAgentName()
+    if (defaultAgent) {
+      candidates.push({
+        name: defaultAgent,
+        label: `@${defaultAgent} · default`,
+        choice: { kind: 'agent', agentName: defaultAgent },
+      })
+    }
+    const seen = new Set<string>()
+    const options: RecipientOption[] = []
+    for (const candidate of candidates) {
+      if (seen.has(candidate.name)) continue
+      seen.add(candidate.name)
+      const selected =
+        candidate.choice.kind === 'auto'
+          ? choice.kind === 'auto'
+          : choice.kind === 'agent' && choice.agentName === candidate.name
+      options.push({
+        key: `agent:${candidate.name}`,
+        label: candidate.label,
+        icon: 'smart_toy',
+        choice: candidate.choice,
+        selected,
+      })
+    }
+    options.push({
+      key: 'team',
+      label: 'Team only',
+      icon: 'group',
+      choice: { kind: 'team' },
+      selected: choice.kind === 'team',
+    })
+    return options
+  })
+
+  protected onRecipientChosen(choice: RecipientChoice): void {
+    this.recipientChoice.set(choice)
+  }
+
+  /** The placeholder of the textarea, which says who the message goes to. */
+  protected readonly composerPlaceholder = computed(() => {
+    const recipient = this.recipient()
+    if (this.isGuest()) return 'Message the people of this case. As a guest, you cannot address agents.'
+    if (recipient.kind === 'agent') return `Message @${recipient.agentName} — /off or the pill to talk to the team only`
+    if (recipient.kind === 'team') return 'Message the team — @mention an agent to get a reply'
+    if (recipient.kind === 'command') return 'Run a prompt command…'
+    return this.isRunning() ? 'Agent is working — use /btw to ask a side question' : 'Reply…'
   })
 
   /**
@@ -1759,12 +1854,22 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   protected get canSend(): boolean {
+    const recipient = this.recipient()
+    // `/off` alone has nothing left to send once the command is removed.
+    const offOnly =
+      recipient.kind === 'team' && recipient.reason === 'off' && !stripOffPrefix(this.inputValue().trim()).trim()
     return (
       (!!this.inputValue().trim() ||
         this.attachments.hasAttachments() ||
         this.referencedFiles().length > 0 ||
         this.annotations().length > 0) &&
-      (!this.isRunning() || (this.roomChat() && !this.addressedAgent())) &&
+      !(
+        offOnly &&
+        !this.attachments.hasAttachments() &&
+        this.referencedFiles().length === 0 &&
+        this.annotations().length === 0
+      ) &&
+      (!this.isRunning() || (this.roomChat() && recipient.kind === 'team')) &&
       // Only a confirmed deletion closes the composer: a dead stream alone may just be a backend
       // restarting, and a message posted then still reaches a healthy case.
       !this.composerClosed() &&
@@ -1868,6 +1973,14 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.connectSse()
     this.loadMembers()
     this.loadInvitedAgents()
+    // The agent a message reaches in a new room. `defer`: the generated client throws synchronously on a bare
+    // Configuration, and the chat must never fail to open because of it.
+    defer(() => this.defaultAgents.resolve(this.namespaceId))
+      .pipe(
+        catchError(() => of(null)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe((name) => this.defaultAgentName.set(name))
 
     // Re-initialise when the ?case query param changes (case-shell navigates with queryParams).
     this.route.queryParams.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
@@ -2433,16 +2546,21 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private canChangeEffort(): boolean {
     // Not while the agent runs: nothing but /btw is accepted then, and a run reads the effort at its start.
     return (
-      !!this.activeCase() && !this.isTerminal() && !this.isRunning() && (!this.teamChat() || !!this.addressedAgent())
+      !!this.activeCase() &&
+      !this.isTerminal() &&
+      !this.isRunning() &&
+      (!this.roomChat() || !!this.recipientAgentName())
     )
   }
 
-  /** In a shared case the model and effort chip waits for an agent to be addressed. */
-  protected readonly settingsAwaitAgent = computed(() => this.teamChat() && !this.addressedAgent())
+  /** In a room the model and effort chip follows the recipient: it is inert while the message goes to the team. */
+  protected readonly settingsAwaitAgent = computed(() => this.roomChat() && this.recipient().kind !== 'agent')
 
   /** Why the model and effort chip is inert while it awaits an agent; null for a guest, who cannot address one. */
   protected readonly settingsHint = computed(() =>
-    this.settingsAwaitAgent() && !this.isGuest() ? 'Address an agent with @ to change its model or effort' : null
+    this.settingsAwaitAgent() && !this.isGuest()
+      ? 'Choose an agent in the recipient pill, or address one with @, to change its model or effort'
+      : null
   )
 
   /** The agent of the last agent selection of the conversation, which a message without mention reaches in a solo case. */
@@ -2459,7 +2577,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   private readonly nextAgentName = computed(() =>
     this.roomChat() || this.isGuest()
-      ? this.addressedAgent()
+      ? this.recipientAgentName()
       : (leadingMentionOf(this.inputValue()) ?? this.lastSelectedAgent())
   )
 
@@ -2537,7 +2655,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   private reinitialise(): void {
     this.selectedTeamAgent.set(null)
+    this.recipientChoice.set({ kind: 'auto' })
     this.sendError.set('')
+    this.sendHint.set('')
     this.handRaises.set([])
     this.yieldingFloorAgent.set(null)
     // Cancel any pending terminal-close timer before reconnecting: a stale timer must
@@ -2608,9 +2728,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     }
     // Anything else waits for the agent: the text stays in the composer.
     if (!this.canSend) return
+    // Decided once: `/off` sends the rest of the text to the team only, without the command.
+    const recipient = this.recipient()
+    const off = recipient.kind === 'team' && recipient.reason === 'off'
+    const body = off ? stripOffPrefix(content) : content
     // A typed "/effort <level>" is a command for the case, never a message for the agent. When the
     // effort cannot be changed here, the text stays in the composer.
-    const effortCommand = this.teamChat() ? undefined : parseEffortCommand(content)
+    const effortCommand = this.teamChat() || off ? undefined : parseEffortCommand(content)
     if (effortCommand !== undefined) {
       if (effortCommand) {
         this.onEffortSelected(effortCommand)
@@ -2622,7 +2746,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     }
     // Same for "/model <name>": a command for the case, never a message for the agent. The name must be one of
     // the models the picker lists; anything else reopens the picker.
-    const modelName = parseModelCommand(content)
+    const modelName = off ? undefined : parseModelCommand(content)
     if (modelName !== undefined) {
       const choice = modelName === null ? undefined : findModelChoice(this.modelChoiceList(), modelName)
       if (choice) {
@@ -2667,7 +2791,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         // An upload failure or a mid-flight case switch blocks the send: failed chips carry
         // the mapped errors (or the switch reset the batch), the input stays intact.
         if (this.caseId !== caseIdAtSubmit) return
-        const sent = await this.postMessage(joinAttachmentMentions(content, mentionBlock), false, annotations)
+        const sent = await this.postMessage(joinAttachmentMentions(body, mentionBlock), false, annotations, recipient)
         // Only a confirmed send clears the composer: on failure the text and the uploaded
         // chips stay, and a retry rebuilds the mention without re-uploading anything.
         if (sent && this.caseId === caseIdAtSubmit) {
@@ -2689,7 +2813,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.sending.set(true)
     const caseIdAtSubmit = this.caseId
     try {
-      const sent = await this.postMessage(content, false, annotations)
+      const sent = await this.postMessage(body, false, annotations, recipient)
       if (sent && this.caseId === caseIdAtSubmit) this.removeAnnotations(annotations)
       if (sent && this.caseId === caseIdAtSubmit && this.inputValue().trim() === content) this.inputValue.set('')
       // The chat moved to another case meanwhile: its composer is not ours to touch, but the sent draft is gone.
@@ -2796,44 +2920,72 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.selectionRequests.failWaiting(error)
   }
 
-  private postMessage(content: string, resumeAgent = false, annotations: DraftAnnotation[] = []): Promise<boolean> {
+  private postMessage(
+    content: string,
+    resumeAgent = false,
+    annotations: DraftAnnotation[] = [],
+    recipient: ComposerRecipient = this.recipient()
+  ): Promise<boolean> {
     this.sendError.set('')
-    // A guest only talks to the people of the case: always a team message, an @agent stays plain text.
-    const collaborative = (this.roomChat() || this.isGuest()) && !resumeAgent
-    const agentName = collaborative ? this.addressedAgent() : null
-    const humanOnly = collaborative && !agentName
+    this.sendHint.set('')
+    // Continue, a solo case and a /prompt command keep the legacy request (no mode): the server expands the prompt and
+    // selects the agent. A guest and a member who cannot address agents resolve to the team.
+    const legacy = resumeAgent || recipient.kind === 'solo' || recipient.kind === 'command'
+    const agentName = !legacy && recipient.kind === 'agent' ? recipient.agentName : null
+    const humanOnly = !legacy && !agentName
     if (!humanOnly) {
       this.isRunning.set(true)
       this.streamingText.set('')
     }
 
-    return firstValueFrom(
-      this.http.post(`${this.config.basePath}/api/cases/${this.caseId}/messages`, {
-        content,
-        userId: 'default-user',
-        ...(annotations.length ? { annotations: toAnnotationRequests(annotations) } : {}),
-        ...(collaborative
-          ? agentName
+    const post = (mode: 'AGENT' | 'HUMAN' | null): Promise<boolean> =>
+      firstValueFrom(
+        this.http.post(`${this.config.basePath}/api/cases/${this.caseId}/messages`, {
+          content,
+          userId: 'default-user',
+          ...(annotations.length ? { annotations: toAnnotationRequests(annotations) } : {}),
+          ...(mode === 'AGENT' && agentName
             ? { mode: AddMessageRequestModeEnum.AGENT, agentName }
-            : { mode: AddMessageRequestModeEnum.HUMAN }
-          : {}),
-      } satisfies AddMessageRequest & { userId: string })
-    ).then(
-      () => true,
-      (err) => {
-        // A comment the server refuses would be refused again on every retry: say which rule it breaks.
-        const reason =
-          annotations.length > 0 && err instanceof HttpErrorResponse && err.status === 400
-            ? (err.error as { message?: string } | null)?.message
-            : undefined
-        this.sendError.set(
-          reason ? `The message was not sent: ${reason}` : 'The message was not sent. Please try again.'
-        )
-        console.error('[CaseChat] Failed to send message', err)
-        if (!humanOnly) this.isRunning.set(false)
-        return false
+            : mode === 'HUMAN'
+              ? { mode: AddMessageRequestModeEnum.HUMAN }
+              : {}),
+        } satisfies AddMessageRequest & { userId: string })
+      ).then(() => true)
+
+    const caseIdAtSend = this.caseId
+    const mode = legacy ? null : agentName ? 'AGENT' : 'HUMAN'
+    return post(mode).catch(async (err) => {
+      // A turn started meanwhile: the message is not lost, it goes to the team and the agent reads it next turn.
+      if (mode === 'AGENT' && err instanceof HttpErrorResponse && err.status === 409) {
+        // The chat moved to another case meanwhile: its state is not ours to touch.
+        if (this.caseId !== caseIdAtSend) return false
+        this.isRunning.set(this.isRunningPerLog())
+        const sent = await post('HUMAN').catch((second: unknown) => {
+          this.reportSendFailure(second, annotations)
+          return false
+        })
+        if (sent) {
+          this.sendHint.set(
+            'An agent started working meanwhile: your message went to the team, it will read it on its next turn.'
+          )
+        }
+        return sent
       }
-    )
+      this.reportSendFailure(err, annotations)
+      if (!humanOnly) this.isRunning.set(false)
+      return false
+    })
+  }
+
+  /** Tells the user the message was not sent, with the reason when the server gave one for a comment. */
+  private reportSendFailure(err: unknown, annotations: DraftAnnotation[]): void {
+    // A comment the server refuses would be refused again on every retry: say which rule it breaks.
+    const reason =
+      annotations.length > 0 && err instanceof HttpErrorResponse && err.status === 400
+        ? (err.error as { message?: string } | null)?.message
+        : undefined
+    this.sendError.set(reason ? `The message was not sent: ${reason}` : 'The message was not sent. Please try again.')
+    console.error('[CaseChat] Failed to send message', err)
   }
 
   // ---------------------------------------------------------------------------

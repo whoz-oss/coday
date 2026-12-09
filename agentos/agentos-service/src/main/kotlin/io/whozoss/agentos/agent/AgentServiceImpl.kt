@@ -808,6 +808,9 @@ class AgentServiceImpl(
      * [io.whozoss.agentos.exchange.ExchangeScopeGuidance], null for every run that was not granted
      * both exchange scopes. It is passed in rather than computed here because the scopes are
      * settled earlier, by [resolveCaseScope] and [resolveNamespaceScope].
+     *
+     * The last element is the static [PASSIVE_MESSAGE_GUIDANCE] sentence, always present: it explains the
+     * `addressed="false"` marker of the passive messages of a shared case.
      */
     private suspend fun buildInstructions(
         baseInstructions: String?,
@@ -877,6 +880,7 @@ class AgentServiceImpl(
             userBlock,
             docsBlock,
             skillsBlock,
+            PASSIVE_MESSAGE_GUIDANCE,
         ).joinToString("\n")
     }
 

@@ -93,6 +93,12 @@ export class ComposerAutocompleteService {
   /** Filtered agents matching the current @-mention prefix. Empty = dropdown closed. */
   readonly atSuggestions = signal<AgentConfig[]>([])
 
+  /**
+   * Names of the agents of the namespace, as loaded on the first `@` typed: a hand-typed `@Agent` is known by the time
+   * it is sent. Empty until then, and after [reset].
+   */
+  readonly agentNames = signal<ReadonlySet<string>>(new Set())
+
   /** People of the case matching the current @-mention prefix, listed with the agents. Empty = none. */
   readonly memberSuggestions = signal<MemberMention[]>([])
 
@@ -186,6 +192,7 @@ export class ComposerAutocompleteService {
       .subscribe(({ prefix, agents }) => {
         // One entry per name: a namespace agent shadows the platform agent of the same name.
         this.effectiveAgents = shadowAgents(agents)
+        this.agentNames.set(new Set(this.effectiveAgents.map((agent) => agent.name)))
         this.agentsLoaded = true
         // Same for a late answer: the user may have moved on to a `#` mention since.
         if (this.fileMentionActive) return
@@ -305,6 +312,7 @@ export class ComposerAutocompleteService {
     this.promptsLoaded = false
     this.atSuggestions.set([])
     this.effectiveAgents = []
+    this.agentNames.set(new Set())
     this.memberSuggestions.set([])
     this.agentsLoaded = false
     this.effortSuggestions.set([])

@@ -230,7 +230,11 @@
                       <ng-container
                         *ngTemplateOutlet="
                           teammateAuthor;
-                          context: { $implicit: item.event.actor, label: actorLabel(item.event.actor) }
+                          context: {
+                            $implicit: item.event.actor,
+                            label: actorLabel(item.event.actor),
+                            team: isTeamMessage(item.event),
+                          }
                         "
                       />
                     } @else if (item.event.actor.role === 'AGENT') {
@@ -787,20 +791,26 @@
             (referenceOpened)="openExchangeFile($event)"
             (filesSelected)="attachments.addFiles($event)"
           />
+          @if (roomChat() || isGuest()) {
+            <!-- Who receives the message: the agent of the last turn by default, the team when locked or chosen. -->
+            <div class="case-chat__recipient">
+              <agentos-recipient-pill
+                [recipient]="recipient()"
+                [options]="recipientOptions()"
+                [locked]="!canAddressAgents()"
+                [lockedReason]="
+                  isGuest()
+                    ? 'As a guest, you only talk to the people of this case'
+                    : 'Only a case admin can address an agent'
+                "
+                (chosen)="onRecipientChosen($event)"
+              />
+            </div>
+          }
           <textarea
             #composerInput
             class="case-chat__input"
-            [placeholder]="
-              isGuest()
-                ? 'Message the people of this case. As a guest, you cannot address agents.'
-                : teamChat()
-                  ? 'Message the team — @mention an agent to get a reply, or a teammate to notify them'
-                  : roomChat()
-                    ? 'Message the room — the invited agents listen; @mention one to get a reply'
-                    : isRunning()
-                      ? 'Agent is working — use /btw to ask a side question'
-                      : 'Reply…'
-            "
+            [placeholder]="composerPlaceholder()"
             rows="1"
             [value]="inputValue()"
             [hidden]="voice.isActive()"
@@ -838,10 +848,15 @@
               />
             }
             <span class="case-chat__actions-hint"></span>
-            @if (roomChat() && addressedAgent() && isRunning()) {
+            @if (roomChat() && isRunning() && canAddressAgents()) {
               <div class="case-chat__notice-bar" role="status">
-                <span>Wait for the agent to finish before calling another one.</span>
+                <span
+                  >An agent is working: your message goes to the team, the agent will read it on its next turn.</span
+                >
               </div>
+            }
+            @if (sendHint()) {
+              <div class="case-chat__notice-bar" role="status">{{ sendHint() }}</div>
             }
             @if (sendError()) {
               <div class="case-chat__notice-bar" role="alert">{{ sendError() }}</div>
@@ -894,12 +909,15 @@
 </ds-drawer>
 
 <!-- Who wrote a human turn of a shared case: their avatar (the colour of the header's) and their name. -->
-<ng-template #teammateAuthor let-actor let-label="label">
+<ng-template #teammateAuthor let-actor let-label="label" let-team="team">
   <span class="case-chat__teammate-author">
     <span class="case-chat__teammate-avatar">
       <ds-avatar [src]="teammateAvatar(actor)" [initials]="authorInitials(actor)" />
     </span>
     <span class="case-chat__teammate-name">{{ label }}</span>
+    @if (team) {
+      <span class="case-chat__team-tag">team</span>
+    }
     @if (isGuestAuthor(actor)) {
       <span class="case-chat__guest-tag">(Guest)</span>
       <span

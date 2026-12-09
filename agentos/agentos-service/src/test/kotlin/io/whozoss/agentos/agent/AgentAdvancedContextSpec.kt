@@ -476,6 +476,9 @@ class AgentAdvancedContextSpec :
                 text.shouldNotContain("entityId: bob-entity")
                 text shouldContain "Alice invokes"
                 text shouldContain "Bob discusses"
+                // The passive message is marked, the invoking one is rendered as before.
+                text shouldContain """<user name="User" addressed="false">Bob discusses</user>"""
+                text shouldContain """<user name="User">Alice invokes</user>"""
             }
         }
 

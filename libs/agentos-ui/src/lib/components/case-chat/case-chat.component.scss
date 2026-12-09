@@ -755,6 +755,28 @@
     white-space: nowrap;
   }
 
+  // "team" after the name on a message to the team only: nothing runs from it.
+  &__team-tag {
+    flex: none;
+    padding: 0 6px;
+    border: 1px solid var(--color-divider);
+    border-radius: var(--radius-pill, 0);
+    font-family: var(--font-heading);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.6;
+    color: var(--color-text-secondary);
+    white-space: nowrap;
+  }
+
+  // The recipient pill, above the text of the composer, on the left.
+  &__recipient {
+    display: flex;
+    align-items: center;
+    padding: 8px 12px 0;
+    min-width: 0;
+  }
+
   &__guest-info {
     flex: none;
     font-size: 14px;

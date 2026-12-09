@@ -1,0 +1,76 @@
+// The pill joins the row of the composer, on the left of the textarea: no box of its own.
+:host {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+// Same size, radius and colours as the chip of the settings (case-settings__chip).
+.recipient-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  // Target size (WCAG 2.5.8): at least 24px tall, 44px on mobile (see below).
+  min-height: 24px;
+  max-width: 10rem;
+  padding: 2px 8px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-pill, 0);
+  background: transparent;
+  color: var(--color-neutral-700);
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: 11px;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    border-color: var(--color-accent);
+  }
+
+  // The menu is open: more than a colour says so.
+  &[aria-expanded='true'] {
+    border-color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+// To the team: the icon and the border tell it apart from an agent, not only the colour.
+.recipient-pill--team {
+  border-style: dashed;
+}
+
+.recipient-pill__icon {
+  flex: none;
+  font-size: 16px;
+  line-height: 1;
+}
+
+// A flex container cannot ellipsize its own text: the label does.
+.recipient-pill__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recipient-pill__check {
+  margin-left: auto;
+}
+
+@media (max-width: 600px) {
+  .recipient-pill {
+    max-width: 7rem;
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+}

@@ -258,6 +258,26 @@ class AgentSimpleUnitSpec :
                 .content shouldBe "Hello!"
         }
 
+        "should strip a hallucinated passive user tag from the response" {
+            val agentId = UUID.randomUUID()
+            val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
+            every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
+            every { mockStreamSpec.chatResponse() } returns
+                chatResponseFlux("""<user name="X" addressed="false">""", "Hello!", "</user>")
+
+            val agent = makeAgent(agentId, mockChatClient, name = "SimpleAgent")
+            val events = agent.run(listOf(userMessage(UUID.randomUUID(), UUID.randomUUID(), "Hi"))).toList()
+
+            events
+                .filterIsInstance<MessageEvent>()
+                .first()
+                .content
+                .filterIsInstance<MessageContent.Text>()
+                .first()
+                .content shouldBe "Hello!"
+        }
+
         "should wrap user messages with XML user tag" {
             val namespaceId = UUID.randomUUID()
             val caseId = UUID.randomUUID()
@@ -376,6 +396,8 @@ class AgentSimpleUnitSpec :
             text shouldContain "entityId: alice-entity"
             text.contains("entityId: bob-entity") shouldBe false
             text shouldContain "discussion"
+            text shouldContain """<user name="Bob" addressed="false">discussion</user>"""
+            text shouldContain """<user name="Alice">invoke</user>"""
         }
 
         "session context on earlier user messages is NOT injected into the LLM prompt" {
