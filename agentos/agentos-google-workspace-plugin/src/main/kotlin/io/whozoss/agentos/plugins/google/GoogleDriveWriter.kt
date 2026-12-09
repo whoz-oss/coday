@@ -2,6 +2,9 @@ package io.whozoss.agentos.plugins.google
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import io.whozoss.agentos.plugins.google.drive.DriveFile
+import io.whozoss.agentos.plugins.google.drive.DriveReader
+import io.whozoss.agentos.plugins.google.drive.RestDriveGateway
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -22,11 +25,14 @@ import java.util.UUID
  * Every byte sent is built here: the JSON metadata (name, MIME type, parents, appProperties, nothing else) and the
  * multipart body. A file is never converted to a Google type, never moved (no `addParents`/`removeParents`), never
  * deleted or shared. All checks run before the request: a refused write sends nothing.
+ *
+ * The writes use the Drive REST API: the Drive MCP server gives no application properties, so it cannot tell which
+ * files this integration uploaded.
  */
 internal class GoogleDriveWriter(
     private val policy: GooglePolicy,
-    private val transport: GoogleTransport,
-    private val token: String,
+    transport: GoogleTransport,
+    token: String,
     private val marker: String,
 ) {
     companion object {
@@ -47,42 +53,20 @@ internal class GoogleDriveWriter(
          * Whether `drive_update` may change [file], whose metadata already passed the read policy: a plain file (no
          * folder, shortcut or Google type), in a writable drive, that the application may use and that carries [marker].
          */
-        fun editable(policy: GooglePolicy, file: JsonNode, marker: String): Boolean {
-            val mime = file.path("mimeType").asText("")
-            val properties = file.get("appProperties")
-            return policy.driveWriteEnabled && !mime.startsWith(GoogleContent.GOOGLE_TYPE_PREFIX) && writable(policy, file) &&
-                file.path("isAppAuthorized").let { it.isBoolean && it.booleanValue() } &&
-                properties != null && properties.isObject &&
-                properties.path(CREATED_KEY).asText("") == "true" && properties.path(INTEGRATION_KEY).asText("") == marker
-        }
+        fun editable(policy: GooglePolicy, file: DriveFile, marker: String): Boolean =
+            policy.driveWriteEnabled && !file.mimeType.startsWith(GoogleContent.GOOGLE_TYPE_PREFIX) && writable(policy, file) &&
+                file.uploadedBy == marker
 
         /** Whether [file] (or folder) is in a drive the agent may write to: a writable shared drive, or my own My Drive. */
-        fun writable(policy: GooglePolicy, file: JsonNode): Boolean = when (val drive = file.get("driveId")?.takeIf { it.isTextual }?.textValue()) {
-            null -> policy.writeMyDrive && file.path("ownedByMe").let { it.isBoolean && it.booleanValue() }
+        fun writable(policy: GooglePolicy, file: DriveFile): Boolean = when (val drive = file.sharedDriveId) {
+            null -> policy.writeMyDrive && file.ownedByMe
             else -> drive in policy.writableDrives && drive !in policy.blockedDrives
         }
     }
 
     private val mapper = jacksonObjectMapper()
-    private val reader = GoogleReader(policy, transport, token)
-
-    private fun requireOk(response: GoogleResponse) = when (response.status) {
-        200 -> Unit
-        404 -> throw Refusal("NOT_FOUND", reason = "HTTP 404")
-        else -> throw Refusal("UPSTREAM_ERROR", reason = "HTTP ${response.status}")
-    }
-
-    private fun text(node: JsonNode, key: String): String {
-        requireGoverned(node.has(key) && node.get(key).isTextual && node.get(key).textValue().isNotBlank(), "UPSTREAM_ERROR")
-        return node.get(key).textValue()
-    }
-
-    private fun send(request: GoogleRequest): JsonNode {
-        val response = transport.send(request, token)
-        requireOk(response)
-        requireGoverned(response.contentType.substringBefore(';').trim() == "application/json" && response.body.size <= GoogleRequest.METADATA_MAX_BYTES, "UPSTREAM_ERROR")
-        return mapper.readTree(response.text).also { requireGoverned(it.isObject, "UPSTREAM_ERROR") }
-    }
+    private val rest = RestClient(transport, token)
+    private val reader = DriveReader(policy, RestDriveGateway(rest))
 
     /** What is written: a file of the case exchange ([source]) or the text given ([content]), exactly one of the two. */
     private class Payload(val bytes: ByteArray, val name: String?)
@@ -150,9 +134,9 @@ internal class GoogleDriveWriter(
         return when {
             folderId != null -> {
                 val folder = reader.driveFile(folderId)
-                requireGoverned(text(folder, "mimeType") == GoogleContent.FOLDER, "INVALID_INPUT", reason = "folderId must be the ID of a folder")
+                requireGoverned(folder.mimeType == GoogleContent.FOLDER, "INVALID_INPUT", reason = "folderId must be the ID of a folder")
                 requireGoverned(writable(policy, folder), reason = "this folder is in a drive the agent may only read")
-                listOf(folderId) to (folder.get("driveId")?.textValue() ?: GoogleWriter.AUDIT_MY_DRIVE)
+                listOf(folderId) to (folder.sharedDriveId ?: GoogleWriter.AUDIT_MY_DRIVE)
             }
             driveId != null -> {
                 requireGoverned(driveId in policy.writableDrives, reason = "this shared drive is not one the agent may write to")
@@ -198,10 +182,10 @@ internal class GoogleDriveWriter(
             if (parents.isNotEmpty()) putArray("parents").apply { parents.forEach { add(it) } }
             putObject("appProperties").put(CREATED_KEY, "true").put(INTEGRATION_KEY, marker)
         }.toString()
-        val created = send(GoogleRequest("/upload/drive/v3/files",
+        val created = rest.send(GoogleRequest("/upload/drive/v3/files",
             mapOf("uploadType" to "multipart", "supportsAllDrives" to "true", "fields" to FILE_FIELDS),
             method = GoogleMethod.POST, upload = multipart(metadata, mimeType, payload.bytes)))
-        val fileId = text(created, "id").also { GooglePolicy.id(it) }
+        val fileId = RestClient.text(created, "id").also { GooglePolicy.id(it) }
         val output = answer(created, fileId).put("bytes", payload.bytes.size)
             .put("note", "Uploaded. drive_update can replace the content of this file later.")
         return GoogleWriter.Result(output, mapOf(GoogleWriter.AUDIT_CREATED_ID to fileId, GoogleWriter.AUDIT_DRIVE_ID to drive))
@@ -213,16 +197,15 @@ internal class GoogleDriveWriter(
         val file = reader.driveFile(fileId)
         requireGoverned(editable(policy, file, marker), reason = EDIT_RULE)
         val payload = payload(args)
-        val mimeType = text(file, "mimeType")
         // The type stays the one of the file: only the name may change with the content, nothing else.
         val metadata = mapper.createObjectNode().apply {
             args.get("name")?.textValue()?.let { put("name", driveName(it)) }
         }.toString()
-        val updated = send(GoogleRequest("/upload/drive/v3/files/$fileId",
+        val updated = rest.send(GoogleRequest("/upload/drive/v3/files/$fileId",
             mapOf("uploadType" to "multipart", "supportsAllDrives" to "true", "fields" to FILE_FIELDS),
-            method = GoogleMethod.PATCH, upload = multipart(metadata, mimeType, payload.bytes)))
-        requireGoverned(text(updated, "id") == fileId, "UPSTREAM_ERROR")
-        val drive = file.get("driveId")?.textValue() ?: GoogleWriter.AUDIT_MY_DRIVE
+            method = GoogleMethod.PATCH, upload = multipart(metadata, file.mimeType, payload.bytes)))
+        requireGoverned(RestClient.text(updated, "id") == fileId, "UPSTREAM_ERROR")
+        val drive = file.sharedDriveId ?: GoogleWriter.AUDIT_MY_DRIVE
         val output = answer(updated, fileId).put("bytes", payload.bytes.size).put("updated", true)
         return GoogleWriter.Result(output, mapOf(GoogleWriter.AUDIT_UPDATED_ID to fileId, GoogleWriter.AUDIT_DRIVE_ID to drive))
     }

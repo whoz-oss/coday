@@ -190,6 +190,7 @@ class ToolResolverService(
                         override fun isGoverned(): Boolean = connectionPolicies.isGoverned(setting())
                         override fun allowedServiceScopes(): Map<String, Set<String>> = connectionPolicies.serviceScopes(setting())
                         override fun allowedResourceOrigins(): Set<String> = connectionPolicies.resourceOrigins(setting())
+                        override fun allowedServiceEndpoints(): Map<String, String> = connectionPolicies.serviceEndpoints(setting())
                         override fun authorize(destination: String): io.whozoss.agentos.sdk.credential.Credential? {
                             val before = setting()
                             connectionPolicies.requireResource(before, config.integrationType, destination)

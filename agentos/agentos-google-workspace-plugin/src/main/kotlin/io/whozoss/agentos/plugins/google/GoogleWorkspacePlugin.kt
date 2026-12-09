@@ -2,6 +2,18 @@ package io.whozoss.agentos.plugins.google
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import io.whozoss.agentos.plugins.google.calendar.CalendarReader
+import io.whozoss.agentos.plugins.google.calendar.McpCalendarGateway
+import io.whozoss.agentos.plugins.google.calendar.RestCalendarGateway
+import io.whozoss.agentos.plugins.google.drive.DriveReader
+import io.whozoss.agentos.plugins.google.drive.McpDriveGateway
+import io.whozoss.agentos.plugins.google.drive.RestDriveGateway
+import io.whozoss.agentos.plugins.google.gmail.GmailReader
+import io.whozoss.agentos.plugins.google.gmail.McpGmailGateway
+import io.whozoss.agentos.plugins.google.gmail.RestGmailGateway
+import io.whozoss.agentos.plugins.google.mcp.McpClient
+import io.whozoss.agentos.plugins.google.mcp.McpTools
+import io.whozoss.agentos.plugins.google.mcp.McpTransport
 import io.whozoss.agentos.sdk.tool.*
 import io.whozoss.agentos.sdk.credential.CredentialType
 import org.pf4j.Plugin
@@ -49,8 +61,12 @@ data class GoogleRequest(
     }
 }
 
-/** The raw bytes of an answer: a file may be binary, so the body is decoded only once it is known to be text. */
-class GoogleResponse(val status: Int, val contentType: String, val body: ByteArray) {
+/**
+ * The raw bytes of an answer: a file may be binary, so the body is decoded only once it is known to be text.
+ * [refusalDetail] is what Google said about a refused token, reduced to its codes and the scopes it names (see
+ * [GoogleMcpHttpTransport]): never its text.
+ */
+class GoogleResponse(val status: Int, val contentType: String, val body: ByteArray, val refusalDetail: String? = null) {
     constructor(status: Int, contentType: String, body: String) : this(status, contentType, body.toByteArray(Charsets.UTF_8))
 
     /** The body decoded with the charset of the content type, UTF-8 when it names none. */
@@ -106,6 +122,8 @@ internal enum class GoogleService(val label: String, val section: String, val re
 
 @Extension
 class GoogleWorkspaceToolProvider @JvmOverloads constructor(
+    /** Builds the transport of the MCP server of one service, at the endpoint the platform policy gives. */
+    private val mcpTransport: (String) -> McpTransport = { GoogleNetwork.mcpTransport(it) },
     /** Builds the transport for the one resource origin the platform policy allows. */
     private val transport: (String) -> GoogleTransport = { GoogleNetwork.transport(it) },
 ) : ToolPlugin {
@@ -144,15 +162,15 @@ class GoogleWorkspaceToolProvider @JvmOverloads constructor(
         }
         val operations = GoogleOperation.entries.filter { policy.enabled(it.service) }
         if (context != null && operations.isNotEmpty()) requireOffered(policy, context)
-        return operations.map { GoogleTool(configName!!, it, policy, context, transport) }
+        return operations.map { GoogleTool(configName!!, it, policy, context, transport, mcpTransport) }
     }
 
     private fun requireOffered(policy: GooglePolicy, context: ToolContext) {
         val capability = context.connectionCapability
             ?: throw GoogleConfigRefused("POLICY_MISSING", "authSettingName",
                 "bind an Auth Setting governed by a platform connection policy: the scopes and the Google origin come from it")
-        val (services, origins) = try {
-            capability.allowedServiceScopes() to capability.allowedResourceOrigins()
+        val (services, origins, endpoints) = try {
+            Triple(capability.allowedServiceScopes(), capability.allowedResourceOrigins(), capability.allowedServiceEndpoints())
         } catch (_: Exception) {
             throw GoogleConfigRefused("POLICY_MISSING", "authSettingName", "the platform connection policy refuses the bound Auth Setting")
         }
@@ -160,7 +178,10 @@ class GoogleWorkspaceToolProvider @JvmOverloads constructor(
             throw GoogleConfigRefused("SERVICE_UNAVAILABLE", "${it.section}.enabled",
                 "the platform connection policy does not offer this service to the bound Auth Setting: check the scopes it requests")
         }
-        if (origins.size != 1) throw GoogleConfigRefused("POLICY_MISSING", "authSettingName",
+        // A service without an MCP endpoint goes through the REST APIs, which need the one Google origin. Drive uploads
+        // always do: the Drive MCP server cannot tell which files an integration uploaded.
+        val needsRest = GoogleService.entries.any { policy.enabled(it) && (it == GoogleService.DRIVE_WRITE || it.name !in endpoints) }
+        if (origins.size > 1 || (needsRest && origins.size != 1)) throw GoogleConfigRefused("POLICY_MISSING", "authSettingName",
             "the platform connection policy must list exactly one resource origin for Google")
     }
 
@@ -210,6 +231,7 @@ internal class GoogleTool(
     private val policy: GooglePolicy,
     private val binding: ToolContext?,
     private val transport: (String) -> GoogleTransport,
+    private val mcpTransport: (String) -> McpTransport,
 ) : StandardTool<JsonNode> {
     override val name = "${prefix}__${operation.suffix}"
     private val editableNote = if (policy.driveWriteEnabled) " editable: true marks the files drive_update may change." else ""
@@ -287,16 +309,16 @@ internal class GoogleTool(
         catch (_: Exception) { ToolExecutionResult.error("Google Workspace request refused: INVALID_INPUT", "INVALID_INPUT") }
 
     /** What the host's connection policy offers right now, read on every call so a policy change applies at once. */
-    private class Offered(val services: Map<String, Set<String>>, val origin: String)
+    private class Offered(val services: Map<String, Set<String>>, val origin: String?, val endpoints: Map<String, String>)
 
     private fun offered(bound: ToolContext): Offered {
         val live = try {
-            bound.connectionCapability?.let { it.allowedServiceScopes() to it.allowedResourceOrigins() }
+            bound.connectionCapability?.let { Triple(it.allowedServiceScopes(), it.allowedResourceOrigins(), it.allowedServiceEndpoints()) }
         } catch (_: Exception) {
             null
         }
-        requireGoverned(live != null && live.second.size == 1)
-        return Offered(live!!.first, live.second.single())
+        requireGoverned(live != null && live.second.size <= 1)
+        return Offered(live!!.first, live.second.singleOrNull(), live.third)
     }
 
     /** The calendar alias `primary` is accepted as an ID only where the policy allows the user's own calendar. */
@@ -331,18 +353,35 @@ internal class GoogleTool(
         requireGoverned(!grant.isNullOrBlank() && scopes.all { it in ceiling } && scopes.containsAll(offered.services.getValue(operation.service.name)), "AUTH_MISSING")
         val token = credential.data["accessToken"]
         requireGoverned(!token.isNullOrBlank() && token.length <= 8192 && token.all { it.code in 33..126 }, "AUTH_MISSING")
-        val upstream = transport(offered.origin)
+        val accessToken = token!!
         // The mark of the files this integration uploads: same namespace and same integration name, so an integration
         // deleted and created again under its name keeps editing them, and a renamed one does not.
         val marker = GoogleDriveWriter.marker(binding.namespaceId, prefix)
-        val (node, audit) = when {
-            operation.service == GoogleService.DRIVE_WRITE ->
-                GoogleDriveWriter(policy, upstream, token!!, marker).execute(operation, args).let { it.output to it.audit }
-            operation.service.writes -> GoogleWriter(policy, upstream, token!!).execute(operation, args).let { it.output to it.audit }
-            else -> {
+        // The policy of each service runs over a gateway: the MCP server of the service when the connection policy gives
+        // its endpoint, the REST API at the Google origin otherwise. The protocol stops at the gateway.
+        fun upstream(): GoogleTransport = transport(offered.origin ?: throw Refusal("POLICY_DENIED"))
+        val rest by lazy { RestClient(upstream(), accessToken) }
+        fun mcp(service: String, tools: Set<String>) = offered.endpoints[service]?.let { McpClient(mcpTransport(it), accessToken, tools) }
+        val (node, audit) = when (operation.service) {
+            GoogleService.DRIVE_WRITE ->
+                GoogleDriveWriter(policy, upstream(), accessToken, marker).execute(operation, args).let { it.output to it.audit }
+            GoogleService.GMAIL_DRAFTS, GoogleService.CALENDAR_WRITE -> GoogleWriter(policy,
+                { mcp(GoogleService.GMAIL_DRAFTS.name, McpTools.GMAIL_DRAFTS)?.let { McpGmailGateway(it) { RestGmailGateway(rest).accountAddress() } } ?: RestGmailGateway(rest) },
+                { mcp(GoogleService.CALENDAR_WRITE.name, McpTools.CALENDAR_WRITE)?.let { McpCalendarGateway(it) } ?: RestCalendarGateway(rest) },
+            ).execute(operation, args).let { it.output to it.audit }
+            GoogleService.DRIVE -> {
                 // A read marks the files drive_update may change, only when that tool exists for this run.
                 val editMarker = marker.takeIf { policy.driveWriteEnabled && GoogleService.DRIVE_WRITE.name in offered.services }
-                GoogleReader(policy, upstream, token!!, editMarker).execute(operation, args) to emptyMap<String, Any?>()
+                val drive = mcp(GoogleService.DRIVE.name, McpTools.DRIVE)?.let { McpDriveGateway(it) } ?: RestDriveGateway(rest)
+                DriveReader(policy, drive, editMarker).execute(operation, args) to emptyMap<String, Any?>()
+            }
+            GoogleService.CALENDAR -> {
+                val calendar = mcp(GoogleService.CALENDAR.name, McpTools.CALENDAR)?.let { McpCalendarGateway(it) } ?: RestCalendarGateway(rest)
+                CalendarReader(policy, calendar).execute(operation, args) to emptyMap<String, Any?>()
+            }
+            GoogleService.GMAIL -> {
+                val gmail = mcp(GoogleService.GMAIL.name, McpTools.GMAIL)?.let { McpGmailGateway(it) { throw Refusal("UNSUPPORTED") } } ?: RestGmailGateway(rest)
+                GmailReader(policy, gmail).execute(operation, args) to emptyMap<String, Any?>()
             }
         }
         val output = node.toString()

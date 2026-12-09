@@ -26,4 +26,12 @@ interface ConnectionCapability {
      * connection. Empty when the connection is not governed by a policy that declares origins.
      */
     fun allowedResourceOrigins(): Set<String> = emptySet()
+
+    /**
+     * The endpoint of each service that the platform policy reaches through another protocol than the resource
+     * origins (an MCP server, for instance), by service name. Only the services offered to the bound Auth Setting, and
+     * endpoints that are no service of the policy (an auxiliary server), are listed. Empty when none is configured: the
+     * plugin then uses [allowedResourceOrigins].
+     */
+    fun allowedServiceEndpoints(): Map<String, String> = emptyMap()
 }

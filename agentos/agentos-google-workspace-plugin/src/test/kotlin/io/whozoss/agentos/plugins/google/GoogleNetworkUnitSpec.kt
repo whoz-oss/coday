@@ -163,6 +163,48 @@ class GoogleNetworkUnitSpec : StringSpec({
             }
         } finally { holder.shutdown() }
     }
+    "an MCP refusal of the token keeps only its codes and the scopes Google names, never its message" {
+        val holder = HttpClientHolder(OutboundUrlPolicy())
+        try {
+            val client = holder.client.newBuilder().addInterceptor { chain ->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(403).message("Forbidden")
+                    .header("WWW-Authenticate", "Bearer realm=\"https://accounts.google.com/\", error=\"insufficient_scope\", " +
+                        "scope=\"https://www.googleapis.com/auth/calendar.events SECRET\"")
+                    .body("""{"error":{"message":"SECRET detail","status":"PERMISSION_DENIED","details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"""
+                        .toResponseBody("application/json".toMediaType())).build()
+            }.build()
+            val answer = GoogleMcpHttpTransport(client, "https://calendarmcp.googleapis.com/mcp/v1self").post("{}", "synthetic-token", 1024, false)
+            answer.status shouldBe 403
+            answer.body.size shouldBe 0
+            answer.refusalDetail shouldBe "insufficient_scope, ACCESS_TOKEN_SCOPE_INSUFFICIENT, needs https://www.googleapis.com/auth/calendar.events"
+        } finally { holder.shutdown() }
+    }
+    "an MCP refusal of a request keeps its status and the fields Google names, never their description" {
+        val holder = HttpClientHolder(OutboundUrlPolicy())
+        try {
+            val client = holder.client.newBuilder().addInterceptor { chain ->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(400).message("Bad Request")
+                    .body("""{"error":{"code":400,"message":"SECRET","status":"INVALID_ARGUMENT","details":[{"fieldViolations":[{"field":"startTime","description":"SECRET"}]}]}}"""
+                        .toResponseBody("application/json".toMediaType())).build()
+            }.build()
+            val answer = GoogleMcpHttpTransport(client, "https://calendarmcp.googleapis.com/mcp/v1self").post("{}", "synthetic-token", 1024, false)
+            answer.status shouldBe 400
+            answer.refusalDetail shouldBe "INVALID_ARGUMENT, fields startTime"
+        } finally { holder.shutdown() }
+    }
+    "an MCP server refusing the message itself keeps its JSON-RPC code, never its message" {
+        val holder = HttpClientHolder(OutboundUrlPolicy())
+        try {
+            val client = holder.client.newBuilder().addInterceptor { chain ->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(400).message("Bad Request")
+                    .body("""{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"SECRET invalid params"}}"""
+                        .toResponseBody("application/json".toMediaType())).build()
+            }.build()
+            val answer = GoogleMcpHttpTransport(client, "https://calendarmcp.googleapis.com/mcp/v1self").post("{}", "synthetic-token", 1024, false)
+            answer.status shouldBe 400
+            answer.refusalDetail shouldBe "MCP -32602"
+        } finally { holder.shutdown() }
+    }
     "transport refuses oversized bodies using reused bounded reader" {
         val holder = HttpClientHolder(OutboundUrlPolicy())
         try {
