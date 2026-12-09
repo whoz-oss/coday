@@ -306,6 +306,13 @@ abstract class GoogleWorkspaceContract internal constructor(
             world.call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["DRIVE_A"]},"maxPages":2}""").refusedAs("LIMIT_EXCEEDED", "Visible")
             json(world.call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["DRIVE_A"]},"maxPages":3}""")).get("files").size() shouldBe 3
         }
+        "[$backend] the page budget applies to each drive asked: more drives than maxPages still list" {
+            val world = GoogleWorld().apply {
+                listOf("DRIVE_A", "DRIVE_B", "DRIVE_C").forEach { file("f_$it", "File of $it", drive = it) }
+            }
+            json(world.call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["DRIVE_A","DRIVE_B","DRIVE_C"]},"maxPages":1}"""))
+                .get("files").map { it.get("id").textValue() }.sorted() shouldBe listOf("f_DRIVE_A", "f_DRIVE_B", "f_DRIVE_C")
+        }
         "[$backend] a file moved out of the allowed drives while it is read is neither returned nor written" {
             val world = GoogleWorld().apply {
                 file("f1", "Moving", drive = "DRIVE_A", text = "SECRET content")

@@ -36,7 +36,7 @@ The `ToolPlugin` implementations shipped with the service (`./gradlew deployPlug
 | `agentos-math-plugin` | `MATH` | Exact arithmetic evaluation (`Calculate`) |
 | `agentos-file-plugin` | `FILE_ACCESS` | File system tools under a root path (`readOnly` keeps only the read tools) |
 | `agentos-mcp-plugin` | `MCP_STDIO`, `MCP_HTTP` | Tools of a local (stdio) or remote (HTTP) MCP server |
-| `agentos-google-workspace-plugin` | `GOOGLE_WORKSPACE` | Governed read-only Drive, Calendar and Gmail (see [google-workspace-governance.md](google-workspace-governance.md)) |
+| `agentos-google-workspace-plugin` | `GOOGLE_WORKSPACE` | Governed Drive, Calendar and Gmail reads, plus opt-in Gmail drafts, Calendar events and Drive uploads, over MCP or REST (see [google-workspace-governance.md](google-workspace-governance.md)) |
 | `agentos-http-plugin` | `HTTP_API` | Operations of an OpenAPI-described HTTP API (see [http-api-integration.md](http-api-integration.md)) |
 | `agentos-tmux-plugin` | `TMUX` | Long-running processes in persistent tmux sessions |
 | `agentos-gradle-plugin` | `GRADLE` | Structured Gradle tools (`gradle_compile`, `gradle_tests`, `gradle_dependency_insight`) run through the `gradlew` of a configured directory (see [GRADLE integration](#gradle-integration)) |

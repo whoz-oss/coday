@@ -3,14 +3,27 @@ package io.whozoss.agentos.plugins.google
 /** One page of a list, as a gateway returns it: the items and the opaque cursor of the next page, never shown to an agent. */
 internal class Page<T>(val items: List<T>, val next: String?)
 
-/** Page and item budgets of one tool call, shared by every list that call makes. */
-internal class ListBudget(private val maxPages: Int, private val maxItems: Int) {
-    private var pages = 0
+/** The item budget of one tool call, shared by every query that call makes. */
+internal class ItemBudget(private val maxItems: Int) {
     private var items = 0
+
+    fun item() = requireGoverned(++items <= maxItems, "LIMIT_EXCEEDED")
+}
+
+/**
+ * The budgets of one query of a list: its own pages, and the items of the whole tool call ([items], shared). A list
+ * that asks several places (each allowed shared drive, then My Drive) gives each query [maxPages] pages, so that
+ * listing more drives than `maxPages` does not fail before the first file; the items it may return stay bounded as a
+ * whole.
+ */
+internal class ListBudget(private val maxPages: Int, private val items: ItemBudget) {
+    constructor(maxPages: Int, maxItems: Int) : this(maxPages, ItemBudget(maxItems))
+
+    private var pages = 0
 
     fun page() = requireGoverned(pages++ < maxPages, "LIMIT_EXCEEDED")
 
-    fun item() = requireGoverned(++items <= maxItems, "LIMIT_EXCEEDED")
+    fun item() = items.item()
 }
 
 /**

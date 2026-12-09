@@ -1,7 +1,9 @@
 # AgentOS Google Workspace plugin
 
-Curated, default-deny Drive, Calendar and Gmail tools: read-only, plus two opt-in writes (a Gmail draft, never sent;
-a Calendar event inviting only allowed domains).
+Curated, default-deny Drive, Calendar and Gmail tools: read-only, plus opt-in writes (a Gmail draft, never sent;
+a Calendar event inviting only allowed domains; a Drive upload, and the update of the files the same integration uploaded).
+Each service goes through its Google MCP server or the REST API, as the server connection policy decides
+(`service-endpoints`); Drive uploads always use REST.
 
 See [governance documentation](../docs/google-workspace-governance.md) for the exact policy,
 capability limits, native OAuth configuration, bypass caveats and deployment steps.

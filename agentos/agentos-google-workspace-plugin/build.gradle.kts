@@ -7,7 +7,7 @@ plugins {
 
 group = "whoz-oss.agentos"
 version = libs.versions.agentosService.get()
-description = "AgentOS Google Workspace plugin - governed read-only Drive, Calendar and Gmail tools"
+description = "AgentOS Google Workspace plugin - governed Drive, Calendar and Gmail tools (reads and opt-in writes)"
 
 java {
     toolchain {

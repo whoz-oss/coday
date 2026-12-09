@@ -386,8 +386,10 @@ internal class GoogleTool(
         }
         val output = node.toString()
         requireGoverned(output.length <= policy.maxOutputChars, "LIMIT_EXCEEDED")
-        // Never echo even accidentally returned credential material from a malicious upstream.
-        requireGoverned(credential.data.values.filter { it.length >= 4 }.none { output.contains(it) }, "UPSTREAM_ERROR")
+        // Never echo even accidentally returned credential material from a malicious upstream. Only the secrets are
+        // compared: the other fields of the credential (tokenType "Bearer", the scopes, the expiry) are ordinary words
+        // a document or a mail may contain, and must not make it unreadable.
+        requireGoverned(SECRET_KEYS.mapNotNull { credential.data[it] }.filter { it.length >= 4 }.none { output.contains(it) }, "UPSTREAM_ERROR")
         // The audit facts of a write (created ID, invited domains) travel as metadata: the host records the ones it knows.
         ToolExecutionResult.success(output, audit)
     } catch (e: Refusal) {
@@ -398,6 +400,8 @@ internal class GoogleTool(
 
     companion object {
         private val mapper = jacksonObjectMapper()
+        /** The fields of an OAuth credential that are secrets: the only ones an answer must never contain. */
+        private val SECRET_KEYS = listOf("accessToken", "refreshToken", "dynamicClientSecret")
         private val MULTILINE_KEYS = setOf("body", "description", "content")
         private val MULTILINE_CONTROLS = setOf('\n', '\r', '\t')
         private val LENGTHS = mapOf(

@@ -7,6 +7,7 @@ import io.whozoss.agentos.plugins.google.GoogleContent
 import io.whozoss.agentos.plugins.google.GoogleDriveWriter
 import io.whozoss.agentos.plugins.google.GoogleOperation
 import io.whozoss.agentos.plugins.google.GooglePolicy
+import io.whozoss.agentos.plugins.google.ItemBudget
 import io.whozoss.agentos.plugins.google.ListBudget
 import io.whozoss.agentos.plugins.google.Paging
 import io.whozoss.agentos.plugins.google.Refusal
@@ -21,9 +22,9 @@ import java.nio.file.StandardCopyOption
  * - A file passes when it is not trashed and is in an allowed, not blocked, shared drive, or in My Drive and owned by
  *   the connected account when My Drive is allowed.
  * - A shortcut needs its target to pass too, fetched again; a shortcut to a shortcut is not followed.
- * - A list asks each allowed shared drive, and My Drive when allowed; a folder is browsed only once it passes. The
- *   page and item budgets are shared by all these queries, and only the files that pass use the item budget. Over a
- *   budget, the whole list fails.
+ * - A list asks each allowed shared drive, and My Drive when allowed; a folder is browsed only once it passes. Each
+ *   of these queries has its own page budget; the item budget is shared by all of them, and only the files that pass
+ *   use it. Over a budget, the whole list fails.
  * - A read fetches the policy facts again after the content, and drops the content if they changed or no longer pass.
  *
  * [editMarker], when set, is the mark of the files the integration uploaded ([GoogleDriveWriter.marker]): metadata
@@ -94,9 +95,11 @@ internal class DriveReader(
             val shared = folder.sharedDriveId
             if (shared != null) scopes.add(DriveScope.SharedDrive(shared)) else if (policy.myDrive) scopes.add(DriveScope.MyDrive)
         }
-        val budget = ListBudget(policy.maxPages, policy.maxItems)
+        // maxPages per drive asked, maxItems for the whole list: three allowed drives and My Drive must not exhaust
+        // the default page budget before the last one is asked.
+        val items = ItemBudget(policy.maxItems)
         val files = scopes.flatMap { scope ->
-            Paging.collect<DriveFile>(budget, { allowed(it) }) { cursor -> drive.search(filter, scope, cursor) }
+            Paging.collect<DriveFile>(ListBudget(policy.maxPages, items), { allowed(it) }) { cursor -> drive.search(filter, scope, cursor) }
         }
         val result = files.filter { file ->
             allowed(file) && try {

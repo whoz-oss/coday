@@ -251,13 +251,48 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         result.output.contains("File of a") shouldBe true
         result.output.contains("File of b") shouldBe true
     }
-    "the item and page budgets are shared by the queries of one list, and going over discards everything" {
+    "the item budget is shared by the queries of one list, and going over discards everything" {
         fun files(drive: String) = response("""{"files":[{"id":"${drive}1","driveId":"$drive","name":"Visible","mimeType":"text/plain"},{"id":"${drive}2","driveId":"$drive","name":"Visible","mimeType":"text/plain"}]}""")
         val items = call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["a","b"]},"maxItems":3}""", "{}") { files(it.query.getValue("driveId")) }
         items.errorType shouldBe "LIMIT_EXCEEDED"
         items.output.contains("Visible") shouldBe false
-        val pages = call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["a","b"]},"maxPages":1}""", "{}") { files(it.query.getValue("driveId")) }
-        pages.errorType shouldBe "LIMIT_EXCEEDED"
+    }
+    "the page budget applies to each drive asked: more drives than maxPages still list, a drive over it fails the list" {
+        val drives = listOf("a", "b", "c")
+        val config = """{"drive":{"enabled":true,"allowMyDrive":true,"allowedSharedDriveIds":["a","b","c"]},"maxPages":1}"""
+        val asked = mutableListOf<String>()
+        val listed = call("drive_list", config, "{}") {
+            val drive = it.query["driveId"]
+            asked.add(drive ?: "my-drive")
+            if (drive == null) response("""{"files":[{"id":"m1","ownedByMe":true,"name":"Mine","mimeType":"text/plain"}]}""")
+            else response("""{"files":[{"id":"${drive}1","driveId":"$drive","name":"File of $drive","mimeType":"text/plain"}]}""")
+        }
+        listed.success shouldBe true
+        asked shouldBe drives + "my-drive"
+        (drives.map { "File of $it" } + "Mine").forEach { listed.output.contains(it) shouldBe true }
+        // One drive needs a second page: over its own budget, the whole list fails, nothing of the others escapes.
+        val over = call("drive_list", config, "{}") {
+            val drive = it.query["driveId"]
+            if (drive == "b") response("""{"files":[{"id":"b1","driveId":"b","name":"Visible","mimeType":"text/plain"}],"nextPageToken":"next"}""")
+            else response("""{"files":[]}""")
+        }
+        over.errorType shouldBe "LIMIT_EXCEEDED"
+        over.output.contains("Visible") shouldBe false
+    }
+    "an answer containing the word Bearer is returned, an answer containing a secret of the credential is not" {
+        val bound = context.copy(credentialProvider = {
+            Credential(userId = user, authSettingId = UUID.randomUUID(), credentialType = CredentialType.OAUTH_TOKENS, data = mapOf(
+                "accessToken" to "synthetic-token", "refreshToken" to "synthetic-refresh", "tokenType" to "Bearer",
+                "scope" to allScopes, "expiresAt" to "2099-01-01T00:00:00Z"))
+        })
+        suspend fun metadata(name: String) = provider { response("""{"id":"f1","ownedByMe":true,"name":"$name","mimeType":"text/plain"}""") }
+            .provideTools(mapper.readTree(myDrive), "GW", bound).single { it.name == "GW__drive_metadata" }
+            .executeWithJson("""{"fileId":"f1"}""", bound)
+        val ordinary = metadata("Bearer authentication guide")
+        ordinary.success shouldBe true
+        ordinary.output.contains("Bearer authentication guide") shouldBe true
+        metadata("leak synthetic-refresh").errorType shouldBe "UPSTREAM_ERROR"
+        metadata("leak synthetic-token").errorType shouldBe "UPSTREAM_ERROR"
     }
     "drive list filters denied metadata and hides raw totals and tokens" {
         val result = call("drive_list", sharedDrive(), "{}") {
