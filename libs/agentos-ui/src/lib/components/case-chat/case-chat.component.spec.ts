@@ -763,6 +763,27 @@ describe('CaseChatComponent — submit with attachments', () => {
           }
         })
 
+        it('keeps the activity out of the timeline, in the status line, and the folder button in the toolbar', () => {
+          const { ref, host } = render(false)
+          try {
+            expect(host.querySelector('.case-chat__messages agentos-agent-activity')).toBeNull()
+            expect(host.querySelectorAll('agentos-composer-status agentos-agent-activity')).toHaveLength(1)
+            expect(host.querySelector('agentos-composer-toolbar button[title^="Files"]')).not.toBeNull()
+          } finally {
+            ref.destroy()
+          }
+        })
+
+        it('gives a guest a Send button in the place of Stop, so that a message to the people still goes', () => {
+          const { ref, host } = render(true)
+          try {
+            expect(control(host, 'Interrupt')).toBeNull()
+            expect(control(host, 'Send')).not.toBeNull()
+          } finally {
+            ref.destroy()
+          }
+        })
+
         it('still shows the Share and Interrupt buttons to somebody who is not a guest', () => {
           const { ref, host } = render(false)
           try {
@@ -8347,6 +8368,243 @@ describe('CaseChatComponent — submit with attachments', () => {
       const a = makeComponent()
       const b = makeComponent()
       expect(a.injector.get(VoiceRecorderService)).not.toBe(b.injector.get(VoiceRecorderService))
+    })
+  })
+
+  describe('composer toolbar and status line (#2080)', () => {
+    const invite = (ref: ComponentRef<CaseChatComponent>, ...names: string[]): void =>
+      ref.instance['invitedAgents'].set(names.map((name) => ({ name, description: '' })))
+
+    const beGuest = (ref: ComponentRef<CaseChatComponent>): void => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
+    }
+
+    describe('placeholder', () => {
+      it('is short in each mode', () => {
+        const solo = makeComponent()
+        expect(solo.instance['placeholder']()).toBe('Reply…')
+
+        const room = makeComponent()
+        invite(room, 'Architect')
+        expect(room.instance['placeholder']()).toBe('Message the room…')
+
+        const team = makeComponent()
+        shareCase(team)
+        expect(team.instance['placeholder']()).toBe('Message the team…')
+
+        const guest = makeComponent()
+        beGuest(guest)
+        expect(guest.instance['placeholder']()).toBe('Message the people of this case…')
+      })
+
+      it('no longer carries the working hint while the agent runs', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+        expect(ref.instance['placeholder']()).toBe('Reply…')
+      })
+    })
+
+    describe('the primary button', () => {
+      it('is Send when idle', () => {
+        const ref = makeComponent()
+        expect(ref.instance['primaryAction']()).toBe('send')
+        expect(ref.instance['primaryTitle']()).toBe('Send')
+      })
+
+      it('is Stop, titled Interrupt, while the agent runs outside a room', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+        ref.instance['inputValue'].set('typed')
+        expect(ref.instance['primaryAction']()).toBe('stop')
+        expect(ref.instance['primaryTitle']()).toBe('Interrupt')
+      })
+
+      it('interrupts the case when it is Stop', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+
+        ref.instance['onPrimaryAction']()
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/interrupt', {})
+      })
+
+      it('in a room that runs is Stop with an empty composer and Send as soon as there is something to send', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['isRunning'].set(true)
+        expect(ref.instance['primaryAction']()).toBe('stop')
+
+        ref.instance['inputValue'].set('hello room')
+        expect(ref.instance['primaryAction']()).toBe('send')
+
+        ref.instance['inputValue'].set('  ')
+        expect(ref.instance['primaryAction']()).toBe('stop')
+      })
+
+      it('is never Stop for a guest', () => {
+        const ref = makeComponent()
+        beGuest(ref)
+        ref.instance['isRunning'].set(true)
+        expect(ref.instance['primaryAction']()).toBe('send')
+      })
+
+      it('sends the typed message when it is Send', async () => {
+        const ref = makeComponent()
+        ref.instance['inputValue'].set('typed')
+
+        ref.instance['onPrimaryAction']()
+        await Promise.resolve()
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: 'typed', userId: 'default-user' })
+      })
+    })
+
+    describe('the mic', () => {
+      const withVoice = (): void => {
+        ;(TestBed.inject(VoiceCapabilityStateService) as unknown as { _available: WritableSignal<boolean> })[
+          '_available'
+        ].set(true)
+      }
+
+      it('is absent without voice capability and for a guest', () => {
+        const ref = makeComponent()
+        expect(ref.instance['micControl']()).toBeNull()
+
+        withVoice()
+        expect(ref.instance['micControl']()).toBe('record')
+
+        beGuest(ref)
+        expect(ref.instance['micControl']()).toBeNull()
+      })
+
+      it('becomes Cancel recording while recording, and cancels the recording', () => {
+        withVoice()
+        const ref = makeComponent()
+        const cancel = jest.spyOn(ref.instance['voice'], 'cancel').mockImplementation(() => undefined)
+        ref.instance['voice'].state.set('recording')
+
+        expect(ref.instance['micControl']()).toBe('cancel')
+        expect(ref.instance['primaryTitle']()).toBe('Send voice message')
+        ref.instance['onMicAction']()
+
+        expect(cancel).toHaveBeenCalledTimes(1)
+      })
+
+      it('makes Send available in a room that runs, as there is a recording to send', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['isRunning'].set(true)
+        ref.instance['voice'].state.set('recording')
+        expect(ref.instance['primaryAction']()).toBe('send')
+      })
+    })
+
+    describe('the status line', () => {
+      let consoleError: jest.SpyInstance
+
+      beforeEach(() => {
+        consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      })
+
+      afterEach(() => consoleError.mockRestore())
+
+      it('shows the agent activity with the /btw hint while the agent runs', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+
+        const status = ref.instance['composerStatus']()
+
+        expect(status?.state?.kind).toBe('activity')
+        expect(status?.hint?.parts[0]?.key).toBe('/btw')
+      })
+
+      it('shows no activity once the agent is done', () => {
+        const ref = makeComponent()
+        expect(ref.instance['composerStatus']()?.state?.kind ?? null).not.toBe('activity')
+      })
+
+      it('offers Retry for a failed send, and Retry posts the message again', async () => {
+        const ref = makeComponent()
+        ref.instance['inputValue'].set('typed')
+        http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })))
+
+        await ref.instance['submit']()
+
+        const state = ref.instance['composerStatus']()?.state
+        expect(state?.kind).toBe('error')
+        expect(state?.text).toBe('The message was not sent. Please try again.')
+        expect(state?.retry).toBe(true)
+        // The text is kept, so that Retry has something to send.
+        expect(ref.instance['inputValue']()).toBe('typed')
+
+        ref.instance['onSendClick']()
+        await Promise.resolve()
+
+        expect(http.post).toHaveBeenCalledTimes(2)
+      })
+
+      it('offers no Retry for an error that is not a failed send', () => {
+        const ref = makeComponent()
+        ref.instance['sendError'].set('The hand could not be dismissed. Try again.')
+
+        const state = ref.instance['composerStatus']()?.state
+
+        expect(state?.kind).toBe('error')
+        expect(state?.retry).toBe(false)
+      })
+
+      it('drops Retry when another error replaces the failed send', async () => {
+        const ref = makeComponent()
+        ref.instance['inputValue'].set('typed')
+        http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })))
+        await ref.instance['submit']()
+        expect(ref.instance['composerStatus']()?.state?.retry).toBe(true)
+
+        ref.instance['sendError'].set('The file could not be deleted.')
+
+        expect(ref.instance['composerStatus']()?.state?.retry).toBe(false)
+      })
+
+      it('warns to wait when an invited agent is addressed while the agent runs, in a room', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['inputValue'].set('@Architect hello')
+        ref.instance['isRunning'].set(true)
+
+        const state = ref.instance['composerStatus']()?.state
+
+        expect(state?.kind).toBe('warning')
+        expect(state?.text).toBe('Wait for the agent to finish')
+      })
+
+      it('hints at @agent in a room and at @ in a team, and says a guest is for people only', () => {
+        const room = makeComponent()
+        invite(room, 'Architect')
+        expect(room.instance['composerStatus']()?.hint?.parts[0]?.key).toBe('@agent')
+
+        const team = makeComponent()
+        shareCase(team)
+        expect(team.instance['composerStatus']()?.hint?.parts[0]?.key).toBe('@')
+
+        const guest = makeComponent()
+        beGuest(guest)
+        expect(guest.instance['composerStatus']()?.state?.kind).toBe('guest')
+      })
+
+      it('names the first raised hand', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['handRaises'].set([
+          { agentName: 'Architect', reason: 'r', raisedAt: '2026-01-01T10:00:00Z' },
+          { agentName: 'QA', reason: 'r', raisedAt: '2026-01-01T10:00:01Z' },
+        ])
+        expect(ref.instance['composerStatus']()?.state?.text).toBe('2 hands raised')
+
+        ref.instance['handRaises'].set([{ agentName: 'Architect', reason: 'r', raisedAt: '2026-01-01T10:00:00Z' }])
+        expect(ref.instance['composerStatus']()?.state?.text).toBe('Architect raised a hand')
+      })
     })
   })
 })
