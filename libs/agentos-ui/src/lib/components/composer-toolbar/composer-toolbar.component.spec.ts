@@ -1,4 +1,4 @@
-import { Component } from '@angular/core'
+import { Component, signal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { ComposerMicControl, ComposerPrimaryAction, ComposerToolbarComponent } from './composer-toolbar.component'
 
@@ -6,11 +6,11 @@ import { ComposerMicControl, ComposerPrimaryAction, ComposerToolbarComponent } f
   imports: [ComposerToolbarComponent],
   template: `
     <agentos-composer-toolbar
-      [primary]="primary"
-      [primaryTitle]="primary === 'stop' ? 'Interrupt' : 'Send'"
-      [primaryDisabled]="primaryDisabled"
-      [mic]="mic"
-      [micDisabled]="micDisabled"
+      [primary]="primary()"
+      [primaryTitle]="primary() === 'stop' ? 'Interrupt' : 'Send'"
+      [primaryDisabled]="primaryDisabled()"
+      [mic]="mic()"
+      [micDisabled]="micDisabled()"
       (primaryAction)="primaryCount = primaryCount + 1"
       (micAction)="micCount = micCount + 1"
     >
@@ -19,10 +19,11 @@ import { ComposerMicControl, ComposerPrimaryAction, ComposerToolbarComponent } f
   `,
 })
 class HostComponent {
-  primary: ComposerPrimaryAction = 'send'
-  primaryDisabled = false
-  mic: ComposerMicControl | null = 'record'
-  micDisabled = false
+  // Signals, because the host is OnPush (the default): a plain field would never re-render.
+  readonly primary = signal<ComposerPrimaryAction>('send')
+  readonly primaryDisabled = signal(false)
+  readonly mic = signal<ComposerMicControl | null>('record')
+  readonly micDisabled = signal(false)
   primaryCount = 0
   micCount = 0
 }
@@ -43,8 +44,16 @@ describe('ComposerToolbarComponent', () => {
   const primaryButton = (): HTMLButtonElement => root().querySelector('.composer-toolbar__primary button')!
   const micButton = (): HTMLButtonElement | null =>
     root().querySelector('.composer-toolbar__end ds-icon-button:not(.composer-toolbar__primary) button')
-  const update = (change: Partial<HostComponent>): void => {
-    Object.assign(host, change)
+  const update = (change: {
+    primary?: ComposerPrimaryAction
+    primaryDisabled?: boolean
+    mic?: ComposerMicControl | null
+    micDisabled?: boolean
+  }): void => {
+    if (change.primary !== undefined) host.primary.set(change.primary)
+    if (change.primaryDisabled !== undefined) host.primaryDisabled.set(change.primaryDisabled)
+    if (change.mic !== undefined) host.mic.set(change.mic)
+    if (change.micDisabled !== undefined) host.micDisabled.set(change.micDisabled)
     fixture.detectChanges()
   }
 
