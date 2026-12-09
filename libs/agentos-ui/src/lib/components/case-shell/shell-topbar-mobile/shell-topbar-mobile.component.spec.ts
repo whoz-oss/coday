@@ -34,7 +34,13 @@ const namespaces = [
 ] as NamespaceListItem[]
 
 function makeComponentRef(
-  options: { canConfigureNamespace?: boolean; selected?: boolean; nsMenuOpen?: boolean } = {}
+  options: {
+    canConfigureNamespace?: boolean
+    selected?: boolean
+    nsMenuOpen?: boolean
+    allNamespaces?: boolean
+    navUnread?: boolean
+  } = {}
 ): ComponentRef<ShellTopbarMobileComponent> {
   provideInboxStub()
   const environmentInjector = TestBed.inject(EnvironmentInjector)
@@ -48,6 +54,8 @@ function makeComponentRef(
   ref.setInput('namespaces', namespaces)
   ref.setInput('nsMenuOpen', options.nsMenuOpen ?? false)
   ref.setInput('canConfigureNamespace', options.canConfigureNamespace ?? false)
+  if (options.allNamespaces !== undefined) ref.setInput('allNamespaces', options.allNamespaces)
+  if (options.navUnread !== undefined) ref.setInput('navUnread', options.navUnread)
   ref.changeDetectorRef.detectChanges()
 
   return ref
@@ -133,6 +141,80 @@ describe('ShellTopbarMobileComponent', () => {
 
       expect(query(ref, 'agentos-namespace-menu')).not.toBeNull()
       expect(query(ref, '.namespace-menu__item--config')).toBeNull()
+    })
+  })
+
+  describe('All at once', () => {
+    it('shows the active namespace as a label, with no picker, no gear and no logo', () => {
+      const ref = makeComponentRef({ allNamespaces: true, canConfigureNamespace: true })
+
+      expect(query(ref, '.shell-topbar-mobile__ns-btn')).toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__ns-gear')).toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__ns-gear-slot')).toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__logo-img')).toBeNull()
+      expect(query(ref, 'agentos-namespace-menu')).toBeNull()
+      const label = query<HTMLButtonElement>(ref, '.shell-topbar-mobile__ns-label')!
+      expect(label.querySelector('.shell-topbar-mobile__ns-label-name')?.textContent?.trim()).toBe('whoz-sprint')
+      expect(label.querySelector('.shell-topbar-mobile__ns-label-mark')?.textContent?.trim()).toBe('WS')
+      expect(label.getAttribute('aria-label')).toBe('Open cases of whoz-sprint')
+    })
+
+    it('opens the drawer when the label is tapped, from the label and from the hamburger', () => {
+      const ref = makeComponentRef({ allNamespaces: true })
+      let toggled = 0
+      ref.instance.drawerToggled.subscribe(() => toggled++)
+
+      query<HTMLButtonElement>(ref, '.shell-topbar-mobile__ns-label')!.click()
+      query<HTMLButtonElement>(ref, '.shell-topbar-mobile__hamburger')!.click()
+
+      expect(toggled).toBe(2)
+    })
+
+    it('keeps the bell and the new case button', () => {
+      const ref = makeComponentRef({ allNamespaces: true })
+      let created = 0
+      ref.instance.createRequested.subscribe(() => created++)
+
+      expect(query(ref, 'agentos-notification-bell')).not.toBeNull()
+      query<HTMLButtonElement>(ref, '.shell-topbar-mobile__new-btn')!.click()
+
+      expect(created).toBe(1)
+    })
+
+    it('shows no dot on the hamburger while nothing is unread', () => {
+      const ref = makeComponentRef({ allNamespaces: true, navUnread: false })
+
+      expect(query(ref, '.shell-topbar-mobile__hamburger-dot')).toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__hamburger')!.title).toBe('Cases')
+    })
+
+    it('shows a dot on the hamburger while a notification is unread', () => {
+      const ref = makeComponentRef({ allNamespaces: true, navUnread: true })
+
+      expect(query(ref, '.shell-topbar-mobile__hamburger-dot')).not.toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__hamburger')!.title).toBe('Cases, unread notifications')
+    })
+
+    it('falls back on a neutral label while no namespace is selected', () => {
+      const ref = makeComponentRef({ allNamespaces: true, selected: false })
+
+      expect(query(ref, '.shell-topbar-mobile__ns-label')!.getAttribute('aria-label')).toBe(
+        'Open cases of the namespace'
+      )
+      expect(query(ref, '.shell-topbar-mobile__ns-label-mark')?.textContent?.trim()).toBe('?')
+    })
+  })
+
+  describe('Menu mode', () => {
+    it('keeps the picker, the gear and the logo, and never shows the unread dot or the label', () => {
+      const ref = makeComponentRef({ canConfigureNamespace: true, navUnread: true })
+
+      expect(query(ref, '.shell-topbar-mobile__ns-btn')).not.toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__ns-gear')).not.toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__logo-img')).not.toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__ns-label')).toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__hamburger-dot')).toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__hamburger')!.title).toBe('Cases')
     })
   })
 })
