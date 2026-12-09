@@ -141,13 +141,23 @@ agentos:
     # Override with env var: AGENTOS_EXCHANGE_MOUNT_ROOT
     mount-root: ${AGENTOS_EXCHANGE_MOUNT_ROOT:${user.home}/.coday/agentos/data/exchange}
     # Comma-separated file extensions allowed for user uploads (lowercase, no dot). The default
-    # covers text/doc/data/image/code; empty allows any. Expected to differ per AgentOS instance.
+    # covers text/doc/data/image/code, and zip archives (browsed read-only, extracted on demand); empty
+    # allows any. Expected to differ per AgentOS instance.
     # Override with env var: AGENTOS_EXCHANGE_ALLOWED_UPLOAD_EXTENSIONS
-    # allowed-upload-extensions: txt,md,pdf,png,csv,json
+    # allowed-upload-extensions: txt,md,pdf,png,csv,json,zip
     # Max size (bytes) the read/download endpoints load into memory. Also caps the agent read tools
     # on the same directories, converted to whole megabytes with a floor of 1 MB.
     # Override with env var: AGENTOS_EXCHANGE_READ_MAX_SIZE_BYTES
     # read-max-size-bytes: 104857600
+    # Limits of extracting a zip archive into a folder. Past one of them the extraction is refused (422)
+    # and nothing is left behind.
+    # extract:
+    #   # Most entries an archive may hold. Override with env var: AGENTOS_EXCHANGE_EXTRACT_MAX_ENTRIES
+    #   max-entries: 10000
+    #   # Most bytes an extraction may write. Override with env var: AGENTOS_EXCHANGE_EXTRACT_MAX_TOTAL_SIZE_BYTES
+    #   max-total-size-bytes: 524288000
+    #   # Deepest folder nesting, in path segments. Override with env var: AGENTOS_EXCHANGE_EXTRACT_MAX_DEPTH
+    #   max-depth: 20
     # File tools granted to agents on the case / namespace exchange. One set of values is shared by
     # both scopes; rootPath and readOnly are computed per run, and readMaxSizeMb derives from
     # read-max-size-bytes above.

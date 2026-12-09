@@ -59,9 +59,13 @@ class ExchangeStorageService(
         private const val MANIFEST_MAX_DEPTH = 20
 
         private const val DELETE_PROTECTED_MESSAGE = "Folder contains protected entries and cannot be deleted"
+
+        private const val ZIP_EXTENSION = ".zip"
     }
 
     private val mountRoot: Path = Path.of(config.mountRoot)
+
+    private val archives = ExchangeArchive(config, reservedEntries, this::mimeTypeFor)
 
     /**
      * Whether an upload with this relative path passes the configured extension allow-list.
@@ -393,6 +397,114 @@ class ExchangeStorageService(
     }
 
     /**
+     * Read the UTF-8 text content of the entry [path] of the zip archive [archive] under [root]. The
+     * archive is read in place and never modified; [path] is relative to the archive root.
+     *
+     * @throws InvalidExchangePathException if a path escapes its boundary or reaches a reserved entry.
+     * @throws ExchangeArchiveException if [archive] is not a `.zip` regular file, or not a valid zip.
+     * @throws NoSuchFileException if the archive or the entry does not exist.
+     * @throws ExchangeFileTooLargeException if the decompressed entry exceeds the read limit.
+     */
+    fun readArchiveContent(
+        root: Path,
+        archive: String,
+        path: String,
+    ): ExchangeFileContent {
+        val archiveFile = resolveArchive(root, archive)
+        val entry = archives.readBytes(archiveFile, path)
+        val lastModified = entry.lastModified ?: Files.getLastModifiedTime(archiveFile).toInstant()
+        val size = entry.bytes.size.toLong()
+        return ExchangeFileContent(
+            content = decodeUtf8Strict(entry.bytes),
+            etag = computeEtag(size, lastModified),
+            mimeType = mimeTypeFor(entry.name),
+            size = size,
+        )
+    }
+
+    /**
+     * Read the raw bytes of the entry [path] of the zip archive [archive] under [root] for download, with
+     * its MIME type. See [readArchiveContent] for the failures.
+     */
+    fun readArchiveBytes(
+        root: Path,
+        archive: String,
+        path: String,
+    ): Pair<ByteArray, String?> {
+        val entry = archives.readBytes(resolveArchive(root, archive), path)
+        return entry.bytes to mimeTypeFor(entry.name)
+    }
+
+    /**
+     * List one directory level of the zip archive [archive] under [root], sorted and paginated like
+     * [listDirectory]. [path] is relative to the archive root (empty means the root) and so are the paths of
+     * the entries returned. The archive is read in place and never modified; folders the zip does not name
+     * explicitly are synthesized, and archiver noise and unsafe entry names are hidden.
+     *
+     * @return the page of entries and the total number of entries at this level.
+     * @throws InvalidExchangePathException if a path escapes its boundary or reaches a reserved entry.
+     * @throws ExchangeArchiveException if [archive] is not a `.zip` regular file, or not a valid zip.
+     * @throws NoSuchFileException if the archive or [path] does not exist.
+     * @throws NotDirectoryException if [path] names a file of the archive.
+     */
+    fun listArchiveDirectory(
+        root: Path,
+        archive: String,
+        path: String,
+        page: Int,
+        pageSize: Int,
+        sort: ExchangeDirectorySort = ExchangeDirectorySort.NAME,
+    ): Pair<List<ExchangeDirectoryEntry>, Int> =
+        archives.list(resolveArchive(root, archive), path, page, pageSize, comparatorFor(sort))
+
+    /**
+     * Extract the zip archive [path] under [root] into a folder named after it (without `.zip`), next to it.
+     * The archive is kept. Create-only and all or nothing: an existing folder of that name is a conflict, and
+     * a failure leaves nothing behind. See [ExchangeArchive.extract] for the guarantees and limits.
+     *
+     * @throws InvalidExchangePathException if the path escapes the scope or reaches a reserved entry, or the archive
+     *   has no name besides its extension.
+     * @throws ExchangeArchiveException if the path is not a `.zip` regular file, or the archive is invalid or unsafe.
+     * @throws ExchangeExtractLimitException if a configured extraction limit is exceeded.
+     * @throws NoSuchFileException if the archive does not exist.
+     * @throws FileExistsException if the target folder already exists.
+     * @return the created folder.
+     */
+    fun extractArchive(
+        root: Path,
+        path: String,
+    ): ExchangeDirectoryEntry {
+        val archiveFile = resolveArchive(root, path)
+        val name = archiveFile.fileName.toString().dropLast(ZIP_EXTENSION.length)
+        requireSafeName(name)
+        val target = archiveFile.resolveSibling(name)
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw FileExistsException("A folder named \"$name\" already exists")
+        }
+        archives.extract(archiveFile, target)
+        return directoryEntryOf(root.toRealPath(), target)
+    }
+
+    /**
+     * The canonical file of the zip archive [archivePath] under [root].
+     *
+     * @throws NoSuchFileException if it does not exist.
+     * @throws ExchangeArchiveException if it is not a regular file (a link is not followed) named `*.zip`.
+     */
+    private fun resolveArchive(
+        root: Path,
+        archivePath: String,
+    ): Path {
+        val resolved = resolveWithin(root, archivePath.trim().trim('/'))
+        if (!Files.exists(resolved, LinkOption.NOFOLLOW_LINKS)) throw NoSuchFileException(archivePath)
+        val isZip =
+            Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS) &&
+                resolved.fileName.toString().endsWith(ZIP_EXTENSION, ignoreCase = true)
+        if (!isZip) throw ExchangeArchiveException("Not a zip archive")
+        return resolved
+    }
+
+    /**
      * Replace the UTF-8 text content of the existing file [relativePath] under [root].
      *
      * The counterpart of [writeNew]: the file must already exist. When [expectedEtag] is not null it
@@ -626,28 +738,7 @@ class ExchangeStorageService(
     ): Int {
         val directory = resolveFolderTarget(root, relativePath)
         val (files, directories) = inspectTree(directory, refuseLinks = false, protectedMessage = DELETE_PROTECTED_MESSAGE)
-        Files.walkFileTree(
-            directory,
-            object : SimpleFileVisitor<Path>() {
-                override fun visitFile(
-                    file: Path,
-                    attrs: BasicFileAttributes,
-                ): FileVisitResult {
-                    // A concurrent delete already did the job.
-                    runCatching { Files.delete(file) }.onFailure { if (it !is NoSuchFileException) throw it }
-                    return FileVisitResult.CONTINUE
-                }
-
-                override fun postVisitDirectory(
-                    dir: Path,
-                    exc: IOException?,
-                ): FileVisitResult {
-                    if (exc != null) throw exc
-                    runCatching { Files.delete(dir) }.onFailure { if (it !is NoSuchFileException) throw it }
-                    return FileVisitResult.CONTINUE
-                }
-            },
-        )
+        deleteTree(directory)
         return files + directories
     }
 

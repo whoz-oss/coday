@@ -1647,6 +1647,11 @@ paths:
         required: true
         schema:
           type: string
+      - in: query
+        name: archive
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           content:
@@ -1720,6 +1725,11 @@ paths:
           enum:
           - NAME
           - MODIFIED
+      - in: query
+        name: archive
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           content:
@@ -1744,6 +1754,11 @@ paths:
         required: true
         schema:
           type: string
+      - in: query
+        name: archive
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           content:
@@ -1751,6 +1766,31 @@ paths:
               schema:
                 type: string
                 format: byte
+          description: OK
+      tags:
+      - exchange-controller
+  /api/cases/{caseId}/files/extract:
+    post:
+      operationId: extractCaseArchiveExchange
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeArchiveExtractRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
           description: OK
       tags:
       - exchange-controller
@@ -3565,6 +3605,11 @@ paths:
         required: true
         schema:
           type: string
+      - in: query
+        name: archive
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           content:
@@ -3638,6 +3683,11 @@ paths:
           enum:
           - NAME
           - MODIFIED
+      - in: query
+        name: archive
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           content:
@@ -3662,6 +3712,11 @@ paths:
         required: true
         schema:
           type: string
+      - in: query
+        name: archive
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           content:
@@ -3669,6 +3724,31 @@ paths:
               schema:
                 type: string
                 format: byte
+          description: OK
+      tags:
+      - exchange-controller
+  /api/namespaces/{namespaceId}/files/extract:
+    post:
+      operationId: extractNamespaceArchiveExchange
+      parameters:
+      - in: path
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeArchiveExtractRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
           description: OK
       tags:
       - exchange-controller
@@ -7256,6 +7336,13 @@ components:
       - namespaceId
       - timestamp
       - type
+    ExchangeArchiveExtractRequest:
+      type: object
+      properties:
+        path:
+          type: string
+      required:
+      - path
     ExchangeDeleteResponse:
       type: object
       description: Result of an exchange file deletion.

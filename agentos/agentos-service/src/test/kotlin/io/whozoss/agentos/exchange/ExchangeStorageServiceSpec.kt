@@ -155,6 +155,14 @@ class ExchangeStorageServiceSpec :
             service.isUploadAllowed("noextension") shouldBe false
         }
 
+        "isUploadAllowed accepts a zip archive with the default allow-list" {
+            val service = newService()
+
+            service.isUploadAllowed("a.zip") shouldBe true
+            service.isUploadAllowed("A.ZIP") shouldBe true
+            service.isUploadAllowed("docs/bundle.zip") shouldBe true
+        }
+
         "isUploadAllowed allows any extension when the allow-list is empty" {
             val service =
                 ExchangeStorageService(

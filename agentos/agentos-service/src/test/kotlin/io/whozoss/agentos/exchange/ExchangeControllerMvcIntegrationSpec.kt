@@ -938,5 +938,177 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
             mockMvc.perform(delete("/api/namespaces/$namespaceId/folders").param("path", "docs"))
                 .andExpect(status().isForbidden)
         }
+
+        // -------------------------------------------------------------------------
+        // Zip archives: the `archive` parameter of the reads, and the extract routes
+        // -------------------------------------------------------------------------
+
+        "GET case directory, content and download route to the archive reads only when archive is given" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
+            every { exchangeStorageService.listArchiveDirectory(any(), "docs/a.zip", "sub", 0, 200, ExchangeDirectorySort.NAME) } returns
+                (listOf(ExchangeDirectoryEntry(path = "sub/n.md", name = "n.md", directory = false)) to 1)
+            every { exchangeStorageService.readArchiveContent(any(), "docs/a.zip", "sub/n.md") } returns
+                ExchangeFileContent(content = "inside", etag = "e", mimeType = "text/plain", size = 6L)
+            every { exchangeStorageService.readArchiveBytes(any(), "docs/a.zip", "sub/n.md") } returns
+                ("inside".toByteArray() to "text/plain")
+
+            mockMvc.perform(get("/api/cases/$caseId/files/directory").param("path", "sub").param("archive", "docs/a.zip"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.path").value("sub"))
+                .andExpect(jsonPath("$.entries[0].path").value("sub/n.md"))
+            mockMvc.perform(get("/api/cases/$caseId/files/content").param("path", "sub/n.md").param("archive", "docs/a.zip"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.content").value("inside"))
+            mockMvc.perform(get("/api/cases/$caseId/files/download").param("path", "sub/n.md").param("archive", "docs/a.zip"))
+                .andExpect(status().isOk)
+                .andExpect(header().string("Content-Disposition", "attachment; filename=\"n.md\""))
+            verify(exactly = 0) { exchangeStorageService.listDirectory(any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { exchangeStorageService.readContent(any(), any()) }
+            verify(exactly = 0) { exchangeStorageService.readBytes(any(), any()) }
+        }
+
+        "GET case directory, content and download without archive never reach the archive reads" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
+            every { exchangeStorageService.listDirectory(any(), "", 0, 200, ExchangeDirectorySort.NAME) } returns
+                (emptyList<ExchangeDirectoryEntry>() to 0)
+            every { exchangeStorageService.readContent(any(), "a.txt") } returns
+                ExchangeFileContent(content = "x", etag = "e", mimeType = "text/plain", size = 1L)
+            every { exchangeStorageService.readBytes(any(), "a.txt") } returns ("x".toByteArray() to "text/plain")
+
+            mockMvc.perform(get("/api/cases/$caseId/files/directory").param("archive", "  ")).andExpect(status().isOk)
+            mockMvc.perform(get("/api/cases/$caseId/files/content").param("path", "a.txt")).andExpect(status().isOk)
+            mockMvc.perform(get("/api/cases/$caseId/files/download").param("path", "a.txt")).andExpect(status().isOk)
+            verify(exactly = 0) { exchangeStorageService.listArchiveDirectory(any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { exchangeStorageService.readArchiveContent(any(), any(), any()) }
+            verify(exactly = 0) { exchangeStorageService.readArchiveBytes(any(), any(), any()) }
+        }
+
+        "GET namespace directory, content and download route to the archive reads when archive is given" {
+            val namespaceId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns user
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.READ) } returns true
+            every { exchangeStorageService.listArchiveDirectory(any(), "a.zip", "", 0, 200, ExchangeDirectorySort.MODIFIED) } returns
+                (emptyList<ExchangeDirectoryEntry>() to 0)
+            every { exchangeStorageService.readArchiveContent(any(), "a.zip", "n.md") } returns
+                ExchangeFileContent(content = "inside", etag = "e", mimeType = "text/plain", size = 6L)
+            every { exchangeStorageService.readArchiveBytes(any(), "a.zip", "n.md") } returns
+                ("inside".toByteArray() to "text/plain")
+
+            mockMvc.perform(get("/api/namespaces/$namespaceId/files/directory").param("archive", "a.zip").param("sort", "MODIFIED"))
+                .andExpect(status().isOk)
+            mockMvc.perform(get("/api/namespaces/$namespaceId/files/content").param("path", "n.md").param("archive", "a.zip"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.content").value("inside"))
+            mockMvc.perform(get("/api/namespaces/$namespaceId/files/download").param("path", "n.md").param("archive", "a.zip"))
+                .andExpect(status().isOk)
+            verify(exactly = 0) { exchangeStorageService.readContent(any(), any()) }
+        }
+
+        "GET with archive maps archive failures: 400 invalid, 404 missing, 422 too large, no server path" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns true
+
+            every { exchangeStorageService.readArchiveContent(any(), "bad.zip", "n.md") } throws
+                ExchangeArchiveException("Not a valid zip archive")
+            val invalid = mockMvc.perform(get("/api/cases/$caseId/files/content").param("path", "n.md").param("archive", "bad.zip"))
+                .andExpect(status().isBadRequest)
+                .andReturn()
+            invalid.resolvedException?.message shouldBe "Not a valid zip archive"
+
+            every { exchangeStorageService.readArchiveContent(any(), "gone.zip", "n.md") } throws
+                NoSuchFileException("/srv/private/exchange/gone.zip")
+            val missing = mockMvc.perform(get("/api/cases/$caseId/files/content").param("path", "n.md").param("archive", "gone.zip"))
+                .andExpect(status().isNotFound)
+                .andReturn()
+            missing.resolvedException?.message shouldBe "File not found"
+
+            every { exchangeStorageService.readArchiveBytes(any(), "a.zip", "bomb.bin") } throws
+                ExchangeFileTooLargeException("File is too large to read")
+            mockMvc.perform(get("/api/cases/$caseId/files/download").param("path", "bomb.bin").param("archive", "a.zip"))
+                .andExpect(status().isUnprocessableEntity)
+
+            every { exchangeStorageService.listArchiveDirectory(any(), "a.zip", "n.md", 0, 200, any()) } throws
+                java.nio.file.NotDirectoryException("/srv/private/exchange/n.md")
+            val notDirectory = mockMvc.perform(get("/api/cases/$caseId/files/directory").param("path", "n.md").param("archive", "a.zip"))
+                .andExpect(status().isBadRequest)
+                .andReturn()
+            notDirectory.resolvedException?.message shouldBe "Not a directory"
+        }
+
+        "GET with archive returns 404 when READ is denied" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.READ) } returns false
+
+            mockMvc.perform(get("/api/cases/$caseId/files/directory").param("archive", "a.zip"))
+                .andExpect(status().isNotFound)
+            mockMvc.perform(get("/api/cases/$caseId/files/content").param("path", "n.md").param("archive", "a.zip"))
+                .andExpect(status().isNotFound)
+            verify(exactly = 0) { exchangeStorageService.readArchiveContent(any(), any(), any()) }
+        }
+
+        "POST case extract returns the created folder, 403 without WRITE" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            val body = """{"path":"docs/report.zip"}"""
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns false
+            mockMvc.perform(post("/api/cases/$caseId/files/extract").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden)
+            verify(exactly = 0) { exchangeStorageService.extractArchive(any(), any()) }
+
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.extractArchive(any(), "docs/report.zip") } returns
+                ExchangeDirectoryEntry(path = "docs/report", name = "report", directory = true)
+            mockMvc.perform(post("/api/cases/$caseId/files/extract").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.path").value("docs/report"))
+                .andExpect(jsonPath("$.directory").value(true))
+        }
+
+        "POST case extract maps 409, 422, 400 and 404 without exposing server paths" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            val body = """{"path":"a.zip"}"""
+            fun extract() = mockMvc.perform(post("/api/cases/$caseId/files/extract").contentType(MediaType.APPLICATION_JSON).content(body))
+
+            every { exchangeStorageService.extractArchive(any(), "a.zip") } throws FileExistsException("A folder named \"a\" already exists")
+            extract().andExpect(status().isConflict)
+
+            every { exchangeStorageService.extractArchive(any(), "a.zip") } throws
+                ExchangeExtractLimitException("Archive exceeds the extraction limit of 10000 entries")
+            extract().andExpect(status().isUnprocessableEntity).andReturn()
+                .resolvedException?.message shouldBe "Archive exceeds the extraction limit of 10000 entries"
+
+            every { exchangeStorageService.extractArchive(any(), "a.zip") } throws
+                ExchangeArchiveException("Archive contains an unsafe entry name")
+            extract().andExpect(status().isBadRequest).andReturn()
+                .resolvedException?.message shouldBe "Archive contains an unsafe entry name"
+
+            every { exchangeStorageService.extractArchive(any(), "a.zip") } throws NoSuchFileException("/srv/private/exchange/a.zip")
+            extract().andExpect(status().isNotFound).andReturn()
+                .resolvedException?.message shouldBe "File not found"
+        }
+
+        "POST namespace extract returns the created folder for an admin and is a 403 for a member" {
+            val namespaceId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns user
+            val body = """{"path":"a.zip"}"""
+            every { exchangeStorageService.extractArchive(any(), "a.zip") } returns
+                ExchangeDirectoryEntry(path = "a", name = "a", directory = true)
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns true
+            mockMvc.perform(post("/api/namespaces/$namespaceId/files/extract").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.path").value("a"))
+
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) } returns false
+            mockMvc.perform(post("/api/namespaces/$namespaceId/files/extract").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden)
+        }
     }
 }
