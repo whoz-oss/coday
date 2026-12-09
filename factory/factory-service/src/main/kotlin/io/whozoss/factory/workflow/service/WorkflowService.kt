@@ -33,6 +33,7 @@ import io.whozoss.factory.environment.domain.WorkEnvironmentState
 import io.whozoss.factory.capability.PREPARE_WORK_BRANCH
 import io.whozoss.factory.environment.persistence.WorkEnvironmentRepository
 import io.whozoss.factory.worktree.WorktreeExecutionOccupancyService
+import io.whozoss.factory.persistence.Neo4jTransientRetry
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.proxy.AgentOsUnavailableException
@@ -174,6 +175,15 @@ class WorkflowService(
         TransactionTemplate(manager).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }
     }
 
+    /**
+     * Replays a short write unit in a fresh transaction when Neo4j reports a transient error (lock contention,
+     * deadlock). Only for units that are safe to replay and own their transaction; inline when no transaction
+     * manager is configured (narrow unit tests).
+     */
+    private val transientRetry: Neo4jTransientRetry? = transactionManager?.let { Neo4jTransientRetry(it) }
+
+    private fun <T> retryingTransient(block: () -> T): T = transientRetry?.inTransaction(block) ?: block()
+
     /** Runs [block] in a fresh short transaction, or inline when none is configured. */
     private fun <T : Any> inReplyTransaction(block: () -> T): T {
         val template = replyTransaction ?: return block()
@@ -192,10 +202,12 @@ class WorkflowService(
         repository.saveDefinition(scope, record)
     }
 
-    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
-    @Transactional
+    /**
+     * Archives a definition idempotently; returns false if absent and refuses active pins.
+     * Not `@Transactional`: the transient retry owns the transaction so a lost lock race is replayed, not a 500.
+     */
     fun archiveDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
-        repository.archiveDefinition(scope, workflowType, version)
+        retryingTransient { repository.archiveDefinition(scope, workflowType, version) }
 
     @Transactional(readOnly = true)
     fun listDefinitions(scope: TenantScope, includeDeprecated: Boolean = false): Map<String, Any?> =
@@ -210,10 +222,12 @@ class WorkflowService(
         repository.saveDefinition(scope, record)
     }
 
-    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
-    @Transactional
+    /**
+     * Archives a definition idempotently; returns false if absent and refuses active pins.
+     * Not `@Transactional`: the transient retry owns the transaction so a lost lock race is replayed, not a 500.
+     */
     fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean =
-        repository.archiveDefinition(scope, workflowType, version)
+        retryingTransient { repository.archiveDefinition(scope, workflowType, version) }
 
     @Transactional(readOnly = true)
     fun listDefinitions(scope: OrganizationScope, includeDeprecated: Boolean = false): Map<String, Any?> =
@@ -517,9 +531,15 @@ class WorkflowService(
             instance = created.instance,
             projection = created.projection,
         )
-        repository.insertInstance(scope, record)
-        publishProjectionRow(scope, namespaceId, command.workflowId, created.projection, command.workflowType, definitionRecord, controllerExecution)
-        val submission = submitCreatedWorkflow(scope, namespaceId, effectiveCommand, repoRoot, controllerExecution.actorId)
+        // Each write below is its own short transaction and is idempotent (existing instance, revision-0
+        // projection, stable submission id), so a transient lock error replays it instead of failing the start.
+        retryingTransient { repository.insertInstance(scope, record) }
+        retryingTransient {
+            publishProjectionRow(scope, namespaceId, command.workflowId, created.projection, command.workflowType, definitionRecord, controllerExecution)
+        }
+        val submission = retryingTransient {
+            submitCreatedWorkflow(scope, namespaceId, effectiveCommand, repoRoot, controllerExecution.actorId)
+        }
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to command.workflowId, "namespaceId" to namespaceId, "revision" to 1))
         return WorkflowHttpResult(
             201,
