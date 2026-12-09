@@ -211,16 +211,18 @@
 
 <!-- ===== ROW TEMPLATE (recursive) ===== -->
 <ng-template #caseRowTpl let-node="node" let-depth="depth">
+  @let lead = rowLead(node);
   <div class="case-tree-node" [style.--depth]="depth">
     <div
       class="case-tree-node__row"
       [attr.title]="node.summary || null"
+      [class.case-tree-node__row--leaf]="!lead.toggle"
       [class.case-tree-node__row--active]="node.id === activeCaseId()"
       [class.case-tree-node__row--editing]="editingCaseId() === node.id"
       [class.case-tree-node__row--confirming]="isConfirming(node.id)"
     >
-      <!-- Expand toggle of a parent, or an empty slot of the same size on a leaf: titles of one depth line up -->
-      @if (node.children?.length) {
+      <!-- Expand toggle of a parent. A leaf has none and no placeholder: its row pads by the toggle width instead -->
+      @if (lead.toggle) {
         <button
           type="button"
           class="case-tree-node__toggle"
@@ -245,12 +247,17 @@
             />
           </svg>
         </button>
-      } @else {
-        <span class="case-tree-node__toggle-slot" aria-hidden="true"></span>
       }
 
-      <!-- Status glyph: the case status of a leaf, the status of the family of a parent -->
-      <agentos-case-status-glyph [status]="rowGlyphStatus(node)" [size]="15" />
+      <!--
+        Glyph column: always reserved (16px) so titles of one depth line up, empty for IDLE.
+        Shows the own status of a leaf or an expanded parent, the family status of a collapsed parent.
+      -->
+      <span class="case-tree-node__glyph-slot" aria-hidden="true">
+        @if (lead.glyph) {
+          <agentos-case-status-glyph [status]="lead.status" [size]="16" />
+        }
+      </span>
 
       <!--
         Case title: clickable button, swapped whole for the inline editor while renaming.
@@ -283,8 +290,8 @@
           <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">{{
             node.name
           }}</span>
-          @if (rowGlyphStatus(node) !== Status.IDLE) {
-            <span class="sr-only">({{ rowGlyphStatus(node).toLowerCase() }})</span>
+          @if (lead.glyph) {
+            <span class="sr-only">({{ lead.status.toLowerCase() }})</span>
           }
           @if (isUnread(node)) {
             <span class="sr-only">(unread)</span>

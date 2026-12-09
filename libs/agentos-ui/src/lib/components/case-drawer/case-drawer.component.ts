@@ -591,8 +591,13 @@ export class CaseDrawerComponent {
   // Exposed to the template for use in @switch / [class] bindings
   protected readonly Status = CaseStatusEventStatusEnum
 
-  /** Exposed to the template: the status the glyph of an expanded-list row shows. */
-  protected readonly rowGlyphStatus = rowGlyphStatus
+  /**
+   * Start of a row: chevron, glyph status, empty idle column. Expanded means the children are rendered under the
+   * row, which never happens in search mode (the list is flat there).
+   */
+  protected rowLead(node: CaseTreeItem): CaseRowLead {
+    return caseRowLead(node, !this.isSearchActive() && this.isExpanded(node.id))
+  }
 }
 
 /** Whether a row shows the running spinner: the case itself runs, or a case below it does. */
@@ -667,12 +672,33 @@ export function compactGlyphStatus(node: Pick<CaseTreeItem, 'status' | 'hasRunni
 }
 
 /**
- * Status the glyph of an expanded-list row shows. A leaf shows its own status. A parent shows the status of its
- * family, the compact rail rule: RUNNING while a case below it runs, unless the parent itself ended in ERROR or
- * KILLED (those stay visible).
+ * Status the glyph of an expanded-list row shows. A leaf, or a parent whose children are shown, shows its own
+ * status. A collapsed parent shows the status of its family, the compact rail rule: RUNNING while a case below it
+ * runs, unless the parent itself ended in ERROR or KILLED (those stay visible).
  */
-export function rowGlyphStatus(node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children'>): string {
-  return node.children.length ? compactGlyphStatus(node) : node.status
+export function rowGlyphStatus(
+  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children'>,
+  expanded: boolean
+): string {
+  return node.children.length && !expanded ? compactGlyphStatus(node) : node.status
+}
+
+/** What the start of an expanded-list row shows, before the title. */
+export interface CaseRowLead {
+  /** The row has a chevron (the case has children). A leaf has none and no placeholder. */
+  toggle: boolean
+  /** Status of the glyph column: [rowGlyphStatus]. */
+  status: string
+  /** False for IDLE: the column stays reserved but empty, so the title does not move on idle <-> running. */
+  glyph: boolean
+}
+
+export function caseRowLead(
+  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children'>,
+  expanded: boolean
+): CaseRowLead {
+  const status = rowGlyphStatus(node, expanded)
+  return { toggle: node.children.length > 0, status, glyph: status !== CaseStatusEventStatusEnum.IDLE }
 }
 
 /** Longest title a user may set, matching the legacy thread rename input. */

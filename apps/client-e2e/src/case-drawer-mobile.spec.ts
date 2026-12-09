@@ -97,14 +97,14 @@ async function left(locator: Locator): Promise<number> {
   return box.x
 }
 
-/** Title and glyph of every row sit on the same line. */
+/** Title and glyph column of every row sit on the same line (the column exists even when an idle glyph is not drawn). */
 async function expectTitlesCentredOnGlyphs(rows: Locator): Promise<void> {
   const count = await rows.count()
   expect(count).toBeGreaterThanOrEqual(2)
   for (let i = 0; i < count; i++) {
     const row = rows.nth(i)
     const title = await centreY(row.locator('.case-tree-node__name'))
-    const glyph = await centreY(row.locator('agentos-case-status-glyph'))
+    const glyph = await centreY(row.locator('.case-tree-node__glyph-slot'))
     expect(Math.abs(title - glyph)).toBeLessThanOrEqual(1)
   }
 }
@@ -157,7 +157,9 @@ for (const viewport of [
       expect(toggle.height).toBeGreaterThanOrEqual(44)
     })
 
-    test('shows one status glyph and a 44px "⋯" button on every row, without hover', async ({ page }) => {
+    test('shows a glyph column, a glyph only when not idle, and a 44px "⋯" button on every row, without hover', async ({
+      page,
+    }) => {
       await openDrawer(page)
 
       await expect(page.locator('.case-tree-node__status-label')).toHaveCount(0)
@@ -165,13 +167,15 @@ for (const viewport of [
       const count = await rows.count()
       for (let i = 0; i < count; i++) {
         const row = rows.nth(i)
-        await expect(row.locator('agentos-case-status-glyph')).toHaveCount(1)
+        await expect(row.locator('.case-tree-node__glyph-slot')).toHaveCount(1)
         const trigger = row.locator('[data-track^="CaseDrawer-menu_"]')
         await expect(trigger).toBeVisible()
         const box = await size(trigger)
         expect(box.width).toBeGreaterThanOrEqual(44)
         expect(box.height).toBeGreaterThanOrEqual(44)
       }
+      await expect(rows.filter({ hasText: 'Running case' }).locator('agentos-case-status-glyph')).toHaveCount(1)
+      await expect(rows.filter({ hasText: 'Quarterly planning' }).locator('agentos-case-status-glyph')).toHaveCount(0)
     })
 
     test('centres the title on the status glyph', async ({ page }) => {
@@ -263,5 +267,29 @@ test.describe('desktop sidebar', () => {
     await expect(rows.first()).toBeVisible()
 
     await expectTitlesAligned(rows.filter({ hasText: 'Quarterly planning' }), rows.filter({ hasText: 'Running case' }))
+  })
+
+  test('indents a sub-case by 6px', async ({ page }) => {
+    await page.goto(`/home?ns=${NAMESPACE_ID}`)
+    const rows = page.locator('agentos-shell-sidebar .case-tree-node__row')
+    const parent = rows.filter({ hasText: 'Quarterly planning' })
+    await expect(parent).toBeVisible()
+
+    await parent.locator('.case-tree-node__toggle').click()
+
+    const child = rows.filter({ hasText: 'Child case' })
+    await expect(child).toBeVisible()
+    const parentX = await left(parent.locator('.case-tree-node__name'))
+    const childX = await left(child.locator('.case-tree-node__name'))
+    expect(Math.abs(childX - parentX - 6)).toBeLessThanOrEqual(1)
+  })
+
+  test('starts a top-level title near the edge of the row', async ({ page }) => {
+    await page.goto(`/home?ns=${NAMESPACE_ID}`)
+    const row = page.locator('agentos-shell-sidebar .case-tree-node__row', { hasText: 'Running case' })
+    await expect(row).toBeVisible()
+
+    const offset = (await left(row.locator('.case-tree-node__name'))) - (await left(row))
+    expect(offset).toBeLessThanOrEqual(40)
   })
 })
