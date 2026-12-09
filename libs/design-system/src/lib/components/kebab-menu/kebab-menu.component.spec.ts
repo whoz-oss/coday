@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { KebabMenuComponent, KebabMenuItem } from './kebab-menu.component'
+import { KebabMenuAppearance, KebabMenuComponent, KebabMenuItem } from './kebab-menu.component'
 
 const ITEMS: KebabMenuItem[] = [
   { key: 'rename', label: 'Rename', icon: 'edit', track: 'Menu-rename' },
@@ -11,18 +11,21 @@ describe('KebabMenuComponent', () => {
   beforeEach(() => TestBed.configureTestingModule({ imports: [KebabMenuComponent] }))
   afterEach(() => TestBed.resetTestingModule())
 
-  function setup(inputs: { label?: string; trackId?: string } = {}) {
+  function setup(inputs: { label?: string; trackId?: string; appearance?: KebabMenuAppearance } = {}) {
     const fixture = TestBed.createComponent(KebabMenuComponent)
     fixture.componentRef.setInput('items', ITEMS)
     if (inputs.label) fixture.componentRef.setInput('label', inputs.label)
     if (inputs.trackId) fixture.componentRef.setInput('trackId', inputs.trackId)
+    if (inputs.appearance) fixture.componentRef.setInput('appearance', inputs.appearance)
     const selected: string[] = []
     fixture.componentInstance.itemSelected.subscribe((key) => selected.push(key))
     const closes: string[] = []
     fixture.componentInstance.closed.subscribe(() => closes.push('closed'))
     fixture.detectChanges()
     const trigger = () =>
-      (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('ds-icon-button button')!
+      (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+        inputs.appearance === 'inline' ? 'button.ds-kebab__inline' : 'ds-icon-button button'
+      )!
     return { fixture, trigger, selected, closes }
   }
 
@@ -74,5 +77,54 @@ describe('KebabMenuComponent', () => {
     await fixture.whenStable()
 
     expect(closes).toEqual(['closed'])
+  })
+
+  describe('inline appearance', () => {
+    it('renders a native button and no Material icon button', () => {
+      const { fixture, trigger } = setup({ appearance: 'inline' })
+      const host = fixture.nativeElement as HTMLElement
+      expect(trigger()).not.toBeNull()
+      expect(host.querySelector('ds-icon-button')).toBeNull()
+      expect(host.querySelector('[mat-icon-button]')).toBeNull()
+      expect(host.querySelector('.mat-mdc-icon-button')).toBeNull()
+    })
+
+    it('names its trigger "More actions" by default', () => {
+      const { trigger } = setup({ appearance: 'inline' })
+      expect(trigger().title).toBe('More actions')
+      expect(trigger().getAttribute('aria-label')).toBe('More actions')
+    })
+
+    it('uses the given label as the title and accessible name of the trigger', () => {
+      const { trigger } = setup({ appearance: 'inline', label: 'Actions for guide.md' })
+      expect(trigger().title).toBe('Actions for guide.md')
+      expect(trigger().getAttribute('aria-label')).toBe('Actions for guide.md')
+    })
+
+    it('puts the track id on the trigger button', () => {
+      const { trigger } = setup({ appearance: 'inline', trackId: 'Menu-trigger' })
+      expect(trigger().getAttribute('data-track')).toBe('Menu-trigger')
+    })
+
+    it('opens the menu on click and flags the trigger as expanded', () => {
+      const { fixture, trigger } = setup({ appearance: 'inline' })
+      expect(trigger().getAttribute('aria-expanded')).not.toBe('true')
+      trigger().click()
+      fixture.detectChanges()
+      expect(document.querySelector('[data-track="Menu-rename"]')).not.toBeNull()
+      expect(document.querySelector('[data-track="Menu-delete"]')).not.toBeNull()
+      expect(trigger().getAttribute('aria-expanded')).toBe('true')
+    })
+
+    it('emits the key of the clicked item, then closed once', async () => {
+      const { fixture, trigger, selected, closes } = setup({ appearance: 'inline' })
+      trigger().click()
+      fixture.detectChanges()
+      document.querySelector<HTMLButtonElement>('[data-track="Menu-delete"]')!.click()
+      fixture.detectChanges()
+      await fixture.whenStable()
+      expect(selected).toEqual(['delete'])
+      expect(closes).toEqual(['closed'])
+    })
   })
 })
