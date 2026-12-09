@@ -5,6 +5,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
 import io.mockk.mockk
 import io.whozoss.agentos.sdk.actor.Actor
@@ -287,18 +288,18 @@ class AgentSimpleProviderErrorUnitSpec :
         // -----------------------------------------------------------------------
 
         "a wrapped streaming cost stop finishes the run without warning" {
-        val chatClient = failingChatClient(RuntimeException("wrapper", CostRunStopped()))
+            val chatClient = failingChatClient(RuntimeException("wrapper", CostRunStopped()))
 
-        val events =
-            makeAgent(UUID.randomUUID(), chatClient)
-                .run(listOf(userMessage(UUID.randomUUID(), UUID.randomUUID())))
-                .toList()
+            val events =
+                makeAgent(UUID.randomUUID(), chatClient)
+                    .run(listOf(userMessage(UUID.randomUUID(), UUID.randomUUID())))
+                    .toList()
 
-        events.last().shouldBeInstanceOf<AgentFinishedEvent>()
-        events.filterIsInstance<WarnEvent>() shouldBe emptyList<WarnEvent>()
-    }
+            events.last().shouldBeInstanceOf<AgentFinishedEvent>()
+            events.filterIsInstance<WarnEvent>() shouldBe emptyList<WarnEvent>()
+        }
 
-    "streaming generic RuntimeException still produces WarnEvent (no regression)" {
+        "streaming generic RuntimeException still produces WarnEvent (no regression)" {
             val namespaceId = UUID.randomUUID()
             val caseId = UUID.randomUUID()
             val agentId = UUID.randomUUID()

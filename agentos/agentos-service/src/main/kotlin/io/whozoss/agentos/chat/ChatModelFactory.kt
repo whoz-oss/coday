@@ -13,7 +13,6 @@ import org.springframework.ai.anthropic.AnthropicChatOptions
 import org.springframework.ai.chat.model.ChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions
-import org.springframework.ai.model.tool.DefaultToolExecutionEligibilityPredicate
 import org.springframework.ai.ollama.OllamaChatModel
 import org.springframework.ai.ollama.api.OllamaApi
 import org.springframework.ai.ollama.api.OllamaChatOptions
@@ -283,7 +282,6 @@ class ChatModelFactory internal constructor(
             .builder()
             .options(options.build())
             .observationRegistry(observationRegistry)
-
             .toolCallingManager(agentToolCallingManager())
             .build()
     }

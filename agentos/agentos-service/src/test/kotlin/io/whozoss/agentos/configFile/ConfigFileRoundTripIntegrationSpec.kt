@@ -1,9 +1,5 @@
 package io.whozoss.agentos.configFile
 
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
-import com.fasterxml.jackson.databind.node.ObjectNode
-import com.fasterxml.jackson.dataformat.yaml.YAMLMapper
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldNotContain
@@ -28,7 +24,7 @@ import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.SuperAdminCallerSpec
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
@@ -39,6 +35,10 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.dataformat.yaml.YAMLMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -116,7 +116,7 @@ class ConfigFileRoundTripIntegrationSpec : SuperAdminCallerSpec() {
 
     private fun stateOf(name: String): String {
         val files = json.readTree(body(get("/api/namespaces/${namespace.id}/config-files")))
-        return files.single { it["name"].asText() == name }["state"].asText()
+        return files.values().single { it["name"].asText() == name }["state"].asText()
     }
 
     private fun body(request: RequestBuilder): String =
@@ -265,7 +265,7 @@ class ConfigFileRoundTripIntegrationSpec : SuperAdminCallerSpec() {
             // Write to file would change the description line, and nothing else.
             val diff = fileDiff(id)
             diff["modified"].asBoolean() shouldBe true
-            val entry = diff["files"].single()
+            val entry = diff["files"].values().single()
             val before = entry["fileContent"].asText().lines()
             val after = entry["configContent"].asText().lines()
             after.size shouldBe before.size
@@ -291,8 +291,8 @@ class ConfigFileRoundTripIntegrationSpec : SuperAdminCallerSpec() {
             val copy = behaviourOf(id)
             copy.instructions!! shouldNotContain "Always cite the guide."
             copy.copy(instructions = null) shouldBe fromFile.copy(instructions = null)
-            fileDiff(id)["fileOnly"].map { it.asText() } shouldContain "docs"
-            fileDiff(id)["fileOnly"].map { it.asText() } shouldNotContain "instructions"
+            fileDiff(id)["fileOnly"].values().map { it.asText() } shouldContain "docs"
+            fileDiff(id)["fileOnly"].values().map { it.asText() } shouldNotContain "instructions"
 
             discard(id)
 
