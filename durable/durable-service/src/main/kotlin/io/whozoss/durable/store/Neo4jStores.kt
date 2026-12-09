@@ -6,6 +6,7 @@ import io.whozoss.durable.domain.DurableSettings
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.Sweep
+import io.whozoss.durable.domain.SupervisorCaseState
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WorkItem
 import org.springframework.data.neo4j.core.Neo4jClient
@@ -189,6 +190,39 @@ class Neo4jIncidentRepository(
             MERGE (i)-[:SEEN_IN]->(s)
             """.trimIndent(),
         ).bindAll(mapOf("incidentId" to incidentId, "sweepId" to sweepId)).run()
+    }
+}
+
+@Repository
+class Neo4jSupervisorCaseRepository(
+    private val client: Neo4jClient,
+    private val mapper: ObjectMapper,
+) : SupervisorCaseRepository {
+    override fun find(baseCaseId: String): SupervisorCaseState? =
+        client.query("MATCH (c:DurableSupervisorCase {key: ${'$'}key}) RETURN c.doc AS doc")
+            .bind(baseCaseId).to("key")
+            .fetchAs(String::class.java).one().map { mapper.readValue<SupervisorCaseState>(it) }.orElse(null)
+
+    override fun save(state: SupervisorCaseState): SupervisorCaseState? {
+        val next = state.copy(version = state.version + 1)
+        val params = mapOf("key" to state.baseCaseId, "expected" to state.version, "next" to next.version, "doc" to mapper.writeValueAsString(next))
+        val query = if (state.version == 0L) {
+            // A node created by this very MERGE has no version yet; an existing one has: it is filtered out.
+            """
+            MERGE (c:DurableSupervisorCase {key: ${'$'}key})
+            WITH c WHERE c.version IS NULL
+            SET c.version = ${'$'}next, c.doc = ${'$'}doc
+            RETURN count(c) AS n
+            """.trimIndent()
+        } else {
+            """
+            MATCH (c:DurableSupervisorCase {key: ${'$'}key, version: ${'$'}expected})
+            SET c.version = ${'$'}next, c.doc = ${'$'}doc
+            RETURN count(c) AS n
+            """.trimIndent()
+        }
+        val written = client.query(query).bindAll(params).fetchAs(Long::class.java).one().orElse(0L)
+        return if (written > 0) next else null
     }
 }
 

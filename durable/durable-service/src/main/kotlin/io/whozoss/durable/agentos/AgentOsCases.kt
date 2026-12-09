@@ -36,6 +36,9 @@ data class CaseEventView(
     val confirmed: Boolean? = null,
     /** `ToolResponseEvent`: `structuredOutput.questionId` when `structuredOutput.schema == "agentos.config-change/1"`. */
     val configChangeQuestionId: String? = null,
+    /** `AgentFinishedEvent`: tokens of the context of the last LLM call of the run, and the context window of its model (null when not tracked). */
+    val contextTokens: Long? = null,
+    val contextWindow: Long? = null,
 )
 
 /**
@@ -296,6 +299,7 @@ class HttpAgentOsCases(properties: DurableProperties) : AgentOsCases {
             "message", "messageevent" -> "MessageEvent"
             "status", "casestatusevent" -> "CaseStatusEvent"
             "agent_selected", "agentselectedevent" -> "AgentSelectedEvent"
+            "agent_finished", "agentfinishedevent" -> "AgentFinishedEvent"
             "question", "questionevent" -> "QuestionEvent"
             "answer", "answerevent" -> "AnswerEvent"
             "tool_request", "toolrequestevent" -> "ToolRequestEvent"
@@ -342,6 +346,8 @@ class HttpAgentOsCases(properties: DurableProperties) : AgentOsCases {
             pendingEventId = n.path("pendingEventId").textValue(),
             confirmed = if (n.has("confirmed")) n.path("confirmed").asBoolean() else null,
             configChangeQuestionId = configChangeQuestionId,
+            contextTokens = n.path("contextTokens").takeIf { it.isNumber }?.asLong(),
+            contextWindow = n.path("contextWindow").takeIf { it.isNumber }?.asLong(),
         )
     }
 

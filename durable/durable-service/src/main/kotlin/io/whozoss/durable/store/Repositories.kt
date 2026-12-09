@@ -4,6 +4,7 @@ import io.whozoss.durable.domain.DurableSettings
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.Sweep
+import io.whozoss.durable.domain.SupervisorCaseState
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WorkItem
 import java.time.Instant
@@ -39,6 +40,17 @@ interface IncidentRepository {
     fun findByWatch(watchId: String, statuses: Set<IncidentStatus>? = null): List<WorkItem>
     /** Links the item to a sweep that saw it (graph edge `SEEN_IN`). */
     fun linkToSweep(incidentId: String, sweepId: String)
+}
+
+/** Which AgentOS case is the supervisor's current one (see [SupervisorCaseState]). */
+interface SupervisorCaseRepository {
+    fun find(baseCaseId: String): SupervisorCaseState?
+
+    /**
+     * Compare-and-set: stores [state] only if the stored version equals `state.version` (0 = nothing stored). Returns the stored state (version + 1),
+     * or null when somebody else wrote meanwhile.
+     */
+    fun save(state: SupervisorCaseState): SupervisorCaseState?
 }
 
 interface JudgeLedger {

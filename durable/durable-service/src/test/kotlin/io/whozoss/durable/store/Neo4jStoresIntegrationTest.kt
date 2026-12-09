@@ -9,6 +9,7 @@ import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.Sweep
+import io.whozoss.durable.domain.SupervisorCaseState
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WatchOrigin
 import io.whozoss.durable.domain.WatchSource
@@ -139,6 +140,21 @@ class Neo4jStoresIntegrationTest {
         val oldItem = Neo4jIncidentRepository(client, mapper).findByFingerprint("old", "fp")!!
         assertEquals("api", oldItem.service)
         assertEquals(SourceKind.DATADOG_LOGS, oldItem.sourceKind)
+    }
+
+    @Test
+    fun `the supervisor case pointer is compare-and-set`() {
+        val repo = Neo4jSupervisorCaseRepository(client, mapper)
+        assertNull(repo.find("base"))
+        val first = repo.save(SupervisorCaseState(baseCaseId = "base", caseId = "base"))!!
+        assertEquals(1L, first.version)
+        // A second creation (version 0) and a stale write both lose.
+        assertNull(repo.save(SupervisorCaseState(baseCaseId = "base", caseId = "other")))
+        val second = repo.save(first.copy(generation = 1, caseId = "g1", previousCaseIds = listOf("base")))!!
+        assertNull(repo.save(first.copy(caseId = "stale")))
+        assertEquals("g1", repo.find("base")!!.caseId)
+        assertEquals(2L, repo.find("base")!!.version)
+        assertEquals(second.version, repo.find("base")!!.version)
     }
 
     @Test

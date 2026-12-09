@@ -27,6 +27,22 @@ data class DurableProperties(
         val agent: String = "",
         /** Dedicated AgentOS namespace UUID where the supervisor's Case lives, so it never mixes with project namespaces. Blank = the watch's namespace. */
         val namespaceId: String = "",
+        val rotation: Rotation = Rotation(),
+    )
+
+    /**
+     * Renewal of the supervisor's AgentOS case when its context grows (a new sub-case, the old ones stay readable). The decision is read from the
+     * `contextTokens` / `contextWindow` of the last `AgentFinishedEvent`; [fallbackMaxEvents] only applies when no case event carries those metrics.
+     */
+    data class Rotation(
+        /** Fraction of the model context window from which the case is renewed. 0 (or less) disables the renewal. */
+        val contextRatio: Double = 0.6,
+        /** Only when the case has no context metrics: renewal from this many events (capped at 3/4 of what AgentOS lets us read, 2000). 0 disables it. */
+        val fallbackMaxEvents: Int = 1000,
+        /** Budget (characters) of the open items section of the handoff. */
+        val briefItemsChars: Int = 2500,
+        /** Budget (characters) of the verbatim human excerpts of the handoff. */
+        val briefHumanChars: Int = 2500,
     )
 
     data class Persistence(

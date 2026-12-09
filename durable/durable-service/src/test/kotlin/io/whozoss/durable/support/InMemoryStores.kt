@@ -4,6 +4,7 @@ import io.whozoss.durable.domain.DurableSettings
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.Sweep
+import io.whozoss.durable.domain.SupervisorCaseState
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WorkItem
 import io.whozoss.durable.store.CheckpointRepository
@@ -12,6 +13,7 @@ import io.whozoss.durable.store.JudgeLedger
 import io.whozoss.durable.store.SweepRepository
 import io.whozoss.durable.store.WatchRepository
 import io.whozoss.durable.store.SettingsRepository
+import io.whozoss.durable.store.SupervisorCaseRepository
 import java.time.Instant
 
 class InMemorySettingsRepository : SettingsRepository {
@@ -67,6 +69,19 @@ class InMemoryJudgeLedger : JudgeLedger {
     }
     override fun findBySweep(sweepId: String): List<JudgeCall> = calls.filter { it.sweepId == sweepId }
     override fun countSince(since: Instant): Int = calls.count { it.at >= since }
+}
+
+/** Same compare-and-set contract as the Neo4j store. */
+class InMemorySupervisorCaseRepository : SupervisorCaseRepository {
+    val items = mutableMapOf<String, SupervisorCaseState>()
+    override fun find(baseCaseId: String): SupervisorCaseState? = synchronized(items) { items[baseCaseId] }
+    override fun save(state: SupervisorCaseState): SupervisorCaseState? = synchronized(items) {
+        if ((items[state.baseCaseId]?.version ?: 0L) != state.version) {
+            null
+        } else {
+            state.copy(version = state.version + 1).also { items[state.baseCaseId] = it }
+        }
+    }
 }
 
 class InMemoryCheckpointRepository : CheckpointRepository {

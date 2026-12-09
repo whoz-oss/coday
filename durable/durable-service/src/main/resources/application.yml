@@ -133,6 +133,14 @@ durable:
     agent: Supervisor
     # Dedicated AgentOS namespace for the supervisor Case (blank = the watch's namespace).
     namespace-id: ""
+    # Renewal of the supervisor case when its context grows: a new sub-case with a deterministic handoff, the old case stays readable.
+    rotation:
+      # Fraction of the context window (last AgentFinishedEvent) from which the case is renewed; 0 disables.
+      context-ratio: ${DURABLE_SUPERVISOR_ROTATION_CONTEXT_RATIO:0.6}
+      # Used ONLY when the case reports no context metrics (capped at 1500 events; AgentOS lets us read 2000); 0 disables.
+      fallback-max-events: ${DURABLE_SUPERVISOR_ROTATION_FALLBACK_EVENTS:1000}
+      brief-items-chars: 2500
+      brief-human-chars: 2500
   sweep:
     max-events-per-source: ${DURABLE_SWEEP_MAX_EVENTS_PER_SOURCE:5000}
     first-lookback-minutes: ${DURABLE_SWEEP_FIRST_LOOKBACK_MINUTES:60}
