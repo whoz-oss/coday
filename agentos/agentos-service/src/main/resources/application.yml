@@ -335,6 +335,14 @@ agentos:
     # confirmation on the first request, it does not disable the check.
     # Override with env var: AGENTOS_LIMITS_RUN_COST_THRESHOLD
     run-cost-threshold: ${AGENTOS_LIMITS_RUN_COST_THRESHOLD:2}
+  ai-provider:
+    # Maximum duration of one call to an AI provider (OpenAI, vLLM, Anthropic): connection, request and the whole
+    # response. For a streamed response it is the duration of the entire stream, not the delay between two chunks.
+    # Spring AI 2 applies 60s when nothing is set, which cuts long responses (e.g. a long reasoning step after many
+    # tool rounds) with "OpenAIIoException: Stream failed". 0 removes the limit. Gemini and Ollama are not covered.
+    # Format: 30s, 10m, 1h.
+    # Override with env var: AGENTOS_AI_PROVIDER_REQUEST_TIMEOUT
+    request-timeout: ${AGENTOS_AI_PROVIDER_REQUEST_TIMEOUT:10m}
   ai-provider-errors:
     # Append the response body of a failed AI provider call (trimmed, bounded to 4000 characters, secrets such as
     # bearer tokens and api keys masked) to the error shown in the case, so a user can understand a rejected

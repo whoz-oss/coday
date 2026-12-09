@@ -67,6 +67,7 @@ class ChatModelFactory internal constructor(
     private val anthropicProperties: AnthropicProperties,
     private val usageConfig: UsageConfigProperties,
     private val requestyPromptCache: RequestyPromptCacheProperties = RequestyPromptCacheProperties(),
+    private val aiProviderProperties: AiProviderProperties = AiProviderProperties(),
     private val isRequestyBaseUrl: (String) -> Boolean,
 ) {
     @Autowired
@@ -75,11 +76,13 @@ class ChatModelFactory internal constructor(
         anthropicProperties: AnthropicProperties,
         usageConfig: UsageConfigProperties = UsageConfigProperties(),
         requestyPromptCache: RequestyPromptCacheProperties = RequestyPromptCacheProperties(),
+        aiProviderProperties: AiProviderProperties = AiProviderProperties(),
     ) : this(
         observationRegistry,
         anthropicProperties,
         usageConfig,
         requestyPromptCache,
+        aiProviderProperties,
         RequestyPromptCache::isRequesty,
     )
 
@@ -203,6 +206,7 @@ class ChatModelFactory internal constructor(
                 .builder()
                 .baseUrl(toOpenAiSdkBaseUrl(baseUrl))
                 .apiKey(apiKey)
+                .timeout(aiProviderProperties.requestTimeout)
                 .temperature(temp)
                 .model(model)
         if (usageConfig.enabled) {
@@ -235,6 +239,7 @@ class ChatModelFactory internal constructor(
                 .builder()
                 .baseUrl(toOpenAiSdkBaseUrl(baseUrl))
                 .apiKey(apiKey)
+                .timeout(aiProviderProperties.requestTimeout)
                 .temperature(temp)
                 .model(model)
         if (headers.isNotEmpty()) {
@@ -267,6 +272,7 @@ class ChatModelFactory internal constructor(
                 .builder()
                 .baseUrl(baseUrl)
                 .apiKey(apiKey)
+                .timeout(aiProviderProperties.requestTimeout)
                 .temperature(temp)
                 .model(model)
 

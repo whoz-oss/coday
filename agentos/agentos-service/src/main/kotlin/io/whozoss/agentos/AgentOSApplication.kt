@@ -4,6 +4,7 @@ import io.whozoss.agentos.agent.AgentConfigProperties
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
 import io.whozoss.agentos.casePlugin.CasePluginConfigProperties
 import io.whozoss.agentos.chat.AiProviderErrorProperties
+import io.whozoss.agentos.chat.AiProviderProperties
 import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.RequestyPromptCacheProperties
 import io.whozoss.agentos.codayAgent.CodayAgentProperties
@@ -39,6 +40,7 @@ import org.springframework.scheduling.annotation.EnableScheduling
 @EnableConfigurationProperties(
     AgentConfigProperties::class,
     AiProviderErrorProperties::class,
+    AiProviderProperties::class,
     AnthropicProperties::class,
     RequestyPromptCacheProperties::class,
     CaseConfigProperties::class,
