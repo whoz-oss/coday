@@ -41,9 +41,9 @@ export interface UserPreferencesPort {
   readonly showUsage: Signal<boolean>
   setShowUsage(value: boolean): void
   /**
-   * Whether the desktop sidebar shows every namespace at once, as collapsible sections each listing its cases
-   * (Slack-like), instead of the namespace menu and the cases of one namespace. Off by default: only an explicit
-   * opt-in shows it.
+   * Whether the sidebar (and the mobile drawer) shows every namespace at once, as collapsible sections each listing
+   * its cases (Slack-like), instead of the namespace menu and the cases of one namespace. Off by default: only an
+   * explicit opt-in shows it.
    */
   readonly allNamespacesInSidebar: Signal<boolean>
   setAllNamespacesInSidebar(value: boolean): void
