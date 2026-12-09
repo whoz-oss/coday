@@ -215,6 +215,7 @@
           } @else {
             @for (item of timeline(); track trackTimelineItem($index, item)) {
               @if (item.kind === 'message') {
+                <!-- data-message-id anchors a user message for the message rail (MESSAGE_ANCHOR_ATTRIBUTE). -->
                 <div
                   class="case-chat__turn"
                   [class.case-chat__turn--user]="item.event.actor.role === 'USER' && !isTeammate(item.event.actor)"
@@ -224,6 +225,7 @@
                   [class.case-chat__turn--team]="isTeamMessage(item.event)"
                   [style.--teammate-hue]="authorHue(item.event.actor)"
                   [class.case-chat__turn--pending]="item.pending"
+                  [attr.data-message-id]="item.event.actor.role === 'USER' ? item.event.id : null"
                 >
                   @if (item.isFirstInGroup) {
                     @if (isTeammate(item.event.actor) || isTeamMessage(item.event)) {
@@ -622,6 +624,13 @@
           [revision]="timeline()"
           [disabled]="!canAnnotate()"
           (added)="onAnnotationAdded($event)"
+        />
+
+        <!-- One dot per user message, in the gutter on the right; renders nothing under two messages. -->
+        <agentos-case-message-rail
+          [messages]="railMessages()"
+          [scrollContainer]="messagesContainer"
+          (messageSelected)="scrollToMessage($event)"
         />
 
         <!-- Floating scroll-to-bottom button — visible when not at the bottom -->
