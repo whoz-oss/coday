@@ -54,7 +54,12 @@ class UsageTrackingChatModel(
     private val accumulator: UsageAccumulator,
     private val apiType: AiApiType,
     private val model: AiModel,
-    private val toolManager: ToolCallingManager = agentToolCallingManager(),
+    /**
+     * Runs the tool calls of this model's own loop. A [RoundAwareToolCallingManager], so that each tool callback knows
+     * the response that requested it (recorded on the tool request, see [io.whozoss.agentos.agent.ToolCallRounds]);
+     * its delegate is [agentToolCallingManager], so an undeclared tool gets a failed result.
+     */
+    private val toolManager: ToolCallingManager = RoundAwareToolCallingManager(),
     private val maxToolRounds: Int = LimitsConfigProperties().agentMaxIterations,
     private val providerCost: ProviderReportedCost? = null,
 ) : ChatModel by delegate {

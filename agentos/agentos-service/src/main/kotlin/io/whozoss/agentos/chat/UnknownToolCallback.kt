@@ -16,11 +16,19 @@ import org.springframework.ai.tool.resolution.ToolCallbackResolver
  * one finds nothing either, it throws, and the run ends without the model ever hearing of its mistake. Here the
  * resolver answers every name with an [UnknownToolCallback]: a call to a tool the request does not declare (a name
  * the model invented or adapted) gets a failed tool result, and the model can correct its call.
+ *
+ * Since Spring AI 2.0.1 the resolver is only consulted when [DefaultToolCallingManager.Builder.resolutionFallbackEnabled]
+ * is on: it is, and stays safe, because this resolver never returns a real tool, only the failing [UnknownToolCallback].
+ * Spring AI 2 also caps the calls of a turn (40 per tool, 150 in total) and throws past them; AgentOS bounds a run
+ * itself (tool round limit, cost guard), so both caps are lifted, as they did not exist in Spring AI 1.
  */
 internal fun agentToolCallingManager(): ToolCallingManager =
     DefaultToolCallingManager
         .builder()
         .toolCallbackResolver { toolName -> UnknownToolCallback(toolName) }
+        .resolutionFallbackEnabled(true)
+        .unlimitedCallsPerTool()
+        .unlimitedTotalToolCalls()
         .build()
 
 /**

@@ -1,8 +1,8 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.chat.agentToolCallingManager
 import org.springframework.ai.chat.model.ChatResponse
 import org.springframework.ai.chat.prompt.Prompt
-import org.springframework.ai.model.tool.DefaultToolCallingManager
 import org.springframework.ai.model.tool.ToolCallingManager
 import org.springframework.ai.model.tool.ToolExecutionResult
 
@@ -12,10 +12,11 @@ import org.springframework.ai.model.tool.ToolExecutionResult
  * what makes a thread-local reliable here.
  *
  * Every [org.springframework.ai.chat.client.ChatClient] an agent runs on must execute its tools through this manager,
- * otherwise the tool requests are recorded without their round.
+ * otherwise the tool requests are recorded without their round. Its default delegate is [agentToolCallingManager], so a
+ * call to an undeclared tool gets a failed result in Spring AI's own loop too.
  */
 class RoundAwareToolCallingManager(
-    private val delegate: ToolCallingManager = DefaultToolCallingManager.builder().build(),
+    private val delegate: ToolCallingManager = agentToolCallingManager(),
 ) : ToolCallingManager by delegate {
     override fun executeToolCalls(
         prompt: Prompt,
