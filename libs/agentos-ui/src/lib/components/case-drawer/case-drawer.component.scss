@@ -537,31 +537,35 @@
     min-height: 44px;
     padding-block: 0;
     padding-right: 0;
-    gap: 6px;
-    // Same geometry as before the compact desktop lead: 9px start, 1.25rem indent, 44px chevron target
-    --case-row-start: 9px;
-    --case-row-indent: 1.25rem;
-    --case-toggle-footprint: 32px; // 44 - 12 - 6 (toggle margins) + 6 (gap)
+    gap: 8px;
+    // Desktop lead (chevron only on parents, 16px glyph column, 6px per level) with a roomier gap. The chevron
+    // footprint is its 12px box + the 2px left of the gap by its -6px margin: a leaf pads by it instead.
+    --case-row-start: 8px; // also the room the chevron hit area takes on its left at depth 0
+    --case-row-indent: 6px;
+    --case-toggle-footprint: 14px; // 12 (toggle) + 8 (gap) - 6 (toggle margin-right)
   }
 
   .case-tree-node__select {
     align-self: stretch;
   }
 
+  // Small in the layout (12px), 44px high; the touch target is widened out of flow by ::before.
   .case-tree-node__toggle {
-    width: 44px;
+    width: 12px;
     height: 44px;
-    margin-inline: -12px -6px;
+    margin-right: -6px; // chevron 2px from the glyph column
 
-    // The 44px box is the target: an extended one would bleed into the next row
+    // Hit area 32 × 44: 8px over the start padding / indent on the left, 12px over the 2px gap and the first 10px of
+    // the (non-interactive) glyph column on the right. It stops 14px before the title button.
     &::before {
-      content: none;
+      content: '';
+      inset: 0 -12px 0 -8px;
     }
   }
 
   .case-tree-node__toggle svg {
-    width: 16px;
-    height: 16px;
+    width: 12px;
+    height: 12px;
   }
 
   .case-tree-node__statuses {
