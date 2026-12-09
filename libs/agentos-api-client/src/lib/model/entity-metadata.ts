@@ -10,9 +10,9 @@
 
 export interface EntityMetadata {
   created: string
-  createdBy?: string | null
+  createdBy?: string
   id: string
   modified: string
-  modifiedBy?: string | null
+  modifiedBy?: string
   removed: boolean
 }

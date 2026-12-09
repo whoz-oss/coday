@@ -9,9 +9,9 @@
  */
 
 export interface Planning {
-  endDate?: string | null
+  endDate?: string
   endType: PlanningEndTypeEnum
-  maxOccurrenceCount?: number | null
+  maxOccurrenceCount?: number
   startDate: string
 }
 export enum PlanningEndTypeEnum {

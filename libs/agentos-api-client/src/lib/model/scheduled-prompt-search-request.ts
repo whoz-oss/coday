@@ -9,8 +9,8 @@
  */
 
 export interface ScheduledPromptSearchRequest {
-  agentConfigIds?: Array<string> | null
-  modifiedSince?: string | null
+  agentConfigIds?: Array<string>
+  modifiedSince?: string
   namespaceExternalId?: string | null
   namespaceId?: string | null
   userExternalId?: string | null

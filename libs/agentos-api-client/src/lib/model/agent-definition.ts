@@ -27,7 +27,7 @@ export interface AgentDefinition {
   /**
    * Final system instructions sent to the LLM, including injected namespace / integration / user context blocks.
    */
-  instructions?: string | null
+  instructions?: string
   /**
    * The agent\'s display name.
    */
@@ -51,7 +51,7 @@ export interface AgentDefinition {
   /**
    * Privileged namespace context block sent as a separate system message, before instructions. Null when no namespace context is available.
    */
-  systemPrompt?: string | null
+  systemPrompt?: string
   /**
    * Summary of tools that would be made available to this agent.
    */
@@ -59,7 +59,7 @@ export interface AgentDefinition {
   /**
    * The user whose overlay was applied, or null for namespace-only resolution.
    */
-  userId?: string | null
+  userId?: string
 }
 export enum AgentDefinitionExecutionModeEnum {
   SIMPLE = 'SIMPLE',

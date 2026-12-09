@@ -13,35 +13,35 @@ export interface AgentConfig {
    * Use executionMode instead
    * @deprecated
    */
-  advancedExecution?: boolean | null
-  createdBy?: string | null
-  createdOn?: string | null
-  delegationModels?: Array<string> | null
+  advancedExecution?: boolean
+  createdBy?: string
+  createdOn?: string
+  delegationModels?: Array<string>
   /**
    * Seconds each outgoing delegation waits without any activity from its sub-case, nested delegations included, before stopping it. Null or omitted inherits the server default; on PUT this clears an existing override.
    */
   delegationTimeoutSeconds?: number | null
-  description?: string | null
-  enabled?: boolean | null
+  description?: string
+  enabled?: boolean
   /**
    * Execution mode: SIMPLE, ADVANCED or LOOP (LOOP is experimental and may change or be removed without notice). Takes precedence over advancedExecution on input; always resolved on output.
    */
-  executionMode?: AgentConfigExecutionModeEnum | null
+  executionMode?: AgentConfigExecutionModeEnum
   externalMetadata?: { [key: string]: any }
-  id?: string | null
-  instructions?: string | null
+  id?: string
+  instructions?: string
   integrations?: { [key: string]: Array<string> }
   /**
    * Default AgentLoopPayload for LOOP-mode agents. Used when the triggering message carries no parseable payload. A payload in the first user message always takes precedence. Ignored for SIMPLE and ADVANCED agents.
    */
   loopConfig?: null
-  modelName: string | null
+  modelName: string
   name: string
-  namespaceId?: string | null
-  skillSelectors?: Array<string> | null
-  subAgents?: Array<string> | null
-  updatedBy?: string | null
-  updatedOn?: string | null
+  namespaceId?: string
+  skillSelectors?: Array<string>
+  subAgents?: Array<string>
+  updatedBy?: string
+  updatedOn?: string
 }
 export enum AgentConfigExecutionModeEnum {
   SIMPLE = 'SIMPLE',

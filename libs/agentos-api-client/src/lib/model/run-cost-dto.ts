@@ -18,7 +18,7 @@ export interface RunCostDto {
   liveTokens: number
   paused: boolean
   pausedCases: Array<PausedCostDto>
-  runCostThreshold?: number | null
+  runCostThreshold?: number
   since: string
   unknownCostCount: number
 }

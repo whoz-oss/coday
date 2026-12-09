@@ -10,6 +10,6 @@
 
 export interface PromptParameter {
   defaultValue: string
-  description?: string | null
+  description?: string
   name: string
 }

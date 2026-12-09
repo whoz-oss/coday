@@ -18,6 +18,6 @@ export interface AgentRunningEvent {
   type: 'AgentRunningEvent'
   agentId: string
   agentName: string
-  llmModel?: string | null
-  llmProvider?: string | null
+  llmModel?: string
+  llmProvider?: string
 }

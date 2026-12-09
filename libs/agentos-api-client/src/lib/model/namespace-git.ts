@@ -11,33 +11,33 @@
 export interface NamespaceGit {
   associated: boolean
   autoWorktreeForRootCases: boolean
-  checkoutFailureReason?: string | null
+  checkoutFailureReason?: string
   /**
    * Preparation state of the namespace repository. Null while no clone has been attempted
    */
-  checkoutStatus?: NamespaceGitCheckoutStatusEnum | null
+  checkoutStatus?: NamespaceGitCheckoutStatusEnum
   /**
    * Git root expression as saved, possibly starting with {{NAMESPACE_CONFIG_PATH}}
    */
-  gitRootPath?: string | null
-  lastFetchedAt?: string | null
-  mainBranch?: string | null
-  repositoryUrl?: string | null
+  gitRootPath?: string
+  lastFetchedAt?: string
+  mainBranch?: string
+  repositoryUrl?: string
   /**
    * Absolute Git root the expression resolves to now. Null when none is set or it cannot be resolved
    */
-  resolvedGitRootPath?: string | null
+  resolvedGitRootPath?: string
   /**
    * Absolute folder that holds the case worktrees (the default when worktreesPath is not set). Null when it cannot be resolved
    */
-  resolvedWorktreesPath?: string | null
-  serviceAuthSettingId?: string | null
-  serviceAuthSettingName?: string | null
-  setupCommand?: string | null
+  resolvedWorktreesPath?: string
+  serviceAuthSettingId?: string
+  serviceAuthSettingName?: string
+  setupCommand?: string
   /**
    * Worktrees folder expression as saved. Null when the default is used
    */
-  worktreesPath?: string | null
+  worktreesPath?: string
 }
 export enum NamespaceGitCheckoutStatusEnum {
   PREPARING = 'PREPARING',

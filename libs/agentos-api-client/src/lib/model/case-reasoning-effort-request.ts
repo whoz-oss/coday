@@ -10,5 +10,5 @@
 import { ReasoningEffort } from './reasoning-effort'
 
 export interface CaseReasoningEffortRequest {
-  reasoningEffort?: ReasoningEffort | null
+  reasoningEffort?: ReasoningEffort
 }

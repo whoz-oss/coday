@@ -13,11 +13,11 @@ export interface CaseWorkspaceView {
   /**
    * Last observed branch of the worktree. Null for a detached HEAD or a family that is not equipped
    */
-  branchName?: string | null
+  branchName?: string
   /**
    * Why the workspace of a deleted family is still kept. Never a secret
    */
-  cleanupReason?: string | null
+  cleanupReason?: string
   /**
    * Whether the case\'s family owns a Git workspace
    */
@@ -25,16 +25,19 @@ export interface CaseWorkspaceView {
   /**
    * Why the last preparation failed. Never a secret
    */
-  failureReason?: string | null
-  git?: GitWorkspaceSummary | null
+  failureReason?: string
+  /**
+   * Last observed Git and pull request state of the worktree. Null until first observed
+   */
+  git?: GitWorkspaceSummary
   /**
    * Root case that owns the family\'s workspace. Null when the family is not equipped
    */
-  rootCaseId?: string | null
+  rootCaseId?: string
   /**
    * Lifecycle of the workspace. Null when the family is not equipped
    */
-  status?: CaseWorkspaceViewStatusEnum | null
+  status?: CaseWorkspaceViewStatusEnum
 }
 export enum CaseWorkspaceViewStatusEnum {
   REQUESTED = 'REQUESTED',

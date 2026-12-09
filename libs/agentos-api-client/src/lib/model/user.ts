@@ -10,13 +10,13 @@
 import { PromptCacheTtl } from './prompt-cache-ttl'
 
 export interface User {
-  bio?: string | null
-  email?: string | null
-  externalId?: string | null
-  firstname?: string | null
-  id?: string | null
+  bio?: string
+  email?: string
+  externalId?: string
+  firstname?: string
+  id?: string
   isAdmin: boolean
-  lastname?: string | null
-  preferredLanguage?: string | null
+  lastname?: string
+  preferredLanguage?: string
   promptCacheTtl?: PromptCacheTtl | null
 }

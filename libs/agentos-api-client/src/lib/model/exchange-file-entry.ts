@@ -15,7 +15,7 @@ export interface ExchangeFileEntry {
   /**
    * Opaque entity tag derived from size and last-modified time.
    */
-  etag?: string | null
+  etag?: string
   /**
    * File name (last path segment).
    */
@@ -27,7 +27,7 @@ export interface ExchangeFileEntry {
   /**
    * Detected MIME type, or null if it could not be determined.
    */
-  mimeType?: string | null
+  mimeType?: string
   /**
    * Path of the file relative to its exchange root, using forward slashes.
    */

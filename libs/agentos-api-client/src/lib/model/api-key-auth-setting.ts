@@ -9,21 +9,11 @@
  */
 
 export interface ApiKeyAuthSetting {
-  authType: 'ApiKeyAuthSetting' | null
-  description?: string | null
-  id?: string | null
+  authType: 'ApiKeyAuthSetting'
+  description?: string
+  id?: string
   name: string
   namespaceId?: string | null
   userId?: string | null
-  apiKey?: string | null
-}
-
-export enum ApiKeyAuthSettingAuthTypeEnum {
-  OAUTH_DISCOVERABLE = 'OAUTH_DISCOVERABLE',
-  OAUTH_REGISTERED = 'OAUTH_REGISTERED',
-  OAUTH_CUSTOM = 'OAUTH_CUSTOM',
-  API_KEY = 'API_KEY',
-  BEARER_TOKEN = 'BEARER_TOKEN',
-  BASIC_AUTH = 'BASIC_AUTH',
-  OAUTH_MCP_DISCOVERABLE = 'OAUTH_MCP_DISCOVERABLE',
+  apiKey?: string
 }

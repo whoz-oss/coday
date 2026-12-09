@@ -10,7 +10,7 @@
 
 export interface Audio {
   type: 'Audio'
-  durationMs?: number | null
+  durationMs?: number
   mimeType: string
   path: string
 }

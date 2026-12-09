@@ -9,9 +9,9 @@
  */
 
 export interface ModelPricing {
-  cacheRead?: number | null
-  cacheWrite?: number | null
-  inputMTokens?: number | null
+  cacheRead?: number
+  cacheWrite?: number
+  inputMTokens?: number
   isEmpty: boolean
-  outputMTokens?: number | null
+  outputMTokens?: number
 }

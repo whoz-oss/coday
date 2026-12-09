@@ -10,6 +10,6 @@
 
 export interface ExchangeFileUpdateRequest {
   content: string
-  etag?: string | null
+  etag?: string
   path: string
 }

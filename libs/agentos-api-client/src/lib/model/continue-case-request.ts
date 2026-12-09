@@ -12,7 +12,7 @@ export interface ContinueCaseRequest {
   /**
    * Optional id of the case to create, chosen by the client. Sending the same value again returns the case already created by this continuation instead of creating another one.
    */
-  caseId?: string | null
+  caseId?: string
   /**
    * Whether the files of the case are copied to the new case (never its Git workspace, and in total at most 50 MB). False when omitted. Ignored when the call replays an existing continuation.
    */

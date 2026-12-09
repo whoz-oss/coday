@@ -8,7 +8,6 @@
  * Do not edit the class manually.
  */
 import { EntityMetadata } from './entity-metadata'
-import { ToolResponseEventAllOfStructuredOutput } from './tool-response-event-all-of-structured-output'
 import { ToolResponseEventAllOfOutput } from './tool-response-event-all-of-output'
 import { Image } from './image'
 
@@ -19,10 +18,10 @@ export interface ToolResponseEvent {
   namespaceId: string
   timestamp: string
   type: 'ToolResponseEvent'
-  durationMs?: number | null
+  durationMs?: number
   images: Array<Image>
   output: ToolResponseEventAllOfOutput
-  structuredOutput?: ToolResponseEventAllOfStructuredOutput | null
+  structuredOutput?: any | null
   success: boolean
   toolMetadata: { [key: string]: any }
   toolName: string

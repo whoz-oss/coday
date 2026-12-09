@@ -10,6 +10,6 @@
 
 export interface PluginUploadResponse {
   message: string
-  pluginId?: string | null
+  pluginId?: string
   success: boolean
 }

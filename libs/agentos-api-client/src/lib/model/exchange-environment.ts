@@ -11,11 +11,11 @@ import { ExchangeGitChanges } from './exchange-git-changes'
 import { GitWorkspaceSummary } from './git-workspace-summary'
 
 export interface ExchangeEnvironment {
-  branch?: string | null
-  changes?: ExchangeGitChanges | null
+  branch?: string
+  changes?: ExchangeGitChanges
   equipped: boolean
-  error?: string | null
-  git?: GitWorkspaceSummary | null
-  path?: string | null
-  status?: string | null
+  error?: string
+  git?: GitWorkspaceSummary
+  path?: string
+  status?: string
 }

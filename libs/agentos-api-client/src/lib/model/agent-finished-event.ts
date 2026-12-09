@@ -19,10 +19,10 @@ export interface AgentFinishedEvent {
   type: 'AgentFinishedEvent'
   agentId: string
   agentName: string
-  contextTokens?: number | null
-  contextWindow?: number | null
-  llmModel?: string | null
-  llmProvider?: string | null
-  llmUsage?: LlmUsage | null
-  maxIterationsReached?: number | null
+  contextTokens?: number
+  contextWindow?: number
+  llmModel?: string
+  llmProvider?: string
+  llmUsage?: LlmUsage
+  maxIterationsReached?: number
 }

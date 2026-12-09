@@ -11,13 +11,13 @@
 export interface Feedback {
   caseEventId: string
   caseId: string
-  comment?: string | null
-  createdBy?: string | null
+  comment?: string
+  createdBy?: string
   createdOn: string
   id: string
   namespaceId: string
   positive: boolean
-  type?: string | null
-  updatedBy?: string | null
+  type?: string
+  updatedBy?: string
   updatedOn: string
 }

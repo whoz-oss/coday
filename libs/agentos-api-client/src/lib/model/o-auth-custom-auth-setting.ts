@@ -9,25 +9,15 @@
  */
 
 export interface OAuthCustomAuthSetting {
-  authType: 'OAuthCustomAuthSetting' | null
-  description?: string | null
-  id?: string | null
+  authType: 'OAuthCustomAuthSetting'
+  description?: string
+  id?: string
   name: string
   namespaceId?: string | null
   userId?: string | null
-  authorizationUrl?: string | null
-  clientId?: string | null
-  clientSecret?: string | null
-  scopes?: string | null
-  tokenUrl?: string | null
-}
-
-export enum OAuthCustomAuthSettingAuthTypeEnum {
-  OAUTH_DISCOVERABLE = 'OAUTH_DISCOVERABLE',
-  OAUTH_REGISTERED = 'OAUTH_REGISTERED',
-  OAUTH_CUSTOM = 'OAUTH_CUSTOM',
-  API_KEY = 'API_KEY',
-  BEARER_TOKEN = 'BEARER_TOKEN',
-  BASIC_AUTH = 'BASIC_AUTH',
-  OAUTH_MCP_DISCOVERABLE = 'OAUTH_MCP_DISCOVERABLE',
+  authorizationUrl?: string
+  clientId?: string
+  clientSecret?: string
+  scopes?: string
+  tokenUrl?: string
 }

@@ -9,8 +9,8 @@
  */
 
 export interface ExchangeDiffFile {
-  additions?: number | null
-  deletions?: number | null
+  additions?: number
+  deletions?: number
   path: string
   status: ExchangeDiffFileStatusEnum
   untracked: boolean

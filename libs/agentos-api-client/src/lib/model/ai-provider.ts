@@ -9,12 +9,12 @@
  */
 
 export interface AiProvider {
-  apiKey?: string | null
-  apiType: AiProviderApiTypeEnum | null
-  baseUrl?: string | null
-  description?: string | null
+  apiKey?: string
+  apiType: AiProviderApiTypeEnum
+  baseUrl?: string
+  description?: string
   headers?: { [key: string]: string }
-  id?: string | null
+  id?: string
   name: string
   namespaceId?: string | null
   userId?: string | null

@@ -11,7 +11,7 @@
 export interface LlmUsage {
   cacheReadTokens: number
   cacheWriteTokens: number
-  estimatedCostUsd?: number | null
+  estimatedCostUsd?: number
   inputTokens: number
   outputTokens: number
   totalTokens: number

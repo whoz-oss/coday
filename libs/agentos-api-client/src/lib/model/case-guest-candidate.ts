@@ -14,7 +14,7 @@ export interface CaseGuestCandidate {
    * External id of the user: what `POST /api/cases/{id}/guests` takes.
    */
   externalId: string
-  firstname?: string | null
+  firstname?: string
   id: string
-  lastname?: string | null
+  lastname?: string
 }

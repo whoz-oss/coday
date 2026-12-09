@@ -9,9 +9,9 @@
  */
 
 export interface UsageRecord {
-  agentConfigId?: string | null
+  agentConfigId?: string
   agentName: string
-  apiModelName?: string | null
+  apiModelName?: string
   cacheReadTokens: number
   cacheWriteTokens: number
   caseId: string
@@ -22,9 +22,9 @@ export interface UsageRecord {
   namespaceId: string
   outcome: string
   outputTokens: number
-  providerName?: string | null
+  providerName?: string
   source: string
   timestamp: string
   totalTokens: number
-  userId?: string | null
+  userId?: string
 }

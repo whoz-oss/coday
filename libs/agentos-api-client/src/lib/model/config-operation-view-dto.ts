@@ -20,8 +20,8 @@ export interface ConfigOperationViewDto {
   /**
    * Name of the integration this CREATE copies; the server reads its fields at apply time, and value only overrides some of them.
    */
-  copyFrom?: string | null
-  deployTo?: ConfigOperationViewDtoDeployToEnum | null
+  copyFrom?: string
+  deployTo?: ConfigOperationViewDtoDeployToEnum
   kind: ConfigOperationViewDtoKindEnum
   /**
    * Name of the entity created or targeted.
@@ -30,21 +30,18 @@ export interface ConfigOperationViewDto {
   /**
    * Scope of the entity: null namespaceId and userId mean platform.
    */
-  namespaceId?: string | null
+  namespaceId?: string
   /**
    * Name of the namespace the operation acts in when it is not the case\'s: one the plan creates or another one the user administers.
    */
-  namespaceName?: string | null
+  namespaceName?: string
   order: number
   ref: string
   secretInputs: Array<ConfigSecretInputDto>
   status: ConfigOperationViewDtoStatusEnum
-  targetId?: string | null
-  userId?: string | null
-  /**
-   * CREATE only: the fields of the new entity, secrets excluded.
-   */
-  value?: null
+  targetId?: string
+  userId?: string
+  value?: any | null
 }
 export enum ConfigOperationViewDtoActionEnum {
   CREATE = 'CREATE',

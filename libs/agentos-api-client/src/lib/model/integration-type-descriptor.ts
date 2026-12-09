@@ -14,7 +14,7 @@ export interface IntegrationTypeDescriptor {
    */
   autoGrantable: boolean
   builtIn: boolean
-  configSchema?: null
+  configSchema?: any | null
   description: string
   displayName: string
   /**

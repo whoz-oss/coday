@@ -9,5 +9,5 @@
  */
 
 export interface CaseModelRequest {
-  modelName?: string | null
+  modelName?: string
 }

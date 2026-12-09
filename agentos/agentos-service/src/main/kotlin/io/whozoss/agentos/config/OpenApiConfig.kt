@@ -72,6 +72,11 @@ class OpenApiConfig {
             }
         }
 
+    /** Keeps the contract nullability of springdoc 2 (see [ContractNullabilityOpenApiCustomizer]). */
+    @Bean
+    fun contractNullabilityOpenApiCustomizer(): OpenApiCustomizer =
+        ContractNullabilityOpenApiCustomizer("io.whozoss.agentos")
+
     private fun Schema<*>.asNullableRef(): Schema<*> =
         Schema<Any>()
             .description(description)

@@ -18,10 +18,10 @@ export interface QuestionEvent {
   type: 'QuestionEvent'
   agentId: string
   agentName: string
-  options?: Array<string> | null
+  options?: Array<string>
   question: string
   questionType: QuestionEventQuestionTypeEnum
-  userId?: string | null
+  userId?: string
 }
 
 export enum QuestionEventQuestionTypeEnum {

@@ -9,7 +9,7 @@
  */
 
 export interface PromptSearchRequest {
-  agentConfigIds?: Array<string> | null
+  agentConfigIds?: Array<string>
   namespaceExternalId?: string | null
   namespaceId?: string | null
   userExternalId?: string | null

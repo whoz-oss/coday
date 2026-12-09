@@ -10,32 +10,35 @@
 import { AdminCaseListing } from './admin-case-listing'
 
 export interface Namespace {
-  adminCaseListing?: AdminCaseListing | null
+  /**
+   * Cases admins see. Null inherits the platform default.
+   */
+  adminCaseListing?: AdminCaseListing
   /**
    * Optional filesystem path to a directory containing base configuration for this namespace (agents, tools, etc.).
    */
-  configPath?: string | null
+  configPath?: string
   /**
    * Logical name of the default agent for this namespace. Resolved at runtime against AgentConfig entries (case-insensitive). When null, messages without an @mention will produce an explicit error.
    */
-  defaultAgentName?: string | null
-  description?: string | null
+  defaultAgentName?: string
+  description?: string
   /**
    * Optional external identifier for this namespace, e.g. a federation id from an external system
    */
-  externalId?: string | null
-  id?: string | null
+  externalId?: string
+  id?: string
   /**
    * Maximum number of tool rounds of one agent run in this namespace. Null means inherit from the platform default (agentos.limits.agent-max-iterations). On PUT, null clears an existing override.
    */
-  maxToolRounds?: number | null
+  maxToolRounds?: number
   name: string
   /**
    * Namespace-level default for the run cost threshold, in the platform currency unit. Null means inherit from the platform default. Applies to all root cases in this namespace that do not declare their own threshold; a root case\'s threshold covers its sub-cases.
    */
-  runCostThreshold?: number | null
+  runCostThreshold?: number
   /**
    * Optional absolute path of a directory on the server host that replaces the default directory of the namespace-shared file exchange. Only super-admins may set or change it. Created on first use.
    */
-  sharedExchangePath?: string | null
+  sharedExchangePath?: string
 }
