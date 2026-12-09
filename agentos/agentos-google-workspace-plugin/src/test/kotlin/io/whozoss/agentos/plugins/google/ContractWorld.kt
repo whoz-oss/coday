@@ -15,6 +15,8 @@ internal class GoogleWorld {
     val sharedDrives = linkedSetOf<String>()
     val files = linkedMapOf<String, WorldFile>()
     val messages = linkedMapOf<String, WorldMessage>()
+    /** Drafts already in the mailbox, written by a person: what gmail_draft_list and gmail_draft_read see. */
+    val savedDrafts = linkedMapOf<String, WorldMessage>()
     val events = mutableListOf<WorldEvent>()
 
     /** What the plugin wrote: drafts and events it created. Drive uploads land in [files]. */
@@ -94,6 +96,15 @@ internal class GoogleWorld {
         html: Boolean = false,
         attachment: Boolean = false,
     ): WorldMessage = WorldMessage(id, subject, labels, from, to, body, html, attachment).also { messages[id] = it }
+
+    /** A draft of the connected account, not sent: Gmail gives its message the DRAFT label. */
+    fun savedDraft(
+        id: String,
+        subject: String = "Draft $id",
+        to: String = "someone@example.test",
+        body: String = "Body of $id",
+        labels: List<String> = listOf("DRAFT"),
+    ): WorldMessage = WorldMessage(id, subject, labels, account, to, body, html = false, attachment = false).also { savedDrafts[id] = it }
 
     /** An event; `primary` as [calendarId] is the main calendar of the connected account. */
     fun event(

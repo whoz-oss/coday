@@ -24,7 +24,7 @@ internal class McpEmulator(private val world: GoogleWorld) : McpTransport {
     /** The tools the emulator knows. Any other name is an error of the plugin, not a refusal of Google. */
     val known = setOf(
         "search_files", "get_file_metadata", "download_file_content", "list_events", "get_event", "create_event",
-        "search_threads", "get_thread", "get_message", "create_draft", "get_user_profile",
+        "search_threads", "get_thread", "get_message", "list_drafts", "get_draft", "create_draft", "get_user_profile",
     )
 
     override fun post(body: String, token: String, maxBytes: Long, long: Boolean): GoogleResponse {
@@ -67,6 +67,8 @@ internal class McpEmulator(private val world: GoogleWorld) : McpTransport {
         "get_thread" -> args.path("threadId").asText().let { id -> "gmail.thread:$id" to { thread(id) } }
         "get_message" -> args.path("messageId").asText().let { id -> "gmail.get:$id" to { world.messages[id]?.let { messageJson(it, args.path("messageFormat").asText()) } } }
         "create_draft" -> "gmail.draft" to { createDraft(args) }
+        "list_drafts" -> "gmail.drafts" to { listDrafts(args) }
+        "get_draft" -> args.path("draftId").asText().let { id -> "gmail.draftGet:$id" to { world.savedDrafts[id]?.let { messageJson(it, args.path("messageFormat").asText()) } } }
         else -> "people.profile" to { mapOf("name" to "Connected", "emailAddress" to world.account) }
     }
 
@@ -217,6 +219,16 @@ internal class McpEmulator(private val world: GoogleWorld) : McpTransport {
                 put("attachmentIds", listOf("ATT1"))
                 put("attachments", listOf(mapOf("id" to "ATT1", "filename" to "ATTACHMENT-NAME.pdf", "mimeType" to "application/pdf")))
             }
+        }
+    }
+
+    private fun listDrafts(args: JsonNode): Map<String, Any> {
+        val q = args.path("query").takeIf { it.isTextual }?.textValue()
+        val matching = world.savedDrafts.values.filter { q == null || it.subject.contains(q, ignoreCase = true) || it.body.contains(q, ignoreCase = true) }
+        val (items, next) = page(matching, args.path("pageToken").takeIf { it.isTextual }?.textValue())
+        return buildMap {
+            put("drafts", items.map { mapOf("id" to it.id, "threadId" to it.threadId, "toRecipients" to listOf(it.to)) })
+            next?.let { put("nextPageToken", it) }
         }
     }
 

@@ -140,6 +140,8 @@ abstract class GoogleWorkspaceContract internal constructor(
                 "GW__gmail_search" to (setOf("query") to emptySet<String>()),
                 "GW__gmail_metadata" to (setOf("messageId") to setOf("messageId")),
                 "GW__gmail_read" to (setOf("messageId") to setOf("messageId")),
+                "GW__gmail_draft_list" to (setOf("query") to emptySet<String>()),
+                "GW__gmail_draft_read" to (setOf("draftId") to setOf("draftId")),
                 "GW__gmail_draft_create" to (setOf("to", "cc", "subject", "body") to setOf("to", "subject", "body")),
                 "GW__calendar_event_create" to (setOf("calendarId", "summary", "description", "location", "start", "end", "timeZone", "attendees")
                     to setOf("calendarId", "summary", "start", "end")),
@@ -419,6 +421,41 @@ abstract class GoogleWorkspaceContract internal constructor(
                     Backend.MCP -> json(answer).get("text").textValue() shouldBe "See attached"
                 }
             }
+        }
+
+        // -------------------------------------------------------------------------------------------------------
+        // Gmail: reading drafts
+        // -------------------------------------------------------------------------------------------------------
+
+        "[$backend] gmail_draft_list answers the drafts of the mailbox with their four headers, never their text" {
+            val world = GoogleWorld().apply {
+                savedDraft("d1", "Proposal", body = "SECRET draft text")
+                savedDraft("d2", "Follow-up")
+                message("m1", "A received mail")
+            }
+            val answer = world.call("gmail_draft_list", mailbox)
+            json(answer).get("drafts").map { it.get("id").textValue() } shouldBe listOf("d1", "d2")
+            json(answer).get("drafts").first().get("headers").get("subject").textValue() shouldBe "Proposal"
+            answer.output shouldNotContain "SECRET"
+            answer.output shouldNotContain "m1"
+            json(world.call("gmail_draft_list", mailbox, """{"query":"follow"}""")).get("drafts").map { it.get("id").textValue() } shouldBe listOf("d2")
+        }
+        "[$backend] gmail_draft_read answers the headers and the text of a draft, under its draft ID" {
+            val world = GoogleWorld().apply { savedDraft("d1", "Proposal", to = "client@example.test", body = "Dear client") }
+            val answer = json(world.call("gmail_draft_read", mailbox, """{"draftId":"d1"}"""))
+            answer.get("id").textValue() shouldBe "d1"
+            answer.get("headers").get("subject").textValue() shouldBe "Proposal"
+            answer.get("headers").get("to").textValue() shouldBe "client@example.test"
+            answer.get("text").textValue() shouldBe "Dear client"
+            world.call("gmail_draft_read", mailbox, """{"draftId":"gone"}""").refusedAs("NOT_FOUND")
+        }
+        "[$backend] drafts follow the required labels: a draft without them is neither listed nor read" {
+            val world = GoogleWorld().apply {
+                savedDraft("d1", "Labelled", labels = listOf("DRAFT", "Label_ok"))
+                savedDraft("d2", "SECRET unlabelled", body = "SECRET body")
+            }
+            json(world.call("gmail_draft_list", labelled)).get("drafts").map { it.get("id").textValue() } shouldBe listOf("d1")
+            world.call("gmail_draft_read", labelled, """{"draftId":"d2"}""").refusedAs("POLICY_DENIED")
         }
 
         // -------------------------------------------------------------------------------------------------------

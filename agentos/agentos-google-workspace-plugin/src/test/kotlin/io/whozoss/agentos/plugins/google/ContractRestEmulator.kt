@@ -60,7 +60,13 @@ internal class RestEmulator(private val world: GoogleWorld) : GoogleTransport {
             return "gmail.get:$id" to { message(id, query) }
         }
         if (path == "/gmail/v1/users/me/profile") return "gmail.profile" to { ok(mapOf("emailAddress" to world.account)) }
-        if (path == "/gmail/v1/users/me/drafts") return "gmail.draft" to { draft(request) }
+        if (path == "/gmail/v1/users/me/drafts") {
+            return if (request.method == GoogleMethod.POST) "gmail.draft" to { draft(request) } else "gmail.drafts" to { drafts(query) }
+        }
+        DRAFT.matchEntire(path)?.let { match ->
+            val id = match.groupValues[1]
+            return "gmail.draftGet:$id" to { savedDraft(id, query) }
+        }
         error("RestEmulator: unexpected ${request.method} $path")
     }
 
@@ -243,6 +249,27 @@ internal class RestEmulator(private val world: GoogleWorld) : GoogleTransport {
 
     private fun message(id: String, query: Map<String, String>): GoogleResponse {
         val message = world.messages[id] ?: return NOT_FOUND
+        return ok(messageJson(message, query))
+    }
+
+    private fun drafts(query: Map<String, String>): GoogleResponse {
+        val q = query["q"]
+        val matching = world.savedDrafts.values.filter { q == null || it.subject.contains(q, ignoreCase = true) || it.body.contains(q, ignoreCase = true) }
+        val (items, next) = page(matching, query["pageToken"])
+        return ok(buildMap<String, Any> {
+            put("drafts", items.map { mapOf("id" to it.id, "message" to mapOf("id" to "msg-${it.id}", "threadId" to it.threadId)) })
+            put("resultSizeEstimate", matching.size)
+            next?.let { put("nextPageToken", it) }
+        })
+    }
+
+    /** A draft: its ID, and its message under another ID, as Gmail gives it. */
+    private fun savedDraft(id: String, query: Map<String, String>): GoogleResponse {
+        val message = world.savedDrafts[id] ?: return NOT_FOUND
+        return ok(mapOf("id" to id, "message" to messageJson(message, query) + mapOf("id" to "msg-$id")))
+    }
+
+    private fun messageJson(message: WorldMessage, query: Map<String, String>): Map<String, Any> {
         val headers = listOf(
             mapOf("name" to "Subject", "value" to message.subject),
             mapOf("name" to "From", "value" to message.from),
@@ -268,11 +295,9 @@ internal class RestEmulator(private val world: GoogleWorld) : GoogleTransport {
             )
             else -> mapOf("mimeType" to "text/plain", "headers" to headers, "body" to mapOf("data" to b64(message.body)))
         }
-        return ok(
-            mapOf(
-                "id" to message.id, "threadId" to message.threadId, "labelIds" to message.labels,
-                "snippet" to "SNIPPET-${message.body}", "payload" to payload,
-            ),
+        return mapOf(
+            "id" to message.id, "threadId" to message.threadId, "labelIds" to message.labels,
+            "snippet" to "SNIPPET-${message.body}", "payload" to payload,
         )
     }
 
@@ -305,6 +330,7 @@ internal class RestEmulator(private val world: GoogleWorld) : GoogleTransport {
         val EVENTS = Regex("/calendar/v3/calendars/([^/]+)/events")
         val EVENT = Regex("/calendar/v3/calendars/([^/]+)/events/([^/]+)")
         val MESSAGE = Regex("/gmail/v1/users/me/messages/([^/]+)")
+        val DRAFT = Regex("/gmail/v1/users/me/drafts/([^/]+)")
         const val QUOTED = "'((?:[^'\\\\]|\\\\.)*)'"
         val PARENT = Regex("$QUOTED in parents")
         val MIME = Regex("mimeType = $QUOTED")

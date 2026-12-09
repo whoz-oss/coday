@@ -7,7 +7,8 @@ import io.whozoss.agentos.plugins.google.RestClient
 import io.whozoss.agentos.plugins.google.mcp.McpClient
 
 /**
- * [GmailGateway] over the Gmail MCP server (`search_threads`, `get_thread`, `get_message`, `create_draft`). The address
+ * [GmailGateway] over the Gmail MCP server (`search_threads`, `get_thread`, `get_message`, `list_drafts`, `get_draft`,
+ * `create_draft`). The address
  * of the connected account comes from [account]: the Gmail REST profile, which `gmail.compose` reads, as the MCP
  * servers give it only through the People server and its extra scopes.
  *
@@ -37,8 +38,22 @@ internal class McpGmailGateway(private val gmail: McpClient, private val account
         return Page(ids, RestClient.cursor(page))
     }
 
-    override fun message(id: String, withBody: Boolean): GmailMessage {
-        val node = gmail.call("get_message", nodes.objectNode().put("messageId", id).put("messageFormat", if (withBody) "PLAIN_TEXT" else "MINIMAL"))
+    override fun message(id: String, withBody: Boolean): GmailMessage =
+        parse(gmail.call("get_message", nodes.objectNode().put("messageId", id).put("messageFormat", if (withBody) "PLAIN_TEXT" else "MINIMAL")), withBody)
+
+    override fun drafts(query: String?, cursor: String?): Page<String> {
+        val args = nodes.objectNode().put("pageSize", 50).put("view", "DRAFT_VIEW_METADATA_ONLY")
+        query?.let { args.put("query", it) }
+        cursor?.let { args.put("pageToken", it) }
+        val page = gmail.call("list_drafts", args)
+        return Page(RestClient.objects(page, "drafts").map { RestClient.text(it, "id") }, RestClient.cursor(page))
+    }
+
+    /** `get_draft` answers the fields of `get_message`, its `id` being the draft ID. */
+    override fun draft(id: String, withBody: Boolean): GmailMessage =
+        parse(gmail.call("get_draft", nodes.objectNode().put("draftId", id).put("messageFormat", if (withBody) "PLAIN_TEXT" else "MINIMAL")), withBody)
+
+    private fun parse(node: com.fasterxml.jackson.databind.JsonNode, withBody: Boolean): GmailMessage {
         val headers = linkedMapOf<String, String>()
         RestClient.optionalText(node, "subject")?.takeIf { it.isNotBlank() }?.let { headers["subject"] = it }
         RestClient.optionalText(node, "sender")?.takeIf { it.isNotBlank() }?.let { headers["from"] = it }

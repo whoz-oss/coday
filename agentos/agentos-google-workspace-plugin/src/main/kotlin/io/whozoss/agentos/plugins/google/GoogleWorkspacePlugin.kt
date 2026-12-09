@@ -217,6 +217,8 @@ internal enum class GoogleOperation(val service: GoogleService, val suffix: Stri
     GMAIL_SEARCH(GoogleService.GMAIL, "gmail_search", setOf("query"), emptySet()),
     GMAIL_METADATA(GoogleService.GMAIL, "gmail_metadata", setOf("messageId"), setOf("messageId")),
     GMAIL_READ(GoogleService.GMAIL, "gmail_read", setOf("messageId"), setOf("messageId")),
+    GMAIL_DRAFT_LIST(GoogleService.GMAIL, "gmail_draft_list", setOf("query"), emptySet()),
+    GMAIL_DRAFT_READ(GoogleService.GMAIL, "gmail_draft_read", setOf("draftId"), setOf("draftId")),
     GMAIL_DRAFT_CREATE(GoogleService.GMAIL_DRAFTS, "gmail_draft_create", setOf("to", "cc", "subject", "body"), setOf("to", "subject", "body")),
     CALENDAR_EVENT_CREATE(GoogleService.CALENDAR_WRITE, "calendar_event_create",
         setOf("calendarId", "summary", "description", "location", "start", "end", "timeZone", "attendees"), setOf("calendarId", "summary", "start", "end")),
@@ -278,6 +280,22 @@ internal class GoogleTool(
                 } else {
                     "No download folder is configured: long text is truncated, and binary files (PDF, Office, images...) cannot be read."
                 }
+        GoogleOperation.GMAIL_SEARCH ->
+            "Search the Gmail messages of the connected account, received and sent. query uses the Gmail search syntax: " +
+                "in:sent for the mails sent, in:inbox, from:, to:, subject:, is:unread, newer_than:7d, after:2026/01/31... " +
+                "Without query: every message but spam and trash. Returns id and the subject, from, to and date headers; " +
+                "read the text with gmail_read. For drafts, use gmail_draft_list. A list that hits a limit fails as a whole: narrow it."
+        GoogleOperation.GMAIL_METADATA -> "The subject, from, to and date headers of one Gmail message, received or sent, by messageId."
+        GoogleOperation.GMAIL_READ ->
+            "Read one Gmail message, received or sent, by messageId: its headers and its text. Attachments are never returned; " +
+                "a message whose text this integration cannot read is refused UNSUPPORTED."
+        GoogleOperation.GMAIL_DRAFT_LIST ->
+            "List the Gmail drafts of the connected account (mails not sent yet), optionally filtered by query in the Gmail search " +
+                "syntax (to:, subject:, newer_than:7d...). Returns the draft id and its subject, from, to and date headers; read its " +
+                "text with gmail_draft_read. A list that hits a limit fails as a whole: narrow it."
+        GoogleOperation.GMAIL_DRAFT_READ ->
+            "Read one Gmail draft by draftId (from gmail_draft_list): its headers and its text. Read-only: the draft is neither " +
+                "changed nor sent."
         GoogleOperation.GMAIL_DRAFT_CREATE ->
             "Create a plain-text Gmail DRAFT in the mailbox of the connected account. It is NOT sent and cannot be sent by this tool: " +
                 "tell the user the draft is waiting in Gmail for them to review and send. to and cc are comma-separated email addresses " +

@@ -677,8 +677,8 @@ class GoogleWorkspaceUnitSpec : StringSpec({
     }
     "gmail without required labels reads the whole mailbox, and searches it without a label filter" {
         val config = """{"gmail":{"enabled":true}}"""
-        provider { error("No network") }.provideTools(mapper.readTree(config), "GW", null).size shouldBe 3
-        provider { error("No network") }.provideTools(mapper.readTree("""{"gmail":{"enabled":true,"requiredLabelIds":null}}"""), "GW", null).size shouldBe 3
+        provider { error("No network") }.provideTools(mapper.readTree(config), "GW", null).size shouldBe 5
+        provider { error("No network") }.provideTools(mapper.readTree("""{"gmail":{"enabled":true,"requiredLabelIds":null}}"""), "GW", null).size shouldBe 5
         val queries = mutableListOf<Map<String, String>>()
         val result = call("gmail_search", config, """{"query":"invoice"}""") {
             when (it.path) {
@@ -727,6 +727,31 @@ class GoogleWorkspaceUnitSpec : StringSpec({
         }
         result.errorType shouldBe "UPSTREAM_ERROR"
         result.output.contains("SECRET") shouldBe false
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Configuration refusals
+    // ---------------------------------------------------------------------------------------------------------
+
+    "the gmail tool descriptions point the agent to sent mails and drafts" {
+        val tools = provider { error("No network") }.provideTools(mapper.readTree("""{"gmail":{"enabled":true}}"""), "GW", null)
+        fun description(suffix: String) = tools.single { it.name == "GW__$suffix" }.description
+        description("gmail_search").contains("in:sent") shouldBe true
+        description("gmail_search").contains("gmail_draft_list") shouldBe true
+        description("gmail_draft_list").contains("gmail_draft_read") shouldBe true
+        description("gmail_draft_read").contains("neither changed nor sent") shouldBe true
+    }
+    "gmail drafts are read on the REST drafts routes, by draft ID" {
+        val paths = mutableListOf<String>()
+        val result = call("gmail_draft_read", """{"gmail":{"enabled":true}}""", """{"draftId":"r1"}""") {
+            paths.add(it.path)
+            it.method shouldBe GoogleMethod.GET
+            response("""{"id":"r1","message":{"id":"msg1","labelIds":["DRAFT"],"payload":{"mimeType":"text/plain","body":{"data":"SGVsbG8"},"headers":[{"name":"Subject","value":"Draft"}]}}}""")
+        }
+        result.success shouldBe true
+        result.output.contains("Hello") shouldBe true
+        result.output.contains("msg1") shouldBe false
+        paths shouldBe listOf("/gmail/v1/users/me/drafts/r1", "/gmail/v1/users/me/drafts/r1")
     }
 
     // ---------------------------------------------------------------------------------------------------------

@@ -27,7 +27,7 @@ internal object McpTools {
     val CALENDAR = setOf("list_events", "get_event")
     /** `list_events` reads the owner of the primary calendar for the connected account check. */
     val CALENDAR_WRITE = setOf("create_event", "list_events")
-    val GMAIL = setOf("search_threads", "get_thread", "get_message")
+    val GMAIL = setOf("search_threads", "get_thread", "get_message", "list_drafts", "get_draft")
     val GMAIL_DRAFTS = setOf("create_draft")
     /** Tools that write, send or share. Never in a list above; checked again on every call as a second barrier. */
     val FORBIDDEN = setOf(

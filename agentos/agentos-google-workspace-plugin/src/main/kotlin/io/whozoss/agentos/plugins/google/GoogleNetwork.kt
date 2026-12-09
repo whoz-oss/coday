@@ -40,7 +40,7 @@ internal class GoogleHttpTransport(private val client: okhttp3.OkHttpClient, pri
         const val METADATA_TIMEOUT_SECONDS = 20L
         const val CONTENT_TIMEOUT_SECONDS = 120L
         const val ID = "[A-Za-z0-9_@.+-]{1,254}"
-        val READ_ROUTES = Regex("/drive/v3/files(?:/$ID(?:/export)?)?|/calendar/v3/calendars/$ID/events(?:/$ID)?|/gmail/v1/users/me/(?:profile|messages(?:/$ID)?)")
+        val READ_ROUTES = Regex("/drive/v3/files(?:/$ID(?:/export)?)?|/calendar/v3/calendars/$ID/events(?:/$ID)?|/gmail/v1/users/me/(?:profile|messages(?:/$ID)?|drafts(?:/$ID)?)")
         val WRITE_ROUTES = Regex("/gmail/v1/users/me/drafts|/calendar/v3/calendars/$ID/events")
         val UPLOAD_CREATE_ROUTES = Regex("/upload/drive/v3/files")
         val UPLOAD_UPDATE_ROUTES = Regex("/upload/drive/v3/files/$ID")

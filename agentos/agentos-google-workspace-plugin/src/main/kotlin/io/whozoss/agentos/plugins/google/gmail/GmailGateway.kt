@@ -35,6 +35,12 @@ internal interface GmailGateway {
 
     fun message(id: String, withBody: Boolean): GmailMessage
 
+    /** One page of the IDs of the drafts matching [query]. Drafts have no label filter at Google's side. */
+    fun drafts(query: String?, cursor: String?): Page<String>
+
+    /** A draft as a [GmailMessage] whose ID is the draft ID, with the live labels and headers of its message. */
+    fun draft(id: String, withBody: Boolean): GmailMessage
+
     /** Creates a plain-text draft, never sent; answers its ID. The addresses and the subject were checked by the policy. */
     fun createDraft(to: List<String>, cc: List<String>, subject: String, body: String): String
 

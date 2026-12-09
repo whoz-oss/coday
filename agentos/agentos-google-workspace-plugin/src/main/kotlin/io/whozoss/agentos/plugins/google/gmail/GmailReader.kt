@@ -6,6 +6,7 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.GoogleOperation
 import io.whozoss.agentos.plugins.google.GooglePolicy
 import io.whozoss.agentos.plugins.google.ListBudget
+import io.whozoss.agentos.plugins.google.Page
 import io.whozoss.agentos.plugins.google.Paging
 import io.whozoss.agentos.plugins.google.Refusal
 import io.whozoss.agentos.plugins.google.requireGoverned
@@ -15,15 +16,18 @@ import io.whozoss.agentos.plugins.google.requireGoverned
  * carries all of them, checked on the live message at every access. None listed: every message of the connected
  * mailbox is readable. Labels are user-mutable, so they are a filter and not a confidentiality boundary.
  *
- * A search keeps the messages whose live labels pass; a lookup that fails otherwise fails the whole search. A read
- * fetches the message twice and refuses it if it changed in between.
+ * Drafts follow the same policy: a draft is readable only if its message carries every required label.
+ *
+ * A list keeps the messages (or drafts) whose live labels pass; a lookup that fails otherwise fails the whole list.
+ * A read fetches the message twice and refuses it if it changed in between.
  */
 internal class GmailReader(private val policy: GooglePolicy, private val gmail: GmailGateway) {
     private val mapper = jacksonObjectMapper()
 
-    private fun message(id: String, withBody: Boolean): GmailMessage {
+    /** A message or a draft, fetched by [fetch] under [id], readable only with every required label. */
+    private fun governed(id: String, fetch: (String) -> GmailMessage): GmailMessage {
         GooglePolicy.id(id)
-        val message = gmail.message(id, withBody)
+        val message = fetch(id)
         requireGoverned(message.id == id, "UPSTREAM_ERROR")
         requireGoverned(message.labels.containsAll(policy.labels))
         return message
@@ -34,32 +38,41 @@ internal class GmailReader(private val policy: GooglePolicy, private val gmail: 
         node.set<JsonNode>("headers", mapper.createObjectNode().apply { message.headers.forEach { (name, value) -> put(name, value) } })
     }
 
+    /** Every page of [page], then the metadata of each candidate that passes the policy, under [key]. */
+    private fun list(key: String, page: (String?) -> Page<String>, fetch: (String) -> GmailMessage): JsonNode {
+        val candidates = Paging.collect(ListBudget(policy.maxPages, policy.maxItems), fetch = page)
+        val selected = candidates.distinct().mapNotNull { id ->
+            try {
+                metadata(governed(id, fetch))
+            } catch (e: Refusal) {
+                if (e.code == "POLICY_DENIED") null else throw e
+            }
+        }
+        return mapper.createObjectNode().set<JsonNode>(key, mapper.valueToTree(selected))
+    }
+
+    private fun read(id: String, fetch: (String) -> GmailMessage): JsonNode {
+        val before = governed(id, fetch)
+        val text = (before.body as? GmailBody.Text)?.text
+            ?: throw Refusal("UNSUPPORTED", reason = "this message has no plain-text body this integration may read")
+        requireGoverned(text.length <= policy.maxOutputChars / 2, "LIMIT_EXCEEDED")
+        val after = governed(id, fetch)
+        requireGoverned(before == after, "UPSTREAM_ERROR")
+        return metadata(before).put("text", text)
+    }
+
     fun execute(operation: GoogleOperation, args: JsonNode): JsonNode = when (operation) {
         GoogleOperation.GMAIL_SEARCH -> {
             val query = args.get("query")?.textValue()
-            val candidates = Paging.collect<String>(ListBudget(policy.maxPages, policy.maxItems)) { cursor ->
-                gmail.search(query, policy.labels.firstOrNull(), cursor)
-            }
-            val selected = candidates.distinct().mapNotNull { id ->
-                try {
-                    metadata(message(id, false))
-                } catch (e: Refusal) {
-                    if (e.code == "POLICY_DENIED") null else throw e
-                }
-            }
-            mapper.createObjectNode().set<JsonNode>("messages", mapper.valueToTree(selected))
+            list("messages", { cursor -> gmail.search(query, policy.labels.firstOrNull(), cursor) }) { gmail.message(it, false) }
         }
-        GoogleOperation.GMAIL_METADATA -> metadata(message(args.get("messageId").textValue(), false))
-        GoogleOperation.GMAIL_READ -> {
-            val id = args.get("messageId").textValue()
-            val before = message(id, true)
-            val text = (before.body as? GmailBody.Text)?.text
-                ?: throw Refusal("UNSUPPORTED", reason = "this message has no plain-text body this integration may read")
-            requireGoverned(text.length <= policy.maxOutputChars / 2, "LIMIT_EXCEEDED")
-            val after = message(id, true)
-            requireGoverned(before == after, "UPSTREAM_ERROR")
-            metadata(before).put("text", text)
+        GoogleOperation.GMAIL_METADATA -> metadata(governed(args.get("messageId").textValue()) { gmail.message(it, false) })
+        GoogleOperation.GMAIL_READ -> read(args.get("messageId").textValue()) { gmail.message(it, true) }
+        GoogleOperation.GMAIL_DRAFT_LIST -> {
+            val query = args.get("query")?.textValue()
+            list("drafts", { cursor -> gmail.drafts(query, cursor) }) { gmail.draft(it, false) }
         }
+        GoogleOperation.GMAIL_DRAFT_READ -> read(args.get("draftId").textValue()) { gmail.draft(it, true) }
         else -> throw Refusal("UNSUPPORTED")
     }
 }

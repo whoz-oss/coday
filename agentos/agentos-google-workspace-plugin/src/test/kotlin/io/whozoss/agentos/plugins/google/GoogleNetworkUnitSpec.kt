@@ -57,8 +57,8 @@ class GoogleNetworkUnitSpec : StringSpec({
             ).forEach { path ->
                 shouldThrow<Refusal> { transport.send(GoogleRequest(path, method = GoogleMethod.POST, jsonBody = "{}"), "synthetic-token") }.code shouldBe "UNSUPPORTED"
             }
-            // A write route is not readable, and a write never goes without its body nor as a file download.
-            shouldThrow<Refusal> { transport.send(GoogleRequest("/gmail/v1/users/me/drafts"), "synthetic-token") }.code shouldBe "UNSUPPORTED"
+            // A write route is readable only as the drafts list, and a write never goes without its body nor as a file download.
+            shouldThrow<Refusal> { transport.send(GoogleRequest("/gmail/v1/users/me/drafts/d1/send"), "synthetic-token") }.code shouldBe "UNSUPPORTED"
             shouldThrow<Refusal> { transport.send(GoogleRequest("/gmail/v1/users/me/drafts", method = GoogleMethod.POST), "synthetic-token") }.code shouldBe "UNSUPPORTED"
             shouldThrow<Refusal> { transport.send(GoogleRequest("/drive/v3/files/good", jsonBody = "{}"), "synthetic-token") }.code shouldBe "UNSUPPORTED"
             shouldThrow<Refusal> {

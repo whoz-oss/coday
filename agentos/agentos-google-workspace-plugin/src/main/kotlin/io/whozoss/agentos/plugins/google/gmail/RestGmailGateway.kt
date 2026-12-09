@@ -31,6 +31,30 @@ internal class RestGmailGateway(private val rest: RestClient) : GmailGateway {
             "format" to if (withBody) "full" else "metadata",
             "fields" to if (withBody) "id,labelIds,payload" else "id,labelIds,payload(headers)",
         ))
+        return parse(RestClient.text(node, "id"), node, withBody)
+    }
+
+    override fun drafts(query: String?, cursor: String?): Page<String> {
+        val parameters = mapOf("maxResults" to "100", "fields" to "nextPageToken,drafts(id)") +
+            (query?.let { mapOf("q" to it) } ?: emptyMap()) +
+            (cursor?.let { mapOf("pageToken" to it) } ?: emptyMap())
+        val page = rest.get("/gmail/v1/users/me/drafts", parameters)
+        return Page(RestClient.objects(page, "drafts").map { RestClient.text(it, "id") }, RestClient.cursor(page))
+    }
+
+    /** A draft is its ID and one message: the labels, headers and body are those of that message. */
+    override fun draft(id: String, withBody: Boolean): GmailMessage {
+        val node = rest.get("/gmail/v1/users/me/drafts/$id", mapOf(
+            "format" to if (withBody) "full" else "metadata",
+            "fields" to if (withBody) "id,message(labelIds,payload)" else "id,message(labelIds,payload(headers))",
+        ))
+        val message = node.get("message")
+        requireGoverned(message != null && message.isObject, "UPSTREAM_ERROR")
+        return parse(RestClient.text(node, "id"), message!!, withBody)
+    }
+
+    /** The labels, the visible headers and, when asked for, the body of the message [node], under [id]. */
+    private fun parse(id: String, node: com.fasterxml.jackson.databind.JsonNode, withBody: Boolean): GmailMessage {
         val labels = node.get("labelIds")
         requireGoverned(labels != null && labels.isArray && labels.all { it.isTextual }, "UPSTREAM_ERROR")
         val payload = node.get("payload")
@@ -47,7 +71,7 @@ internal class RestGmailGateway(private val rest: RestClient) : GmailGateway {
         } else {
             GmailBody.Unreadable
         }
-        return GmailMessage(RestClient.text(node, "id"), labels!!.map { it.textValue() }, headers, body)
+        return GmailMessage(id, labels!!.map { it.textValue() }, headers, body)
     }
 
     override fun createDraft(to: List<String>, cc: List<String>, subject: String, body: String): String {
