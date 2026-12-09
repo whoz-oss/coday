@@ -1,8 +1,6 @@
 package io.whozoss.agentos.workflow
 
-import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.casePlugin.CaseStarterOutput
 import io.whozoss.agentos.casePlugin.CaseStarterRefusal
 import io.whozoss.agentos.casePlugin.FreeCaseStarterForUserTool
@@ -12,8 +10,8 @@ import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.util.coRunCatching
 import io.whozoss.agentos.util.tak
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.takeWhile
@@ -36,16 +34,9 @@ import java.util.UUID
  *    search whose results it could not use. Whether the triggering user is an ADMIN of the namespace is not
  *    checked here: a loop whose end users are all the triggering user does not need it. Without it, every
  *    other end user is refused by the tool (`FORBIDDEN`) and counted as failed.
- * 3. SEARCH: a self-contained step that drains the pages of the Search tool and hands ACT ONE complete list. The tool
- *    is first called with [AgentLoopSearch.params]; each next page is requested by sending the cursor of the previous
- *    response back as the [SearchResult.NEXT_PARAM] param, the other params being preserved. Each output is parsed as
- *    [SearchResult]. Entities are deduplicated by `entityId` as they are collected (a tool ignoring the cursor, or a
- *    dataset shifting between calls, must not start two cases for the same entity). Fetching stops when the cursor is
- *    null or blank, when [LimitsConfigProperties.agentLoopMaxItems] distinct items are collected, when
- *    [LimitsConfigProperties.agentLoopMaxPages] pages are fetched, when a cursor repeats one already followed (a
- *    `next` set in the payload params counts as followed), or when the run is interrupted. Any page failing
- *    aborts the run: nothing has been acted on yet, so it is clean. Why it stopped is reported as
- *    [LoopRunOutcome.Completed.searchStop]. ACT is blind to pagination: it consumes the collected list.
+ * 3. SEARCH, delegated to [SearchStep]: drains the pages of the search tool and hands ACT one complete, deduplicated
+ *    list. Any page failing aborts the run; why the search stopped is reported as
+ *    [LoopRunOutcome.Completed.searchStop].
  * 4. ACT, once the search is complete, for at most [LimitsConfigProperties.agentLoopMaxItems] entities:
  *    a. resolve the end-user via [UserService.findByExternalId] — skip if unknown;
  *    b. call the `FreeCaseStarterForUser` tool, **as the triggering user**, naming the end-user as the target and handing the
@@ -80,6 +71,8 @@ class LoopWorkflowRunnerService(
     private val userService: UserService,
     private val limitsConfig: LimitsConfigProperties,
 ) {
+    private val searchStep = SearchStep(objectMapper = objectMapper, limitsConfig = limitsConfig)
+
     suspend fun run(
         payload: AgentLoopPayload,
         context: LoopRunContext,
@@ -92,9 +85,17 @@ class LoopWorkflowRunnerService(
             triggerUser == null -> LoopRunOutcome.Aborted("An AgentLoop must be triggered by an identified user.")
             starterTool == null -> LoopRunOutcome.Aborted(starterUnavailableReason(context, starterMatches))
             else ->
-                when (val searchOutcome = search(payload, context, triggerUser, shouldContinue)) {
-                    is CollectOutcome.Failure -> LoopRunOutcome.Aborted(searchOutcome.reason)
-                    is CollectOutcome.Success ->
+                when (
+                    val searchOutcome =
+                        searchStep.run(
+                            search = payload.search,
+                            context = context,
+                            toolContext = toolContext(context = context, triggerUser = triggerUser),
+                            shouldContinue = shouldContinue,
+                        )
+                ) {
+                    is SearchStepOutcome.Failure -> LoopRunOutcome.Aborted(searchOutcome.reason)
+                    is SearchStepOutcome.Success ->
                         actOnAll(
                             search = searchOutcome.search,
                             searchStop = searchOutcome.stop,
@@ -174,172 +175,6 @@ class LoopWorkflowRunnerService(
     }
 
     /**
-     * Executes the SEARCH phase: invokes the configured tool page after page and collects the distinct items of all the
-     * pages fetched into one [SearchState]. See the class documentation for the stop conditions.
-     *
-     * The tool is found with [lookupTool], like `FreeCaseStarterForUser`: a payload can say `searchAgentUsers`
-     * whatever the name of the integration config that provides it. When several tools match, the search is refused
-     * as ambiguous, with their names: the payload must then use the prefixed name.
-     *
-     * **Whoz-specific coupling (V0):** [SearchResult], [SearchResultItem], and the
-     * structured-output contract assumed here are tightly coupled to the Whoz Search tool
-     * response schema. This method should be generalised once a stable cross-tool contract
-     * exists (tracked in TODO: extract search-result contract to SDK).
-     */
-    private suspend fun search(
-        payload: AgentLoopPayload,
-        context: LoopRunContext,
-        triggerUser: User,
-        shouldContinue: () -> Boolean,
-    ): CollectOutcome {
-        val toolName = payload.search.tool
-        val matches = lookupTool(context.tools, toolName)
-        val searchTool = matches.singleOrNull()
-        val params = payload.search.params
-        return when {
-            searchTool == null ->
-                CollectOutcome.Failure(
-                    if (matches.isEmpty()) {
-                        "Search tool '$toolName' is not available to agent '${context.agentName}' " +
-                            "(available: ${context.tools.map { it.name }}). Check the agent integrations."
-                    } else {
-                        "Search tool '$toolName' is ambiguous: ${matches.map { it.name }}. Use its prefixed name."
-                    },
-                )
-            // The pages after the first carry the cursor in a copy of the params, which must therefore be an object
-            // (or absent). Checked up front: no point fetching a first page we could not follow.
-            !params.isAbsent() && params !is ObjectNode ->
-                CollectOutcome.Failure(
-                    "Search params of '$toolName' must be a JSON object to follow pagination, got ${params?.nodeType}.",
-                )
-            else -> {
-                val toolContext = toolContext(context = context, triggerUser = triggerUser)
-                collectPages(
-                    fetcher =
-                        PageFetcher(toolName = toolName, context = context, shouldContinue = shouldContinue) { cursor ->
-                            searchPage(searchTool, toolName, pageParamsJson(params, cursor), toolContext, context)
-                        },
-                    // A cursor set in the payload is followed by the first page: seeing it again is a repeat.
-                    state = SearchState(seenCursors = setOfNotNull(params.cursor())),
-                    cursor = null,
-                )
-            }
-        }
-    }
-
-    /**
-     * Fetches the page at [cursor], adds its new entities to [state], and follows the next cursor until [stopReason]
-     * gives a reason to stop. Recursive, with a depth bounded by [LimitsConfigProperties.agentLoopMaxPages].
-     */
-    private suspend fun collectPages(
-        fetcher: PageFetcher,
-        state: SearchState,
-        cursor: String?,
-    ): CollectOutcome =
-        when (val outcome = fetcher.fetch(cursor)) {
-            is PageOutcome.Failure ->
-                CollectOutcome.Failure(if (state.pages == 0) outcome.reason else "Page ${state.pages + 1}: ${outcome.reason}")
-            is PageOutcome.Success -> {
-                val updated = state.withPage(outcome.result, followedCursor = cursor)
-                val next = outcome.result.metadata?.next?.takeIf { it.isNotBlank() }
-                stopReason(updated, next, fetcher.shouldContinue)
-                    ?.let { stop -> CollectOutcome.Success(updated, stop).also { logStop(fetcher, updated, stop, next) } }
-                    ?: collectPages(fetcher, updated, next)
-            }
-        }
-
-    /** Why the search must stop after [state], given the [next] cursor; null to follow it. */
-    private fun stopReason(
-        state: SearchState,
-        next: String?,
-        shouldContinue: () -> Boolean,
-    ): SearchStop? =
-        when {
-            next == null -> SearchStop.EXHAUSTED
-            state.items.size >= limitsConfig.agentLoopMaxItems -> SearchStop.MAX_ITEMS
-            state.pages >= limitsConfig.agentLoopMaxPages -> SearchStop.MAX_PAGES
-            next in state.seenCursors -> SearchStop.REPEATED_CURSOR
-            !shouldContinue() -> SearchStop.INTERRUPTED
-            else -> null
-        }
-
-    private fun logStop(
-        fetcher: PageFetcher,
-        state: SearchState,
-        stop: SearchStop,
-        next: String?,
-    ) {
-        if (stop == SearchStop.REPEATED_CURSOR) {
-            logger.warn {
-                "[LoopWorkflowRunner] Search tool '${fetcher.toolName}' returned the cursor '$next' twice, " +
-                    "stopping after ${state.pages} page(s) (caseId=${fetcher.context.caseId})"
-            }
-        }
-        if (state.duplicates > 0) {
-            logger.warn {
-                "[LoopWorkflowRunner] Search tool '${fetcher.toolName}' returned ${state.duplicates} duplicate entity/entities, " +
-                    "ignored (caseId=${fetcher.context.caseId})"
-            }
-        }
-    }
-
-    /** The first page is requested with the params of the payload as they are; the next ones with a copy carrying the cursor. */
-    private fun pageParamsJson(
-        params: JsonNode?,
-        cursor: String?,
-    ): String =
-        objectMapper.writeValueAsString(
-            if (cursor == null) {
-                params
-            } else {
-                ((params as? ObjectNode)?.deepCopy() ?: objectMapper.createObjectNode()).put(SearchResult.NEXT_PARAM, cursor)
-            },
-        )
-
-    /** One call of the search tool, its output parsed as a [SearchResult]. */
-    private suspend fun searchPage(
-        searchTool: StandardTool<*>,
-        toolName: String,
-        paramsJson: String,
-        toolContext: ToolContext,
-        context: LoopRunContext,
-    ): PageOutcome {
-        logger.debug { "[LoopWorkflowRunner] Search params JSON: $paramsJson" }
-        return try {
-            parsePage(searchTool.executeWithJson(paramsJson, toolContext), toolName, context)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.error(e) { "[LoopWorkflowRunner] Search tool '$toolName' threw (caseId=${context.caseId})" }
-            PageOutcome.Failure("Search tool '$toolName' failed: ${e.message}")
-        }
-    }
-
-    private fun parsePage(
-        result: ToolExecutionResult,
-        toolName: String,
-        context: LoopRunContext,
-    ): PageOutcome {
-        val structured = result.structuredOutput
-        return when {
-            !result.success -> PageOutcome.Failure("Search tool '$toolName' returned a failure: ${result.output}")
-            structured == null -> {
-                logger.warn { "[LoopWorkflowRunner] Search tool '$toolName' returned no structured output. Raw output: ${result.output}" }
-                PageOutcome.Failure(
-                    "Search tool '$toolName' returned no structured output. Check the tool's outputSchema(). Raw output: ${result.output}",
-                )
-            }
-            else ->
-                try {
-                    PageOutcome.Success(objectMapper.treeToValue(structured, SearchResult::class.java))
-                } catch (e: Exception) {
-                    logger.error(e) { "[LoopWorkflowRunner] Unparseable SearchResult from '$toolName' (caseId=${context.caseId})" }
-                    PageOutcome.Failure("Search tool '$toolName' output does not match the expected format: ${e.message}")
-                }
-        }
-    }
-
-    /**
      * The context every tool of the loop is called with: the triggering user, in the loop's namespace, with the
      * loop's own case events, from which `FreeCaseStarter` reads the case to record as the origin of the cases it starts.
      */
@@ -361,12 +196,12 @@ class LoopWorkflowRunnerService(
         triggerUser: User,
         starterTool: StandardTool<*>,
     ): ItemOutcome {
-        val userExternalId = item.targets?.firstOrNull { it.entityType.equals("User", ignoreCase = true) }?.entityId
+        val userExternalId = item.targets?.firstOrNull { it.entityType.equals(USER_TARGET_TYPE, ignoreCase = true) }?.entityId
         val endUser = userExternalId?.let { userService.findByExternalId(it) }
         return when {
             userExternalId == null -> {
                 logger.warn {
-                    "[LoopWorkflowRunner] No target with entityType='User' found for entity='${item.entityId}' " +
+                    "[LoopWorkflowRunner] No target with entityType='$USER_TARGET_TYPE' found for entity='${item.entityId}' " +
                         "(available targets: ${item.targets?.map { "${it.entityType}:${it.entityId}" }}) — skipping"
                 }
                 ItemOutcome.UnknownUser
@@ -387,7 +222,7 @@ class LoopWorkflowRunnerService(
         triggerUser: User,
         starterTool: StandardTool<*>,
     ): ItemOutcome =
-        try {
+        coRunCatching {
             // Only the entity travels as the context of the new case: the end-user's own context (provider,
             // preferred language) is resolved by FreeCaseStarter, which fails the start if it cannot be.
             val input =
@@ -397,18 +232,17 @@ class LoopWorkflowRunnerService(
                     userId = endUser.metadata.id.toString(),
                     sessionContext = activeContextOf(item),
                 )
-            val result =
-                starterTool.executeWithJson(
-                    objectMapper.writeValueAsString(input),
-                    toolContext(context = context, triggerUser = triggerUser),
-                )
-            startOutcome(result = result, item = item, context = context)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.error(e) { "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' threw for entity '${item.entityId}'" }
-            ItemOutcome.Failed
-        }
+            starterTool.executeWithJson(
+                objectMapper.writeValueAsString(input),
+                toolContext(context = context, triggerUser = triggerUser),
+            )
+        }.fold(
+            onSuccess = { startOutcome(result = it, item = item, context = context) },
+            onFailure = { e ->
+                logger.error(e) { "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' threw for entity '${item.entityId}'" }
+                ItemOutcome.Failed
+            },
+        )
 
     /**
      * What a `FreeCaseStarter` result means for the loop. A refusal because the agent is not deployed to the end user
@@ -469,67 +303,6 @@ class LoopWorkflowRunnerService(
         data object Failed : ItemOutcome
     }
 
-    /**
-     * What the SEARCH step accumulates page after page, then hands to ACT: the distinct items of all the pages fetched
-     * (untrimmed), and what is needed to decide whether to fetch the next one.
-     *
-     * @param entityIds   Ids of [items], to drop an entity returned again by a later page (or twice by the same one).
-     * @param duplicates  Entities dropped that way.
-     * @param seenCursors Cursors already followed, to detect a tool going round in circles.
-     */
-    private data class SearchState(
-        val items: List<SearchResultItem> = emptyList(),
-        val entityIds: Set<String> = emptySet(),
-        val pages: Int = 0,
-        val totalCount: Long? = null,
-        val duplicates: Int = 0,
-        val seenCursors: Set<String> = emptySet(),
-    ) {
-        fun withPage(
-            page: SearchResult,
-            followedCursor: String?,
-        ): SearchState {
-            val fresh = page.data.distinctBy { it.entityId }.filterNot { it.entityId in entityIds }
-            return copy(
-                items = items + fresh,
-                entityIds = entityIds + fresh.map { it.entityId },
-                pages = pages + 1,
-                totalCount = page.metadata?.totalCount ?: totalCount,
-                duplicates = duplicates + page.data.size - fresh.size,
-                seenCursors = seenCursors + listOfNotNull(followedCursor),
-            )
-        }
-    }
-
-    /** How the SEARCH step fetches a page, and what it needs to log and to check for interruption. */
-    private class PageFetcher(
-        val toolName: String,
-        val context: LoopRunContext,
-        val shouldContinue: () -> Boolean,
-        val fetch: suspend (cursor: String?) -> PageOutcome,
-    )
-
-    private sealed interface CollectOutcome {
-        data class Success(
-            val search: SearchState,
-            val stop: SearchStop,
-        ) : CollectOutcome
-
-        data class Failure(
-            val reason: String,
-        ) : CollectOutcome
-    }
-
-    private sealed interface PageOutcome {
-        data class Success(
-            val result: SearchResult,
-        ) : PageOutcome
-
-        data class Failure(
-            val reason: String,
-        ) : PageOutcome
-    }
-
     companion object : KLogging()
 }
 
@@ -544,16 +317,11 @@ internal fun lookupTool(
     name: String,
 ): List<StandardTool<*>> = tools.filter { it.name == name }.ifEmpty { tools.filter { it.name.endsWith("__$name") } }
 
-/** Params left out of the payload: the first page is then requested without any. */
-private fun JsonNode?.isAbsent(): Boolean = this == null || isNull || isMissingNode
-
-/** The cursor the payload params already carry, if any. */
-private fun JsonNode?.cursor(): String? =
-    this
-        ?.get(SearchResult.NEXT_PARAM)
-        ?.takeIf { it.isTextual }
-        ?.asText()
-        ?.takeIf { it.isNotBlank() }
+/**
+ * The `entityType` of the search hit target that designates the end user, whose `entityId` is their external id.
+ * Like [SearchResult], this is the loop's own coupling to the Whoz search tools (V0).
+ */
+private const val USER_TARGET_TYPE = "User"
 
 /**
  * Keys of the `activeContext` the loop hands to `FreeCaseStarter`: the Whoz UI's format for "the entities the
