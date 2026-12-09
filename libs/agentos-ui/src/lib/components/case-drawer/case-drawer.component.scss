@@ -255,9 +255,13 @@
     align-items: center;
     margin: 1px 8px;
     width: calc(100% - 16px);
+    // Geometry of the start of the row, overridden as a whole by the mobile drawer
+    --case-row-start: 3px; // left padding before the lead at depth 0
+    --case-row-indent: 6px; // per depth level
+    --case-toggle-footprint: 10px; // x taken by the chevron before the glyph column; a leaf pads by it instead
     padding: 8px 9px;
-    padding-left: calc(9px + var(--depth, 0) * 1.25rem);
-    gap: 9px;
+    padding-left: calc(var(--case-row-start) + var(--depth, 0) * var(--case-row-indent));
+    gap: 6px;
     color: var(--color-text);
     border: 1px solid transparent;
     background: transparent;
@@ -268,6 +272,14 @@
       border-color 100ms,
       color 100ms;
     box-sizing: border-box;
+
+    // A leaf has no chevron: the room of the chevron goes into the padding so titles of one depth line up.
+    // Declared after the base padding-left (same specificity) so it wins.
+    &--leaf {
+      padding-left: calc(
+        var(--case-row-start) + var(--case-toggle-footprint) + var(--depth, 0) * var(--case-row-indent)
+      );
+    }
 
     &:hover {
       background: color-mix(in srgb, var(--color-text) 6%, transparent);
@@ -288,28 +300,43 @@
     }
   }
 
-  // Toggle button for parent cases with children
-  // Toggle of a parent, or the empty slot of a leaf: same box, so titles at one depth start at the same x.
-  &__toggle,
-  &__toggle-slot {
-    flex: none;
-    width: 20px;
-    height: 20px;
-  }
-
+  // Toggle button for parent cases with children (a leaf has none, no placeholder)
   &__toggle {
     @include ds.button-reset;
 
+    position: relative; // anchor of the enlarged hit area
+    flex: none;
     display: grid;
     place-items: center;
+    width: 10px;
+    height: 16px;
+    margin-right: -6px; // cancels the row gap: chevron (10) and glyph column touch, footprint is 10px
     color: var(--color-neutral-500);
+
+    // Hit area larger than the 10px drawing, out of flow: over the indent on the left, the row padding above/below.
+    &::before {
+      content: '';
+      position: absolute;
+      inset: -8px -2px -8px -6px;
+    }
 
     &:hover {
       color: var(--color-text);
     }
+
+    &:focus-visible {
+      @include ds.focus-ring;
+    }
   }
 
-  // Glyph rendered by <agentos-case-status-glyph>
+  // Glyph column rendered next to the toggle: always reserved, holds <agentos-case-status-glyph> unless IDLE
+  &__glyph-slot {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    display: grid;
+    place-items: center;
+  }
 
   // Clickable title button
   &__select {
@@ -511,17 +538,25 @@
     padding-block: 0;
     padding-right: 0;
     gap: 6px;
+    // Same geometry as before the compact desktop lead: 9px start, 1.25rem indent, 44px chevron target
+    --case-row-start: 9px;
+    --case-row-indent: 1.25rem;
+    --case-toggle-footprint: 32px; // 44 - 12 - 6 (toggle margins) + 6 (gap)
   }
 
   .case-tree-node__select {
     align-self: stretch;
   }
 
-  .case-tree-node__toggle,
-  .case-tree-node__toggle-slot {
+  .case-tree-node__toggle {
     width: 44px;
     height: 44px;
     margin-inline: -12px -6px;
+
+    // The 44px box is the target: an extended one would bleed into the next row
+    &::before {
+      content: none;
+    }
   }
 
   .case-tree-node__toggle svg {
