@@ -32,6 +32,7 @@ import io.whozoss.agentos.workflow.AgentLoopPayload
 import io.whozoss.agentos.workflow.LoopRunContext
 import io.whozoss.agentos.workflow.LoopRunOutcome
 import io.whozoss.agentos.workflow.LoopWorkflowRunnerService
+import io.whozoss.agentos.workflow.SearchStop
 import kotlinx.coroutines.flow.toList
 import java.util.UUID
 
@@ -70,7 +71,8 @@ class AgentLoopUnitSpec :
                 returned = 1,
                 pages = 1,
                 totalCount = 1,
-                hasMorePages = false,
+                searchStop = SearchStop.EXHAUSTED,
+                duplicates = 0,
                 startedCaseIds = listOf(UUID.randomUUID()),
                 unknownUser = 0,
                 noAgentAccess = 0,

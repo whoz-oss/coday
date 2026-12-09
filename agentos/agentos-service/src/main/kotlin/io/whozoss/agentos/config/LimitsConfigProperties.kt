@@ -35,6 +35,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * Override with environment variables (Spring Boot relaxed binding):
  * - `AGENTOS_LIMITS_CASE_MAX_ITERATIONS`  (default: 100)
  * - `AGENTOS_LIMITS_AGENT_MAX_ITERATIONS` (default: 20)
+ * - `AGENTOS_LIMITS_AGENT_LOOP_MAX_ITEMS` (default: 50)
+ * - `AGENTOS_LIMITS_AGENT_LOOP_MAX_PAGES` (default: 20)
  * - `AGENTOS_LIMITS_RUN_COST_THRESHOLD`   (default: unset)
  *
  * Example (`application.yml`):

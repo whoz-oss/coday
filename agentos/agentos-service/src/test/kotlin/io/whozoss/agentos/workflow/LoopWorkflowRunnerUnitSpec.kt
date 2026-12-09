@@ -3,6 +3,7 @@ package io.whozoss.agentos.workflow
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -23,6 +24,7 @@ import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
 /**
@@ -612,9 +614,9 @@ class LoopWorkflowRunnerUnitSpec :
             val outcome = f.run(searchTool(emptyList(), next = "cursor-2")).shouldBeInstanceOf<LoopRunOutcome.Completed>()
 
             outcome.hasMorePages shouldBe true
+            outcome.searchStop shouldBe SearchStop.MAX_PAGES
             outcome.pages shouldBe 1
-            outcome.summary() shouldContain "More results exist beyond what was fetched"
-            outcome.summary() shouldContain "maxPages=1"
+            outcome.summary() shouldContain "limit of 1 page(s) per run"
         }
 
         // -------------------------------------------------------------------------
@@ -641,6 +643,7 @@ class LoopWorkflowRunnerUnitSpec :
             outcome.returned shouldBe 4
             outcome.started shouldBe 4
             outcome.hasMorePages shouldBe false
+            outcome.searchStop shouldBe SearchStop.EXHAUSTED
             outcome.totalCount shouldBe 100L
             f.calls.map { it.context["activeContext"].single()["data"]["id"].asText() } shouldBe
                 listOf("task-a", "task-b", "task-c", "task-d")
@@ -688,7 +691,8 @@ class LoopWorkflowRunnerUnitSpec :
             outcome.returned shouldBe 4
             outcome.started shouldBe 3
             outcome.overLimit shouldBe 1
-            outcome.hasMorePages shouldBe true
+            outcome.searchStop shouldBe SearchStop.MAX_ITEMS
+            outcome.summary() shouldContain "limit of 3 entities per run"
             verify(exactly = 0) { f.userService.findByExternalId("d") }
         }
 
@@ -708,8 +712,8 @@ class LoopWorkflowRunnerUnitSpec :
             received.size shouldBe 2
             outcome.pages shouldBe 2
             outcome.started shouldBe 2
-            outcome.hasMorePages shouldBe true
-            outcome.summary() shouldContain "maxPages=2"
+            outcome.searchStop shouldBe SearchStop.MAX_PAGES
+            outcome.summary() shouldContain "limit of 2 page(s) per run"
         }
 
         "stops fetching when a cursor repeats" {
@@ -729,7 +733,65 @@ class LoopWorkflowRunnerUnitSpec :
             received.size shouldBe 2
             outcome.pages shouldBe 2
             outcome.started shouldBe 2
-            outcome.hasMorePages shouldBe true
+            outcome.searchStop shouldBe SearchStop.REPEATED_CURSOR
+            outcome.summary() shouldContain "same pagination cursor twice"
+        }
+
+        "an entity returned by two pages starts a single case" {
+            val f = Fixture(objectMapper)
+            listOf("a", "b", "c").forEach { f.knownUser(it) }
+            val received = mutableListOf<JsonNode>()
+            val tool =
+                pagedSearchTool(received) {
+                    // the dataset shifted between the two calls: "b" is on both pages
+                    if (it == null) pageResult(listOf("a", "b"), next = "c1") else pageResult(listOf("b", "c"), next = null)
+                }
+
+            val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            outcome.returned shouldBe 3
+            outcome.duplicates shouldBe 1
+            outcome.started shouldBe 3
+            f.calls.map { it.context["activeContext"].single()["data"]["id"].asText() } shouldBe
+                listOf("task-a", "task-b", "task-c")
+            outcome.summary() shouldContain "returned more than once by the search: 1"
+        }
+
+        "a tool ignoring the cursor returns page 1 again: nothing is started twice" {
+            val f = Fixture(objectMapper)
+            listOf("a", "b").forEach { f.knownUser(it) }
+            val received = mutableListOf<JsonNode>()
+            val tool = pagedSearchTool(received) { pageResult(listOf("a", "b"), next = "c1") }
+
+            val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            received.size shouldBe 2
+            outcome.searchStop shouldBe SearchStop.REPEATED_CURSOR
+            outcome.duplicates shouldBe 2
+            outcome.started shouldBe 2
+            f.calls.size shouldBe 2
+        }
+
+        "a cursor set in the payload params counts as followed" {
+            val f = Fixture(objectMapper)
+            f.knownUser("a")
+            val received = mutableListOf<JsonNode>()
+            val tool = pagedSearchTool(received) { pageResult(listOf("a"), next = "start") }
+            val withCursor =
+                AgentLoopPayload(
+                    search = AgentLoopSearch(tool = "SearchTalents", params = objectMapper.readTree("""{"next": "start"}""")),
+                    act = payload.act,
+                )
+
+            val outcome =
+                f.runner
+                    .run(withCursor, context(listOf(tool, f.starterTool))) { true }
+                    .shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            // the first page is sent as is, with the payload's cursor; getting it back is a repeat
+            received.single()[SearchResult.NEXT_PARAM].asText() shouldBe "start"
+            outcome.searchStop shouldBe SearchStop.REPEATED_CURSOR
+            outcome.started shouldBe 1
         }
 
         "a blank cursor ends the search" {
@@ -741,6 +803,7 @@ class LoopWorkflowRunnerUnitSpec :
 
             received.size shouldBe 1
             outcome.hasMorePages shouldBe false
+            outcome.searchStop shouldBe SearchStop.EXHAUSTED
         }
 
         "a failure on page 2 aborts the run, naming the page, before anything is started" {
@@ -763,6 +826,35 @@ class LoopWorkflowRunnerUnitSpec :
             f.calls shouldBe emptyList()
         }
 
+        "a search tool throwing on page 2 aborts the run, naming the page, before anything is started" {
+            val f = Fixture(objectMapper)
+            f.knownUser("a")
+            val received = mutableListOf<JsonNode>()
+            val tool =
+                pagedSearchTool(received) {
+                    if (it == null) pageResult(listOf("a"), next = "c1") else throw IllegalStateException("backend down")
+                }
+
+            val reason = f.run(tool).reason()
+
+            reason shouldContain "Page 2"
+            reason shouldContain "backend down"
+            f.calls shouldBe emptyList()
+        }
+
+        "a cancellation on page 2 propagates, and nothing is started" {
+            val f = Fixture(objectMapper)
+            f.knownUser("a")
+            val received = mutableListOf<JsonNode>()
+            val tool =
+                pagedSearchTool(received) {
+                    if (it == null) pageResult(listOf("a"), next = "c1") else throw CancellationException("stopped")
+                }
+
+            shouldThrow<CancellationException> { f.run(tool) }
+            f.calls shouldBe emptyList()
+        }
+
         "an interruption during the search stops fetching and starts nothing" {
             val f = Fixture(objectMapper)
             f.knownUser("a")
@@ -775,7 +867,8 @@ class LoopWorkflowRunnerUnitSpec :
             received.size shouldBe 1
             outcome.pages shouldBe 1
             outcome.interrupted shouldBe true
-            outcome.hasMorePages shouldBe true
+            outcome.searchStop shouldBe SearchStop.INTERRUPTED
+            outcome.summary() shouldContain "Interrupted during the search"
             outcome.started shouldBe 0
             f.calls shouldBe emptyList()
         }
