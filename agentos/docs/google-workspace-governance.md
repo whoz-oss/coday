@@ -107,7 +107,7 @@ The plugin holds no Google URL or origin, and grants no scope. They come from th
 - Shortcut metadata and reads require both shortcut and target to be governed, with a freshly fetched target; a read returns the target's content. Denied targets are filtered from lists and refuse direct reads. Recursive shortcuts are unsupported.
 - `folderId` lists one folder: the folder is fetched and must pass the policy **before** any list query, and only its own drive is then asked, so browsing never leaves the allowed perimeter. `mimeType` must be a bare MIME type; `query` and `fullText` are quoted and escaped by the plugin. Target lookup errors/missing policy facts fail the entire list rather than implying denial was fully checked.
 - `calendar.allowMyCalendar` (default false) lets the agent read the main calendar of the Google account that connects, so each user reads their own: the agent names it `primary`, Google's alias, which is accepted only when this box is ticked, and ticking it opens no other calendar. `calendar.allowedCalendarIds` names the exact IDs of other calendars (a shared team calendar, for instance); the aliases `primary` and `me` are refused there. IDs are verified before event requests; direct event reads verify the returned event ID. No cross-calendar links are followed.
-- Gmail, once enabled, reads the **whole mailbox** of the Google account that connects. `gmail.requiredLabelIds` is an optional narrowing: when listed, a message is readable only if it carries **all** of them, checked on the live message at every access (on REST a search is narrowed by the first label at Google's side; the Gmail MCP server has no label filter, so every candidate is checked by the plugin and counts in `maxItems`). All calls use `users/me`; the agent cannot select another account.
+- Gmail, once enabled, reads the **whole mailbox** of the Google account that connects. `gmail.requiredLabelIds` is an optional narrowing: when listed, a message is readable only if it carries **all** of them, checked on the live message at every access (on REST a search is narrowed by the first label at Google's side; the Gmail MCP server has no label filter, so every candidate is checked by the plugin and counts in `maxItems`). All calls use `users/me`; the agent cannot select another account. On the shipped MCP route (`/mcp/v1self`), "whole mailbox" means what Google lets an agent read without a person's approval: with the default rules of the Google Admin console, a search leaves out the mails exchanged with accounts outside the organization, without saying so (see [Approvals: `/mcp/v1` and `/mcp/v1self`](#approvals-mcpv1-and-mcpv1self)).
 - **Labels are a filter, not a confidentiality boundary.** Anyone with access to the mailbox, and any Gmail filter, can add a label to a message and thereby make it readable by the agent. Without labels, enable Gmail only for agents and users that may read every email of the connected account, and leave the Gmail scope out of the Auth Setting otherwise. No thread expansion.
 - Drive content and Gmail text reads re-fetch policy facts after fetching content and discard output if metadata changes or selection no longer passes. This reduces races but is not a Google-side transactional snapshot: a move away and back between checks cannot be detected. Administrator-enforced Google ACLs, account separation and read-only OAuth grants remain necessary.
 - Configuration is copied into immutable sets when tools are constructed and revalidated at every execution. A mutable source JsonNode cannot widen a running tool. A configuration change applies when tools are resolved for a new run; it does not revoke an already-resolved run mid-turn. Stop active runs for immediate revocation.
@@ -156,7 +156,7 @@ Resource requests use only the single origin the connection policy lists (`https
 
 A service whose endpoint the connection policy lists in `service-endpoints` is called through the Google Workspace MCP server of that service instead of the REST API. The tools, their arguments, the configuration, the refusal codes and the audit do not change: the policy of each service runs over a gateway (`drive/`, `gmail/`, `calendar/`), with a REST and an MCP implementation, and the protocol stops at the gateway.
 
-- Use the `/mcp/v1self` endpoints. The plugin does not implement form elicitation: a call for which Google asks a person to approve is refused `APPROVAL_REQUIRED` (whether Google says so in a result, `input_required`, or as the MCP error `-32021` MissingRequiredClientCapability, which comes with HTTP 400), and lists leave out what would need an approval (by default, data owned or shared by accounts outside the organization). An administrator can allow "External data access" in the Google Admin console (Agents > User review for external agents).
+- Use the `/mcp/v1self` endpoints (see [Approvals: `/mcp/v1` and `/mcp/v1self`](#approvals-mcpv1-and-mcpv1self) for what they leave out and how to change it). The plugin does not implement form elicitation: a call for which Google asks a person to approve is refused `APPROVAL_REQUIRED` (whether Google says so in a result, `input_required`, or as the MCP error `-32021` MissingRequiredClientCapability, which comes with HTTP 400), and lists leave out what would need an approval (by default, data owned or shared by accounts outside the organization). An administrator can allow "External data access" in the Google Admin console (Agents > User review for external agents).
 - `McpClient` calls only a closed list of tools per service (Drive: `search_files`, `get_file_metadata`, `download_file_content`; Calendar: `list_events`, `get_event`, and `create_event` plus `list_events` (owner of the primary calendar) for writes; Gmail: `search_threads`, `get_thread`, `get_message`, and `create_draft` for drafts). The People server is not called. Sending, forwarding, replying, sharing, trashing, updating and every other tool of these servers are refused before anything is sent.
 - One JSON-RPC `tools/call` per POST, stateless, JSON or event-stream answers, bounded bodies, the strict client of the REST transport. A JSON-RPC error is `UPSTREAM_ERROR (MCP code)`, a tool error `NOT_FOUND` or `UPSTREAM_ERROR`, never the text of Google.
 - Known differences with REST, kept as declared divergences in the contract specs: `gmail_read` returns the text Google gives for HTML messages (attachments stay out); `gmail_search` has no label filter at Google's side (see Policy semantics); dates of mails are RFC 3339 instants; file content arrives in base64 and `drive.maxDownloadBytes` applies to the decoded bytes; ownership of a My Drive file is the owner of the root of My Drive.
@@ -169,6 +169,44 @@ A service whose endpoint the connection policy lists in `service-endpoints` is c
 The shipped policy calls every service through MCP but `DRIVE_WRITE`, which has no MCP route, and `CALENDAR_WRITE`, kept on REST for now: the Calendar MCP server asks a person to approve `create_event` (`APPROVAL_REQUIRED`, MCP `-32021`) unless an administrator sets **Internal collaboration** to **Allow** in the Google Admin console (Agents > Agent access management > User review for external agents), a setting that applies to every external agent of the users it targets. Adding `CALENDAR_WRITE: "https://calendarmcp.googleapis.com/mcp/v1self"` to `service-endpoints` moves it to MCP once that is decided. Removing a line from `service-endpoints` brings a service back to REST, without a release.
 
 **Before enabling an endpoint**, in the Google Cloud project of the OAuth client: enable the MCP service (`drivemcp.googleapis.com`, `calendarmcp.googleapis.com`, `gmailmcp.googleapis.com`), and tick **Use this client for an AI-powered agent** on the client (Google Auth Platform > Clients). Without that box, the MCP servers refuse the token with `UPSTREAM_ERROR (HTTP 401)` while the REST APIs still accept it. Reconnect the account in AgentOS after changing the client, so the token is issued anew.
+
+### Approvals: `/mcp/v1` and `/mcp/v1self`
+
+Each Google Workspace MCP server has two endpoints. They take the same OAuth token and the same scopes: neither grants more rights than the other. They differ only in what happens when Google wants a person to approve a call.
+
+**Google decides, on every call.** Neither the endpoint nor the plugin chooses which calls need an approval: Google evaluates the rules of the Google Admin console (Agents > Agent access management > User review for external agents) on every `tools/call`. These rules apply to external agents calling the MCP servers, not to the REST APIs. Four categories, with Google's defaults:
+
+| Category | Covers | Default |
+|---|---|---|
+| Internal data access | Reading files, mails, events shared by accounts inside the organization | Allow |
+| External data access | Reading files, mails, events owned or shared by accounts outside the organization | Require user approval |
+| Internal collaboration | Creating, editing, sharing with accounts inside the organization | Require user approval |
+| External collaboration | Creating, editing, sharing with accounts outside the organization (external mail, external guests) | Require user approval |
+
+Private actions that affect only the signed-in user, such as creating a Gmail draft, run without approval. With *Require user approval*, the user may answer "always allow", after which the matching calls of the same agent pass without a prompt, unless the administrator unchecks *Except when user always allows*. An administrator can also *Block* a category.
+
+**What each endpoint does with a call that needs an approval:**
+
+| | `/mcp/v1` | `/mcp/v1self` (shipped) |
+|---|---|---|
+| OAuth scopes | Same | Same |
+| Call that needs no approval | Runs | Runs |
+| Call that needs an approval | Google answers a form (`input_required`, form elicitation); the client shows it to the user, then retries the call with the answer | A list or search returns only what needs no approval, **without saying anything was left out**; a direct call is blocked (`APPROVAL_REQUIRED`) |
+| Tools | All the tools of the server | Only those useful without approval (Gmail: no `send_message`, `reply`, `forward`) |
+| Client requirement | Implement form elicitation | None |
+
+`/mcp/v1` does not ask for an approval on every call, only on those the rules require; `/mcp/v1self` never asks, it leaves out or refuses. The plugin does not implement form elicitation, so it uses `/mcp/v1self`: on `/mcp/v1`, every call needing an approval would fail instead of returning what is readable.
+
+**Consequence with the default rules.** *External data access* requires an approval, so on `/mcp/v1self`:
+
+- `gmail_search` leaves out the mails exchanged with accounts outside the organization (received from them or sent to them). The agent is not told: it sees fewer messages than the mailbox holds, believes it saw everything, and cannot explain why. Reading such a message directly is refused `APPROVAL_REQUIRED`.
+- Drive and Calendar lists leave out, likewise, the files and events owned or shared by accounts outside the organization.
+
+**To read what is left out**, three ways, each with its cost:
+
+1. **Google Admin console**: set *External data access* to *Allow*, for the organization, an organizational unit or a group. No release. The setting applies to every external agent of the targeted users, not only to AgentOS: it is a decision of the Workspace administrator.
+2. **Form elicitation in the plugin**, then `/mcp/v1` in `service-endpoints`: the approvals Google asks for would be relayed to the user in AgentOS, case by case or "always allow". A development, not available today.
+3. **Back to REST**: remove the service from `service-endpoints`. No release, and the REST APIs are not subject to these rules. On Gmail, REST reads a body only when the message is a single inline `text/plain` part: most mails written in Gmail (multipart, HTML) are then unreadable, their headers staying visible.
 
 ### Infrastructure rationale
 
