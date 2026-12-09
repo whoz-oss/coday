@@ -1,8 +1,11 @@
 import { expect, Locator, Page, test } from '@playwright/test'
 
-// The burger drawer (below 900px) lists the cases for a finger: a full-width panel, rows and chevrons of at least
-// 44px, the statuses always shown, and one always-visible "⋯" menu per row instead of the hover-only actions. The
-// desktop sidebar keeps its hover actions.
+// The burger drawer (below 900px) lists the cases for a finger: a full-width panel, rows of at least 44px, a
+// chevron with a 44px-high touch area, the statuses always shown, and one always-visible "⋯" menu per row instead
+// of the hover-only actions. The desktop sidebar keeps its hover actions.
+//
+// Rows use the compact lead of the desktop (chevron on parents only, a glyph column, 6px per level); the chevron
+// takes no room but keeps a 44px-high touch area that stays off the title.
 
 const NAMESPACE_ID = '11111111-1111-4111-8111-111111111111'
 const PARENT_ID = '22222222-2222-4222-8222-222222222221'
@@ -97,6 +100,19 @@ async function left(locator: Locator): Promise<number> {
   return box.x
 }
 
+/** The element hit at a point of the page, as a finger tap would find it. */
+async function hitClass(page: Page, x: number, y: number): Promise<string> {
+  return page.evaluate(
+    ([px, py]) => {
+      const el = document.elementFromPoint(px, py)
+      if (el?.closest('.case-tree-node__toggle')) return 'toggle'
+      if (el?.closest('.case-tree-node__select')) return 'select'
+      return el?.className?.toString() ?? 'none'
+    },
+    [x, y]
+  )
+}
+
 /** Title and glyph column of every row sit on the same line (the column exists even when an idle glyph is not drawn). */
 async function expectTitlesCentredOnGlyphs(rows: Locator): Promise<void> {
   const count = await rows.count()
@@ -142,7 +158,7 @@ for (const viewport of [
       expect(panel.width).toBe(viewport.width)
     })
 
-    test('has rows and a chevron of at least 44px', async ({ page }) => {
+    test('has rows of at least 44px', async ({ page }) => {
       await openDrawer(page)
 
       const rows = page.locator('.case-tree-node__row')
@@ -151,10 +167,56 @@ for (const viewport of [
       for (let i = 0; i < count; i++) {
         expect((await size(rows.nth(i))).height).toBeGreaterThanOrEqual(44)
       }
+    })
 
-      const toggle = await size(page.locator('.case-tree-node__toggle').first())
-      expect(toggle.width).toBeGreaterThanOrEqual(44)
-      expect(toggle.height).toBeGreaterThanOrEqual(44)
+    test('gives the chevron a 44 × 32px touch area that reserves no room and stays off the title', async ({ page }) => {
+      await openDrawer(page)
+
+      const row = page.locator('.case-tree-node__row', { hasText: 'Quarterly planning' })
+      const toggle = row.locator('.case-tree-node__toggle')
+      const box = await toggle.boundingBox()
+      if (!box) throw new Error('chevron has no box: it is not rendered')
+      expect(box.width).toBeLessThanOrEqual(14)
+      expect(box.height).toBeGreaterThanOrEqual(44)
+
+      const cy = box.y + box.height / 2
+      expect(await hitClass(page, box.x - 7, cy)).toBe('toggle')
+      expect(await hitClass(page, box.x + box.width + 11, cy)).toBe('toggle')
+      expect(await hitClass(page, box.x + box.width / 2, box.y + 1)).toBe('toggle')
+      expect(await hitClass(page, box.x + box.width / 2, box.y + box.height - 1)).toBe('toggle')
+
+      const nameBox = await row.locator('.case-tree-node__name').boundingBox()
+      if (!nameBox) throw new Error('title has no box: it is not rendered')
+      expect(await hitClass(page, nameBox.x + 1, cy)).toBe('select')
+
+      await toggle.tap()
+
+      await expect(page.locator('.case-tree-node__row', { hasText: 'Child case' })).toBeVisible()
+    })
+
+    test('indents a sub-case by 6px', async ({ page }) => {
+      await openDrawer(page)
+      const parent = page.locator('.case-tree-node__row', { hasText: 'Quarterly planning' })
+
+      await parent.locator('.case-tree-node__toggle').tap()
+
+      const child = page.locator('.case-tree-node__row', { hasText: 'Child case' })
+      await expect(child).toBeVisible()
+      const parentX = await left(parent.locator('.case-tree-node__name'))
+      const childX = await left(child.locator('.case-tree-node__name'))
+      expect(Math.abs(childX - parentX - 6)).toBeLessThanOrEqual(1)
+    })
+
+    test('starts a top-level title near the edge of the row, 8px after the glyph column', async ({ page }) => {
+      await openDrawer(page)
+      const row = page.locator('.case-tree-node__row', { hasText: 'Running case' })
+
+      const offset = (await left(row.locator('.case-tree-node__name'))) - (await left(row))
+      expect(offset).toBeLessThanOrEqual(50)
+
+      const glyphEnd = (await left(row.locator('.case-tree-node__glyph-slot'))) + 16
+      const gap = (await left(row.locator('.case-tree-node__name'))) - glyphEnd
+      expect(Math.abs(gap - 8)).toBeLessThanOrEqual(1)
     })
 
     test('shows a glyph column, a glyph only when not idle, and a 44px "⋯" button on every row, without hover', async ({
