@@ -1040,6 +1040,26 @@ class AgentServiceImplUnitSpec : StringSpec() {
             agent.instructions shouldContain "Always respond in French."
         }
 
+        "findAgentByName ends the instructions with the passive message guidance, after the base instructions" {
+            val config =
+                agentConfig(name = "my-agent", instructions = "Always respond in French.", modelName = "sonnet")
+            val model = modelConfig(alias = "sonnet")
+            val provider = providerConfig()
+            val chatClient = mockk<ChatClient>(relaxed = true)
+
+            every { agentConfigService.findByName(namespaceId, "my-agent") } returns config
+            every { aiModelService.findAiModel(namespaceId, "sonnet") } returns model
+            every { aiProviderService.getById(aiProviderId) } returns provider
+            every { chatClientProvider.getChatClient(model, provider, any(), promptCacheTtl = any()) } returns chatClient
+
+            val agent = agentService.findAgentByName("my-agent", context) as AgentSimple
+
+            val instructions = agent.instructions ?: ""
+            instructions shouldContain PASSIVE_MESSAGE_GUIDANCE
+            instructions.indexOf("Always respond in French.") shouldBe 0
+            instructions.trimEnd().endsWith(PASSIVE_MESSAGE_GUIDANCE) shouldBe true
+        }
+
         "findAgentByName resolves model via AgentConfig.modelName" {
             val config = agentConfig(name = "my-agent", modelName = "opus")
             val model = modelConfig(apiName = "claude-opus-4-5", alias = "opus")

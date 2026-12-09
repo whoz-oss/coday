@@ -1,0 +1,30 @@
+<button
+  type="button"
+  class="recipient-pill"
+  [class.recipient-pill--team]="!agentName()"
+  [disabled]="locked()"
+  [attr.aria-label]="ariaLabel()"
+  [title]="title()"
+  [matMenuTriggerFor]="menu"
+>
+  <span class="material-icons recipient-pill__icon" aria-hidden="true">{{ icon() }}</span>
+  <span class="recipient-pill__label">{{ label() }}</span>
+</button>
+
+<mat-menu #menu="matMenu">
+  @for (option of options(); track option.key) {
+    <button
+      mat-menu-item
+      role="menuitemradio"
+      [attr.aria-checked]="option.selected"
+      [attr.data-selected]="option.selected"
+      (click)="chosen.emit(option.choice)"
+    >
+      <mat-icon>{{ option.icon }}</mat-icon>
+      <span>{{ option.label }}</span>
+      @if (option.selected) {
+        <mat-icon class="recipient-pill__check" aria-hidden="true">check</mat-icon>
+      }
+    </button>
+  }
+</mat-menu>

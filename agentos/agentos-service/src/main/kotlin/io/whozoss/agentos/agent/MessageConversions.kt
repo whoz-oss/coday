@@ -20,8 +20,18 @@ import java.util.Base64
  * Used to strip any tags the LLM may have hallucinated in its own response text.
  */
 private val AGENT_TAG_REGEX = Regex("""<agent name="[^"]*">(.*?)</agent>""", RegexOption.DOT_MATCHES_ALL)
-private val USER_TAG_REGEX = Regex("""<user name="[^"]*">(.*?)</user>""", RegexOption.DOT_MATCHES_ALL)
+private val USER_TAG_REGEX =
+    Regex("""<user name="[^"]*"(?: addressed="false")?>(.*?)</user>""", RegexOption.DOT_MATCHES_ALL)
 private val SESSION_CONTEXT_TAG = "session-context"
+
+/**
+ * The single sentence of the system instructions that explains the `addressed="false"` marker put by
+ * [toSpringAiMessage] on the passive messages of a shared case (see [MessageEvent.startsAgentTurn]).
+ * Static on purpose: the prompt prefix stays identical from one run to the next.
+ */
+internal const val PASSIVE_MESSAGE_GUIDANCE =
+    "A message tagged <user name=\"…\" addressed=\"false\"> is part of a discussion between the people of the case: " +
+        "take it into account as context, it is not a request addressed to you."
 
 /**
  * Strip any conversation tags ([AGENT_TAG_REGEX], [USER_TAG_REGEX]) from a string.
@@ -59,7 +69,9 @@ private fun escapeXml(value: String): String = HtmlUtils.htmlEscape(value)
  *
  * Role assignment:
  * - USER messages → [UserMessage] wrapped in `<user name="...">` XML tag so the LLM can
- *   distinguish human messages from agent messages in multi-agent conversations.
+ *   distinguish human messages from agent messages in multi-agent conversations. A passive
+ *   message ([MessageEvent.startsAgentTurn] false: a message between the people of a shared case)
+ *   carries `addressed="false"` in the tag, see [PASSIVE_MESSAGE_GUIDANCE].
  * - AGENT messages from the current agent → [AssistantMessage] (unchanged — this is the LLM's own voice).
  * - AGENT messages from other agents → [UserMessage] wrapped in `<agent=Name>` XML tag,
  *   following the same convention as Coday's `convertAgentMessages`. The LLM sees them as
@@ -151,7 +163,8 @@ internal fun MessageEvent.toSpringAiMessage(currentAgentId: String): Message {
 
     return when (actor.role) {
         ActorRole.USER -> {
-            UserMessage("""<user name="${actor.displayName}">$textContent</user>""")
+            val addressedMarker = if (startsAgentTurn) "" else " addressed=\"false\""
+            UserMessage("""<user name="${actor.displayName}"$addressedMarker>$textContent</user>""")
         }
 
         ActorRole.AGENT -> {

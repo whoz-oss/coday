@@ -23,6 +23,7 @@ import { CaseHandRaise, CaseInvitedAgent } from '../../services/case-agent-room.
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseStateService } from '../../services/case-state.service'
+import { DefaultAgentStateService } from '../../services/default-agent-state.service'
 import { ExchangeStateService } from '../../services/exchange-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
@@ -68,6 +69,8 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
   let invitedAgents: CaseInvitedAgent[]
   let members: MemberItem[]
   let currentUser: ReturnType<typeof signal<User | null>>
+  /** The default agent of the namespace the stand-in service answers with. */
+  let defaultAgent: string | null
   /** Whether the user holds Case WRITE: what the chat reads as `canAttach`. A plain member does not. */
   let canWriteCase: WritableSignal<boolean>
   /** One fake stream per EventSource the chat opened, in order: a change of mode reopens it. */
@@ -82,6 +85,7 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
     members = [member(ME)]
     currentUser = signal<User | null>({ id: ME } as User)
     canWriteCase = signal(true)
+    defaultAgent = null
     sources = []
     consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
     http = {
@@ -132,6 +136,7 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
           },
         },
         { provide: PromptStateService, useValue: { listEffective: jest.fn().mockReturnValue(of([])) } },
+        { provide: DefaultAgentStateService, useValue: { resolve: jest.fn(() => of(defaultAgent)) } },
         {
           provide: AiModelStateService,
           useValue: {
@@ -298,11 +303,27 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
       expect(component()['isRunning']()).toBe(false)
     })
 
+    it('sends a plain message to the agent of the namespace by default once one is known', async () => {
+      defaultAgent = 'Coday'
+      await openChat()
+      component()['inputValue'].set('The retry is idempotent, right?')
+
+      await component()['submit']()
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+        content: 'The retry is idempotent, right?',
+        userId: 'default-user',
+        mode: 'AGENT',
+        agentName: 'Coday',
+      })
+      expect(component()['isRunning']()).toBe(true)
+    })
+
     it('calls an invited agent typed by hand, without picking it in the suggestions', async () => {
       await openChat()
       component()['inputValue'].set('@Architect what do you think?')
 
-      expect(component()['addressedAgent']()).toBe('Architect')
+      expect(component()['recipient']()).toEqual({ kind: 'agent', agentName: 'Architect', source: 'mention' })
       await component()['submit']()
 
       expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
@@ -318,9 +339,9 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
       await openChat()
 
       component()['inputValue'].set('@Stranger hello')
-      expect(component()['addressedAgent']()).toBeNull()
+      expect(component()['recipient']()).toEqual({ kind: 'team', reason: 'unknown-mention' })
       component()['inputValue'].set('hello @Architect')
-      expect(component()['addressedAgent']()).toBeNull()
+      expect(component()['recipient']()).toEqual({ kind: 'team', reason: 'no-agent' })
     })
 
     it('keeps the legacy solo send, with no mode at all, when the case has no room', async () => {
@@ -672,7 +693,7 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
       await openChat()
       component()['inputValue'].set('@Architect hello')
 
-      expect(component()['addressedAgent']()).toBeNull()
+      expect(component()['recipient']()).toEqual({ kind: 'team', reason: 'locked' })
     })
   })
 

@@ -616,7 +616,7 @@ describe('CaseChatComponent — submit with attachments', () => {
           userId: 'default-user',
           mode: 'HUMAN',
         })
-        expect(ref.instance['addressedAgent']()).toBeNull()
+        expect(ref.instance['recipient']()).toEqual({ kind: 'team', reason: 'locked' })
         expect(ref.instance['isRunning']()).toBe(false)
       })
 
@@ -1056,15 +1056,20 @@ describe('CaseChatComponent — submit with attachments', () => {
     expect(answer?.kind === 'message' && answer.metrics?.totalTokens).toBe(2)
   })
 
-  it('blocks a selected agent invocation while busy but allows an edited human draft', async () => {
+  it('lets a selected agent mention through while busy: it goes to the team, nothing is lost', async () => {
     const ref = makeComponent()
     shareCase(ref)
     ref.instance['inputValue'].set('@code')
     ref.instance['onAgentSelected']({ name: 'code-review' } as import('@whoz-oss/agentos-api-client').AgentConfig)
     ref.instance['isRunning'].set(true)
-    expect(ref.instance['canSend']).toBe(false)
+    expect(ref.instance['recipient']()).toEqual({ kind: 'team', reason: 'running' })
+    expect(ref.instance['canSend']).toBe(true)
     await ref.instance['submit']()
-    expect(http.post).not.toHaveBeenCalled()
+    expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+      content: '@code-review',
+      userId: 'default-user',
+      mode: 'HUMAN',
+    })
     ref.instance['inputValue'].set('@code-reviewer Bonjour')
     expect(ref.instance['canSend']).toBe(true)
     await ref.instance['submit']()
@@ -1072,6 +1077,169 @@ describe('CaseChatComponent — submit with attachments', () => {
       content: '@code-reviewer Bonjour',
       userId: 'default-user',
       mode: 'HUMAN',
+    })
+  })
+
+  describe('recipient of a message in a shared case', () => {
+    const select = (ref: ComponentRef<CaseChatComponent>, agentName: string): void => {
+      ref.instance['events'].set([
+        { id: 'sel', type: 'AgentSelectedEvent', agentName, timestamp: '2026-01-01T00:00:00Z' },
+      ] as unknown as import('@whoz-oss/agentos-api-client').CaseEvent[])
+    }
+    const post = (body: object): [string, object] => ['/api/cases/c-1/messages', { userId: 'default-user', ...body }]
+
+    it('sends a message without @ to the agent of the last turn', async () => {
+      const ref = makeComponent()
+      shareCase(ref)
+      select(ref, 'Archay')
+      ref.instance['inputValue'].set('hello')
+
+      await ref.instance['submit']()
+
+      expect(http.post).toHaveBeenCalledWith(...post({ content: 'hello', mode: 'AGENT', agentName: 'Archay' }))
+      expect(ref.instance['isRunning']()).toBe(true)
+    })
+
+    it('sends it to the default agent of the namespace when no agent has been selected yet', async () => {
+      const ref = makeComponent()
+      shareCase(ref)
+      ref.instance['defaultAgentName'].set('Coday')
+      ref.instance['inputValue'].set('hello')
+
+      await ref.instance['submit']()
+
+      expect(http.post).toHaveBeenCalledWith(...post({ content: 'hello', mode: 'AGENT', agentName: 'Coday' }))
+    })
+
+    it('sends /off to the team only, without the command', async () => {
+      const ref = makeComponent()
+      shareCase(ref)
+      select(ref, 'Archay')
+      ref.instance['inputValue'].set('/off hello')
+
+      await ref.instance['submit']()
+
+      expect(http.post).toHaveBeenCalledWith(...post({ content: 'hello', mode: 'HUMAN' }))
+      expect(ref.instance['isRunning']()).toBe(false)
+    })
+
+    it('does not send a bare /off', () => {
+      const ref = makeComponent()
+      shareCase(ref)
+      ref.instance['inputValue'].set('/off')
+
+      expect(ref.instance['canSend']).toBe(false)
+    })
+
+    it('sends everything to the team once Team only is chosen, and a case switch resets the choice', async () => {
+      const ref = makeComponent()
+      shareCase(ref)
+      select(ref, 'Archay')
+      ref.instance['onRecipientChosen']({ kind: 'team' })
+      ref.instance['inputValue'].set('first')
+      await ref.instance['submit']()
+      ref.instance['inputValue'].set('second')
+      await ref.instance['submit']()
+
+      expect(http.post).toHaveBeenNthCalledWith(1, ...post({ content: 'first', mode: 'HUMAN' }))
+      expect(http.post).toHaveBeenNthCalledWith(2, ...post({ content: 'second', mode: 'HUMAN' }))
+
+      ref.instance['caseId'] = 'c-2'
+      ref.instance['reinitialise']()
+      expect(ref.instance['recipientChoice']()).toEqual({ kind: 'auto' })
+    })
+
+    it('sends to the agent chosen in the pill', async () => {
+      const ref = makeComponent()
+      shareCase(ref)
+      select(ref, 'Archay')
+      ref.instance['onRecipientChosen']({ kind: 'agent', agentName: 'Coday' })
+      ref.instance['inputValue'].set('hello')
+
+      await ref.instance['submit']()
+
+      expect(http.post).toHaveBeenCalledWith(...post({ content: 'hello', mode: 'AGENT', agentName: 'Coday' }))
+    })
+
+    it('sends a leading @member to the team, text unchanged', async () => {
+      const ref = makeComponent()
+      shareCase(ref)
+      select(ref, 'Archay')
+      ref.instance['memberDirectory'].set([{ id: 'u-2', email: 'bob@example.com', role: 'MEMBER' } as MemberItem])
+      ref.instance['inputValue'].set('@bob hi')
+
+      await ref.instance['submit']()
+
+      expect(http.post).toHaveBeenCalledWith(...post({ content: '@bob hi', mode: 'HUMAN' }))
+    })
+
+    it('posts the message again to the team when a turn started meanwhile (409), and says so', async () => {
+      const ref = makeComponent()
+      shareCase(ref)
+      select(ref, 'Archay')
+      http.post
+        .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 409 })))
+        .mockReturnValueOnce(of({}))
+      ref.instance['inputValue'].set('hello')
+
+      await ref.instance['submit']()
+
+      expect(http.post).toHaveBeenNthCalledWith(1, ...post({ content: 'hello', mode: 'AGENT', agentName: 'Archay' }))
+      expect(http.post).toHaveBeenNthCalledWith(2, ...post({ content: 'hello', mode: 'HUMAN' }))
+      expect(ref.instance['sendHint']()).toContain('went to the team')
+      expect(ref.instance['sendError']()).toBe('')
+      expect(ref.instance['inputValue']()).toBe('')
+    })
+
+    it('does not post twice on another failure', async () => {
+      const ref = makeComponent()
+      shareCase(ref)
+      select(ref, 'Archay')
+      http.post.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })))
+      const log = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      ref.instance['inputValue'].set('hello')
+      try {
+        await ref.instance['submit']()
+      } finally {
+        log.mockRestore()
+      }
+
+      expect(http.post).toHaveBeenCalledTimes(1)
+      expect(ref.instance['sendError']()).toBe('The message was not sent. Please try again.')
+      expect(ref.instance['inputValue']()).toBe('hello')
+    })
+
+    it('keeps a member without Case WRITE on the team, whatever the last agent', async () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      exchangeState.canWriteCase.set(false)
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set([
+        { id: 'u-0', email: 'me@example.com', role: 'MEMBER', guest: false } as MemberItem,
+        { id: 'u-1', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
+      ])
+      shareCase(ref)
+      select(ref, 'Archay')
+      ref.instance['inputValue'].set('hello')
+
+      await ref.instance['submit']()
+
+      expect(http.post).toHaveBeenCalledWith(...post({ content: 'hello', mode: 'HUMAN' }))
+    })
+
+    it('sends a /prompt command through the legacy request, and cannot while a turn runs', async () => {
+      const ref = makeComponent()
+      shareCase(ref)
+      select(ref, 'Archay')
+      ref.instance['inputValue'].set('/review this')
+
+      await ref.instance['submit']()
+      expect(http.post).toHaveBeenCalledWith(...post({ content: '/review this' }))
+
+      http.post.mockClear()
+      ref.instance['isRunning'].set(true)
+      ref.instance['inputValue'].set('/review again')
+      expect(ref.instance['canSend']).toBe(false)
     })
   })
 
@@ -2726,7 +2894,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     const loadCase = (): void => {
       TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE' } as Case])
     }
-    const HINT = 'Address an agent with @ to change its model or effort'
+    const HINT = 'Choose an agent in the recipient pill, or address one with @, to change its model or effort'
     const members = (guest = false): MemberItem[] => [
       { id: 'u-0', email: 'me@example.com', role: 'MEMBER', guest } as MemberItem,
       { id: 'u-1', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
@@ -2804,7 +2972,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       const ref = sharedChat(true)
       addressAgent(ref)
 
-      expect(ref.instance['addressedAgent']()).toBeNull()
+      expect(ref.instance['recipient']()).toEqual({ kind: 'team', reason: 'locked' })
       expect(ref.instance['canChangeEffort']()).toBe(false)
       expect(ref.instance['settingsAwaitAgent']()).toBe(true)
       expect(ref.instance['settingsHint']()).toBeNull()
