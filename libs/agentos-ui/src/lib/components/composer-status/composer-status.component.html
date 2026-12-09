@@ -1,0 +1,54 @@
+<div class="composer-status">
+  @if (status().state; as state) {
+    @switch (state.kind) {
+      @case ('activity') {
+        @if (state.activity; as activity) {
+          <agentos-agent-activity class="composer-status__state" [activity]="activity" [inline]="true" />
+        }
+      }
+      @case ('recording') {
+        <span class="composer-status__state composer-status__state--recording" role="status">
+          <span class="composer-status__dot" aria-hidden="true"></span>
+          <span class="composer-status__text">{{ state.text }}</span>
+        </span>
+      }
+      @case ('error') {
+        <span class="composer-status__state composer-status__state--error" role="alert">
+          <span class="material-icons-outlined composer-status__icon" aria-hidden="true">{{ stateIcons.error }}</span>
+          <span class="composer-status__text">{{ state.text }}</span>
+          @if (state.retry) {
+            <button type="button" class="composer-status__retry" (click)="retry.emit()">Retry</button>
+          }
+        </span>
+      }
+      @case ('warning') {
+        <span class="composer-status__state composer-status__state--warning" role="status">
+          <span class="material-icons-outlined composer-status__icon" aria-hidden="true">{{ stateIcons.warning }}</span>
+          <span class="composer-status__text">{{ state.text }}</span>
+        </span>
+      }
+      @case ('hand') {
+        <span class="composer-status__state" role="status">
+          <span class="material-icons-outlined composer-status__icon" aria-hidden="true">{{ stateIcons.hand }}</span>
+          <span class="composer-status__text">{{ state.text }}</span>
+        </span>
+      }
+      @case ('guest') {
+        <span class="composer-status__state">
+          <span class="material-icons-outlined composer-status__icon" aria-hidden="true">{{ stateIcons.guest }}</span>
+          <span class="composer-status__text">{{ state.text }}</span>
+        </span>
+      }
+    }
+  }
+  @if (status().hint; as hint) {
+    <span class="composer-status__hint">
+      @for (part of hint.parts; track part.key; let last = $last) {
+        <kbd>{{ part.key }}</kbd> {{ part.label }}
+        @if (!last) {
+          <span class="composer-status__sep" aria-hidden="true"> · </span>
+        }
+      }
+    </span>
+  }
+</div>

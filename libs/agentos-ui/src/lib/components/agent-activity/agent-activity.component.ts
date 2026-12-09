@@ -32,10 +32,14 @@ const SECONDS_PER_MINUTE = 60
   templateUrl: './agent-activity.component.html',
   styleUrl: './agent-activity.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.agent-activity-host--inline]': 'inline()' },
 })
 export class AgentActivityComponent {
   /** The step to announce. */
   readonly activity = input.required<AgentActivity>()
+
+  /** Without its own padding and font size: the line sits inside another line (the composer status). */
+  readonly inline = input(false)
 
   private readonly zone = inject(NgZone)
 

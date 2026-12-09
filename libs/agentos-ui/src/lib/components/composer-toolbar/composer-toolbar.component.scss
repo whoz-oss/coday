@@ -1,0 +1,32 @@
+// One row that never wraps: the host controls on the left (they shrink, the model chip ellipsizes), the mic and the
+// primary action on the right (they never shrink).
+
+:host {
+  display: block;
+  min-width: 0;
+  padding: 6px 10px 10px;
+}
+
+.composer-toolbar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+
+  &__start {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  &__end {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+  }
+}
