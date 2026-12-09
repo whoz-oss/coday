@@ -12,22 +12,22 @@ import { Planning } from './planning'
 
 export interface ScheduledPrompt {
   agentConfigId: string
-  createdBy?: string
-  createdOn?: string
-  description?: string
+  createdBy?: string | null
+  createdOn?: string | null
+  description?: string | null
   enabled: boolean
   externalMetadata?: { [key: string]: any }
-  id?: string
-  lastRunAt?: string
+  id?: string | null
+  lastRunAt?: string | null
   name: string
   namespaceId?: string | null
-  nextRunAt?: string
+  nextRunAt?: string | null
   planning: Planning
   promptContent: string
   recurrence: Recurrence
   removed: boolean
-  updatedBy?: string
-  updatedOn?: string
+  updatedBy?: string | null
+  updatedOn?: string | null
   userId?: string | null
   worktree: boolean
 }

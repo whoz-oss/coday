@@ -9,5 +9,5 @@
  */
 
 export interface ConfigChangeRejectRequest {
-  comment?: string
+  comment?: string | null
 }

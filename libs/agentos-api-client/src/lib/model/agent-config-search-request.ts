@@ -11,5 +11,5 @@
 export interface AgentConfigSearchRequest {
   namespaceId: string
   userExternalId: string
-  userId?: string
+  userId?: string | null
 }

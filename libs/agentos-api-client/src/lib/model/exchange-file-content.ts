@@ -19,11 +19,11 @@ export interface ExchangeFileContent {
   /**
    * Opaque entity tag derived from size and last-modified time.
    */
-  etag?: string
+  etag?: string | null
   /**
    * Detected MIME type, or null if it could not be determined.
    */
-  mimeType?: string
+  mimeType?: string | null
   /**
    * File size in bytes.
    */

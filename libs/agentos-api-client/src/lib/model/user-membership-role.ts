@@ -12,7 +12,7 @@ export interface UserMembershipRole {
   /**
    * Target role for this user on the entity. Null means revoke all relations.
    */
-  role?: UserMembershipRoleRoleEnum
+  role?: UserMembershipRoleRoleEnum | null
   /**
    * Internal user id.
    */

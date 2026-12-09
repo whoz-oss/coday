@@ -13,5 +13,5 @@ export interface NotificationTypeDefaultChange {
   /**
    * The instance default for the pair; null returns to the default of the catalog.
    */
-  enabled?: boolean
+  enabled?: boolean | null
 }

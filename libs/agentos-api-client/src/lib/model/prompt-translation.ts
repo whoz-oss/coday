@@ -16,5 +16,5 @@ export interface PromptTranslation {
   /**
    * Translated display label. Null when the prompt has no title.
    */
-  title?: string
+  title?: string | null
 }

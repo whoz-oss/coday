@@ -9,8 +9,8 @@
  */
 
 export interface ConfigOperationResultDto {
-  entityId?: string
-  message?: string
+  entityId?: string | null
+  message?: string | null
   ref: string
   status: ConfigOperationResultDtoStatusEnum
 }

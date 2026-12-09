@@ -9,12 +9,22 @@
  */
 
 export interface BasicAuthAuthSetting {
-  authType: 'BasicAuthAuthSetting'
-  description?: string
-  id?: string
+  authType: 'BasicAuthAuthSetting' | null
+  description?: string | null
+  id?: string | null
   name: string
   namespaceId?: string | null
   userId?: string | null
-  password?: string
-  username?: string
+  password?: string | null
+  username?: string | null
+}
+
+export enum BasicAuthAuthSettingAuthTypeEnum {
+  OAUTH_DISCOVERABLE = 'OAUTH_DISCOVERABLE',
+  OAUTH_REGISTERED = 'OAUTH_REGISTERED',
+  OAUTH_CUSTOM = 'OAUTH_CUSTOM',
+  API_KEY = 'API_KEY',
+  BEARER_TOKEN = 'BEARER_TOKEN',
+  BASIC_AUTH = 'BASIC_AUTH',
+  OAUTH_MCP_DISCOVERABLE = 'OAUTH_MCP_DISCOVERABLE',
 }

@@ -10,17 +10,17 @@
 
 export interface Skill {
   body: string
-  createdBy?: string
-  createdOn?: string
+  createdBy?: string | null
+  createdOn?: string | null
   description: string
-  id?: string
+  id?: string | null
   name: string
   namespaceId?: string | null
   /**
    * True when this skill is backed by a filesystem SKILL.md file and therefore cannot be modified or deleted through the API. Always present in responses, ignored on write. Reflects the storage origin, NOT the caller\'s permissions: a false value does not by itself mean the caller may write.
    */
-  readOnly?: boolean
+  readOnly?: boolean | null
   resources?: { [key: string]: string }
-  updatedBy?: string
-  updatedOn?: string
+  updatedBy?: string | null
+  updatedOn?: string | null
 }

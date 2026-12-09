@@ -12,7 +12,7 @@ import { NotificationAdminType } from './notification-admin-type'
 export interface NotificationAdminCategory {
   description: string
   id: string
-  subgroup?: string
+  subgroup?: string | null
   title: string
   types: Array<NotificationAdminType>
 }

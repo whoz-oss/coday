@@ -10,12 +10,12 @@
 import { MessageAnnotationRequest } from './message-annotation-request'
 
 export interface AddMessageRequest {
-  agentName?: string
-  annotations?: Array<MessageAnnotationRequest>
-  answerToEventId?: string
+  agentName?: string | null
+  annotations?: Array<MessageAnnotationRequest> | null
+  answerToEventId?: string | null
   content: string
-  mode?: AddMessageRequestModeEnum
-  rerunOf?: string
+  mode?: AddMessageRequestModeEnum | null
+  rerunOf?: string | null
   sessionContext?: { [key: string]: any }
 }
 export enum AddMessageRequestModeEnum {

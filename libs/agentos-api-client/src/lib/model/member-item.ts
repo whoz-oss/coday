@@ -11,13 +11,13 @@
 export interface MemberItem {
   email: string
   externalId: string
-  firstname?: string
+  firstname?: string | null
   /**
    * Case members only: true when the user holds no role on the case\'s namespace (and is not a super-admin). Always false for other entities.
    */
   guest?: boolean
   id: string
-  lastname?: string
+  lastname?: string | null
   /**
    * The user\'s direct role on this entity.
    */

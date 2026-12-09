@@ -12,11 +12,11 @@ export interface ConfigFileDiffEntry {
   /**
    * The file as write-to-file would leave it: only the fields that the copy changes differ. Null when the write removes it (a resource the copy dropped). When the diff is to edit by hand, the copy alone in the file format.
    */
-  configContent?: string
+  configContent?: string | null
   /**
    * The file as it is on disk. Null when there is no such file.
    */
-  fileContent?: string
+  fileContent?: string | null
   /**
    * Path relative to the namespace\'s configPath.
    */

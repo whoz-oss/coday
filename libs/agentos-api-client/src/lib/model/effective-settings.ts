@@ -16,11 +16,11 @@ export interface EffectiveSettings {
   /**
    * The agent that answers.
    */
-  agentName?: string
+  agentName?: string | null
   /**
    * The API name of the model; null when no model resolves.
    */
-  apiModelName?: string
+  apiModelName?: string | null
   /**
    * False when the provider takes no reasoning effort (Anthropic, Gemini).
    */
@@ -28,13 +28,7 @@ export interface EffectiveSettings {
   /**
    * The alias of the model, when it has one.
    */
-  modelAlias?: string
-  /**
-   * The level the provider receives; null when none is sent.
-   */
-  reasoningEffort?: ReasoningEffort
-  /**
-   * The level asked, the case\'s else the model\'s; null for the provider default.
-   */
-  requestedReasoningEffort?: ReasoningEffort
+  modelAlias?: string | null
+  reasoningEffort?: ReasoningEffort | null
+  requestedReasoningEffort?: ReasoningEffort | null
 }

@@ -9,11 +9,11 @@
  */
 
 export interface ToolInvokeResponse {
-  errorMessage?: string
-  errorType?: string
+  errorMessage?: string | null
+  errorType?: string | null
   metadata: { [key: string]: any }
   output: string
-  structuredOutput?: any | null
+  structuredOutput?: null
   success: boolean
   toolName: string
 }

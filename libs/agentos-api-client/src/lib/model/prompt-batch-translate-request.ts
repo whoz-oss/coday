@@ -16,9 +16,9 @@ export interface PromptBatchTranslateRequest {
   /**
    * Namespace external ID for AI model resolution (resolved server-side). Required only when the batch contains platform-scoped prompts. Mutually exclusive with namespaceId.
    */
-  namespaceExternalId?: string
+  namespaceExternalId?: string | null
   /**
    * Namespace UUID for AI model resolution. Required only when the batch contains platform-scoped prompts. Mutually exclusive with namespaceExternalId.
    */
-  namespaceId?: string
+  namespaceId?: string | null
 }

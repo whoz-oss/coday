@@ -16,7 +16,7 @@ export interface NotificationCategory {
    * OPT_OUT: received by default. OPT_IN: off until turned on. MIXED: differs by channel.
    */
   policy: NotificationCategoryPolicyEnum
-  subgroup?: string
+  subgroup?: string | null
   title: string
   types: Array<NotificationType>
 }

@@ -10,14 +10,11 @@
 import { AdminCaseListing } from './admin-case-listing'
 
 export interface NamespaceListItem {
-  /**
-   * Resolved cases admins see. Read-only.
-   */
-  adminCaseListingEffective?: AdminCaseListing
-  configPath?: string
-  defaultAgentName?: string
-  description?: string
-  externalId?: string
+  adminCaseListingEffective?: AdminCaseListing | null
+  configPath?: string | null
+  defaultAgentName?: string | null
+  description?: string | null
+  externalId?: string | null
   /**
    * Whether the caller starred this namespace. Read-only, per user.
    */

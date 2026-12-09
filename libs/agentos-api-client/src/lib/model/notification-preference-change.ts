@@ -13,6 +13,6 @@ export interface NotificationPreferenceChange {
   /**
    * The choice; null returns to the default and stores nothing.
    */
-  enabled?: boolean
+  enabled?: boolean | null
   typeId: string
 }

@@ -9,6 +9,6 @@
  */
 
 export interface ExchangeFileDiff {
-  message?: string
+  message?: string | null
   patch: string
 }

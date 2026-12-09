@@ -25,7 +25,7 @@ export interface NotificationAdminTypeChannel {
   /**
    * The default an administrator set for this pair; absent when none.
    */
-  instanceDefault?: boolean
+  instanceDefault?: boolean | null
   /**
    * False when no channel of this id is registered.
    */

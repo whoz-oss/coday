@@ -12,11 +12,11 @@ import { PromptParameter } from './prompt-parameter'
 export interface Prompt {
   agentConfigId?: string | null
   content: Array<string>
-  createdBy?: string
-  createdOn?: string
-  description?: string
+  createdBy?: string | null
+  createdOn?: string | null
+  description?: string | null
   externalMetadata?: { [key: string]: any }
-  id?: string
+  id?: string | null
   name: string
   namespaceId?: string | null
   parameters: Array<PromptParameter>
@@ -27,8 +27,8 @@ export interface Prompt {
   /**
    * Optional user-facing display label (e.g. starter button text). Distinct from content, which is the message sent to the LLM. Null when no explicit title has been set.
    */
-  title?: string
-  updatedBy?: string
-  updatedOn?: string
+  title?: string | null
+  updatedBy?: string | null
+  updatedOn?: string | null
   userId?: string | null
 }

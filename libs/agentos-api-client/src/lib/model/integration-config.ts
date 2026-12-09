@@ -9,14 +9,14 @@
  */
 
 export interface IntegrationConfig {
-  authSettingName?: string
+  authSettingName?: string | null
   autoGrant: boolean
-  description?: string
-  id?: string
+  description?: string | null
+  id?: string | null
   integrationType: string
   name: string
   namespaceId?: string | null
-  parameters?: any | null
+  parameters?: null
   /**
    * Configuration origin. FILESYSTEM entries are read-only; no local path is exposed.
    */

@@ -9,7 +9,7 @@
  */
 
 export interface EnrichmentPhaseTrace {
-  enrichmentContent?: string
+  enrichmentContent?: string | null
   llmOutput: string
   phaseIndex: number
   prompt: string

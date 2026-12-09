@@ -16,27 +16,27 @@ export interface GitWorkspaceSummary {
   /**
    * Whether the worktree has local changes, untracked files included. Null when it could not be read
    */
-  dirty?: boolean
+  dirty?: boolean | null
   /**
    * Why the observation failed. Null when it succeeded. Never a secret
    */
-  error?: string
+  error?: string | null
   /**
    * Commit checked out in the workspace. Null when it could not be read
    */
-  headSha?: string
+  headSha?: string | null
   /**
    * When this observation started
    */
-  observedAt?: string
+  observedAt?: string | null
   /**
    * Head commit of the pull request. Null without one
    */
-  prHeadSha?: string
+  prHeadSha?: string | null
   /**
    * Number of the pull request. Null without one
    */
-  prNumber?: number
+  prNumber?: number | null
   /**
    * The pull request of the workspace branch. UNKNOWN never means that there is none
    */
@@ -44,15 +44,15 @@ export interface GitWorkspaceSummary {
   /**
    * Web address of the pull request. Null without one
    */
-  prUrl?: string
+  prUrl?: string | null
   /**
    * Commit of the remote branch. Null when the branch is not on the remote
    */
-  remoteSha?: string
+  remoteSha?: string | null
   /**
    * Commits of the workspace branch missing from the remote. Null unless the branch is on the remote
    */
-  unpushedCommits?: number
+  unpushedCommits?: number | null
 }
 export enum GitWorkspaceSummaryBranchStateEnum {
   DETACHED = 'DETACHED',

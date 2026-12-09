@@ -21,11 +21,11 @@ export interface MessageEvent {
   type: 'MessageEvent'
   actor: Actor
   content: Array<MessageEventAllOfContent>
-  llmModel?: string
-  llmProvider?: string
-  reasoningEffort?: ReasoningEffort
-  requestedReasoningEffort?: ReasoningEffort
-  rerunOf?: string
+  llmModel?: string | null
+  llmProvider?: string | null
+  reasoningEffort?: ReasoningEffort | null
+  requestedReasoningEffort?: ReasoningEffort | null
+  rerunOf?: string | null
   sessionContext?: { [key: string]: any }
   startsAgentTurn: boolean
 }

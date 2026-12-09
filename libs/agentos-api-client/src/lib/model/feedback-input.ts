@@ -13,10 +13,10 @@ export interface FeedbackInput {
   /**
    * Optional free-text note. Ignored (cleared) when positive=true.
    */
-  comment?: string
+  comment?: string | null
   positive: boolean
   /**
    * Optional category label. Ignored (cleared) when positive=true.
    */
-  type?: string
+  type?: string | null
 }

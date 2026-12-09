@@ -10,7 +10,7 @@
 
 export interface ToolInvokeRequest {
   namespaceId: string
-  payload?: string
+  payload?: string | null
   toolName: string
-  userId?: string
+  userId?: string | null
 }

@@ -9,8 +9,11 @@
  */
 
 export interface ConfigFieldChangeDto {
-  after?: any | null
-  before?: any | null
+  after?: null
+  /**
+   * Current value, masked; null when absent or not visible to the viewer.
+   */
+  before?: null
   path: string
   remove: boolean
 }

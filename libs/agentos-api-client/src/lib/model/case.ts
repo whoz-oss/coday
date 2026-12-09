@@ -10,49 +10,46 @@
 import { ReasoningEffort } from './reasoning-effort'
 
 export interface Case {
-  created?: string
+  created?: string | null
   favorite: boolean
-  id?: string
+  id?: string | null
   /**
    * Names of the agents invited into the case as silent observers, who raise their hand when they spot a risk. Empty when nobody is invited. Read-only: ignored on create and update, changed through PUT /api/cases/{caseId}/agents only.
    */
   invitedAgentNames?: Array<string>
-  lastMessageAt?: string
+  lastMessageAt?: string | null
   /**
    * Per-case override of the AI model of the agents running in the case (an alias or an API model name). Null means each agent uses its own model. Replaces the model of every agent of the case; sub-cases do not inherit it.
    */
-  modelName?: string
-  modified?: string
+  modelName?: string | null
+  modified?: string | null
   namespaceId: string
-  parentCaseId?: string
+  parentCaseId?: string | null
   /**
    * Timestamp of the caller\'s last read. Null = never read (unread).
    */
-  readAt?: string
-  /**
-   * Per-case override of the reasoning effort of the agents running in the case. Null means each agent uses the effort of its model. Replaces the model effort of every agent, whatever the model has configured; not sent to Anthropic and Gemini providers.
-   */
-  reasoningEffort?: ReasoningEffort
+  readAt?: string | null
+  reasoningEffort?: ReasoningEffort | null
   removed: boolean
   /**
    * The caller\'s direct relation on this case
    */
-  role?: CaseRoleEnum
+  role?: CaseRoleEnum | null
   /**
    * Per-case override of the run cost threshold, in the platform currency unit. On a root case, null means inherit from the namespace or platform default (never \"no limit\" or \"zero\"). A sub-case does not inherit: its root case\'s threshold covers the whole tree, and null means it has no threshold of its own. Set upfront for costly runs, or written by the enforcement mechanism on continuation.
    */
-  runCostThreshold?: number
-  scheduledPromptId?: string
+  runCostThreshold?: number | null
+  scheduledPromptId?: string | null
   status: CaseStatusEnum
   /**
    * Short server-generated summary of the case, refreshed after agent turns and matched by the case search. Null until the first one. Read-only: ignored on create and update.
    */
-  summary?: string
-  title?: string
+  summary?: string | null
+  title?: string | null
   /**
    * Create only. Whether a new top-level case gets the worktree its namespace creates for every case. Null leaves it to the namespace\'s settings, false creates an ordinary case, true requires it and refuses the creation when the namespace does not create one or cannot. Must be null for a sub-case.
    */
-  worktree?: boolean
+  worktree?: boolean | null
 }
 export enum CaseRoleEnum {
   ADMIN = 'ADMIN',

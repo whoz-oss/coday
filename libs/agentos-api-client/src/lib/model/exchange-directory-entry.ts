@@ -19,11 +19,11 @@ export interface ExchangeDirectoryEntry {
   /**
    * Last modification timestamp.
    */
-  lastModified?: string
+  lastModified?: string | null
   /**
    * Detected MIME type for a file, null otherwise.
    */
-  mimeType?: string
+  mimeType?: string | null
   /**
    * Entry name (last path segment).
    */
@@ -35,5 +35,5 @@ export interface ExchangeDirectoryEntry {
   /**
    * File size in bytes; null for a directory, whose size is not computed.
    */
-  size?: number
+  size?: number | null
 }

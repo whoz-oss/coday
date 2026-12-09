@@ -16,7 +16,7 @@ export interface ErrorEvent {
   namespaceId: string
   timestamp: string
   type: 'ErrorEvent'
-  errorCode?: string
-  httpStatus?: number
+  errorCode?: string | null
+  httpStatus?: number | null
   message: string
 }

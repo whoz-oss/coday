@@ -13,9 +13,12 @@ export interface NotificationChannelUpdateRequest {
    * Names of the secret fields to clear.
    */
   clearSecrets: Array<string>
-  configuration?: any | null
+  /**
+   * The configuration as a flat object. Absent leaves it unchanged. Non-secret fields are replaced by exactly what is sent; a secret that is absent, null or empty keeps its stored value.
+   */
+  configuration?: null
   /**
    * Turns the channel on or off; absent keeps the current value.
    */
-  enabled?: boolean
+  enabled?: boolean | null
 }

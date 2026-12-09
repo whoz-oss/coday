@@ -18,7 +18,7 @@ export interface SubCaseFinishedEvent {
   type: 'SubCaseFinishedEvent'
   agentName: string
   delegationId: string
-  errorType?: string
+  errorType?: string | null
   outcome: SubCaseFinishedEventOutcomeEnum
   subCaseId: string
   toolRequestId: string

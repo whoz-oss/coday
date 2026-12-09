@@ -11,18 +11,18 @@ import { ModelPricing } from './model-pricing'
 import { ReasoningEffort } from './reasoning-effort'
 
 export interface AiModel {
-  aiProviderId: string
-  alias?: string
+  aiProviderId: string | null
+  alias?: string | null
   apiModelName: string
-  contextWindow?: number
-  description?: string
-  id?: string
-  maxCompletionTokens?: number
-  namespaceId?: string
-  pricing?: ModelPricing
+  contextWindow?: number | null
+  description?: string | null
+  id?: string | null
+  maxCompletionTokens?: number | null
+  namespaceId?: string | null
+  pricing?: ModelPricing | null
   priority: number
-  reasoningEffort?: ReasoningEffort
-  supportsAdvancedExecution?: boolean
-  temperature?: number
-  userId?: string
+  reasoningEffort?: ReasoningEffort | null
+  supportsAdvancedExecution?: boolean | null
+  temperature?: number | null
+  userId?: string | null
 }

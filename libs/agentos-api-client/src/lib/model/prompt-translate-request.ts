@@ -12,9 +12,9 @@ export interface PromptTranslateRequest {
   /**
    * Namespace external ID for AI model resolution (resolved server-side). Required only for platform-scoped prompts. Mutually exclusive with namespaceId.
    */
-  namespaceExternalId?: string
+  namespaceExternalId?: string | null
   /**
    * Namespace UUID for AI model resolution. Required only for platform-scoped prompts. Mutually exclusive with namespaceExternalId.
    */
-  namespaceId?: string
+  namespaceId?: string | null
 }

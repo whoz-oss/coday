@@ -9,5 +9,5 @@
  */
 
 export interface NamespaceDefaultAgent {
-  agentName?: string
+  agentName?: string | null
 }

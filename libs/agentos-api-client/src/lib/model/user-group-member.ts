@@ -9,13 +9,13 @@
  */
 
 export interface UserGroupMember {
-  email?: string
+  email?: string | null
   /**
    * Identity-provider key used to add or remove this member
    */
   externalId: string
-  firstname?: string
-  lastname?: string
+  firstname?: string | null
+  lastname?: string | null
   /**
    * The user\'s relation to the group
    */

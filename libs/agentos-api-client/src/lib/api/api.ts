@@ -14,6 +14,8 @@ export * from './case-continuation-controller.service'
 import { CaseContinuationControllerService } from './case-continuation-controller.service'
 export * from './case-controller.service'
 import { CaseControllerService } from './case-controller.service'
+export * from './case-debug-export-controller.service'
+import { CaseDebugExportControllerService } from './case-debug-export-controller.service'
 export * from './case-event-rest-controller.service'
 import { CaseEventRestControllerService } from './case-event-rest-controller.service'
 export * from './case-membership-controller.service'
@@ -93,6 +95,7 @@ export const APIS = [
   CaseAgentRoomControllerService,
   CaseContinuationControllerService,
   CaseControllerService,
+  CaseDebugExportControllerService,
   CaseEventRestControllerService,
   CaseMembershipControllerService,
   CaseSideQuestionControllerService,

@@ -16,5 +16,5 @@ export interface CaseUpdatedEvent {
   namespaceId: string
   timestamp: string
   type: 'CaseUpdatedEvent'
-  title?: string
+  title?: string | null
 }

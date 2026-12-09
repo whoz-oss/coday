@@ -12,5 +12,5 @@ export interface YieldFloorRequest {
   /**
    * Optional guidance of the person giving the floor, appended to the message that invites the agent.
    */
-  guidance?: string
+  guidance?: string | null
 }

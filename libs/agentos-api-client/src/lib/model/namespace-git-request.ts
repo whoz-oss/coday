@@ -13,20 +13,20 @@ export interface NamespaceGitRequest {
   /**
    * Git root of the main clone of the repository on the server: an absolute path, or one starting with {{NAMESPACE_CONFIG_PATH}} (for example {{NAMESPACE_CONFIG_PATH}}/..). Entered by the admin, never computed. Must contain a .git, and contain the namespace\'s config path when it has one. Without it no new case gets a worktree, even with autoWorktreeForRootCases on.
    */
-  gitRootPath?: string
-  mainBranch?: string
+  gitRootPath?: string | null
+  mainBranch?: string | null
   repositoryUrl: string
   /**
    * Legacy: UUID of a namespace-shared auth setting. Prefer serviceAuthSettingName; saving by name drops the id.
    */
-  serviceAuthSettingId?: string
+  serviceAuthSettingId?: string | null
   /**
    * Name of the auth setting used for the association\'s Git operations, resolved like an integration\'s: user on this namespace > namespace > user > platform. Required unless the legacy serviceAuthSettingId is sent. Wins when both are sent.
    */
-  serviceAuthSettingName?: string
-  setupCommand?: string
+  serviceAuthSettingName?: string | null
+  setupCommand?: string | null
   /**
    * Folder that holds the case worktrees, same syntax as gitRootPath, never inside the Git root. Defaults to \'<parent of the Git root>/<Git root folder name>-worktrees\'.
    */
-  worktreesPath?: string
+  worktreesPath?: string | null
 }

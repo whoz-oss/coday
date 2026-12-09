@@ -10,11 +10,11 @@
 
 export interface ConfigurationEntry {
   configured: boolean
-  description?: string
+  description?: string | null
   key: string
   sensitive: boolean
   source: ConfigurationEntrySourceEnum
-  value?: string
+  value?: string | null
 }
 export enum ConfigurationEntrySourceEnum {
   ENVIRONMENT = 'ENVIRONMENT',
