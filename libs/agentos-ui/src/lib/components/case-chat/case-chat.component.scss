@@ -1686,8 +1686,9 @@
     display: flex;
     flex-direction: column;
 
+    // The focus stays visible without the bright accent: the border darkens a little.
     &:focus-within {
-      border-color: var(--color-accent);
+      border-color: color-mix(in srgb, var(--color-text) 25%, var(--color-divider));
     }
 
     // A run waiting for its cost decision: the card replaces the composer, which carries the warning on its own
@@ -1767,39 +1768,6 @@
     &:disabled {
       opacity: 0.5;
       cursor: not-allowed;
-    }
-  }
-
-  &__actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 6px 10px 10px;
-
-    // Many controls: wrap rather than cover the textarea; mic and send stay on the right.
-    @media (max-width: 600px) {
-      flex-wrap: wrap;
-      min-width: 0;
-      gap: 6px;
-    }
-  }
-
-  &__actions-hint {
-    flex: 1;
-    font-size: 11px;
-    color: var(--color-neutral-700);
-    font-family: var(--font-body);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    padding-left: 6px;
-
-    // The hint is hidden but keeps its flex:1 so that mic and send stay pushed to the right.
-    @media (max-width: 600px) {
-      visibility: hidden;
-      flex: 1 1 0;
-      min-width: 0;
-      padding: 0;
     }
   }
 

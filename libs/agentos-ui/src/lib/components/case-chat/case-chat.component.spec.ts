@@ -726,8 +726,9 @@ describe('CaseChatComponent — submit with attachments', () => {
           return { ref, host: ref.location.nativeElement as HTMLElement }
         }
 
+        // The title of the icon buttons is bound: it is read on their native button.
         const control = (host: HTMLElement, title: string): Element | null =>
-          host.querySelector(`ds-icon-button[title="${title}"]`)
+          host.querySelector(`ds-icon-button button[title="${title}"]`)
         // The title of the Share button is bound (it carries the member count): it is read on its native button.
         const shareButton = (host: HTMLElement): Element | null =>
           host.querySelector('ds-icon-button button[title^="Participants"]')
@@ -749,11 +750,14 @@ describe('CaseChatComponent — submit with attachments', () => {
           }
         })
 
-        it('says in the composer that a guest cannot address agents', () => {
+        it('keeps the composer placeholder short for a guest, and offers no /btw hint while the agent runs', () => {
           const { ref, host } = render(true)
           try {
             const placeholder = host.querySelector('textarea')?.getAttribute('placeholder')
-            expect(placeholder).toBe('Message the people of this case. As a guest, you cannot address agents.')
+            expect(placeholder).toBe('Message the people of this case…')
+            // The case runs: the activity takes the state slot, and a guest has no side question.
+            expect(host.querySelector('agentos-composer-status agentos-agent-activity')).not.toBeNull()
+            expect(host.querySelector('agentos-composer-status')?.textContent).not.toContain('/btw')
           } finally {
             ref.destroy()
           }

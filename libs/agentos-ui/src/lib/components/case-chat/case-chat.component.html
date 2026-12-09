@@ -609,10 +609,6 @@
               }
             }
           }
-
-          @if (isRunning()) {
-            <agentos-agent-activity [activity]="activity()" />
-          }
         </div>
 
         <!-- Comments on passages of the answers: the button and the field under a selection, the highlights. -->
@@ -723,6 +719,13 @@
         </section>
       }
 
+      @if (!runCostPaused()) {
+        @if (composerStatus(); as status) {
+          <!-- The one state and the one hint of the composer (see resolveComposerStatus). -->
+          <agentos-composer-status [status]="status" (retry)="onSendClick()" />
+        }
+      }
+
       <div class="case-chat__composer" dsBlueprint [class.case-chat__composer--paused]="runCostPaused()">
         @if (runCostPaused()) {
           <!-- A run stopped at its cost threshold asks its decision in place of the composer, like a question to the
@@ -790,17 +793,7 @@
           <textarea
             #composerInput
             class="case-chat__input"
-            [placeholder]="
-              isGuest()
-                ? 'Message the people of this case. As a guest, you cannot address agents.'
-                : teamChat()
-                  ? 'Message the team — @mention an agent to get a reply, or a teammate to notify them'
-                  : roomChat()
-                    ? 'Message the room — the invited agents listen; @mention one to get a reply'
-                    : isRunning()
-                      ? 'Agent is working — use /btw to ask a side question'
-                      : 'Reply…'
-            "
+            [placeholder]="placeholder()"
             rows="1"
             [value]="inputValue()"
             [hidden]="voice.isActive()"
@@ -816,16 +809,33 @@
             [sendKey]="sendKeyLabel"
             (keyPressed)="onRecordingKeydown($event)"
           />
-          <div class="case-chat__actions">
+          <agentos-composer-toolbar
+            class="case-chat__actions"
+            [primary]="primaryAction()"
+            [primaryTitle]="primaryTitle()"
+            [primaryDisabled]="!canSendNow"
+            [mic]="micControl()"
+            [micDisabled]="micControl() === 'record' && !canRecord"
+            (primaryAction)="onPrimaryAction()"
+            (micAction)="onMicAction()"
+          >
             @if (canAttach()) {
               <ds-icon-button
                 icon="attach_file"
-                variant="default"
+                variant="neutral"
                 title="Attach files"
                 [disabled]="!canStageFiles()"
                 (action)="attachmentsUi.openPicker()"
               />
             }
+            <ds-icon-button
+              icon="folder"
+              variant="neutral"
+              inputTrack="CaseChat-composerFiles"
+              [title]="filesButtonTitle()"
+              [disabled]="voice.isBusy()"
+              (action)="openFilesPanel()"
+            />
             @if (activeCase()) {
               <agentos-case-settings
                 [model]="activeCase()?.modelName ?? null"
@@ -837,41 +847,7 @@
                 (effortSelected)="onEffortSelected($event)"
               />
             }
-            <span class="case-chat__actions-hint"></span>
-            @if (roomChat() && addressedAgent() && isRunning()) {
-              <div class="case-chat__notice-bar" role="status">
-                <span>Wait for the agent to finish before calling another one.</span>
-              </div>
-            }
-            @if (sendError()) {
-              <div class="case-chat__notice-bar" role="alert">{{ sendError() }}</div>
-            }
-            <div class="case-chat__actions">
-              <!-- Right next to the send button, on its left -->
-              @if (voiceCapability.available() && !isGuest()) {
-                <ds-icon-button
-                  icon="mic"
-                  variant="default"
-                  title="Record a voice message"
-                  [disabled]="!canRecord"
-                  (action)="startRecording()"
-                />
-              }
-
-              @if (isRunning() && !isGuest()) {
-                <ds-icon-button icon="stop" variant="default" title="Interrupt" (action)="interrupt()" />
-              }
-              @if (!isRunning() || roomChat()) {
-                <ds-icon-button
-                  icon="send"
-                  variant="primary"
-                  [title]="voice.isRecording() ? 'Send voice message' : preferences.composerHint()"
-                  [disabled]="!canSendNow"
-                  (action)="onSendClick()"
-                />
-              }
-            </div>
-          </div>
+          </agentos-composer-toolbar>
         }
         @if (isTerminal()) {
           <div class="case-chat__notice-bar">
