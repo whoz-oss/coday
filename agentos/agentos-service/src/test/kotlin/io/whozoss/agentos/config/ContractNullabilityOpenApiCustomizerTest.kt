@@ -16,9 +16,12 @@ class ContractNullabilityOpenApiCustomizerTest {
     @SchemaAnnotation(name = "NullabilityFixture")
     data class Fixture(
         val inferred: String? = null,
-        @field:SchemaAnnotation(nullable = true) val explicitField: String? = null,
+        @field:SchemaAnnotation(nullable = true) val flaggedOnly: String? = null,
         @param:SchemaAnnotation(types = ["string", "null"]) val explicitParam: String? = null,
+        @field:SchemaAnnotation(types = ["string", "null"]) val explicitField: String? = null,
         val reference: Any? = null,
+        @field:SchemaAnnotation(nullable = true) val flaggedEnum: String? = null,
+        @field:SchemaAnnotation(nullable = true) val flaggedObject: Any? = null,
     )
 
     private val customizer = ContractNullabilityOpenApiCustomizer("io.whozoss.agentos.config")
@@ -29,24 +32,34 @@ class ContractNullabilityOpenApiCustomizerTest {
         Schema<Any>().description("kept").oneOf(listOf(Schema<Any>().`$ref`(ref), Schema<Any>().types(setOf("null"))))
 
     @Test
-    fun `inferred nullability is removed and explicit nullability is kept`() {
+    fun `the contract of springdoc 2 is kept property by property`() {
         val fixture = Schema<Any>()
             .addProperty("inferred", nullable("string"))
+            .addProperty("flaggedOnly", nullable("string"))
             .addProperty("explicitField", nullable("string"))
             .addProperty("explicitParam", nullable("string"))
             .addProperty("reference", nullableRef("#/components/schemas/Other"))
-        val openApi = OpenAPI().components(Components().addSchemas("NullabilityFixture", fixture))
+            .addProperty("flaggedEnum", nullableRef("#/components/schemas/Level"))
+            .addProperty("flaggedObject", nullableRef("#/components/schemas/JsonNode"))
+        val level = Schema<Any>().types(setOf("string")).apply { addEnumItemObject("LOW") }
+        val openApi = OpenAPI().components(
+            Components().addSchemas("NullabilityFixture", fixture).addSchemas("Level", level)
+                .addSchemas("JsonNode", Schema<Any>()).addSchemas("Other", Schema<Any>()),
+        )
 
         customizer.customise(openApi)
 
         val properties = fixture.properties
-        assertEquals(setOf("string"), properties.getValue("inferred").types)
+        assertEquals(setOf("string"), properties.getValue("inferred").types, "inferred from the Kotlin type")
+        assertEquals(setOf("string"), properties.getValue("flaggedOnly").types, "springdoc 2 ignored a bare nullable")
         assertEquals(setOf("string", "null"), properties.getValue("explicitField").types)
         assertEquals(setOf("string", "null"), properties.getValue("explicitParam").types)
         val reference = properties.getValue("reference")
         assertNull(reference.oneOf)
         assertEquals("#/components/schemas/Other", reference.`$ref`)
         assertEquals("kept", reference.description)
+        assertEquals(2, properties.getValue("flaggedEnum").oneOf?.size, "a nullable enum reference stays nullable")
+        assertEquals("#/components/schemas/JsonNode", properties.getValue("flaggedObject").`$ref`)
     }
 
     @Test
@@ -64,7 +77,7 @@ class ContractNullabilityOpenApiCustomizerTest {
             .addProperty("id", Schema<Any>().types(setOf("string")))
             .addProperty("name", Schema<Any>().types(setOf("string")))
         val own = Schema<Any>()
-            .addProperty("authType", nullable("string").addEnumItemObject("API_KEY"))
+            .addProperty("authType", nullable("string").apply { addEnumItemObject("API_KEY") })
             .addProperty("id", nullable("string"))
             .addProperty("name", Schema<Any>().types(setOf("string")).minLength(1))
             .addProperty("apiKey", nullable("string"))

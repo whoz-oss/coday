@@ -5749,9 +5749,7 @@ components:
           items:
             type: string
         delegationTimeoutSeconds:
-          type:
-          - integer
-          - "null"
+          type: integer
           format: int32
           description: "Seconds each outgoing delegation waits without any activity\
             \ from its sub-case, nested delegations included, before stopping it.\
@@ -5787,13 +5785,11 @@ components:
             items:
               type: string
         loopConfig:
+          $ref: "#/components/schemas/JsonNode"
           description: Default AgentLoopPayload for LOOP-mode agents. Used when the
             triggering message carries no parseable payload. A payload in the first
             user message always takes precedence. Ignored for SIMPLE and ADVANCED
             agents.
-          oneOf:
-          - $ref: "#/components/schemas/JsonNode"
-          - type: "null"
         modelName:
           type: string
           minLength: 1
@@ -6198,9 +6194,7 @@ components:
           description: "True when the caller holds a stored connection that can still\
             \ serve a run (valid access token, or expired but refreshable)."
         connectedAt:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
           description: "When the stored connection was last written, null when not\
             \ connected. A new authorization always moves it forward, which is how\
@@ -6489,9 +6483,7 @@ components:
       type: object
       properties:
         description:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Description of the agent, read from its configuration. Null\
             \ when the agent has none, or when it is no longer available in the namespace\
             \ of the case."
@@ -6728,9 +6720,7 @@ components:
           - INTEGRATION
           - SKILL
         modified:
-          type:
-          - boolean
-          - "null"
+          type: boolean
           description: "OVERRIDDEN only: true when the database copy differs from\
             \ the file, compared field by field in the file format (formatting and\
             \ comments of the file are not compared)."
@@ -6861,17 +6851,13 @@ components:
       type: object
       properties:
         configContent:
-          type:
-          - string
-          - "null"
+          type: string
           description: "The file as write-to-file would leave it: only the fields\
             \ that the copy changes differ. Null when the write removes it (a resource\
             \ the copy dropped). When the diff is to edit by hand, the copy alone\
             \ in the file format."
         fileContent:
-          type:
-          - string
-          - "null"
+          type: string
           description: The file as it is on disk. Null when there is no such file.
         path:
           type: string
@@ -6896,9 +6882,7 @@ components:
           description: "True when the database copy is deleted, so that AgentOS reads\
             \ the file again."
         message:
-          type:
-          - string
-          - "null"
+          type: string
           description: "When the copy could not be deleted: what happened, in words\
             \ for the user."
         path:
@@ -8204,9 +8188,7 @@ components:
         id:
           type: string
         subgroup:
-          type:
-          - string
-          - "null"
+          type: string
         title:
           type: string
         types:
@@ -8222,11 +8204,9 @@ components:
       type: object
       properties:
         configurationSchema:
+          $ref: "#/components/schemas/JsonNode"
           description: JSON Schema of the configuration (a flat object); absent when
             the channel has nothing to configure.
-          oneOf:
-          - $ref: "#/components/schemas/JsonNode"
-          - type: "null"
         description:
           type: string
         enabled:
@@ -8236,9 +8216,7 @@ components:
         id:
           type: string
         reasonCode:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Safe code explaining the status, when there is one."
         secrets:
           type: array
@@ -8334,9 +8312,7 @@ components:
           description: "What applies to a user who made no choice: the instance default,\
             \ else the catalog default."
         instanceDefault:
-          type:
-          - boolean
-          - "null"
+          type: boolean
           description: The default an administrator set for this pair; absent when
             none.
         registered:
@@ -8380,9 +8356,7 @@ components:
           - OPT_OUT
           - MIXED
         subgroup:
-          type:
-          - string
-          - "null"
+          type: string
         title:
           type: string
         types:
@@ -8417,16 +8391,12 @@ components:
           items:
             type: string
         configuration:
+          $ref: "#/components/schemas/JsonNode"
           description: "The configuration as a flat object. Absent leaves it unchanged.\
             \ Non-secret fields are replaced by exactly what is sent; a secret that\
             \ is absent, null or empty keeps its stored value."
-          oneOf:
-          - $ref: "#/components/schemas/JsonNode"
-          - type: "null"
         enabled:
-          type:
-          - boolean
-          - "null"
+          type: boolean
           description: Turns the channel on or off; absent keeps the current value.
       required:
       - clearSecrets
@@ -8494,10 +8464,8 @@ components:
           type: string
           format: date-time
         entity:
+          $ref: "#/components/schemas/NotificationEntity"
           description: Null when the caller can no longer read the entity.
-          oneOf:
-          - $ref: "#/components/schemas/NotificationEntity"
-          - type: "null"
         expiresAt:
           type: string
           format: date-time
@@ -8505,14 +8473,10 @@ components:
           type: string
           format: uuid
         readAt:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
         resolvedAt:
-          type:
-          - string
-          - "null"
+          type: string
           format: date-time
           description: Set when the action asked for was done.
         title:
@@ -8574,9 +8538,7 @@ components:
         channelId:
           type: string
         enabled:
-          type:
-          - boolean
-          - "null"
+          type: boolean
           description: The choice; null returns to the default and stores nothing.
         typeId:
           type: string
@@ -8635,9 +8597,7 @@ components:
         channelId:
           type: string
         enabled:
-          type:
-          - boolean
-          - "null"
+          type: boolean
           description: The instance default for the pair; null returns to the default
             of the catalog.
       required:
@@ -8650,9 +8610,7 @@ components:
           items:
             $ref: "#/components/schemas/NotificationTypeDefaultChange"
         enabled:
-          type:
-          - boolean
-          - "null"
+          type: boolean
           description: Turns the type on or off; absent keeps the current value.
       required:
       - defaults
@@ -8959,9 +8917,7 @@ components:
             to 'en'.
           example: en
         title:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Optional user-facing display label (e.g. starter button text).\
             \ Distinct from content, which is the message sent to the LLM. Null when\
             \ no explicit title has been set."
@@ -8993,16 +8949,12 @@ components:
           minItems: 1
           minLength: 1
         namespaceExternalId:
-          type:
-          - string
-          - "null"
+          type: string
           description: Namespace external ID for AI model resolution (resolved server-side).
             Required only when the batch contains platform-scoped prompts. Mutually
             exclusive with namespaceId.
         namespaceId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
           description: Namespace UUID for AI model resolution. Required only when
             the batch contains platform-scoped prompts. Mutually exclusive with namespaceExternalId.
@@ -9021,9 +8973,7 @@ components:
           format: uuid
           description: ID of the prompt.
         title:
-          type:
-          - string
-          - "null"
+          type: string
           description: Translated display label. Null when the prompt has no title.
       required:
       - content
@@ -9094,15 +9044,11 @@ components:
       type: object
       properties:
         namespaceExternalId:
-          type:
-          - string
-          - "null"
+          type: string
           description: Namespace external ID for AI model resolution (resolved server-side).
             Required only for platform-scoped prompts. Mutually exclusive with namespaceId.
         namespaceId:
-          type:
-          - string
-          - "null"
+          type: string
           format: uuid
           description: Namespace UUID for AI model resolution. Required only for platform-scoped
             prompts. Mutually exclusive with namespaceExternalId.
@@ -9115,9 +9061,7 @@ components:
           items:
             type: string
         title:
-          type:
-          - string
-          - "null"
+          type: string
           description: Translated display label. Null when the prompt has no title.
       required:
       - content
@@ -9814,9 +9758,7 @@ components:
         enabled:
           type: boolean
         runCostThreshold:
-          type:
-          - number
-          - "null"
+          type: number
           format: double
           description: "Platform default of the run cost threshold, in the platform\
             \ currency unit (agentos.limits.run-cost-threshold). Inherited by a namespace\
@@ -10075,9 +10017,7 @@ components:
       type: object
       properties:
         role:
-          type:
-          - string
-          - "null"
+          type: string
           description: Target role for this user on the entity. Null means revoke
             all relations.
           enum:
@@ -10133,8 +10073,6 @@ components:
       type: object
       properties:
         guidance:
-          type:
-          - string
-          - "null"
+          type: string
           description: "Optional guidance of the person giving the floor, appended\
             \ to the message that invites the agent."

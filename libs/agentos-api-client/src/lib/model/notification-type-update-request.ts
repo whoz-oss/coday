@@ -14,5 +14,5 @@ export interface NotificationTypeUpdateRequest {
   /**
    * Turns the type on or off; absent keeps the current value.
    */
-  enabled?: boolean | null
+  enabled?: boolean
 }

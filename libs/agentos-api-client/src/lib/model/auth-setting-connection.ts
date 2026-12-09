@@ -16,5 +16,5 @@ export interface AuthSettingConnection {
   /**
    * When the stored connection was last written, null when not connected. A new authorization always moves it forward, which is how a client sees a reconnection complete.
    */
-  connectedAt?: string | null
+  connectedAt?: string
 }

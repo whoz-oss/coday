@@ -20,7 +20,7 @@ export interface ConfigFile {
   /**
    * OVERRIDDEN only: true when the database copy differs from the file, compared field by field in the file format (formatting and comments of the file are not compared).
    */
-  modified?: boolean | null
+  modified?: boolean
   /**
    * Name of the config the file defines.
    */

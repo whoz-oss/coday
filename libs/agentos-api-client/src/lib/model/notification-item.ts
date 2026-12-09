@@ -11,14 +11,17 @@ import { NotificationEntity } from './notification-entity'
 
 export interface NotificationItem {
   createdAt: string
-  entity?: NotificationEntity | null
+  /**
+   * Null when the caller can no longer read the entity.
+   */
+  entity?: NotificationEntity
   expiresAt: string
   id: string
-  readAt?: string | null
+  readAt?: string
   /**
    * Set when the action asked for was done.
    */
-  resolvedAt?: string | null
+  resolvedAt?: string
   /**
    * Label of the type; the type id when the type is no longer registered.
    */

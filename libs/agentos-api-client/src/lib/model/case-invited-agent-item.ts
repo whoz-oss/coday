@@ -12,7 +12,7 @@ export interface CaseInvitedAgentItem {
   /**
    * Description of the agent, read from its configuration. Null when the agent has none, or when it is no longer available in the namespace of the case.
    */
-  description?: string | null
+  description?: string
   /**
    * Exact name of the agent, as in its configuration.
    */

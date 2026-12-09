@@ -16,7 +16,7 @@ export interface ConfigFileWriteResult {
   /**
    * When the copy could not be deleted: what happened, in words for the user.
    */
-  message?: string | null
+  message?: string
   /**
    * Path of the file relative to the namespace\'s configPath.
    */

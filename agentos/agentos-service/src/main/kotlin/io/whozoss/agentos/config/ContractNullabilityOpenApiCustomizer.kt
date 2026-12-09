@@ -16,8 +16,10 @@ import io.swagger.v3.oas.annotations.media.Schema as SchemaAnnotation
  * polymorphic schema. Both changed the generated clients (`| null` everywhere, a nullable discriminator), with
  * no change on the wire. This customizer undoes the two, so the contract only changes on purpose:
  *
- * - a property stays nullable only when its Kotlin declaration says so explicitly, with `@Schema(nullable = true)`
- *   or `@Schema(types = [..., "null"])` on the field or the constructor parameter, as before the upgrade;
+ * - a property stays nullable only when springdoc 2 published it so: its Kotlin declaration lists `"null"` in
+ *   `@Schema(types = [...])`, or it is an enum reference marked `@Schema(nullable = true)` (made nullable by
+ *   `nullableEnumRefOpenApiCustomizer`). A bare `@Schema(nullable = true)` on any other property was ignored by
+ *   springdoc 2 on OpenAPI 3.1, so it is ignored here too;
  * - in a subtype, the discriminator and the fields identical to the parent's are dropped: they are inherited.
  *
  * Moving the contract to the inferred nullability is a separate, deliberate change: remove this bean then.
@@ -26,22 +28,33 @@ class ContractNullabilityOpenApiCustomizer(
     private val basePackage: String,
 ) : OpenApiCustomizer {
 
-    /** Schema name -> properties declared nullable explicitly. Built once, on the first spec request. */
-    private val explicitNullable: Map<String, Set<String>> by lazy { scanExplicitNullable() }
+    /** Explicit nullability declared on the Kotlin properties of a schema. */
+    private data class Declared(val nullTypes: Set<String>, val nullableFlag: Set<String>)
+
+    /** Schema name -> declared nullability. Built once, on the first spec request. */
+    private val declared: Map<String, Declared> by lazy { scanDeclared() }
 
     override fun customise(openApi: OpenAPI) {
         val schemas = openApi.components?.schemas ?: return
+        val enumRefs = schemas.filterValues { !it.enum.isNullOrEmpty() }.keys.map { "#/components/schemas/$it" }.toSet()
         schemas.forEach { (name, schema) ->
-            val keep = explicitNullable[name].orEmpty()
-            stripInferredNullability(schema, keep)
-            schema.allOf?.forEach { part -> stripInferredNullability(part, keep) }
+            val declaredHere = declared[name]
+            val parts = listOf(schema) + schema.allOf.orEmpty()
+            parts.forEach { part ->
+                part.properties?.forEach { (property, value) ->
+                    val keep = declaredHere != null && (
+                        property in declaredHere.nullTypes ||
+                            (property in declaredHere.nullableFlag && value.referencesAny(enumRefs))
+                        )
+                    if (!keep) stripNull(value)
+                }
+            }
         }
         schemas.values.forEach { schema -> dropInheritedCopies(schema, schemas) }
     }
 
-    private fun stripInferredNullability(schema: Schema<*>, keep: Set<String>) {
-        schema.properties?.forEach { (name, property) -> if (name !in keep) stripNull(property) }
-    }
+    private fun Schema<*>.referencesAny(refs: Set<String>): Boolean =
+        `$ref` in refs || oneOf.orEmpty().any { it.`$ref` in refs }
 
     private fun stripNull(property: Schema<*>) {
         property.types?.let { types ->
@@ -67,36 +80,38 @@ class ContractNullabilityOpenApiCustomizer(
         }
     }
 
-    private fun scanExplicitNullable(): Map<String, Set<String>> {
+    private fun scanDeclared(): Map<String, Declared> {
         val scanner = ClassPathScanningCandidateComponentProvider(false).apply { addIncludeFilter { _, _ -> true } }
-        val result = mutableMapOf<String, MutableSet<String>>()
+        val result = mutableMapOf<String, Declared>()
         scanner.findCandidateComponents(basePackage).forEach { definition ->
             val className = definition.beanClassName ?: return@forEach
             val type = runCatching { Class.forName(className, false, javaClass.classLoader) }.getOrNull() ?: return@forEach
-            val explicit = explicitNullableProperties(type)
-            if (explicit.isEmpty()) return@forEach
+            val annotations = propertyAnnotations(type)
+            if (annotations.isEmpty()) return@forEach
             val schemaName = type.getAnnotation(SchemaAnnotation::class.java)?.name?.takeIf { it.isNotBlank() } ?: type.simpleName
-            result.getOrPut(schemaName) { mutableSetOf() } += explicit
+            val current = result[schemaName] ?: Declared(emptySet(), emptySet())
+            result[schemaName] = Declared(
+                nullTypes = current.nullTypes + annotations.filter { (_, a) -> NULL in a.types }.map { it.first },
+                nullableFlag = current.nullableFlag + annotations.filter { (_, a) -> a.nullable }.map { it.first },
+            )
         }
         return result
     }
 
-    private fun explicitNullableProperties(type: Class<*>): Set<String> {
+    /** The `@Schema` of each property, on the field or on the primary constructor parameter. */
+    private fun propertyAnnotations(type: Class<*>): List<Pair<String, SchemaAnnotation>> {
         val fromFields = generateSequence(type) { it.superclass }
             .flatMap { it.declaredFields.asSequence() }
-            .filter { it.getAnnotation(SchemaAnnotation::class.java)?.isExplicitlyNullable() == true }
-            .map { it.name }
+            .mapNotNull { field -> field.getAnnotation(SchemaAnnotation::class.java)?.let { field.name to it } }
             .toList()
         val fromParameters = runCatching {
-            type.kotlin.primaryConstructor?.parameters.orEmpty()
-                .filter { it.findAnnotation<SchemaAnnotation>()?.isExplicitlyNullable() == true }
-                .mapNotNull { it.name }
+            type.kotlin.primaryConstructor?.parameters.orEmpty().mapNotNull { parameter ->
+                val annotation = parameter.findAnnotation<SchemaAnnotation>() ?: return@mapNotNull null
+                parameter.name?.let { it to annotation }
+            }
         }.getOrDefault(emptyList())
-        return (fromFields + fromParameters).toSet()
+        return fromFields + fromParameters
     }
-
-    private fun SchemaAnnotation.isExplicitlyNullable(): Boolean = nullable || NULL in types
-
     private companion object {
         const val NULL = "null"
     }

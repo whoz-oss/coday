@@ -20,7 +20,7 @@ export interface AgentConfig {
   /**
    * Seconds each outgoing delegation waits without any activity from its sub-case, nested delegations included, before stopping it. Null or omitted inherits the server default; on PUT this clears an existing override.
    */
-  delegationTimeoutSeconds?: number | null
+  delegationTimeoutSeconds?: number
   description?: string
   enabled?: boolean
   /**
@@ -31,10 +31,7 @@ export interface AgentConfig {
   id?: string
   instructions?: string
   integrations?: { [key: string]: Array<string> }
-  /**
-   * Default AgentLoopPayload for LOOP-mode agents. Used when the triggering message carries no parseable payload. A payload in the first user message always takes precedence. Ignored for SIMPLE and ADVANCED agents.
-   */
-  loopConfig?: null
+  loopConfig?: any | null
   modelName: string
   name: string
   namespaceId?: string

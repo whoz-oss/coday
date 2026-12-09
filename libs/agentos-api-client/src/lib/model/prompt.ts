@@ -27,7 +27,7 @@ export interface Prompt {
   /**
    * Optional user-facing display label (e.g. starter button text). Distinct from content, which is the message sent to the LLM. Null when no explicit title has been set.
    */
-  title?: string | null
+  title?: string
   updatedBy?: string
   updatedOn?: string
   userId?: string | null

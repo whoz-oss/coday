@@ -10,10 +10,7 @@
 import { NotificationAdminSecretState } from './notification-admin-secret-state'
 
 export interface NotificationAdminChannel {
-  /**
-   * JSON Schema of the configuration (a flat object); absent when the channel has nothing to configure.
-   */
-  configurationSchema?: null
+  configurationSchema?: any | null
   description: string
   /**
    * False when an administrator turned the channel off. A channel with no setting is enabled.
@@ -23,7 +20,7 @@ export interface NotificationAdminChannel {
   /**
    * Safe code explaining the status, when there is one.
    */
-  reasonCode?: string | null
+  reasonCode?: string
   /**
    * For each secret field of the schema, whether a value is stored. Never the value.
    */
