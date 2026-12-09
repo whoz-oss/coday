@@ -19,7 +19,7 @@ import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
 import { continueTargets } from '../continue-case-dialog/continue-case-targets'
-import { compareNamespaceNames } from './namespace-menu/namespace-menu'
+import { compareNamespaceNames, visibleNamespaces, NamespaceVisibility } from './namespace-visibility'
 import {
   isThemeVariant,
   prefersDarkScheme,
@@ -37,9 +37,10 @@ import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
 import { AvatarComponent } from '@whoz-oss/design-system'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
+import { NamespaceVisibilityStateService } from '../../services/namespace-visibility-state.service'
 import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
 import { NamespaceSectionAction, NamespaceSectionView } from './namespace-sections/namespace-sections.component'
-import { buildNamespaceGroups, sidebarNamespaces } from './namespace-sections/namespace-order'
+import { buildNamespaceGroups } from './namespace-sections/namespace-order'
 import {
   caseListingFor,
   forcedListModeFor,
@@ -101,6 +102,7 @@ export class CaseShellComponent {
   private readonly notificationInbox = inject(NotificationInboxStateService)
   private readonly sectionsState = inject(NamespaceSectionsStateService)
   private readonly unreadCases = inject(UnreadCasesStateService)
+  private readonly namespaceVisibility = inject(NamespaceVisibilityStateService)
   private readonly destroyRef = inject(DestroyRef)
 
   // ---------------------------------------------------------------------------
@@ -194,14 +196,20 @@ export class CaseShellComponent {
   protected readonly sidebarFilter = signal('')
   protected readonly sidebarCompact = signal(false)
 
+  /** What the search box of the mobile drawer holds (two-way with the drawer, "All at once" mode). */
+  protected readonly mobileFilter = signal('')
+
   /**
-   * The search that goes through every namespace: the text of the search box, in "All at once" mode, on the expanded
-   * sidebar, once it is long enough (see [searchQueryOf]). Empty otherwise: the compact rail only filters the active
-   * namespace, and a closed sidebar searches nothing.
+   * The search that goes through every namespace, in "All at once" mode, once the text is long enough (see
+   * [searchQueryOf]): the search box of the mobile drawer while it is open, else the one of the expanded sidebar. Empty
+   * otherwise: the compact rail only filters the active namespace, and a closed sidebar or drawer searches nothing.
+   * Closing the drawer ends its search, like closing the sidebar.
    */
-  private readonly searchQuery = computed(() =>
-    this.allNamespacesMode() && this.sidebarOpen() && !this.sidebarCompact() ? searchQueryOf(this.sidebarFilter()) : ''
-  )
+  private readonly searchQuery = computed(() => {
+    if (!this.allNamespacesMode()) return ''
+    if (this.mobileDrawerOpen()) return searchQueryOf(this.mobileFilter())
+    return this.sidebarOpen() && !this.sidebarCompact() ? searchQueryOf(this.sidebarFilter()) : ''
+  })
 
   // ---------------------------------------------------------------------------
   // Query param streams
@@ -296,17 +304,36 @@ export class CaseShellComponent {
   }
 
   /**
-   * The namespaces of the "All at once" sidebar: every one for a regular user, the pinned ones (personal, starred, open)
-   * plus those a search names for a platform admin, whose list is the whole platform (see [sidebarNamespaces]).
+   * The namespaces of the "All at once" sidebar, decided by the one visibility rule (see [visibleNamespaces]): every
+   * namespace up to the threshold or once expanded, else the pinned ones (personal, starred, open). A search adds the
+   * hidden namespaces whose name contains it, and only by name: the sections then match their case titles, but the
+   * lists of the others are not loaded, so a search never reaches hundreds of namespaces while collapsed.
    */
-  private readonly sidebarNamespaceSplit = computed(() =>
-    this.allNamespacesMode()
-      ? sidebarNamespaces(this.namespaces(), this.namespaceId(), this.searchQuery())
-      : { shown: [], hidden: [] }
+  private readonly sidebarNamespaceSplit = computed<NamespaceVisibility>(() => {
+    if (!this.allNamespacesMode()) return { shown: [], hidden: [], collapsible: false }
+    const all = this.namespaces()
+    const activeId = this.namespaceId()
+    const showAll = this.namespaceVisibility.showAll()
+    const rule = visibleNamespaces(all, activeId, '', showAll)
+    const query = this.searchQuery()
+    if (!query) return rule
+    const nameHits = new Set(visibleNamespaces(all, activeId, query, showAll).shown.map((ns) => ns.id))
+    const ruleShown = new Set(rule.shown.map((ns) => ns.id))
+    const isShown = (ns: NamespaceListItem): boolean => ruleShown.has(ns.id) || nameHits.has(ns.id)
+    return { shown: all.filter(isShown), hidden: all.filter((ns) => !isShown(ns)), collapsible: rule.collapsible }
+  })
+
+  /** The namespaces the visibility rule hides, counted on the "Show N more" line. */
+  protected readonly hiddenNamespaces = computed(() => this.sidebarNamespaceSplit().hidden)
+
+  /** The list is expanded and above the threshold: the line offers "Show less". */
+  protected readonly canShowLessNamespaces = computed(
+    () => this.sidebarNamespaceSplit().collapsible && this.namespaceVisibility.showAll()
   )
 
-  /** The namespaces left out of the sections, counted on their "N more namespaces" line. */
-  protected readonly hiddenNamespaces = computed(() => this.sidebarNamespaceSplit().hidden)
+  protected onNamespaceListToggled(): void {
+    this.namespaceVisibility.toggleShowAll()
+  }
 
   /**
    * The sections in display order, without their cases: personal, starred, then the others, a divider between groups.
@@ -962,6 +989,13 @@ export class CaseShellComponent {
   protected onMobileCreateCase(): void {
     this.mobileDrawerOpen.set(false)
     this.onCreateRequested()
+  }
+
+  /** Actions of the namespace sections of the mobile drawer ('All at once'): the ones that navigate close the drawer. */
+  protected onMobileSectionAction(action: NamespaceSectionAction): void {
+    const navigating: NamespaceSectionAction['kind'][] = ['select-case', 'create', 'create-sub-case', 'configure']
+    if (navigating.includes(action.kind)) this.mobileDrawerOpen.set(false)
+    this.onSectionAction(action)
   }
 
   // ---------------------------------------------------------------------------

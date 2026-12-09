@@ -297,9 +297,10 @@ class UsageTrackingChatModelSpec :
         }
 
         listOf(false, true).forEach { streaming ->
-            "unknown tool in ${if (streaming) "stream" else "call"} retains usage and marks the invocation failed" {
+            "failing tool in ${if (streaming) "stream" else "call"} retains usage and marks the invocation failed" {
                 val raw = mockk<ChatModel>()
-                every { raw.options } returns ToolCallingChatOptions.builder().build()
+                every { raw.options } returns
+                    ToolCallingChatOptions.builder().toolCallbacks(toolCallback { throw IllegalStateException("tool failure") }).build()
                 every { raw.call(any<Prompt>()) } returns response(tool = true)
                 every { raw.stream(any<Prompt>()) } returns Flux.just(response(tool = true))
                 val accumulator = UsageAccumulator()

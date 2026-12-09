@@ -147,7 +147,7 @@ describe('ExchangeDrawerComponent file filters', () => {
       fixture.detectChanges()
       const fallback =
         scope === ExchangeFileEntryScopeEnum.NAMESPACE
-          ? host.querySelector('.exchange-drawer__section-title')
+          ? host.querySelector('.ds-panel-section__title')
           : host.querySelector('input[type=search]')
       expect(document.activeElement).toBe(fallback)
       fixture.destroy()

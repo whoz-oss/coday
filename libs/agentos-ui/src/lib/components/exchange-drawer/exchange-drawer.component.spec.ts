@@ -38,7 +38,7 @@ describe('ExchangeDrawerComponent page mode', () => {
 
   it('has no header and no case section, even when the case section is visible, but keeps the namespace one', () => {
     const { el } = setup('page')
-    expect(el.querySelector('.exchange-drawer__header')).toBeNull()
+    expect(el.querySelector('.ds-side-panel__header')).toBeNull()
     expect(el.querySelector('[data-track="ExchangeDrawer-caseSection"]')).toBeNull()
     expect(el.querySelector('[data-track="ExchangeDrawer-namespaceSection"]')).not.toBeNull()
     expect(el.querySelector('.exchange-drawer--page')).not.toBeNull()
@@ -87,7 +87,7 @@ describe('ExchangeDrawerComponent page mode', () => {
   describe('drawer mode (default)', () => {
     it('keeps the header and both sections', () => {
       const { el } = setup()
-      expect(el.querySelector('.exchange-drawer__header')).not.toBeNull()
+      expect(el.querySelector('.ds-side-panel__header')).not.toBeNull()
       expect(el.querySelector('[data-track="ExchangeDrawer-caseSection"]')).not.toBeNull()
       expect(el.querySelector('[data-track="ExchangeDrawer-namespaceSection"]')).not.toBeNull()
       expect(el.querySelector('.exchange-drawer__split')).toBeNull()
@@ -97,7 +97,7 @@ describe('ExchangeDrawerComponent page mode', () => {
       const { fixture, el, open } = setup()
       open()
       expect(fixture.debugElement.query(By.directive(ExchangeFileListComponent))).toBeNull()
-      expect(el.querySelector('.exchange-drawer__header')).toBeNull()
+      expect(el.querySelector('.ds-side-panel__header')).toBeNull()
       const viewer = fixture.debugElement.query(By.directive(ExchangeContentViewerComponent))
       expect(viewer.componentInstance.selectionActions()).toBe(true)
     })
@@ -187,7 +187,7 @@ describe('ExchangeDrawerComponent namespace filter', () => {
     fixture.detectChanges()
     expect(changed).toHaveBeenLastCalledWith('')
     expect(el.querySelector('input[type="search"]')).toBeNull()
-    expect(document.activeElement).toBe(el.querySelector('.exchange-drawer__section-title'))
+    expect(document.activeElement).toBe(el.querySelector('.ds-panel-section__title'))
     expect(text(el)).toContain('No namespace files')
     fixture.destroy()
     el.remove()
@@ -951,7 +951,7 @@ describe('ExchangeDrawerComponent drag & drop move', () => {
 
   it('keeps the browser from opening files dropped outside any folder', () => {
     const { el, dispatch } = setup()
-    const event = dispatch(el.querySelector('.exchange-drawer__header')!, 'drop', ['Files'])
+    const event = dispatch(el.querySelector('.ds-side-panel__header')!, 'drop', ['Files'])
     expect(event.defaultPrevented).toBe(true)
   })
 

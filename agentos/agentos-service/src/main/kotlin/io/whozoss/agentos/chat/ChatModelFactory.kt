@@ -13,7 +13,7 @@ import org.springframework.ai.anthropic.AnthropicChatOptions
 import org.springframework.ai.chat.model.ChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions
-import org.springframework.ai.model.tool.DefaultToolCallingManager
+import org.springframework.ai.model.tool.DefaultToolExecutionEligibilityPredicate
 import org.springframework.ai.ollama.OllamaChatModel
 import org.springframework.ai.ollama.api.OllamaApi
 import org.springframework.ai.ollama.api.OllamaChatOptions
@@ -212,6 +212,7 @@ class ChatModelFactory internal constructor(
             .options(options)
             .observationRegistry(observationRegistry)
             .httpClientBuilderCustomizers(httpCustomizers)
+            .toolCallingManager(agentToolCallingManager())
             .build()
     }
 
@@ -246,6 +247,7 @@ class ChatModelFactory internal constructor(
             .builder()
             .options(options)
             .observationRegistry(observationRegistry)
+            .toolCallingManager(agentToolCallingManager())
             .build()
     }
 
@@ -281,6 +283,8 @@ class ChatModelFactory internal constructor(
             .builder()
             .options(options.build())
             .observationRegistry(observationRegistry)
+
+            .toolCallingManager(agentToolCallingManager())
             .build()
     }
 
@@ -305,7 +309,7 @@ class ChatModelFactory internal constructor(
         return GoogleGenAiChatModel(
             api,
             options,
-            DefaultToolCallingManager.builder().build(),
+            agentToolCallingManager(),
             RetryUtils.DEFAULT_RETRY_TEMPLATE,
             observationRegistry,
         )
@@ -333,7 +337,7 @@ class ChatModelFactory internal constructor(
         return OllamaChatModel(
             api,
             options,
-            DefaultToolCallingManager.builder().build(),
+            agentToolCallingManager(),
             observationRegistry,
             ModelManagementOptions
                 .builder()

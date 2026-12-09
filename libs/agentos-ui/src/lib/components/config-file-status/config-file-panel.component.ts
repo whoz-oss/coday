@@ -22,6 +22,7 @@ import {
   ButtonDirective,
   CardComponent,
   ConfirmDialogComponent,
+  DefinitionListDirective,
   DisclosureComponent,
   FormActionsComponent,
   NoticeComponent,
@@ -44,6 +45,15 @@ import { ConfigFileDiffRow, configFileDiffRows } from './config-file-diff-rows'
 
 type Action = 'write' | 'discard'
 
+/** Fields of the file that Write to file does not take from the copy, and why. */
+interface IgnoredFields {
+  readonly label: string
+  readonly fields: readonly string[]
+  readonly reason: string
+  /** True when the write removes them from the file. */
+  readonly lost: boolean
+}
+
 interface FileView {
   readonly path: string
   readonly heading: string
@@ -55,10 +65,12 @@ const PREFIX: Record<ConfigFileDiffRow['kind'], string> = { same: '  ', removed:
 /**
  * On the form of a config defined by a file of the namespace (#1673):
  * - read from its file: says that saving it here creates a database copy that masks the file;
- * - a database copy that masks its file: shows how the copy differs from the file, and lets the user
- *   write the copy to the file or discard the changes made in AgentOS. The form's Export as YAML is the
- *   way to keep them by hand. Once the copy is gone it emits [settled], for the form to leave a page
- *   whose config no longer exists.
+ * - a database copy that masks its file: shows what Write to file would change in the file (only the
+ *   fields the copy changes) and what it leaves alone, and lets the user write the copy to the file or
+ *   discard the changes made in AgentOS. The form's Export as YAML is the way to keep them by hand. Once
+ *   the copy is gone it emits [settled], for the form to leave a page whose config no longer exists;
+ * - a file AgentOS cannot edit field by field: shows the copy in the file format instead, and what of the
+ *   file the copy does not hold, for the user to carry the changes over by hand.
  */
 @Component({
   selector: 'agentos-config-file-panel',
@@ -66,6 +78,7 @@ const PREFIX: Record<ConfigFileDiffRow['kind'], string> = { same: '  ', removed:
     ButtonDirective,
     CardComponent,
     ConfirmDialogComponent,
+    DefinitionListDirective,
     DisclosureComponent,
     FormActionsComponent,
     NoticeComponent,
@@ -108,11 +121,21 @@ export class ConfigFilePanelComponent {
       .map((entry) => ({
         path: entry.path,
         // A single file is already named by the card; a skill's files need their own names.
-        heading: result.files.length > 1 ? `${entry.path} · ${this.statusOf(entry)}` : 'Differences with the file',
+        heading:
+          result.files.length > 1
+            ? `${entry.path} · ${this.statusOf(entry)}`
+            : result.editByHand
+              ? 'What this copy changes'
+              : 'What Write to file changes',
         rows: rows(entry.fileContent ?? '', entry.configContent ?? ''),
       }))
   })
   protected readonly canWrite = computed(() => (this.diff()?.cannotWrite ?? []).length === 0)
+  /** AgentOS cannot edit the file field by field: the diff shows the copy, to carry over by hand. */
+  protected readonly editByHand = computed(() => this.diff()?.editByHand === true)
+  protected readonly ignoredTitle = computed(() =>
+    this.editByHand() ? 'Not in this copy' : 'Ignored by Write to file'
+  )
   protected readonly canDiscard = computed(() => (this.diff()?.cannotDiscard ?? []).length === 0)
   protected readonly confirmation = computed(() => this.confirmationOf(this.pending()))
   /** The forms of agents, integrations and prompts end with Export as YAML; a skill's form has none. */
@@ -198,11 +221,44 @@ export class ConfigFilePanelComponent {
     )
   }
 
-  /** What the file holds that AgentOS does not read, which a write removes: shown before the write and in its confirmation. */
-  protected readonly unread = computed(() => this.diff()?.unread ?? [])
+  /**
+   * What of the file the write leaves alone, or removes with a field the copy changes. For a file to edit
+   * by hand, what of the file the copy does not hold, for the user to keep.
+   */
+  protected readonly ignored = computed<IgnoredFields[]>(() => {
+    const result = this.diff()
+    if (!result) return []
+    const byHand = result.editByHand === true
+    const groups: IgnoredFields[] = [
+      {
+        label: byHand ? 'Not read by AgentOS' : 'Kept in the file',
+        fields: result.unread,
+        reason: byHand
+          ? 'Keep them when you edit the file: another tool may read them.'
+          : 'AgentOS does not read them: another tool may.',
+        lost: false,
+      },
+      {
+        label: byHand ? 'Only in a file' : 'Kept in the file',
+        fields: result.fileOnly ?? [],
+        reason: byHand
+          ? 'Keep them when you edit the file: this database copy runs without them.'
+          : 'Only a file holds them: this database copy runs without them.',
+        lost: false,
+      },
+      {
+        label: 'Removed from the file',
+        fields: result.lostOnWrite ?? [],
+        reason: 'AgentOS does not read them, and they sit inside a field this copy changes.',
+        lost: true,
+      },
+    ]
+    return groups.filter((group) => group.fields.length > 0)
+  })
 
-  private unreadSentence(result: ConfigFileDiff): string {
-    return result.unread.length > 0 ? `, nor what AgentOS does not read in it: ${result.unread.join(', ')}` : ''
+  private lostSentence(result: ConfigFileDiff): string {
+    const lost = result.lostOnWrite ?? []
+    return lost.length > 0 ? ` It removes ${lost.join(', ')}, which sit inside a field this copy changes.` : ''
   }
 
   private confirmationOf(action: Action | null): { title: string; message: string; label: string } {
@@ -215,8 +271,8 @@ export class ConfigFilePanelComponent {
       return {
         title: `Write this ${this.noun()} to ${path}?`,
         message:
-          `The file is replaced by this copy, then the copy is deleted: AgentOS reads the file again. ` +
-          `The file's comments and formatting are not kept${this.unreadSentence(result)}. ` +
+          `Only the fields this copy changes are written: the rest of the file, comments included, stays as it is.` +
+          `${this.lostSentence(result)} Then the copy is deleted: AgentOS reads the file again. ` +
           `Commit the file as you usually do.${others}`,
         label: 'Write to file',
       }

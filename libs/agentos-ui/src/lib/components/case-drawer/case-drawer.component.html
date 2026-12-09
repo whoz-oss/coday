@@ -178,7 +178,7 @@
 } @else {
   <!-- ===== EXPANDED LIST ===== -->
   <div class="case-drawer-list">
-    @if (displayItems().length === 0) {
+    @if (displayItems().length === 0 && hiddenCount() === 0) {
       <p class="case-drawer-list__empty">No cases yet. Start one with the + button above.</p>
     } @else {
       @for (item of displayItems(); track item.id) {
@@ -190,11 +190,28 @@
         <ng-container [ngTemplateOutlet]="caseRowTpl" [ngTemplateOutletContext]="{ node: item, depth: 0 }" />
       }
     }
+    @if (!isSearchActive() && (hiddenCount() > 0 || revealedBatches() > 0)) {
+      <div class="case-drawer-list__more">
+        @if (hiddenCount() > 0) {
+          <button type="button" class="case-drawer-list__more-btn" (click)="showMoreRequested.emit()">
+            @if (displayItems().length === 0) {
+              {{ hiddenCount() }} older · last activity {{ lastActivity() }}
+            } @else {
+              Show {{ nextBatchSize() }} more
+            }
+          </button>
+        }
+        @if (revealedBatches() > 0) {
+          <button type="button" class="case-drawer-list__more-btn" (click)="showLessRequested.emit()">Show less</button>
+        }
+      </div>
+    }
   </div>
 }
 
 <!-- ===== ROW TEMPLATE (recursive) ===== -->
 <ng-template #caseRowTpl let-node="node" let-depth="depth">
+  @let lead = rowLead(node);
   <div class="case-tree-node" [style.--depth]="depth">
     <div
       class="case-tree-node__row"
@@ -203,8 +220,8 @@
       [class.case-tree-node__row--editing]="editingCaseId() === node.id"
       [class.case-tree-node__row--confirming]="isConfirming(node.id)"
     >
-      <!-- Expand toggle of a parent, or an empty slot of the same size on a leaf: titles of one depth line up -->
-      @if (node.children?.length) {
+      <!-- Expand toggle of a parent: hangs in the row padding, out of flow. A leaf has none and no placeholder -->
+      @if (lead.toggle) {
         <button
           type="button"
           class="case-tree-node__toggle"
@@ -229,12 +246,7 @@
             />
           </svg>
         </button>
-      } @else {
-        <span class="case-tree-node__toggle-slot" aria-hidden="true"></span>
       }
-
-      <!-- Status glyph: the case status of a leaf, the status of the family of a parent -->
-      <agentos-case-status-glyph [status]="rowGlyphStatus(node)" [size]="15" />
 
       <!--
         Case title: clickable button, swapped whole for the inline editor while renaming.
@@ -267,8 +279,8 @@
           <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">{{
             node.name
           }}</span>
-          @if (rowGlyphStatus(node) !== Status.IDLE) {
-            <span class="sr-only">({{ rowGlyphStatus(node).toLowerCase() }})</span>
+          @if (lead.glyph) {
+            <span class="sr-only">({{ lead.status.toLowerCase() }})</span>
           }
           @if (isUnread(node)) {
             <span class="sr-only">(unread)</span>
@@ -279,10 +291,20 @@
         </button>
       }
 
-      <!-- Git / PR badge, separate from actions; the case status is the glyph at the start. -->
+      <!-- Git / PR badge, separate from actions; the case status is the glyph after it. -->
       @if (workspaces()[node.id]; as view) {
         <span class="case-tree-node__statuses">
           <agentos-case-git-badge [view]="view" />
+        </span>
+      }
+
+      <!--
+        Case status, at the end of the row: own status of a leaf or an expanded parent, family status of a
+        collapsed parent. Nothing when IDLE (no reserved column).
+      -->
+      @if (lead.glyph) {
+        <span class="case-tree-node__glyph" aria-hidden="true">
+          <agentos-case-status-glyph [status]="lead.status" [size]="16" />
         </span>
       }
 
@@ -409,6 +431,7 @@
           @if (actions.menu.length > 0) {
             <ds-kebab-menu
               class="case-tree-node__menu"
+              appearance="inline"
               [items]="menuItemsFor(node)"
               [label]="'Actions for ' + node.name"
               [trackId]="'CaseDrawer-menu_' + node.id"

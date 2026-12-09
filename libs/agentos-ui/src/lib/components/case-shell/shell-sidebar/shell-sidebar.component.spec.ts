@@ -479,6 +479,31 @@ describe('ShellSidebarComponent', () => {
       expect(query(ref, 'agentos-case-drawer')).not.toBeNull()
     })
 
+    it('re-emits the more/less line of the sections as namespaceListToggled, and does not move the focus', () => {
+      const ref = makeRef(true)
+      ref.setInput('hiddenNamespaces', [{ id: 'ns-3', name: 'whoz-extra', favorite: false, personal: false }])
+      ref.changeDetectorRef.detectChanges()
+      let toggled = 0
+      ref.instance.namespaceListToggled.subscribe(() => toggled++)
+      const searchInput = query<HTMLInputElement>(ref, 'input[type=search]')
+      const focusSpy = searchInput ? jest.spyOn(searchInput, 'focus') : null
+
+      const more = query<HTMLButtonElement>(ref, '.namespace-sections__more')!
+      expect(more.textContent).toContain('Show 1 more')
+      more.click()
+
+      expect(toggled).toBe(1)
+      expect(focusSpy?.mock.calls.length ?? 0).toBe(0)
+    })
+
+    it('offers Show less to the sections when canShowLessNamespaces is set', () => {
+      const ref = makeRef(true)
+      ref.setInput('canShowLessNamespaces', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.namespace-sections__more')?.textContent).toContain('Show less')
+    })
+
     it('has no New case button in the header: each section has its own +', () => {
       const ref = makeRef(true)
 

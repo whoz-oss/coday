@@ -13,8 +13,9 @@ import java.util.UUID
  * context under `TOOL_CALL_HISTORY`), so [RoundAwareToolCallingManager] exposes it for the duration of the
  * execution ([withResponse], read with [currentResponse]). A new response instance is therefore a new round.
  *
- * A call is matched to its entry in the response by tool name and arguments, then by name alone, so a call Spring
- * AI skipped (an unknown tool) cannot shift the others. Without the response (tools executed by a manager that does
+ * A call is matched to its entry in the response by tool name and arguments, then by name alone, so a call that is
+ * not run cannot shift the others. A call to a tool the request does not declare is matched too, as an [UnknownTool].
+ * Without the response (tools executed by a manager that does
  * not expose it), [roundOf] answers null and the call is recorded as before.
  */
 internal class ToolCallRounds {

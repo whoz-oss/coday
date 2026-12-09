@@ -5,6 +5,7 @@
 
 import {
   AgentAttempt,
+  HumanWait,
   PhaseSegment,
   RunStatus,
   RunSummary,
@@ -400,14 +401,16 @@ export function mapProjectionToLanes(
   input: unknown,
   timing?: unknown,
   attempts?: unknown,
-  executions: StepExecution[] = []
+  executions: StepExecution[] = [],
+  humanWaits: HumanWait[] = [],
+  options: { frozenOpenWaitEndMs?: number } = {}
 ): TimelineLane[] {
   const snapshot = asObject(input) ?? {}
   const projection = asObject(snapshot['projection']) ?? snapshot
   const steps = timelineSteps(asArray(projection['steps']), extractAttempts(attempts), executions)
   const controllerRequest = readControllerRequest(snapshot, projection)
   const creationMs = workflowCreationMs(snapshot, projection)
-  if (steps.length === 0 && !controllerRequest && creationMs === null) return []
+  if (steps.length === 0 && !controllerRequest && creationMs === null && humanWaits.length === 0) return []
 
   const stepStarts = steps
     .map((step) => toEpochMs(asObject(step)?.['startedAt']))
@@ -608,6 +611,43 @@ export function mapProjectionToLanes(
     }
     if (controllerRequest?.actorId && (!lane.subtitle || lane.subtitle === 'workspace' || lane.subtitle === 'human')) {
       lane.subtitle = controllerRequest.actorId
+    }
+  }
+
+  if (humanWaits.length > 0) {
+    const lane: TimelineLane = lanes.get('engineer') ?? {
+      id: 'engineer',
+      label: 'engineer',
+      subtitle: 'human',
+      kind: 'human',
+      tone: 'amber',
+      blocks: [],
+    }
+    lanes.set('engineer', lane)
+    for (const wait of humanWaits) {
+      const startSec = Math.max((Date.parse(wait.startedAt) - t0) / 1000, 0)
+      const waiting = wait.state === 'waiting'
+      const endMs = waiting ? (options.frozenOpenWaitEndMs ?? Date.now()) : Date.parse(wait.endedAt ?? '')
+      const endSec = Number.isFinite(endMs) ? Math.max((endMs - t0) / 1000, startSec) : startSec
+      lane.blocks.push({
+        kind: 'human_wait',
+        label: `Awaiting answer · ${wait.agentName}`,
+        waitId: wait.questionEventId,
+        waitState: wait.state,
+        ...(waiting ? {} : { waitEndRecorded: Number.isFinite(endMs) }),
+        ...(waiting && options.frozenOpenWaitEndMs !== undefined ? { waitUnconfirmed: true } : {}),
+        question: wait.question,
+        description: wait.question,
+        stepId: wait.stepId,
+        attemptId: wait.attemptId,
+        attemptNumber: wait.attemptNumber,
+        caseId: wait.caseId,
+        agentName: wait.agentName,
+        ...(wait.executionId ? { executionId: wait.executionId } : {}),
+        startSec,
+        endSec,
+        status: waiting ? 'waiting_human' : wait.state === 'answered' ? 'completed' : 'cancelled',
+      })
     }
   }
 

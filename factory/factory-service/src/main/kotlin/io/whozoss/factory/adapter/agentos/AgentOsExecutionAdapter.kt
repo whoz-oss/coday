@@ -143,6 +143,9 @@ interface AgentOsExecutionAdapter : AgentRuntimeAdapter {
      */
     fun persistedTurnEvents(turn: TurnToken): List<CaseEventView>? = null
 
+    /** Durable case history requested as the authenticated reader, subject to AgentOS Case READ. */
+    fun persistedEventsAs(caseId: String, readerUserId: String): List<CaseEventView> = persistedEvents(caseId)
+
     fun reconcileResult(turn: TurnToken): AgentOsObservationResult =
         AgentOsObservationResult(reconcile(turn), null)
 

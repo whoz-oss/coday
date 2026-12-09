@@ -21,6 +21,7 @@ import {
   AgentRunningEvent,
   AnswerEvent,
   Case,
+  CaseDebugExportService,
   CaseStatusEnum,
   Configuration,
   ExchangeFileEntryScopeEnum,
@@ -550,16 +551,16 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('says on the Share case button how many people the case is shared with, once it is shared', () => {
+    it('says on the Participants button how many people are on the case, once it is shared', () => {
       const ref = makeComponent()
       // Unknown (0) and alone (1): the case is not shared, the button says nothing more.
-      expect(ref.instance['shareTitle']()).toBe('Share case')
+      expect(ref.instance['shareTitle']()).toBe('Participants')
 
       shareCase(ref, 1)
-      expect(ref.instance['shareTitle']()).toBe('Share case')
+      expect(ref.instance['shareTitle']()).toBe('Participants')
 
       shareCase(ref, 3)
-      expect(ref.instance['shareTitle']()).toBe('Share case · 3 people')
+      expect(ref.instance['shareTitle']()).toBe('Participants · 3')
     })
 
     it('stays a plain conversation when the members cannot be loaded', () => {
@@ -729,7 +730,7 @@ describe('CaseChatComponent — submit with attachments', () => {
           host.querySelector(`ds-icon-button[title="${title}"]`)
         // The title of the Share button is bound (it carries the member count): it is read on its native button.
         const shareButton = (host: HTMLElement): Element | null =>
-          host.querySelector('ds-icon-button button[title^="Share case"]')
+          host.querySelector('ds-icon-button button[title^="Participants"]')
 
         it('hides the Share button and the Interrupt button from a guest, whose menu only holds the harmless items', () => {
           const { ref, host } = render(true)
@@ -741,6 +742,7 @@ describe('CaseChatComponent — submit with attachments', () => {
             expect(ref.instance['caseMenuItems']().map((item: { key: string }) => item.key)).toEqual([
               'usage',
               'copyId',
+              'debugExport',
             ])
           } finally {
             ref.destroy()
@@ -3185,7 +3187,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     it('offers usage, Copy case ID, then labelled danger items for stop and delete', () => {
       const ref = makeComponent()
       const items = ref.instance['caseMenuItems']()
-      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'sep', 'stop', 'delete'])
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'debugExport', 'sep', 'stop', 'delete'])
       expect(
         items
           .filter((i: { variant?: string }) => i.variant !== 'separator')
@@ -3193,6 +3195,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       ).toEqual([
         ['usage', 'Hide usage'],
         ['copyId', 'Copy case ID'],
+        ['debugExport', 'Download debug export'],
         ['stop', 'Stop case'],
         ['delete', 'Delete case'],
       ])
@@ -3208,8 +3211,8 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       const items = ref.instance['caseMenuItems']()
 
-      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'continue', 'sep', 'stop', 'delete'])
-      expect(items[2]).toEqual({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'debugExport', 'continue', 'sep', 'stop', 'delete'])
+      expect(items[3]).toEqual({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
     })
 
     it('does not offer it by default, nor when the shell does not allow it', () => {
@@ -3268,14 +3271,14 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(setShowUsage).toHaveBeenLastCalledWith(true)
     })
 
-    it('offers a guest the usage and Copy case ID items only: no Continue, Stop nor Delete', () => {
+    it('offers a guest the usage, Copy case ID and debug export items only: no Continue, Stop nor Delete', () => {
       const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
       userState.currentUser.set({ id: 'u-0' } as User)
       const ref = makeComponent()
       ref.setInput('canContinue', true)
       ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
 
-      expect(keysOf(ref)).toEqual(['usage', 'copyId'])
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'debugExport'])
     })
 
     describe('Copy case ID', () => {
@@ -3316,6 +3319,61 @@ describe('CaseChatComponent — submit with attachments', () => {
         await Promise.resolve()
 
         expect(writeText).toHaveBeenCalledWith('agentos://case/c-1')
+      })
+    })
+
+    describe('Download debug export', () => {
+      let createObjectURL: jest.Mock
+      let clicked: HTMLAnchorElement[]
+
+      beforeEach(() => {
+        clicked = []
+        // jsdom implements neither createObjectURL nor revokeObjectURL.
+        createObjectURL = jest.fn(() => 'blob:http://localhost/debug-export')
+        Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL })
+        Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: jest.fn() })
+        jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+          clicked.push(this)
+        })
+      })
+
+      afterEach(() => jest.restoreAllMocks())
+
+      it('downloads the archive under the name the server gave it, and is offered again once done', () => {
+        const pending = new Subject<{ blob: Blob; fileName: string }>()
+        const download = jest.spyOn(TestBed.inject(CaseDebugExportService), 'download').mockReturnValue(pending)
+        const ref = makeComponent()
+
+        ref.instance['onCaseMenuAction']('debugExport')
+
+        expect(download).toHaveBeenCalledWith('c-1')
+        const waiting = ref.instance['caseMenuItems']().find((i: { key: string }) => i.key === 'debugExport')
+        expect(waiting).toEqual(expect.objectContaining({ label: 'Preparing debug export…', disabled: true }))
+        // A second click while it is prepared asks nothing more.
+        ref.instance['onCaseMenuAction']('debugExport')
+        expect(download).toHaveBeenCalledTimes(1)
+
+        pending.next({ blob: new Blob(['zip'], { type: 'application/zip' }), fileName: 'agentos-case-c-1-debug.zip' })
+        pending.complete()
+
+        expect(clicked.map((anchor) => anchor.download)).toEqual(['agentos-case-c-1-debug.zip'])
+        const ready = ref.instance['caseMenuItems']().find((i: { key: string }) => i.key === 'debugExport')
+        expect(ready).toEqual({ key: 'debugExport', label: 'Download debug export', icon: 'bug_report' })
+        expect(ref.instance['confirmingKill']()).toBe(false)
+        expect(ref.instance['confirmingDelete']()).toBe(false)
+      })
+
+      it('says under the composer that the export failed, with the status', () => {
+        jest
+          .spyOn(TestBed.inject(CaseDebugExportService), 'download')
+          .mockReturnValue(throwError(() => ({ status: 500 })))
+        const ref = makeComponent()
+
+        ref.instance['onCaseMenuAction']('debugExport')
+
+        expect(ref.instance['sendError']()).toBe('The debug export could not be prepared (HTTP 500). Try again.')
+        expect(clicked).toEqual([])
+        expect(ref.instance['exportingDebug']()).toBe(false)
       })
     })
 
@@ -3472,7 +3530,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(host.querySelector('.case-chat__header-agents')).toBeNull()
         expect(host.querySelector('.case-chat__presence')).toBeNull()
         expect(host.querySelector('.case-chat__header-sep')).toBeNull()
-        expect(control(host, 'Share case')).toBeNull()
+        expect(control(host, 'Participants')).toBeNull()
         expect(host.querySelector('.case-chat__header-star')).toBeNull()
         expect(host.querySelector('.case-chat__header-exchange')).toBeNull()
       } finally {
@@ -3499,7 +3557,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(host.querySelector('.case-chat__header-cost-threshold')).toBeNull()
         expect(host.querySelector('.case-chat__header-exchange')).not.toBeNull()
         expect(host.querySelector('.case-chat__header-star')).not.toBeNull()
-        expect(control(host, 'Share case')).not.toBeNull()
+        expect(control(host, 'Participants')).not.toBeNull()
       } finally {
         ref.destroy()
       }
@@ -3520,7 +3578,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('shows the member count on the Share case button of a shared case, even when nobody else is here', () => {
+    it('shows the member count on the Participants button of a shared case, even when nobody else is here', () => {
       phone$.next({ matches: false })
       const members = [
         { id: 'u-0', role: 'ADMIN', guest: false } as MemberItem,
@@ -3530,7 +3588,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       const { ref, host } = render(members)
       try {
         expect(host.querySelector('.case-chat__share-badge')?.textContent?.trim()).toBe('3')
-        expect(control(host, 'Share case · 3 people')).not.toBeNull()
+        expect(control(host, 'Participants · 3')).not.toBeNull()
         expect(host.querySelector('.case-chat__presence')).toBeNull()
 
         // Somebody opens the case: their avatar shows live, the count stays.
@@ -3544,12 +3602,12 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('shows no badge on the Share case button of a case that is not shared', () => {
+    it('shows no badge on the Participants button of a case that is not shared', () => {
       phone$.next({ matches: false })
       const { ref, host } = render()
       try {
         expect(host.querySelector('.case-chat__share-badge')).toBeNull()
-        expect(control(host, 'Share case')).not.toBeNull()
+        expect(control(host, 'Participants')).not.toBeNull()
       } finally {
         ref.destroy()
       }
@@ -3570,6 +3628,7 @@ describe('CaseChatComponent — submit with attachments', () => {
           'sep',
           'usage',
           'copyId',
+          'debugExport',
           'continue',
           'sep',
           'stop',
@@ -3577,7 +3636,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         ])
         const labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
         expect(labels).toContain('Files (3 changed)')
-        expect(labels).toContain('Share case')
+        expect(labels).toContain('Participants')
         expect(labels).toContain('Add to favorites')
         // The conversation mode is not an entry of the menu any more.
         expect(labels.some((label: string) => label.includes('conversation'))).toBe(false)
@@ -3586,7 +3645,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('says Files alone when nothing changed, and Share case with the member count once shared', () => {
+    it('says Files alone when nothing changed, and Participants with the member count once shared', () => {
       const { ref } = render()
       try {
         ref.instance['memberCount'].set(1)
@@ -3594,14 +3653,14 @@ describe('CaseChatComponent — submit with attachments', () => {
         let labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
 
         expect(labels).toContain('Files')
-        expect(labels).toContain('Share case')
+        expect(labels).toContain('Participants')
 
         ref.instance['memberCount'].set(2)
 
         labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
 
-        expect(labels).toContain('Share case (2)')
-        expect(labels).not.toContain('Share case')
+        expect(labels).toContain('Participants (2)')
+        expect(labels).not.toContain('Participants')
       } finally {
         ref.destroy()
       }
@@ -3614,7 +3673,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         ref.instance['memberCount'].set(2)
 
         expect(ref.instance['isGuest']()).toBe(true)
-        expect(keysOf(ref)).toEqual(['files', 'favorite', 'sep', 'usage', 'copyId'])
+        expect(keysOf(ref)).toEqual(['files', 'favorite', 'sep', 'usage', 'copyId', 'debugExport'])
       } finally {
         ref.destroy()
       }

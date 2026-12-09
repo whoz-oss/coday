@@ -28,6 +28,7 @@ import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
 import io.whozoss.agentos.plugin.filesystem.filesystemEntityId
 import io.whozoss.agentos.prompt.FilesystemPromptRepository
 import io.whozoss.agentos.prompt.Prompt
+import io.whozoss.agentos.prompt.PromptParameter
 import io.whozoss.agentos.prompt.PromptRepository
 import io.whozoss.agentos.prompt.PromptService
 import io.whozoss.agentos.scheduledPrompt.ScheduledPromptRepository
@@ -196,6 +197,21 @@ class ConfigFileServiceUnitSpec :
             status.state shouldBe ConfigFileState.OVERRIDDEN
             status.configId shouldBe copy.metadata.id
             status.modified shouldBe false
+        }
+
+        "a prompt copy whose content lost the final line break of its file is not modified" {
+            write("prompts/plan.yaml", "name: plan\ndescription: Plans a story\ncontent:\n  - |\n    Plan {{ARGUMENTS}}\n")
+            val copy =
+                Prompt(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "plan",
+                    description = "Plans a story",
+                    content = listOf("Plan {{ARGUMENTS}}"),
+                )
+            every { prompts.findByParent(namespaceId) } returns listOf(copy)
+
+            service.list(namespaceId).single().modified shouldBe false
         }
 
         "a database copy that differs from its file is modified, and the diff shows both sides in the file format" {
@@ -368,7 +384,59 @@ class ConfigFileServiceUnitSpec :
             every { agents.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
         }
 
-        "writing a copy to its file replaces the file with it, deletes the copy, and the file then says the same" {
+        "a copy saved from the form, with its texts trimmed and its lists in the form's order, only repeats its file" {
+            write(
+                "agents/designer.yaml",
+                """
+                name: designer
+                description: >
+                  Owns UX quality
+                instructions: |
+                  You are Designer.
+                integrations:
+                  FILES:
+                  AI:
+                  MEMORY:
+                subAgents:
+                  - FigmaReader
+                  - A11yAuditor
+                skillSelectors:
+                  - ux-review
+                  - story-ux-spec
+                """.trimIndent() + "\n",
+            )
+            val copy =
+                AgentConfig(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "designer",
+                    description = "Owns UX quality",
+                    instructions = "You are Designer.",
+                    integrations = mapOf("AI" to null, "FILES" to null, "MEMORY" to null),
+                    subAgents = listOf("A11yAuditor", "FigmaReader"),
+                    skillSelectors = listOf("story-ux-spec", "ux-review"),
+                )
+            stubAgentCopy(copy)
+
+            service.list(namespaceId).single().modified shouldBe false
+            service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).files.single().let { it.configContent shouldBe it.fileContent }
+        }
+
+        "a copy is written in the order of its file, with what the file lacks last" {
+            write("agents/coday.yaml", agentFile)
+            val copy = agentCopy().copy(integrations = mapOf("AI" to null, "JIRA" to listOf("GetIssue"), "FILES" to null))
+            stubAgentCopy(copy)
+            val hash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).hash
+
+            service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, hash).copyDeleted shouldBe true
+
+            val written = Files.readString(root.resolve("agents/coday.yaml"))
+            val positions = listOf("  FILES:", "  JIRA:", "  AI:").map { written.indexOf(it) }
+            positions.none { it < 0 } shouldBe true
+            positions shouldBe positions.sorted()
+        }
+
+        "writing a copy to its file writes the fields it changes, deletes the copy, and the file then says the same" {
             write("agents/coday.yaml", agentFile)
             Files.setPosixFilePermissions(
                 root.resolve("agents/coday.yaml"),
@@ -381,7 +449,8 @@ class ConfigFileServiceUnitSpec :
             val result = service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, hash)
 
             result shouldBe ConfigFileWriteResultDto(path = "agents/coday.yaml", written = true, copyDeleted = true)
-            Files.readString(root.resolve("agents/coday.yaml")) shouldContain "Answer in French."
+            // The fields the copy leaves as they are keep their lines, the new one comes last.
+            Files.readString(root.resolve("agents/coday.yaml")) shouldBe "$agentFile\ninstructions: Answer in French."
             // The file keeps its permissions, not those of the private temporary file written first.
             PosixFilePermissions.toString(Files.getPosixFilePermissions(root.resolve("agents/coday.yaml"))) shouldBe "rw-rw-r--"
             Files
@@ -677,7 +746,7 @@ class ConfigFileServiceUnitSpec :
             Files.readString(root.resolve("agents/coday.yaml")) shouldBe agentFile
         }
 
-        "the fields of the file that AgentOS does not read are listed: a write removes them" {
+        "the fields of the file that AgentOS does not read are listed, and a write keeps them" {
             write("agents/coday.yaml", "$agentFile\naiProvider: openai\nmandatoryDocs:\n  - ../docs/rules.md\n")
             write(
                 "skills/review/SKILL.md",
@@ -703,6 +772,86 @@ class ConfigFileServiceUnitSpec :
                 )
             service.diff(FilesystemEntityKind.SKILL, skill.metadata.id).unread shouldBe
                 listOf("allowed-tools", "description (AgentOS reads it reformatted or shortened)")
+
+            val agentHash = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).hash
+            service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, agentHash).copyDeleted shouldBe true
+            Files.readString(root.resolve("agents/coday.yaml")) shouldContain "aiProvider: openai\nmandatoryDocs:\n  - ../docs/rules.md\n"
+            val skillHash = service.diff(FilesystemEntityKind.SKILL, skill.metadata.id).hash
+            service.writeToFile(FilesystemEntityKind.SKILL, skill.metadata.id, skillHash).written shouldBe true
+            Files.readString(root.resolve("skills/review/SKILL.md")) shouldBe
+                "---\nname: review\ndescription: |\n  Review\n  code\nallowed-tools: Read\n---\n\nx\n"
+        }
+
+        "the docs of an agent file are not a difference: the copy runs without them, and a write keeps them" {
+            write("agents/coday.yaml", agentFile)
+            // A database copy has no place for docs.
+            val copy = agentCopy().copy(docs = null)
+            stubAgentCopy(copy)
+
+            service.list(namespaceId).single().modified shouldBe false
+            service.diff(FilesystemEntityKind.AGENT, copy.metadata.id).fileOnly shouldBe listOf("docs")
+
+            val changed = copy.copy(modelName = "SMALL")
+            stubAgentCopy(changed)
+            val diff = service.diff(FilesystemEntityKind.AGENT, changed.metadata.id)
+            diff.files.single().configContent shouldBe agentFile.replace("modelName: BIG", "modelName: SMALL")
+            service.writeToFile(FilesystemEntityKind.AGENT, changed.metadata.id, diff.hash).copyDeleted shouldBe true
+            Files.readString(root.resolve("agents/coday.yaml")) shouldBe agentFile.replace("modelName: BIG", "modelName: SMALL")
+        }
+
+        "an extra key of a prompt parameter goes when the copy changes the parameters" {
+            write("prompts/plan.yaml", "name: plan\ncontent:\n  - Plan {{STORY}}\nparameters:\n  - name: STORY\n    hint: a Jira key\n")
+            val copy =
+                Prompt(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "plan",
+                    content = listOf("Plan {{STORY}}"),
+                    parameters = listOf(PromptParameter(name = "STORY", description = "The story", defaultValue = "")),
+                )
+            every { prompts.findByParent(namespaceId) } returns listOf(copy)
+            every { prompts.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
+
+            val diff = service.diff(FilesystemEntityKind.PROMPT, copy.metadata.id)
+
+            diff.unread.shouldBeEmpty()
+            diff.lostOnWrite shouldBe listOf("parameters[0].hint")
+        }
+
+        "a file AgentOS cannot edit field by field refuses the write and keeps the copy" {
+            write("agents/coday.yaml", "name: coday\nmodelName: &model BIG\nfallbackModel: *model\n")
+            val copy = AgentConfig(metadata = persisted(), namespaceId = namespaceId, name = "coday", modelName = "SMALL")
+            stubAgentCopy(copy)
+            val diff = service.diff(FilesystemEntityKind.AGENT, copy.metadata.id)
+
+            diff.cannotWrite.single() shouldContain "anchors"
+            diff.editByHand shouldBe true
+            shouldThrow<UnprocessableEntityException> { service.writeToFile(FilesystemEntityKind.AGENT, copy.metadata.id, diff.hash) }
+
+            Files.readString(root.resolve("agents/coday.yaml")) shouldBe "name: coday\nmodelName: &model BIG\nfallbackModel: *model\n"
+            verify(exactly = 0) { agentService.delete(any()) }
+        }
+
+        "a file to edit by hand loses nothing: what AgentOS does not read is left for the user to keep" {
+            val anchored = "name: plan\ncontent: &content\n  - Plan {{STORY}}\n"
+            write("prompts/plan.yaml", "${anchored}parameters:\n  - name: STORY\n    hint: a Jira key\n")
+            val copy =
+                Prompt(
+                    metadata = persisted(),
+                    namespaceId = namespaceId,
+                    name = "plan",
+                    content = listOf("Plan {{STORY}}"),
+                    parameters = listOf(PromptParameter(name = "STORY", description = "The story", defaultValue = "")),
+                )
+            every { prompts.findByParent(namespaceId) } returns listOf(copy)
+            every { prompts.findByIds(listOf(copy.metadata.id), false) } returns listOf(copy)
+
+            val diff = service.diff(FilesystemEntityKind.PROMPT, copy.metadata.id)
+
+            diff.editByHand shouldBe true
+            diff.lostOnWrite.shouldBeEmpty()
+            diff.unread shouldBe listOf("parameters[0].hint")
+            diff.files.single().configContent shouldNotContain "hint"
         }
 
         "a copy is kept when AgentOS does not read the written file back as the copy" {

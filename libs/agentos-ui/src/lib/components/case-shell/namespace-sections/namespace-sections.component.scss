@@ -32,7 +32,7 @@
     color: var(--color-neutral-500);
   }
 
-  // "N more namespaces": the namespaces of a platform admin that are neither personal, starred nor open.
+  // "Show N more" / "Show less": expands or collapses the namespaces the visibility rule hides.
   &__more {
     display: flex;
     align-items: center;
@@ -77,13 +77,6 @@
     flex: none;
     border-radius: 50%;
     background: var(--color-accent);
-  }
-
-  &__more-hint {
-    flex: none;
-    font-size: 11px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
   }
 }
 
@@ -336,5 +329,166 @@
     padding: 8px 16px;
     font-size: 13px;
     color: var(--color-neutral-500);
+  }
+}
+
+// ── Mobile flavour (no hover: touch-sized targets, always-visible actions, bottom sheet) ─────────────────────────────
+// Everything is scoped under the host class, or on classes that only the mobile template renders: desktop is untouched.
+
+:host(.namespace-sections--mobile) {
+  .namespace-section__header--mobile {
+    padding: 0 2px 0 2px;
+
+    // No hover on a phone: the header only reacts to keyboard focus.
+    &:hover:not(:focus-within) {
+      background: transparent;
+    }
+  }
+
+  .namespace-section--active-collapsed > .namespace-section__header--mobile:hover:not(:focus-within) {
+    background: var(--color-accent-100);
+  }
+
+  // The whole row (chevron, mark, name, dot, count) is one button that folds the section.
+  .namespace-section__row {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px 0 4px;
+    border: 0;
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    .namespace-section__chevron {
+      flex: none;
+      color: var(--color-neutral-500);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
+  }
+
+  // A 44px target around a 28px filled square, always visible.
+  .namespace-section__new--mobile {
+    width: 44px;
+    height: 44px;
+    margin-left: 0;
+    padding: 8px;
+    background: var(--color-accent);
+    background-clip: content-box;
+    opacity: 1;
+    border-radius: 0;
+
+    .material-icons {
+      font-size: 20px;
+    }
+  }
+
+  .namespace-section__more-btn {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-neutral-600);
+    cursor: pointer;
+
+    .material-icons {
+      font-size: 22px;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
+  }
+
+  .namespace-sections__more {
+    min-height: 44px;
+  }
+}
+
+// Bottom sheet of the actions of one namespace. Its z-index values sit above the panel of the mobile drawer (which is
+// its stacking context) and below the notification bell panel.
+.namespace-sections__sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, var(--color-neutral-900) 35%, transparent);
+  cursor: default;
+}
+
+.namespace-sections__sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 61;
+  max-height: 70dvh;
+  overflow-y: auto;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--color-bg);
+  border-top: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0) var(--radius-md, 0) 0 0;
+  box-shadow: var(--shadow-lg);
+
+  &:focus {
+    outline: none;
+  }
+}
+
+.namespace-sections__sheet-title {
+  margin: 0;
+  padding: 12px 16px 6px;
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--color-neutral-600);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.namespace-sections__sheet-item {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+
+  .material-icons {
+    flex: none;
+    font-size: 20px;
+    color: var(--color-neutral-600);
+  }
+
+  &:hover {
+    background: var(--color-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
   }
 }

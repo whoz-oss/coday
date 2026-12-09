@@ -210,6 +210,44 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     expect(control?.querySelector('.label')?.textContent?.trim()).toBe('Conversation')
   })
 
+  it.each([[[]], [['case-1', 'case-2']]])(
+    'renders the wait visibility note only for unreadable cases (%j)',
+    (caseIds) => {
+      const session = { ...sessionBase(), humanWaitsUnreadableCaseIds: caseIds }
+      const store = {
+        ...makeStore([runWithNs('ns-1')], session),
+        parentRunFor: jest.fn().mockReturnValue(undefined),
+        renameFeedback: signal(null),
+        renamingRunId: signal(null),
+        stopFeedback: signal(null),
+        resumingResearchStepId: signal(null),
+        researchResumptionFeedback: signal(null),
+        retryingStepId: signal(null),
+        retryFeedback: signal(null),
+        decidingCorrectionInteractionId: signal(null),
+        correctionDecisionFeedback: signal(null),
+        continuingAgentStepIds: signal(new Set<string>()),
+        continueAgentFeedback: signal(null),
+      }
+      TestBed.configureTestingModule({
+        imports: [SessionPageComponent],
+        providers: [
+          provideRouter([]),
+          { provide: FactoryStore, useValue: store },
+          {
+            provide: ActivatedRoute,
+            useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) },
+          },
+        ],
+      })
+      const fixture = TestBed.createComponent(SessionPageComponent)
+      fixture.detectChanges()
+      const note = (fixture.nativeElement as HTMLElement).querySelector('[data-human-waits-incomplete]')
+      if (caseIds.length > 0) expect(note?.textContent).toContain(`cannot read ${caseIds.length} case(s)`)
+      else expect(note).toBeNull()
+    }
+  )
+
   it('renders the routing and correction panels with the padded panel layout', () => {
     const session = sessionBase()
     session.routingSteps = [

@@ -1,6 +1,8 @@
 package io.whozoss.agentos.agent
 
 import io.whozoss.agentos.caseEvent.sinceContextReset
+import io.whozoss.agentos.chat.UnknownToolCallback
+import io.whozoss.agentos.chat.UnknownToolHandler
 import io.whozoss.agentos.chat.UsageTrackingChatModel
 import io.whozoss.agentos.logging.withMdc
 import io.whozoss.agentos.metrics.ToolMetricsService
@@ -88,6 +90,17 @@ internal class ToolImagesProduced : RuntimeException("A tool produced images", n
  * of the case plus those emitted so far in this run: the very next LLM call sees the images. At most
  * [MAX_IMAGE_CONTINUATIONS] such restarts happen per run; past it, a tool with images behaves as before and
  * its images are only attached from the next user turn on.
+ *
+ * A tool may also end the run with an [AgentInterrupt] (a question to the user, a redirect). What the model streamed
+ * before calling it is not lost: it is stored as the agent's message, ahead of the [AgentFinishedEvent] that closes the
+ * turn and of the question or redirect that follows, and the replay leaves it out of the assistant message of the
+ * tool calls, which already carries it ([ToolRequestEvent.roundText]).
+ *
+ * A malformed tool call fails the call, not the run, so that the model can correct it. A call to a tool the request
+ * does not declare runs as an [UnknownTool] (see [io.whozoss.agentos.chat.UnknownToolCallback]): recorded and
+ * replayed like any other call, it fails with a message naming the close declared tools. An array or an object sent
+ * as JSON text is parsed before the tool reads it ([ToolArgumentCoercion]); the tool request keeps the arguments as
+ * the model sent them.
  *
  * This is simpler but gives less control over the orchestration loop
  * compared to AgentAdvanced.
@@ -212,6 +225,35 @@ class AgentSimple(
                         )
                     }
 
+                // A call to a tool the request does not declare goes through the same callback as the others, so it
+                // is recorded, replayed and answered with a failed result (see UnknownToolCallback). A name some
+                // provider refuses (`multi_tool_use.parallel`, blank) is answered but not recorded: replayed, it would
+                // fail every later turn of the case.
+                val declaredNames = tools.map { it.name }
+                val unknownToolHandler =
+                    UnknownToolHandler { toolName, toolInput, toolContext ->
+                        when {
+                            PORTABLE_TOOL_NAME.matches(toolName) -> {
+                                createToolCallbackWithEvents(
+                                    UnknownTool(toolName, declaredNames),
+                                    namespaceId,
+                                    caseId,
+                                    toolEventChannel,
+                                    llmTurnMark,
+                                    llmTurnIndex,
+                                    logContext,
+                                    imageContinuations,
+                                    shouldContinue,
+                                    rounds,
+                                ).call(toolInput, toolContext)
+                            }
+
+                            else -> {
+                                withMdc(logContext) { UnknownToolCallback(toolName).call(toolInput) }
+                            }
+                        }
+                    }
+
                 // Durable events (tool requests and responses, intermediate agent messages) emitted so far
                 // in this run: the case does not hold them yet, but the next call must see them.
                 val runEvents = mutableListOf<CaseEvent>()
@@ -234,6 +276,7 @@ class AgentSimple(
                         streamOnce(
                             messages = allMessages,
                             toolCallbacks = toolCallbacks,
+                            unknownToolHandler,
                             toolEventChannel = toolEventChannel,
                             durableEvents = iterationEvents,
                             namespaceId = namespaceId,
@@ -242,6 +285,23 @@ class AgentSimple(
                             llmTurnMark = llmTurnMark,
                             llmTurnIndex = llmTurnIndex,
                         )
+
+                    val interrupt = outcome.interrupt
+                    if (interrupt != null) {
+                        // A tool interrupted the run (question, redirect) after the model streamed some text: that
+                        // text is the agent's message of this turn, stored before the turn is closed so that it is
+                        // shown above the question and survives a reload. Tool events come first, as in the normal path.
+                        toolEventChannel.close()
+                        for (toolEvent in toolEventChannel) {
+                            emit(toolEvent)
+                        }
+                        val interruptedText = outcome.content.stripConversationTags()
+                        if (interruptedText.isNotEmpty()) {
+                            emit(agentMessage(namespaceId, caseId, interruptedText))
+                        }
+                        emitInterruptAndFinishEvents(this@AgentSimple, interrupt, namespaceId, caseId, logger)
+                        return@flow
+                    }
 
                     if (!outcome.imagesProduced) {
                         // Strip any conversation tags the LLM may have hallucinated in its response.
@@ -303,7 +363,9 @@ class AgentSimple(
                     ),
                 )
             } catch (e: AgentInterrupt) {
-                // Not an error: a tool requested a structured interruption of this agent run.
+                // Fallback for an interrupt raised outside streamOnce, which reports its own as a [StreamOutcome]
+                // (with the text streamed before it). Not an error: a tool requested a structured interruption of
+                // this agent run.
                 // Drain any pending tool events before emitting orchestration events so the
                 // event stream is always well-ordered: request → response → interrupt handling.
                 toolEventChannel.close()
@@ -340,6 +402,11 @@ class AgentSimple(
         val maxIterationsReached: Int?,
         /** True when the call was cut short because a tool produced images ([ToolImagesProduced]). */
         val imagesProduced: Boolean,
+        /**
+         * The [AgentInterrupt] a tool ended the call with, when it did. [content] then holds the text the model
+         * streamed before calling that tool, which would otherwise die with the exception.
+         */
+        val interrupt: AgentInterrupt? = null,
     )
 
     private fun agentMessage(
@@ -373,12 +440,18 @@ class AgentSimple(
      * Runs one streamed call of [messages] with [toolCallbacks], emitting text chunks and tool events live.
      *
      * Returns normally when the call completed, or with [StreamOutcome.imagesProduced] when a tool callback
-     * ended it with [ToolImagesProduced]. In that case the tool events still queued are emitted before
-     * returning. Every durable tool event of the call is added to [durableEvents].
+     * ended it with [ToolImagesProduced], or with [StreamOutcome.interrupt] when it ended it with an
+     * [AgentInterrupt]. In both cases the tool events still queued are emitted before returning, and the outcome
+     * holds the text streamed so far. Every durable tool event of the call is added to [durableEvents].
+     *
+     * The text of a model response always precedes its tool calls (Spring AI runs a tool once the response is
+     * complete), so the stream is read before the tool events: the chunks buffered when a tool interrupts the run are
+     * all received, and emitted, before the failure that closed the stream surfaces.
      */
     private suspend fun FlowCollector<CaseEvent>.streamOnce(
         messages: List<Message>,
         toolCallbacks: List<ToolCallback>,
+        unknownToolHandler: UnknownToolHandler,
         toolEventChannel: Channel<CaseEvent>,
         durableEvents: MutableList<CaseEvent>,
         namespaceId: UUID,
@@ -400,10 +473,18 @@ class AgentSimple(
             val prompt = chatClient.prompt(Prompt(messages))
 
             // Add tool callbacks if available. The tool context makes Spring AI hand each callback the model
-            // response that requested it (see ToolCallRounds); no tool reads it.
+            // response that requested it (see ToolCallRounds), and carries the handler of the calls to a tool the
+            // request does not declare; no tool reads it.
             val promptWithTools =
                 if (toolCallbacks.isNotEmpty()) {
-                    prompt.tools(toolCallbacks).toolContext(mapOf(ToolCallRounds.TOOL_CONTEXT_KEY to name))
+                    prompt
+                        .tools(toolCallbacks)
+                        .toolContext(
+                            mapOf(
+                                ToolCallRounds.TOOL_CONTEXT_KEY to name,
+                                UnknownToolCallback.HANDLER_KEY to unknownToolHandler,
+                            ),
+                        )
                 } else {
                     prompt
                 }
@@ -442,20 +523,10 @@ class AgentSimple(
                 var streamCompleted = false
                 while (!streamCompleted) {
                     select<Unit> {
-                        toolEventChannel.onReceiveCatching { received ->
-                            received.exceptionOrNull()?.let { throw it }
-                            received.getOrNull()?.let { toolEvent ->
-                                emit(toolEvent)
-                                if (toolEvent is ToolRequestEvent) durableEvents.add(toolEvent)
-                                if (toolEvent is ToolResponseEvent) {
-                                    durableEvents.add(toolEvent)
-                                    currentTurnLogged = false
-                                    // The tool response has been handed back to Spring AI.
-                                    // Tell live consumers that the next LLM turn is underway.
-                                    emit(ThinkingEvent(namespaceId = namespaceId, caseId = caseId))
-                                }
-                            }
-                        }
+                        // Listed first on purpose: select favours its first ready clause, and the text of a model
+                        // response precedes its tool calls, so chunks still buffered must not be overtaken by the
+                        // tool events (and the interrupt) that follow them. A tool running long does not hide
+                        // behind the text: the stream is only ready when it has something to deliver.
                         textChunkChannel.onReceiveCatching { received ->
                             received.exceptionOrNull()?.let { throw it }
                             val chunk = received.getOrNull()
@@ -481,15 +552,36 @@ class AgentSimple(
                                 )
                             }
                         }
+                        toolEventChannel.onReceiveCatching { received ->
+                            received.exceptionOrNull()?.let { throw it }
+                            received.getOrNull()?.let { toolEvent ->
+                                emit(toolEvent)
+                                if (toolEvent is ToolRequestEvent) durableEvents.add(toolEvent)
+                                if (toolEvent is ToolResponseEvent) {
+                                    durableEvents.add(toolEvent)
+                                    currentTurnLogged = false
+                                    // The tool response has been handed back to Spring AI.
+                                    // Tell live consumers that the next LLM turn is underway.
+                                    emit(ThinkingEvent(namespaceId = namespaceId, caseId = caseId))
+                                }
+                            }
+                        }
                     }
                 }
                 streamJob.join()
             }
         } catch (e: Exception) {
-            if (generateSequence<Throwable>(e) { it.cause }.none { it is ToolImagesProduced }) throw e
+            val causes = generateSequence<Throwable>(e) { it.cause }.toList()
+            val interrupt = causes.filterIsInstance<AgentInterrupt>().firstOrNull()
+            if (interrupt == null && causes.none { it is ToolImagesProduced }) throw e
             // The tool response was queued just before the signal: it may not have been received yet.
             drainToolEvents(toolEventChannel, durableEvents)
-            return StreamOutcome(contentBuilder.toString(), maxIterationsReached, imagesProduced = true)
+            return StreamOutcome(
+                contentBuilder.toString(),
+                maxIterationsReached,
+                imagesProduced = interrupt == null,
+                interrupt = interrupt,
+            )
         }
         return StreamOutcome(contentBuilder.toString(), maxIterationsReached, imagesProduced = false)
     }
@@ -768,6 +860,16 @@ class AgentSimple(
                     .inputSchema(tool.inputSchema)
                     .build()
 
+            // Only the input handed to the tool is repaired: the tool request keeps the arguments as sent.
+            private val argumentCoercion by lazy { ToolArgumentCoercion(tool.name, tool.inputSchema) }
+
+            // A name the model invented is counted under one fixed name: as a tag, it would be an unbounded value.
+            private val metricToolName =
+                when (tool) {
+                    is UnknownTool -> UnknownToolCallback.UNKNOWN_TOOL_NAME
+                    else -> tool.name
+                }
+
             override fun getToolDefinition() = definition
 
             fun sendEvent(event: CaseEvent) {
@@ -855,14 +957,14 @@ class AgentSimple(
                                 // MDCContext() captures the MDC of this thread, which withMdc has just merged:
                                 // the run's keys plus the foreign keys (e.g. an infra trace id) of the callback thread.
                                 runBlocking(Dispatchers.IO + MDCContext()) {
-                                    tool.executeWithJson(toolInput, context)
+                                    tool.executeWithJson(argumentCoercion.coerce(toolInput), context)
                                 }
                             } catch (e: AgentInterrupt) {
                                 // Interrupt is not an error: emit a successful response so traces
                                 // are complete, then re-throw the signal for the flow catch block.
                                 toolMetricsService?.stopTimerAndSendMetrics(
                                     sample,
-                                    tool.name,
+                                    metricToolName,
                                     name,
                                     namespaceId,
                                     success = true,
@@ -911,7 +1013,7 @@ class AgentSimple(
                 // rethrowing; cancellation/interruption rethrow without recording a metric.
                 toolMetricsService?.stopTimerAndSendMetrics(
                     sample,
-                    tool.name,
+                    metricToolName,
                     name,
                     namespaceId,
                     success = executionResult.success,
@@ -969,5 +1071,11 @@ class AgentSimple(
          * DeepSeek (`call_0_<uuid>`) ids do not, and are replayed under the call's own id.
          */
         private val PORTABLE_CALL_ID = Regex("^[a-zA-Z0-9_-]{1,40}$")
+
+        /**
+         * A tool name OpenAI and Anthropic accept: `[a-zA-Z0-9_-]`, at most 64 characters. Every declared AgentOS tool
+         * matches (`INTEGRATION__tool`); a name a model invents may not (`multi_tool_use.parallel`).
+         */
+        private val PORTABLE_TOOL_NAME = Regex("^[a-zA-Z0-9_-]{1,64}$")
     }
 }

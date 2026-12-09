@@ -22,7 +22,7 @@ import org.springframework.ai.chat.model.Generation
 import org.springframework.ai.chat.model.MessageAggregator
 import org.springframework.ai.chat.prompt.ChatOptions
 import org.springframework.ai.chat.prompt.Prompt
-import org.springframework.ai.model.tool.DefaultToolCallingManager
+import org.springframework.ai.model.tool.ToolCallingChatOptions
 import org.springframework.ai.model.tool.ToolCallingManager
 import org.springframework.ai.model.tool.ToolExecutionResult
 import reactor.core.publisher.Flux
@@ -35,7 +35,9 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Tracks each provider request, including AgentSimple's tool rounds. Since Spring AI 2.0,
  * chat models no longer execute tools internally: they return the tool calls to the caller.
- * The tool callbacks are executed here, after accounting and the user's cost confirmation.
+ * The tool callbacks are executed here, after accounting and the user's cost confirmation. A call to a tool
+ * the request does not declare gets a failed tool result ([agentToolCallingManager]), so it counts
+ * as a tool round like any other.
  * Native chunks are inspected BEFORE MessageAggregator discards their native metadata.
  *
  * After [maxToolRounds] tool rounds, a response that still asks for tools is not executed:
@@ -52,7 +54,7 @@ class UsageTrackingChatModel(
     private val accumulator: UsageAccumulator,
     private val apiType: AiApiType,
     private val model: AiModel,
-    private val toolManager: ToolCallingManager = RoundAwareToolCallingManager(DefaultToolCallingManager.builder().build()),
+    private val toolManager: ToolCallingManager = agentToolCallingManager(),
     private val maxToolRounds: Int = LimitsConfigProperties().agentMaxIterations,
     private val providerCost: ProviderReportedCost? = null,
 ) : ChatModel by delegate {

@@ -13,7 +13,7 @@
 
   <!-- Lanes -->
   @for (lane of effectiveLanes(); track lane.id) {
-    <div class="row lane">
+    <div class="row lane" [style.height.px]="laneHeight(lane)">
       <div class="label-col">
         <span class="lane-name" [class]="'tone-' + lane.tone">
           <mat-icon aria-hidden="true">{{ iconFor(lane) }}</mat-icon
@@ -67,13 +67,20 @@
             [class.block--cancelled]="b.status === 'cancelled'"
             [class.block--compact]="compact"
             [class.block--selected]="isSelected(b)"
+            [class.block--human-wait]="b.kind === 'human_wait'"
+            [class.block--unconfirmed]="!!b.waitUnconfirmed"
+            [class.block--stacked]="!!b.stackSize"
+            [style.top.px]="b.stackSize ? 8 + (b.stackIndex ?? 0) * 26 : null"
+            [style.height.px]="b.stackSize ? 24 : null"
             [style.left.%]="pct(b.startSec)"
             [style.width.%]="widthPct(b)"
             [matTooltip]="blockTooltip(b)"
             [attr.aria-label]="b.label + ', ' + statusLabel(b)"
             (click)="blockSelect.emit(b)"
           >
-            @if (compact) {
+            @if (isWaitMarker(b)) {
+              <span class="block-dur sf-mono">elapsed 0s</span>
+            } @else if (compact) {
               @if (statusIcon(b); as icon) {
                 <mat-icon [class.check]="b.status === 'completed'" class="status-icon">{{ icon }}</mat-icon>
               } @else {

@@ -51,19 +51,19 @@ describe('MessageImageComponent', () => {
 
   it('opens full size on click, and closes with Escape or the backdrop', () => {
     const ref = make()
-    expect(host(ref).querySelector('[role="dialog"]')).toBeNull()
+    expect(host(ref).querySelector('.image-lightbox')).toBeNull()
     ;(host(ref).querySelector('.message-image__thumb') as HTMLButtonElement).click()
     ref.changeDetectorRef.detectChanges()
-    expect(host(ref).querySelector('[role="dialog"] .message-image__full')).not.toBeNull()
+    expect(host(ref).querySelector('.image-lightbox .image-lightbox__full')).not.toBeNull()
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     ref.changeDetectorRef.detectChanges()
-    expect(host(ref).querySelector('[role="dialog"]')).toBeNull()
+    expect(host(ref).querySelector('.image-lightbox')).toBeNull()
     ;(host(ref).querySelector('.message-image__thumb') as HTMLButtonElement).click()
     ref.changeDetectorRef.detectChanges()
-    ;(host(ref).querySelector('.message-image__backdrop') as HTMLButtonElement).click()
+    ;(host(ref).querySelector('.image-lightbox__backdrop') as HTMLButtonElement).click()
     ref.changeDetectorRef.detectChanges()
-    expect(host(ref).querySelector('[role="dialog"]')).toBeNull()
+    expect(host(ref).querySelector('.image-lightbox')).toBeNull()
   })
 
   it('offers no delete button unless the file can be deleted', () => {
@@ -87,7 +87,7 @@ describe('MessageImageComponent', () => {
 
     expect(deleteRequested).toHaveBeenCalledTimes(1)
     // Asking to delete does not open the image.
-    expect(host(ref).querySelector('[role="dialog"]')).toBeNull()
+    expect(host(ref).querySelector('.image-lightbox')).toBeNull()
   })
 
   it('ends the chip of the fallback with the delete button when the image cannot be read', () => {

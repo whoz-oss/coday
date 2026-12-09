@@ -17,4 +17,33 @@
       </button>
     }
   }
+  @if (visibility().hidden.length > 0) {
+    @if (groups().length > 0) {
+      <div class="namespace-badges__sep" aria-hidden="true"></div>
+    }
+    <button
+      type="button"
+      class="namespace-badges__more"
+      aria-expanded="false"
+      [title]="'Show ' + visibility().hidden.length + ' more namespaces'"
+      [attr.aria-label]="'Show ' + visibility().hidden.length + ' more namespaces'"
+      (click)="toggleShowAll()"
+    >
+      +{{ visibility().hidden.length }}
+    </button>
+  } @else if (visibility().collapsible && showAll()) {
+    @if (groups().length > 0) {
+      <div class="namespace-badges__sep" aria-hidden="true"></div>
+    }
+    <button
+      type="button"
+      class="namespace-badges__more namespace-badges__more--less"
+      aria-expanded="true"
+      title="Show less"
+      aria-label="Show less"
+      (click)="toggleShowAll()"
+    >
+      <span class="material-icons" aria-hidden="true">expand_less</span>
+    </button>
+  }
 </nav>

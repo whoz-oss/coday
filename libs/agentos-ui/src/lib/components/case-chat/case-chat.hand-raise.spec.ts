@@ -254,7 +254,7 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
       expect(component()['teamChat']()).toBe(true)
     })
 
-    it('reopens when the first agent is invited from the Share case panel, and back when the last one leaves', async () => {
+    it('reopens when the first agent is invited from the Participants panel, and back when the last one leaves', async () => {
       invitedAgents = []
       await openChat()
       expect(lastStreamUrl()).toBe('/api/cases/c-1/events')
@@ -333,7 +333,7 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
       expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: 'hello', userId: 'default-user' })
     })
 
-    it('says in the header the agents invited into the case, opening the Share case panel', async () => {
+    it('says in the header the agents invited into the case, opening the Participants panel', async () => {
       await openChat()
 
       expect(component()['roomChat']()).toBe(true)

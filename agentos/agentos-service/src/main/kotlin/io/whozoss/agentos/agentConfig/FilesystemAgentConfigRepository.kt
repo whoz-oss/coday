@@ -113,7 +113,8 @@ class FilesystemAgentConfigRepository(
         withRemoved: Boolean,
     ): List<AgentConfig> {
         val fromDelegate = delegate.findByIds(ids, withRemoved)
-        val foundIds = fromDelegate.mapTo(HashSet()) { it.metadata.id }
+        // The deleted database copy of an agent file keeps the file's id (withRemoved): the file is what AgentOS reads.
+        val foundIds = fromDelegate.filterNot { it.metadata.removed }.mapTo(HashSet()) { it.metadata.id }
         val missing = ids.filter { it !in foundIds }
         if (missing.isEmpty()) return fromDelegate
 
@@ -127,7 +128,8 @@ class FilesystemAgentConfigRepository(
                         .filter { it.metadata.id in missingSet }
                 }
 
-        return fromDelegate + fromFilesystem
+        val fileIds = fromFilesystem.mapTo(HashSet()) { it.metadata.id }
+        return fromDelegate.filterNot { it.metadata.id in fileIds } + fromFilesystem
     }
 
     /**

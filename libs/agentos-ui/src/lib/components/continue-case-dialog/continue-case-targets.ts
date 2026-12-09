@@ -1,5 +1,5 @@
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { compareNamespaceNames } from '../case-shell/namespace-menu/namespace-menu'
+import { compareNamespaceNames } from '../case-shell/namespace-visibility'
 
 /**
  * The namespaces a case can be continued in: every namespace of the caller, the namespace of the case first (a case can
