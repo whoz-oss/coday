@@ -55,7 +55,10 @@ class HttpChatBridgeAnswerClientUnitSpec :
             fun stop() = server.stop(0)
         }
 
-        fun clientFor(url: String) =
+        fun clientFor(
+            url: String,
+            signature: ChatBridgeProperties.SignatureScheme = ChatBridgeProperties.SignatureScheme(),
+        ) =
             HttpChatBridgeAnswerClient(
                 properties =
                     ChatBridgeProperties(
@@ -63,6 +66,7 @@ class HttpChatBridgeAnswerClientUnitSpec :
                         inboundToken = "t",
                         signingSecret = secret,
                         answerUrl = url,
+                        signature = signature,
                         answerTimeoutMs = 2_000,
                     ),
                 objectMapper = objectMapper,
@@ -85,12 +89,29 @@ class HttpChatBridgeAnswerClientUnitSpec :
                 request.headers["content-type"] shouldBe "application/json; charset=UTF-8"
                 request.headers["x-lumisdata-timestamp"] shouldBe fixedNow.epochSecond.toString()
                 ChatBridgeSignature.verify(
+                    scheme = ChatBridgeProperties.SignatureScheme(),
                     secret = secret,
                     timestampHeader = request.headers["x-lumisdata-timestamp"],
                     signatureHeader = request.headers["x-lumisdata-signature"],
                     rawBody = request.body,
                     now = fixedNow,
                     toleranceSeconds = 300,
+                ) shouldBe true
+            } finally {
+                bridge.stop()
+            }
+        }
+
+        "the answer is sent under the configured header names, signed with the configured scheme" {
+            val custom = ChatBridgeProperties.SignatureScheme("v1", "HmacSHA512", "X-Bridge-Time", "X-Bridge-Sig")
+            val bridge = Bridge(200)
+            try {
+                clientFor(bridge.url, custom).post(callback)
+
+                val request = bridge.received.single()
+                request.headers.keys.none { it.startsWith("x-lumisdata") } shouldBe true
+                ChatBridgeSignature.verify(
+                    custom, secret, request.headers["x-bridge-time"], request.headers["x-bridge-sig"], request.body, fixedNow, 300,
                 ) shouldBe true
             } finally {
                 bridge.stop()
@@ -120,6 +141,7 @@ class HttpChatBridgeAnswerClientUnitSpec :
 
                 val request = bridge.received.single()
                 ChatBridgeSignature.verify(
+                    scheme = ChatBridgeProperties.SignatureScheme(),
                     secret = "another-secret-0123456789-0123456789",
                     timestampHeader = request.headers["x-lumisdata-timestamp"],
                     signatureHeader = request.headers["x-lumisdata-signature"],

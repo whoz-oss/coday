@@ -7,31 +7,29 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Authentication of the chat bridge in both directions: a request or an answer is signed `v0=` + lowercase hex of
- * `HMAC-SHA256(secret, "v0:" + timestamp + ":" + rawBody)`, over the body exactly as sent. All secret comparisons are
+ * Authentication of the chat bridge in both directions: a request or an answer is signed `<version>=` + lowercase hex of
+ * `HMAC(secret, "<version>:" + timestamp + ":" + rawBody)`, over the body exactly as sent, with the version and the
+ * algorithm of the [ChatBridgeProperties.SignatureScheme] (default `v0`, HMAC-SHA256). All secret comparisons are
  * constant-time ([MessageDigest.isEqual]) and a blank secret never matches (fail closed).
+ *
+ * The scheme covers the version label, the algorithm and the header names. A bridge version that changes how the signed
+ * text is composed still needs a code change here.
  */
 object ChatBridgeSignature {
-    /** Wire names of the third-party bridge: its contract, not ours; they never change with our naming. */
-    const val TIMESTAMP_HEADER = "X-Lumisdata-Timestamp"
-    const val SIGNATURE_HEADER = "X-Lumisdata-Signature"
-
-    private const val VERSION = "v0"
-    private const val VERSION_PREFIX = "$VERSION="
     private const val BEARER_PREFIX = "Bearer "
-    private const val ALGORITHM = "HmacSHA256"
 
-    /** The signature of [rawBody] sent at [timestamp], `v0=` included. */
+    /** The signature of [rawBody] sent at [timestamp], version prefix included. */
     fun sign(
+        scheme: ChatBridgeProperties.SignatureScheme,
         secret: String,
         timestamp: String,
         rawBody: ByteArray,
     ): String {
-        val mac = Mac.getInstance(ALGORITHM)
-        mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), ALGORITHM))
-        mac.update("$VERSION:$timestamp:".toByteArray(Charsets.UTF_8))
+        val mac = Mac.getInstance(scheme.algorithm)
+        mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), scheme.algorithm))
+        mac.update("${scheme.version}:$timestamp:".toByteArray(Charsets.UTF_8))
         mac.update(rawBody)
-        return VERSION_PREFIX + HexFormat.of().formatHex(mac.doFinal())
+        return "${scheme.version}=" + HexFormat.of().formatHex(mac.doFinal())
     }
 
     /**
@@ -39,6 +37,7 @@ object ChatBridgeSignature {
      * either way. Any missing or malformed input gives false.
      */
     fun verify(
+        scheme: ChatBridgeProperties.SignatureScheme,
         secret: String,
         timestampHeader: String?,
         signatureHeader: String?,
@@ -50,11 +49,11 @@ object ChatBridgeSignature {
         val timestamp = timestampText.toLongOrNull()
         val provided = signatureHeader?.trim().orEmpty()
         return when {
-            secret.isBlank() || timestamp == null || !provided.startsWith(VERSION_PREFIX) -> false
+            secret.isBlank() || timestamp == null || !provided.startsWith("${scheme.version}=") -> false
             timestamp < now.epochSecond - toleranceSeconds || timestamp > now.epochSecond + toleranceSeconds -> false
             else ->
                 MessageDigest.isEqual(
-                    sign(secret, timestampText, rawBody).toByteArray(Charsets.UTF_8),
+                    sign(scheme, secret, timestampText, rawBody).toByteArray(Charsets.UTF_8),
                     provided.toByteArray(Charsets.UTF_8),
                 )
         }

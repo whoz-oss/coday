@@ -55,6 +55,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
 
     private val token = "test-inbound-token"
     private val secret = "test-signing-secret-0123456789abcdef"
+    private val scheme = ChatBridgeProperties.SignatureScheme()
 
     private fun message(
         eventId: String = "event-1",
@@ -70,7 +71,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
         authorization: String? = "Bearer $token",
         timestamp: String? = now(),
         signatureSecret: String = secret,
-        signature: String? = ChatBridgeSignature.sign(signatureSecret, timestamp ?: "0", body.toByteArray(Charsets.UTF_8)),
+        signature: String? = ChatBridgeSignature.sign(scheme, signatureSecret, timestamp ?: "0", body.toByteArray(Charsets.UTF_8)),
         extraHeaders: Map<String, String> = emptyMap(),
     ) = mockMvc.perform(
         post(ChatBridgePaths.EVENTS_PATH)
@@ -78,8 +79,8 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
             .content(body.toByteArray(Charsets.UTF_8))
             .apply {
                 authorization?.let { header("Authorization", it) }
-                timestamp?.let { header(ChatBridgeSignature.TIMESTAMP_HEADER, it) }
-                signature?.let { header(ChatBridgeSignature.SIGNATURE_HEADER, it) }
+                timestamp?.let { header(scheme.timestampHeader, it) }
+                signature?.let { header(scheme.signatureHeader, it) }
                 extraHeaders.forEach { (name, value) -> header(name, value) }
             },
     )
@@ -95,6 +96,14 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
             val body = message()
 
             send(body, authorization = null, timestamp = null, signature = null).andExpect(status().isUnauthorized)
+
+            verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
+        }
+
+        "a request that is not JSON and has no credentials gets the same 401 as any stranger" {
+            mockMvc
+                .perform(post(ChatBridgePaths.EVENTS_PATH).contentType(MediaType.TEXT_PLAIN).content("hello"))
+                .andExpect(status().isUnauthorized)
 
             verify(exactly = 0) { bridgeEventProcessor.accept(any()) }
         }
@@ -124,7 +133,7 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
         "a body altered after it was signed is refused with 401" {
             val timestamp = now()
             val signed = message(eventId = "signed")
-            val signature = ChatBridgeSignature.sign(secret, timestamp, signed.toByteArray(Charsets.UTF_8))
+            val signature = ChatBridgeSignature.sign(scheme, secret, timestamp, signed.toByteArray(Charsets.UTF_8))
 
             send(message(eventId = "altered"), timestamp = timestamp, signature = signature).andExpect(status().isUnauthorized)
 
@@ -285,8 +294,8 @@ class ChatBridgeControllerMvcIntegrationSpec : StringSpec() {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(body.toByteArray(Charsets.UTF_8))
                             .header("Authorization", "Bearer $token")
-                            .header(ChatBridgeSignature.TIMESTAMP_HEADER, timestamp)
-                            .header(ChatBridgeSignature.SIGNATURE_HEADER, ChatBridgeSignature.sign(secret, timestamp, body.toByteArray(Charsets.UTF_8))),
+                            .header(scheme.timestampHeader, timestamp)
+                            .header(scheme.signatureHeader, ChatBridgeSignature.sign(scheme, secret, timestamp, body.toByteArray(Charsets.UTF_8))),
                     ).andReturn()
                     .response
                     .status

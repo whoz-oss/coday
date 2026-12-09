@@ -26,7 +26,6 @@ import io.whozoss.agentos.user.UserService
 import jakarta.annotation.PostConstruct
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,8 +49,8 @@ import java.util.concurrent.TimeUnit
  * READ share one text on purpose (no namespace enumeration); the agent check comes last, so its own text reveals nothing.
  *
  * A cost hold keeps the case RUNNING and writes no event, so [RunCostService] is the only way to tell it from a busy run;
- * the watch asks after each 2 s slice. Known limits: `agentos/docs/chat-bridge.md`. Logs carry ids only: never message
- * text, an email, a secret or a raw tenant id.
+ * the watch asks after each 2 s slice. Known limits: `agentos/docs/chat-bridge.md`. Log messages carry ids only: never
+ * message text, an email, a secret or a raw tenant id. A failed event is logged at ERROR with its stack trace.
  */
 @Service
 @ConditionalOnProperty(prefix = "agentos.chat-bridge", name = ["enabled"], havingValue = "true")
@@ -68,10 +67,8 @@ class ChatBridgeEventProcessor(
     private val answerClient: ChatBridgeAnswerClient,
     private val properties: ChatBridgeProperties,
     private val clock: Clock,
-    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-
     private val texts = ChatBridgeTexts(properties.productName, properties.assistantName)
 
     /** Event ids already accepted. Time comes from [clock] so that tests can move it; `internal` for their `cleanUp()`. */
@@ -150,8 +147,7 @@ class ChatBridgeEventProcessor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.error { "[ChatBridge] event $id failed (${e::class.java.simpleName}), case=$startedCaseId" }
-            logger.debug(e) { "[ChatBridge] stack trace of the failure of event $id" }
+            logger.error(e) { "[ChatBridge] event $id failed (${e::class.java.simpleName}), case=$startedCaseId" }
             post(eventId, startedCaseId, texts.withLink(texts.error, startedLink))
         }
     }

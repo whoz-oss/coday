@@ -10,6 +10,7 @@ import java.time.Instant
  */
 class ChatBridgeSignatureUnitSpec :
     StringSpec({
+        val scheme = ChatBridgeProperties.SignatureScheme()
         val secret = "my-signing-secret"
         val timestamp = "1762171200"
         val body =
@@ -24,14 +25,24 @@ class ChatBridgeSignatureUnitSpec :
             signatureHeader: String? = expected,
             rawBody: ByteArray = body.toByteArray(Charsets.UTF_8),
             now: Instant = Instant.ofEpochSecond(1762171200),
-        ) = ChatBridgeSignature.verify(secret, timestampHeader, signatureHeader, rawBody, now, toleranceSeconds = 300)
+        ) = ChatBridgeSignature.verify(scheme, secret, timestampHeader, signatureHeader, rawBody, now, toleranceSeconds = 300)
 
         "the signature of the guide's test vector is the one the guide gives" {
-            ChatBridgeSignature.sign(secret, timestamp, rawBody) shouldBe expected
+            ChatBridgeSignature.sign(scheme, secret, timestamp, rawBody) shouldBe expected
+        }
+
+        "a non-default scheme round-trips, and is rejected under the default one, and the reverse" {
+            val custom = ChatBridgeProperties.SignatureScheme(version = "v1", algorithm = "HmacSHA512")
+            val signature = ChatBridgeSignature.sign(custom, secret, timestamp, rawBody)
+
+            Regex("^v1=[0-9a-f]{128}$").matches(signature) shouldBe true
+            ChatBridgeSignature.verify(custom, secret, timestamp, signature, rawBody, now, 300) shouldBe true
+            ChatBridgeSignature.verify(scheme, secret, timestamp, signature, rawBody, now, 300) shouldBe false
+            ChatBridgeSignature.verify(custom, secret, timestamp, expected, rawBody, now, 300) shouldBe false
         }
 
         "the signature is v0= followed by 64 lowercase hex characters" {
-            val signature = ChatBridgeSignature.sign(secret, timestamp, rawBody)
+            val signature = ChatBridgeSignature.sign(scheme, secret, timestamp, rawBody)
 
             signature.startsWith("v0=") shouldBe true
             Regex("^v0=[0-9a-f]{64}$").matches(signature) shouldBe true
@@ -40,10 +51,10 @@ class ChatBridgeSignatureUnitSpec :
         "the body is signed as bytes, not as a string: a multi-byte character changes the signature of its bytes" {
             val accented = """{"eventId":"e","text":"résumé"}""".toByteArray(Charsets.UTF_8)
 
-            val signature = ChatBridgeSignature.sign(secret, timestamp, accented)
+            val signature = ChatBridgeSignature.sign(scheme, secret, timestamp, accented)
 
-            ChatBridgeSignature.verify(secret, timestamp, signature, accented, now, 300) shouldBe true
-            ChatBridgeSignature.verify(secret, timestamp, signature, accented.copyOf(accented.size - 1), now, 300) shouldBe false
+            ChatBridgeSignature.verify(scheme, secret, timestamp, signature, accented, now, 300) shouldBe true
+            ChatBridgeSignature.verify(scheme, secret, timestamp, signature, accented.copyOf(accented.size - 1), now, 300) shouldBe false
         }
 
         "the test vector verifies" {
@@ -101,9 +112,9 @@ class ChatBridgeSignatureUnitSpec :
 
         "a stale or a future timestamp does not verify, even with a signature that matches it" {
             val staleTimestamp = "1762170000"
-            val staleSignature = ChatBridgeSignature.sign(secret, staleTimestamp, rawBody)
+            val staleSignature = ChatBridgeSignature.sign(scheme, secret, staleTimestamp, rawBody)
             val futureTimestamp = "1762172400"
-            val futureSignature = ChatBridgeSignature.sign(secret, futureTimestamp, rawBody)
+            val futureSignature = ChatBridgeSignature.sign(scheme, secret, futureTimestamp, rawBody)
 
             verify(timestampHeader = staleTimestamp, signatureHeader = staleSignature) shouldBe false
             verify(timestampHeader = futureTimestamp, signatureHeader = futureSignature) shouldBe false

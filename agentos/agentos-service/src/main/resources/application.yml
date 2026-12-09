@@ -438,6 +438,13 @@ agentos:
     inbound-token: ${AGENTOS_CHAT_BRIDGE_INBOUND_TOKEN:}
     signing-secret: ${AGENTOS_CHAT_BRIDGE_SIGNING_SECRET:}
     answer-url: ${AGENTOS_CHAT_BRIDGE_ANSWER_URL:}
+    # The bridge's signing contract (defaults = Lumisdata Product API 2.3.0): version label, HMAC algorithm (HmacSHA256,
+    # HmacSHA384 or HmacSHA512) and header names. A change in how the signed text is composed needs a code change.
+    signature:
+      version: ${AGENTOS_CHAT_BRIDGE_SIGNATURE_VERSION:v0}
+      algorithm: ${AGENTOS_CHAT_BRIDGE_SIGNATURE_ALGORITHM:HmacSHA256}
+      timestamp-header: ${AGENTOS_CHAT_BRIDGE_TIMESTAMP_HEADER:X-Lumisdata-Timestamp}
+      signature-header: ${AGENTOS_CHAT_BRIDGE_SIGNATURE_HEADER:X-Lumisdata-Signature}
     # Names used in the texts written to the chat user.
     product-name: ${AGENTOS_CHAT_BRIDGE_PRODUCT_NAME:Whoz}
     assistant-name: ${AGENTOS_CHAT_BRIDGE_ASSISTANT_NAME:Astra}

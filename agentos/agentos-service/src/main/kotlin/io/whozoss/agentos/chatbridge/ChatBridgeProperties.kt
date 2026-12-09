@@ -1,6 +1,7 @@
 package io.whozoss.agentos.chatbridge
 
 import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.http.HttpHeaders
 import java.net.URI
 
 /**
@@ -14,6 +15,7 @@ data class ChatBridgeProperties(
     val inboundToken: String = "",
     val signingSecret: String = "",
     val answerUrl: String = "",
+    val signature: SignatureScheme = SignatureScheme(),
     /** Names used in the texts of [ChatBridgeTexts]. */
     val productName: String = "Whoz",
     val assistantName: String = "Astra",
@@ -42,6 +44,16 @@ data class ChatBridgeProperties(
                     answerUrl.isBlank() -> add("answer-url is not set")
                     !isHttpUrl(answerUrl) -> add("answer-url is not an http(s) URL")
                 }
+                if (!signature.version.matches(ALPHANUMERIC)) add("signature.version must be letters or digits")
+                if (signature.algorithm !in SIGNATURE_ALGORITHMS) add("signature.algorithm is not one of ${SIGNATURE_ALGORITHMS.joinToString()}")
+                listOf("timestamp-header" to signature.timestampHeader, "signature-header" to signature.signatureHeader).forEach { (setting, name) ->
+                    if (!name.matches(HEADER_TOKEN) || name.equals(HttpHeaders.AUTHORIZATION, ignoreCase = true)) {
+                        add("signature.$setting is not a valid header name or is Authorization")
+                    }
+                }
+                if (signature.timestampHeader.equals(signature.signatureHeader, ignoreCase = true)) {
+                    add("signature.timestamp-header must differ from signature.signature-header")
+                }
                 if (productName.isBlank()) add("product-name is blank")
                 if (assistantName.isBlank()) add("assistant-name is blank")
                 // Not parsed as a URI: the braces of a placeholder are not legal URI characters.
@@ -60,7 +72,23 @@ data class ChatBridgeProperties(
             .map { it.isAbsolute && it.scheme.lowercase() in setOf("http", "https") && !it.host.isNullOrBlank() }
             .getOrDefault(false)
 
+    /**
+     * The bridge's signing contract; the defaults are the values of Lumisdata Product API 2.3.0 (`application.yml` repeats
+     * them as env-var fallbacks). [version] is embedded in `v0=` and `v0:`, so it is letters or digits only; [algorithm]
+     * is limited to [SIGNATURE_ALGORITHMS].
+     */
+    data class SignatureScheme(
+        val version: String = "v0",
+        val algorithm: String = "HmacSHA256",
+        val timestampHeader: String = "X-Lumisdata-Timestamp",
+        val signatureHeader: String = "X-Lumisdata-Signature",
+    )
+
     companion object {
+        /** An allowlist, so that a weak digest the JDK offers (MD5, SHA-1) cannot be configured. */
+        val SIGNATURE_ALGORITHMS = listOf("HmacSHA256", "HmacSHA384", "HmacSHA512")
+        private val ALPHANUMERIC = Regex("^[A-Za-z0-9]+$")
+        private val HEADER_TOKEN = Regex("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
         const val MIN_SIGNING_SECRET_LENGTH = 32
         const val CASE_ID_PLACEHOLDER = "{caseId}"
         private val HTTP_PREFIX = Regex("^https?://[^/\\s]", RegexOption.IGNORE_CASE)

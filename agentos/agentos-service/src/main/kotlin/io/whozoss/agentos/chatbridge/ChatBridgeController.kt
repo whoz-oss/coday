@@ -38,8 +38,6 @@ class ChatBridgeController(
     @PostMapping("/events")
     fun receive(
         @RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?,
-        @RequestHeader(ChatBridgeSignature.TIMESTAMP_HEADER, required = false) timestamp: String?,
-        @RequestHeader(ChatBridgeSignature.SIGNATURE_HEADER, required = false) signature: String?,
         request: HttpServletRequest,
     ): ResponseEntity<Void> {
         // A missing body reads as empty and fails the signature: a 401 like any other.
@@ -47,7 +45,13 @@ class ChatBridgeController(
         val rejection =
             when {
                 rawBody.size > MAX_BODY_BYTES -> "size"
-                else -> rejectionOf(authorization, timestamp, signature, rawBody)
+                else ->
+                    rejectionOf(
+                        authorization,
+                        request.getHeader(properties.signature.timestampHeader),
+                        request.getHeader(properties.signature.signatureHeader),
+                        rawBody,
+                    )
             }
         return when {
             rejection != null -> {
@@ -69,6 +73,7 @@ class ChatBridgeController(
         when {
             !ChatBridgeSignature.tokenMatches(properties.inboundToken, authorization) -> "token"
             !ChatBridgeSignature.verify(
+                scheme = properties.signature,
                 secret = properties.signingSecret,
                 timestampHeader = timestamp,
                 signatureHeader = signature,

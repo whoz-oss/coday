@@ -41,6 +41,7 @@ import io.whozoss.agentos.sdk.scheduledPrompt.UserContextResult
 import io.whozoss.agentos.usage.RunCostService
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -210,7 +211,7 @@ class ChatBridgeEventProcessorUnitSpec :
                     answerClient = client,
                     properties = properties,
                     clock = clock,
-                    dispatcher = UnconfinedTestDispatcher(),
+                    scope = CoroutineScope(UnconfinedTestDispatcher()),
                 )
 
             fun markdown(index: Int = 0): String = client.markdownOf(index)

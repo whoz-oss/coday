@@ -49,8 +49,11 @@ class HttpChatBridgeAnswerClient(
                         .newBuilder(URI.create(properties.answerUrl.trim()))
                         .timeout(Duration.ofMillis(properties.answerTimeoutMs))
                         .header(HttpHeaders.CONTENT_TYPE, contentType)
-                        .header(ChatBridgeSignature.TIMESTAMP_HEADER, timestamp)
-                        .header(ChatBridgeSignature.SIGNATURE_HEADER, ChatBridgeSignature.sign(properties.signingSecret, timestamp, body))
+                        .header(properties.signature.timestampHeader, timestamp)
+                        .header(
+                            properties.signature.signatureHeader,
+                            ChatBridgeSignature.sign(properties.signature, properties.signingSecret, timestamp, body),
+                        )
                         .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                         .build()
                 val status = httpClient.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()

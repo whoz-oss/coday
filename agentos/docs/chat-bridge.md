@@ -17,6 +17,10 @@ variables instead of the properties file described under "Run it locally from In
 | `AGENTOS_CHAT_BRIDGE_INBOUND_TOKEN` | yes | Bearer token the bridge sends. Must differ from the signing secret |
 | `AGENTOS_CHAT_BRIDGE_SIGNING_SECRET` | yes | HMAC secret, at least 32 characters: verifies the events, signs the answers |
 | `AGENTOS_CHAT_BRIDGE_ANSWER_URL` | yes | `https://<bridge>/product/answers` |
+| `AGENTOS_CHAT_BRIDGE_SIGNATURE_VERSION` | | Version label of the signature, letters or digits. Default `v0` (header value `v0=<hex>`, signed text `v0:<timestamp>:<body>`) |
+| `AGENTOS_CHAT_BRIDGE_SIGNATURE_ALGORITHM` | | HMAC algorithm: `HmacSHA256` (default), `HmacSHA384` or `HmacSHA512`. Weaker digests are refused |
+| `AGENTOS_CHAT_BRIDGE_TIMESTAMP_HEADER` | | Name of the timestamp header, default `X-Lumisdata-Timestamp`. Also the name sent on answers |
+| `AGENTOS_CHAT_BRIDGE_SIGNATURE_HEADER` | | Name of the signature header, default `X-Lumisdata-Signature`. Must differ from the timestamp header and not be `Authorization` |
 | `AGENTOS_CHAT_BRIDGE_PRODUCT_NAME` | | Name of the product in the texts AgentOS writes to the chat. Default `Whoz`, not blank |
 | `AGENTOS_CHAT_BRIDGE_ASSISTANT_NAME` | | Name of the assistant in those texts. Default `Astra`, not blank |
 | `AGENTOS_CHAT_BRIDGE_CASE_LINK_TEMPLATE` | | Link of a case on the web. Empty (default): no link is ever added. Otherwise an `http(s)` URL that contains `{caseId}`; `{namespaceId}` and `{namespaceExternalId}` are optional and replaced when present. Answers that point to the web carry it on its own line. Example: `https://app.example.com/agentos/home?ns={namespaceId}&case={caseId}` |
@@ -78,13 +82,13 @@ To confirm in the security review before the bridge is connected to a real works
 ## Behaviour
 
 - Request check, in this order: body size (at most 1 MiB, else `401`), bearer token, signature
-  (`v0=` + hex `HMAC-SHA256(secret, "v0:" + timestamp + ":" + rawBody)`, timestamp within 5 minutes). Token and signature are compared in
+  (by default `v0=` + hex `HMAC-SHA256(secret, "v0:" + timestamp + ":" + rawBody)`; version, algorithm and header names are the
+  `SIGNATURE_*` / `*_HEADER` settings above; timestamp within 5 minutes). Token and signature are compared in
   constant time. Any failure answers `401` with an empty body.
 - `MESSAGE` with a `TEXT` input: `202`, the work runs in the background. Any other event type: `204`. Unreadable body or no `eventId`: `400`.
 - Logs: the message of an ERROR or WARN line carries ids and exception class names only, never message text, an email, a secret or
-  a raw `tenant.id`. The ERROR line of a failed event carries ids and the exception class only. The stack traces (of a failed
-  event, and of an undelivered answer) are logged at DEBUG, not above: the exception message may quote parameters from the
-  persistence layer or the JSON parser, or the answer URL. Enable DEBUG on `io.whozoss.agentos.chatbridge` to see them. A rejected request (bad token, bad signature, unreadable body), a repeated event and a started case are logged at DEBUG
+  a raw `tenant.id`. A failed event is logged at ERROR with its stack trace (the message text is still ids and the class
+  only). The stack trace of an undelivered answer is logged at DEBUG only, because its exception text may include the answer URL. A rejected request (bad token, bad signature, unreadable body), a repeated event and a started case are logged at DEBUG
   only: **enable DEBUG on `io.whozoss.agentos.chatbridge` to diagnose a rejected token or signature**, otherwise an operator sees
   nothing at INFO. DEBUG logs may contain message content or an email. The startup line `bridge enabled: ...` stays at INFO.
 - The endpoint never resolves or creates a user from a header (the authentication filter skips this path).
@@ -165,6 +169,8 @@ console output to file" in the Logs tab of the IntelliJ run configuration.
   posted to the chat, because the bridge closes the event 5 minutes after it was sent: it stays on the web.
 - One attempt to post an answer, no retry. If the bridge is down, the case still completes and stays visible on the web.
 - Questions and confirmations of Astra cannot be answered from the chat: the user is invited to continue on the web.
+- **The signature settings cover the version label, the algorithm and the header names only.** A bridge version that changes how
+  the signed text is composed, not just its version label, still needs a code change in `ChatBridgeSignature`.
 - **Emails stored before this change** with a mixed-case or padded value are not found until their record is saved again (profile
   edit, sync): they get the account-not-found text. Migrating existing rows is a separate change.
 - **Only the last agent message of a handed-back turn is posted.** Text the agent already wrote is dropped when the run is held at its

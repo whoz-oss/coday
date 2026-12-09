@@ -79,6 +79,26 @@ class ChatBridgePropertiesUnitSpec :
             failure.message shouldNotContain "a-private-host"
         }
 
+        "the signature scheme defaults to the contract, and bad values are named without being printed" {
+            ChatBridgeProperties().signature shouldBe ChatBridgeProperties.SignatureScheme("v0", "HmacSHA256", "X-Lumisdata-Timestamp", "X-Lumisdata-Signature")
+            fun refused(scheme: ChatBridgeProperties.SignatureScheme) =
+                shouldThrow<IllegalStateException> { configured.copy(signature = scheme).requireConfigured() }.message
+            val default = ChatBridgeProperties.SignatureScheme()
+
+            listOf("v:0", "v=0", "", " ", "v 0").forEach { refused(default.copy(version = it)) shouldContain "signature.version" }
+            listOf("HmacMD5", "HmacSHA1", "hmacsha256", "AES").forEach {
+                val message = refused(default.copy(algorithm = it))
+                message shouldContain "signature.algorithm"
+                message shouldNotContain it
+            }
+            listOf("", "Bad Header", "X:Y", "Authorization", "authorization").forEach {
+                refused(default.copy(timestampHeader = it)) shouldContain "signature.timestamp-header"
+                refused(default.copy(signatureHeader = it)) shouldContain "signature.signature-header"
+            }
+            refused(default.copy(signatureHeader = "x-lumisdata-timestamp")) shouldContain "must differ"
+            configured.copy(signature = ChatBridgeProperties.SignatureScheme("v1", "HmacSHA512", "X-A", "X-B")).requireConfigured()
+        }
+
         "the product and assistant names default to Whoz and Astra and cannot be blank" {
             ChatBridgeProperties().productName shouldBe "Whoz"
             ChatBridgeProperties().assistantName shouldBe "Astra"
