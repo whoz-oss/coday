@@ -188,6 +188,51 @@ import { SupervisorDrawerService } from './shared/supervisor/supervisor-drawer.s
         height: auto;
       }
     }
+    /*
+     * Desktop: the shell is exactly as tall as the window and the page never scrolls as a whole. The topbar keeps its
+     * natural height, the layout takes the rest, and the page (left) and the drawer (right) each scroll on their own. A
+     * page that wants to fit the window (watch detail) makes its host a shrinkable flex item of .page; every other page
+     * keeps its natural height and simply scrolls inside .page. Below this width the page scrolls as a whole, as before.
+     */
+    @media (min-width: 961px) {
+      :host {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        height: 100dvh;
+      }
+      .topbar {
+        position: static;
+        flex: none;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+        align-items: stretch;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: hidden;
+      }
+      .layout.with-drawer {
+        grid-template-columns: minmax(0, 1fr) var(--drawer-width, 420px);
+        align-items: stretch;
+      }
+      /* The scroll container spans the whole column (scrollbar at its edge); the 1180px cap is made with the padding. */
+      .layout .page {
+        display: flex;
+        flex-direction: column;
+        width: auto;
+        min-height: 0;
+        margin: 0;
+        padding-inline: max(24px, calc((100% - 1180px) / 2 + 24px));
+        overflow-y: auto;
+      }
+      .layout dc-supervisor-drawer {
+        position: static;
+        height: 100%;
+      }
+    }
     @media (max-width: 760px) {
       .topbar {
         padding: 10px 16px;

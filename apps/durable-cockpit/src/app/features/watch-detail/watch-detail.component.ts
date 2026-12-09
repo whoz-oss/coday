@@ -177,6 +177,28 @@ const OPEN: IncidentStatus[] = ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW', '
     .tools {
       margin-top: 12px;
     }
+    /*
+     * Desktop: the page fits the window (see the shell). The header, the stats, the tabs and the filters keep their
+     * height; the panel of the open tab takes what is left and scrolls on its own. Below this width the page scrolls
+     * as a whole.
+     */
+    @media (min-width: 961px) {
+      :host {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 0;
+        min-height: 0;
+      }
+      /* Only the panel of the tab shrinks: .tabs has its own overflow-x, which would let it collapse otherwise. */
+      :host > * {
+        flex-shrink: 0;
+      }
+      :host > .tab-scroll {
+        flex: 0 1 auto;
+        min-height: 160px;
+        overflow-y: auto;
+      }
+    }
     @media (max-width: 760px) {
       .log {
         grid-template-columns: 1fr;

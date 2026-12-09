@@ -166,7 +166,7 @@
           Critical only
         </label>
       </div>
-      <div class="card table-wrap">
+      <div class="card table-wrap tab-scroll">
         @if (visibleIncidents().length === 0) {
           <ds-empty-state
             icon="inbox"
@@ -320,7 +320,7 @@
     }
 
     @case ('sweeps') {
-      <div class="card table-wrap">
+      <div class="card table-wrap tab-scroll">
         @if (sweeps().length === 0) {
           <ds-empty-state
             icon="history"
@@ -482,7 +482,7 @@
     }
 
     @case ('logs') {
-      <div class="card">
+      <div class="card tab-scroll">
         <p class="muted" style="margin-top: 0">
           @if (isLog()) {
             Log samples of the listed items (Items tab filters), scrubbed of secrets and personal data before they are
@@ -514,7 +514,7 @@
 
     @case ('categories') {
       @if (categories(); as c) {
-        <div class="grid">
+        <div class="grid tab-scroll">
           <section class="card-blueprint" dsBlueprint>
             <h2>By category</h2>
             <div class="bars">
@@ -554,7 +554,7 @@
     }
 
     @case ('config') {
-      <div class="grid">
+      <div class="grid tab-scroll">
         <section class="card-blueprint" dsBlueprint>
           <h2>Sources</h2>
           @for (src of s.watch.sources; track src.id) {
