@@ -828,14 +828,6 @@
                 (action)="attachmentsUi.openPicker()"
               />
             }
-            <ds-icon-button
-              icon="folder"
-              variant="neutral"
-              inputTrack="CaseChat-composerFiles"
-              [title]="filesButtonTitle()"
-              [disabled]="voice.isBusy()"
-              (action)="openFilesPanel()"
-            />
             @if (activeCase()) {
               <agentos-case-settings
                 [model]="activeCase()?.modelName ?? null"

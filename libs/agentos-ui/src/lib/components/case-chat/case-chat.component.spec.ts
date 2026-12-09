@@ -763,12 +763,15 @@ describe('CaseChatComponent — submit with attachments', () => {
           }
         })
 
-        it('keeps the activity out of the timeline, in the status line, and the folder button in the toolbar', () => {
+        it('keeps the activity out of the timeline, in the status line, and no folder button in the toolbar', () => {
           const { ref, host } = render(false)
           try {
             expect(host.querySelector('.case-chat__messages agentos-agent-activity')).toBeNull()
             expect(host.querySelectorAll('agentos-composer-status agentos-agent-activity')).toHaveLength(1)
-            expect(host.querySelector('agentos-composer-toolbar button[title^="Files"]')).not.toBeNull()
+            expect(host.querySelector('agentos-composer-toolbar ds-icon-button[icon="folder"]')).toBeNull()
+            expect(host.querySelector('agentos-composer-toolbar button[title^="Files"]')).toBeNull()
+            // The case header keeps the Files entry: it is the only one in the chat.
+            expect(host.querySelector('.case-chat__header-exchange ds-icon-button[icon="folder"]')).not.toBeNull()
           } finally {
             ref.destroy()
           }
@@ -8463,9 +8466,10 @@ describe('CaseChatComponent — submit with attachments', () => {
 
     describe('the mic', () => {
       const withVoice = (): void => {
-        ;(TestBed.inject(VoiceCapabilityStateService) as unknown as { _available: WritableSignal<boolean> })[
-          '_available'
-        ].set(true)
+        // The public path: the capability endpoint answers available, and the state service loads it.
+        const api = TestBed.inject(VoiceMessageControllerService) as unknown as { capabilityVoiceMessage: jest.Mock }
+        api.capabilityVoiceMessage.mockReturnValue(of({ available: true }))
+        TestBed.inject(VoiceCapabilityStateService).load()
       }
 
       it('is absent without voice capability and for a guest', () => {
