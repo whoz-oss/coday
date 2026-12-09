@@ -63,6 +63,10 @@ class McpClientUnitSpec : StringSpec({
             { id: Int -> json("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32602,"message":"SECRET detail"}}""") } to ("UPSTREAM_ERROR" to "get_file_metadata: MCP -32602"),
             { id: Int -> json("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32600,"message":"MissingRequiredClientCapability: SECRET"}}""") } to
                 ("APPROVAL_REQUIRED" to McpClient.APPROVAL),
+            { id: Int -> json("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32021,"message":"SECRET"}}""") } to
+                ("APPROVAL_REQUIRED" to McpClient.APPROVAL),
+            { _: Int -> GoogleResponse(400, "", ByteArray(0), "MCP -32021") } to ("APPROVAL_REQUIRED" to McpClient.APPROVAL),
+            { _: Int -> GoogleResponse(400, "", ByteArray(0), "MCP -32602") } to ("UPSTREAM_ERROR" to "get_file_metadata: HTTP 400, MCP -32602"),
             { id: Int -> json("""{"jsonrpc":"2.0","id":$id,"result":{"resultType":"input_required","requestState":"SECRET"}}""") } to
                 ("APPROVAL_REQUIRED" to McpClient.APPROVAL),
             { id: Int -> json("""{"jsonrpc":"2.0","id":$id,"result":{"isError":true,"content":[{"type":"text","text":"File not found: SECRET"}]}}""") } to

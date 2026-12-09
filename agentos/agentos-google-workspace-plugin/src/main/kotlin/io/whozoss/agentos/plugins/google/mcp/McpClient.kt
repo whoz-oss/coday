@@ -79,6 +79,10 @@ internal class McpClient(private val transport: McpTransport, private val token:
         val body = message.toString()
         requireGoverned(body.toByteArray(Charsets.UTF_8).size <= GoogleRequest.MAX_REQUEST_BODY_BYTES, "LIMIT_EXCEEDED")
         val response = transport.post(body, token, maxBytes, maxBytes > GoogleRequest.METADATA_MAX_BYTES)
+        // MCP answers a missing client capability (elicitation, for an approval) with HTTP 400 and code -32021.
+        if (response.status == 400 && response.refusalDetail?.contains("MCP $MISSING_CAPABILITY_CODE") == true) {
+            throw Refusal("APPROVAL_REQUIRED", reason = APPROVAL)
+        }
         if (response.status != 200) throw Refusal("UPSTREAM_ERROR", reason = "HTTP ${response.status}" + (response.refusalDetail?.let { ", $it" } ?: ""))
         val answer = answer(response, id)
         answer.get("error")?.takeUnless { it.isNull }?.let { throw refusal(it) }
@@ -117,8 +121,8 @@ internal class McpClient(private val transport: McpTransport, private val token:
     }
 
     private fun refusal(error: JsonNode): Refusal {
-        if (error.toString().contains(MISSING_CAPABILITY)) return Refusal("APPROVAL_REQUIRED", reason = APPROVAL)
         val code = error.path("code").takeIf { it.isIntegralNumber }?.asInt()
+        if (code == MISSING_CAPABILITY_CODE || error.toString().contains(MISSING_CAPABILITY)) return Refusal("APPROVAL_REQUIRED", reason = APPROVAL)
         return Refusal("UPSTREAM_ERROR", reason = "MCP" + (code?.let { " $it" } ?: ""))
     }
 
@@ -140,6 +144,8 @@ internal class McpClient(private val transport: McpTransport, private val token:
 
     companion object {
         private const val MISSING_CAPABILITY = "MissingRequiredClientCapability"
+        /** The MCP error code of a request needing a client capability the client did not declare. */
+        private const val MISSING_CAPABILITY_CODE = -32021
         private val NOT_FOUND = Regex("NOT_FOUND|not found", RegexOption.IGNORE_CASE)
         const val APPROVAL = "Google asks a person to approve this call, which this integration cannot do; " +
             "an administrator can allow it in the Google Admin console (Agents > User review for external agents)"

@@ -40,6 +40,8 @@ internal class GoogleMcpHttpTransport(private val client: okhttp3.OkHttpClient, 
         val SCOPES = Regex("scope=\"([^\"]{1,2048})\"")
         val SCOPE_NAME = Regex("https://www\\.googleapis\\.com/auth/[A-Za-z0-9._-]{1,100}")
         val REASON = Regex("\"reason\"\\s*:\\s*\"([A-Z][A-Z_]{1,63})\"")
+        /** A JSON-RPC error code (-32768 to -32000): the MCP server refused the message itself, not Google the request. */
+        val RPC_CODE = Regex("\"code\"\\s*:\\s*(-32\\d{3})\\b")
     }
 
     /**
@@ -55,8 +57,10 @@ internal class GoogleMcpHttpTransport(private val client: okhttp3.OkHttpClient, 
         val reason = REASON.find(body)?.groupValues?.get(1)
         // A refused request: the error status and the names of the fields Google refuses, never their description.
         val status = if (response.code == 400) STATUS.find(body)?.groupValues?.get(1) else null
+        // Or the JSON-RPC code of a message the MCP server refused (arguments outside the schema of the tool...).
+        val rpc = if (response.code == 400) RPC_CODE.find(body)?.groupValues?.get(1)?.let { "MCP $it" } else null
         val fields = FIELD.findAll(body).map { it.groupValues[1] }.distinct().take(5).toList()
-        val parts = listOfNotNull(error, status, reason, fields.takeIf { it.isNotEmpty() }?.let { "fields " + it.joinToString(" ") },
+        val parts = listOfNotNull(error, status, rpc, reason, fields.takeIf { it.isNotEmpty() }?.let { "fields " + it.joinToString(" ") },
             scopes.takeIf { it.isNotEmpty() }?.let { "needs " + it.joinToString(" ") })
         return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
     }

@@ -142,14 +142,17 @@ agentos:
         # the others through the REST APIs of resource-origins.
         # Requires, in the Google Cloud project of the OAuth client: the MCP services enabled (drivemcp, calendarmcp,
         # gmailmcp) and the client marked "Use this client for an AI-powered agent" (otherwise HTTP 401).
-        # Every service goes through MCP but DRIVE_WRITE, which has no MCP route: the Drive MCP server cannot mark nor tell
-        # the files an integration uploaded, which is what lets drive_update change only those files.
+        # Every service goes through MCP but DRIVE_WRITE and CALENDAR_WRITE. DRIVE_WRITE has no MCP route: the Drive MCP
+        # server cannot mark nor tell the files an integration uploaded, which is what lets drive_update change only those
+        # files. CALENDAR_WRITE stays on REST for now: the Calendar MCP server asks a person to approve create_event
+        # (MCP -32021, form elicitation, which the plugin does not implement) unless the Google Admin console allows it
+        # (Agents > Agent access management > User review for external agents > Internal collaboration: Allow).
+        # To move it to MCP once that is decided: CALENDAR_WRITE: "https://calendarmcp.googleapis.com/mcp/v1self".
         # gmailDrafts.connectedAccountDomains reads the address of the account from the Gmail REST profile (gmail.compose).
         service-endpoints:
           DRIVE: "https://drivemcp.googleapis.com/mcp/v1self"
           CALENDAR: "https://calendarmcp.googleapis.com/mcp/v1self"
           GMAIL: "https://gmailmcp.googleapis.com/mcp/v1self"
-          CALENDAR_WRITE: "https://calendarmcp.googleapis.com/mcp/v1self"
           GMAIL_DRAFTS: "https://gmailmcp.googleapis.com/mcp/v1self"
   usage:
     # LLM usage accounting, analytical records and the run-cost guard (the live usage panel of a case, the
