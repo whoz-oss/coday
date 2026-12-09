@@ -29,6 +29,8 @@ import {
   ExchangeScope,
   ExchangeScopeStatus,
   ExchangeSelectionAction,
+  extractFolderName,
+  isZipPath,
   validateEntryName,
 } from '../../services/exchange-state.service'
 import {
@@ -142,6 +144,10 @@ export class ExchangeDrawerComponent {
   readonly canWriteCase = input<boolean>(false)
   readonly caseUploading = input<boolean>(false)
   readonly caseSort = input<ExchangeSortOrder>('NAME')
+  /** The zip archive browsed as a folder, or null. Inside it the section is read-only. */
+  readonly caseArchive = input<string | null>(null)
+  /** Why the archive was left on its own (corrupt, renamed or deleted meanwhile). */
+  readonly caseArchiveError = input<string | null>(null)
 
   // ── Namespace scope ──────────────────────────────────────────────────────────
   readonly namespaceFiles = input<ExchangeDirectoryEntry[]>([])
@@ -154,6 +160,8 @@ export class ExchangeDrawerComponent {
   readonly canWriteNamespace = input<boolean>(false)
   readonly namespaceUploading = input<boolean>(false)
   readonly namespaceSort = input<ExchangeSortOrder>('NAME')
+  readonly namespaceArchive = input<string | null>(null)
+  readonly namespaceArchiveError = input<string | null>(null)
   readonly caseManifest = input<ExchangeFileEntry[] | null>(null)
   readonly namespaceManifest = input<ExchangeFileEntry[] | null>(null)
   readonly caseManifestStatus = input<ExchangeManifestStatus>('idle')
@@ -200,6 +208,8 @@ export class ExchangeDrawerComponent {
   readonly uploadRequested = output<{ scope: ExchangeScope; files: File[]; directory?: string }>()
   readonly downloadRequested = output<ExchangeFileRef>()
   readonly downloadAllRequested = output<ExchangeScope>()
+  /** The zip archive [ExchangeFileRef.path] is to be extracted into a folder next to it. */
+  readonly extractRequested = output<ExchangeFileRef>()
   readonly deleteRequested = output<ExchangeFileRef>()
   /** A new folder was named, in the folder being browsed of [scope]. */
   readonly folderCreateRequested = output<{ scope: ExchangeScope; name: string }>()
@@ -229,12 +239,26 @@ export class ExchangeDrawerComponent {
   /** Keep an active query accessible even if the current directory becomes empty. */
   protected readonly showNamespaceFilter: Signal<boolean> = computed(
     () =>
-      !!this.namespaceInput() ||
-      !!this.namespaceQuery() ||
-      this.namespaceFiles().length > 0 ||
-      this.namespaceFolders().length > 0 ||
-      this.namespaceBreadcrumb().length > 0
+      !this.namespaceInArchive() &&
+      (!!this.namespaceInput() ||
+        !!this.namespaceQuery() ||
+        this.namespaceFiles().length > 0 ||
+        this.namespaceFolders().length > 0 ||
+        this.namespaceBreadcrumb().length > 0)
   )
+  /** Browsing inside a zip archive: read-only, and not a repository path. */
+  protected readonly caseInArchive = computed(() => !!this.caseArchive())
+  protected readonly namespaceInArchive = computed(() => !!this.namespaceArchive())
+  protected archiveOf(scope: ExchangeScope): string | null {
+    return (scope === this.CASE ? this.caseArchive() : this.namespaceArchive()) || null
+  }
+  /** Label of the Extract button of an archive: the folder it would create. */
+  protected extractTitle(archive: string | null): string {
+    return archive ? `Extract to "${extractFolderName(archive)}/"` : 'Extract'
+  }
+  protected onExtract(scope: ExchangeScope, archive: string | null): void {
+    if (archive) this.extractRequested.emit({ scope, path: archive })
+  }
   protected readonly maxFilterMatches = MAX_FILTER_MATCHES
   protected readonly caseTree = computed(() => this.tree(this.caseManifest(), this.caseQuery(), true))
   protected readonly namespaceTree = computed(() => this.tree(this.namespaceManifest(), this.namespaceQuery(), false))
@@ -284,6 +308,8 @@ export class ExchangeDrawerComponent {
   })
 
   protected openCreateForm(scope: ExchangeScope): void {
+    // A zip archive is read-only: nothing is created inside it.
+    if (this.archiveOf(scope)) return
     this.nameForm.set({ scope, mode: 'create', value: '', error: null })
     this.focusNameInput()
   }
@@ -438,19 +464,31 @@ export class ExchangeDrawerComponent {
     this.sectionMenuItems(
       'case',
       this.canWriteCase(),
-      this.caseFiles().length > 0 || this.caseFolders().length > 0 || this.caseBreadcrumb().length > 0
+      this.caseFiles().length > 0 || this.caseFolders().length > 0 || this.caseBreadcrumb().length > 0,
+      this.caseInArchive()
     )
   )
   protected readonly namespaceMenuItems = computed(() =>
     this.sectionMenuItems(
       'namespace',
       this.canWriteNamespace(),
-      this.namespaceFiles().length > 0 || this.namespaceFolders().length > 0 || this.namespaceBreadcrumb().length > 0
+      this.namespaceFiles().length > 0 || this.namespaceFolders().length > 0 || this.namespaceBreadcrumb().length > 0,
+      this.namespaceInArchive()
     )
   )
 
-  private sectionMenuItems(prefix: 'case' | 'namespace', canWrite: boolean, hasContent: boolean): KebabMenuItem[] {
+  /**
+   * Inside a zip archive the menu has nothing: no folder can be created there, and Download all acts on the whole
+   * scope, not on the archive.
+   */
+  private sectionMenuItems(
+    prefix: 'case' | 'namespace',
+    canWrite: boolean,
+    hasContent: boolean,
+    inArchive: boolean
+  ): KebabMenuItem[] {
     const items: KebabMenuItem[] = []
+    if (inArchive) return items
     if (canWrite) {
       items.push({
         key: 'create',
@@ -487,25 +525,25 @@ export class ExchangeDrawerComponent {
   }
 
   // ── Drag & drop ────────────────────────────────────────────────────────────────
-  /** What a folder row is dragged as: null for a reader. */
+  /** What a folder row is dragged as: null for a reader, and inside a zip archive. */
   protected folderSource(scope: ExchangeScope, path: string): ExchangeDragSource | null {
     const canWrite = scope === this.CASE ? this.canWriteCase() : this.canWriteNamespace()
-    return canWrite ? { scope, path, directory: true } : null
+    return canWrite && !this.archiveOf(scope) ? { scope, path, directory: true } : null
   }
 
-  /** The folder row [path] takes drops. */
-  protected folderTarget(scope: ExchangeScope, path: string): ExchangeDropTarget {
-    return { scope, folderPath: path }
+  /** The folder row [path] takes drops, except inside a zip archive. */
+  protected folderTarget(scope: ExchangeScope, path: string): ExchangeDropTarget | null {
+    return this.archiveOf(scope) ? null : { scope, folderPath: path }
   }
 
   /** The listing of a section takes drops into the folder being browsed, unless it shows no listing. */
   protected readonly caseBodyTarget = computed<ExchangeDropTarget | null>(() =>
-    this.caseStatus() === 'ready' && !this.caseQuery()
+    this.caseStatus() === 'ready' && !this.caseQuery() && !this.caseInArchive()
       ? { scope: this.CASE, folderPath: this.caseBreadcrumb().at(-1)?.path ?? '' }
       : null
   )
   protected readonly namespaceBodyTarget = computed<ExchangeDropTarget | null>(() =>
-    this.namespaceStatus() === 'ready' && !this.namespaceQuery()
+    this.namespaceStatus() === 'ready' && !this.namespaceQuery() && !this.namespaceInArchive()
       ? { scope: this.NAMESPACE, folderPath: this.namespaceBreadcrumb().at(-1)?.path ?? '' }
       : null
   )
@@ -667,6 +705,9 @@ export class ExchangeDrawerComponent {
   })
   protected readonly gitTree = computed(() => indexGitChanges(this.changes()))
   protected readonly caseRows = computed(() => {
+    // The paths of an archive are not repository paths: no Git status, and nothing deleted to merge in.
+    if (this.caseInArchive())
+      return this.caseFiles().map((file) => ({ ...ExchangeItemComponent.toRow(file), missing: false }))
     const rows = this.caseFiles().map((file) => ({
       ...ExchangeItemComponent.toRow(file),
       gitStatus: this.gitTree().files.get(file.path)?.status,
@@ -742,9 +783,18 @@ export class ExchangeDrawerComponent {
   private lastSelectedFile: ExchangeFileRef | null = null
 
   protected onFileSelected(ref: ExchangeFileRef): void {
+    const archive = this.archiveOf(ref.scope)
+    // A zip file of the listing opens as a read-only folder instead of a preview. A zip inside an archive is a plain
+    // file: the viewer shows it as one (no preview, a download).
+    if (!ref.archive && !archive && isZipPath(ref.path)) {
+      this.folderOpened.emit({ scope: ref.scope, path: '', archive: ref.path })
+      return
+    }
+    // The rows of an archive know the entry path only: the archive it belongs to is the one being browsed.
+    const full = archive && !ref.archive ? { ...ref, archive } : ref
     // Opening the viewer destroys the row; identify its replacement by both scope and path.
-    this.lastSelectedFile = ref
-    this.fileSelected.emit(ref)
+    this.lastSelectedFile = full
+    this.fileSelected.emit(full)
   }
 
   protected onViewerClose(): void {
