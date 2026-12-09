@@ -20,7 +20,7 @@ class ConnectionPolicyDomainUnitSpec : StringSpec({
         allowedAuthTypes = setOf(AuthType.OAUTH_REGISTERED), authorizationUrls = setOf(auth), tokenUrls = setOf(token),
         allowedIntegrationTypes = setOf("GOOGLE_WORKSPACE"), resourceOrigins = setOf("https://www.googleapis.com"),
         serviceScopes = mapOf("DRIVE" to setOf(readonly)), providerDomains = domains)
-    val registry = ConnectionPolicyRegistry(ConnectionPolicyProperties(policies = mapOf("google-workspace-readonly" to google())))
+    val registry = ConnectionPolicyRegistry(ConnectionPolicyProperties(policies = mapOf("google-workspace" to google())))
     val legit = OAuthRegisteredAuthSetting(name = "ANY_NAME", authorizationUrl = auth, tokenUrl = token, scopes = readonly)
     val legacy = legit.copy(authorizationUrl = "https://accounts.google.com/o/oauth2/auth", tokenUrl = "https://accounts.google.com/o/oauth2/token")
     val atlassian = OAuthRegisteredAuthSetting(name = "ATLASSIAN", authorizationUrl = "https://auth.atlassian.com/authorize",
@@ -28,7 +28,7 @@ class ConnectionPolicyDomainUnitSpec : StringSpec({
 
     fun refused(setting: AuthSetting) {
         registry.isGoverned(setting) shouldBe true
-        registry.policyIds(setting) shouldBe setOf("google-workspace-readonly")
+        registry.policyIds(setting) shouldBe setOf("google-workspace")
         listOf("HTTP_API", "MCP_HTTP", "GOOGLE_WORKSPACE").forEach { type ->
             shouldThrow<IllegalStateException> { registry.requireIntegration(setting, type) }.message!! shouldStartWith ConnectionPolicyRegistry.DENIED
         }

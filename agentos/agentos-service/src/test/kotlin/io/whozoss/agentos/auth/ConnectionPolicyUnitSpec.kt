@@ -86,7 +86,7 @@ class ConnectionPolicyUnitSpec : StringSpec({
                 "GMAIL_DRAFTS" to setOf("https://www.googleapis.com/auth/gmail.compose"),
                 "CALENDAR_WRITE" to setOf("https://www.googleapis.com/auth/calendar.events"),
             ))
-        val registry = ConnectionPolicyRegistry(ConnectionPolicyProperties(policies = mapOf("google-workspace-readonly" to google)))
+        val registry = ConnectionPolicyRegistry(ConnectionPolicyProperties(policies = mapOf("google-workspace" to google)))
         val read = OAuthRegisteredAuthSetting(name = "GOOGLE_WORKSPACE", authorizationUrl = "https://accounts.google.com/o/oauth2/v2/auth",
             tokenUrl = "https://oauth2.googleapis.com/token", scopes = readonly)
         registry.requireIntegration(read, "GOOGLE_WORKSPACE")

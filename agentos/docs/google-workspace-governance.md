@@ -129,7 +129,7 @@ Bind `authSettingName` to a native **`OAUTH_REGISTERED`** Auth Setting whose end
 - authorization and token URLs exactly those the policy lists (for Google, `https://accounts.google.com/o/oauth2/v2/auth` and `https://oauth2.googleapis.com/token`);
 - nonempty scopes, all of them listed by the policy (its `service-scopes`).
 
-The shipped `google-workspace-readonly` policy in `application.yml` declares `DRIVE`, `CALENDAR` and `GMAIL` with their read-only scopes, `GMAIL_DRAFTS` (`gmail.compose`), `CALENDAR_WRITE` (`calendar.events`) and `DRIVE_WRITE` (`drive.file`), and the single origin `https://www.googleapis.com`. The policy keeps its historical id: an Auth Setting requesting only the read-only scopes is offered only the read services. Changing a scope or an origin is a configuration change, not a release.
+The shipped `google-workspace` policy in `application.yml` declares `DRIVE`, `CALENDAR` and `GMAIL` with their read-only scopes, `GMAIL_DRAFTS` (`gmail.compose`), `CALENDAR_WRITE` (`calendar.events`) and `DRIVE_WRITE` (`drive.file`), and the single origin `https://www.googleapis.com`. An Auth Setting requesting only the read-only scopes is offered only the read services. Changing a scope or an origin is a configuration change, not a release.
 
 With an **External** OAuth application, `gmail.readonly` and `gmail.compose` are restricted scopes and `calendar.events` a sensitive one at Google: add them to the consent screen and to the verification request, or mark the OAuth client as trusted in the Workspace admin console (accounts of that domain only). Avoid the Testing publishing status: its refresh tokens expire after 7 days.
 
