@@ -10,7 +10,7 @@ export interface TextSegment {
   href?: string
 }
 
-const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()\[\]]+)/g
+const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()[\]]+)/g
 /** Punctuation that ends a sentence rather than a URL. */
 const TRAILING = /[.,;:!?'"]+$/
 

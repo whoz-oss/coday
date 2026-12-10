@@ -514,6 +514,10 @@ export class WorkflowStepEditorState {
     return step?.checkpoint?.[button]?.comment ?? 'optional'
   }
 
+  checkpointLabel(step: FullWorkflowStep | null, button: 'approve' | 'reject'): string {
+    return step?.checkpoint?.[button]?.label ?? ''
+  }
+
   canConfigureFailReturn(step: FullWorkflowStep | null = this.selected()): boolean {
     const kind = step?.responsibility?.kind
     return kind === 'agent' || kind === 'human' || (!!step && isCiCheckStep(step))

@@ -307,12 +307,12 @@
               <p class="sf-muted">
                 Waits for human approval. The role is not an AgentOS agent; no discovery is required.
               </p>
-              @for (button of ['approve', 'reject']; track button) {
+              @for (button of checkpointButtons; track button) {
                 <label
                   >{{ button === 'approve' ? 'Approve' : 'Reject' }} button label
                   <input
-                    [ngModel]="step.checkpoint?.[$any(button)]?.label ?? ''"
-                    (ngModelChange)="state.updateCheckpoint($any(button), 'label', $event)"
+                    [ngModel]="state.checkpointLabel(step, button)"
+                    (ngModelChange)="state.updateCheckpoint(button, 'label', $event)"
                     [placeholder]="button === 'approve' ? 'Approve' : 'Reject'"
                     maxlength="64"
                     [attr.data-checkpoint-label]="button"
@@ -321,8 +321,8 @@
                 <label
                   >{{ button === 'approve' ? 'Approve' : 'Reject' }} comment
                   <select
-                    [ngModel]="state.checkpointComment(step, $any(button))"
-                    (ngModelChange)="state.updateCheckpoint($any(button), 'comment', $event)"
+                    [ngModel]="state.checkpointComment(step, button)"
+                    (ngModelChange)="state.updateCheckpoint(button, 'comment', $event)"
                     [attr.data-checkpoint-comment]="button"
                   >
                     <option value="none">No comment</option>

@@ -1025,9 +1025,12 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
             scope, namespace, workflowId, interaction.interactionId, interaction.revision, actionId, text, "alice", repoRoot,
         )
         fun errorOf(actionId: String, text: String?): String =
-            org.assertj.core.api.Assertions.catchThrowableOfType(io.whozoss.factory.workflow.domain.WorkflowException::class.java) {
+            try {
                 reply(actionId, text)
-            }.let { "${it.statusCode} ${it.errorCode}" }
+                "no error"
+            } catch (error: io.whozoss.factory.workflow.domain.WorkflowException) {
+                "${error.statusCode} ${error.errorCode}"
+            }
 
         assertThat(errorOf("reject", null)).isEqualTo("400 COMMENT_REQUIRED")
         assertThat(errorOf("reject", "   ")).isEqualTo("400 COMMENT_REQUIRED")
