@@ -6,6 +6,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.micrometer.observation.ObservationRegistry
+import io.whozoss.agentos.chat.AiProviderProperties
 import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.ChatModelFactory
 import io.whozoss.agentos.chat.sentTo
@@ -20,6 +21,7 @@ import org.springframework.ai.ollama.api.OllamaChatOptions
 import org.springframework.ai.ollama.api.ThinkOption
 import org.springframework.ai.openai.OpenAiChatModel
 import org.springframework.ai.openai.OpenAiChatOptions
+import java.time.Duration
 
 class ChatModelFactoryUnitSpec :
     StringSpec({
@@ -226,5 +228,36 @@ class ChatModelFactoryUnitSpec :
 
         "Anthropic ignores the reasoning effort and keeps thinking unset" {
             (optionsFor(AiApiType.Anthropic, ReasoningEffort.HIGH) as AnthropicChatOptions).thinking.shouldBeNull()
+        }
+    
+        // -------------------------------------------------------------------------
+        // Request timeout
+        // -------------------------------------------------------------------------
+
+        fun timeoutOf(
+            apiType: AiApiType,
+            properties: AiProviderProperties,
+        ): Duration? {
+            val options =
+                ChatModelFactory(
+                    ObservationRegistry.NOOP,
+                    AnthropicProperties(promptCachingEnabled = true),
+                    aiProviderProperties = properties,
+                ).createChatModel(apiType, "http://localhost:8000", "key", "test-model").options
+            return when (options) {
+                is OpenAiChatOptions -> options.timeout
+                is AnthropicChatOptions -> options.timeout
+                else -> error("unexpected options ${options::class}")
+            }
+        }
+
+        listOf(AiApiType.OpenAI, AiApiType.vLLM, AiApiType.Anthropic).forEach { apiType ->
+            "$apiType gets 10 minutes by default, not the 60 seconds of Spring AI 2" {
+                timeoutOf(apiType, AiProviderProperties()) shouldBe Duration.ofMinutes(10)
+            }
+
+            "$apiType uses the configured request timeout" {
+                timeoutOf(apiType, AiProviderProperties(requestTimeout = Duration.ofMinutes(25))) shouldBe Duration.ofMinutes(25)
+            }
         }
     })

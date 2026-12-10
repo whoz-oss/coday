@@ -32,6 +32,10 @@ internal class ProviderStubServer {
     @Volatile
     var openAiJson = OPENAI_JSON
 
+    /** Delay before the answer of every POST, to test a client timeout. */
+    @Volatile
+    var responseDelayMs = 0L
+
     val baseUrl: String get() = "http://127.0.0.1:${server.address.port}"
 
     init {
@@ -50,6 +54,7 @@ internal class ProviderStubServer {
         streaming = false
         anthropicJson = ANTHROPIC_JSON
         openAiJson = OPENAI_JSON
+        responseDelayMs = 0L
     }
 
     /** Queues [sse], a whole server-sent event stream, as the answer to the next POST on [path]. */
@@ -74,6 +79,7 @@ internal class ProviderStubServer {
             headers.computeIfAbsent(it.requestURI.path) { CopyOnWriteArrayList() } +=
                 it.requestHeaders.entries.associate { (name, values) -> name.lowercase() to values.first() }
             bodies.computeIfAbsent(it.requestURI.path) { CopyOnWriteArrayList() } += String(it.requestBody.readBytes(), Charsets.UTF_8)
+            if (responseDelayMs > 0) Thread.sleep(responseDelayMs)
             val next = scripted[it.requestURI.path]?.poll()
             val (contentType, body) =
                 when {

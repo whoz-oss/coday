@@ -8,9 +8,9 @@ java = "25"
 # Kotlin bytecode target: the JVM class file level Kotlin emits.
 kotlinJvmTarget = "25"
 kotlin = "2.4.20"
-springBoot = "4.1.2"
-# Spring AI 2.0.x is the first line supporting Spring Boot 4 / Jackson 3.
-springAi = "2.0.2"
+springBoot = "4.2.0"
+# Spring AI 2.1.x is built on Spring Boot 4.2 (2.0.x on Boot 4.1): bump both together.
+springAi = "2.1.0"
 pf4j = "3.13.0"
 pf4jSpring = "0.10.0"
 kotlinCoroutines = "1.10.2"
@@ -25,9 +25,9 @@ springdoc = "3.2.1"
 springdocPlugin = "1.9.0"
 # Calendar-versioned release line — keep neo4jTestcontainers in Neo4jContainerSupport.NEO4J_IMAGE in sync
 neo4jEmbedded = "2026.02.2"
-# Spring Cloud — Oakwood release train (2025.1.x), compatible with Spring Boot 4.
+# Spring Cloud — Paddington release train (2026.0.x), built on Spring Boot 4.2.
 # Starter versions are managed by the BOM.
-springCloud = "2025.1.3"
+springCloud = "2026.0.0"
 
 # Jackson 3 — the SDK and the plugins have no Spring Boot BOM: the version is pinned here and must
 # stay aligned with the one the service resolves (Boot BOM 3.1.7, raised to 3.2.3 by swagger-core 3.0.0 through

@@ -97,6 +97,9 @@ class RequestyPromptCacheWireSpec :
                     // The OpenAI SDK behind Spring AI 2 expects the base URL to end with /v1, like ChatModelFactory sends it.
                     .baseUrl(ChatModelFactory.toOpenAiSdkBaseUrl(stub.baseUrl))
                     .apiKey("sk-test")
+                    // The timeout is part of the headers the SDK sends (x-stainless-timeout): the reference must carry
+                    // the one ChatModelFactory configures, or the framing comparison would differ for that reason only.
+                    .timeout(AiProviderProperties().requestTimeout)
                     .temperature(0.7)
                     .model(modelName)
                     .maxCompletionTokens(1024)
@@ -199,7 +202,7 @@ class RequestyPromptCacheWireSpec :
             return received()
         }
 
-        fun JsonNode.message(role: String): JsonNode = get("messages").single { it.get("role").asText() == role }
+        fun JsonNode.message(role: String): JsonNode = get("messages").single { it.get("role").asString() == role }
 
         fun JsonNode.cacheControlCount(): Int =
             (if (has("cache_control")) 1 else 0) + values().sumOf { it.cacheControlCount() }
@@ -225,7 +228,7 @@ class RequestyPromptCacheWireSpec :
             }
             withClue("the last message (tool result) must carry the cache_control $marker, body was: $body") {
                 val tool = request.message("tool")
-                tool.get("tool_call_id").asText() shouldBe "call-1"
+                tool.get("tool_call_id").asString() shouldBe "call-1"
                 (tool.get("content").last().get("cache_control") == expected) shouldBe true
             }
             withClue("the assistant tool-call message must not be touched, body was: $body") {
@@ -233,7 +236,7 @@ class RequestyPromptCacheWireSpec :
             }
             request.cacheControlCount() shouldBe 2
             // The options Spring AI set are still there.
-            request.get("model").asText() shouldBe model
+            request.get("model").asString() shouldBe model
             request.get("max_completion_tokens").asInt() shouldBe 1024
             request.get("tools").size() shouldBe 1
         }
