@@ -1,0 +1,355 @@
+package io.whozoss.agentos.project
+
+import io.kotest.matchers.shouldBe
+import io.whozoss.agentos.namespace.Namespace
+import io.whozoss.agentos.namespace.NamespaceService
+import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
+import io.whozoss.agentos.security.SuperAdminCallerSpec
+import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.user.UserService
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.http.MediaType
+import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.util.UUID
+
+/**
+ * MVC-layer test for [ProjectController] and [ProjectMembershipController] on the embedded Neo4j.
+ *
+ * The caller is the local super-admin ([SuperAdminCallerSpec]), who bypasses every permission check: what is exercised
+ * here is the wiring of the routes, the validation, the persistence of the project and of its admin edge, and the
+ * membership rules that do not depend on who calls. The matrix of who may read what is covered at the permission layer
+ * ([io.whozoss.agentos.permissions.ProjectCasePermissionsSpec]) and by the unit specs of the policy.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
+@AutoConfigureMockMvc
+@ActiveProfiles("test", "embedded-neo4j")
+@Import(EmbeddedNeo4jTestConfiguration::class)
+class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
+    @Autowired lateinit var mockMvc: MockMvc
+
+    @Autowired lateinit var namespaceService: NamespaceService
+
+    @Autowired lateinit var userService: UserService
+
+    init {
+        // -------------------------------------------------------------------------
+        // POST /api/projects
+        // -------------------------------------------------------------------------
+
+        "POST /api/projects creates the project and makes the creator its admin" {
+            val ns = newNamespace("project-create-ns")
+
+            mockMvc.perform(postProject(ns, "Alpha", "the first"))
+                .andExpect(status().isCreated)
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.name").value("Alpha"))
+                .andExpect(jsonPath("$.description").value("the first"))
+                .andExpect(jsonPath("$.namespaceId").value(ns.toString()))
+                .andExpect(jsonPath("$.role").value("ADMIN"))
+                .andExpect(jsonPath("$.canAdminister").value(true))
+                .andExpect(jsonPath("$.canContribute").value(true))
+        }
+
+        "POST /api/projects trims the name and drops a blank description" {
+            val ns = newNamespace("project-trim-ns")
+
+            mockMvc.perform(postProject(ns, "  Padded  ", "   "))
+                .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.name").value("Padded"))
+                .andExpect(jsonPath("$.description").doesNotExist())
+        }
+
+        "POST /api/projects returns 400 for a blank name" {
+            val ns = newNamespace("project-blank-ns")
+
+            mockMvc.perform(postProject(ns, "   ", null)).andExpect(status().isBadRequest)
+        }
+
+        "POST /api/projects returns 400 for a name over 100 characters" {
+            val ns = newNamespace("project-long-ns")
+
+            mockMvc.perform(postProject(ns, "a".repeat(101), null)).andExpect(status().isBadRequest)
+        }
+
+        "POST /api/projects returns 400 for a description over 1000 characters" {
+            val ns = newNamespace("project-long-desc-ns")
+
+            mockMvc.perform(postProject(ns, "Ok", "d".repeat(1001))).andExpect(status().isBadRequest)
+        }
+
+        "POST /api/projects returns 409 for a name already used in the namespace, whatever its case" {
+            val ns = newNamespace("project-dup-ns")
+            mockMvc.perform(postProject(ns, "Roadmap", null)).andExpect(status().isCreated)
+
+            mockMvc.perform(postProject(ns, "ROADMAP", null)).andExpect(status().isConflict)
+            mockMvc.perform(postProject(ns, " roadmap ", null)).andExpect(status().isConflict)
+        }
+
+        "POST /api/projects accepts the same name in another namespace" {
+            val first = newNamespace("project-same-name-a")
+            val second = newNamespace("project-same-name-b")
+            mockMvc.perform(postProject(first, "Shared name", null)).andExpect(status().isCreated)
+
+            mockMvc.perform(postProject(second, "Shared name", null)).andExpect(status().isCreated)
+        }
+
+        // -------------------------------------------------------------------------
+        // GET /api/projects?namespaceId=
+        // -------------------------------------------------------------------------
+
+        "GET /api/projects lists the projects of the namespace sorted by name, with the caller's role" {
+            val ns = newNamespace("project-list-ns")
+            createProject(ns, "Zulu")
+            createProject(ns, "alpha")
+
+            mockMvc.perform(get("/api/projects").param("namespaceId", ns.toString()))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].name").value("alpha"))
+                .andExpect(jsonPath("$[1].name").value("Zulu"))
+                .andExpect(jsonPath("$[0].role").value("ADMIN"))
+                .andExpect(jsonPath("$[0].accessible").value(true))
+        }
+
+        "GET /api/projects does not list the projects of another namespace" {
+            val mine = newNamespace("project-list-mine")
+            val other = newNamespace("project-list-other")
+            createProject(other, "Elsewhere")
+
+            mockMvc.perform(get("/api/projects").param("namespaceId", mine.toString()))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.length()").value(0))
+        }
+
+        // -------------------------------------------------------------------------
+        // GET /api/projects/mine
+        // -------------------------------------------------------------------------
+
+        "GET /api/projects/mine lists the projects the caller holds a relation on, with their namespace" {
+            val ns = newNamespace("project-mine-ns")
+            val id = createProject(ns, "Mine")
+
+            val body = mockMvc.perform(get("/api/projects/mine"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$").isArray)
+                .andReturn().response.contentAsString
+
+            body.contains(id.toString()) shouldBe true
+            body.contains("project-mine-ns") shouldBe true
+        }
+
+        // -------------------------------------------------------------------------
+        // GET and PUT /api/projects/{id}
+        // -------------------------------------------------------------------------
+
+        "GET /api/projects/{id} returns the project with the caller's rights" {
+            val id = createProject(newNamespace("project-get-ns"), "Readable")
+
+            mockMvc.perform(get("/api/projects/$id"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.id").value(id.toString()))
+                .andExpect(jsonPath("$.guest").value(false))
+                .andExpect(jsonPath("$.canAdminister").value(true))
+        }
+
+        "GET /api/projects/{id} returns 404 for an unknown project" {
+            mockMvc.perform(get("/api/projects/${UUID.randomUUID()}")).andExpect(status().isNotFound)
+        }
+
+        "PUT /api/projects/{id} renames the project" {
+            val id = createProject(newNamespace("project-put-ns"), "Before")
+
+            mockMvc.perform(
+                put("/api/projects/$id")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"name":"After","description":"changed"}"""),
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.name").value("After"))
+                .andExpect(jsonPath("$.description").value("changed"))
+        }
+
+        "PUT /api/projects/{id} keeps its own name without a conflict" {
+            val id = createProject(newNamespace("project-put-same-ns"), "Same")
+
+            mockMvc.perform(
+                put("/api/projects/$id")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"name":"Same","description":"only the description changes"}"""),
+            ).andExpect(status().isOk)
+        }
+
+        "PUT /api/projects/{id} returns 409 for the name of another project of the namespace" {
+            val ns = newNamespace("project-put-conflict-ns")
+            createProject(ns, "Taken")
+            val id = createProject(ns, "Free")
+
+            mockMvc.perform(
+                put("/api/projects/$id")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"name":"taken"}"""),
+            ).andExpect(status().isConflict)
+        }
+
+        // -------------------------------------------------------------------------
+        // /api/projects/{id}/members
+        // -------------------------------------------------------------------------
+
+        "GET /api/projects/{id}/members lists the creator as ADMIN" {
+            val id = createProject(newNamespace("project-members-ns"), "Roster")
+
+            mockMvc.perform(get("/api/projects/$id/members"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].role").value("ADMIN"))
+        }
+
+        "PATCH /api/projects/{id}/members adds a member of the namespace" {
+            val ns = newNamespace("project-patch-ns")
+            val id = createProject(ns, "Team")
+            val target = userService.resolveOrCreateByExternalId("project-member-${UUID.randomUUID()}@example.com")
+            mockMvc.perform(put("/api/namespaces/$ns/members/${target.id}")).andExpect(status().isOk)
+
+            mockMvc.perform(
+                patch("/api/projects/$id/members")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""[{"userId":"${target.id}","role":"MEMBER"}]"""),
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.length()").value(2))
+        }
+
+        "PATCH /api/projects/{id}/members returns 422 for a user outside the namespace, and points to the guest invitation" {
+            val id = createProject(newNamespace("project-outsider-ns"), "Closed")
+            val outsider = userService.resolveOrCreateByExternalId("project-outsider-${UUID.randomUUID()}@example.com")
+
+            val message = mockMvc.perform(
+                patch("/api/projects/$id/members")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""[{"userId":"${outsider.id}","role":"MEMBER"}]"""),
+            )
+                .andExpect(status().`is`(422))
+                .andReturn().response.contentAsString
+
+            message.contains("guest") shouldBe true
+        }
+
+        "PATCH /api/projects/{id}/members returns 400 for a duplicated user" {
+            val id = createProject(newNamespace("project-dup-members-ns"), "Dup")
+            val user = UUID.randomUUID()
+
+            mockMvc.perform(
+                patch("/api/projects/$id/members")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""[{"userId":"$user","role":"MEMBER"},{"userId":"$user","role":"ADMIN"}]"""),
+            ).andExpect(status().isBadRequest)
+        }
+
+        "PATCH /api/projects/{id}/members ignores the entry of the caller" {
+            val id = createProject(newNamespace("project-self-ns"), "Self")
+            val caller = userService.getCurrentUser()
+
+            mockMvc.perform(
+                patch("/api/projects/$id/members")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""[{"userId":"${caller.id}"}]"""),
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$[0].role").value("ADMIN"))
+        }
+
+        // -------------------------------------------------------------------------
+        // POST /api/projects/{id}/guests and GET /guest-candidates
+        // -------------------------------------------------------------------------
+
+        "POST /api/projects/{id}/guests returns 400 without the risk acknowledgement" {
+            val id = createProject(newNamespace("project-guest-ack-ns"), "Guests")
+            val guest = userService.resolveOrCreateByExternalId("project-guest-${UUID.randomUUID()}@example.com")
+
+            mockMvc.perform(
+                post("/api/projects/$id/guests")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"externalId":"${guest.externalId}","acknowledgedRisk":false}"""),
+            ).andExpect(status().isBadRequest)
+        }
+
+        "POST /api/projects/{id}/guests returns 400 for a blank external id" {
+            val id = createProject(newNamespace("project-guest-blank-ns"), "Guests")
+
+            mockMvc.perform(
+                post("/api/projects/$id/guests")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"externalId":"  ","acknowledgedRisk":true}"""),
+            ).andExpect(status().isBadRequest)
+        }
+
+        "POST /api/projects/{id}/guests returns 422 for a user that does not exist" {
+            val id = createProject(newNamespace("project-guest-unknown-ns"), "Guests")
+
+            mockMvc.perform(
+                post("/api/projects/$id/guests")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"externalId":"nobody-${UUID.randomUUID()}@example.com","acknowledgedRisk":true}"""),
+            ).andExpect(status().`is`(422))
+        }
+
+        "POST /api/projects/{id}/guests adds a user outside the namespace as a MEMBER, flagged as a guest" {
+            val id = createProject(newNamespace("project-guest-ok-ns"), "Guests")
+            val guest = userService.resolveOrCreateByExternalId("project-guest-ok-${UUID.randomUUID()}@example.com")
+
+            mockMvc.perform(
+                post("/api/projects/$id/guests")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"externalId":"${guest.externalId}","acknowledgedRisk":true}"""),
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.length()").value(2))
+
+            val members = mockMvc.perform(get("/api/projects/$id/members")).andReturn().response.contentAsString
+            members.contains(guest.id.toString()) shouldBe true
+        }
+
+        "GET /api/projects/{id}/guest-candidates answers an empty list for a query that is too short" {
+            val id = createProject(newNamespace("project-candidates-ns"), "Guests")
+
+            mockMvc.perform(get("/api/projects/$id/guest-candidates").param("query", "a"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.length()").value(0))
+        }
+    }
+
+    private fun newNamespace(name: String): UUID =
+        namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = name)).id
+
+    private fun postProject(
+        namespaceId: UUID,
+        name: String,
+        description: String?,
+    ) = post("/api/projects")
+        .contentType(MediaType.APPLICATION_JSON)
+        .content(
+            """{"namespaceId":"$namespaceId","name":"$name"${description?.let { ""","description":"$it"""" } ?: ""}}""",
+        )
+
+    private fun createProject(
+        namespaceId: UUID,
+        name: String,
+    ): UUID {
+        val response =
+            mockMvc.perform(postProject(namespaceId, name, null))
+                .andExpect(status().isCreated)
+                .andReturn().response.contentAsString
+        return UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(response)!!.groupValues[1])
+    }
+}
