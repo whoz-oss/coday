@@ -9,6 +9,7 @@ describe('blocker-classification', () => {
   describe('blockerKind', () => {
     it.each([
       ['WAITING_HUMAN_INTERACTION', 'waiting'],
+      ['PROCESSING_HUMAN_DECISION', 'processing'],
       ['NEEDS_RESEARCH', 'research'],
       ['ATTEMPT_FAILED', 'failure'],
       ['VERIFICATION_FAILED', 'failure'],
@@ -23,11 +24,12 @@ describe('blocker-classification', () => {
   })
 
   describe('classifyBlockers', () => {
-    it('returns the seven groups, all empty, for an empty input', () => {
+    it('returns the eight groups, all empty, for an empty input', () => {
       expect(classifyBlockers([])).toEqual({
         failures: [],
         consequences: [],
         waiting: [],
+        processing: [],
         research: [],
         cost: [],
         indeterminate: [],
@@ -92,17 +94,29 @@ describe('blocker-classification', () => {
         failures: [],
         consequences: [],
         waiting: [waiting],
+        processing: [],
         research: [],
         cost: [cost],
         indeterminate: [],
         unknown: [weird],
       })
     })
+
+    it('keeps a decision being applied apart from the gate that is still waiting', () => {
+      const waiting = blocker('WAITING_HUMAN_INTERACTION', 'Waiting', 'build')
+      const processing = blocker('PROCESSING_HUMAN_DECISION', 'Applying', 'review')
+
+      const groups = classifyBlockers([waiting, processing])
+
+      expect(groups.processing).toEqual([processing])
+      expect(groups.waiting).toEqual([waiting])
+    })
   })
 
   describe('blockerIcon', () => {
     it.each([
       ['WAITING_HUMAN_INTERACTION', 'person_alert'],
+      ['PROCESSING_HUMAN_DECISION', 'hourglass_top'],
       ['NEEDS_RESEARCH', 'info'],
       ['ATTEMPT_FAILED', 'error'],
       ['VERIFICATION_FAILED', 'error'],
@@ -121,6 +135,7 @@ describe('blocker-classification', () => {
       ['failure', 'Root failures'],
       ['consequence', 'Blocked steps (consequence)'],
       ['waiting', 'Waiting for human'],
+      ['processing', 'Decision being applied'],
       ['cost', 'Budget pause'],
       ['indeterminate', 'Indeterminate state'],
       ['unknown', 'Other blockers'],

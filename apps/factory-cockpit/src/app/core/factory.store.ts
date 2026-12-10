@@ -138,6 +138,10 @@ export class FactoryStore implements OnDestroy {
     null
   )
   readonly resumingResearchStepId = signal<string | null>(null)
+  /** Human gate whose reply is being sent (the click itself only; the server state wins once it answers). */
+  readonly replyingInteractionId = signal<{ interactionId: string; actionId: string } | null>(null)
+  /** Outcome of the last refused or failed reply, shown on the gate it targets. */
+  readonly replyFeedback = signal<{ interactionId: string; kind: 'conflict' | 'error'; message: string } | null>(null)
   readonly researchResumptionFeedback = signal<StepFeedback | null>(null)
   private readonly researchResumptionKeys = new Map<string, { payload: string; key: string }>()
   /** Last Stop that was refused, not confirmed or failed, shown on the run it targets; cleared by the next Stop. */
@@ -1131,18 +1135,37 @@ export class FactoryStore implements OnDestroy {
       .pipe(tap(() => this.refresh()))
   }
 
-  /** Reply to a human interaction, then re-fetch the authoritative state. */
+  /**
+   * Reply to a human interaction, then re-fetch the authoritative state. While the request is in flight the gate
+   * is locked (`replyingInteractionId`); a second click on it is ignored. A refusal is never swallowed: a 409 means
+   * the gate was already answered (the state is refreshed), anything else shows the server message.
+   */
   replyInteraction(
     workflowId: string,
     interactionId: string,
     payload: { actionId?: string; text?: string; expectedRevision?: number },
     namespaceId?: string
   ): void {
+    if (this.replyingInteractionId()) return
     const ns = namespaceId ?? this.namespaceFor(workflowId)
     if (!ns) return
+    this.replyingInteractionId.set({ interactionId, actionId: payload.actionId ?? '' })
+    this.replyFeedback.set(null)
     this.api.replyInteraction(workflowId, interactionId, payload, ns).subscribe({
-      next: () => this.refreshAfterAction(workflowId),
-      error: () => undefined,
+      next: () => {
+        this.replyingInteractionId.set(null)
+        this.refreshAfterAction(workflowId)
+      },
+      error: (error: FactoryApiError) => {
+        this.replyingInteractionId.set(null)
+        const conflict = error.status === 409
+        this.replyFeedback.set({
+          interactionId,
+          kind: conflict ? 'conflict' : 'error',
+          message: conflict ? 'This decision was already recorded. Refreshing...' : error.message,
+        })
+        if (conflict) this.refreshAfterAction(workflowId)
+      },
     })
   }
 

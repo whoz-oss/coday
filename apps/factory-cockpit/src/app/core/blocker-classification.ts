@@ -1,6 +1,14 @@
 import { WorkflowBlocker } from './models'
 
-export type BlockerKind = 'waiting' | 'research' | 'failure' | 'consequence' | 'cost' | 'indeterminate' | 'unknown'
+export type BlockerKind =
+  | 'waiting'
+  | 'processing'
+  | 'research'
+  | 'failure'
+  | 'consequence'
+  | 'cost'
+  | 'indeterminate'
+  | 'unknown'
 
 /**
  * Blockers bucketed by kind, preserving ALL root failures (never arbitrarily
@@ -10,6 +18,7 @@ export interface BlockerGroups {
   failures: WorkflowBlocker[]
   consequences: WorkflowBlocker[]
   waiting: WorkflowBlocker[]
+  processing: WorkflowBlocker[]
   research: WorkflowBlocker[]
   cost: WorkflowBlocker[]
   indeterminate: WorkflowBlocker[]
@@ -24,6 +33,7 @@ export interface BlockerGroups {
  * - `consequence`: downstream blocks (STEP_BLOCKED) — a step is blocked as a
  *   consequence of an upstream failure; they are grouped as mitigated.
  * - `waiting`: human gate (WAITING_HUMAN_INTERACTION).
+ * - `processing`: a human decision already recorded and being applied (PROCESSING_HUMAN_DECISION), read-only.
  * - `research`: the agent needs information or access (NEEDS_RESEARCH).
  * - `cost`: budget pause (REAL_COST_PAUSED).
  * - `indeterminate`: unknown runtime state (UNKNOWN_RUNTIME).
@@ -33,6 +43,8 @@ export function blockerKind(blocker: WorkflowBlocker): BlockerKind {
   switch (blocker.code) {
     case 'WAITING_HUMAN_INTERACTION':
       return 'waiting'
+    case 'PROCESSING_HUMAN_DECISION':
+      return 'processing'
     case 'NEEDS_RESEARCH':
       return 'research'
     case 'ATTEMPT_FAILED':
@@ -56,6 +68,7 @@ export function classifyBlockers(blockers: readonly WorkflowBlocker[]): BlockerG
     failures: blockers.filter((b) => blockerKind(b) === 'failure'),
     consequences: blockers.filter((b) => blockerKind(b) === 'consequence'),
     waiting: blockers.filter((b) => blockerKind(b) === 'waiting'),
+    processing: blockers.filter((b) => blockerKind(b) === 'processing'),
     research: blockers.filter((b) => blockerKind(b) === 'research'),
     cost: blockers.filter((b) => blockerKind(b) === 'cost'),
     indeterminate: blockers.filter((b) => blockerKind(b) === 'indeterminate'),
@@ -67,6 +80,8 @@ export function blockerIcon(blocker: WorkflowBlocker): string {
   switch (blockerKind(blocker)) {
     case 'waiting':
       return 'person_alert'
+    case 'processing':
+      return 'hourglass_top'
     case 'research':
       return 'info'
     case 'failure':
@@ -91,6 +106,8 @@ export function blockerGroupTitle(kind: Exclude<BlockerKind, 'research'>): strin
       return 'Blocked steps (consequence)'
     case 'waiting':
       return 'Waiting for human'
+    case 'processing':
+      return 'Decision being applied'
     case 'cost':
       return 'Budget pause'
     case 'indeterminate':

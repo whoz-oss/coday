@@ -307,6 +307,34 @@
               <p class="sf-muted">
                 Waits for human approval. The role is not an AgentOS agent; no discovery is required.
               </p>
+              @for (button of ['approve', 'reject']; track button) {
+                <label
+                  >{{ button === 'approve' ? 'Approve' : 'Reject' }} button label
+                  <input
+                    [ngModel]="step.checkpoint?.[$any(button)]?.label ?? ''"
+                    (ngModelChange)="state.updateCheckpoint($any(button), 'label', $event)"
+                    [placeholder]="button === 'approve' ? 'Approve' : 'Reject'"
+                    maxlength="64"
+                    [attr.data-checkpoint-label]="button"
+                  />
+                </label>
+                <label
+                  >{{ button === 'approve' ? 'Approve' : 'Reject' }} comment
+                  <select
+                    [ngModel]="state.checkpointComment(step, $any(button))"
+                    (ngModelChange)="state.updateCheckpoint($any(button), 'comment', $event)"
+                    [attr.data-checkpoint-comment]="button"
+                  >
+                    <option value="none">No comment</option>
+                    <option value="optional">Optional</option>
+                    <option value="required">Required</option>
+                  </select>
+                </label>
+              }
+              <p class="sf-muted">
+                Buttons keep their default labels and an optional comment unless set here. The reviewer comment is given
+                to the step the work is sent back to when this step returns on FAIL.
+              </p>
             } @else if (step.responsibility?.kind === 'code') {
               @if (state.isNewCodeStep(step.id) || codeVerificationPreset(step.responsibility?.name)) {
                 <label
@@ -457,7 +485,13 @@
                 >
                   <option value="block">Block workflow</option>
                   @if (state.canConfigureFailReturn(step)) {
-                    <option value="return">Return for correction (accepted agent FAIL only)</option>
+                    <option value="return">
+                      {{
+                        step.responsibility?.kind === 'human'
+                          ? 'Send back for changes (reviewer Reject)'
+                          : 'Return for correction (accepted agent FAIL only)'
+                      }}
+                    </option>
                   } @else if (step.outcomeTransitions?.fail?.action === 'return') {
                     <option value="return" disabled>Return for correction (preserved; unsupported trigger)</option>
                   }
@@ -465,9 +499,9 @@
               </label>
               @if (!state.canConfigureFailReturn(step)) {
                 <p class="sf-muted">
-                  FAIL return is available only on agent steps with an accepted structured FAIL, and on the GitHub PR
-                  checks code step for a real red CI verdict. Other code and human failures block, although those steps
-                  can be replayed inside a triggered correction scope.
+                  FAIL return is available only on agent steps with an accepted structured FAIL, on human steps for a
+                  reviewer Reject, and on the GitHub PR checks code step for a real red CI verdict. Other code failures
+                  block, although those steps can be replayed inside a triggered correction scope.
                 </p>
               }
               @if (step.outcomeTransitions?.fail?.action === 'return' && state.canConfigureFailReturn(step)) {

@@ -71,6 +71,18 @@
         <span class="blocker-code sf-mono">{{ blocker.code }}</span>
       </div>
     }
+    <!-- A human decision already recorded and being applied: read-only, server state wins over any local flag -->
+    @for (blocker of blockerGroups().processing; track $index) {
+      <div class="blocker blocker--processing" role="status">
+        <mat-icon aria-hidden="true">{{ blockerIcon(blocker) }}</mat-icon>
+        <div class="blocker-body">
+          <span class="blocker-label">{{ processingLine(blocker) }}</span>
+          @if (blocker.stepId) {
+            <span class="blocker-step sf-mono">{{ blocker.stepId }}</span>
+          }
+        </div>
+      </div>
+    }
     <!-- Budget pause -->
     @for (blocker of blockerGroups().cost; track $index) {
       <div class="blocker blocker--cost">
@@ -137,9 +149,7 @@
             <p class="action-prompt">{{ label }}</p>
           }
           @if (group.actions[0]; as first) {
-            <label class="context-label" [for]="'guidance-' + group.id">
-              Guidance for the next cycle (optional)
-            </label>
+            <label class="context-label" [for]="'guidance-' + group.id"> Guidance for the next cycle (optional) </label>
             <textarea
               class="context-field"
               [id]="'guidance-' + group.id"
@@ -272,6 +282,40 @@
             @if (interaction.prompt) {
               <p class="action-prompt sf-muted">{{ interaction.prompt }}</p>
             }
+            @if (interaction.submission; as submission) {
+              <div class="submission" aria-label="Submitted work">
+                @if (submission.instructions) {
+                  <p class="submission-instructions sf-muted">{{ submission.instructions }}</p>
+                }
+                @for (item of submission.items; track item.stepId) {
+                  <div class="submission-item">
+                    <span class="submission-step sf-mono">{{ item.stepId }}</span>
+                    @if (item.summary) {
+                      <p class="submission-text">
+                        @for (part of segments(item.summary); track $index) {
+                          @if (part.href) {
+                            <a [href]="part.href" target="_blank" rel="noopener noreferrer">{{ part.text }}</a>
+                          } @else {
+                            {{ part.text }}
+                          }
+                        }
+                      </p>
+                    }
+                    @for (artifact of item.artifacts; track $index) {
+                      <p class="submission-text">
+                        @for (part of segments(artifact.content); track $index) {
+                          @if (part.href) {
+                            <a [href]="part.href" target="_blank" rel="noopener noreferrer">{{ part.text }}</a>
+                          } @else {
+                            {{ part.text }}
+                          }
+                        }
+                      </p>
+                    }
+                  </div>
+                }
+              </div>
+            }
           }
           <div class="action-row">
             @for (choice of interactionFor(action)?.actions ?? []; track choice.id) {
@@ -279,20 +323,32 @@
                 mat-stroked-button
                 [class.sf-primary]="choice.id === 'approve'"
                 [class.sf-danger]="choice.id !== 'approve'"
+                [disabled]="replyDisabled(action, choice)"
                 (click)="submitReply(action, choice.id)"
               >
-                {{ choice.label }}
+                {{ isSendingChoice(action, choice) ? 'Sending...' : choice.label }}
               </button>
             }
           </div>
-          @if ((interactionFor(action)?.actions?.length ?? 0) > 0) {
+          @if (showsCommentBox(interactionFor(action))) {
             <input
               class="reply-text"
               type="text"
-              placeholder="Comment (optional)"
+              [placeholder]="commentPlaceholder(interactionFor(action))"
+              [disabled]="replyingInteraction() !== null"
               [value]="draftFor(action.interactionId ?? '')"
               (input)="setDraft(action.interactionId ?? '', $any($event.target).value)"
             />
+          }
+          @if (replyFeedbackFor(action); as feedback) {
+            <p
+              class="action-feedback"
+              [class.action-feedback--conflict]="feedback.kind === 'conflict'"
+              [class.action-feedback--error]="feedback.kind === 'error'"
+              role="alert"
+            >
+              {{ feedback.message }}
+            </p>
           }
         </div>
       }
@@ -344,8 +400,8 @@
             }
             <p class="action-prompt sf-muted">
               Reruns this code step alone in the same run. Upstream steps are not rerun; a polling step gets a new
-              30-minute window. If the previous run still holds the worktree, retrying releases it under your name:
-              make sure nothing from that run is still writing.
+              30-minute window. If the previous run still holds the worktree, retrying releases it under your name: make
+              sure nothing from that run is still writing.
             </p>
             <div class="action-row">
               <button
