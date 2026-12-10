@@ -3903,6 +3903,55 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.instance['inputValue']()).toBe('half-written draft')
     })
 
+    it('runs the agent in a shared case, not as a plain message to the people (#2114)', () => {
+      const ref = makeComponent()
+      shareCase(ref, 2)
+
+      ref.instance['onSelectionAction'](action)
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+        content: expectedMessage(),
+        userId: 'default-user',
+      })
+      expect(ref.instance['isRunning']()).toBe(true)
+    })
+
+    it('does not let the draft of the chat composer route the selection message in a room (#2114)', () => {
+      const ref = makeComponent()
+      shareCase(ref, 2)
+      ref.instance['invitedAgents'].set([{ name: 'Other', description: '' }])
+      ref.instance['inputValue'].set('@Other hi')
+
+      ref.instance['onSelectionAction'](action)
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+        content: expectedMessage(),
+        userId: 'default-user',
+      })
+      expect(ref.instance['isRunning']()).toBe(true)
+      expect(ref.instance['inputValue']()).toBe('@Other hi')
+    })
+
+    it('stays a plain team message for a guest, who never runs an agent', () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set([
+        { id: 'u-0', externalId: 'me', email: 'me@example.com', role: 'MEMBER', guest: true } as MemberItem,
+        { id: 'u-1', externalId: 'alice', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
+      ])
+      shareCase(ref, 2)
+
+      ref.instance['onSelectionAction'](action)
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+        content: expectedMessage(),
+        userId: 'default-user',
+        mode: 'HUMAN',
+      })
+      expect(ref.instance['isRunning']()).toBe(false)
+    })
+
     it.each([
       ['an agent turn is running', (ref: ComponentRef<CaseChatComponent>) => ref.instance['isRunning'].set(true)],
       ['the case has ended', (ref: ComponentRef<CaseChatComponent>) => ref.instance['_sseStatus'].set('KILLED')],
