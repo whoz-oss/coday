@@ -40,7 +40,7 @@ import java.util.UUID
 class AgentOsPermissionEvaluator(
     private val permissionService: PermissionService,
     private val ownershipResolver: OwnershipResolver,
-) : NullTolerantPermissionEvaluator() {
+) : NullTolerantPermissionEvaluator {
 
     override fun checkPermission(
         authentication: Authentication?,

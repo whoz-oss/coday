@@ -3,6 +3,7 @@ package io.whozoss.agentos.config
 import io.swagger.v3.oas.models.OpenAPI
 import io.swagger.v3.oas.models.info.Info
 import io.swagger.v3.oas.models.media.Schema
+import io.whozoss.agentos.AgentOSApplication
 import org.springdoc.core.customizers.OpenApiCustomizer
 import org.springdoc.core.customizers.OperationCustomizer
 import org.springframework.context.annotation.Bean
@@ -75,7 +76,7 @@ class OpenApiConfig {
     /** Keeps the contract nullability of springdoc 2 (see [ContractNullabilityOpenApiCustomizer]). */
     @Bean
     fun contractNullabilityOpenApiCustomizer(): OpenApiCustomizer =
-        ContractNullabilityOpenApiCustomizer("io.whozoss.agentos")
+        ContractNullabilityOpenApiCustomizer(AgentOSApplication::class.java.packageName)
 
     private fun Schema<*>.asNullableRef(): Schema<*> =
         Schema<Any>()
