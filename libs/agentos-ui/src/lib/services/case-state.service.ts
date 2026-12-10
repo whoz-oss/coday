@@ -6,6 +6,7 @@ import {
   MessageEvent,
   ProjectApiService,
   ReasoningEffort,
+  type CaseWithProject,
 } from '@whoz-oss/agentos-api-client'
 import { CaseContinuationApiService } from './case-continuation-api.service'
 import {
@@ -446,6 +447,18 @@ export class CaseStateService {
   resolveCaseNamespace(caseId: string): Observable<string | null> {
     return this.caseController.getByIdCase(caseId).pipe(
       map((found) => (found.removed ? null : (found.namespaceId ?? null))),
+      catchError(() => of(null))
+    )
+  }
+
+  /**
+   * The project a case belongs to (`projectId: null` for a namespace-level case), for a link that opens a case without
+   * saying which project it is in. Null when the case cannot be read or the request failed: the shell then keeps the
+   * URL as it is, rather than mistake a failure for "namespace level".
+   */
+  resolveCaseProject(caseId: string): Observable<{ projectId: string | null } | null> {
+    return this.caseController.getByIdCase(caseId).pipe(
+      map((found) => (found.removed ? null : { projectId: (found as CaseWithProject).projectId ?? null })),
       catchError(() => of(null))
     )
   }

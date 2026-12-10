@@ -1,7 +1,8 @@
-import { computed, inject, Injectable, signal } from '@angular/core'
+import { computed, inject, Injectable, Injector, signal } from '@angular/core'
 import {
   ProjectApiService,
   type MyProjectItem,
+  type CaseWithProject,
   type Project,
   type ProjectCreateRequest,
   type ProjectListItem,
@@ -24,7 +25,15 @@ export type ProjectSelectionError = 'not-found' | 'error'
  */
 @Injectable({ providedIn: 'root' })
 export class ProjectStateService {
-  private readonly api = inject(ProjectApiService)
+  private readonly injector = inject(Injector)
+
+  /**
+   * Resolved on first use: the HTTP client is only needed once a project is actually loaded, so the components that
+   * merely read this state (and their specs) do not depend on it.
+   */
+  private get api(): ProjectApiService {
+    return this.injector.get(ProjectApiService)
+  }
 
   /** Projects of [listedNamespaceId], sorted by the server. Empty until [loadProjects] completes. */
   readonly projects = signal<ProjectListItem[]>([])
@@ -143,6 +152,14 @@ export class ProjectStateService {
         this.loadMine()
       })
     )
+  }
+
+  /**
+   * Create a case in a project (the body carries its `projectId`). Cases of a namespace-level composer keep going
+   * through the generated client; this is only for the project composer.
+   */
+  createCaseInProject(body: CaseWithProject): Observable<CaseWithProject> {
+    return this.api.createCaseInProject(body)
   }
 
   /** Reload the lists after a change made elsewhere (a rename, a member change). */

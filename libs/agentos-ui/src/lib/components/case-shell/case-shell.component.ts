@@ -14,6 +14,7 @@ import {
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import type { CaseWithProject } from '@whoz-oss/agentos-api-client'
 import { catchError, debounceTime, filter, map, merge, of, pairwise, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
@@ -31,6 +32,7 @@ import {
 import { UserStateService } from '../../services/user-state.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { CaseListMode, CaseStateService } from '../../services/case-state.service'
+import { ProjectStateService } from '../../services/project-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
 import { ShellContextService } from '../../services/shell-context.service'
@@ -95,6 +97,7 @@ export class CaseShellComponent {
   private readonly preferences = inject(USER_PREFERENCES_PORT)
   private readonly userState = inject(UserStateService)
   private readonly caseState = inject(CaseStateService)
+  protected readonly projectState = inject(ProjectStateService)
   private readonly globalStream = inject(GlobalStreamService)
   protected readonly workspaceService = inject(CaseWorkspaceService)
   private readonly namespaceState = inject(NamespaceStateService)
@@ -227,6 +230,16 @@ export class CaseShellComponent {
     this.route.queryParams.pipe(map((p) => (p['parentCase'] as string) ?? null))
   )
   protected readonly parentCaseId = computed(() => this._parentCaseIdRaw() ?? null)
+
+  /** The project in view (`?project=`), null at namespace level. Kept by every navigation that stays in the project. */
+  private readonly _projectIdRaw = toSignal(this.route.queryParams.pipe(map((p) => (p['project'] as string) ?? null)))
+  protected readonly projectId = computed(() => this._projectIdRaw() ?? null)
+
+  /** Query params of a navigation inside the current place: the namespace, and the project when one is in view. */
+  private placeParams(): { ns: string | null; project?: string } {
+    const project = this.projectId()
+    return { ns: this.namespaceId(), ...(project ? { project } : {}) }
+  }
 
   /** True on the home composer of a top-level case: "New case" would navigate to the screen already shown. */
   protected readonly isOnNewCaseComposer = computed(() => !this.activeCaseId() && !this.parentCaseId())
@@ -433,6 +446,13 @@ export class CaseShellComponent {
   /** The case id whose namespace is being (or was) looked up: it is looked up once, whatever the effect re-runs. */
   private resolvingCaseId: string | null = null
 
+  /**
+   * The project of the case a link opened (`?case=<uuid>`, with or without `project`): looked up once per case id when
+   * the held list does not know it. `projectId` is null for a namespace-level case.
+   */
+  private readonly caseProjectLookup = signal<{ caseId: string; projectId: string | null } | null>(null)
+  private resolvingProjectCaseId: string | null = null
+
   constructor() {
     this.namespaceController
       .listAllNamespace()
@@ -527,6 +547,46 @@ export class CaseShellComponent {
       }
     })
 
+    // The project in view (#2121): selected from `?project=`, with the caller's rights on it. The projects of the
+    // namespace in view are listed for the sidebar, and the caller's own projects once (the entry point of the guests).
+    this.projectState.loadMine()
+    effect(() => {
+      const projectId = this.projectId()
+      untracked(() => this.projectState.select(projectId))
+    })
+    effect(() => {
+      const nsId = this.namespaceId()
+      if (nsId) untracked(() => this.projectState.loadProjects(nsId))
+    })
+
+    // A link that opens a case without saying which project it is in (`?case=<uuid>`), or with another one, is given
+    // the project of that case: the files, the list and the composer then follow the case. A case the held list knows is
+    // not asked for; one it does not know is looked up once. A lookup that fails changes nothing.
+    effect(() => {
+      const caseId = this.activeCaseId()
+      const nsId = this.namespaceId()
+      if (!caseId || !nsId) return
+      const known = this.cases().find((item) => item.id === caseId) as CaseWithProject | undefined
+      const lookup = this.caseProjectLookup()
+      const answered = known ? { projectId: known.projectId ?? null } : lookup?.caseId === caseId ? lookup : null
+      if (!answered) {
+        if (this.resolvingProjectCaseId !== caseId) {
+          this.resolvingProjectCaseId = caseId
+          untracked(() => this.lookUpProjectOf(caseId))
+        }
+        return
+      }
+      if (answered.projectId !== this.projectId()) {
+        const project = answered.projectId
+        untracked(() =>
+          this.router.navigate(['/agentos/home'], {
+            queryParams: { ns: nsId, ...(project ? { project } : {}), case: caseId },
+            replaceUrl: true,
+          })
+        )
+      }
+    })
+
     // Load the list, then watch the invalidations of this namespace. They ride the aggregated
     // stream, which one tab holds for the whole browser: a stream per namespace and per tab spent
     // a connection out of the six a browser grants per origin (#1616).
@@ -535,7 +595,7 @@ export class CaseShellComponent {
       const nsId = this.namespaceId()
       if (!nsId) return
 
-      this.caseState.loadCases(nsId)
+      this.caseState.loadCases(nsId, this.projectId())
       // Reload on this namespace's invalidations, and on every (re)connection of the stream:
       // nothing is replayed on it, so an invalidation published while it was down would be lost
       // and the list would stay stale until a namespace switch or a page reload.
@@ -626,6 +686,16 @@ export class CaseShellComponent {
       .resolveCaseNamespace(caseId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((namespaceId) => this.caseNamespaceLookup.set({ caseId, namespaceId }))
+  }
+
+  /** Asks which project a case belongs to, once, and hands the answer to the effect that rewrites the URL. */
+  private lookUpProjectOf(caseId: string): void {
+    this.caseState
+      .resolveCaseProject(caseId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((answer) => {
+        if (answer) this.caseProjectLookup.set({ caseId, projectId: answer.projectId })
+      })
   }
 
   protected onNamespaceSelected(ns: NamespaceListItem): void {
@@ -777,20 +847,20 @@ export class CaseShellComponent {
 
   protected onCaseSelected(caseId: string): void {
     this.router.navigate(['/agentos/home'], {
-      queryParams: { ns: this.namespaceId(), case: caseId },
+      queryParams: { ...this.placeParams(), case: caseId },
     })
   }
 
   protected onCreateRequested(): void {
     this.router.navigate(['/agentos/home'], {
-      queryParams: { ns: this.namespaceId() },
+      queryParams: this.placeParams(),
     })
   }
 
   protected onSubCaseCreateRequested(parentCaseId: string): void {
     this.mobileDrawerOpen.set(false)
     this.router.navigate(['/agentos/home'], {
-      queryParams: { ns: this.namespaceId(), parentCase: parentCaseId },
+      queryParams: { ...this.placeParams(), parentCase: parentCaseId },
     })
   }
 
@@ -803,7 +873,7 @@ export class CaseShellComponent {
       .subscribe({
         next: () => {
           if (openCaseGoesAway) {
-            this.router.navigate(['/agentos/home'], { queryParams: { ns: this.namespaceId() } })
+            this.router.navigate(['/agentos/home'], { queryParams: this.placeParams() })
           }
         },
         error: (err) => {
@@ -914,7 +984,7 @@ export class CaseShellComponent {
 
   protected navigateHome(): void {
     const nsId = this.namespaceId()
-    this.router.navigate(['/agentos/home'], nsId ? { queryParams: { ns: nsId } } : {})
+    this.router.navigate(['/agentos/home'], nsId ? { queryParams: this.placeParams() } : {})
   }
 
   protected collapseSidebar(): void {

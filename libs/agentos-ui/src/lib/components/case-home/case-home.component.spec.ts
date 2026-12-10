@@ -25,6 +25,7 @@ import {
 } from '@whoz-oss/agentos-api-client'
 import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
+import { ProjectStateService } from '../../services/project-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { RECENT_MODELS_KEY } from '../../services/recent-models.service'
 import { DefaultAgentStateService } from '../../services/default-agent-state.service'
@@ -80,6 +81,12 @@ describe('CaseHomeComponent — first message with attachments', () => {
     canWriteNamespace: ReturnType<typeof signal<boolean>>
   }
   let queryParams$: Subject<Record<string, string>>
+  /** The project state the composer reads: a project in view, and what the caller may do in it. */
+  let projectState: {
+    projects: ReturnType<typeof signal<Array<{ id: string; name: string }>>>
+    selectedProject: ReturnType<typeof signal<{ id: string; canContribute: boolean } | null>>
+    createCaseInProject: jest.Mock
+  }
   let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
   let defaultAgents: { resolve: jest.Mock }
   /** What the chip is told the server resolved, and the query the host asked it to follow. */
@@ -116,6 +123,14 @@ describe('CaseHomeComponent — first message with attachments', () => {
       }),
     }
     router = { navigate: jest.fn() }
+    projectState = {
+      projects: signal([]),
+      selectedProject: signal(null),
+      createCaseInProject: jest.fn().mockImplementation(() => {
+        calls.push('create-project-case')
+        return of({ id: 'case-p' })
+      }),
+    }
     aiModels = {
       listProvidersOf: jest.fn().mockReturnValue(of([])),
       listAvailable: jest.fn().mockReturnValue(
@@ -186,6 +201,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
         { provide: ActivatedRoute, useValue: { snapshot: { queryParams: { ns: 'ns-1' } }, queryParams: queryParams$ } },
         { provide: ExchangeStateService, useValue: exchangeState },
         { provide: CaseStateService, useValue: { addCase: jest.fn(), cases: signal([]) } },
+        { provide: ProjectStateService, useValue: projectState },
         { provide: PromptStateService, useValue: { listEffective: jest.fn().mockReturnValue(of([])) } },
         { provide: VOICE_MEDIA_PORT, useValue: media },
         { provide: VoiceMessageControllerService, useValue: voiceApi },
@@ -654,6 +670,85 @@ describe('CaseHomeComponent — first message with attachments', () => {
     expect(ref.instance['inputValue']()).toBe('')
     expect(api.createCase.mock.calls[0][0]).not.toHaveProperty('parentCaseId')
     expect(api.createCase.mock.calls[0][0]).not.toHaveProperty('title')
+    expect(api.createCase.mock.calls[0][0]).not.toHaveProperty('projectId')
+    expect(projectState.createCaseInProject).not.toHaveBeenCalled()
+  })
+
+  describe('project composer (#2121)', () => {
+    function inProject(): ReturnType<typeof makeComponent> {
+      TestBed.inject(ActivatedRoute).snapshot.queryParams['project'] = 'p-1'
+      return makeComponent()
+    }
+
+    it('creates the case in the project, keeps the project in the URL it opens', async () => {
+      const ref = inProject()
+      ref.instance['inputValue'].set('remember this')
+
+      await ref.instance['submit']()
+
+      expect(projectState.createCaseInProject).toHaveBeenCalledWith(
+        expect.objectContaining({ namespaceId: 'ns-1', projectId: 'p-1' })
+      )
+      expect(api.createCase).not.toHaveBeenCalled()
+      expect(router.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-1', project: 'p-1', case: 'case-p' },
+      })
+    })
+
+    it('sends no projectId for a sub-case: the server gives it the project of its parent', async () => {
+      TestBed.inject(ActivatedRoute).snapshot.queryParams['parentCase'] = 'root'
+      const ref = inProject()
+      ref.instance['inputValue'].set('@reviewer look')
+      api.createCase.mockReturnValue(of({ id: 'child', parentCaseId: 'root' }))
+
+      await ref.instance['submit']()
+
+      expect(projectState.createCaseInProject).not.toHaveBeenCalled()
+      expect(api.createCase.mock.calls[0][0]).not.toHaveProperty('projectId')
+      expect(router.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: 'ns-1', project: 'p-1', case: 'child' },
+      })
+    })
+
+    it('names the project above the headline', () => {
+      const ref = inProject()
+      projectState.projects.set([{ id: 'p-1', name: 'Alpha' }])
+
+      expect(ref.instance['projectName']()).toBe('Alpha')
+    })
+
+    it('is read-only for a guest of the project, who may not start a case', () => {
+      const ref = inProject()
+      projectState.selectedProject.set({ id: 'p-1', canContribute: false })
+
+      expect(ref.instance['readOnlyProject']()).toBe(true)
+    })
+
+    it('is not read-only for a contributor, nor while the project is not loaded', () => {
+      const ref = inProject()
+      expect(ref.instance['readOnlyProject']()).toBe(false)
+
+      projectState.selectedProject.set({ id: 'p-1', canContribute: true })
+      expect(ref.instance['readOnlyProject']()).toBe(false)
+    })
+
+    it('is not read-only when the project loaded is another one than the project in view', () => {
+      const ref = inProject()
+      projectState.selectedProject.set({ id: 'p-other', canContribute: false })
+
+      expect(ref.instance['readOnlyProject']()).toBe(false)
+    })
+
+    it('follows a switch of project in the URL: draft state reset, new project used', () => {
+      const ref = inProject()
+      ref.instance.ngOnInit()
+      ref.instance['pendingCaseId'].set('stale')
+
+      queryParams$.next({ ns: 'ns-1', project: 'p-2' })
+
+      expect(ref.instance['projectId']()).toBe('p-2')
+      expect(ref.instance['pendingCaseId']()).toBeNull()
+    })
   })
 
   it('creates a sub-case with the selected parent and reuses it if the first message must be retried', async () => {
