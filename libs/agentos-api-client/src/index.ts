@@ -26,5 +26,25 @@ export {
   DAY_OF_WEEK_LABELS,
   DAY_OF_WEEK_FULL_LABELS,
 } from './custom/scheduler-enums'
+export { ProjectApiService } from './custom/project-api.service'
+export { ProjectExchangeApiService } from './custom/project-exchange-api.service'
+export { PROJECT_SCOPE } from './custom/project-types'
+export type {
+  CaseMovePreview,
+  CaseMoveRequest,
+  CaseWithProject,
+  ExchangeFileMovePreview,
+  ExchangeFileMoveRequest,
+  ExchangeLocation,
+  ExchangeScopeValue,
+  MyProjectItem,
+  Project,
+  ProjectCreateRequest,
+  ProjectGuestInviteRequest,
+  ProjectListItem,
+  ProjectRole,
+  ProjectUpdateRequest,
+  ReferencingCase,
+} from './custom/project-types'
 export { ToolInvokeApiService } from './custom/tool-invoke-api.service'
 export type { ToolInvokeRequest, ToolInvokeResponse } from './custom/tool-invoke-api.service'
