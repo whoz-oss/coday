@@ -1,4 +1,4 @@
-import { computed, inject, Injectable, Signal, signal } from '@angular/core'
+import { computed, inject, Injectable, Injector, Signal, signal, untracked, WritableSignal } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import {
   CaseWorkspaceViewStatusEnum,
@@ -10,6 +10,11 @@ import {
   ExchangeDirectoryListingCapabilityEnum,
   ExchangeFileEntry,
   ExchangeManifestCapabilityEnum,
+  PROJECT_SCOPE,
+  ProjectExchangeApiService,
+  type ExchangeFolderSummary,
+  type ExchangeManifest,
+  type ExchangeScopeValue,
 } from '@whoz-oss/agentos-api-client'
 import {
   BehaviorSubject,
@@ -40,8 +45,11 @@ import {
 } from 'rxjs'
 import { CaseWorkspaceService } from './case-workspace.service'
 
-/** Scope of an exchange (matches the generated `ExchangeFileEntryScopeEnum`). */
-export type ExchangeScope = ExchangeFileEntryScopeEnum
+/**
+ * Scope of an exchange: the generated `ExchangeFileEntryScopeEnum` (case, namespace) and the project scope, which the
+ * generated enum does not know yet (#2121).
+ */
+export type ExchangeScope = ExchangeScopeValue
 
 /** Order of the entries of a browsed directory: by name (default), or most recently modified first. */
 export type ExchangeSortOrder = 'NAME' | 'MODIFIED'
@@ -75,6 +83,24 @@ function writeStoredSort(scope: ExchangeScope, sort: ExchangeSortOrder): void {
 
 /** Per-scope load status — drives the fail-closed gating (forbidden ≠ error ≠ ready). */
 export type ExchangeScopeStatus = 'loading' | 'preparing' | 'ready' | 'forbidden' | 'error'
+
+/**
+ * The calls of one scope, with the same shape for the three: the service picks them once, so no method branches on the
+ * scope again. The case and namespace ones are the generated calls, unchanged.
+ */
+interface ExchangeScopeApi {
+  browse(id: string, directory: string, page: number, sort: ExchangeSortOrder): Observable<ExchangeDirectoryListing>
+  manifest(id: string): Observable<ExchangeManifest>
+  content(id: string, path: string): Observable<ExchangeFileContent>
+  download(id: string, path: string): Observable<Blob>
+  upload(id: string, file: File, directory: string | undefined): Observable<unknown>
+  createFolder(id: string, path: string): Observable<unknown>
+  move(id: string, from: string, to: string): Observable<unknown>
+  folderSummary(id: string, path: string): Observable<ExchangeFolderSummary>
+  deleteFolder(id: string, path: string): Observable<unknown>
+  deleteFile(id: string, path: string): Observable<unknown>
+  updateContent(id: string, body: { path: string; content: string; etag?: string }): Observable<ExchangeFileContent>
+}
 
 /** Minimal reference to a file, used to address it across components. */
 export interface ExchangeFileRef {
@@ -229,32 +255,47 @@ export function toBreadcrumb(path: string): ExchangePathSegment[] {
 export class ExchangeStateService {
   private readonly controller = inject(ExchangeControllerService)
   private readonly workspaces = inject(CaseWorkspaceService)
+  private readonly injector = inject(Injector)
+
+  /** The project file calls, resolved on first use: a run with no project never needs them. */
+  private get projectApi(): ProjectExchangeApiService {
+    return this.injector.get(ProjectExchangeApiService)
+  }
 
   private namespaceId: string | null = null
   private caseId: string | null = null
+  /** The project whose files are the third scope; null when none is in view. A signal: the section follows it. */
+  private readonly activeProjectId = signal<string | null>(null)
 
   // Per-scope refresh triggers: the agent only mutates the case scope, so case-driven refreshes
   // don't refetch the (read-only) namespace manifest. refreshManifest() refreshes both.
   private readonly caseRefresh$ = new BehaviorSubject<void>(undefined)
   private readonly namespaceRefresh$ = new BehaviorSubject<void>(undefined)
+  private readonly projectRefresh$ = new BehaviorSubject<void>(undefined)
 
   // Directory currently browsed per scope. Held here rather than in the drawer so it survives the
   // drawer being collapsed and reopened, and so a refresh reloads the level the user is looking at
   // instead of snapping back to the root.
   private casePath = ''
   private namespacePath = ''
+  private projectPath = ''
   private casePage = 0
   private namespacePage = 0
+  private projectPage = 0
   readonly caseLoadingMore = signal(false)
   readonly namespaceLoadingMore = signal(false)
+  readonly projectLoadingMore = signal(false)
 
   private readonly _caseSort = signal<ExchangeSortOrder>(readStoredSort(ExchangeFileEntryScopeEnum.CASE))
   private readonly _namespaceSort = signal<ExchangeSortOrder>(readStoredSort(ExchangeFileEntryScopeEnum.NAMESPACE))
+  private readonly _projectSort = signal<ExchangeSortOrder>(readStoredSort(PROJECT_SCOPE))
   /** Order of the case / namespace listings, applied by the server before paging. */
   readonly caseSort = this._caseSort.asReadonly()
   readonly namespaceSort = this._namespaceSort.asReadonly()
+  readonly projectSort = this._projectSort.asReadonly()
   private caseManifestCache: { id: string; files$: Observable<ExchangeFileEntry[]> } | null = null
   private namespaceManifestCache: { id: string; files$: Observable<ExchangeFileEntry[]> } | null = null
+  private projectManifestCache: { id: string; files$: Observable<ExchangeFileEntry[]> } | null = null
   // A scan remains occupied until the server responds, even when its UI subscriber leaves.
   private readonly manifestInFlight = new Map<ExchangeScope, Observable<ExchangeFileEntry[]>>()
   private readonly manifestRetryAfter = new Map<ExchangeScope, number>()
@@ -263,8 +304,10 @@ export class ExchangeStateService {
   private readonly browseAccessGeneration = new Map<ExchangeScope, number>()
   readonly caseBrowseUnavailable = signal(false)
   readonly namespaceBrowseUnavailable = signal(false)
+  readonly projectBrowseUnavailable = signal(false)
   readonly caseManifestVersion = signal(0)
   readonly namespaceManifestVersion = signal(0)
+  readonly projectManifestVersion = signal(0)
 
   private readonly caseView = this.buildScopeView(
     this.caseRefresh$,
@@ -287,12 +330,28 @@ export class ExchangeStateService {
       )
   )
 
+  // The project files, the third scope. The project in view is read untracked: the view re-runs on its refresh
+  // subject (set by [selectProject]), not on the signal.
+  private readonly projectView = this.buildScopeView(
+    this.projectRefresh$,
+    () => untracked(() => this.activeProjectId()),
+    () => this.projectPath,
+    PROJECT_SCOPE,
+    (id) =>
+      this.loadScope(() => this.loadDirectory(PROJECT_SCOPE, id)).pipe(
+        finalize(() => this.projectLoadingMore.set(false))
+      )
+  )
+
   // Mask all shared consumers until a current browse revalidation succeeds.
   private readonly safeCaseView: Signal<ExchangeScopeView> = computed(() =>
     this.caseBrowseUnavailable() ? { ...NEUTRAL_LOADING, status: 'error' } : this.caseView()
   )
   private readonly safeNamespaceView: Signal<ExchangeScopeView> = computed(() =>
     this.namespaceBrowseUnavailable() ? { ...NEUTRAL_LOADING, status: 'error' } : this.namespaceView()
+  )
+  private readonly safeProjectView: Signal<ExchangeScopeView> = computed(() =>
+    this.projectBrowseUnavailable() ? { ...NEUTRAL_LOADING, status: 'error' } : this.projectView()
   )
 
   // ── Public derived state (always from the manifest, never inferred from raw roles) ──
@@ -328,19 +387,155 @@ export class ExchangeStateService {
   readonly caseUploading = signal(false)
   readonly namespaceUploading = signal(false)
 
+  // ── Project files, the third scope (#2121). The section exists only while a project is in view. ──
+  /** The project whose files are shown, null when none is in view. */
+  readonly projectId = this.activeProjectId.asReadonly()
+  readonly projectStatus = computed(() => this.safeProjectView().status)
+  readonly projectFiles = computed(() => this.safeProjectView().entries.filter((e) => !e.directory))
+  readonly projectFolders = computed(() => this.safeProjectView().entries.filter((e) => e.directory))
+  readonly projectBrowsePath = computed(() => this.safeProjectView().path)
+  readonly projectBreadcrumb = computed(() => toBreadcrumb(this.safeProjectView().path))
+  readonly projectHasMore = computed(() => this.safeProjectView().hasMore)
+  readonly projectFileCount = computed(() => this.safeProjectView().totalEntries)
+  readonly canWriteProject = computed(
+    () => this.safeProjectView().capability === ExchangeDirectoryListingCapabilityEnum.READ_WRITE
+  )
+  /** False when no project is in view, and when the server hides it (403/404): the section is not shown. */
+  readonly projectSectionVisible = computed(
+    () => this.activeProjectId() !== null && this.safeProjectView().status !== 'forbidden'
+  )
+  readonly projectUploading = signal(false)
+
+  // ── The three scopes behind one lookup, so a method asks the scope once instead of branching on it ──
+  /** Id of the owner of a scope in view: the case, the namespace or the project. Null when none is. */
+  private idOf(scope: ExchangeScope): string | null {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this.caseId
+    if (scope === PROJECT_SCOPE) return this.activeProjectId()
+    return this.namespaceId
+  }
+
+  private pathOf(scope: ExchangeScope): string {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this.casePath
+    if (scope === PROJECT_SCOPE) return this.projectPath
+    return this.namespacePath
+  }
+
+  private setPath(scope: ExchangeScope, path: string): void {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) this.casePath = path
+    else if (scope === PROJECT_SCOPE) this.projectPath = path
+    else this.namespacePath = path
+  }
+
+  private pageOf(scope: ExchangeScope): number {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this.casePage
+    if (scope === PROJECT_SCOPE) return this.projectPage
+    return this.namespacePage
+  }
+
+  private setPage(scope: ExchangeScope, page: number): void {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) this.casePage = page
+    else if (scope === PROJECT_SCOPE) this.projectPage = page
+    else this.namespacePage = page
+  }
+
+  private loadingMoreOf(scope: ExchangeScope): WritableSignal<boolean> {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this.caseLoadingMore
+    if (scope === PROJECT_SCOPE) return this.projectLoadingMore
+    return this.namespaceLoadingMore
+  }
+
+  private uploadingOf(scope: ExchangeScope): WritableSignal<boolean> {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this.caseUploading
+    if (scope === PROJECT_SCOPE) return this.projectUploading
+    return this.namespaceUploading
+  }
+
+  private sortOf(scope: ExchangeScope): WritableSignal<ExchangeSortOrder> {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this._caseSort
+    if (scope === PROJECT_SCOPE) return this._projectSort
+    return this._namespaceSort
+  }
+
+  private refreshSubjectOf(scope: ExchangeScope): BehaviorSubject<void> {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this.caseRefresh$
+    if (scope === PROJECT_SCOPE) return this.projectRefresh$
+    return this.namespaceRefresh$
+  }
+
+  private safeViewOf(scope: ExchangeScope): Signal<ExchangeScopeView> {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this.safeCaseView
+    if (scope === PROJECT_SCOPE) return this.safeProjectView
+    return this.safeNamespaceView
+  }
+
+  /** Reload one scope after a write, only while the user is still in the place the write was made in. */
+  private refreshScope(scope: ExchangeScope): void {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) this.refreshCase()
+    else if (scope === PROJECT_SCOPE) this.refreshProject()
+    else this.refreshNamespace()
+  }
+
+  /**
+   * The calls of a scope. Case and namespace are the generated calls, as they always were; the project ones are the
+   * hand-written client of the project tree, with the same shapes.
+   */
+  private apiOf(scope: ExchangeScope): ExchangeScopeApi {
+    const c = this.controller
+    if (scope === ExchangeFileEntryScopeEnum.CASE) {
+      return {
+        browse: (id, directory, page, sort) => c.browseCaseFilesExchange(id, directory, page, undefined, sort),
+        manifest: (id) => c.getCaseFilesManifestExchange(id),
+        content: (id, path) => c.getCaseFileContentExchange(id, path),
+        download: (id, path) => c.downloadCaseFileExchange(id, path) as unknown as Observable<Blob>,
+        upload: (id, file, directory) => c.uploadCaseFileExchange(id, file, directory),
+        createFolder: (id, path) => c.createCaseFolderExchange(id, { path }),
+        move: (id, from, to) => c.moveCaseFileExchange(id, { from, to }),
+        folderSummary: (id, path) => c.getCaseFolderSummaryExchange(id, path),
+        deleteFolder: (id, path) => c.deleteCaseFolderExchange(id, path),
+        deleteFile: (id, path) => c.deleteCaseFileExchange(id, path),
+        updateContent: (id, body) => c.updateCaseFileContentExchange(id, body),
+      }
+    }
+    if (scope === PROJECT_SCOPE) {
+      const p = this.projectApi
+      return {
+        browse: (id, directory, page, sort) => p.browse(id, directory, page, undefined, sort),
+        manifest: (id) => p.manifest(id),
+        content: (id, path) => p.content(id, path),
+        download: (id, path) => p.download(id, path),
+        upload: (id, file, directory) => p.upload(id, file, directory),
+        createFolder: (id, path) => p.createFolder(id, { path }),
+        move: (id, from, to) => p.move(id, { from, to }),
+        folderSummary: (id, path) => p.folderSummary(id, path),
+        deleteFolder: (id, path) => p.deleteFolder(id, path),
+        deleteFile: (id, path) => p.deleteFile(id, path),
+        updateContent: (id, body) => p.updateContent(id, body),
+      }
+    }
+    return {
+      browse: (id, directory, page, sort) => c.browseNamespaceFilesExchange(id, directory, page, undefined, sort),
+      manifest: (id) => c.getNamespaceFilesManifestExchange(id),
+      content: (id, path) => c.getNamespaceFileContentExchange(id, path),
+      download: (id, path) => c.downloadNamespaceFileExchange(id, path) as unknown as Observable<Blob>,
+      upload: (id, file, directory) => c.uploadNamespaceFileExchange(id, file, directory),
+      createFolder: (id, path) => c.createNamespaceFolderExchange(id, { path }),
+      move: (id, from, to) => c.moveNamespaceFileExchange(id, { from, to }),
+      folderSummary: (id, path) => c.getNamespaceFolderSummaryExchange(id, path),
+      deleteFolder: (id, path) => c.deleteNamespaceFolderExchange(id, path),
+      deleteFile: (id, path) => c.deleteNamespaceFileExchange(id, path),
+      updateContent: (id, body) => c.updateNamespaceFileContentExchange(id, body),
+    }
+  }
+
   /** Reload the pages already opened, keeping directory refreshes and load-more consistent. */
   private loadDirectory(scope: ExchangeScope, id: string): Observable<ExchangeDirectoryListing> {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const path = isCase ? this.casePath : this.namespacePath
-    const lastPage = isCase ? this.casePage : this.namespacePage
-    const loading = isCase ? this.caseLoadingMore : this.namespaceLoadingMore
-    loading.set(lastPage > 0)
+    const path = this.pathOf(scope)
+    const lastPage = this.pageOf(scope)
+    this.loadingMoreOf(scope).set(lastPage > 0)
     // Read once per load, so every page of this load uses the same order.
-    const sort = isCase ? this._caseSort() : this._namespaceSort()
-    const browse = (directory: string, page: number) =>
-      isCase
-        ? this.controller.browseCaseFilesExchange(id, directory, page, undefined, sort)
-        : this.controller.browseNamespaceFilesExchange(id, directory, page, undefined, sort)
+    const sort = this.sortOf(scope)()
+    const api = this.apiOf(scope)
+    const browse = (directory: string, page: number) => api.browse(id, directory, page, sort)
     return browse(path, 0).pipe(
       expand((listing, index) => (listing.hasMore && index < lastPage ? browse(path, index + 1) : EMPTY)),
       scan(
@@ -361,13 +556,8 @@ export class ExchangeStateService {
         // restoring navigation; a genuine 403/404 still reaches the fail-closed error path.
         return browse('', 0).pipe(
           tap(() => {
-            if (isCase) {
-              this.casePath = ''
-              this.casePage = 0
-            } else {
-              this.namespacePath = ''
-              this.namespacePage = 0
-            }
+            this.setPath(scope, '')
+            this.setPage(scope, 0)
           })
         )
       })
@@ -532,11 +722,29 @@ export class ExchangeStateService {
   clear(): void {
     this.resetBrowseAccess(ExchangeFileEntryScopeEnum.CASE)
     this.resetBrowseAccess(ExchangeFileEntryScopeEnum.NAMESPACE)
+    this.resetBrowseAccess(PROJECT_SCOPE)
     this.namespaceId = null
     this.caseId = null
+    this.activeProjectId.set(null)
     this.casePath = ''
     this.namespacePath = ''
+    this.projectPath = ''
     this.refreshManifest()
+  }
+
+  /**
+   * The project whose files are the third scope, null for none (namespace level). Called by whoever follows the project
+   * in view; selecting the project already in view reloads nothing. A new project starts at its root, and the old one
+   * is forgotten at once, so its files can never show under the new one.
+   */
+  selectProject(projectId: string | null): void {
+    if (this.activeProjectId() === projectId) return
+    this.resetBrowseAccess(PROJECT_SCOPE)
+    this.activeProjectId.set(projectId)
+    this.projectPath = ''
+    this.projectPage = 0
+    this.invalidateManifest(PROJECT_SCOPE)
+    this.projectRefresh$.next()
   }
 
   /**
@@ -557,33 +765,37 @@ export class ExchangeStateService {
     this.namespaceRefresh$.next()
   }
 
+  /** Browse into a directory of the project scope, or back to a breadcrumb level. */
+  browseProject(path: string): void {
+    this.projectPath = path.replace(/^\/+|\/+$/g, '')
+    this.projectPage = 0
+    this.projectRefresh$.next()
+  }
+
   /**
    * Change the order of a scope's listing. The directory being browsed is reloaded from its first page, in the
    * new order; the recursive manifest does not depend on the order, so it is kept.
    */
   setSort(scope: ExchangeScope, sort: ExchangeSortOrder): void {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const current = isCase ? this._caseSort : this._namespaceSort
+    const current = this.sortOf(scope)
     if (current() === sort) return
     current.set(sort)
     writeStoredSort(scope, sort)
-    if (isCase) {
-      this.casePage = 0
-      this.caseRefresh$.next()
-    } else {
-      this.namespacePage = 0
-      this.namespaceRefresh$.next()
-    }
+    this.setPage(scope, 0)
+    this.refreshSubjectOf(scope).next()
   }
 
-  /** Refresh both scope manifests (user-driven actions, init). */
+  /** Refresh every scope manifest (user-driven actions, init). */
   refreshManifest(): void {
     this.casePage = 0
     this.namespacePage = 0
+    this.projectPage = 0
     this.invalidateManifest(ExchangeFileEntryScopeEnum.CASE)
     this.invalidateManifest(ExchangeFileEntryScopeEnum.NAMESPACE)
+    this.invalidateManifest(PROJECT_SCOPE)
     this.caseRefresh$.next()
     this.namespaceRefresh$.next()
+    this.projectRefresh$.next()
   }
 
   /** Refresh only the case manifest — used when the agent mutates the case scope. */
@@ -598,8 +810,16 @@ export class ExchangeStateService {
     this.namespaceRefresh$.next()
   }
 
+  /** Refresh only the project manifest — used when the agent mutates the project scope. */
+  refreshProject(): void {
+    this.invalidateManifest(PROJECT_SCOPE)
+    this.projectRefresh$.next()
+  }
+
   private browseUnavailable(scope: ExchangeScope) {
-    return scope === ExchangeFileEntryScopeEnum.CASE ? this.caseBrowseUnavailable : this.namespaceBrowseUnavailable
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this.caseBrowseUnavailable
+    if (scope === PROJECT_SCOPE) return this.projectBrowseUnavailable
+    return this.namespaceBrowseUnavailable
   }
 
   private resetBrowseAccess(scope: ExchangeScope): void {
@@ -618,8 +838,7 @@ export class ExchangeStateService {
     if (this.browseRecoveryInFlight.has(scope)) return
     this.browseRecoveryInFlight.add(scope)
     this.forceBrowseReload.add(scope)
-    const refresh = scope === ExchangeFileEntryScopeEnum.CASE ? this.caseRefresh$ : this.namespaceRefresh$
-    refresh.next()
+    this.refreshSubjectOf(scope).next()
   }
 
   /** Invalidate only the recursive search snapshot, without reloading the browse directory. */
@@ -631,18 +850,35 @@ export class ExchangeStateService {
     if (scope === ExchangeFileEntryScopeEnum.CASE) {
       this.caseManifestCache = null
       this.caseManifestVersion.update((version) => version + 1)
+    } else if (scope === PROJECT_SCOPE) {
+      this.projectManifestCache = null
+      this.projectManifestVersion.update((version) => version + 1)
     } else {
       this.namespaceManifestCache = null
       this.namespaceManifestVersion.update((version) => version + 1)
     }
   }
 
+  private manifestCacheOf(scope: ExchangeScope) {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this.caseManifestCache
+    if (scope === PROJECT_SCOPE) return this.projectManifestCache
+    return this.namespaceManifestCache
+  }
+
+  private setManifestCache(
+    scope: ExchangeScope,
+    cache: { id: string; files$: Observable<ExchangeFileEntry[]> } | null
+  ): void {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) this.caseManifestCache = cache
+    else if (scope === PROJECT_SCOPE) this.projectManifestCache = cache
+    else this.namespaceManifestCache = cache
+  }
+
   /** Lazily share the recursive manifest independently for each scope. */
   fileManifest(scope: ExchangeScope): Observable<ExchangeFileEntry[]> {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const id = isCase ? this.caseId : this.namespaceId
+    const id = this.idOf(scope)
     if (!id) return throwError(() => new Error('No active scope for manifest request'))
-    const cache = isCase ? this.caseManifestCache : this.namespaceManifestCache
+    const cache = this.manifestCacheOf(scope)
     if (cache?.id === id) return cache.files$
     const active = this.manifestInFlight.get(scope)
     const delay = Math.max(0, (this.manifestRetryAfter.get(scope) ?? 0) - Date.now())
@@ -660,12 +896,9 @@ export class ExchangeStateService {
       files$ = wait$.pipe(
         concatMap(() =>
           defer(() => {
-            const current = isCase ? this.caseManifestCache : this.namespaceManifestCache
-            if (current?.files$ === files$) {
-              if (isCase) this.caseManifestCache = null
-              else this.namespaceManifestCache = null
-            }
-            if (id !== (isCase ? this.caseId : this.namespaceId)) return throwError(() => new Error('Scope changed'))
+            const current = this.manifestCacheOf(scope)
+            if (current?.files$ === files$) this.setManifestCache(scope, null)
+            if (id !== this.idOf(scope)) return throwError(() => new Error('Scope changed'))
             return this.fileManifest(scope)
           })
         ),
@@ -674,9 +907,7 @@ export class ExchangeStateService {
     } else {
       files$ = defer(() => {
         this.manifestInFlight.set(scope, files$)
-        return isCase
-          ? this.controller.getCaseFilesManifestExchange(id)
-          : this.controller.getNamespaceFilesManifestExchange(id)
+        return this.apiOf(scope).manifest(id)
       }).pipe(
         timeout({ first: MANIFEST_TIMEOUT_MS, each: MANIFEST_TIMEOUT_MS }),
         map((manifest) => (manifest.capability === ExchangeManifestCapabilityEnum.NONE ? [] : (manifest.files ?? []))),
@@ -693,24 +924,17 @@ export class ExchangeStateService {
         shareReplay({ bufferSize: 1, refCount: false })
       )
     }
-    if (isCase) this.caseManifestCache = { id, files$ }
-    else this.namespaceManifestCache = { id, files$ }
+    this.setManifestCache(scope, { id, files$ })
     return files$
   }
 
   loadMore(scope: ExchangeScope): void {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const view = isCase ? this.safeCaseView() : this.safeNamespaceView()
-    const loading = isCase ? this.caseLoadingMore : this.namespaceLoadingMore
+    const view = this.safeViewOf(scope)()
+    const loading = this.loadingMoreOf(scope)
     if (view.status !== 'ready' || !view.hasMore || loading()) return
     loading.set(true)
-    if (isCase) {
-      this.casePage++
-      this.caseRefresh$.next()
-    } else {
-      this.namespacePage++
-      this.namespaceRefresh$.next()
-    }
+    this.setPage(scope, this.pageOf(scope) + 1)
+    this.refreshSubjectOf(scope).next()
   }
 
   // ── Reads ───────────────────────────────────────────────────────────────────
@@ -725,12 +949,9 @@ export class ExchangeStateService {
   }
 
   getContent(scope: ExchangeScope, path: string): Observable<ExchangeFileContent> {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const id = isCase ? this.caseId : this.namespaceId
+    const id = this.idOf(scope)
     if (!id) return throwError(() => new Error('No active scope for content request'))
-    return isCase
-      ? this.controller.getCaseFileContentExchange(id, path)
-      : this.controller.getNamespaceFileContentExchange(id, path)
+    return this.apiOf(scope).content(id, path)
   }
 
   /**
@@ -739,8 +960,7 @@ export class ExchangeStateService {
    * Goes through the download endpoints, which stream the raw bytes.
    */
   getBlob(scope: ExchangeScope, path: string): Observable<Blob> {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const id = isCase ? this.caseId : this.namespaceId
+    const id = this.idOf(scope)
     if (!id) return throwError(() => new Error('No active scope for blob request'))
     return this.downloadStream(scope, id, path)
   }
@@ -757,17 +977,13 @@ export class ExchangeStateService {
 
   /** Download endpoint of a scope. Typed Observable<string> but requests responseType:'blob', so it yields a Blob. */
   private downloadStream(scope: ExchangeScope, id: string, path: string): Observable<Blob> {
-    const download$ =
-      scope === ExchangeFileEntryScopeEnum.CASE
-        ? this.controller.downloadCaseFileExchange(id, path)
-        : this.controller.downloadNamespaceFileExchange(id, path)
-    return download$ as unknown as Observable<Blob>
+    return this.apiOf(scope).download(id, path)
   }
 
-  // ── Writes (case + namespace, gated per scope by the server-computed capability) ──
+  // ── Writes (case, namespace and project, gated per scope by the server-computed capability) ──
   /** Folder being browsed in a scope, where an upload or a new folder goes. */
   currentDirectory(scope: ExchangeScope): string {
-    return scope === ExchangeFileEntryScopeEnum.CASE ? this.casePath : this.namespacePath
+    return this.pathOf(scope)
   }
 
   /**
@@ -779,23 +995,17 @@ export class ExchangeStateService {
     file: File,
     directory: string = this.currentDirectory(scope)
   ): Promise<{ success: boolean; error?: string }> {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const id = isCase ? this.caseId : this.namespaceId
+    const id = this.idOf(scope)
     if (!id) return { success: false, error: 'No active scope' }
-    const uploading = isCase ? this.caseUploading : this.namespaceUploading
+    const uploading = this.uploadingOf(scope)
     uploading.set(true)
     const path = directory || undefined
-    const upload$ = isCase
-      ? this.controller.uploadCaseFileExchange(id, file, path)
-      : this.controller.uploadNamespaceFileExchange(id, file, path)
+    const upload$ = this.apiOf(scope).upload(id, file, path)
     return new Promise((resolve) => {
       upload$.subscribe({
         next: () => {
           uploading.set(false)
-          if (id === (isCase ? this.caseId : this.namespaceId)) {
-            if (isCase) this.refreshCase()
-            else this.refreshNamespace()
-          }
+          if (id === this.idOf(scope)) this.refreshScope(scope)
           resolve({ success: true })
         },
         error: (err: { status?: number; message?: string; error?: { message?: string } }) => {
@@ -812,11 +1022,7 @@ export class ExchangeStateService {
    */
   createFolder(scope: ExchangeScope, name: string): Promise<ExchangeMutationResult> {
     const path = joinEntryPath(this.currentDirectory(scope), name.trim())
-    return this.mutate(scope, (id) =>
-      scope === ExchangeFileEntryScopeEnum.CASE
-        ? this.controller.createCaseFolderExchange(id, { path })
-        : this.controller.createNamespaceFolderExchange(id, { path })
-    )
+    return this.mutate(scope, (id) => this.apiOf(scope).createFolder(id, path))
   }
 
   /**
@@ -825,11 +1031,7 @@ export class ExchangeStateService {
    */
   rename(scope: ExchangeScope, path: string, newName: string): Promise<ExchangeMutationResult> {
     const to = joinEntryPath(parentEntryPath(path), newName.trim())
-    return this.mutate(scope, (id) =>
-      scope === ExchangeFileEntryScopeEnum.CASE
-        ? this.controller.moveCaseFileExchange(id, { from: path, to })
-        : this.controller.moveNamespaceFileExchange(id, { from: path, to })
-    )
+    return this.mutate(scope, (id) => this.apiOf(scope).move(id, path, to))
   }
 
   /**
@@ -839,11 +1041,7 @@ export class ExchangeStateService {
   move(scope: ExchangeScope, path: string, toDirectory: string): Promise<ExchangeMutationResult> {
     const name = path.split('/').pop() ?? path
     const to = joinEntryPath(toDirectory, name)
-    return this.mutate(scope, (id) =>
-      scope === ExchangeFileEntryScopeEnum.CASE
-        ? this.controller.moveCaseFileExchange(id, { from: path, to })
-        : this.controller.moveNamespaceFileExchange(id, { from: path, to })
-    )
+    return this.mutate(scope, (id) => this.apiOf(scope).move(id, path, to))
   }
 
   /** What the folder at [path] holds, for the confirmation shown before it is deleted. Changes nothing. */
@@ -851,12 +1049,9 @@ export class ExchangeStateService {
     scope: ExchangeScope,
     path: string
   ): Promise<{ success: boolean; files?: number; directories?: number; error?: string }> {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const id = isCase ? this.caseId : this.namespaceId
+    const id = this.idOf(scope)
     if (!id) return Promise.resolve({ success: false, error: 'No active scope' })
-    const summary$ = isCase
-      ? this.controller.getCaseFolderSummaryExchange(id, path)
-      : this.controller.getNamespaceFolderSummaryExchange(id, path)
+    const summary$ = this.apiOf(scope).folderSummary(id, path)
     return new Promise((resolve) => {
       summary$.subscribe({
         next: (summary) => resolve({ success: true, files: summary.files, directories: summary.directories }),
@@ -867,11 +1062,7 @@ export class ExchangeStateService {
 
   /** Delete the folder at [path] and everything in it. The caller has confirmed it with the user. */
   deleteFolder(scope: ExchangeScope, path: string): Promise<ExchangeMutationResult> {
-    return this.mutate(scope, (id) =>
-      scope === ExchangeFileEntryScopeEnum.CASE
-        ? this.controller.deleteCaseFolderExchange(id, path)
-        : this.controller.deleteNamespaceFolderExchange(id, path)
-    )
+    return this.mutate(scope, (id) => this.apiOf(scope).deleteFolder(id, path))
   }
 
   /**
@@ -879,16 +1070,12 @@ export class ExchangeStateService {
    * must not refresh another case.
    */
   private mutate(scope: ExchangeScope, call: (id: string) => Observable<unknown>): Promise<ExchangeMutationResult> {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const id = isCase ? this.caseId : this.namespaceId
+    const id = this.idOf(scope)
     if (!id) return Promise.resolve({ success: false, error: 'No active scope' })
     return new Promise((resolve) => {
       call(id).subscribe({
         next: () => {
-          if (id === (isCase ? this.caseId : this.namespaceId)) {
-            if (isCase) this.refreshCase()
-            else this.refreshNamespace()
-          }
+          if (id === this.idOf(scope)) this.refreshScope(scope)
           resolve({ success: true })
         },
         error: (err: MutationError) => resolve({ success: false, error: this.mutationErrorMessage(err) }),
@@ -929,19 +1116,13 @@ export class ExchangeStateService {
   }
 
   async deleteFile(scope: ExchangeScope, path: string): Promise<{ success: boolean; error?: string }> {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const id = isCase ? this.caseId : this.namespaceId
+    const id = this.idOf(scope)
     if (!id) return { success: false, error: 'No active scope' }
-    const delete$ = isCase
-      ? this.controller.deleteCaseFileExchange(id, path)
-      : this.controller.deleteNamespaceFileExchange(id, path)
+    const delete$ = this.apiOf(scope).deleteFile(id, path)
     return new Promise((resolve) => {
       delete$.subscribe({
         next: () => {
-          if (id === (isCase ? this.caseId : this.namespaceId)) {
-            if (isCase) this.refreshCase()
-            else this.refreshNamespace()
-          }
+          if (id === this.idOf(scope)) this.refreshScope(scope)
           resolve({ success: true })
         },
         error: (err: { message?: string }) => resolve({ success: false, error: err?.message ?? 'Delete failed' }),
@@ -962,21 +1143,15 @@ export class ExchangeStateService {
     content: string,
     etag?: string
   ): Promise<{ success: boolean; etag?: string; conflict?: boolean; error?: string }> {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const id = isCase ? this.caseId : this.namespaceId
+    const id = this.idOf(scope)
     if (!id) return { success: false, error: 'No active scope' }
     const body = { path, content, ...(etag ? { etag } : {}) }
-    const update$ = isCase
-      ? this.controller.updateCaseFileContentExchange(id, body)
-      : this.controller.updateNamespaceFileContentExchange(id, body)
+    const update$ = this.apiOf(scope).updateContent(id, body)
     return new Promise((resolve) => {
       update$.subscribe({
         next: (saved) => {
           // Do not refresh another scope instance if the user navigated away meanwhile.
-          if (id === (isCase ? this.caseId : this.namespaceId)) {
-            if (isCase) this.refreshCase()
-            else this.refreshNamespace()
-          }
+          if (id === this.idOf(scope)) this.refreshScope(scope)
           resolve({ success: true, etag: saved.etag })
         },
         error: (err: { status?: number; message?: string; error?: { message?: string } }) =>
@@ -999,8 +1174,7 @@ export class ExchangeStateService {
 
   // ── Download ──────────────────────────────────────────────────────────────────
   downloadFile(scope: ExchangeScope, path: string): Promise<{ success: boolean; error?: string }> {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const id = isCase ? this.caseId : this.namespaceId
+    const id = this.idOf(scope)
     if (!id) return Promise.resolve({ success: false, error: 'No active scope' })
     return this.downloadFrom(scope, id, path)
   }
@@ -1027,18 +1201,13 @@ export class ExchangeStateService {
    * Returns the count of files that failed so the caller can surface a single summary error.
    */
   async downloadAll(scope: ExchangeScope): Promise<{ success: boolean; failedCount: number; error?: string }> {
-    const isCase = scope === ExchangeFileEntryScopeEnum.CASE
-    const id = isCase ? this.caseId : this.namespaceId
+    const id = this.idOf(scope)
     if (!id) return { success: false, failedCount: 1, error: 'No active scope' }
     // Download-all retains the recursive manifest contract; browsing is only one directory.
     // Capture the scope id for the entire operation, even if the user navigates meanwhile.
     let manifest
     try {
-      manifest = await firstValueFrom(
-        isCase
-          ? this.controller.getCaseFilesManifestExchange(id)
-          : this.controller.getNamespaceFilesManifestExchange(id)
-      )
+      manifest = await firstValueFrom(this.apiOf(scope).manifest(id))
     } catch {
       return { success: false, failedCount: 1, error: 'Could not list all files. No complete download was performed.' }
     }

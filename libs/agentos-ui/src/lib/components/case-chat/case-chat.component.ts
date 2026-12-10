@@ -2232,6 +2232,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
               this.exchangeState.refreshCase()
             } else if (mutatedScope === 'namespace') {
               this.exchangeState.refreshNamespace()
+            } else if (mutatedScope === 'project') {
+              this.exchangeState.refreshProject()
             } else if (mutatedScope === 'both') {
               this.exchangeState.refreshManifest()
             }

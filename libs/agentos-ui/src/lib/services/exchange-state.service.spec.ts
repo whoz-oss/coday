@@ -6,6 +6,8 @@ import {
   ExchangeDirectoryListing,
   ExchangeDirectoryListingCapabilityEnum,
   ExchangeFileEntryScopeEnum,
+  PROJECT_SCOPE,
+  ProjectExchangeApiService,
 } from '@whoz-oss/agentos-api-client'
 import { firstValueFrom, of, Subject, throwError } from 'rxjs'
 import { ExchangeStateService, joinEntryPath, parentEntryPath, validateEntryName } from './exchange-state.service'
@@ -1405,6 +1407,262 @@ describe('ExchangeStateService', () => {
       controller.getCaseFilesManifestExchange.mockReturnValue(throwError(() => ({ status: 403 })))
       expect((await service.downloadAll(ExchangeFileEntryScopeEnum.CASE)).success).toBe(false)
       expect(controller.downloadCaseFileExchange).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('project files, the third scope (#2121)', () => {
+    let projectApi: Record<
+      | 'browse'
+      | 'manifest'
+      | 'content'
+      | 'download'
+      | 'upload'
+      | 'createFolder'
+      | 'move'
+      | 'folderSummary'
+      | 'deleteFolder'
+      | 'deleteFile'
+      | 'updateContent',
+      jest.Mock
+    >
+    const projectFile: ExchangeDirectoryEntry = {
+      path: 'MEMORY.md',
+      name: 'MEMORY.md',
+      size: 5,
+      lastModified: '2026-01-03T00:00:00Z',
+      directory: false,
+    }
+
+    beforeEach(() => {
+      projectApi = {
+        browse: jest
+          .fn()
+          .mockReturnValue(of(listing(ExchangeDirectoryListingCapabilityEnum.READ_WRITE, [projectFile]))),
+        manifest: jest.fn(),
+        content: jest.fn(),
+        download: jest.fn(),
+        upload: jest.fn(),
+        createFolder: jest.fn(),
+        move: jest.fn(),
+        folderSummary: jest.fn(),
+        deleteFolder: jest.fn(),
+        deleteFile: jest.fn(),
+        updateContent: jest.fn(),
+      }
+      TestBed.resetTestingModule()
+      TestBed.configureTestingModule({
+        providers: [
+          ExchangeStateService,
+          { provide: ExchangeControllerService, useValue: controller },
+          { provide: CaseWorkspaceService, useValue: workspaces },
+          { provide: ProjectExchangeApiService, useValue: projectApi },
+        ],
+      })
+      service = TestBed.inject(ExchangeStateService)
+    })
+
+    it('has no project section until a project is selected', () => {
+      init()
+
+      expect(service.projectSectionVisible()).toBe(false)
+      expect(projectApi.browse).not.toHaveBeenCalled()
+    })
+
+    it('lists the files of the project, with the capability the server computed', () => {
+      init()
+      service.selectProject('p-1')
+
+      expect(projectApi.browse).toHaveBeenCalledWith('p-1', '', 0, undefined, 'NAME')
+      expect(service.projectSectionVisible()).toBe(true)
+      expect(service.projectFiles().map((file) => file.path)).toEqual(['MEMORY.md'])
+      expect(service.canWriteProject()).toBe(true)
+      expect(service.projectFileCount()).toBe(1)
+    })
+
+    it('does not touch the case and namespace calls', () => {
+      init()
+      controller.browseCaseFilesExchange.mockClear()
+      controller.browseNamespaceFilesExchange.mockClear()
+
+      service.selectProject('p-1')
+
+      expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+      expect(controller.browseNamespaceFilesExchange).not.toHaveBeenCalled()
+    })
+
+    it('hides the section when the server refuses the project (403/404)', () => {
+      projectApi.browse.mockReturnValue(throwError(() => ({ status: 404 })))
+      init()
+      service.selectProject('p-1')
+
+      expect(service.projectStatus()).toBe('forbidden')
+      expect(service.projectSectionVisible()).toBe(false)
+      expect(service.canWriteProject()).toBe(false)
+    })
+
+    it('is read-only for a member who cannot contribute: capability READ', () => {
+      projectApi.browse.mockReturnValue(of(listing(ExchangeDirectoryListingCapabilityEnum.READ, [projectFile])))
+      init()
+      service.selectProject('p-1')
+
+      expect(service.canWriteProject()).toBe(false)
+      expect(service.projectSectionVisible()).toBe(true)
+    })
+
+    it('forgets the project and its files when none is selected any more', () => {
+      init()
+      service.selectProject('p-1')
+      service.selectProject(null)
+
+      expect(service.projectSectionVisible()).toBe(false)
+      expect(service.projectId()).toBeNull()
+    })
+
+    it('starts at the root of another project, never showing the previous one', () => {
+      init()
+      service.selectProject('p-1')
+      service.browseProject('docs')
+      projectApi.browse.mockClear()
+
+      service.selectProject('p-2')
+
+      expect(projectApi.browse).toHaveBeenCalledWith('p-2', '', 0, undefined, 'NAME')
+      expect(service.projectBrowsePath()).toBe('')
+    })
+
+    it('selecting the project already in view reloads nothing', () => {
+      init()
+      service.selectProject('p-1')
+      projectApi.browse.mockClear()
+
+      service.selectProject('p-1')
+
+      expect(projectApi.browse).not.toHaveBeenCalled()
+    })
+
+    it('browses a folder of the project', () => {
+      init()
+      service.selectProject('p-1')
+      service.browseProject('/docs/')
+
+      expect(projectApi.browse).toHaveBeenLastCalledWith('p-1', 'docs', 0, undefined, 'NAME')
+      expect(service.currentDirectory(PROJECT_SCOPE)).toBe('docs')
+    })
+
+    it('uploads into the folder being browsed, then reloads the project only', async () => {
+      init()
+      service.selectProject('p-1')
+      service.browseProject('docs')
+      projectApi.upload.mockReturnValue(of({}))
+      projectApi.browse.mockClear()
+      controller.browseCaseFilesExchange.mockClear()
+
+      const result = await service.uploadFile(PROJECT_SCOPE, new File(['x'], 'a.md'))
+
+      expect(result.success).toBe(true)
+      expect(projectApi.upload).toHaveBeenCalledWith('p-1', expect.any(File), 'docs')
+      expect(projectApi.browse).toHaveBeenCalled()
+      expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+      expect(service.projectUploading()).toBe(false)
+    })
+
+    it('refuses a write while no project is in view', async () => {
+      init()
+
+      const result = await service.uploadFile(PROJECT_SCOPE, new File(['x'], 'a.md'))
+
+      expect(result).toEqual({ success: false, error: 'No active scope' })
+      expect(projectApi.upload).not.toHaveBeenCalled()
+    })
+
+    it('creates, renames, moves and deletes through the project calls', async () => {
+      init()
+      service.selectProject('p-1')
+      for (const call of ['createFolder', 'move', 'deleteFolder', 'deleteFile'] as const) {
+        projectApi[call].mockReturnValue(of({}))
+      }
+
+      expect((await service.createFolder(PROJECT_SCOPE, 'notes')).success).toBe(true)
+      expect(projectApi.createFolder).toHaveBeenCalledWith('p-1', 'notes')
+
+      expect((await service.rename(PROJECT_SCOPE, 'docs/a.md', 'b.md')).success).toBe(true)
+      expect(projectApi.move).toHaveBeenLastCalledWith('p-1', 'docs/a.md', 'docs/b.md')
+
+      expect((await service.move(PROJECT_SCOPE, 'docs/a.md', 'archive')).success).toBe(true)
+      expect(projectApi.move).toHaveBeenLastCalledWith('p-1', 'docs/a.md', 'archive/a.md')
+
+      expect((await service.deleteFolder(PROJECT_SCOPE, 'old')).success).toBe(true)
+      expect(projectApi.deleteFolder).toHaveBeenCalledWith('p-1', 'old')
+
+      expect((await service.deleteFile(PROJECT_SCOPE, 'a.md')).success).toBe(true)
+      expect(projectApi.deleteFile).toHaveBeenCalledWith('p-1', 'a.md')
+    })
+
+    it('reports a conflict on a rename like the other scopes', async () => {
+      init()
+      service.selectProject('p-1')
+      projectApi.move.mockReturnValue(throwError(() => ({ status: 409 })))
+
+      const result = await service.rename(PROJECT_SCOPE, 'a.md', 'b.md')
+
+      expect(result).toEqual({ success: false, error: 'An item with this name already exists.' })
+    })
+
+    it('reads and saves the content of a project file, with its etag', async () => {
+      init()
+      service.selectProject('p-1')
+      projectApi.content.mockReturnValue(of({ path: 'MEMORY.md', content: 'x' }))
+      projectApi.updateContent.mockReturnValue(of({ etag: 'e2' }))
+
+      expect((await firstValueFrom(service.getContent(PROJECT_SCOPE, 'MEMORY.md'))).content).toBe('x')
+      const saved = await service.saveContent(PROJECT_SCOPE, 'MEMORY.md', 'y', 'e1')
+
+      expect(saved).toEqual({ success: true, etag: 'e2' })
+      expect(projectApi.updateContent).toHaveBeenCalledWith('p-1', { path: 'MEMORY.md', content: 'y', etag: 'e1' })
+    })
+
+    it('downloads a project file as a blob, wherever the state points at that moment', async () => {
+      projectApi.download.mockReturnValue(of(new Blob(['x'])))
+
+      const blob = await firstValueFrom(service.getBlobIn(PROJECT_SCOPE, 'p-9', 'img.png'))
+
+      expect(blob).toBeInstanceOf(Blob)
+      expect(projectApi.download).toHaveBeenCalledWith('p-9', 'img.png')
+    })
+
+    it('caches the recursive manifest of the project apart from the other scopes', async () => {
+      init()
+      service.selectProject('p-1')
+      projectApi.manifest.mockReturnValue(of({ capability: 'READ_WRITE', files: [{ path: 'deep/a.md' }] }))
+
+      const first = await firstValueFrom(service.fileManifest(PROJECT_SCOPE))
+      await firstValueFrom(service.fileManifest(PROJECT_SCOPE))
+
+      expect(first.map((f) => f.path)).toEqual(['deep/a.md'])
+      expect(projectApi.manifest).toHaveBeenCalledTimes(1)
+      expect(controller.getCaseFilesManifestExchange).not.toHaveBeenCalled()
+    })
+
+    it('keeps its own order, stored apart from the other scopes', () => {
+      init()
+      service.selectProject('p-1')
+
+      service.setSort(PROJECT_SCOPE, 'MODIFIED')
+
+      expect(service.projectSort()).toBe('MODIFIED')
+      expect(service.caseSort()).toBe('NAME')
+      expect(projectApi.browse).toHaveBeenLastCalledWith('p-1', '', 0, undefined, 'MODIFIED')
+      expect(JSON.parse(localStorage.getItem('agentos.exchange.sort') ?? '{}')).toEqual({ PROJECT: 'MODIFIED' })
+    })
+
+    it('clear() drops the project too', () => {
+      init()
+      service.selectProject('p-1')
+
+      service.clear()
+
+      expect(service.projectId()).toBeNull()
+      expect(service.projectSectionVisible()).toBe(false)
     })
   })
 })

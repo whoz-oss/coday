@@ -1,4 +1,4 @@
-import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
+import { ExchangeFileEntryScopeEnum, PROJECT_SCOPE } from '@whoz-oss/agentos-api-client'
 import { ToolCall } from './case-chat.models'
 import { writtenExchangeFiles, writtenFilesOfCalls } from './exchange-written-files'
 
@@ -10,6 +10,19 @@ function edits(...paths: string[]): string {
 }
 
 describe('writtenExchangeFiles', () => {
+  it('reads the project scope from the project prefix, MEMORY.md included (#2121)', () => {
+    expect(writtenExchangeFiles('project-exchange__editFiles', edits('MEMORY.md'), true)).toEqual([
+      { scope: PROJECT_SCOPE, path: 'MEMORY.md' },
+    ])
+  })
+
+  it('reads the project as the destination scope of a transfer', () => {
+    const args = JSON.stringify({ from: 'a.md', fromScope: 'namespace', to: 'MEMORY.md', toScope: 'project' })
+    expect(writtenExchangeFiles('exchange__transferFile', args, true)).toEqual([
+      { scope: PROJECT_SCOPE, path: 'MEMORY.md' },
+    ])
+  })
+
   it('reads the path of every edit, write and patch alike, in the case scope', () => {
     const args = JSON.stringify({
       edits: [
