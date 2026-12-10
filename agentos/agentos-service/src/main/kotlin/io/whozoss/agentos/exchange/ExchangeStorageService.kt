@@ -116,6 +116,17 @@ class ExchangeStorageService(
     fun defaultNamespaceRoot(namespaceId: UUID): Path = namespaceDirectory(namespaceId).resolve("shared")
 
     /**
+     * Root holding the files shared by the members of [projectId], a project of [namespaceId]:
+     * `<mountRoot>/<namespaceId>/projects/<projectId>/shared`. It lives under [namespaceDirectory], so it never follows
+     * [io.whozoss.agentos.namespace.Namespace.sharedExchangePath], and it is disjoint from the namespace shared root and
+     * from the case roots. The project memory is `MEMORY.md` at its root. Created by the first writer or grant.
+     */
+    fun projectRoot(
+        namespaceId: UUID,
+        projectId: UUID,
+    ): Path = namespaceDirectory(namespaceId).resolve("projects").resolve(projectId.toString()).resolve("shared")
+
+    /**
      * Root holding files shared across [namespaceId]: the directory its super-admin configured as
      * [io.whozoss.agentos.namespace.Namespace.sharedExchangePath] when there is one, else
      * [defaultNamespaceRoot].
@@ -300,6 +311,7 @@ class ExchangeStorageService(
      * @throws InvalidExchangePathException if a path escapes its root or reaches a reserved entry.
      * @throws NoSuchFileException if the source does not exist or is not a regular file (a link included).
      * @throws FileExistsException if the target already exists.
+     * @param scope scope reported by the returned entry: the scope of [targetRoot]. [ExchangeScope.CASE] by default.
      * @return metadata of the new file.
      */
     fun copyFile(
@@ -307,6 +319,7 @@ class ExchangeStorageService(
         sourcePath: String,
         targetRoot: Path,
         targetPath: String,
+        scope: ExchangeScope = ExchangeScope.CASE,
     ): ExchangeFileEntry {
         val source = resolveWithin(sourceRoot, sourcePath)
         if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) throw NoSuchFileException(sourcePath)
@@ -319,7 +332,7 @@ class ExchangeStorageService(
             logger.warn(e) { "File '$targetPath' already exists" }
             throw FileExistsException("File already exists: $targetPath")
         }
-        return toEntry(targetRoot.toRealPath(), target, ExchangeScope.CASE)
+        return toEntry(targetRoot.toRealPath(), target, scope)
     }
 
     /**

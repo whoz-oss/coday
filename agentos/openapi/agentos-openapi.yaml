@@ -1271,6 +1271,29 @@ paths:
       summary: List my cases by namespace
       tags:
       - case-controller
+  /api/cases/by-project/{projectId}:
+    get:
+      description: "Every case of the project, sub-cases included."
+      operationId: listByProjectCase
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Case"
+          description: OK
+      summary: List the cases of a project
+      tags:
+      - case-controller
   /api/cases/by-user/external/{externalId}:
     get:
       description: "GET /api/cases/by-user/external/{externalId} — list cases for\
@@ -2038,6 +2061,62 @@ paths:
       summary: Delete a message
       tags:
       - case-controller
+  /api/cases/{caseId}/move:
+    post:
+      description: "Moves a root case and its sub-cases to a project of its namespace,\
+        \ or back to the namespace level (targetProjectId null). Namespace administrators\
+        \ only; refused while the case is running."
+      operationId: moveCaseMove
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaseMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+          description: OK
+      summary: Move a case
+      tags:
+      - case-move-controller
+  /api/cases/{caseId}/move/preview:
+    post:
+      description: Warnings and the members who would lose access. Changes nothing.
+      operationId: previewCaseMove
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaseMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CaseMovePreview"
+          description: OK
+      summary: Preview the move of a case
+      tags:
+      - case-move-controller
   /api/cases/{caseId}/read:
     post:
       description: "POST /api/cases/{caseId}/read — record that the current user has\
@@ -2691,6 +2770,48 @@ paths:
       summary: Star a case
       tags:
       - case-controller
+  /api/exchange/file-moves:
+    post:
+      description: "Create-only: copies the file, then removes the source. A 409 means\
+        \ the target exists."
+      operationId: moveExchangeFileMove
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFileMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileEntry"
+          description: OK
+      summary: Move a file between the namespace files and project files
+      tags:
+      - exchange-file-move-controller
+  /api/exchange/file-moves/preview:
+    post:
+      description: Lists the cases of the source scope that may reference the file.
+        Changes nothing.
+      operationId: previewExchangeFileMove
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFileMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileMovePreview"
+          description: OK
+      summary: Preview the move of a file
+      tags:
+      - exchange-file-move-controller
   /api/feedbacks:
     post:
       operationId: createFeedback
@@ -4277,6 +4398,507 @@ paths:
           description: OK
       tags:
       - plugin-controller
+  /api/projects:
+    get:
+      operationId: listByNamespaceProject
+      parameters:
+      - in: query
+        name: namespaceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProjectListItem"
+          description: OK
+      tags:
+      - project-controller
+    post:
+      operationId: createProject
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectCreateRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: Created
+      tags:
+      - project-controller
+  /api/projects/mine:
+    get:
+      operationId: listMineProject
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MyProjectItem"
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{entityId}/guest-candidates:
+    get:
+      operationId: searchGuestCandidatesProjectMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: query
+        required: false
+        schema:
+          type: string
+          default: ""
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaseGuestCandidate"
+          description: OK
+      tags:
+      - project-membership-controller
+  /api/projects/{entityId}/guests:
+    post:
+      operationId: inviteGuestProjectMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectGuestInviteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MemberItem"
+          description: OK
+      tags:
+      - project-membership-controller
+  /api/projects/{entityId}/members:
+    get:
+      description: Returns all users holding a direct ADMIN or MEMBER relation on
+        the entity.
+      operationId: getMembersProjectMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MemberItem"
+          description: OK
+      summary: List members
+      tags:
+      - project-membership-controller
+    patch:
+      description: "Delta update: add, change role, or revoke users. Users absent\
+        \ from the list are untouched."
+      operationId: updateMembersProjectMembership
+      parameters:
+      - in: path
+        name: entityId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/UserMembershipRole"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MemberItem"
+          description: OK
+      summary: Update members
+      tags:
+      - project-membership-controller
+  /api/projects/{id}:
+    get:
+      operationId: getByIdProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: OK
+      tags:
+      - project-controller
+    put:
+      operationId: updateProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{projectId}/files:
+    delete:
+      operationId: deleteProjectFileProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDeleteResponse"
+          description: OK
+      tags:
+      - project-exchange-controller
+    post:
+      operationId: uploadProjectFileProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Folder to upload into; the scope root when blank.
+        in: query
+        name: path
+        required: false
+        schema:
+          type: string
+          default: ""
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+              - file
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileEntry"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/files/content:
+    get:
+      operationId: getProjectFileContentProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileContent"
+          description: OK
+      tags:
+      - project-exchange-controller
+    put:
+      operationId: updateProjectFileContentProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFileUpdateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFileContent"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/files/directory:
+    get:
+      operationId: browseProjectFilesProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: false
+        schema:
+          type: string
+          default: ""
+      - in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
+      - in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 200
+      - in: query
+        name: sort
+        required: false
+        schema:
+          type: string
+          default: NAME
+          enum:
+          - NAME
+          - MODIFIED
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryListing"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/files/download:
+    get:
+      operationId: downloadProjectFileProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: byte
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/files/manifest:
+    get:
+      operationId: getProjectFilesManifestProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeManifest"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/files/move:
+    post:
+      operationId: moveProjectFileProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeMoveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/folders:
+    delete:
+      operationId: deleteProjectFolderProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDeleteResponse"
+          description: OK
+      tags:
+      - project-exchange-controller
+    post:
+      operationId: createProjectFolderProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExchangeFolderCreateRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeDirectoryEntry"
+          description: OK
+      tags:
+      - project-exchange-controller
+  /api/projects/{projectId}/folders/summary:
+    get:
+      operationId: getProjectFolderSummaryProjectExchange
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExchangeFolderSummary"
+          description: OK
+      tags:
+      - project-exchange-controller
   /api/prompts:
     post:
       description: |-
@@ -6328,6 +6950,12 @@ components:
         parentCaseId:
           type: string
           format: uuid
+        projectId:
+          type: string
+          format: uuid
+          description: "Project the case belongs to, null for a namespace-level case.\
+            \ Accepted on create only (a sub-case takes its parent's); changed afterwards\
+            \ through POST /api/cases/{id}/move only."
         readAt:
           type: string
           format: date-time
@@ -6508,6 +7136,44 @@ components:
       properties:
         modelName:
           type: string
+    CaseMovePreview:
+      type: object
+      properties:
+        keptAsCaseGuests:
+          type: array
+          description: Direct members of the case who hold no role on the namespace
+            and would stay as case guests.
+          items:
+            $ref: "#/components/schemas/MemberItem"
+        losingAccess:
+          type: array
+          description: Direct members of the case who would lose their access to it.
+          items:
+            $ref: "#/components/schemas/MemberItem"
+        sourceProjectId:
+          type: string
+          format: uuid
+        targetProjectId:
+          type: string
+          format: uuid
+        warnings:
+          type: array
+          description: "Warnings to show before the move, such as references that\
+            \ may break."
+          items:
+            type: string
+      required:
+      - keptAsCaseGuests
+      - losingAccess
+      - warnings
+    CaseMoveRequest:
+      type: object
+      properties:
+        targetProjectId:
+          type: string
+          format: uuid
+          description: "Destination project of the case, or null for the namespace\
+            \ level."
     CaseReasoningEffortRequest:
       type: object
       properties:
@@ -7443,6 +8109,7 @@ components:
           enum:
           - CASE
           - NAMESPACE
+          - PROJECT
         size:
           type: integer
           format: int64
@@ -7453,6 +8120,33 @@ components:
       - path
       - scope
       - size
+    ExchangeFileMovePreview:
+      type: object
+      properties:
+        referencingCaseCount:
+          type: integer
+          format: int32
+        referencingCases:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReferencingCase"
+        truncated:
+          type: boolean
+          description: True when more cases reference the file than the ones listed.
+      required:
+      - referencingCaseCount
+      - referencingCases
+      - truncated
+    ExchangeFileMoveRequest:
+      type: object
+      properties:
+        source:
+          $ref: "#/components/schemas/ExchangeLocation"
+        target:
+          $ref: "#/components/schemas/ExchangeLocation"
+      required:
+      - source
+      - target
     ExchangeFileUpdateRequest:
       type: object
       properties:
@@ -7509,6 +8203,29 @@ components:
       - base
       - deletions
       - files
+    ExchangeLocation:
+      type: object
+      properties:
+        ownerId:
+          type: string
+          format: uuid
+          description: "The namespace id for the NAMESPACE scope, the project id for\
+            \ the PROJECT scope."
+        path:
+          type: string
+          description: "Path of the file in the scope. May be blank on the target:\
+            \ the source path is then kept."
+        scope:
+          type: string
+          description: NAMESPACE or PROJECT (CASE is refused).
+          enum:
+          - CASE
+          - NAMESPACE
+          - PROJECT
+      required:
+      - ownerId
+      - path
+      - scope
     ExchangeManifest:
       type: object
       description: Files in an exchange scope plus the caller's capability.
@@ -7987,6 +8704,38 @@ components:
           format: double
       required:
       - isEmpty
+    MyProjectItem:
+      type: object
+      properties:
+        description:
+          type: string
+        guest:
+          type: boolean
+          description: True when the caller holds no role on the namespace of the
+            project.
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        namespaceId:
+          type: string
+          format: uuid
+        namespaceName:
+          type: string
+        role:
+          type: string
+          description: The caller's direct role on the project.
+          enum:
+          - ADMIN
+          - MEMBER
+      required:
+      - guest
+      - id
+      - name
+      - namespaceId
+      - namespaceName
+      - role
     Namespace:
       type: object
       properties:
@@ -8882,6 +9631,119 @@ components:
       required:
       - message
       - success
+    Project:
+      type: object
+      properties:
+        canAdminister:
+          type: boolean
+          description: True when the caller can edit the project and manage its members.
+        canContribute:
+          type: boolean
+          description: True when the caller can create cases and write files in the
+            project (a member who is not a guest).
+        created:
+          type: string
+          format: date-time
+        description:
+          type: string
+        guest:
+          type: boolean
+          description: "True when the caller is a guest of the project: a member with\
+            \ no role on the namespace."
+        id:
+          type: string
+          format: uuid
+        modified:
+          type: string
+          format: date-time
+        name:
+          type: string
+        namespaceId:
+          type: string
+          format: uuid
+        role:
+          type: string
+          description: "The caller's effective role on the project: ADMIN (project\
+            \ admin, namespace admin or super-admin), MEMBER or null."
+          enum:
+          - ADMIN
+          - MEMBER
+      required:
+      - id
+      - name
+      - namespaceId
+    ProjectCreateRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          description: "Optional, at most 1000 characters."
+        name:
+          type: string
+          description: "Required, trimmed, 1 to 100 characters, unique in the namespace\
+            \ (case-insensitive)."
+        namespaceId:
+          type: string
+          format: uuid
+      required:
+      - name
+      - namespaceId
+    ProjectGuestInviteRequest:
+      type: object
+      properties:
+        acknowledgedRisk:
+          type: boolean
+          description: "Must be true: the caller acknowledges that the guest can read\
+            \ every case and every file of the project, including anything the agents\
+            \ took from the namespace files and wrote there."
+        externalId:
+          type: string
+          description: "External id of the user to invite, usually their email. The\
+            \ user must already exist."
+      required:
+      - acknowledgedRisk
+      - externalId
+    ProjectListItem:
+      type: object
+      properties:
+        accessible:
+          type: boolean
+          description: "True when the caller can read the content of the project (cases,\
+            \ files)."
+        description:
+          type: string
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        namespaceId:
+          type: string
+          format: uuid
+        role:
+          type: string
+          description: "The caller's effective role on the project, or null when the\
+            \ caller has none."
+          enum:
+          - ADMIN
+          - MEMBER
+      required:
+      - accessible
+      - id
+      - name
+      - namespaceId
+    ProjectUpdateRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          description: "Optional, at most 1000 characters."
+        name:
+          type: string
+          description: "Required, trimmed, 1 to 100 characters, unique in the namespace\
+            \ (case-insensitive)."
+      required:
+      - name
     Prompt:
       type: object
       properties:
@@ -9154,6 +10016,20 @@ components:
       - interval
       - timeUtc
       - unit
+    ReferencingCase:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        title:
+          type: string
+      required:
+      - id
+      - title
     RewindCaseRequest:
       type: object
       properties:

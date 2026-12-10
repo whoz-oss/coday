@@ -70,6 +70,11 @@ open class Neo4jCaseRepository(
                 namespaceId = namespaceId.toString(),
             ).map { it.toDomain() }
 
+    override fun findByProject(projectId: UUID): List<Case> =
+        caseNodeNeo4jRepository
+            .findActiveByProjectId(projectId.toString())
+            .map { it.toDomain() }
+
     override fun delete(id: UUID): Boolean =
         findByIds(listOf(id))
             .firstOrNull()

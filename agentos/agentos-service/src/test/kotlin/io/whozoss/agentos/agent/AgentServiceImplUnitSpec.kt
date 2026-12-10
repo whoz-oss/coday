@@ -117,6 +117,8 @@ class AgentServiceImplUnitSpec : StringSpec() {
     private val exchangeStorageService: ExchangeStorageService = mockk(relaxed = true)
     private val exchangeCapabilityService: ExchangeCapabilityService = mockk(relaxed = true)
 
+    // Strict on purpose: only the tests about the project scope declare what it answers.
+    private val projectAccessPolicy: io.whozoss.agentos.project.ProjectAccessPolicy = mockk()
     // Default resolution, which a test can replace with a directory owned by another case.
     private var sharedRoot: ResolvedExchangeRoot? = null
     private val defaultRootResolver = DefaultExchangeRootResolver(exchangeStorageService)
@@ -163,6 +165,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
             limitsConfig = LimitsConfigProperties(),
             exchangeRootResolver = exchangeRootResolver,
             loopWorkflowRunnerService = mockk(relaxed = true),
+            projectAccessPolicy = projectAccessPolicy,
         )
 
     private val namespaceId: UUID = UUID.randomUUID()
@@ -310,6 +313,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         // Both exchange scopes are denied unless a test says otherwise, mirroring the shipped defaults.
         every { exchangeToolGrantService.resolveCaseGrant(any()) } returns null
         every { exchangeToolGrantService.resolveNamespaceGrant(any()) } returns null
+        every { exchangeToolGrantService.resolveProjectGrant(any()) } returns null
         every { exchangeToolGrantService.grantTools(any(), any(), any(), any(), any(), any()) } returns emptyList()
         every { exchangeToolGrantService.transferDenyPatterns() } returns listOf("*.key")
 
@@ -871,6 +875,102 @@ class AgentServiceImplUnitSpec : StringSpec() {
                     ExchangeScopeGuidance.CASE_TOOL_GUIDANCE,
                 )
             }
+        }
+
+        // -------------------------------------------------------------------------
+        // The project scope: granted only to a run of a project case whose user reads the project.
+        // -------------------------------------------------------------------------
+
+        /**
+         * Runs an agent granted the case and project scopes, in a case of project [projectId] when it is not null.
+         * [reads] and [contributes] are what the policy answers for the invoking user. Returns the agent.
+         */
+        suspend fun agentInProject(
+            name: String,
+            projectId: UUID?,
+            reads: Boolean = true,
+            contributes: Boolean = true,
+        ): AgentSimple {
+            val memberId = UUID.randomUUID()
+            every { exchangeToolGrantService.resolveCaseGrant(any()) } returns ExchangeGrant(allowedTools = null)
+            every { exchangeToolGrantService.resolveProjectGrant(any()) } returns ExchangeGrant(allowedTools = null)
+            every { exchangeStorageService.caseRoot(namespaceId, caseId, any()) } returns Path.of("/tmp/proj-case")
+            projectId?.let {
+                every { exchangeStorageService.projectRoot(namespaceId, it) } returns Path.of("/tmp/proj-root")
+                every { projectAccessPolicy.canRead(memberId, it) } returns reads
+                every { projectAccessPolicy.canContribute(memberId, it) } returns contributes
+            }
+            val config =
+                agentConfig(name = name, modelName = "sonnet").copy(
+                    integrations = mapOf("CASE_FILE_EXCHANGE" to null, "PROJECT_FILE_EXCHANGE" to null),
+                )
+            every {
+                agentConfigService.findDeployedByNamespaceIdAndUserIdAndName(namespaceId, memberId, name)
+            } returns listOf(config)
+            every { aiModelService.findAiModel(namespaceId, "sonnet") } returns modelConfig(alias = "sonnet")
+            every { aiProviderService.getById(aiProviderId) } returns providerConfig()
+            every { aiProviderService.resolveProvider(any(), any(), any()) } returns providerConfig()
+            every { chatClientProvider.getChatClient(any(), any(), any(), promptCacheTtl = any()) } returns mockk<ChatClient>(relaxed = true)
+
+            return agentService.findAgentByName(name, context.copy(userId = memberId, projectId = projectId)) as AgentSimple
+        }
+
+        "in a project case, a member gets the project scope, writable, and the block names the memory" {
+            val projectId = UUID.randomUUID()
+
+            val instructions = agentInProject("project-member-agent", projectId).instructions ?: ""
+
+            instructions shouldContain "## File scopes"
+            instructions shouldContain "`project-exchange__`"
+            instructions shouldContain "the project memory is `MEMORY.md` at the root of the `project-exchange` scope"
+            verify(exactly = 1) {
+                exchangeToolGrantService.grantTools(
+                    root = Path.of("/tmp/proj-root"),
+                    readOnly = false,
+                    configName = "project-exchange",
+                    allowedTools = null,
+                    toolContext = any(),
+                    scopeGuidance = ExchangeScopeGuidance.PROJECT_TOOL_GUIDANCE,
+                )
+            }
+        }
+
+        "a project reader who cannot contribute gets the project scope read-only" {
+            val projectId = UUID.randomUUID()
+
+            val instructions = agentInProject("project-reader-agent", projectId, contributes = false).instructions ?: ""
+
+            instructions shouldContain "The project scope is read-only for you"
+            verify(exactly = 1) {
+                exchangeToolGrantService.grantTools(
+                    root = Path.of("/tmp/proj-root"),
+                    readOnly = true,
+                    configName = "project-exchange",
+                    allowedTools = any(),
+                    toolContext = any(),
+                    scopeGuidance = any(),
+                )
+            }
+        }
+
+        "a user who does not read the project gets no project scope" {
+            val projectId = UUID.randomUUID()
+
+            val instructions = agentInProject("project-stranger-agent", projectId, reads = false).instructions ?: ""
+
+            instructions shouldNotContain "project-exchange"
+            verify(exactly = 0) {
+                exchangeToolGrantService.grantTools(any(), any(), "project-exchange", any(), any(), any())
+            }
+        }
+
+        "a namespace-level case gets no project scope, and no project permission is asked" {
+            val instructions = agentInProject("project-none-agent", projectId = null).instructions ?: ""
+
+            instructions shouldNotContain "project-exchange"
+            instructions shouldNotContain "## File scopes"
+            verify(exactly = 0) { projectAccessPolicy.canRead(any(), any()) }
+            verify(exactly = 0) { exchangeToolGrantService.resolveProjectGrant(any()) }
         }
 
         "namespace permissions are not queried when the namespace grant is denied" {

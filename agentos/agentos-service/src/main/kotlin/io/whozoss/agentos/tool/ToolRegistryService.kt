@@ -60,6 +60,7 @@ class ToolRegistryService(
                 .builtInDescriptors(
                     caseEnabledByDefault = exchangeToolsConfigProperties.caseEnabledByDefault,
                     namespaceEnabledByDefault = exchangeToolsConfigProperties.namespaceEnabledByDefault,
+                    projectEnabledByDefault = exchangeToolsConfigProperties.projectEnabledByDefault,
                 ).forEach(integrationTypeRegistry::registerBuiltIn)
         } else {
             logger.info { "File-plugin (FILE_ACCESS) not loaded — built-in exchange integration types not registered" }

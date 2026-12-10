@@ -35,6 +35,7 @@ import io.whozoss.agentos.metrics.ToolMetricsService
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.project.ProjectAccessPolicy
 import io.whozoss.agentos.redirect.RedirectToolPlugin
 import io.whozoss.agentos.redirect.globToRegex
 import io.whozoss.agentos.sdk.agent.Agent
@@ -109,6 +110,11 @@ class AgentServiceImpl(
     private val loopWorkflowRunnerService: LoopWorkflowRunnerService,
     /** The model, provider and effort an agent runs with; shared with the composer's effective settings. */
     private val agentModelResolver: AgentModelResolver = AgentModelResolver(aiModelService, aiProviderService),
+    /**
+     * Decides the project file scope of a run in a project case (read, contribute). Optional: a service built by
+     * hand without it never grants the project scope, which is what a run without a project gets anyway.
+     */
+    private val projectAccessPolicy: ProjectAccessPolicy? = null,
 ) : AgentService {
     /**
      * Resolves an agent by name for a given [context].
@@ -390,6 +396,7 @@ class AgentServiceImpl(
             ResolvedExchangeScopes(
                 case = resolveCaseScope(agentConfig.integrations, context),
                 namespace = resolveNamespaceScope(agentConfig.integrations, context),
+                project = resolveProjectScope(agentConfig.integrations, context),
             )
         val baseInstructions =
             buildInstructions(
@@ -403,6 +410,7 @@ class AgentServiceImpl(
                     ExchangeScopeGuidance.buildBlock(
                         case = exchangeScopes.case?.access,
                         namespace = exchangeScopes.namespace?.access,
+                        project = exchangeScopes.project?.access,
                     ),
             )
         val toolResolution =
@@ -1002,7 +1010,10 @@ class AgentServiceImpl(
     private data class ResolvedExchangeScopes(
         val case: ExchangeScope?,
         val namespace: ExchangeScope?,
-    )
+        val project: ExchangeScope? = null,
+    ) {
+        val granted: List<ExchangeScope> get() = listOfNotNull(case, project, namespace)
+    }
 
     /**
      * Builds the file-exchange tools of the scopes [scopes] already holds, and nothing else: who
@@ -1039,18 +1050,18 @@ class AgentServiceImpl(
         scopes: ResolvedExchangeScopes,
         toolContext: ToolContext,
     ): List<StandardTool<*>> {
-        // The per-tool sentence only makes sense when there are two surfaces to arbitrate between,
-        // which is why both scopes are decided before either is granted. An agent that ends up with
+        // The per-tool sentence only makes sense when there are at least two surfaces to arbitrate between,
+        // which is why every scope is decided before any is granted. An agent that ends up with
         // a single scope keeps the file-plugin's own descriptions byte for byte, and with them its
-        // cached prompt prefix -- the same both-scopes condition [ExchangeScopeGuidance.buildBlock]
-        // applies to the instructions block.
-        val bothGranted = scopes.case != null && scopes.namespace != null
-        val scopeTools = listOfNotNull(scopes.case, scopes.namespace).flatMap { grantScope(it, toolContext, bothGranted) }
+        // cached prompt prefix -- the same condition [ExchangeScopeGuidance.buildBlock] applies to the
+        // instructions block. A run with only the case and namespace scopes is unchanged.
+        val severalGranted = scopes.granted.size >= 2
+        val scopeTools = scopes.granted.flatMap { grantScope(it, toolContext, severalGranted) }
         return scopeTools + listOfNotNull(transferTool(scopes))
     }
 
     /**
-     * The cross-scope transfer tool, only when both scopes are granted and at least one is writable.
+     * The cross-scope transfer tool, only when at least two scopes are granted and at least one is writable.
      *
      * A single scope has nothing to transfer to or from, so its tool set stays byte for byte what it was.
      * The writable set comes from [ExchangeScope.access], which already folds the invoking user's right and
@@ -1061,30 +1072,35 @@ class AgentServiceImpl(
     private fun transferTool(scopes: ResolvedExchangeScopes): ExchangeTransferTool? {
         val case = scopes.case
         val namespace = scopes.namespace
+        val project = scopes.project
+        val granted =
+            listOfNotNull(
+                case?.let { ExchangeTransferTool.Scope.CASE to it },
+                project?.let { ExchangeTransferTool.Scope.PROJECT to it },
+                namespace?.let { ExchangeTransferTool.Scope.NAMESPACE to it },
+            )
         val writable =
-            listOfNotNull(
-                case?.takeIf { it.access == ExchangeScopeGuidance.Access.READ_WRITE }?.let { ExchangeTransferTool.Scope.CASE },
-                namespace
-                    ?.takeIf { it.access == ExchangeScopeGuidance.Access.READ_WRITE }
-                    ?.let { ExchangeTransferTool.Scope.NAMESPACE },
-            ).toSet()
+            granted
+                .filter { (_, scope) -> scope.access == ExchangeScopeGuidance.Access.READ_WRITE }
+                .map { (name, _) -> name }
+                .toSet()
         val removable =
-            listOfNotNull(
-                case?.takeIf { it.canRemove(ExchangeTransferTool.Scope.CASE, writable) }?.let { ExchangeTransferTool.Scope.CASE },
-                namespace
-                    ?.takeIf { it.canRemove(ExchangeTransferTool.Scope.NAMESPACE, writable) }
-                    ?.let { ExchangeTransferTool.Scope.NAMESPACE },
-            ).toSet()
+            granted
+                .filter { (name, scope) -> scope.canRemove(name, writable) }
+                .map { (name, _) -> name }
+                .toSet()
         return when {
-            case == null || namespace == null || writable.isEmpty() -> null
+            granted.size < 2 || writable.isEmpty() -> null
             else ->
                 ExchangeTransferTool(
-                    caseRoot = case.root,
-                    namespaceRoot = namespace.root,
+                    // A scope not granted has no root: the tool refuses it, it never falls back to another one.
+                    caseRoot = case?.root,
+                    namespaceRoot = namespace?.root,
                     writable = writable,
                     removable = removable,
                     exchangeStorageService = exchangeStorageService,
                     denyPatterns = exchangeToolGrantService.transferDenyPatterns(),
+                    projectRoot = project?.root,
                 )
         }
     }
@@ -1192,6 +1208,43 @@ class AgentServiceImpl(
                     userCanWrite = canWrite,
                     access = accessFor(canWrite, ExchangeIntegrationTypes.CASE_CONFIG_NAME, caseGrant),
                     toolGuidance = ExchangeScopeGuidance.CASE_TOOL_GUIDANCE,
+                )
+            }
+        }
+    }
+
+    /**
+     * The project scope of this run, or null when the agent was not granted it, the case belongs to no project, the
+     * run has no identified user, or that user does not read the project. A guest of the project never reaches
+     * here in practice (a guest never starts an agent turn), and would get it read-only: the write right is the
+     * right to contribute to the project, not the project ADMIN right, because a plain member writes the project
+     * memory. Fail-closed: a run without a [projectAccessPolicy] never gets the scope.
+     */
+    private fun resolveProjectScope(
+        integrations: Map<String, List<String>?>?,
+        context: AgentExecutionContext,
+    ): ExchangeScope? {
+        val policy = projectAccessPolicy
+        val projectId = context.projectId
+        val userId = context.userId
+        // The permission queries run only once every condition that is free holds.
+        val grant =
+            when {
+                policy == null || projectId == null || userId == null -> null
+                else -> exchangeToolGrantService.resolveProjectGrant(integrations)
+            }
+        return when {
+            grant == null || policy == null || projectId == null || userId == null -> null
+            !policy.canRead(userId, projectId) -> null
+            else -> {
+                val canWrite = policy.canContribute(userId, projectId)
+                ExchangeScope(
+                    root = exchangeStorageService.projectRoot(context.namespaceId, projectId),
+                    configName = ExchangeIntegrationTypes.PROJECT_CONFIG_NAME,
+                    grant = grant,
+                    userCanWrite = canWrite,
+                    access = accessFor(canWrite, ExchangeIntegrationTypes.PROJECT_CONFIG_NAME, grant),
+                    toolGuidance = ExchangeScopeGuidance.PROJECT_TOOL_GUIDANCE,
                 )
             }
         }

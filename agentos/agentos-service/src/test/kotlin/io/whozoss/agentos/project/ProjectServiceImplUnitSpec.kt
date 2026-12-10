@@ -1,0 +1,96 @@
+package io.whozoss.agentos.project
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import io.whozoss.agentos.exception.BadRequestException
+import io.whozoss.agentos.exception.ConflictException
+import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.namespace.Namespace
+import io.whozoss.agentos.namespace.NamespaceService
+import io.whozoss.agentos.sdk.entity.EntityMetadata
+import java.util.UUID
+
+/** The name and description rules of a project, and its uniqueness in a namespace. */
+class ProjectServiceImplUnitSpec :
+    StringSpec({
+        val namespace = Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "ns")
+        val otherNamespace = Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "other")
+
+        fun service(): ProjectServiceImpl {
+            val namespaces = mockk<NamespaceService>()
+            every { namespaces.findById(any(), any()) } answers {
+                listOf(namespace, otherNamespace).firstOrNull { it.id == firstArg<UUID>() }
+            }
+            return ProjectServiceImpl(InMemoryProjectRepository(), namespaces)
+        }
+
+        fun project(
+            name: String,
+            description: String? = null,
+            namespaceId: UUID = namespace.id,
+        ) = Project(namespaceId = namespaceId, name = name, description = description)
+
+        "a project is created with its name trimmed" {
+            val created = service().create(project("  Alpha  ", "  the first  "))
+
+            created.name shouldBe "Alpha"
+            created.description shouldBe "the first"
+        }
+
+        "a blank description is dropped" {
+            service().create(project("Alpha", "   ")).description shouldBe null
+        }
+
+        "a blank name is a 400" {
+            shouldThrow<BadRequestException> { service().create(project("   ")) }
+        }
+
+        "a name over 100 characters is a 400, and 100 is accepted" {
+            val service = service()
+
+            shouldThrow<BadRequestException> { service.create(project("x".repeat(101))) }
+            service.create(project("x".repeat(100))).name.length shouldBe 100
+        }
+
+        "a description over 1000 characters is a 400" {
+            shouldThrow<BadRequestException> { service().create(project("Alpha", "d".repeat(1001))) }
+        }
+
+        "a name already used in the namespace is a 409, whatever its case and surrounding spaces" {
+            val service = service()
+            service.create(project("Alpha"))
+
+            shouldThrow<ConflictException> { service.create(project("alpha")) }
+            shouldThrow<ConflictException> { service.create(project("  ALPHA ")) }
+        }
+
+        "the same name can be used in another namespace" {
+            val service = service()
+            service.create(project("Alpha"))
+
+            service.create(project("Alpha", namespaceId = otherNamespace.id)).name shouldBe "Alpha"
+        }
+
+        "a project in an unknown namespace is a 404" {
+            shouldThrow<ResourceNotFoundException> { service().create(project("Alpha", namespaceId = UUID.randomUUID())) }
+        }
+
+        "an update may keep its own name, and cannot take another project's" {
+            val service = service()
+            val alpha = service.create(project("Alpha"))
+            service.create(project("Beta"))
+
+            service.update(alpha.copy(name = "ALPHA", description = "renamed")).description shouldBe "renamed"
+            shouldThrow<ConflictException> { service.update(alpha.copy(name = "beta")) }
+        }
+
+        "the projects of a namespace are sorted by name" {
+            val service = service()
+            listOf("Charlie", "alpha", "Bravo").forEach { service.create(project(it)) }
+
+            service.findByNamespace(namespace.id).map { it.name } shouldBe listOf("alpha", "Bravo", "Charlie")
+        }
+    })

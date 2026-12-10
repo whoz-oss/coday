@@ -650,7 +650,8 @@ class CaseServiceImplSpec :
                 val case = service.create(Case(namespaceId = namespaceId, title = "Team chat"))
                 val runtime = service.getCaseRuntime(case.id)
                 val controller = CaseController(service, events, mockk(relaxed = true), users,
-                    permissionService, mockk(relaxed = true), NoOpCaseReadService(), caseListUpdateBroadcaster)
+                    permissionService, mockk(relaxed = true), NoOpCaseReadService(), caseListUpdateBroadcaster,
+                    mockk(relaxed = true), mockk(relaxed = true))
                 val request = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readValue(
                     """{"content":"@test-agent /prompt is just discussion", "mode":"HUMAN"}""",
                     io.whozoss.agentos.sdk.api.case.AddMessageRequest::class.java,
@@ -2934,6 +2935,71 @@ class CaseServiceImplSpec :
 
             child.parentCaseId shouldBe parent.id
             verify(exactly = 1) { repository.linkParentToChild(parent.id, child.id) }
+        }
+
+        "the agent runs with the project of the stored case in its execution context" {
+            var resolvedContext: AgentExecutionContext? = null
+            val projectId = UUID.randomUUID()
+            val agentService =
+                mockk<AgentService> {
+                    every { resolveAgentName(any(), any(), any()) } returns agentName
+                    coEvery { findAgentByName(agentName, any(), any()) } answers {
+                        resolvedContext = secondArg<AgentExecutionContext>()
+                        finishingAgent()
+                    }
+                }
+            val service = buildService(agentService = agentService)
+            try {
+                val case = service.create(Case(namespaceId = namespaceId, projectId = projectId))
+                val runtime = service.getCaseRuntime(case.id)
+                val awaiter = CoroutineScope(Dispatchers.IO).expectCaseStatus(runtime, CaseStatus.IDLE, CaseStatus.ERROR)
+                awaitSubscribers(runtime)
+                service.addMessage(case.id, userActor, listOf(MessageContent.Text("hello")))
+                awaiter.join()
+
+                resolvedContext.shouldNotBeNull().projectId shouldBe projectId
+            } finally {
+                service.shutdown()
+            }
+        }
+
+        "a sub-case takes the project of its parent" {
+            val service = buildService()
+            val projectId = UUID.randomUUID()
+            val parent = service.create(Case(namespaceId = namespaceId, projectId = projectId))
+
+            val child = service.create(Case(namespaceId = namespaceId, parentCaseId = parent.id))
+            val grandchild = service.create(Case(namespaceId = namespaceId, parentCaseId = child.id))
+
+            child.projectId shouldBe projectId
+            grandchild.projectId shouldBe projectId
+        }
+
+        "a sub-case of a namespace-level case is a namespace-level case" {
+            val service = buildService()
+            val parent = service.create(Case(namespaceId = namespaceId))
+
+            service.create(Case(namespaceId = namespaceId, parentCaseId = parent.id)).projectId shouldBe null
+        }
+
+        "a sub-case cannot be given a project other than its parent's" {
+            val service = buildService()
+            val parent = service.create(Case(namespaceId = namespaceId, projectId = UUID.randomUUID()))
+
+            shouldThrow<BadRequestException> {
+                service.create(Case(namespaceId = namespaceId, parentCaseId = parent.id, projectId = UUID.randomUUID()))
+            }
+        }
+
+        "findByProject returns the cases of the project, sub-cases included, and no other" {
+            val service = buildService()
+            val projectId = UUID.randomUUID()
+            val root = service.create(Case(namespaceId = namespaceId, projectId = projectId))
+            val child = service.create(Case(namespaceId = namespaceId, parentCaseId = root.id))
+            service.create(Case(namespaceId = namespaceId, projectId = UUID.randomUUID()))
+            service.create(Case(namespaceId = namespaceId))
+
+            service.findByProject(projectId).map { it.id }.toSet() shouldBe setOf(root.id, child.id)
         }
 
         "create rejects a parent from another namespace" {

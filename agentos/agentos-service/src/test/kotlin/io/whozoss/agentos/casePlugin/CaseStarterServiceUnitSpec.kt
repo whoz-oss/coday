@@ -18,6 +18,7 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.project.ProjectAccessPolicy
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
@@ -90,6 +91,7 @@ class CaseStarterServiceUnitSpec :
             val userService = mockk<UserService>()
             val agentConfigService = mockk<AgentConfigService>()
             val permissionService = mockk<PermissionService>()
+            val projectAccessPolicy = mockk<ProjectAccessPolicy>()
             val caseService =
                 mockk<CaseService> {
                     every { findById(any(), any()) } answers {
@@ -116,6 +118,7 @@ class CaseStarterServiceUnitSpec :
                     agentConfigService = agentConfigService,
                     permissionService = permissionService,
                     userSessionContextResolver = userSessionContextResolver,
+                    projectAccessPolicy = projectAccessPolicy,
                 )
 
             init {
@@ -572,6 +575,53 @@ class CaseStarterServiceUnitSpec :
             verify(exactly = 0) {
                 f.permissionService.hasPermission(any(), EntityType.NAMESPACE, any(), any())
             }
+        }
+
+        // -------------------------------------------------------------------------
+        // Projects
+        // -------------------------------------------------------------------------
+
+        "a case started from a project case belongs to the same project" {
+            val f = Fixture()
+            val projectId = UUID.randomUUID()
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = projectId)
+
+            f.service.start(request())
+
+            f.created.single().projectId shouldBe projectId
+        }
+
+        "a case started from a namespace-level case is a namespace-level case" {
+            val f = Fixture()
+
+            f.service.start(request())
+
+            f.created.single().projectId shouldBe null
+        }
+
+        "a case started for another user in a project needs that user to contribute to the project" {
+            val f = Fixture()
+            val projectId = UUID.randomUUID()
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = projectId)
+            f.namespacePermission(caller, Action.WRITE, true)
+            every { f.projectAccessPolicy.canContribute(other.id, projectId) } returns false
+
+            refusalOf { f.service.start(request(targetUserId = other.id)) }.reason shouldBe
+                CaseStarterRefusal.TARGET_NO_ACCESS
+            f.created shouldBe emptyList()
+        }
+
+        "a case started for another user who contributes to the project goes to that user" {
+            val f = Fixture()
+            val projectId = UUID.randomUUID()
+            f.cases[callerCaseId] = f.cases.getValue(callerCaseId).copy(projectId = projectId)
+            f.namespacePermission(caller, Action.WRITE, true)
+            every { f.projectAccessPolicy.canContribute(other.id, projectId) } returns true
+
+            f.service.start(request(targetUserId = other.id))
+
+            f.created.single().projectId shouldBe projectId
+            f.sent.single().actor.id shouldBe other.id.toString()
         }
 
         // -------------------------------------------------------------------------

@@ -55,6 +55,8 @@ class CaseControllerSpec :
         val favoriteService = mockk<FavoriteService>()
         val caseReadService = mockk<CaseReadService>()
         val caseListUpdateBroadcaster = mockk<NamespaceCaseListUpdateBroadcaster>(relaxed = true)
+        val projectService = mockk<io.whozoss.agentos.project.ProjectService>()
+        val projectAccessPolicy = mockk<io.whozoss.agentos.project.ProjectAccessPolicy>()
         val controller =
             CaseController(
                 caseService,
@@ -65,6 +67,8 @@ class CaseControllerSpec :
                 favoriteService,
                 caseReadService,
                 caseListUpdateBroadcaster,
+                projectService,
+                projectAccessPolicy,
             )
 
         val callerId = UUID.randomUUID()

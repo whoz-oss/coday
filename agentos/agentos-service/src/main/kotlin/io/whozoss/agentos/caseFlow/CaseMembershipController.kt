@@ -59,6 +59,10 @@ import java.util.UUID
  * methods of [MembershipApi]:
  * external consumers implement that SDK interface as Feign clients, and a new abstract method would break them.
  *
+ * Project cases: a case of a project is shared with the people of the project only. PATCH refuses (422) a new user who
+ * holds no relation on the project, before the namespace rule; `POST guests` is refused (422): the guest is invited on
+ * the project; `guest-candidates` is empty. Namespace-level cases are unchanged.
+ *
  * Delta semantics: only listed users are affected; users absent from the list are
  * untouched. A null role means revoke. Non-existent userIds are silently skipped
  * (the Cypher MATCH on User filters them at the persistence layer).
@@ -116,6 +120,7 @@ class CaseMembershipController(
             entry.userId.toString() to entry.role?.let { PermissionRelation.valueOf(it) }
         }
 
+        requireInviteesInProject(case, caseIdStr, entries)
         requireInviteesInNamespace(case, caseIdStr, entries)
         requireNoGuestAdmin(case, entries)
 
@@ -152,6 +157,9 @@ class CaseMembershipController(
         if (externalId.isEmpty()) throw BadRequestException("The externalId of the guest must not be blank")
 
         val case = caseService.getById(entityId)
+        if (case.projectId != null) {
+            throw UnprocessableEntityException("This case belongs to a project: invite the guest on the project instead")
+        }
         val target =
             userService.findByExternalId(externalId)
                 ?: throw UnprocessableEntityException(
@@ -188,10 +196,11 @@ class CaseMembershipController(
         @RequestParam(defaultValue = "") query: String,
     ): List<CaseGuestCandidate> {
         val trimmed = query.trim()
+        // A project case is shared with the people of its project only: nobody is a candidate.
+        val case = trimmed.takeIf { it.length >= MIN_GUEST_QUERY_LENGTH }?.let { caseService.getById(entityId) }
         return when {
-            trimmed.length < MIN_GUEST_QUERY_LENGTH -> emptyList()
+            case == null || case.projectId != null -> emptyList()
             else -> {
-                val case = caseService.getById(entityId)
                 val callerId = userService.getCurrentUser().id
                 val found = userService.search(trimmed, GUEST_SEARCH_FETCH_LIMIT).filter { it.id != callerId }
                 val onCase =
@@ -253,6 +262,44 @@ class CaseMembershipController(
                 "A guest of the case (outside its namespace) can only be a MEMBER: ${guestAdmins.joinToString()}",
             )
         }
+    }
+
+    /**
+     * Rejects (422) any entry granting a role to a user who is not yet on a project case and holds no relation on its
+     * project: a direct relation on a project case grants nothing to somebody outside the project. Nothing to check for
+     * a namespace-level case.
+     */
+    private fun requireInviteesInProject(
+        case: Case,
+        caseIdStr: String,
+        entries: List<Pair<String, PermissionRelation?>>,
+    ) {
+        val projectId = case.projectId ?: return
+        val outsiders =
+            findInviteesOutsideProject(caseIdStr, projectId, entries)
+        if (outsiders.isNotEmpty()) {
+            throw UnprocessableEntityException(
+                "NOT_IN_PROJECT: only members of the project of the case can be added to it: ${outsiders.joinToString()}",
+            )
+        }
+    }
+
+    /** The new users granted a role by [entries] who hold no relation on the project [projectId]. */
+    private fun findInviteesOutsideProject(
+        caseIdStr: String,
+        projectId: UUID,
+        entries: List<Pair<String, PermissionRelation?>>,
+    ): List<String> {
+        val grantedIds = entries.filter { it.second != null }.map { it.first }
+        val newIds =
+            grantedIds
+                .takeIf { it.isNotEmpty() }
+                ?.let { ids -> ids - permissionService.listRelationsForUsers(EntityType.CASE, caseIdStr, ids).keys }
+                .orEmpty()
+        return newIds
+            .takeIf { it.isNotEmpty() }
+            ?.let { ids -> ids - permissionService.listRelationsForUsers(EntityType.PROJECT, projectId.toString(), ids).keys }
+            .orEmpty()
     }
 
     /**

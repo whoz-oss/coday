@@ -40,6 +40,8 @@ class InMemoryCaseRepository : CaseRepository {
         namespaceId: UUID,
     ): List<Case> = delegate.findByParent(namespaceId)
 
+    override fun findByProject(projectId: UUID): List<Case> = delegate.findAll().filter { it.projectId == projectId }
+
     override fun findActiveByParentCaseId(parentCaseId: UUID): List<Case> =
         delegate.findAll().filter {
             it.parentCaseId == parentCaseId &&
