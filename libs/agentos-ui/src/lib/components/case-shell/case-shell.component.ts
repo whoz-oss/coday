@@ -566,7 +566,13 @@ export class CaseShellComponent {
       const caseId = this.activeCaseId()
       const nsId = this.namespaceId()
       if (!caseId || !nsId) return
-      const known = this.cases().find((item) => item.id === caseId) as CaseWithProject | undefined
+      // The held list only answers when it is the one of the place the URL names: during a switch it still holds the
+      // previous place's cases, whose projects say nothing about this URL (a case just moved would flip it back).
+      const listIsOfThisPlace =
+        this.caseState.listedNamespaceId() === nsId && (this.caseState.listedProjectId() ?? null) === this.projectId()
+      const known = listIsOfThisPlace
+        ? (this.cases().find((item) => item.id === caseId) as CaseWithProject | undefined)
+        : undefined
       const lookup = this.caseProjectLookup()
       const answered = known ? { projectId: known.projectId ?? null } : lookup?.caseId === caseId ? lookup : null
       if (!answered) {

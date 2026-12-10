@@ -2,7 +2,7 @@ import { NgTemplateOutlet } from '@angular/common'
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
 import { IconButtonComponent } from '@whoz-oss/design-system'
 import { ExchangeScope } from '../../services/exchange-state.service'
-import { kindLabel, mentionScopeWord, middleTruncate } from '../composer-attachments/composer-attachments.utils'
+import { kindLabel, middleTruncate, scopeDisplayWord } from '../composer-attachments/composer-attachments.utils'
 
 /**
  * FileChipComponent: presentational chip of a file of an exchange, as the composer shows the files picked in the file
@@ -45,12 +45,14 @@ export class FileChipComponent {
   readonly removed = output<void>()
   readonly opened = output<void>()
 
-  protected readonly scopeWord = computed(() => mentionScopeWord(this.scope()))
+  protected readonly scopeWord = computed(() => scopeDisplayWord(this.scope()))
   /** Scope-qualified path, as the agent reads it. */
   protected readonly fullPath = computed(() => `${this.scopeWord()}:${this.path() ?? this.name()}`)
   /** Label of the open button, as the agent reads the file. */
   protected readonly openTitle = computed(() => `Open ${this.fullPath()} in the files panel`)
-  protected readonly icon = computed(() => (this.scopeWord() === 'namespace' ? 'folder_shared' : 'description'))
+  protected readonly icon = computed(() =>
+    this.scopeWord() === 'case' ? 'description' : this.scopeWord() === 'namespace' ? 'folder_shared' : 'folder_special'
+  )
   protected readonly shownName = computed(() => middleTruncate(this.name()))
   protected readonly kind = computed(() => kindLabel(this.name()))
 }

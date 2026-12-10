@@ -159,6 +159,7 @@ import {
   joinMentionLines,
   MentionedFile,
   mentionScopeWord,
+  scopeDisplayWord,
   resolveUploadScope,
   splitAttachmentMentions,
 } from '../composer-attachments/composer-attachments.utils'
@@ -740,7 +741,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly deleteFileMessage = computed(() => {
     const file = this.deleteFileTarget()
     return file
-      ? `"${file.name}" will be permanently deleted from the ${mentionScopeWord(file.scope)} files. ` +
+      ? `"${file.name}" will be permanently deleted from the ${scopeDisplayWord(file.scope)} files. ` +
           'The message stays. This cannot be undone.'
       : ''
   })
@@ -1110,7 +1111,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   protected openFileTitle(ref: ExchangeFileRef): string {
-    return `Open ${mentionScopeWord(ref.scope)}:${ref.path} in the files panel`
+    return `Open ${scopeDisplayWord(ref.scope)}:${ref.path} in the files panel`
   }
 
   // Header action outputs — handled by CaseShellComponent
@@ -3241,7 +3242,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       !this.composerClosed() &&
       (file.scope === ExchangeFileEntryScopeEnum.CASE
         ? this.exchangeState.canWriteCase()
-        : this.exchangeState.canWriteNamespace())
+        : file.scope === ExchangeFileEntryScopeEnum.NAMESPACE
+          ? this.exchangeState.canWriteNamespace()
+          : this.exchangeState.canWriteIn(file.scope))
     )
   }
 

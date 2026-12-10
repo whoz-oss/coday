@@ -126,9 +126,8 @@ export class ExchangeShellComponent {
   protected readonly canEditSelected = computed(() => {
     const ref = this.selectedFile()
     if (!ref || !this.canViewSelected() || this.contentStatus() !== 'ready') return false
-    const isCase = ref.scope === ExchangeFileEntryScopeEnum.CASE
-    const scopeReady = (isCase ? this.state.caseStatus() : this.state.namespaceStatus()) === 'ready'
-    const canWrite = isCase ? this.state.canWriteCase() : this.state.canWriteNamespace()
+    const scopeReady = this.state.statusOf(ref.scope) === 'ready'
+    const canWrite = this.state.canWriteIn(ref.scope)
     return scopeReady && canWrite && isEditableFormat(ref.path.split('/').pop() ?? ref.path)
   })
 
@@ -725,25 +724,24 @@ export class ExchangeShellComponent {
   private findFile(
     ref: ExchangeFileRef
   ): { name?: string; filename?: string; size?: number; lastModified?: string } | undefined {
-    const isCase = ref.scope === ExchangeFileEntryScopeEnum.CASE
-    const files = isCase ? this.state.caseFiles() : this.state.namespaceFiles()
-    const manifest = isCase ? this.caseManifest() : this.namespaceManifest()
-    return files.find((f) => f.path === ref.path) ?? manifest?.find((f) => f.path === ref.path)
+    const manifest =
+      ref.scope === ExchangeFileEntryScopeEnum.CASE
+        ? this.caseManifest()
+        : ref.scope === ExchangeFileEntryScopeEnum.NAMESPACE
+          ? this.namespaceManifest()
+          : null
+    return this.state.filesOf(ref.scope).find((f) => f.path === ref.path) ?? manifest?.find((f) => f.path === ref.path)
   }
 
   protected readonly caseBrowseUnavailable = this.state.caseBrowseUnavailable.asReadonly()
   protected readonly namespaceBrowseUnavailable = this.state.namespaceBrowseUnavailable.asReadonly()
 
   private scopeForbidden(scope: ExchangeScope): boolean {
-    const status = scope === ExchangeFileEntryScopeEnum.CASE ? this.state.caseStatus() : this.state.namespaceStatus()
-    const unavailable =
-      scope === ExchangeFileEntryScopeEnum.CASE
-        ? this.state.caseBrowseUnavailable()
-        : this.state.namespaceBrowseUnavailable()
-    return status === 'forbidden' || unavailable
+    return this.state.statusOf(scope) === 'forbidden' || this.state.browseUnavailableOf(scope)
   }
 
   private canViewUnlisted(ref: ExchangeFileRef, trustName: boolean): boolean {
+    // Only the namespace files are viewable by name alone; case and project files must be listed or trusted.
     if (ref.scope !== ExchangeFileEntryScopeEnum.NAMESPACE && !trustName) return false
     return isBlobPreviewFile(ref.path) || isFormatViewable(ref.path)
   }

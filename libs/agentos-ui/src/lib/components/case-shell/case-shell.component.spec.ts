@@ -111,6 +111,7 @@ describe('CaseShellComponent', () => {
     cases: ReturnType<typeof signal<Case[]>>
     /** The namespace whose list `cases` holds: null between a namespace switch and the answer. */
     listedNamespaceId: ReturnType<typeof signal<string | null>>
+    listedProjectId: ReturnType<typeof signal<string | null>>
     loadCases: jest.Mock
     refreshCases: jest.Mock
     deleteCase: jest.Mock
@@ -167,6 +168,7 @@ describe('CaseShellComponent', () => {
       cases: casesMock,
       // The list of the namespace of the URL is there from the start, unless a test says otherwise.
       listedNamespaceId: signal<string | null>(queryParams['ns'] ?? null),
+      listedProjectId: signal<string | null>(queryParams['project'] ?? null),
       loadCases: jest.fn(),
       refreshCases: jest.fn(),
       deleteCase: jest.fn().mockReturnValue(of(undefined)),
@@ -732,6 +734,7 @@ describe('CaseShellComponent', () => {
             useValue: {
               cases: signal<Case[]>([]),
               listedNamespaceId: signal<string | null>(null),
+              listedProjectId: signal<string | null>(null),
               loadCases: jest.fn(),
               refreshCases: jest.fn(),
               listMode: signal<'mine' | 'all'>('mine'),

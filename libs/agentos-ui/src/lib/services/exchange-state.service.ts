@@ -468,6 +468,27 @@ export class ExchangeStateService {
     return this.safeNamespaceView
   }
 
+  // ── Per-scope reads for the components that gate on a file's scope (never "not case, so namespace") ──
+  /** Load status of a scope. */
+  statusOf(scope: ExchangeScope): ExchangeScopeStatus {
+    return this.safeViewOf(scope)().status
+  }
+
+  /** Whether the server lets the caller write in a scope. Fail-closed: false until the scope is ready and writable. */
+  canWriteIn(scope: ExchangeScope): boolean {
+    return this.safeViewOf(scope)().capability === ExchangeDirectoryListingCapabilityEnum.READ_WRITE
+  }
+
+  /** Whether browsing a scope is masked until it is revalidated. */
+  browseUnavailableOf(scope: ExchangeScope): boolean {
+    return this.browseUnavailable(scope)()
+  }
+
+  /** Files at the level being browsed in a scope (directories excluded). */
+  filesOf(scope: ExchangeScope): ExchangeDirectoryEntry[] {
+    return this.safeViewOf(scope)().entries.filter((e) => !e.directory)
+  }
+
   /** Reload one scope after a write, only while the user is still in the place the write was made in. */
   private refreshScope(scope: ExchangeScope): void {
     if (scope === ExchangeFileEntryScopeEnum.CASE) this.refreshCase()

@@ -1655,6 +1655,32 @@ describe('ExchangeStateService', () => {
       expect(JSON.parse(localStorage.getItem('agentos.exchange.sort') ?? '{}')).toEqual({ PROJECT: 'MODIFIED' })
     })
 
+    it('answers per scope what a file of that scope needs, never mixing the namespace in', () => {
+      controller.browseNamespaceFilesExchange.mockReturnValue(
+        of(listing(ExchangeDirectoryListingCapabilityEnum.READ, [nsFile]))
+      )
+      init()
+      service.selectProject('p-1')
+
+      expect(service.statusOf(PROJECT_SCOPE)).toBe('ready')
+      expect(service.canWriteIn(PROJECT_SCOPE)).toBe(true)
+      expect(service.canWriteIn(ExchangeFileEntryScopeEnum.NAMESPACE)).toBe(false)
+      expect(service.filesOf(PROJECT_SCOPE).map((f) => f.path)).toEqual(['MEMORY.md'])
+      expect(service.filesOf(ExchangeFileEntryScopeEnum.NAMESPACE).map((f) => f.path)).toEqual(['shared.md'])
+      expect(service.browseUnavailableOf(PROJECT_SCOPE)).toBe(false)
+    })
+
+    it('masks the project once its access is denied, until it is revalidated', () => {
+      init()
+      service.selectProject('p-1')
+
+      service.denyManifestAccess(PROJECT_SCOPE)
+
+      expect(service.browseUnavailableOf(PROJECT_SCOPE)).toBe(true)
+      expect(service.statusOf(PROJECT_SCOPE)).toBe('error')
+      expect(service.canWriteIn(PROJECT_SCOPE)).toBe(false)
+    })
+
     it('clear() drops the project too', () => {
       init()
       service.selectProject('p-1')
