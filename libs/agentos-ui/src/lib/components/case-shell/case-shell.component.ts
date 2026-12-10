@@ -19,6 +19,8 @@ import { catchError, debounceTime, filter, map, merge, of, pairwise, skip } from
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
+import { NewProjectDialogComponent } from '../new-project-dialog/new-project-dialog.component'
+import type { ProjectListAction } from './project-list/project-list.component'
 import { continueTargets } from '../continue-case-dialog/continue-case-targets'
 import { compareNamespaceNames, visibleNamespaces, NamespaceVisibility } from './namespace-visibility'
 import {
@@ -79,6 +81,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     CaseChatComponent,
     CaseHomeComponent,
     ContinueCaseDialogComponent,
+    NewProjectDialogComponent,
     ShellSidebarComponent,
     ShellTopbarMobileComponent,
     ShellCaseSwitcherMobileComponent,
@@ -308,6 +311,46 @@ export class CaseShellComponent {
 
   /** The case the "Continue in a new case…" dialog is open on, or null when it is closed. */
   protected readonly continueSourceId = signal<string | null>(null)
+
+  // ---------------------------------------------------------------------------
+  // Projects (#2121)
+  // ---------------------------------------------------------------------------
+
+  /** The "New project" dialog is open. */
+  protected readonly newProjectOpen = signal(false)
+
+  /**
+   * Whether the sidebar offers the projects of the namespace: only for a caller who reads the namespace, which a
+   * guest of a project does not (the server answers 403/404 on the listing, and the sidebar has nothing to show).
+   */
+  protected readonly showProjects = computed(() => this.selectedNamespace() !== null)
+
+  /** A click in the "Projects" group of the sidebar: navigation stays in the namespace, the project is a query param. */
+  protected onProjectAction(action: ProjectListAction): void {
+    const ns = this.namespaceId()
+    if (!ns) return
+    switch (action.kind) {
+      case 'select':
+        this.router.navigate(['/agentos/home'], { queryParams: { ns, project: action.projectId } })
+        return
+      case 'namespace':
+        this.router.navigate(['/agentos/home'], { queryParams: { ns } })
+        return
+      case 'create':
+        this.newProjectOpen.set(true)
+        return
+      case 'configure':
+        void this.router.navigate(['/agentos/projects', action.projectId])
+        return
+    }
+  }
+
+  /** The project was created: close the dialog and open it, its creator being its admin. */
+  protected onProjectCreated(project: { id: string }): void {
+    this.newProjectOpen.set(false)
+    const ns = this.namespaceId()
+    if (ns) this.router.navigate(['/agentos/home'], { queryParams: { ns, project: project.id } })
+  }
 
   // ---------------------------------------------------------------------------
   // Namespace sections ("All at once")

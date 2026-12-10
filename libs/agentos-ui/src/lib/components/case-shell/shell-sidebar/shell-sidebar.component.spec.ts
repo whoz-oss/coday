@@ -677,4 +677,56 @@ describe('ShellSidebarComponent', () => {
       expect(emissions()).toBe(disabled ? 0 : 1)
     })
   })
+
+  describe('Projects group (#2121)', () => {
+    const projects = [
+      { id: 'p-1', namespaceId: 'ns-1', name: 'Alpha', accessible: true, role: 'MEMBER' },
+      { id: 'p-2', namespaceId: 'ns-1', name: 'Secret', accessible: false, role: null },
+    ]
+
+    it('is not shown by default: a guest has no namespace and so no list', () => {
+      const ref = makeComponentRef()
+      ref.setInput('projects', projects)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('agentos-project-list')).toBeNull()
+    })
+
+    it('is shown above the cases when asked, and relays what is clicked', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('projects', projects)
+      ref.changeDetectorRef.detectChanges()
+      const actions: unknown[] = []
+      ref.instance.projectAction.subscribe((action) => actions.push(action))
+
+      const rows = host(ref).querySelectorAll<HTMLButtonElement>('.project-list__item')
+      expect(Array.from(rows).map((row) => row.disabled)).toEqual([false, false, true])
+      rows[1].click()
+
+      expect(actions).toEqual([{ kind: 'select', projectId: 'p-1' }])
+    })
+
+    it('is not offered in "All at once" mode, where the namespaces are the sections', () => {
+      const ref = makeComponentRef()
+      ref.setInput('allNamespaces', true)
+      ref.setInput('showProjects', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('agentos-project-list')).toBeNull()
+    })
+
+    it('hides the Mine / All switch inside a project: its list is every case of it', () => {
+      const ref = makeComponentRef()
+      ref.setInput('canSwitchListMode', true)
+      ref.setInput('showProjects', true)
+      ref.changeDetectorRef.detectChanges()
+      expect(host(ref).querySelector('.shell-sidebar__list-mode')).not.toBeNull()
+
+      ref.setInput('selectedProjectId', 'p-1')
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('.shell-sidebar__list-mode')).toBeNull()
+    })
+  })
 })

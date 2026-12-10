@@ -11,7 +11,9 @@ import {
   viewChild,
 } from '@angular/core'
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
+import { ProjectListAction, ProjectListComponent } from '../project-list/project-list.component'
 import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.component'
 import { AvatarComponent, BlueprintDirective, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
@@ -49,6 +51,7 @@ let nextSearchInputId = 0
   selector: 'agentos-shell-sidebar',
   imports: [
     CaseDrawerComponent,
+    ProjectListComponent,
     ShellUserMenuComponent,
     BlueprintDirective,
     AvatarComponent,
@@ -229,6 +232,17 @@ export class ShellSidebarComponent {
   readonly listMode = input<CaseListMode>('mine')
   /** Disables the New case buttons: the shell already shows the new case composer. */
   readonly newCaseDisabled = input(false)
+
+  // Projects (#2121): the group sits above the case list in the one-namespace sidebar.
+  /** The projects of the active namespace; empty for a guest, who sees no namespace. */
+  readonly projects = input<ProjectListItem[]>([])
+  /** The project in view, null at namespace level. */
+  readonly selectedProjectId = input<string | null>(null)
+  /** Whether the caller can open the settings of the project in view. */
+  readonly canAdministerProject = input(false)
+  /** Whether the group is shown (a namespace member: a guest has no namespace and no list). */
+  readonly showProjects = input(false)
+  readonly projectAction = output<ProjectListAction>()
 
   /** Tooltip of the New case buttons. In "All at once" mode it says which namespace the case is created in. */
   protected readonly newCaseTitle = computed(() => {

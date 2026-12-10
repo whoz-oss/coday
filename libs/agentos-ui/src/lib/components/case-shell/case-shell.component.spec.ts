@@ -1887,6 +1887,48 @@ describe('CaseShellComponent', () => {
       expect(projectStateMock.select).toHaveBeenCalledWith(null)
     })
 
+    describe('the Projects group of the sidebar', () => {
+      it('opens a project in the namespace, keeping nothing of the case', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' })
+
+        component['onProjectAction']({ kind: 'select', projectId: P_ID })
+
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, project: P_ID },
+        })
+      })
+
+      it('goes back to the namespace level', () => {
+        const component = makeComponent({ ns: NS_ID, project: P_ID })
+
+        component['onProjectAction']({ kind: 'namespace' })
+
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], { queryParams: { ns: NS_ID } })
+      })
+
+      it('opens the New project dialog, and closes it once the project is created and opened', () => {
+        const component = makeComponent({ ns: NS_ID })
+
+        component['onProjectAction']({ kind: 'create' })
+        expect(component['newProjectOpen']()).toBe(true)
+
+        component['onProjectCreated']({ id: 'p-new' })
+
+        expect(component['newProjectOpen']()).toBe(false)
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, project: 'p-new' },
+        })
+      })
+
+      it('opens the settings page of the project', () => {
+        const component = makeComponent({ ns: NS_ID, project: P_ID })
+
+        component['onProjectAction']({ kind: 'configure', projectId: P_ID })
+
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/projects', P_ID])
+      })
+    })
+
     it('selects the project files of the drawer with the project in view, and drops them without it', () => {
       makeComponent({ ns: NS_ID, project: P_ID })
       expect(exchangeStateMock.selectProject).toHaveBeenLastCalledWith(P_ID)

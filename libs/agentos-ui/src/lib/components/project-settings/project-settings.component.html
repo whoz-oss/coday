@@ -1,0 +1,160 @@
+<ds-page>
+  <ds-section-header [title]="project()?.name ?? 'Project'">
+    <button headerMeta dsButton variant="secondary" type="button" (click)="backToProject()">Back to the project</button>
+  </ds-section-header>
+
+  @if (isLoading()) {
+    <p class="ds-hint">Loading&hellip;</p>
+  } @else if (loadError(); as message) {
+    <ds-notice>{{ message }}</ds-notice>
+  } @else {
+    @if (!canAdminister()) {
+      <p class="ds-hint">Only an admin of this project can change it. You can see its details and its members.</p>
+    }
+
+    <ds-fieldset legend="Details">
+      <form class="ds-form" (submit)="$event.preventDefault(); saveDetails()">
+        <ds-form-field label="Name" controlId="project-name" required>
+          <input
+            dsControl
+            id="project-name"
+            type="text"
+            autocomplete="off"
+            [attr.maxlength]="maxName"
+            [disabled]="!canAdminister() || detailsSaving()"
+            [value]="name()"
+            (input)="onNameInput($event)"
+          />
+        </ds-form-field>
+        <ds-form-field label="Description" controlId="project-description">
+          <textarea
+            dsControl
+            id="project-description"
+            rows="3"
+            [attr.maxlength]="maxDescription"
+            placeholder="Optional description"
+            [disabled]="!canAdminister() || detailsSaving()"
+            [value]="description()"
+            (input)="onDescriptionInput($event)"
+          ></textarea>
+        </ds-form-field>
+        @if (detailsError(); as message) {
+          <ds-notice>{{ message }}</ds-notice>
+        }
+        @if (canAdminister()) {
+          <ds-form-actions>
+            <button dsButton variant="primary" type="submit" [disabled]="detailsSaving() || !detailsDirty()">
+              Save details
+            </button>
+          </ds-form-actions>
+        }
+      </form>
+    </ds-fieldset>
+
+    <ds-fieldset legend="Members">
+      <p class="ds-hint">
+        Members of the namespace only. Someone outside the namespace joins as a guest, below. Agents, integrations and
+        the memory of the namespace stay available to every member of the project.
+      </p>
+      @if (roster().length === 0) {
+        <p class="ds-hint">No members yet.</p>
+      } @else if (canAdminister()) {
+        <div class="ds-stack ds-stack--sm">
+          @for (entry of roster(); track entry.userId) {
+            <ds-member-row
+              [label]="entry.guest ? entry.label + ' (guest)' : entry.label"
+              [detail]="entry.email && entry.email !== entry.label ? entry.email : ''"
+              [value]="entry.role"
+              [options]="optionsFor(entry)"
+              (valueChange)="setMemberRole(entry.userId, $event)"
+              (removed)="removeMember(entry.userId)"
+            />
+          }
+        </div>
+      } @else {
+        <!-- Read-only: a plain list, with no role picker and no remove button. -->
+        <ul class="ds-stack ds-stack--sm" aria-label="Members of the project">
+          @for (entry of roster(); track entry.userId) {
+            <li>
+              <span class="ds-member__name">{{ entry.label }}</span>
+              <span class="ds-hint">
+                {{ entry.role === 'ADMIN' ? 'Admin' : 'Member' }}{{ entry.guest ? ' · guest' : '' }}
+              </span>
+            </li>
+          }
+        </ul>
+      }
+
+      @if (wouldLockOutAdmins()) {
+        <ds-notice tone="warning">
+          At least one ADMIN must remain on the project. Assign ADMIN to someone before saving.
+        </ds-notice>
+      }
+
+      @if (canAdminister()) {
+        <ds-autocomplete-input
+          [dataSource]="memberDataSource"
+          placeholder="Add a member of the namespace…"
+          (itemSelected)="onMemberSelected($event)"
+        />
+      }
+
+      @if (membersError(); as message) {
+        <ds-notice>{{ message }}</ds-notice>
+      }
+
+      @if (canAdminister()) {
+        <ds-form-actions>
+          <button
+            dsButton
+            variant="primary"
+            type="button"
+            [disabled]="membersSaving() || !rosterDirty() || wouldLockOutAdmins()"
+            (click)="saveMembers()"
+          >
+            Save members
+          </button>
+        </ds-form-actions>
+      }
+    </ds-fieldset>
+
+    @if (canAdminister()) {
+      <ds-fieldset legend="Invite a guest">
+        <p class="ds-hint">
+          A guest has no access to the namespace. They read the cases of this project and post messages in them to the
+          team; they never start an agent turn.
+        </p>
+        <ds-autocomplete-input
+          [dataSource]="guestDataSource"
+          placeholder="Search a user to invite as a guest…"
+          (itemSelected)="onGuestPicked($event)"
+        />
+        @if (pickedGuest(); as guest) {
+          <p class="ds-hint">Selected: {{ guest.name }}</p>
+        }
+        <label class="project-settings__ack">
+          <input
+            type="checkbox"
+            id="project-guest-risk"
+            [checked]="guestAcknowledged()"
+            (change)="onAcknowledgementChange($event)"
+          />
+          <span>{{ guestRiskText }}</span>
+        </label>
+        @if (guestError(); as message) {
+          <ds-notice>{{ message }}</ds-notice>
+        }
+        @if (invitedGuest(); as invited) {
+          <ds-notice tone="success">
+            {{ invited }} was added as a guest. Send them this link: {{ projectLink() }}
+          </ds-notice>
+        }
+        <ds-form-actions>
+          <button dsButton variant="primary" type="button" [disabled]="!canInvite()" (click)="inviteGuest()">
+            Invite as guest
+          </button>
+        </ds-form-actions>
+      </ds-fieldset>
+    }
+  }
+</ds-page>

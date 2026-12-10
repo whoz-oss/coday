@@ -189,7 +189,15 @@
     </div>
 
     <!-- Case list -->
-    @if (canSwitchListMode() && !allNamespaces()) {
+    @if (showProjects() && !allNamespaces()) {
+      <agentos-project-list
+        [projects]="projects()"
+        [selectedProjectId]="selectedProjectId()"
+        [canAdministerSelected]="canAdministerProject()"
+        (action)="projectAction.emit($event)"
+      />
+    }
+    @if (canSwitchListMode() && !allNamespaces() && !selectedProjectId()) {
       <div class="shell-sidebar__list-mode" [attr.title]="listModeHint">
         <ds-segmented
           [label]="listModeHint"
