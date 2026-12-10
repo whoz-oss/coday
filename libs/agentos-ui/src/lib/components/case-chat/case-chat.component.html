@@ -86,6 +86,12 @@
           <button type="button" class="case-chat__header-title" title="Edit title and cost limit" (click)="startEdit()">
             {{ activeCase()?.title ?? '' }}
           </button>
+          @if (projectName(); as project) {
+            <span class="case-chat__header-project" [title]="'Project: ' + project">
+              <span class="material-icons" aria-hidden="true">folder_special</span>
+              {{ project }}
+            </span>
+          }
           @if (!isPhone()) {
             @if (invitedAgents().length > 0) {
               <!-- The agents listening to the discussion: the chip opens the Participants panel, where they are managed. -->

@@ -109,6 +109,28 @@
   overflow: hidden;
 }
 
+.case-chat__header-project {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+
+  .material-icons {
+    font-size: 14px;
+  }
+
+  @media (max-width: 600px) {
+    display: none;
+  }
+}
+
 .case-chat__header-title {
   min-width: 0;
   overflow: hidden;
