@@ -1,0 +1,153 @@
+import { computed, inject, Injectable, signal } from '@angular/core'
+import {
+  ProjectApiService,
+  type MyProjectItem,
+  type Project,
+  type ProjectCreateRequest,
+  type ProjectListItem,
+} from '@whoz-oss/agentos-api-client'
+import { Observable, tap } from 'rxjs'
+
+/** Why the selected project could not be loaded: it is hidden from the caller (404) or the request failed. */
+export type ProjectSelectionError = 'not-found' | 'error'
+
+/**
+ * ProjectStateService — reactive state of the projects of the namespace in view (#2121).
+ *
+ * - `projects`: every project of the current namespace, those the caller is not a member of included (their
+ *   `accessible` flag says whether the content can be opened);
+ * - `myProjects`: the projects the caller holds a direct relation on, in any namespace (the entry point of the
+ *   guests, who see no namespace);
+ * - `selectedProject`: the project of the `project` query parameter, with the caller's rights on it.
+ *
+ * A project is not related to the Coday local project / worktree.
+ */
+@Injectable({ providedIn: 'root' })
+export class ProjectStateService {
+  private readonly api = inject(ProjectApiService)
+
+  /** Projects of [listedNamespaceId], sorted by the server. Empty until [loadProjects] completes. */
+  readonly projects = signal<ProjectListItem[]>([])
+
+  /** Namespace whose projects [projects] holds; null before the first load and while a switch is loading. */
+  readonly listedNamespaceId = signal<string | null>(null)
+
+  /** The caller's own projects in every namespace. */
+  readonly myProjects = signal<MyProjectItem[]>([])
+
+  /** The project in view with the caller's rights, null when none is selected or while it loads. */
+  readonly selectedProject = signal<Project | null>(null)
+
+  /** Id of the selected project as asked for, even while it loads or when it cannot be read. */
+  readonly selectedProjectId = signal<string | null>(null)
+
+  /** Set when the selected project could not be loaded; null otherwise. */
+  readonly selectionError = signal<ProjectSelectionError | null>(null)
+
+  /** True when the caller can create cases and write files in the selected project (a member who is no guest). */
+  readonly canContribute = computed(() => this.selectedProject()?.canContribute ?? false)
+
+  /** True when the caller can edit the selected project and manage its members. */
+  readonly canAdminister = computed(() => this.selectedProject()?.canAdminister ?? false)
+
+  private currentNamespaceId: string | null = null
+  private listRequest = 0
+  private mineRequest = 0
+  private selectRequest = 0
+
+  /**
+   * Load (or reload) the projects of a namespace. On a namespace switch the previous list is cleared first, so a
+   * failed load cannot leave another namespace's projects showing; on a reload it stays until the new one arrives.
+   */
+  loadProjects(namespaceId: string): void {
+    if (namespaceId !== this.currentNamespaceId) {
+      this.currentNamespaceId = namespaceId
+      this.projects.set([])
+      this.listedNamespaceId.set(null)
+    }
+    const request = ++this.listRequest
+    this.api.listByNamespace(namespaceId).subscribe({
+      next: (list) => {
+        if (request !== this.listRequest || namespaceId !== this.currentNamespaceId) return
+        this.projects.set(list)
+        this.listedNamespaceId.set(namespaceId)
+      },
+      error: (err) => console.error(`[ProjectState] Failed to load the projects of namespace ${namespaceId}:`, err),
+    })
+  }
+
+  /** Forget the projects of the namespace left (a guest has no namespace: the list is not loaded for them). */
+  clearProjects(): void {
+    this.currentNamespaceId = null
+    this.listRequest++
+    this.projects.set([])
+    this.listedNamespaceId.set(null)
+  }
+
+  /** Load the projects the caller belongs to, in any namespace. */
+  loadMine(): void {
+    const request = ++this.mineRequest
+    this.api.listMine().subscribe({
+      next: (list) => {
+        if (request === this.mineRequest) this.myProjects.set(list)
+      },
+      error: (err) => console.error('[ProjectState] Failed to load my projects:', err),
+    })
+  }
+
+  /**
+   * Select the project in view, null for none. Selecting the project already in view keeps it as it is (call
+   * [refreshSelected] to reload). A project the caller cannot read answers 404: the error is exposed, never a
+   * half-loaded project.
+   */
+  select(projectId: string | null): void {
+    if (projectId === this.selectedProjectId()) return
+    this.selectedProjectId.set(projectId)
+    this.selectedProject.set(null)
+    this.selectionError.set(null)
+    this.selectRequest++
+    if (projectId) this.loadSelected(projectId)
+  }
+
+  /** Reload the selected project (after a rename or a member change), keeping the previous value while it loads. */
+  refreshSelected(): void {
+    const id = this.selectedProjectId()
+    if (id) this.loadSelected(id)
+  }
+
+  private loadSelected(projectId: string): void {
+    const request = ++this.selectRequest
+    this.api.getById(projectId).subscribe({
+      next: (project) => {
+        if (request !== this.selectRequest) return
+        this.selectedProject.set(project)
+        this.selectionError.set(null)
+      },
+      error: (err) => {
+        if (request !== this.selectRequest) return
+        this.selectedProject.set(null)
+        this.selectionError.set(err?.status === 404 ? 'not-found' : 'error')
+      },
+    })
+  }
+
+  /**
+   * Create a project; the creator becomes its admin. The list of the namespace is reloaded on success. Returns the
+   * request so that the dialog can show a 409 (name already used) or a 400 inline.
+   */
+  create(namespaceId: string, name: string, description?: string | null): Observable<Project> {
+    const body: ProjectCreateRequest = { namespaceId, name, ...(description ? { description } : {}) }
+    return this.api.create(body).pipe(
+      tap(() => {
+        if (namespaceId === this.currentNamespaceId) this.loadProjects(namespaceId)
+        this.loadMine()
+      })
+    )
+  }
+
+  /** Reload the lists after a change made elsewhere (a rename, a member change). */
+  refresh(): void {
+    if (this.currentNamespaceId) this.loadProjects(this.currentNamespaceId)
+    this.refreshSelected()
+  }
+}
