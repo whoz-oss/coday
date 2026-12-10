@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import type { MyProjectItem } from '@whoz-oss/agentos-api-client'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
 import { namespaceInitials } from '../namespace-sections/namespace-order'
@@ -25,6 +26,9 @@ export class ShellTopbarMobileComponent {
   readonly nsMenuOpen = input.required<boolean>()
   /** Whether the current user may open the settings of the selected namespace. */
   readonly canConfigureNamespace = input(false)
+  /** Projects of the caller in namespaces they do not belong to: the "Shared projects" of the namespace menu. */
+  readonly sharedProjects = input<MyProjectItem[]>([])
+  readonly sharedProjectSelected = output<MyProjectItem>()
 
   // ── "All at once" mode ────────────────────────────────────────
   /** The drawer lists every namespace: the picker gives way to the label of the active namespace. */

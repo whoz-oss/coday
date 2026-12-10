@@ -16,19 +16,21 @@
   </div>
 
   <ul class="project-list__rows" role="list">
-    <li class="project-list__row">
-      <button
-        type="button"
-        class="project-list__item"
-        [class.project-list__item--active]="atNamespaceLevel()"
-        [attr.aria-current]="atNamespaceLevel() ? 'true' : null"
-        data-track="ProjectList-namespace"
-        (click)="action.emit({ kind: 'namespace' })"
-      >
-        <span class="project-list__icon material-icons" aria-hidden="true">folder_shared</span>
-        <span class="project-list__name">Namespace</span>
-      </button>
-    </li>
+    @if (namespaceRow()) {
+      <li class="project-list__row">
+        <button
+          type="button"
+          class="project-list__item"
+          [class.project-list__item--active]="atNamespaceLevel()"
+          [attr.aria-current]="atNamespaceLevel() ? 'true' : null"
+          data-track="ProjectList-namespace"
+          (click)="action.emit({ kind: 'namespace' })"
+        >
+          <span class="project-list__icon material-icons" aria-hidden="true">folder_shared</span>
+          <span class="project-list__name">Namespace</span>
+        </button>
+      </li>
+    }
 
     @for (project of projects(); track project.id) {
       <li class="project-list__row">

@@ -1,6 +1,7 @@
 import { WorkspaceView } from '../../../services/case-workspace.service'
 import { ChangeDetectionStrategy, Component, input, model, output, signal } from '@angular/core'
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import type { MyProjectItem } from '@whoz-oss/agentos-api-client'
 import { AvatarComponent, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
@@ -113,6 +114,9 @@ export class ShellCaseSwitcherMobileComponent {
   readonly toolCallsToggled = output<void>()
   readonly namespaceSelected = output<NamespaceListItem>()
   readonly namespaceStarToggled = output<{ id: string; starred: boolean }>()
+  /** Projects of the caller in namespaces they do not belong to: the "Shared projects" of the namespace menu. */
+  readonly sharedProjects = input<MyProjectItem[]>([])
+  readonly sharedProjectSelected = output<MyProjectItem>()
   readonly nsMenuToggled = output<MouseEvent>()
   readonly nsMenuClosed = output<Event>()
   readonly configureNamespaceRequested = output<void>()

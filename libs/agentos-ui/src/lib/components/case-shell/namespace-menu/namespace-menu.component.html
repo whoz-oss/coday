@@ -68,6 +68,24 @@
   </button>
 }
 
+@if (sharedProjects().length > 0 && !model().filtering) {
+  <div class="namespace-menu__separator" role="separator"></div>
+  <p class="namespace-menu__group-title">Shared projects</p>
+  @for (project of sharedProjects(); track project.id) {
+    <button
+      class="namespace-menu__item"
+      type="button"
+      [title]="project.namespaceName"
+      data-track="NamespaceMenu-sharedProject"
+      (click)="projectSelected.emit(project)"
+    >
+      <span class="namespace-menu__item-mark material-icons" aria-hidden="true">folder_special</span>
+      <span class="namespace-menu__item-name">{{ project.name }}</span>
+      <span class="namespace-menu__item-hint">{{ project.namespaceName }}</span>
+    </button>
+  }
+}
+
 @if (showConfigureEntry() && canConfigure() && selectedId()) {
   <div class="namespace-menu__separator" role="separator"></div>
   <button class="namespace-menu__item namespace-menu__item--config" type="button" (click)="configureRequested.emit()">

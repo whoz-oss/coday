@@ -152,6 +152,8 @@ describe('CaseShellComponent', () => {
       caseNamespace?: string | null
       /** What the server answers for the project of a case the list does not hold (null: not answered). */
       caseProject?: { projectId: string | null } | null
+      /** Runs once the stubs are built and before the shell is created: to seed what the shell reads at start. */
+      beforeInit?: () => void
       /** Overrides the single namespace built from namespaceRole, to test a switch between namespaces. */
       namespaces?: Array<{
         id: string
@@ -249,6 +251,7 @@ describe('CaseShellComponent', () => {
       ],
     })
 
+    access.beforeInit?.()
     const component = TestBed.runInInjectionContext(() => new CaseShellComponent())
     // Emit initial query params to drive activeCaseId / namespaceId signals
     queryParams$.next(queryParams)
@@ -1885,6 +1888,114 @@ describe('CaseShellComponent', () => {
 
       expect(caseStateMock.loadCases).toHaveBeenCalledWith(NS_ID, null)
       expect(projectStateMock.select).toHaveBeenCalledWith(null)
+    })
+
+    describe('project-only mode: a guest reaches a namespace through a project only', () => {
+      const GUEST_NS = 'ns-guest'
+      const shared = {
+        id: P_ID,
+        namespaceId: GUEST_NS,
+        namespaceName: 'Acme',
+        name: 'Roadmap',
+        role: 'MEMBER',
+        guest: true,
+      }
+      /** A member of one other namespace, and a guest of a project of GUEST_NS. */
+      const asGuest = (queryParams: Record<string, string>) => {
+        const component = makeComponent(queryParams, [], {
+          namespaces: [{ id: NS_ID, name: 'Mine', role: NamespaceListItemRoleEnum.MEMBER }],
+          beforeInit: () => projectStateMock.myProjects.set([shared]),
+        })
+        TestBed.flushEffects()
+        return component
+      }
+
+      it("is on when the namespace of the URL is not the caller's but a project of it is", () => {
+        const component = asGuest({ ns: GUEST_NS, project: P_ID })
+
+        expect(component['projectOnly']()).toBe(true)
+      })
+
+      it('is off for a namespace the caller belongs to', () => {
+        const component = asGuest({ ns: NS_ID })
+
+        expect(component['projectOnly']()).toBe(false)
+      })
+
+      it('is off for a namespace the caller knows nothing of: no project of it is theirs', () => {
+        const component = asGuest({ ns: 'ns-stranger' })
+
+        expect(component['projectOnly']()).toBe(false)
+      })
+
+      it('is not redirected to the default namespace: the stand-in is the selected one', () => {
+        const component = asGuest({ ns: GUEST_NS, project: P_ID })
+
+        expect(component['selectedNamespace']()?.id).toBe(GUEST_NS)
+        expect(component['selectedNamespace']()?.name).toBe('Acme')
+        expect(routerMock.navigate).not.toHaveBeenCalledWith(
+          ['/agentos/home'],
+          expect.objectContaining({ queryParams: { ns: NS_ID } })
+        )
+      })
+
+      it('loads the cases of the project, never a namespace-level list', () => {
+        asGuest({ ns: GUEST_NS, project: P_ID })
+
+        expect(caseStateMock.loadCases).toHaveBeenCalledWith(GUEST_NS, P_ID)
+        expect(caseStateMock.loadCases).not.toHaveBeenCalledWith(GUEST_NS, null)
+      })
+
+      it('asks for no namespace-level list while no project is chosen, and opens the first project instead', () => {
+        asGuest({ ns: GUEST_NS })
+
+        expect(caseStateMock.loadCases).not.toHaveBeenCalled()
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: GUEST_NS, project: P_ID },
+          replaceUrl: true,
+        })
+      })
+
+      it('does not list the projects of a namespace the caller cannot read', () => {
+        asGuest({ ns: GUEST_NS, project: P_ID })
+
+        expect(projectStateMock.loadProjects).not.toHaveBeenCalledWith(GUEST_NS)
+      })
+
+      it('lists the own projects of the guest in the sidebar, all accessible', () => {
+        const component = asGuest({ ns: GUEST_NS, project: P_ID })
+
+        expect(component['sidebarProjects']()).toEqual([expect.objectContaining({ id: P_ID, accessible: true })])
+      })
+
+      it('offers the project in the namespace menu, as long as the caller is outside its namespace', () => {
+        const component = asGuest({ ns: NS_ID })
+
+        expect(component['sharedProjects']().map((project: { id: string }) => project.id)).toEqual([P_ID])
+        expect(component['showNsPicker']()).toBe(true)
+      })
+
+      it('does not offer as shared a project of a namespace the caller belongs to', () => {
+        const component = makeComponent({ ns: NS_ID }, [], {
+          namespaces: [{ id: GUEST_NS, name: 'Acme', role: NamespaceListItemRoleEnum.MEMBER }],
+          beforeInit: () => projectStateMock.myProjects.set([shared]),
+        })
+        TestBed.flushEffects()
+
+        expect(component['sharedProjects']()).toEqual([])
+      })
+
+      it('opens a shared project in its namespace and closes the menu', () => {
+        const component = asGuest({ ns: NS_ID })
+        component['nsMenuOpen'].set(true)
+
+        component['onSharedProjectSelected'](shared as never)
+
+        expect(component['nsMenuOpen']()).toBe(false)
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: GUEST_NS, project: P_ID },
+        })
+      })
     })
 
     describe('the Projects group of the sidebar', () => {

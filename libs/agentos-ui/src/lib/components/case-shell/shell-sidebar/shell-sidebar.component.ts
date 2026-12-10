@@ -11,7 +11,7 @@ import {
   viewChild,
 } from '@angular/core'
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
+import type { MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-client'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { ProjectListAction, ProjectListComponent } from '../project-list/project-list.component'
 import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.component'
@@ -242,6 +242,14 @@ export class ShellSidebarComponent {
   readonly canAdministerProject = input(false)
   /** Whether the group is shown (a namespace member: a guest has no namespace and no list). */
   readonly showProjects = input(false)
+  /**
+   * Project-only mode: the caller reads projects but not the namespace (a guest). The group has no "Namespace" row and
+   * no "New project" action, since neither is theirs.
+   */
+  readonly projectOnly = input(false)
+  /** Projects of the caller in namespaces they do not belong to: the "Shared projects" entries of the namespace menu. */
+  readonly sharedProjects = input<MyProjectItem[]>([])
+  readonly sharedProjectSelected = output<MyProjectItem>()
   readonly projectAction = output<ProjectListAction>()
 
   /** Tooltip of the New case buttons. In "All at once" mode it says which namespace the case is created in. */

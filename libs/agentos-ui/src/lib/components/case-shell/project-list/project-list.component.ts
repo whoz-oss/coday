@@ -37,6 +37,9 @@ export class ProjectListComponent {
   /** Whether the caller can create a project here (a namespace member). */
   readonly canCreate = input(true)
 
+  /** Whether the "Namespace" row is offered: not to a guest, who has no access to the namespace level. */
+  readonly namespaceRow = input(true)
+
   /** Compact rows, for the mobile drawer. */
   readonly compact = input(false)
 

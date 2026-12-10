@@ -89,7 +89,9 @@
                     [namespaces]="namespaces()"
                     [selectedId]="selectedNamespace()?.id ?? null"
                     [selectedName]="selectedNamespace()?.name ?? null"
+                    [sharedProjects]="sharedProjects()"
                     (namespaceSelected)="namespaceSelected.emit($event)"
+                    (projectSelected)="sharedProjectSelected.emit($event)"
                     (starToggled)="namespaceStarToggled.emit($event)"
                     (closeRequested)="nsMenuToggled.emit()"
                   />
@@ -194,6 +196,8 @@
         [projects]="projects()"
         [selectedProjectId]="selectedProjectId()"
         [canAdministerSelected]="canAdministerProject()"
+        [canCreate]="!projectOnly()"
+        [namespaceRow]="!projectOnly()"
         (action)="projectAction.emit($event)"
       />
     }
@@ -347,7 +351,9 @@
             [selectedName]="selectedNamespace()?.name ?? null"
             [canConfigure]="canConfigureNamespace()"
             [showConfigureEntry]="true"
+            [sharedProjects]="sharedProjects()"
             (namespaceSelected)="onCompactNsSelected($event)"
+            (projectSelected)="sharedProjectSelected.emit($event)"
             (starToggled)="namespaceStarToggled.emit($event)"
             (configureRequested)="onCompactConfigureNamespace()"
             (closeRequested)="closeCompactNsMenu()"
