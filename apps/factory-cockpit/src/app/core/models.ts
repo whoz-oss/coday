@@ -2,12 +2,12 @@ export type SandboxStatus = 'working' | 'idle' | 'failed' | 'blocked' | 'waiting
 export type RunStatus = 'running' | 'succeeded' | 'failed' | 'queued'
 export type Tone = 'violet' | 'cyan' | 'amber' | 'green' | 'blue' | 'red' | 'neutral'
 
-/** Segment de la barre de phases (request · plan · code · build…) */
+/** One segment of the phase bar (request · plan · code · build…) */
 export interface PhaseSegment {
   key: string
-  /** Nom lisible de la step (name du backend quand il diffère de l'id, ou libellé synthétique). */
+  /** Readable step name (the backend `name` when it differs from the id, or a synthetic label). */
   label?: string
-  ratio: number // part de la durée totale (0–1)
+  ratio: number // share of the total duration (0–1)
   tone: Tone
   status:
     | 'done'
@@ -207,7 +207,7 @@ export interface TimelineBlock {
   startSec: number
   endSec: number
   status: TimelineStepStatus
-  ticksSec?: number[] // instants d'événements (petits traits)
+  ticksSec?: number[] // instants of events (small ticks)
   errorTicksSec?: number[]
   /** Agent name of the attempt that produced this block, when known. */
   agentName?: string
@@ -233,11 +233,11 @@ export interface TimelineBlock {
 export interface TimelineLane {
   id: string
   label: string
-  subtitle: string // rôle ou modèle
+  subtitle: string // role or model
   kind: 'human' | 'workspace' | 'agent'
   tone: Tone
   contextPct?: number
-  request?: TimelineBlock // bloc placé dans la colonne « request »
+  request?: TimelineBlock // block placed in the "request" column
   blocks: TimelineBlock[]
 }
 
@@ -482,13 +482,39 @@ export interface HumanInteraction {
   prompt?: string
   questionType?: AgentQuestionType
   options?: string[]
-  actions?: Array<{ id: string; label: string }>
+  actions?: HumanInteractionAction[]
   recipient?: string
   recipientRole?: string
   namespaceId?: string
   /** Backend-pinned execution generation for outcome-managed checkpoints. */
   executionId?: string
   createdAt?: string
+  /** What the reviewer is asked to judge, copied from the steps before the gate when it opened. */
+  submission?: CheckpointSubmission
+}
+
+/** Whether a checkpoint button asks for a reviewer comment. */
+export type CheckpointCommentRule = 'none' | 'optional' | 'required'
+
+/** One button of a human gate. `comment` is absent on a gate opened before comment rules existed (optional). */
+export interface HumanInteractionAction {
+  id: string
+  label: string
+  comment?: CheckpointCommentRule
+}
+
+/** The summary and links of the work submitted to a human gate. */
+export interface CheckpointSubmission {
+  items: CheckpointSubmissionItem[]
+  /** The mission of the gate step, shown as reviewer instructions. */
+  instructions?: string
+}
+
+/** The accepted summary and markdown artifacts of one step before the gate. */
+export interface CheckpointSubmissionItem {
+  stepId: string
+  summary?: string
+  artifacts: Array<{ kind?: string; content: string }>
 }
 
 /* ───── Governed actions & blockers (backend authority) ───── */
@@ -544,6 +570,7 @@ export type BlockerCode =
   | 'UNKNOWN_RUNTIME'
   | 'AGENT_KILL_UNCONFIRMED'
   | 'WORKSPACE_PRECHECK_FAILED'
+  | 'PROCESSING_HUMAN_DECISION'
 
 /**
  * Outcome of the last Stop of a run, when it was refused, not confirmed or failed. A Stop that AgentOS refuses
@@ -556,6 +583,16 @@ export interface StopFeedback {
   message: string
 }
 
+/** A human checkpoint decision that is recorded and being applied by the run. */
+export interface BlockerDecision {
+  /** `approve` or `reject`. */
+  actionId: string
+  actorId?: string
+  decidedAt?: string
+  /** The step the work is sent back to (a Reject of a step declaring `fail.return`). */
+  targetStepId?: string
+}
+
 /** One active blocker preventing a workflow from progressing unattended. */
 export interface WorkflowBlocker {
   code: BlockerCode
@@ -564,6 +601,8 @@ export interface WorkflowBlocker {
   stepId?: string
   message?: string
   details?: string
+  /** Only on `PROCESSING_HUMAN_DECISION`. */
+  decision?: BlockerDecision
 }
 
 /** Normalized payload of `GET /api/factory/workflows/:id/actions`. */

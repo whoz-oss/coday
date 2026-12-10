@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
 import { PhaseSegment } from '../../core/models'
 
-/** Barre horizontale des phases d'un run ; la phase en cours est hachurée. */
+/** Horizontal bar of the phases of a run; the phase in progress is hatched. */
 @Component({
   selector: 'sf-phase-bar',
   changeDetection: ChangeDetectionStrategy.OnPush,

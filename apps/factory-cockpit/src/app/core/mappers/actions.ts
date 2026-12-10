@@ -8,7 +8,10 @@ import {
   AllowedAction,
   AllowedActionType,
   BlockerCode,
+  CheckpointCommentRule,
+  CheckpointSubmission,
   HumanInteraction,
+  HumanInteractionAction,
   HumanWait,
   HumanWaitsResult,
   WorkflowBlocker,
@@ -182,21 +185,59 @@ function asInteractionArray(payload: unknown): unknown[] {
   return []
 }
 
-function extractActions(value: unknown): Array<{ id: string; label: string }> | undefined {
+/**
+ * A gate opened before the labels were translated still holds the French ones. Only the two historical default
+ * labels are rewritten, and only for the approve / reject ids: a label a workflow chose is never touched.
+ */
+const LEGACY_LABELS: Record<string, Record<string, string>> = {
+  approve: { Approuver: 'Approve' },
+  reject: { Rejeter: 'Reject' },
+}
+
+export function displayActionLabel(id: string, label: string): string {
+  return LEGACY_LABELS[id]?.[label] ?? label
+}
+
+function extractActions(value: unknown): HumanInteractionAction[] | undefined {
   if (!Array.isArray(value)) return undefined
-  const actions: Array<{ id: string; label: string }> = []
+  const actions: HumanInteractionAction[] = []
   value.forEach((entry, index) => {
     if (typeof entry === 'string' && entry.length > 0) {
-      actions.push({ id: entry, label: entry })
+      actions.push({ id: entry, label: displayActionLabel(entry, entry) })
       return
     }
     const obj = asObject(entry)
     if (!obj) return
     const id = getString(obj, 'id') ?? getString(obj, 'actionId') ?? String(index + 1)
     const label = getString(obj, 'label') ?? getString(obj, 'name') ?? getString(obj, 'title') ?? id
-    actions.push({ id, label })
+    const comment = getString(obj, 'comment')
+    const rule: CheckpointCommentRule | undefined =
+      comment === 'none' || comment === 'optional' || comment === 'required' ? comment : undefined
+    actions.push({ id, label: displayActionLabel(id, label), ...(rule ? { comment: rule } : {}) })
   })
   return actions.length > 0 ? actions : undefined
+}
+
+function extractSubmission(value: unknown): CheckpointSubmission | undefined {
+  const obj = asObject(value)
+  if (!obj) return undefined
+  const items = (Array.isArray(obj['items']) ? obj['items'] : []).flatMap((raw: unknown) => {
+    const item = asObject(raw)
+    const stepId = getString(item, 'stepId')
+    if (!item || !stepId) return []
+    const summary = getString(item, 'summary')
+    const artifacts = (Array.isArray(item['artifacts']) ? item['artifacts'] : []).flatMap((entry: unknown) => {
+      const artifact = asObject(entry)
+      const content = getString(artifact, 'content')
+      if (!content) return []
+      const kind = getString(artifact, 'kind')
+      return [{ ...(kind ? { kind } : {}), content }]
+    })
+    return [{ stepId, ...(summary ? { summary } : {}), artifacts }]
+  })
+  const instructions = getString(obj, 'instructions')
+  if (items.length === 0 && !instructions) return undefined
+  return { items, ...(instructions ? { instructions } : {}) }
 }
 
 /**
@@ -235,6 +276,8 @@ export function extractInteractions(payload: unknown): HumanInteraction[] {
     if (executionId) interaction.executionId = executionId
     const createdAt = getString(obj, 'createdAt') ?? getString(payloadObj, 'createdAt')
     if (createdAt) interaction.createdAt = createdAt
+    const submission = extractSubmission(payloadObj['submission'])
+    if (submission) interaction.submission = submission
     return interaction
   })
 }
@@ -357,6 +400,19 @@ export function extractBlockers(payload: unknown): WorkflowBlocker[] {
     if (message) blocker.message = message
     const details = getString(obj, 'details')
     if (details) blocker.details = details
+    const decision = asObject(obj['decision'])
+    const decisionActionId = getString(decision, 'actionId')
+    if (decisionActionId) {
+      const actorId = getString(decision, 'actorId')
+      const decidedAt = getString(decision, 'decidedAt')
+      const targetStepId = getString(decision, 'targetStepId')
+      blocker.decision = {
+        actionId: decisionActionId,
+        ...(actorId ? { actorId } : {}),
+        ...(decidedAt ? { decidedAt } : {}),
+        ...(targetStepId ? { targetStepId } : {}),
+      }
+    }
     blockers.push(blocker)
   }
   return blockers

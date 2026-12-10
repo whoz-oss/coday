@@ -66,7 +66,7 @@ import { WorkflowDefinitionDiagramComponent } from '../workflows/workflow-defini
   providers: [SessionPageState],
 })
 export class SessionPageComponent implements OnDestroy {
-  /** Paramètre de route :runId, éventuellement lié via withComponentInputBinding. */
+  /** Route parameter :runId, possibly bound through withComponentInputBinding. */
   readonly runId = input<string>('')
 
   private readonly route = inject(ActivatedRoute)
@@ -287,6 +287,22 @@ export class SessionPageComponent implements OnDestroy {
    */
   protected currentNamespaceId(): string {
     return this.pageState.namespaceId()
+  }
+
+  /** True when the triggering step of the correction is a human gate: its trigger is a reviewer Reject. */
+  private isHumanGate(stepId: string): boolean {
+    return this.session()?.routingSteps?.find((step) => step.id === stepId)?.responsibility?.kind === 'human'
+  }
+
+  /** The wording of what returned the work: a Reject for a human gate, otherwise the historical FAIL/NEEDS_RESEARCH. */
+  protected correctionTrigger(triggeringStepId: string): string {
+    return this.isHumanGate(triggeringStepId) ? 'Reject' : 'FAIL/NEEDS_RESEARCH'
+  }
+
+  protected correctionHeading(triggeringStepId: string, target: string, cycle: number, max: number): string {
+    return this.isHumanGate(triggeringStepId)
+      ? `Sent back to ${target} (round ${cycle}/${max})`
+      : `Correction cycle ${cycle} of ${max}`
   }
 
   protected onReply(intent: ReplyIntent): void {
