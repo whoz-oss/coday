@@ -45,12 +45,14 @@ class TranscriptionService(
      * @param mimeType audio MIME type (e.g. `audio/webm`), used to give the upload a file extension,
      *   which the OpenAI API relies on to detect the format.
      * @param language optional ISO-639-1 code; null (or blank) lets Whisper auto-detect.
+     * @param words words the model should spell as written; none means no prompt is sent.
      * @throws TranscriptionUnavailableException when no platform WHISPER model is configured.
      */
     fun transcribe(
         audio: ByteArray,
         mimeType: String,
         language: String?,
+        words: List<String>,
     ): String {
         val model =
             findPlatformWhisperModel()
@@ -66,6 +68,7 @@ class TranscriptionService(
                 modelName = model.apiModelName,
                 language = language?.takeIf { it.isNotBlank() },
                 headers = provider.headers,
+                prompt = wordsPrompt(words),
             )
         val resource =
             object : ByteArrayResource(audio) {
@@ -73,6 +76,10 @@ class TranscriptionService(
             }
         return normalizeTranscript(transcriptionModel.call(AudioTranscriptionPrompt(resource)).result.output)
     }
+
+    /** The Whisper prompt listing [words], or null when there are none. */
+    private fun wordsPrompt(words: List<String>): String? =
+        words.takeIf { it.isNotEmpty() }?.let { "Glossary: ${it.joinToString(", ")}." }
 
     /**
      * Some OpenAI-compatible routers answer a JSON document (`{"text": "..."}`) whatever the requested format.

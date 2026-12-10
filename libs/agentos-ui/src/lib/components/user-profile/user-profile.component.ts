@@ -163,6 +163,7 @@ export class UserProfileComponent implements OnInit {
     bio: new FormControl<string>('', { nonNullable: true }),
     preferredLanguage: new FormControl<string>('', { nonNullable: true }),
     promptCacheTtl: new FormControl<PromptCacheTtl>(PromptCacheTtl.STANDARD, { nonNullable: true }),
+    customTranscriptionWords: new FormControl<string>('', { nonNullable: true }),
   })
 
   /** Label of the current user's prompt cache choice, for the read mode. */
@@ -299,6 +300,7 @@ export class UserProfileComponent implements OnInit {
         bio: this.form.controls.bio.value.trim() || undefined,
         preferredLanguage: lang || undefined,
         promptCacheTtl: this.form.controls.promptCacheTtl.value,
+        customTranscriptionWords: parseWords(this.form.controls.customTranscriptionWords.value),
       })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
@@ -371,6 +373,15 @@ export class UserProfileComponent implements OnInit {
       bio: user.bio ?? '',
       preferredLanguage: user.preferredLanguage ?? '',
       promptCacheTtl: user.promptCacheTtl ?? PromptCacheTtl.STANDARD,
+      customTranscriptionWords: (user.customTranscriptionWords ?? []).join(', '),
     })
   }
+}
+
+/** Comma-separated words typed by the user, trimmed, without the blank ones. */
+function parseWords(value: string): string[] {
+  return value
+    .split(',')
+    .map((word) => word.trim())
+    .filter((word) => word.length > 0)
 }

@@ -12,6 +12,7 @@ import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.api.user.UserDto
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.user.DEFAULT_CUSTOM_TRANSCRIPTION_WORDS
 import io.whozoss.agentos.userGroup.UserGroupService
 import org.springframework.security.core.Authentication
 import org.springframework.security.core.context.SecurityContextHolder
@@ -61,6 +62,7 @@ class UserControllerSpec : StringSpec({
         isAdmin: Boolean = false,
         preferredLanguage: String? = null,
         promptCacheTtl: PromptCacheTtl = PromptCacheTtl.STANDARD,
+        customTranscriptionWords: List<String>? = null,
     ) = User(
         metadata = EntityMetadata(id = id),
         externalId = externalId,
@@ -71,6 +73,7 @@ class UserControllerSpec : StringSpec({
         isAdmin = isAdmin,
         preferredLanguage = preferredLanguage,
         promptCacheTtl = promptCacheTtl,
+        customTranscriptionWords = customTranscriptionWords,
     )
 
     fun resource(
@@ -82,6 +85,7 @@ class UserControllerSpec : StringSpec({
         isAdmin: Boolean = false,
         preferredLanguage: String? = null,
         promptCacheTtl: PromptCacheTtl? = null,
+        customTranscriptionWords: List<String>? = null,
     ) = UserDto(
         id = id,
         email = email,
@@ -91,6 +95,7 @@ class UserControllerSpec : StringSpec({
         isAdmin = isAdmin,
         preferredLanguage = preferredLanguage,
         promptCacheTtl = promptCacheTtl,
+        customTranscriptionWords = customTranscriptionWords,
     )
 
     // -------------------------------------------------------------------------
@@ -101,7 +106,12 @@ class UserControllerSpec : StringSpec({
         val id = UUID.randomUUID()
         val u = user(id = id, email = "bob@example.com", externalId = "ext-key", firstname = "Bob", lastname = "Jones", bio = "dev")
         val result = toDto(u)
-        result shouldBe UserDto(id = id, email = "bob@example.com", externalId = "ext-key", firstname = "Bob", lastname = "Jones", bio = "dev", isAdmin = false, preferredLanguage = null, promptCacheTtl = PromptCacheTtl.STANDARD)
+        result shouldBe UserDto(id = id, email = "bob@example.com", externalId = "ext-key", firstname = "Bob", lastname = "Jones", bio = "dev", isAdmin = false, preferredLanguage = null, promptCacheTtl = PromptCacheTtl.STANDARD, customTranscriptionWords = DEFAULT_CUSTOM_TRANSCRIPTION_WORDS)
+    }
+
+    "toDto carries the default words while the user never saved a list, the saved list otherwise" {
+        toDto(user()).customTranscriptionWords shouldBe DEFAULT_CUSTOM_TRANSCRIPTION_WORDS
+        toDto(user(customTranscriptionWords = listOf("Acme"))).customTranscriptionWords shouldBe listOf("Acme")
     }
 
     "toDto maps promptCacheTtl from User to UserDto" {
@@ -419,6 +429,54 @@ class UserControllerSpec : StringSpec({
 
         captured.captured.promptCacheTtl shouldBe PromptCacheTtl.EXTENDED
         result.promptCacheTtl shouldBe PromptCacheTtl.EXTENDED
+    }
+
+    "update saves the custom words trimmed, without blanks or repeats" {
+        val selfId = UUID.randomUUID()
+        val self = user(id = selfId)
+        val auth = mockk<Authentication> { every { name } returns selfId.toString() }
+        val captured = slot<User>()
+        every { userService.findByIds(listOf(selfId), false) } returns listOf(self)
+        every { userService.update(capture(captured)) } answers { firstArg() }
+
+        withAuthContext(auth) {
+            controller.update(
+                selfId,
+                resource(id = selfId, email = self.email, customTranscriptionWords = listOf(" Acme ", "", "Acme", "  ")),
+            )
+        }
+
+        captured.captured.customTranscriptionWords shouldBe listOf("Acme")
+    }
+
+    "update with an empty custom words list clears the saved list" {
+        val selfId = UUID.randomUUID()
+        val self = user(id = selfId, customTranscriptionWords = listOf("Acme"))
+        val auth = mockk<Authentication> { every { name } returns selfId.toString() }
+        val captured = slot<User>()
+        every { userService.findByIds(listOf(selfId), false) } returns listOf(self)
+        every { userService.update(capture(captured)) } answers { firstArg() }
+
+        withAuthContext(auth) {
+            controller.update(selfId, resource(id = selfId, email = self.email, customTranscriptionWords = emptyList()))
+        }
+
+        captured.captured.customTranscriptionWords shouldBe emptyList()
+    }
+
+    "update without custom words keeps the stored list" {
+        val selfId = UUID.randomUUID()
+        val self = user(id = selfId, customTranscriptionWords = listOf("Acme"))
+        val auth = mockk<Authentication> { every { name } returns selfId.toString() }
+        val captured = slot<User>()
+        every { userService.findByIds(listOf(selfId), false) } returns listOf(self)
+        every { userService.update(capture(captured)) } answers { firstArg() }
+
+        withAuthContext(auth) {
+            controller.update(selfId, resource(id = selfId, email = self.email, customTranscriptionWords = null))
+        }
+
+        captured.captured.customTranscriptionWords shouldBe listOf("Acme")
     }
 
     // -------------------------------------------------------------------------

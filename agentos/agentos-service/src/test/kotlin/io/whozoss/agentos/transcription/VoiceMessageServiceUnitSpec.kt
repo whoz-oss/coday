@@ -26,6 +26,7 @@ import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
+import io.whozoss.agentos.user.DEFAULT_CUSTOM_TRANSCRIPTION_WORDS
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import org.springframework.http.HttpStatus
@@ -39,11 +40,12 @@ class VoiceMessageServiceUnitSpec :
     StringSpec({
         class Fixture(
             preferredLanguage: String? = "fr",
+            customWords: List<String>? = null,
             available: Boolean = true,
             namespaceRead: Boolean = true,
         ) {
             val case = Case(namespaceId = UUID.randomUUID())
-            val user = User(externalId = "voice-user", email = "voice@example.com", firstname = "Ada", preferredLanguage = preferredLanguage)
+            val user = User(externalId = "voice-user", email = "voice@example.com", firstname = "Ada", preferredLanguage = preferredLanguage, customTranscriptionWords = customWords)
             val root = ResolvedExchangeRoot(Path.of("/provider/documents"), case.id)
             val permissions =
                 mockk<PermissionService>(relaxed = true) {
@@ -54,7 +56,7 @@ class VoiceMessageServiceUnitSpec :
             val transcription =
                 mockk<TranscriptionService> {
                     every { isAvailable() } returns available
-                    every { transcribe(any(), any(), any()) } returns "hello there"
+                    every { transcribe(any(), any(), any(), any()) } returns "hello there"
                 }
             val cases =
                 mockk<CaseService>(relaxed = true) {
@@ -95,7 +97,7 @@ class VoiceMessageServiceUnitSpec :
 
             /** Nothing was transcribed, stored or posted. */
             fun verifyNothingHappened() {
-                verify(exactly = 0) { transcription.transcribe(any(), any(), any()) }
+                verify(exactly = 0) { transcription.transcribe(any(), any(), any(), any()) }
                 verify(exactly = 0) { storage.writeNew(any(), any(), any(), any()) }
                 verify(exactly = 0) { cases.addMessage(any(), any(), any(), any(), any()) }
             }
@@ -189,7 +191,7 @@ class VoiceMessageServiceUnitSpec :
 
         "a transcription failure answers 502 and stores and posts nothing" {
             val f = Fixture()
-            every { f.transcription.transcribe(any(), any(), any()) } throws RuntimeException("provider down: key sk-secret")
+            every { f.transcription.transcribe(any(), any(), any(), any()) } throws RuntimeException("provider down: key sk-secret")
 
             val e = shouldThrow<ResponseStatusException> { f.post() }
 
@@ -201,7 +203,7 @@ class VoiceMessageServiceUnitSpec :
 
         "a capability lost between the check and the call is a conflict, nothing stored or posted" {
             val f = Fixture()
-            every { f.transcription.transcribe(any(), any(), any()) } throws TranscriptionUnavailableException("no model")
+            every { f.transcription.transcribe(any(), any(), any(), any()) } throws TranscriptionUnavailableException("no model")
 
             shouldThrow<ConflictException> { f.post() }
 
@@ -211,7 +213,7 @@ class VoiceMessageServiceUnitSpec :
 
         "a blank transcript is a 422 and stores and posts nothing" {
             val f = Fixture()
-            every { f.transcription.transcribe(any(), any(), any()) } returns "   "
+            every { f.transcription.transcribe(any(), any(), any(), any()) } returns "   "
 
             shouldThrow<UnprocessableEntityException> { f.post() }
 
@@ -239,7 +241,7 @@ class VoiceMessageServiceUnitSpec :
             response.path shouldBe pathSlot.captured
 
             verifyOrder {
-                f.transcription.transcribe(bytes, "audio/webm", "fr")
+                f.transcription.transcribe(bytes, "audio/webm", "fr", DEFAULT_CUSTOM_TRANSCRIPTION_WORDS)
                 f.storage.writeNew(f.root.path, pathSlot.captured, bytes, ExchangeScope.CASE)
                 f.cases.addMessage(f.case.id, capture(actorSlot), capture(contentSlot), answerTo, null)
             }
@@ -259,7 +261,7 @@ class VoiceMessageServiceUnitSpec :
             f.post(contentType = "audio/webm;codecs=opus")
 
             (contentSlot.captured.first() as MessageContent.Audio).mimeType shouldBe "audio/webm"
-            verify { f.transcription.transcribe(any(), "audio/webm", any()) }
+            verify { f.transcription.transcribe(any(), "audio/webm", any(), any()) }
         }
 
         "every accepted type is stored with its extension" {
@@ -290,11 +292,25 @@ class VoiceMessageServiceUnitSpec :
         "the language is the primary subtag of the user's preferred language, null when there is none" {
             val regional = Fixture(preferredLanguage = "en-US")
             regional.post()
-            verify { regional.transcription.transcribe(any(), any(), "en") }
+            verify { regional.transcription.transcribe(any(), any(), "en", any()) }
 
             val none = Fixture(preferredLanguage = null)
             none.post()
-            verify { none.transcription.transcribe(any(), any(), null) }
+            verify { none.transcription.transcribe(any(), any(), null, any()) }
+        }
+
+        "transcribes with the user's saved words, the default when none was saved, nothing when cleared" {
+            val saved = Fixture(customWords = listOf("Acme"))
+            saved.post()
+            verify { saved.transcription.transcribe(any(), any(), any(), listOf("Acme")) }
+
+            val untouched = Fixture()
+            untouched.post()
+            verify { untouched.transcription.transcribe(any(), any(), any(), DEFAULT_CUSTOM_TRANSCRIPTION_WORDS) }
+
+            val cleared = Fixture(customWords = emptyList())
+            cleared.post()
+            verify { cleared.transcription.transcribe(any(), any(), any(), emptyList()) }
         }
 
         "a missing duration and answerToEventId are passed as null" {

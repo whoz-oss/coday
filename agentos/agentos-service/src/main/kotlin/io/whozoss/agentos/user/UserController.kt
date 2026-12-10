@@ -68,6 +68,7 @@ class UserController(
                     isAdmin = resource.isAdmin,
                     preferredLanguage = resource.preferredLanguage,
                     promptCacheTtl = resource.promptCacheTtl ?: PromptCacheTtl.STANDARD,
+                    customTranscriptionWords = resource.customTranscriptionWords?.normalizedTranscriptionWords(),
                 )
             },
         )
@@ -123,6 +124,10 @@ class UserController(
                     preferredLanguage = resource.preferredLanguage,
                     // Null keeps the stored value: a client unaware of the field must not reset it.
                     promptCacheTtl = resource.promptCacheTtl ?: existing.promptCacheTtl,
+                    // Null keeps the stored list (the default when never saved), an empty list clears it.
+                    customTranscriptionWords =
+                        resource.customTranscriptionWords?.normalizedTranscriptionWords()
+                            ?: existing.customTranscriptionWords,
                 ),
             ).let(::toDto)
     }
@@ -197,4 +202,5 @@ internal fun toDto(entity: User) =
         isAdmin = entity.isAdmin,
         preferredLanguage = entity.preferredLanguage,
         promptCacheTtl = entity.promptCacheTtl,
+        customTranscriptionWords = entity.effectiveCustomTranscriptionWords(),
     )

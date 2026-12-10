@@ -62,7 +62,7 @@ class TranscriptionServiceUnitSpec :
             every { transcriptionModel.call(any<AudioTranscriptionPrompt>()) } returns
                 AudioTranscriptionResponse(AudioTranscription(text))
             val factory = mockk<TranscriptionModelFactory>()
-            every { factory.createTranscriptionModel(any(), any(), any(), any(), any()) } returns transcriptionModel
+            every { factory.createTranscriptionModel(any(), any(), any(), any(), any(), any()) } returns transcriptionModel
             return factory
         }
 
@@ -83,7 +83,7 @@ class TranscriptionServiceUnitSpec :
             val service = buildService(listOf(whisperModel(p, apiModelName = "whisper-large")), listOf(p), factory)
 
             service.isAvailable() shouldBe true
-            service.transcribe(audio, "audio/webm", null) shouldBe "hello world"
+            service.transcribe(audio, "audio/webm", null, emptyList()) shouldBe "hello world"
 
             verify(exactly = 1) {
                 factory.createTranscriptionModel(
@@ -92,6 +92,7 @@ class TranscriptionServiceUnitSpec :
                     modelName = "whisper-large",
                     language = null,
                     headers = mapOf("X-Custom" to "v"),
+                    prompt = null,
                 )
             }
         }
@@ -101,7 +102,7 @@ class TranscriptionServiceUnitSpec :
             val service = buildService(listOf(whisperModel(p, alias = "WhIsPeR")), listOf(p))
 
             service.isAvailable() shouldBe true
-            service.transcribe(audio, "audio/webm", null) shouldBe "bonjour le monde"
+            service.transcribe(audio, "audio/webm", null, emptyList()) shouldBe "bonjour le monde"
         }
 
         "works with a vLLM provider" {
@@ -109,7 +110,7 @@ class TranscriptionServiceUnitSpec :
             val service = buildService(listOf(whisperModel(p)), listOf(p))
 
             service.isAvailable() shouldBe true
-            service.transcribe(audio, "audio/webm", null) shouldBe "bonjour le monde"
+            service.transcribe(audio, "audio/webm", null, emptyList()) shouldBe "bonjour le monde"
         }
 
         "ignores a namespace-level WHISPER model" {
@@ -117,7 +118,7 @@ class TranscriptionServiceUnitSpec :
             val service = buildService(listOf(whisperModel(p, namespaceId = UUID.randomUUID())), listOf(p))
 
             service.isAvailable() shouldBe false
-            shouldThrow<TranscriptionUnavailableException> { service.transcribe(audio, "audio/webm", null) }
+            shouldThrow<TranscriptionUnavailableException> { service.transcribe(audio, "audio/webm", null, emptyList()) }
         }
 
         "ignores a user-level WHISPER model" {
@@ -125,7 +126,7 @@ class TranscriptionServiceUnitSpec :
             val service = buildService(listOf(whisperModel(p, userId = UUID.randomUUID())), listOf(p))
 
             service.isAvailable() shouldBe false
-            shouldThrow<TranscriptionUnavailableException> { service.transcribe(audio, "audio/webm", null) }
+            shouldThrow<TranscriptionUnavailableException> { service.transcribe(audio, "audio/webm", null, emptyList()) }
         }
 
         "uses the platform WHISPER model even when namespace and user level ones exist" {
@@ -144,10 +145,10 @@ class TranscriptionServiceUnitSpec :
                     factory = factory,
                 )
 
-            service.transcribe(audio, "audio/webm", null)
+            service.transcribe(audio, "audio/webm", null, emptyList())
 
             verify(exactly = 1) {
-                factory.createTranscriptionModel("https://platform.example", any(), any(), any(), any())
+                factory.createTranscriptionModel("https://platform.example", any(), any(), any(), any(), any())
             }
         }
 
@@ -162,7 +163,7 @@ class TranscriptionServiceUnitSpec :
             val service = buildService(emptyList(), emptyList())
 
             service.isAvailable() shouldBe false
-            shouldThrow<TranscriptionUnavailableException> { service.transcribe(audio, "audio/webm", null) }
+            shouldThrow<TranscriptionUnavailableException> { service.transcribe(audio, "audio/webm", null, emptyList()) }
                 .message shouldContain "WHISPER"
         }
 
@@ -172,7 +173,7 @@ class TranscriptionServiceUnitSpec :
             val service = buildService(listOf(whisperModel(p)), listOf(p), factory)
 
             service.isAvailable() shouldBe true
-            service.transcribe(audio, "audio/webm", null) shouldBe "bonjour le monde"
+            service.transcribe(audio, "audio/webm", null, emptyList()) shouldBe "bonjour le monde"
 
             verify(exactly = 1) {
                 factory.createTranscriptionModel(
@@ -181,6 +182,7 @@ class TranscriptionServiceUnitSpec :
                     modelName = "whisper-1",
                     language = null,
                     headers = mapOf("X-Custom" to "v"),
+                    prompt = null,
                 )
             }
         }
@@ -190,7 +192,7 @@ class TranscriptionServiceUnitSpec :
             val service = buildService(listOf(whisperModel(p)), listOf(p))
 
             service.isAvailable() shouldBe true
-            service.transcribe(audio, "audio/webm", null) shouldBe "bonjour le monde"
+            service.transcribe(audio, "audio/webm", null, emptyList()) shouldBe "bonjour le monde"
         }
 
         "the highest priority platform WHISPER model wins" {
@@ -204,10 +206,10 @@ class TranscriptionServiceUnitSpec :
                     factory = factory,
                 )
 
-            service.transcribe(audio, "audio/webm", null)
+            service.transcribe(audio, "audio/webm", null, emptyList())
 
             verify(exactly = 1) {
-                factory.createTranscriptionModel("https://high.example", any(), any(), any(), any())
+                factory.createTranscriptionModel("https://high.example", any(), any(), any(), any(), any())
             }
         }
 
@@ -216,10 +218,10 @@ class TranscriptionServiceUnitSpec :
             val factory = stubbedFactory()
             val service = buildService(listOf(whisperModel(p)), listOf(p), factory)
 
-            service.transcribe(audio, "audio/ogg", "fr")
+            service.transcribe(audio, "audio/ogg", "fr", emptyList())
 
             verify(exactly = 1) {
-                factory.createTranscriptionModel(any(), any(), any(), language = "fr", headers = any())
+                factory.createTranscriptionModel(any(), any(), any(), language = "fr", headers = any(), prompt = any())
             }
         }
 
@@ -228,17 +230,41 @@ class TranscriptionServiceUnitSpec :
             val factory = stubbedFactory()
             val service = buildService(listOf(whisperModel(p)), listOf(p), factory)
 
-            service.transcribe(audio, "audio/webm", "  ")
+            service.transcribe(audio, "audio/webm", "  ", emptyList())
 
             verify(exactly = 1) {
-                factory.createTranscriptionModel(any(), any(), any(), language = null, headers = any())
+                factory.createTranscriptionModel(any(), any(), any(), language = null, headers = any(), prompt = any())
+            }
+        }
+
+        "primes the model with the words as a glossary prompt" {
+            val p = provider()
+            val factory = stubbedFactory()
+            val service = buildService(listOf(whisperModel(p)), listOf(p), factory)
+
+            service.transcribe(audio, "audio/webm", null, listOf("Whoz", "Caerus", "Coday"))
+
+            verify(exactly = 1) {
+                factory.createTranscriptionModel(any(), any(), any(), any(), any(), prompt = "Glossary: Whoz, Caerus, Coday.")
+            }
+        }
+
+        "sends no prompt when there are no words" {
+            val p = provider()
+            val factory = stubbedFactory()
+            val service = buildService(listOf(whisperModel(p)), listOf(p), factory)
+
+            service.transcribe(audio, "audio/webm", null, emptyList())
+
+            verify(exactly = 1) {
+                factory.createTranscriptionModel(any(), any(), any(), any(), any(), prompt = null)
             }
         }
 
         fun transcriptOf(output: String): String {
             val p = provider()
             val service = buildService(listOf(whisperModel(p)), listOf(p), stubbedFactory(output))
-            return service.transcribe(audio, "audio/webm", null)
+            return service.transcribe(audio, "audio/webm", null, emptyList())
         }
 
         "keeps a plain text transcript" {

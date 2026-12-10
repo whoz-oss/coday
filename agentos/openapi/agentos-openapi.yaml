@@ -9847,6 +9847,13 @@ components:
       properties:
         bio:
           type: string
+        customTranscriptionWords:
+          type: array
+          description: "Words for voice transcription. Responses carry the effective\
+            \ list. On update, null keeps the stored list and an empty list clears\
+            \ it."
+          items:
+            type: string
         email:
           type: string
         externalId:
