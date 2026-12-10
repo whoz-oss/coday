@@ -400,12 +400,14 @@
                         [activeFile]="activeFile()"
                         [selectable]="selectable()"
                         [selectedPaths]="referencedNamespacePaths()"
+                        [transferable]="canTransferNamespaceFiles()"
                         (selectionToggled)="toggleReference($event)"
                         (fileSelected)="onFileSelected($event)"
                         (downloadRequested)="downloadRequested.emit($event)"
                         (deleteRequested)="deleteRequested.emit($event)"
                         (renameRequested)="openRenameForm($event)"
                         (moveRequested)="openMoveForm($event, false)"
+                        (transferRequested)="transferRequested.emit($event)"
                         (dragRefused)="dragRefused.emit($event)"
                       />
                       @if (namespaceHasMore()) {
@@ -553,12 +555,14 @@
                       [activeFile]="activeFile()"
                       [selectable]="selectable()"
                       [selectedPaths]="referencedProjectPaths()"
+                      [transferable]="canTransferProjectFiles()"
                       (selectionToggled)="toggleReference($event)"
                       (fileSelected)="onFileSelected($event)"
                       (downloadRequested)="downloadRequested.emit($event)"
                       (deleteRequested)="deleteRequested.emit($event)"
                       (renameRequested)="openRenameForm($event)"
                       (moveRequested)="openMoveForm($event, false)"
+                      (transferRequested)="transferRequested.emit($event)"
                       (dragRefused)="dragRefused.emit($event)"
                     />
                     @if (projectHasMore()) {

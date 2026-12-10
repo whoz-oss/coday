@@ -15,6 +15,12 @@ import { ActivatedRoute } from '@angular/router'
 import { ExchangeFileEntry, ExchangeFileEntryScopeEnum, PROJECT_SCOPE } from '@whoz-oss/agentos-api-client'
 import { ConfirmDialogComponent } from '@whoz-oss/design-system'
 import {
+  FilePlace,
+  FileToMove,
+  MoveFileDialogComponent,
+  filePlaces,
+} from '../move-file-dialog/move-file-dialog.component'
+import {
   canViewFile,
   ensureTypedBlob,
   isBlobPreviewFile,
@@ -60,7 +66,7 @@ export const FILTER_REFRESH_INTERVAL_MS = 30000
 @Component({
   selector: 'agentos-exchange-shell',
   standalone: true,
-  imports: [ExchangeDrawerComponent, ConfirmDialogComponent],
+  imports: [ExchangeDrawerComponent, ConfirmDialogComponent, MoveFileDialogComponent],
   templateUrl: './exchange-shell.component.html',
   styleUrl: './exchange-shell.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -750,13 +756,69 @@ export class ExchangeShellComponent {
     const id = this.state.projectId()
     return id ? (this.projects.projects().find((project) => project.id === id)?.name ?? null) : null
   })
-  protected readonly projectBrowseUnavailable = this.state.projectBrowseUnavailable.asReadonly()
 
-  /** Name of the project in view, for the heading of its section; null while the list has not arrived. */
-  protected readonly projectName = computed(() => {
+  // ── Move a file to another place: the namespace files or a project (#2121) ──
+  /** The caller administers the namespace: only they move a file out of the namespace files. */
+  protected readonly canTransferNamespaceFiles = computed(() => this.projects.isNamespaceAdmin())
+
+  /** A file of the project in view can move when the caller administers the namespace, or this project. */
+  protected readonly canTransferProjectFiles = computed(() => {
     const id = this.state.projectId()
-    return id ? (this.projects.projects().find((project) => project.id === id)?.name ?? null) : null
+    if (!id) return false
+    return this.projects.isNamespaceAdmin() || this.projects.administeredProjectIds().has(id)
   })
+
+  /** The file the "Move to another place…" dialog is open on, or null when it is closed. */
+  protected readonly fileToMove = signal<FileToMove | null>(null)
+
+  protected readonly moveFilePlaces = computed<FilePlace[]>(() => {
+    const file = this.fileToMove()
+    const namespaceId = this.activeNamespace()
+    if (!file || !namespaceId) return []
+    return filePlaces({
+      namespaceId,
+      namespaceName: this.projects.namespaceName() ?? 'Namespace',
+      projects: this.projects.projects(),
+      from: file.from,
+      isNamespaceAdmin: this.projects.isNamespaceAdmin(),
+      administeredProjectIds: this.projects.administeredProjectIds(),
+    })
+  })
+
+  protected onTransferRequested(ref: ExchangeFileRef): void {
+    const namespaceId = this.activeNamespace()
+    const projectId = this.state.projectId()
+    if (this.scopeForbidden(ref.scope)) return
+    if (ref.scope === PROJECT_SCOPE) {
+      if (!projectId) return
+      this.fileToMove.set({
+        from: { scope: 'PROJECT', ownerId: projectId, label: `Project files · ${this.projectName() ?? 'project'}` },
+        path: ref.path,
+      })
+    } else if (ref.scope === ExchangeFileEntryScopeEnum.NAMESPACE) {
+      if (!namespaceId) return
+      this.fileToMove.set({
+        from: {
+          scope: 'NAMESPACE',
+          ownerId: namespaceId,
+          label: `Namespace files · ${this.projects.namespaceName() ?? 'namespace'}`,
+        },
+        path: ref.path,
+      })
+    }
+  }
+
+  /** The file moved: the two places it concerns are reloaded, and the viewer closes if it showed that file. */
+  protected onFileMoved(event: { from: FilePlace; to: FilePlace; path: string }): void {
+    this.fileToMove.set(null)
+    for (const place of [event.from, event.to]) {
+      if (place.scope === 'PROJECT') this.state.refreshProject()
+      else this.state.refreshNamespace()
+    }
+    const open = this.selectedFile()
+    const fromScope = event.from.scope === 'PROJECT' ? PROJECT_SCOPE : ExchangeFileEntryScopeEnum.NAMESPACE
+    if (open && open.scope === fromScope && open.path === event.path) this.clearSelection()
+  }
 
   private scopeForbidden(scope: ExchangeScope): boolean {
     return this.state.statusOf(scope) === 'forbidden' || this.state.browseUnavailableOf(scope)

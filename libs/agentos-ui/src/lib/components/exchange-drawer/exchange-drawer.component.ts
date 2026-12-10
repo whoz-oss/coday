@@ -176,6 +176,10 @@ export class ExchangeDrawerComponent {
   readonly canWriteProject = input<boolean>(false)
   readonly projectUploading = input<boolean>(false)
   readonly projectSort = input<ExchangeSortOrder>('NAME')
+  /** Offers "Move to another place…" on the files of the namespace: the caller is an admin of the namespace. */
+  readonly canTransferNamespaceFiles = input<boolean>(false)
+  /** Offers it on the files of the project: an admin of the namespace, or of the project. */
+  readonly canTransferProjectFiles = input<boolean>(false)
 
   // ── Current selection / viewer ────────────────────────────────────────────────
   readonly activeFile = input<ExchangeFileRef | null>(null)
@@ -227,6 +231,8 @@ export class ExchangeDrawerComponent {
   readonly moveRequested = output<{ ref: ExchangeFileRef; toDirectory: string; source: 'drag' | 'form' }>()
   /** A drag of an item ended on a target that refused it: the reason. */
   readonly dragRefused = output<string>()
+  /** "Move to another place…" chosen on a file of the namespace or of a project: the shell opens the dialog. */
+  readonly transferRequested = output<ExchangeFileRef>()
   /** The delete button of a folder was pressed: the parent confirms it with the user. */
   readonly folderDeleteRequested = output<ExchangeFileRef>()
   readonly retryRequested = output<void>()

@@ -10,6 +10,7 @@ import {
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs'
 import { CaseWorkspaceService } from '../../services/case-workspace.service'
 import { MAX_VIEWABLE_SIZE } from '../../services/exchange-content.utils'
+import { ProjectStateService } from '../../services/project-state.service'
 import {
   ExchangeStateService,
   MANIFEST_ERROR_COOLDOWN_MS,
@@ -2363,6 +2364,104 @@ describe('ExchangeShellComponent editing', () => {
       expect(host.querySelector('[data-track="ExchangeDrawer-namespaceSection"]')).not.toBeNull()
       expect(host.textContent).toContain('MEMORY.md')
       fixture.destroy()
+    })
+
+    describe('move a file to another place', () => {
+      const open = () => {
+        const ctx = setupWithProject()
+        const projects = TestBed.inject(ProjectStateService)
+        projects.projects.set([
+          { id: 'p-1', namespaceId: 'ns-1', name: 'Alpha', accessible: true, role: 'ADMIN' },
+          { id: 'p-2', namespaceId: 'ns-1', name: 'Beta', accessible: true, role: 'MEMBER' },
+        ])
+        projects.namespaceName.set('Acme')
+        ctx.state.selectProject('p-1')
+        ctx.fixture.detectChanges()
+        return { ...ctx, projects, shell: ctx.fixture.componentInstance as unknown as Record<string, any> }
+      }
+
+      it('is offered on the namespace files to a namespace admin only', () => {
+        const { projects, shell } = open()
+        expect(shell['canTransferNamespaceFiles']()).toBe(false)
+
+        projects.isNamespaceAdmin.set(true)
+
+        expect(shell['canTransferNamespaceFiles']()).toBe(true)
+      })
+
+      it('is offered on the project files to a namespace admin, or to an admin of that project', () => {
+        const { projects, shell } = open()
+        expect(shell['canTransferProjectFiles']()).toBe(true) // ADMIN of p-1
+
+        projects.projects.set([
+          { id: 'p-1', namespaceId: 'ns-1', name: 'Alpha', accessible: true, role: 'MEMBER' },
+        ] as never)
+        expect(shell['canTransferProjectFiles']()).toBe(false)
+
+        projects.isNamespaceAdmin.set(true)
+        expect(shell['canTransferProjectFiles']()).toBe(true)
+      })
+
+      it('opens the dialog on a project file, naming the project it is in', () => {
+        const { shell } = open()
+
+        shell['onTransferRequested']({ scope: PROJECT_SCOPE, path: 'MEMORY.md' })
+
+        expect(shell['fileToMove']()).toEqual({
+          from: { scope: 'PROJECT', ownerId: 'p-1', label: 'Project files · Alpha' },
+          path: 'MEMORY.md',
+        })
+      })
+
+      it('opens the dialog on a namespace file, naming the namespace', () => {
+        const { shell } = open()
+
+        shell['onTransferRequested']({ scope: NAMESPACE, path: 'docs/a.md' })
+
+        expect(shell['fileToMove']()).toEqual({
+          from: { scope: 'NAMESPACE', ownerId: 'ns-1', label: 'Namespace files · Acme' },
+          path: 'docs/a.md',
+        })
+      })
+
+      it('never opens it on a case file', () => {
+        const { shell } = open()
+
+        shell['onTransferRequested']({ scope: CASE, path: 'a.md' })
+
+        expect(shell['fileToMove']()).toBeNull()
+      })
+
+      it('offers a namespace admin the namespace files and the other projects, from a project file', () => {
+        const { projects, shell } = open()
+        projects.isNamespaceAdmin.set(true)
+        shell['onTransferRequested']({ scope: PROJECT_SCOPE, path: 'MEMORY.md' })
+
+        expect(
+          shell['moveFilePlaces']().map(
+            (place: { scope: string; ownerId: string }) => `${place.scope}:${place.ownerId}`
+          )
+        ).toEqual(['NAMESPACE:ns-1', 'PROJECT:p-2'])
+      })
+
+      it('reloads both places after a move, and closes the viewer on the file that moved', () => {
+        const { state, shell } = open()
+        const refreshProject = jest.spyOn(state, 'refreshProject')
+        const refreshNamespace = jest.spyOn(state, 'refreshNamespace')
+        shell['onTransferRequested']({ scope: PROJECT_SCOPE, path: 'MEMORY.md' })
+        shell['selectedFile'].set({ scope: PROJECT_SCOPE, path: 'MEMORY.md' })
+
+        shell['onFileMoved']({
+          from: shell['fileToMove']().from,
+          to: { scope: 'NAMESPACE', ownerId: 'ns-1', label: 'Namespace files' },
+          path: 'MEMORY.md',
+        })
+
+        expect(refreshProject).toHaveBeenCalled()
+        expect(refreshNamespace).toHaveBeenCalled()
+        expect(shell['fileToMove']()).toBeNull()
+        expect(shell['selectedFile']()).toBeNull()
+      })
     })
 
     it('hides the section when the server refuses the project', () => {

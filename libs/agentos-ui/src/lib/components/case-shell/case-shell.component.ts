@@ -714,6 +714,15 @@ export class CaseShellComponent {
     // The project in view (#2121): selected from `?project=`, with the caller's rights on it. The projects of the
     // namespace in view are listed for the sidebar, and the caller's own projects once (the entry point of the guests).
     this.projectState.loadMine()
+    // What the file drawer needs to offer "Move to another place…": whether the caller administers the namespace, and its name.
+    effect(() => {
+      const admin = this.canMoveCases()
+      const name = this.selectedNamespace()?.name ?? null
+      untracked(() => {
+        this.projectState.isNamespaceAdmin.set(admin)
+        this.projectState.namespaceName.set(name)
+      })
+    })
     effect(() => {
       const projectId = this.projectId()
       untracked(() => {

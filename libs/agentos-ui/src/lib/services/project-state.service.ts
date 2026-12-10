@@ -53,6 +53,23 @@ export class ProjectStateService {
   /** Set when the selected project could not be loaded; null otherwise. */
   readonly selectionError = signal<ProjectSelectionError | null>(null)
 
+  /**
+   * Whether the caller administers the namespace in view, and its name: published by the shell, which reads the namespace
+   * list. The file drawer needs both to offer "Move to another place…" without knowing the namespace itself.
+   */
+  readonly isNamespaceAdmin = signal(false)
+  readonly namespaceName = signal<string | null>(null)
+
+  /** Ids of the projects the caller administers: their role on them is ADMIN (a namespace admin has it on every one). */
+  readonly administeredProjectIds = computed(
+    () =>
+      new Set(
+        this.projects()
+          .filter((project) => project.role === 'ADMIN')
+          .map((project) => project.id)
+      )
+  )
+
   /** True when the caller can create cases and write files in the selected project (a member who is no guest). */
   readonly canContribute = computed(() => this.selectedProject()?.canContribute ?? false)
 
