@@ -1681,14 +1681,14 @@ describe('ExchangeStateService', () => {
       expect(service.canWriteIn(PROJECT_SCOPE)).toBe(false)
     })
 
-    it('clear() drops the project too', () => {
+    it('clear() leaves the project alone: it follows the URL, not the case', () => {
       init()
       service.selectProject('p-1')
 
       service.clear()
 
-      expect(service.projectId()).toBeNull()
-      expect(service.projectSectionVisible()).toBe(false)
+      expect(service.projectId()).toBe('p-1')
+      expect(service.projectSectionVisible()).toBe(true)
     })
   })
 })

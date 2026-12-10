@@ -21,7 +21,12 @@ import { filterFileTree, MAX_FILTER_MATCHES } from '../../services/exchange-file
 import { deletedFilesInDirectory, indexGitChanges } from '../../services/exchange-git-tree.utils'
 import { EnvironmentScope, ExchangeEnvironment } from '../../services/exchange-environment.service'
 import { ExchangeEnvironmentComponent } from '../exchange-environment/exchange-environment.component'
-import { ExchangeDirectoryEntry, ExchangeFileEntry, ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
+import {
+  ExchangeDirectoryEntry,
+  ExchangeFileEntry,
+  ExchangeFileEntryScopeEnum,
+  PROJECT_SCOPE,
+} from '@whoz-oss/agentos-api-client'
 import { ExchangePathSegment, ExchangeSortOrder, parentEntryPath } from '../../services/exchange-state.service'
 import {
   ExchangeFileRef,
@@ -159,6 +164,19 @@ export class ExchangeDrawerComponent {
   readonly caseManifestStatus = input<ExchangeManifestStatus>('idle')
   readonly namespaceManifestStatus = input<ExchangeManifestStatus>('idle')
 
+  // ── Project scope (#2121): shown while a project is in view. No recursive filter: browse, upload, folders. ──
+  readonly projectName = input<string | null>(null)
+  readonly projectFiles = input<ExchangeDirectoryEntry[]>([])
+  readonly projectFolders = input<ExchangeDirectoryEntry[]>([])
+  readonly projectBreadcrumb = input<ExchangePathSegment[]>([])
+  readonly projectHasMore = input<boolean>(false)
+  readonly projectLoadingMore = input<boolean>(false)
+  readonly projectStatus = input<ExchangeScopeStatus>('loading')
+  readonly projectSectionVisible = input<boolean>(false)
+  readonly canWriteProject = input<boolean>(false)
+  readonly projectUploading = input<boolean>(false)
+  readonly projectSort = input<ExchangeSortOrder>('NAME')
+
   // ── Current selection / viewer ────────────────────────────────────────────────
   readonly activeFile = input<ExchangeFileRef | null>(null)
   readonly selectedContent = input<string | null>(null)
@@ -269,9 +287,23 @@ export class ExchangeDrawerComponent {
     effect(() => {
       const form = this.nameForm()
       if (!form) return
-      const canWrite = form.scope === this.CASE ? this.canWriteCase() : this.canWriteNamespace()
+      const canWrite = this.canWriteScope(form.scope)
       if (!canWrite) untracked(() => this.nameForm.set(null))
     })
+  }
+
+  /** Whether the caller can write in a scope, as the server computed it (the section read-only badge follows it). */
+  protected canWriteScope(scope: ExchangeScope): boolean {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this.canWriteCase()
+    if (scope === PROJECT_SCOPE) return this.canWriteProject()
+    return this.canWriteNamespace()
+  }
+
+  /** Breadcrumb of a scope: where a new folder goes. */
+  private breadcrumbOf(scope: ExchangeScope): ExchangePathSegment[] {
+    if (scope === ExchangeFileEntryScopeEnum.CASE) return this.caseBreadcrumb()
+    if (scope === PROJECT_SCOPE) return this.projectBreadcrumb()
+    return this.namespaceBreadcrumb()
   }
 
   // ── Name form (new folder, rename) ────────────────────────────────────────────
@@ -449,7 +481,15 @@ export class ExchangeDrawerComponent {
     )
   )
 
-  private sectionMenuItems(prefix: 'case' | 'namespace', canWrite: boolean, hasContent: boolean): KebabMenuItem[] {
+  protected readonly projectMenuItems = computed(() =>
+    this.sectionMenuItems(
+      'project',
+      this.canWriteProject(),
+      this.projectFiles().length > 0 || this.projectFolders().length > 0 || this.projectBreadcrumb().length > 0
+    )
+  )
+
+  private sectionMenuItems(canWrite: boolean, hasContent: boolean): KebabMenuItem[] {
     const items: KebabMenuItem[] = []
     if (canWrite) {
       items.push({
@@ -482,14 +522,14 @@ export class ExchangeDrawerComponent {
 
   /** Says where a new folder goes: the folder being browsed, or the root. */
   protected createPlaceholder(scope: ExchangeScope): string {
-    const directory = (scope === this.CASE ? this.caseBreadcrumb() : this.namespaceBreadcrumb()).at(-1)?.path
+    const directory = this.breadcrumbOf(scope).at(-1)?.path
     return directory ? `New folder in ${directory}` : 'New folder at root'
   }
 
   // ── Drag & drop ────────────────────────────────────────────────────────────────
   /** What a folder row is dragged as: null for a reader. */
   protected folderSource(scope: ExchangeScope, path: string): ExchangeDragSource | null {
-    const canWrite = scope === this.CASE ? this.canWriteCase() : this.canWriteNamespace()
+    const canWrite = this.canWriteScope(scope)
     return canWrite ? { scope, path, directory: true } : null
   }
 
@@ -507,6 +547,12 @@ export class ExchangeDrawerComponent {
   protected readonly namespaceBodyTarget = computed<ExchangeDropTarget | null>(() =>
     this.namespaceStatus() === 'ready' && !this.namespaceQuery()
       ? { scope: this.NAMESPACE, folderPath: this.namespaceBreadcrumb().at(-1)?.path ?? '' }
+      : null
+  )
+
+  protected readonly projectBodyTarget = computed<ExchangeDropTarget | null>(() =>
+    this.projectStatus() === 'ready'
+      ? { scope: this.PROJECT, folderPath: this.projectBreadcrumb().at(-1)?.path ?? '' }
       : null
   )
 
@@ -641,9 +687,11 @@ export class ExchangeDrawerComponent {
   /** Restore focus to the filter, or the section heading if it is not currently rendered. */
   private focusScope(scope: ExchangeScope): void {
     const section = this.host.nativeElement.querySelector<HTMLElement>(
-      scope === this.CASE
+      scope === ExchangeFileEntryScopeEnum.CASE
         ? '[data-track="ExchangeDrawer-caseSection"]'
-        : '[data-track="ExchangeDrawer-namespaceSection"]'
+        : scope === PROJECT_SCOPE
+          ? '[data-track="ExchangeDrawer-projectSection"]'
+          : '[data-track="ExchangeDrawer-namespaceSection"]'
     )
     const target =
       section?.querySelector<HTMLElement>('input[type="search"]') ?? section?.querySelector<HTMLElement>('h3')
@@ -653,6 +701,7 @@ export class ExchangeDrawerComponent {
   /** Scope enums exposed to the template. */
   protected readonly CASE = ExchangeFileEntryScopeEnum.CASE
   protected readonly NAMESPACE = ExchangeFileEntryScopeEnum.NAMESPACE
+  protected readonly PROJECT = PROJECT_SCOPE
 
   private readonly environmentPanel = viewChild(ExchangeEnvironmentComponent)
   private readonly environment = signal<{ scope: EnvironmentScope; view: ExchangeEnvironment | null } | null>(null)
@@ -717,9 +766,11 @@ export class ExchangeDrawerComponent {
     this.sortChanged.emit({ scope, sort: current === 'MODIFIED' ? 'NAME' : 'MODIFIED' })
   }
   protected readonly namespaceRows = computed(() => this.namespaceFiles().map(ExchangeItemComponent.toRow))
+  protected readonly projectRows = computed(() => this.projectFiles().map(ExchangeItemComponent.toRow))
   protected readonly referencedCount = computed(() => this.referenced().length)
   protected readonly referencedCasePaths = computed(() => this.referencedPathsOf(this.CASE))
   protected readonly referencedNamespacePaths = computed(() => this.referencedPathsOf(this.NAMESPACE))
+  protected readonly referencedProjectPaths = computed(() => this.referencedPathsOf(this.PROJECT))
 
   protected toggleReference(ref: ExchangeFileRef): void {
     const referenced = !this.referencedPathsOf(ref.scope).has(ref.path)

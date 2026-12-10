@@ -12,7 +12,7 @@ import {
 } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute } from '@angular/router'
-import { ExchangeFileEntry, ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
+import { ExchangeFileEntry, ExchangeFileEntryScopeEnum, PROJECT_SCOPE } from '@whoz-oss/agentos-api-client'
 import { ConfirmDialogComponent } from '@whoz-oss/design-system'
 import {
   canViewFile,
@@ -22,6 +22,7 @@ import {
   isFormatViewable,
 } from '../../services/exchange-content.utils'
 import { ExchangeSelectionRequestService } from '../../services/exchange-selection-request.service'
+import { ProjectStateService } from '../../services/project-state.service'
 import {
   ExchangeFileRef,
   ExchangeOpenRequest,
@@ -69,6 +70,7 @@ export class ExchangeShellComponent {
   private readonly route = inject(ActivatedRoute)
   private readonly destroyRef = inject(DestroyRef)
   protected readonly state = inject(ExchangeStateService)
+  private readonly projects = inject(ProjectStateService)
   protected readonly selectionRequests = inject(ExchangeSelectionRequestService)
   /** The agent request about the open file: the viewer shows its highlight, waiting line and proposal. */
   protected readonly request = computed(() => this.selectionRequests.forFile(this.selectedFile()))
@@ -357,11 +359,14 @@ export class ExchangeShellComponent {
   }
 
   protected onFilterChanged(event: { scope: ExchangeScope; query: string }): void {
+    // The project section has no recursive filter: only the case and the namespace ones emit.
+    if (event.scope === PROJECT_SCOPE) return
     const query = event.scope === ExchangeFileEntryScopeEnum.CASE ? this.caseQuery : this.namespaceQuery
     query.set(event.query)
   }
 
   protected onFilterRetry(scope: ExchangeScope): void {
+    if (scope === PROJECT_SCOPE) return
     const retry = scope === ExchangeFileEntryScopeEnum.CASE ? this.caseRetry : this.namespaceRetry
     retry.update((n) => n + 1)
   }
@@ -371,6 +376,8 @@ export class ExchangeShellComponent {
   protected onFolderOpened(event: { scope: ExchangeScope; path: string }): void {
     if (event.scope === ExchangeFileEntryScopeEnum.CASE) {
       this.state.browseCase(event.path)
+    } else if (event.scope === PROJECT_SCOPE) {
+      this.state.browseProject(event.path)
     } else {
       this.state.browseNamespace(event.path)
     }
@@ -653,6 +660,7 @@ export class ExchangeShellComponent {
     this.state.refreshManifest()
     if (this.state.caseBrowseUnavailable()) this.state.revalidateBrowse(ExchangeFileEntryScopeEnum.CASE)
     if (this.state.namespaceBrowseUnavailable()) this.state.revalidateBrowse(ExchangeFileEntryScopeEnum.NAMESPACE)
+    if (this.state.projectBrowseUnavailable()) this.state.revalidateBrowse(PROJECT_SCOPE)
   }
 
   protected onClose(): void {
@@ -735,6 +743,20 @@ export class ExchangeShellComponent {
 
   protected readonly caseBrowseUnavailable = this.state.caseBrowseUnavailable.asReadonly()
   protected readonly namespaceBrowseUnavailable = this.state.namespaceBrowseUnavailable.asReadonly()
+  protected readonly projectBrowseUnavailable = this.state.projectBrowseUnavailable.asReadonly()
+
+  /** Name of the project in view, for the heading of its section; null while the list has not arrived. */
+  protected readonly projectName = computed(() => {
+    const id = this.state.projectId()
+    return id ? (this.projects.projects().find((project) => project.id === id)?.name ?? null) : null
+  })
+  protected readonly projectBrowseUnavailable = this.state.projectBrowseUnavailable.asReadonly()
+
+  /** Name of the project in view, for the heading of its section; null while the list has not arrived. */
+  protected readonly projectName = computed(() => {
+    const id = this.state.projectId()
+    return id ? (this.projects.projects().find((project) => project.id === id)?.name ?? null) : null
+  })
 
   private scopeForbidden(scope: ExchangeScope): boolean {
     return this.state.statusOf(scope) === 'forbidden' || this.state.browseUnavailableOf(scope)

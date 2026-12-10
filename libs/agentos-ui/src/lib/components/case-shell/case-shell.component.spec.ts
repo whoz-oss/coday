@@ -20,6 +20,7 @@ import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
 import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
 import { ProjectStateService } from '../../services/project-state.service'
+import { ExchangeStateService } from '../../services/exchange-state.service'
 
 /** A stand-in for the project state: the shell only selects and lists, the service has its own spec. */
 function makeProjectStateStub() {
@@ -133,6 +134,7 @@ describe('CaseShellComponent', () => {
   let sectionsMock: ReturnType<typeof makeSectionsStateStub>
   let unreadMock: ReturnType<typeof makeUnreadStub>
   let projectStateMock: ReturnType<typeof makeProjectStateStub>
+  let exchangeStateMock: { selectProject: jest.Mock }
   let allNamespacesPref: ReturnType<typeof signal<boolean>>
 
   function makeComponent(
@@ -215,6 +217,7 @@ describe('CaseShellComponent', () => {
     sectionsMock = makeSectionsStateStub()
     unreadMock = makeUnreadStub()
     projectStateMock = makeProjectStateStub()
+    exchangeStateMock = { selectProject: jest.fn() }
     allNamespacesPref = signal(access.allNamespaces ?? false)
 
     TestBed.configureTestingModule({
@@ -241,6 +244,7 @@ describe('CaseShellComponent', () => {
         { provide: NamespaceSectionsStateService, useValue: sectionsMock },
         { provide: UnreadCasesStateService, useValue: unreadMock },
         { provide: ProjectStateService, useValue: projectStateMock },
+        { provide: ExchangeStateService, useValue: exchangeStateMock },
         { provide: ElementRef, useValue: { nativeElement: document.createElement('div') } },
       ],
     })
@@ -743,6 +747,7 @@ describe('CaseShellComponent', () => {
             },
           },
           { provide: ProjectStateService, useValue: makeProjectStateStub() },
+          { provide: ExchangeStateService, useValue: { selectProject: jest.fn() } },
           {
             provide: UserStateService,
             useValue: { currentUser: jest.fn().mockReturnValue(null), loadMe: () => EMPTY, avatarUrl: signal(null) },
@@ -1880,6 +1885,15 @@ describe('CaseShellComponent', () => {
 
       expect(caseStateMock.loadCases).toHaveBeenCalledWith(NS_ID, null)
       expect(projectStateMock.select).toHaveBeenCalledWith(null)
+    })
+
+    it('selects the project files of the drawer with the project in view, and drops them without it', () => {
+      makeComponent({ ns: NS_ID, project: P_ID })
+      expect(exchangeStateMock.selectProject).toHaveBeenLastCalledWith(P_ID)
+
+      TestBed.resetTestingModule()
+      makeComponent({ ns: NS_ID })
+      expect(exchangeStateMock.selectProject).toHaveBeenLastCalledWith(null)
     })
 
     it('lists the projects of the namespace, and the own projects of the caller', () => {

@@ -743,20 +743,18 @@ export class ExchangeStateService {
   clear(): void {
     this.resetBrowseAccess(ExchangeFileEntryScopeEnum.CASE)
     this.resetBrowseAccess(ExchangeFileEntryScopeEnum.NAMESPACE)
-    this.resetBrowseAccess(PROJECT_SCOPE)
     this.namespaceId = null
     this.caseId = null
-    this.activeProjectId.set(null)
     this.casePath = ''
     this.namespacePath = ''
-    this.projectPath = ''
     this.refreshManifest()
   }
 
   /**
-   * The project whose files are the third scope, null for none (namespace level). Called by whoever follows the project
-   * in view; selecting the project already in view reloads nothing. A new project starts at its root, and the old one
-   * is forgotten at once, so its files can never show under the new one.
+   * The project whose files are the third scope, null for none (namespace level). It follows the `project` of the URL
+   * and nothing else: leaving a case or a namespace does not clear it, [selectProject] does. Selecting the project
+   * already in view reloads nothing. A new project starts at its root, and the old one is forgotten at once, so its
+   * files can never show under the new one.
    */
   selectProject(projectId: string | null): void {
     if (this.activeProjectId() === projectId) return

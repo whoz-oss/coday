@@ -33,6 +33,7 @@ import { UserStateService } from '../../services/user-state.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { CaseListMode, CaseStateService } from '../../services/case-state.service'
 import { ProjectStateService } from '../../services/project-state.service'
+import { ExchangeStateService } from '../../services/exchange-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
 import { ShellContextService } from '../../services/shell-context.service'
@@ -98,6 +99,7 @@ export class CaseShellComponent {
   private readonly userState = inject(UserStateService)
   private readonly caseState = inject(CaseStateService)
   protected readonly projectState = inject(ProjectStateService)
+  private readonly exchangeState = inject(ExchangeStateService)
   private readonly globalStream = inject(GlobalStreamService)
   protected readonly workspaceService = inject(CaseWorkspaceService)
   private readonly namespaceState = inject(NamespaceStateService)
@@ -552,8 +554,14 @@ export class CaseShellComponent {
     this.projectState.loadMine()
     effect(() => {
       const projectId = this.projectId()
-      untracked(() => this.projectState.select(projectId))
+      untracked(() => {
+        this.projectState.select(projectId)
+        // The project files, the third scope of the file drawer, follow the same URL.
+        this.exchangeState.selectProject(projectId)
+      })
     })
+    // Leaving the shell leaves the project: the drawer of another page must not show its files.
+    this.destroyRef.onDestroy(() => this.exchangeState.selectProject(null))
     effect(() => {
       const nsId = this.namespaceId()
       if (nsId) untracked(() => this.projectState.loadProjects(nsId))
