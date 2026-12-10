@@ -2820,7 +2820,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    * The user asked an agent to act on a selection of an exchange document: send it right away when the
    * composer could send now, so the agent runs on it directly. Otherwise (a turn is running, the case is
    * over, an upload, a recording or a send is in flight) the message is put in the composer, never lost.
-   * The files drawer stays open either way.
+   * The files drawer stays open either way. In a room the message is still sent to an agent, routed by the
+   * mention of the instruction, never by the chat composer.
    */
   protected onSelectionAction(action: ExchangeSelectionAction): void {
     const request = this.selectionRequests.register({
@@ -2840,7 +2841,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       !this.submitting &&
       !this.voice.isBusy()
     ) {
-      this.postMessage(message)
+      // A selection action asks an agent: in a room it must not go as a plain message to the people (#2114).
+      // Routed by the server from its leading @mention, else the last selected agent, else the default one.
+      this.postMessage(message, !this.isGuest())
       return
     }
     const draft = this.inputValue().trim()
