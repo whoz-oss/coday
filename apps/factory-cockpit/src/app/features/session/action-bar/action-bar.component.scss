@@ -222,6 +222,11 @@
   font-size: 11px;
   color: var(--color-text-secondary);
 }
+.submission-case {
+  align-self: flex-start;
+  font-size: 11px;
+  color: var(--color-accent-700);
+}
 .submission-instructions,
 .submission-text {
   margin: 0;

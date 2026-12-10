@@ -1074,6 +1074,48 @@ describe('mappers', () => {
       expect(extractInteractions({ data: [{ interactionId: 'b' }] }).map((i) => i.interactionId)).toEqual(['b'])
     })
 
+    it('reads the submission of the real API shape: top-level, no payload', () => {
+      const [gate] = extractInteractions({
+        items: [
+          {
+            interactionId: 'g-1',
+            workflowId: 'wf-1',
+            stepId: 'human-plan-review',
+            interactionType: 'checkpoint',
+            status: 'waiting',
+            revision: 1,
+            actions: [{ id: 'approve', label: 'Approve', comment: 'optional' }],
+            prompt: null,
+            submission: {
+              instructions: 'Review the plan.',
+              items: [
+                {
+                  stepId: 'architect-plan',
+                  attemptId: 'attempt-1',
+                  caseId: 'case-1',
+                  summary: 'Plan: https://example.com/plan',
+                  artifacts: [{ kind: 'notes', content: 'Details' }],
+                },
+              ],
+            },
+          },
+        ],
+      })
+
+      expect(gate?.submission).toEqual({
+        instructions: 'Review the plan.',
+        items: [
+          {
+            stepId: 'architect-plan',
+            attemptId: 'attempt-1',
+            caseId: 'case-1',
+            summary: 'Plan: https://example.com/plan',
+            artifacts: [{ kind: 'notes', content: 'Details' }],
+          },
+        ],
+      })
+    })
+
     it('degrades gracefully on empty and malformed payloads', () => {
       expect(extractInteractions(undefined)).toEqual([])
       expect(extractInteractions(null)).toEqual([])

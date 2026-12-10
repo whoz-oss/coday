@@ -550,6 +550,28 @@ describe('ActionBarComponent', () => {
       expect(Array.from(panel.querySelectorAll('a')).every((anchor) => anchor.rel.includes('noopener'))).toBe(true)
     })
 
+    it('links each submitted item to the agent case when the case is known', () => {
+      const host = render(
+        [replyAction],
+        [],
+        [
+          gate([{ id: 'approve', label: 'Approve' }], {
+            submission: {
+              items: [
+                { stepId: 'plan', caseId: 'case-plan-1', summary: 'Plan ready', artifacts: [] },
+                { stepId: 'other', summary: 'No case', artifacts: [] },
+              ],
+            },
+          }),
+        ]
+      )
+
+      const links = Array.from(host.querySelectorAll('.submission-case')) as HTMLAnchorElement[]
+      expect(links.length).toBe(1)
+      expect(links[0]?.textContent).toContain('Open Case')
+      expect(links[0]?.getAttribute('href')).toContain('case-plan-1')
+    })
+
     it('renders the decision being applied as a read-only line after a reload, with no reply card', () => {
       const host = render(
         [],
