@@ -1061,22 +1061,19 @@
     flex-shrink: 0;
     align-self: flex-start;
     max-width: 90%;
-    border: 1px solid var(--color-divider);
+    // Frameless while collapsed (the 1px transparent border avoids a layout jump on expand);
+    // the status is carried by the header icon only.
+    border: 1px solid transparent;
     border-radius: var(--radius-md, 0);
     background: transparent;
     font-size: 12px;
     overflow: hidden;
-    transition: border-color 0.15s ease;
 
     &--pending {
-      border-color: var(--color-warning);
       opacity: 0.8;
     }
-    &--success {
-      border-color: var(--color-success);
-    }
-    &--error {
-      border-color: var(--color-error);
+    &--expanded {
+      border-color: var(--color-divider);
     }
   }
 
@@ -1186,11 +1183,15 @@
     align-self: flex-start;
     min-width: 0;
     max-width: 90%;
-    border: 1px solid var(--color-divider);
+    border: 1px solid transparent;
     border-radius: var(--radius-md, 0);
     background: transparent;
     font-size: 12px;
     overflow: hidden;
+
+    &--expanded {
+      border-color: var(--color-divider);
+    }
   }
 
   &__tool-group-header {

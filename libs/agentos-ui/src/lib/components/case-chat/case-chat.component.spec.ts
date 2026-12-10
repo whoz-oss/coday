@@ -4780,6 +4780,80 @@ describe('CaseChatComponent — submit with attachments', () => {
         ref.destroy()
       }
     })
+
+    /**
+     * Tool calls and groups are frameless while collapsed and framed only once expanded (#2110): the `--expanded`
+     * modifier is the contract of the neutral divider frame, the status classes stay on the call.
+     */
+    describe('frameless tool calls (#2110)', () => {
+      const expandedCall = 'case-chat__tool-call--expanded'
+      const expandedGroup = 'case-chat__tool-group--expanded'
+
+      it('frames a standalone call only while it is expanded, keeping its status class', () => {
+        const { ref, host } = renderChat([request('t-1'), response('t-1')])
+        try {
+          const call = host.querySelector<HTMLElement>('.case-chat__tool-call')!
+          expect(call.classList.contains('case-chat__tool-call--success')).toBe(true)
+          expect(call.classList.contains(expandedCall)).toBe(false)
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(call.classList.contains(expandedCall)).toBe(true)
+          expect(call.classList.contains('case-chat__tool-call--success')).toBe(true)
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(call.classList.contains(expandedCall)).toBe(false)
+          expect(call.classList.contains('case-chat__tool-call--success')).toBe(true)
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('frames a pending call only while it is expanded, keeping its pending class', () => {
+        const { ref, host } = renderChat([request('t-1')])
+        try {
+          const call = host.querySelector<HTMLElement>('.case-chat__tool-call')!
+          expect(call.classList.contains('case-chat__tool-call--pending')).toBe(true)
+          expect(call.classList.contains(expandedCall)).toBe(false)
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(call.classList.contains('case-chat__tool-call--pending')).toBe(true)
+          expect(call.classList.contains(expandedCall)).toBe(true)
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('frames a group only while it is expanded, and its inner calls only once each is expanded', () => {
+        const { ref, host } = renderChat([request('t-1'), response('t-1'), request('t-2'), response('t-2', false)])
+        try {
+          const group = host.querySelector<HTMLElement>('.case-chat__tool-group')!
+          expect(group.classList.contains(expandedGroup)).toBe(false)
+
+          ref.instance['toggleToolGroup']('group-t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(group.classList.contains(expandedGroup)).toBe(true)
+
+          const calls = Array.from(
+            group.querySelectorAll<HTMLElement>('.case-chat__tool-group-calls .case-chat__tool-call')
+          )
+          expect(calls).toHaveLength(2)
+          expect(calls.map((c) => c.classList.contains(expandedCall))).toEqual([false, false])
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(calls.map((c) => c.classList.contains(expandedCall))).toEqual([true, false])
+
+          ref.instance['toggleToolGroup']('group-t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(group.classList.contains(expandedGroup)).toBe(false)
+        } finally {
+          ref.destroy()
+        }
+      })
+    })
   })
 
   /**

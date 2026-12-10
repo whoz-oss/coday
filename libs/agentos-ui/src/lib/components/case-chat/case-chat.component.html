@@ -570,7 +570,10 @@
                 <agentos-delegation-card [delegation]="item.delegation" [namespaceId]="namespaceId" />
               } @else if (item.kind === 'toolGroup') {
                 @let summary = toolGroupSummary(item.calls);
-                <div class="case-chat__tool-group">
+                <div
+                  class="case-chat__tool-group"
+                  [class.case-chat__tool-group--expanded]="isToolGroupExpanded(item.groupId)"
+                >
                   <button
                     type="button"
                     class="case-chat__tool-group-header"
@@ -924,6 +927,7 @@
     [class.case-chat__tool-call--pending]="!call.response"
     [class.case-chat__tool-call--success]="call.response?.success === true"
     [class.case-chat__tool-call--error]="call.response?.success === false"
+    [class.case-chat__tool-call--expanded]="isToolCallExpanded(call.requestId)"
   >
     <button
       type="button"
