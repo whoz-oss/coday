@@ -112,6 +112,20 @@ describe('ComposerAutocompleteService', () => {
     expect(draft()).toBe('@code-review ')
   }))
 
+  it('exposes the names of the agents it loaded on the first @, and forgets them on reset()', fakeAsync(() => {
+    const { service, agentState } = setup()
+    agentState.listEffective.mockReturnValue(of([makeAgent('code-review'), makeAgent('Archay')]))
+    expect(service.agentNames().size).toBe(0)
+
+    service.onInput('@c', { set: jest.fn() })
+    tick(60)
+
+    expect(Array.from(service.agentNames()).sort()).toEqual(['Archay', 'code-review'])
+
+    service.reset()
+    expect(service.agentNames().size).toBe(0)
+  }))
+
   // -------------------------------------------------------------------------
   // init / reset
   // -------------------------------------------------------------------------

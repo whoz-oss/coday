@@ -45,6 +45,7 @@ import { CaseTitle, CaseTitleStateService } from '../../services/case-title-stat
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
+import { DefaultAgentStateService } from '../../services/default-agent-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import {
   EFFECTIVE_SETTINGS_DEBOUNCE_MS,
@@ -308,6 +309,8 @@ describe('CaseChatComponent — submit with attachments', () => {
           },
         },
         { provide: CaseMemberStateService, useValue: memberState },
+        // No default agent unless a test sets one: a message of a room then goes to the team (plan D2).
+        { provide: DefaultAgentStateService, useValue: { resolve: jest.fn().mockReturnValue(of(null)) } },
         {
           provide: VoiceMessageControllerService,
           useValue: { capabilityVoiceMessage: jest.fn().mockReturnValue(of({ available: false })) },
@@ -1132,21 +1135,33 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
 
     it('sends everything to the team once Team only is chosen, and a case switch resets the choice', async () => {
+      // The case switch reconnects the stream: jsdom has no EventSource.
+      const original = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      const log = jest.spyOn(console, 'log').mockImplementation(() => undefined)
       const ref = makeComponent()
-      shareCase(ref)
-      select(ref, 'Archay')
-      ref.instance['onRecipientChosen']({ kind: 'team' })
-      ref.instance['inputValue'].set('first')
-      await ref.instance['submit']()
-      ref.instance['inputValue'].set('second')
-      await ref.instance['submit']()
+      try {
+        shareCase(ref)
+        select(ref, 'Archay')
+        ref.instance['onRecipientChosen']({ kind: 'team' })
+        ref.instance['inputValue'].set('first')
+        await ref.instance['submit']()
+        ref.instance['inputValue'].set('second')
+        await ref.instance['submit']()
 
-      expect(http.post).toHaveBeenNthCalledWith(1, ...post({ content: 'first', mode: 'HUMAN' }))
-      expect(http.post).toHaveBeenNthCalledWith(2, ...post({ content: 'second', mode: 'HUMAN' }))
+        expect(http.post).toHaveBeenNthCalledWith(1, ...post({ content: 'first', mode: 'HUMAN' }))
+        expect(http.post).toHaveBeenNthCalledWith(2, ...post({ content: 'second', mode: 'HUMAN' }))
 
-      ref.instance['caseId'] = 'c-2'
-      ref.instance['reinitialise']()
-      expect(ref.instance['recipientChoice']()).toEqual({ kind: 'auto' })
+        ref.instance['caseId'] = 'c-2'
+        ref.instance['reinitialise']()
+        expect(ref.instance['recipientChoice']()).toEqual({ kind: 'auto' })
+      } finally {
+        ref.destroy()
+        globalThis.EventSource = original
+        log.mockRestore()
+      }
     })
 
     it('sends to the agent chosen in the pill', async () => {

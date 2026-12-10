@@ -19,6 +19,7 @@ import { CostPipe } from '../../pipes/cost.pipe'
 import { TokenCountPipe } from '../../pipes/token-count.pipe'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { CaseStateService } from '../../services/case-state.service'
+import { DefaultAgentStateService } from '../../services/default-agent-state.service'
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { ExchangeStateService } from '../../services/exchange-state.service'
@@ -139,11 +140,16 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
           },
         },
         { provide: PromptStateService, useValue: { listEffective: jest.fn().mockReturnValue(of([])) } },
+        // ngOnInit reads the default agent of the namespace: no real API client on the bare Configuration.
+        { provide: DefaultAgentStateService, useValue: { resolve: jest.fn().mockReturnValue(of(null)) } },
         // ngOnInit loads the models for the /model command: without this mock the real API client runs on the
         // bare Configuration above and throws (selectHeaderAccept is not a function).
-                {
+        {
           provide: AiModelStateService,
-          useValue: { listAvailable: jest.fn().mockReturnValue(of([])), listProvidersOf: jest.fn().mockReturnValue(of([])) },
+          useValue: {
+            listAvailable: jest.fn().mockReturnValue(of([])),
+            listProvidersOf: jest.fn().mockReturnValue(of([])),
+          },
         },
         // ngOnInit reads who the case is shared with, which decides the team chat: a case on its own here.
         { provide: CaseMemberStateService, useValue: { listMembers: jest.fn().mockReturnValue(of([])) } },
