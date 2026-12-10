@@ -2804,15 +2804,21 @@ class WorkflowService(
         // `waiting_human` (the sequencer resolves it on the queued resume). Read-only: no reply action is offered.
         val openStepIds = interactions.map { it.stepId }.toSet()
         val processingStepIds = mutableSetOf<String>()
-        // Only a definition with a human step can have such a gate: other runs pay no extra read.
+        // Only a definition with a human step can have such a gate, and only a step whose state is still
+        // `waiting_human` without an open gate can hold a decision being applied. The step states and the closed
+        // gates are read only then, so most runs pay no extra read.
         val hasHumanStep = definitionSteps?.values?.any { it.responsibility.kind == ResponsibilityKind.HUMAN } == true
-        val closedGates = if (hasHumanStep) {
-            interactionRepository.list(scope, namespaceId, workflowId, openOnly = false)
-                .filter { it.interactionType == CHECKPOINT_INTERACTION_TYPE && it.status == "closed" }
+        val undecidedStates = if (hasHumanStep) {
+            stepStates.filter { it.status == WorkflowStatuses.WAITING_HUMAN && it.stepId !in openStepIds }
         } else {
             emptyList()
         }
-        val undecidedStates = if (hasHumanStep) stepStates.filter { it.status == WorkflowStatuses.WAITING_HUMAN && it.stepId !in openStepIds } else emptyList()
+        val closedGates = if (undecidedStates.isEmpty()) {
+            emptyList()
+        } else {
+            interactionRepository.list(scope, namespaceId, workflowId, openOnly = false)
+                .filter { it.interactionType == CHECKPOINT_INTERACTION_TYPE && it.status == "closed" }
+        }
         undecidedStates.forEach { state ->
             val execution = (state.payload["execution"] as? Map<*, *>)?.get("executionId")
             val gate = closedGates
