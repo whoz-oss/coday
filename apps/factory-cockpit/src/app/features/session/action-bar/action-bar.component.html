@@ -290,6 +290,9 @@
                 @for (item of submission.items; track item.stepId) {
                   <div class="submission-item">
                     <span class="submission-step sf-mono">{{ item.stepId }}</span>
+                    @if (item.caseId) {
+                      <a class="submission-case" [href]="caseLink(item.caseId)">Open Case</a>
+                    }
                     @if (item.summary) {
                       <p class="submission-text">
                         @for (part of segments(item.summary); track $index) {

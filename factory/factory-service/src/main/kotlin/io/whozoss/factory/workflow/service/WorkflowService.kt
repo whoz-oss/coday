@@ -3423,6 +3423,7 @@ private fun HumanInteractionRecord.toJson(): Map<String, Any?> = buildMap {
     put("revision", revision)
     put("actions", payload["actions"])
     put("prompt", payload["prompt"])
+    payload["submission"]?.let { put("submission", it) }
     (payload["response"] as? Map<*, *>)?.let { put("response", it) }
     // Phase 4 ask-step-question: surface the full Q&A and the attempt N -> N+1
     // link so Cockpit can display the question, the audited human answer and

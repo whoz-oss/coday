@@ -513,6 +513,9 @@ export interface CheckpointSubmission {
 /** The accepted summary and markdown artifacts of one step before the gate. */
 export interface CheckpointSubmissionItem {
   stepId: string
+  /** The attempt that produced this work, and its AgentOS case (to open the agent conversation). */
+  attemptId?: string
+  caseId?: string
   summary?: string
   artifacts: Array<{ kind?: string; content: string }>
 }
