@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   effect,
   ElementRef,
   inject,
@@ -54,6 +55,7 @@ export function projectCreateErrorMessage(err: unknown): string {
 })
 export class NewProjectDialogComponent {
   private readonly projects = inject(ProjectStateService)
+  private readonly destroyRef = inject(DestroyRef)
 
   readonly open = input(false)
   /** The namespace the project is created in. */
@@ -113,7 +115,7 @@ export class NewProjectDialogComponent {
     this.error.set(null)
     this.projects
       .create(namespaceId, this.name().trim(), this.description().trim())
-      .pipe(takeUntilDestroyed())
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (project) => {
           this.submitting.set(false)

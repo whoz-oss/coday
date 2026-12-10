@@ -22,6 +22,7 @@ import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
 import { NewProjectDialogComponent } from '../new-project-dialog/new-project-dialog.component'
+import { MoveCaseDialogComponent } from '../move-case-dialog/move-case-dialog.component'
 import type { ProjectListAction } from './project-list/project-list.component'
 import { continueTargets } from '../continue-case-dialog/continue-case-targets'
 import { compareNamespaceNames, visibleNamespaces, NamespaceVisibility } from './namespace-visibility'
@@ -84,6 +85,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     CaseHomeComponent,
     ContinueCaseDialogComponent,
     NewProjectDialogComponent,
+    MoveCaseDialogComponent,
     ShellSidebarComponent,
     ShellTopbarMobileComponent,
     ShellCaseSwitcherMobileComponent,
@@ -328,6 +330,55 @@ export class CaseShellComponent {
 
   /** The "New project" dialog is open. */
   protected readonly newProjectOpen = signal(false)
+
+  /** The root case the "Move to…" dialog is open on, or null when it is closed. */
+  protected readonly moveCaseId = signal<string | null>(null)
+  protected readonly moveCaseTitle = computed(() => {
+    const id = this.moveCaseId()
+    return id ? (this.cases().find((item) => item.id === id)?.title ?? '') : ''
+  })
+  protected readonly moveCaseProjectId = computed(() => {
+    const id = this.moveCaseId()
+    const found = id ? (this.cases().find((item) => item.id === id) as CaseWithProject | undefined) : undefined
+    return found?.projectId ?? null
+  })
+
+  /**
+   * Whether the rows of the case list offer "Move to…": an admin of the namespace, the only one the server lets move a
+   * case. A guest of a project (project-only mode) is none.
+   */
+  protected readonly canMoveCases = computed(() => !this.projectOnly() && this.canConfigureNamespace())
+
+  protected onMoveRequested(caseId: string): void {
+    if (this.canMoveCases()) this.moveCaseId.set(caseId)
+  }
+
+  protected onMobileMoveRequested(caseId: string): void {
+    this.mobileDrawerOpen.set(false)
+    this.onMoveRequested(caseId)
+  }
+
+  /**
+   * The case was moved: close the dialog, reload the list (the case left it, or entered it) and, when it is the one open,
+   * follow it to its new place so the files, the list and the composer follow too.
+   */
+  protected onCaseMoved(moved: CaseWithProject): void {
+    const movedId = this.moveCaseId()
+    this.moveCaseId.set(null)
+    this.caseState.reloadCurrent()
+    this.projectState.refresh()
+    const ns = this.namespaceId()
+    if (!ns || !movedId) return
+    const opened = this.activeCaseId()
+    // The open case, or one of its sub-cases, is in the tree that moved: it follows the move.
+    const followsMove =
+      opened !== null && (opened === movedId || this.isSelfOrDescendant(opened, movedId, this.cases()))
+    if (!followsMove) return
+    const project = moved.projectId ?? null
+    this.router.navigate(['/agentos/home'], {
+      queryParams: { ns, ...(project ? { project } : {}), case: opened },
+    })
+  }
 
   /**
    * Whether the sidebar offers the projects of the namespace: only for a caller who reads the namespace, which a
@@ -976,6 +1027,10 @@ export class CaseShellComponent {
             .subscribe(failed('stop the case'))
         }
         return
+      case 'move-case':
+        // Only the active namespace offers it: the dialog reads its cases and its projects.
+        if (isActive) this.onMoveRequested(action.caseId)
+        return
     }
   }
 
@@ -1207,7 +1262,13 @@ export class CaseShellComponent {
 
   /** Actions of the namespace sections of the mobile drawer ('All at once'): the ones that navigate close the drawer. */
   protected onMobileSectionAction(action: NamespaceSectionAction): void {
-    const navigating: NamespaceSectionAction['kind'][] = ['select-case', 'create', 'create-sub-case', 'configure']
+    const navigating: NamespaceSectionAction['kind'][] = [
+      'select-case',
+      'create',
+      'create-sub-case',
+      'configure',
+      'move-case',
+    ]
     if (navigating.includes(action.kind)) this.mobileDrawerOpen.set(false)
     this.onSectionAction(action)
   }

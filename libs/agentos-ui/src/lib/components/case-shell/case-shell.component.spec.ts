@@ -115,6 +115,7 @@ describe('CaseShellComponent', () => {
     listedProjectId: ReturnType<typeof signal<string | null>>
     loadCases: jest.Mock
     refreshCases: jest.Mock
+    reloadCurrent: jest.Mock
     deleteCase: jest.Mock
     setStarred: jest.Mock
     renameCase: jest.Mock
@@ -175,6 +176,7 @@ describe('CaseShellComponent', () => {
       listedProjectId: signal<string | null>(queryParams['project'] ?? null),
       loadCases: jest.fn(),
       refreshCases: jest.fn(),
+      reloadCurrent: jest.fn(),
       deleteCase: jest.fn().mockReturnValue(of(undefined)),
       setStarred: jest.fn().mockReturnValue(of(undefined)),
       renameCase: jest.fn().mockReturnValue(of(undefined)),
@@ -1888,6 +1890,118 @@ describe('CaseShellComponent', () => {
 
       expect(caseStateMock.loadCases).toHaveBeenCalledWith(NS_ID, null)
       expect(projectStateMock.select).toHaveBeenCalledWith(null)
+    })
+
+    describe('moving a case to a project or back', () => {
+      const admin = NamespaceListItemRoleEnum.ADMIN
+      const inProject = (id: string, projectId: string | null, parentCaseId?: string): Case =>
+        ({ id, namespaceId: NS_ID, projectId, ...(parentCaseId ? { parentCaseId } : {}) }) as unknown as Case
+
+      it('is offered to an admin of the namespace only', () => {
+        expect(makeComponent({ ns: NS_ID }, [], { namespaceRole: admin })['canMoveCases']()).toBe(true)
+        TestBed.resetTestingModule()
+        expect(
+          makeComponent({ ns: NS_ID }, [], { namespaceRole: NamespaceListItemRoleEnum.MEMBER })['canMoveCases']()
+        ).toBe(false)
+      })
+
+      it('opens the dialog on the case, and refuses it to a caller who cannot move', () => {
+        const allowed = makeComponent({ ns: NS_ID }, [inProject('c-1', null)], { namespaceRole: admin })
+        allowed['onMoveRequested']('c-1')
+        expect(allowed['moveCaseId']()).toBe('c-1')
+
+        TestBed.resetTestingModule()
+        const member = makeComponent({ ns: NS_ID }, [inProject('c-1', null)], {
+          namespaceRole: NamespaceListItemRoleEnum.MEMBER,
+        })
+        member['onMoveRequested']('c-1')
+        expect(member['moveCaseId']()).toBeNull()
+      })
+
+      it('gives the dialog the project the case is in now', () => {
+        const component = makeComponent({ ns: NS_ID }, [inProject('c-1', P_ID)], { namespaceRole: admin })
+
+        component['onMoveRequested']('c-1')
+
+        expect(component['moveCaseProjectId']()).toBe(P_ID)
+      })
+
+      it('opens it from the "All at once" sections, for the active namespace only', () => {
+        const component = makeComponent({ ns: NS_ID }, [inProject('c-1', null)], { namespaceRole: admin })
+
+        component['onSectionAction']({ kind: 'move-case', namespaceId: 'ns-other', caseId: 'c-1' })
+        expect(component['moveCaseId']()).toBeNull()
+
+        component['onSectionAction']({ kind: 'move-case', namespaceId: NS_ID, caseId: 'c-1' })
+        expect(component['moveCaseId']()).toBe('c-1')
+      })
+
+      it('closes the mobile drawer before opening it', () => {
+        const component = makeComponent({ ns: NS_ID }, [inProject('c-1', null)], { namespaceRole: admin })
+        component['mobileDrawerOpen'].set(true)
+
+        component['onMobileMoveRequested']('c-1')
+
+        expect(component['mobileDrawerOpen']()).toBe(false)
+        expect(component['moveCaseId']()).toBe('c-1')
+      })
+
+      it('reloads the list and the projects once the case is moved', () => {
+        const component = makeComponent({ ns: NS_ID }, [inProject('c-1', null)], { namespaceRole: admin })
+        component['onMoveRequested']('c-1')
+
+        component['onCaseMoved'](inProject('c-1', P_ID) as never)
+
+        expect(component['moveCaseId']()).toBeNull()
+        expect(caseStateMock.reloadCurrent).toHaveBeenCalled()
+        expect(projectStateMock.refresh).toHaveBeenCalled()
+      })
+
+      it('follows the open case to its new project', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, [inProject('c-1', null)], {
+          namespaceRole: admin,
+        })
+        routerMock.navigate.mockClear()
+        component['onMoveRequested']('c-1')
+
+        component['onCaseMoved'](inProject('c-1', P_ID) as never)
+
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, project: P_ID, case: 'c-1' },
+        })
+      })
+
+      it('follows a sub-case of the moved case too, and drops the project when moved back to the namespace', () => {
+        const component = makeComponent(
+          { ns: NS_ID, project: P_ID, case: 'child' },
+          [inProject('root', P_ID), inProject('child', P_ID, 'root')],
+          { namespaceRole: admin }
+        )
+        routerMock.navigate.mockClear()
+        component['onMoveRequested']('root')
+
+        component['onCaseMoved'](inProject('root', null) as never)
+
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, case: 'child' },
+        })
+      })
+
+      it('leaves the URL alone when the moved case is not the one open', () => {
+        const component = makeComponent(
+          { ns: NS_ID, case: 'other' },
+          [inProject('c-1', null), inProject('other', null)],
+          {
+            namespaceRole: admin,
+          }
+        )
+        routerMock.navigate.mockClear()
+        component['onMoveRequested']('c-1')
+
+        component['onCaseMoved'](inProject('c-1', P_ID) as never)
+
+        expect(routerMock.navigate).not.toHaveBeenCalled()
+      })
     })
 
     describe('project-only mode: a guest reaches a namespace through a project only', () => {

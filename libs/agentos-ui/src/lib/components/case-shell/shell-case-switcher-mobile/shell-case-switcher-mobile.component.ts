@@ -108,6 +108,9 @@ export class ShellCaseSwitcherMobileComponent {
   readonly starToggled = output<{ id: string; starred: boolean }>()
   readonly deleteRequested = output<string>()
   readonly killRequested = output<string>()
+  readonly moveRequested = output<string>()
+  /** The caller is an admin of the namespace: a root case offers "Move to…" (#2121). */
+  readonly canMoveCases = input(false)
   readonly renameRequested = output<{ id: string; title: string }>()
   readonly navigateTo = output<string>()
   readonly themeToggled = output<void>()

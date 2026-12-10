@@ -222,6 +222,7 @@
           [searching]="searching()"
           [hiddenNamespaces]="hiddenNamespaces()"
           [canShowLess]="canShowLessNamespaces()"
+          [canMoveCases]="canMoveCases()"
           (action)="sectionAction.emit($event)"
           (showAllToggled)="namespaceListToggled.emit()"
         />
@@ -233,11 +234,13 @@
           [compact]="false"
           [filterQuery]="caseFilter()"
           [unreadCaseIds]="unreadCaseIds()"
+          [canMoveCases]="canMoveCases()"
           (caseSelected)="caseSelected.emit($event)"
           (createRequested)="createRequested.emit()"
           (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
           (deleteRequested)="deleteRequested.emit($event)"
           (killRequested)="killRequested.emit($event)"
+          (moveRequested)="moveRequested.emit($event)"
           (starToggled)="starToggled.emit($event)"
           (renameRequested)="renameRequested.emit($event)"
         />

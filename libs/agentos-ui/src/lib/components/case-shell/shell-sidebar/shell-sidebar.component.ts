@@ -229,6 +229,8 @@ export class ShellSidebarComponent {
   readonly activeCaseId = input.required<string | null>()
   /** Whether the compact Mine / All switch is offered (an administrator of a namespace set to SWITCH). */
   readonly canSwitchListMode = input(false)
+  /** The caller is an admin of the namespace: a root case offers "Move to…" (#2121). */
+  readonly canMoveCases = input(false)
   readonly listMode = input<CaseListMode>('mine')
   /** Disables the New case buttons: the shell already shows the new case composer. */
   readonly newCaseDisabled = input(false)
@@ -293,6 +295,7 @@ export class ShellSidebarComponent {
   readonly subCaseCreateRequested = output<string>()
   readonly deleteRequested = output<string>()
   readonly killRequested = output<string>()
+  readonly moveRequested = output<string>()
   readonly starToggled = output<{ id: string; starred: boolean }>()
   readonly renameRequested = output<{ id: string; title: string }>()
   readonly menuToggled = output<MouseEvent>()

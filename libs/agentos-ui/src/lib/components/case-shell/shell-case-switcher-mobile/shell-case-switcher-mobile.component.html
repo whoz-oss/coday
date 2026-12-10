@@ -107,6 +107,7 @@
             [searching]="searching()"
             [hiddenNamespaces]="hiddenNamespaces()"
             [canShowLess]="canShowLess()"
+            [canMoveCases]="canMoveCases()"
             (action)="sectionAction.emit($event)"
             (showAllToggled)="namespaceListToggled.emit()"
           />
@@ -230,10 +231,12 @@
             [mobile]="true"
             [filterQuery]="filterQuery()"
             [unreadCaseIds]="unreadCaseIds()"
+            [canMoveCases]="canMoveCases()"
             (caseSelected)="caseSelected.emit($event)"
             (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
             (deleteRequested)="deleteRequested.emit($event)"
             (killRequested)="killRequested.emit($event)"
+            (moveRequested)="moveRequested.emit($event)"
             (starToggled)="starToggled.emit($event)"
             (renameRequested)="renameRequested.emit($event)"
           />
