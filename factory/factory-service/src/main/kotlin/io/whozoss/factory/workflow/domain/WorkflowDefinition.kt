@@ -41,7 +41,7 @@ private val EXECUTION_FIELDS = setOf("plugin")
 /** Allowed keys of one declared launch input. */
 private val INPUT_FIELDS = setOf("name", "label", "type", "required", "help")
 private const val MAX_INPUTS = 20
-private val STEP_FIELDS = setOf("id", "name", "responsibility", "dependsOn", "entry", "mission", "exit", "decision", "join", "outcomeTransitions")
+private val STEP_FIELDS = setOf("id", "name", "responsibility", "dependsOn", "entry", "mission", "exit", "decision", "join", "outcomeTransitions", "checkpoint")
 private val RESPONSIBILITY_FIELDS = setOf("kind", "name", "model")
 
 object WorkflowDefinitionValidator {
@@ -250,6 +250,14 @@ object WorkflowDefinitionValidator {
                 if (error != null) return WorkflowDefinitionValidation.Invalid(error)
                 value
             } else null
+            // Optional checkpoint rules: human steps only. Absent keeps the legacy shape and canonical hash.
+            val checkpoint = if (step.containsKey("checkpoint")) {
+                if (ResponsibilityKind.fromWire(responsibilityRecord["kind"] as? String) != ResponsibilityKind.HUMAN) {
+                    return failure(WorkflowDefinitionErrorCodes.INVALID_VALUE, "$base.checkpoint", mapOf("reason" to "checkpoint_requires_human_step"))
+                }
+                CheckpointSettings.parse(step["checkpoint"])
+                    ?: return failure(WorkflowDefinitionErrorCodes.INVALID_VALUE, "$base.checkpoint")
+            } else null
             steps.add(
                 WorkflowStepDefinition(
                     id = id,
@@ -267,6 +275,7 @@ object WorkflowDefinitionValidator {
                         OutcomeTransitions.parse(step["outcomeTransitions"])
                             ?: return failure(WorkflowDefinitionErrorCodes.INVALID_VALUE, "$base.outcomeTransitions")
                     } else null,
+                    checkpoint = checkpoint,
                 ),
             )
         }

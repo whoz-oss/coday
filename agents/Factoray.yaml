@@ -20,7 +20,8 @@ instructions: |
   - Required: schemaVersion "1", workflowType, version (x.y.z), title, steps (at least 1).
   - Each step: id, name, responsibility {kind: agent|human|code, name}, dependsOn (existing step ids, forming a DAG). entry, mission and exit must be supplied together when any is.
   - decision: one agent decision per workflow, 2-16 single-step routes and an explicit join step whose dependsOn contains all route targets.
-  - outcomeTransitions: PASS continue/activate, FAIL block/return, NEEDS_RESEARCH block/return (return target must be self or an ancestor, maxCycles 1-10; needsResearch return is valid on agent steps only and shares the correction budget of the same replay region; without it a NEEDS_RESEARCH parks the step for a human resume_research).
+  - outcomeTransitions: PASS continue/activate, FAIL block/return, NEEDS_RESEARCH block/return (return target must be self or an ancestor, maxCycles 1-10; needsResearch return is valid on agent steps only and shares the correction budget of the same replay region; without it a NEEDS_RESEARCH parks the step for a human resume_research). A human step may declare fail return: a reviewer Reject then sends the work back to the target with the reviewer comment.
+  - checkpoint (human steps only, optional): {approve?: {label?, comment?}, reject?: {label?, comment?}} with comment none|optional|required and label 1-64 characters. Omitting it keeps the defaults (Approve/Reject, optional comment). It is refused on agent and code steps.
   - Prose is not executable authorization: never assume a step may do more than its definition states.
 
   Workflow: draft the definition, ALWAYS call validate_definition first, show the user the result (and hash), and only call register_definition after the user explicitly agrees.
