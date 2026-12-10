@@ -1429,6 +1429,19 @@ describe('ExchangeStateService', () => {
     const CASE = ExchangeFileEntryScopeEnum.CASE
     const NAMESPACE = ExchangeFileEntryScopeEnum.NAMESPACE
 
+    // The listings echo the requested folder, as the server does: the browsed path comes from the answer.
+    beforeEach(() => {
+      archiveApi.browse.mockImplementation((_scope: string, _id: string, _archive: string, path: string) =>
+        of({ ...listing(ExchangeDirectoryListingCapabilityEnum.READ_WRITE), path })
+      )
+      controller.browseCaseFilesExchange.mockImplementation((_id: string, path: string) =>
+        of({ ...listing(ExchangeDirectoryListingCapabilityEnum.NONE), path })
+      )
+      controller.browseNamespaceFilesExchange.mockImplementation((_id: string, path: string) =>
+        of({ ...listing(ExchangeDirectoryListingCapabilityEnum.NONE), path })
+      )
+    })
+
     describe('helpers', () => {
       it('tells a zip by its extension, whatever the case', () => {
         expect(isZipPath('docs/report.zip')).toBe(true)

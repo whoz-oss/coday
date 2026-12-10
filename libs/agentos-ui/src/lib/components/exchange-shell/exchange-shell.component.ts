@@ -435,25 +435,26 @@ export class ExchangeShellComponent {
    */
   private fetchContent(ref: ExchangeFileRef, background: boolean): void {
     const generation = ++this.selectionGeneration
-    this.state
-      .getContent(ref.scope, ref.path, ref.archive)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (content) => {
-          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
-            return
-          if (background && content.etag != null && content.etag === this.selectedEtag()) return
-          this.selectedContent.set(content.content)
-          this.selectedEtag.set(content.etag ?? null)
-          this.contentStatus.set('ready')
-        },
-        error: () => {
-          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
-            return
-          // A failed background reload keeps what is shown.
-          if (!background) this.contentStatus.set('error')
-        },
-      })
+    // The archive is passed only for an entry of a zip: a real file keeps the two-argument call.
+    const content$ = ref.archive
+      ? this.state.getContent(ref.scope, ref.path, ref.archive)
+      : this.state.getContent(ref.scope, ref.path)
+    content$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (content) => {
+        if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+          return
+        if (background && content.etag != null && content.etag === this.selectedEtag()) return
+        this.selectedContent.set(content.content)
+        this.selectedEtag.set(content.etag ?? null)
+        this.contentStatus.set('ready')
+      },
+      error: () => {
+        if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+          return
+        // A failed background reload keeps what is shown.
+        if (!background) this.contentStatus.set('error')
+      },
+    })
   }
 
   /** Version of a file in the listing being browsed, null when it is not listed. */
@@ -527,7 +528,9 @@ export class ExchangeShellComponent {
   protected async onDownload(ref: ExchangeFileRef): Promise<void> {
     if (this.scopeForbidden(ref.scope)) return
     this.actionError.set(null)
-    const result = await this.state.downloadFile(ref.scope, ref.path, ref.archive)
+    const result = await (ref.archive
+      ? this.state.downloadFile(ref.scope, ref.path, ref.archive)
+      : this.state.downloadFile(ref.scope, ref.path))
     if (!result.success) this.actionError.set(result.error ?? 'Download failed')
   }
 
@@ -577,8 +580,8 @@ export class ExchangeShellComponent {
     if (ref && !this.scopeForbidden(ref.scope)) {
       const result = await this.state.deleteFile(ref.scope, ref.path)
       if (result.success) {
-        // Close the viewer if the file being previewed is the one just deleted.
-        if (this.isStillSelected(ref)) this.clearSelection()
+        // Close the viewer if the file being previewed is the one just deleted, or an entry of the zip just deleted.
+        if (this.isSelectedWithin(ref)) this.clearSelection()
       } else {
         this.actionError.set(result.error ?? 'Delete failed')
       }
@@ -687,25 +690,25 @@ export class ExchangeShellComponent {
    * preview them from an object URL.
    */
   private loadBlob(ref: ExchangeFileRef, generation: number): void {
-    this.state
-      .getBlob(ref.scope, ref.path, ref.archive)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (blob) => {
-          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
-            return
-          const typed = ensureTypedBlob(blob instanceof Blob ? blob : new Blob([blob]), ref.path)
-          this.revokeBlobUrl()
-          this.selectedBlob.set(typed)
-          this.selectedBlobUrl.set(URL.createObjectURL(typed))
-          this.contentStatus.set('ready')
-        },
-        error: () => {
-          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
-            return
-          this.contentStatus.set('error')
-        },
-      })
+    const blob$ = ref.archive
+      ? this.state.getBlob(ref.scope, ref.path, ref.archive)
+      : this.state.getBlob(ref.scope, ref.path)
+    blob$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (blob) => {
+        if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+          return
+        const typed = ensureTypedBlob(blob instanceof Blob ? blob : new Blob([blob]), ref.path)
+        this.revokeBlobUrl()
+        this.selectedBlob.set(typed)
+        this.selectedBlobUrl.set(URL.createObjectURL(typed))
+        this.contentStatus.set('ready')
+      },
+      error: () => {
+        if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+          return
+        this.contentStatus.set('error')
+      },
+    })
   }
 
   private revokeBlobUrl(): void {

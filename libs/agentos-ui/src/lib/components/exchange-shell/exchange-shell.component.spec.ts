@@ -2293,6 +2293,9 @@ describe('ExchangeShellComponent editing', () => {
 })
 
 describe('ExchangeShellComponent zip archives', () => {
+  // The chosen sort is persisted: an earlier test of this file may have left MODIFIED behind.
+  beforeEach(() => localStorage.clear())
+
   const inArchive = (path: string, extra: object = {}) => ({
     path,
     name: path.split('/').pop()!,
@@ -2311,8 +2314,11 @@ describe('ExchangeShellComponent zip archives', () => {
   const zip = { path: 'docs/report.zip', name: 'report.zip', filename: 'report.zip', directory: false, size: 5 }
 
   function setup(capability = 'READ_WRITE') {
+    // The listings echo the requested folder, as the server does: the browsed path comes from the answer.
     const api = {
-      browseCaseFilesExchange: jest.fn().mockReturnValue(of(archiveListing([zip], capability))),
+      browseCaseFilesExchange: jest
+        .fn()
+        .mockImplementation((_id: string, path: string) => of({ ...archiveListing([zip], capability), path })),
       browseNamespaceFilesExchange: jest.fn().mockReturnValue(of(listing)),
       getCaseFilesManifestExchange: jest.fn().mockReturnValue(of({ files: [] })),
       getNamespaceFilesManifestExchange: jest.fn().mockReturnValue(of({ files: [] })),
@@ -2323,7 +2329,11 @@ describe('ExchangeShellComponent zip archives', () => {
       updateCaseFileContentExchange: jest.fn(),
     }
     const archiveApi = {
-      browse: jest.fn().mockReturnValue(of(archiveListing([inArchive('sub/n.md')], capability))),
+      browse: jest
+        .fn()
+        .mockImplementation((_scope: string, _id: string, _archive: string, path: string) =>
+          of({ ...archiveListing([inArchive('sub/n.md')], capability), path })
+        ),
       content: jest.fn().mockReturnValue(of({ content: 'inside', etag: 'a1', size: 6 })),
       download: jest.fn().mockReturnValue(of(new Blob(['png']))),
       extract: jest.fn().mockReturnValue(of({ path: 'docs/report', name: 'report', directory: true })),
