@@ -22,6 +22,25 @@ class UserNodeUnitSpec :
             node.toDomain().promptCacheTtl shouldBe PromptCacheTtl.EXTENDED
         }
 
+        "custom transcription words round-trip through the node as a comma-joined string" {
+            val user = User(externalId = "erin@example.com", customTranscriptionWords = listOf("Whoz", "Caerus"))
+
+            val node = UserNode.fromDomain(user)
+
+            node.customTranscriptionWords shouldBe "Whoz,Caerus"
+            node.toDomain().customTranscriptionWords shouldBe listOf("Whoz", "Caerus")
+        }
+
+        "a saved empty list stays empty, distinct from a never saved one" {
+            val cleared = UserNode.fromDomain(User(externalId = "fay@example.com", customTranscriptionWords = emptyList()))
+            val unset = UserNode.fromDomain(User(externalId = "gus@example.com"))
+
+            cleared.customTranscriptionWords shouldBe ""
+            cleared.toDomain().customTranscriptionWords shouldBe emptyList()
+            unset.customTranscriptionWords shouldBe null
+            unset.toDomain().customTranscriptionWords shouldBe null
+        }
+
         "a node stored before promptCacheTtl existed reads as STANDARD" {
             val node = UserNode(id = UUID.randomUUID().toString(), externalId = "bob@example.com", email = "bob@example.com")
 

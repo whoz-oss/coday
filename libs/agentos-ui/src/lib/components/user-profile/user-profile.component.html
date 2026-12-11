@@ -118,6 +118,21 @@
               rows="4"
             ></textarea>
           </ds-form-field>
+          <ds-form-field
+            label="Custom words"
+            controlId="up-customTranscriptionWords"
+            hintId="up-customTranscriptionWords-hint"
+            hint="Spelled as written in voice messages. Separate words with commas."
+          >
+            <input
+              dsControl
+              id="up-customTranscriptionWords"
+              type="text"
+              placeholder="Whoz, Caerus, Coday"
+              aria-describedby="up-customTranscriptionWords-hint"
+              formControlName="customTranscriptionWords"
+            />
+          </ds-form-field>
           <ds-form-field label="Language" controlId="up-preferredLanguage">
             <select dsControl id="up-preferredLanguage" formControlName="preferredLanguage">
               @for (option of languageOptions; track option.value) {
@@ -171,6 +186,8 @@
           <dd>{{ user.bio || '—' }}</dd>
           <dt>Language</dt>
           <dd>{{ user.preferredLanguage || '—' }}</dd>
+          <dt>Custom words</dt>
+          <dd>{{ user.customTranscriptionWords?.join(', ') || '—' }}</dd>
           <dt>Prompt cache</dt>
           <dd>{{ promptCacheTtlLabel() }}</dd>
         </dl>

@@ -54,4 +54,15 @@ data class UserDto(
                 "stored value.",
     )
     val promptCacheTtl: PromptCacheTtl? = null,
+    /**
+     * Words the voice transcription is primed with, so the speech-to-text model spells them as written.
+     * Responses always carry the effective list (the default until the user saves one). On update, null keeps the
+     * stored list and an empty list clears it.
+     */
+    @field:Schema(
+        nullable = true,
+        description = "Words for voice transcription. Responses carry the effective list. On update, null keeps the " +
+            "stored list and an empty list clears it.",
+    )
+    val customTranscriptionWords: List<String>? = null,
 )

@@ -11,6 +11,10 @@ import { PromptCacheTtl } from './prompt-cache-ttl'
 
 export interface User {
   bio?: string
+  /**
+   * Words for voice transcription. Responses carry the effective list. On update, null keeps the stored list and an empty list clears it.
+   */
+  customTranscriptionWords?: Array<string>
   email?: string
   externalId?: string
   firstname?: string

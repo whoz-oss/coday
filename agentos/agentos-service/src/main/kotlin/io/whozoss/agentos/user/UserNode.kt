@@ -36,6 +36,8 @@ data class UserNode(
     val isAdmin: Boolean = false,
     val preferredLanguage: String? = null,
     val promptCacheTtl: String? = null,
+    /** Comma-joined words; null when the user never saved a list, empty when they saved an empty one. */
+    val customTranscriptionWords: String? = null,
     // EntityMetadata fields
     val created: Instant = Instant.now(),
     val createdBy: String? = null,
@@ -62,6 +64,7 @@ data class UserNode(
             isAdmin = isAdmin,
             preferredLanguage = preferredLanguage,
             promptCacheTtl = decodePromptCacheTtl(),
+            customTranscriptionWords = customTranscriptionWords?.split(',')?.normalizedTranscriptionWords(),
         )
 
     private fun decodePromptCacheTtl(): PromptCacheTtl {
@@ -88,6 +91,7 @@ data class UserNode(
                 isAdmin = user.isAdmin,
                 preferredLanguage = user.preferredLanguage,
                 promptCacheTtl = user.promptCacheTtl.name,
+                customTranscriptionWords = user.customTranscriptionWords?.joinToString(","),
                 created = user.metadata.created,
                 createdBy = user.metadata.createdBy,
                 modified = user.metadata.modified,

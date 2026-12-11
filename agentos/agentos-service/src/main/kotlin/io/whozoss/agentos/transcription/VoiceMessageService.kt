@@ -81,7 +81,8 @@ class VoiceMessageService(
         }
         val mimeType = validatedMimeType(contentType, bytes)
 
-        val transcript = transcribe(caseId, bytes, mimeType, user.preferredLanguage)
+        val transcript =
+            transcribe(caseId, bytes, mimeType, user.preferredLanguage, user.effectiveCustomTranscriptionWords())
 
         val relativePath = voiceMessagePath(mimeType)
         storeAudio(case, userId, relativePath, bytes)
@@ -136,11 +137,12 @@ class VoiceMessageService(
         bytes: ByteArray,
         mimeType: String,
         preferredLanguage: String?,
+        customWords: List<String>,
     ): String {
         val (transcript, elapsed) =
             measureTimedValue {
                 try {
-                    transcriptionService.transcribe(bytes, mimeType, whisperLanguage(preferredLanguage))
+                    transcriptionService.transcribe(bytes, mimeType, whisperLanguage(preferredLanguage), customWords)
                 } catch (e: TranscriptionUnavailableException) {
                     throw ConflictException("Voice messages are not available on this instance", e)
                 } catch (e: Exception) {

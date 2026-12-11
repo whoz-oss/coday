@@ -20,6 +20,7 @@ import org.springframework.util.LinkedMultiValueMap
 class TranscriptionModelFactory {
     /**
      * @param language optional ISO-639-1 code (e.g. "fr"); null lets the model auto-detect the language.
+     * @param prompt optional text the model is primed with (e.g. a list of words to spell as written); null sends none.
      */
     fun createTranscriptionModel(
         baseUrl: String?,
@@ -27,6 +28,7 @@ class TranscriptionModelFactory {
         modelName: String,
         language: String? = null,
         headers: Map<String, String> = emptyMap(),
+        prompt: String? = null,
     ): TranscriptionModel {
         val apiBuilder =
             OpenAiAudioApi
@@ -46,6 +48,9 @@ class TranscriptionModelFactory {
                 .responseFormat(OpenAiAudioApi.TranscriptResponseFormat.JSON)
         if (language != null) {
             optionsBuilder.language(language)
+        }
+        if (prompt != null) {
+            optionsBuilder.prompt(prompt)
         }
 
         return OpenAiAudioTranscriptionModel(apiBuilder.build(), optionsBuilder.build())

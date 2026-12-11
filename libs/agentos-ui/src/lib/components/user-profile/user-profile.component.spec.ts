@@ -165,6 +165,50 @@ describe('UserProfileComponent (prompt cache)', () => {
     )
   })
 
+  describe('custom transcription words', () => {
+    it('shows the effective words in read mode', () => {
+      currentUser.set(user({ customTranscriptionWords: ['Whoz', 'Caerus', 'Coday'] }))
+
+      const element = render()
+
+      expect(element.textContent).toContain('Custom words')
+      expect(element.textContent).toContain('Whoz, Caerus, Coday')
+    })
+
+    it('prefills the edit field with the words, comma-separated', () => {
+      currentUser.set(user({ customTranscriptionWords: ['Whoz', 'Caerus'] }))
+      render()
+      internals().startEditing()
+
+      const input = render().querySelector('#up-customTranscriptionWords') as HTMLInputElement
+
+      expect(input.value).toBe('Whoz, Caerus')
+    })
+
+    it('sends the typed words trimmed, without blanks, through updateMe on save', () => {
+      render()
+      internals().startEditing()
+      internals().form.controls.customTranscriptionWords.setValue(' Acme ,, Globex,  ')
+
+      internals().save()
+
+      expect(userState.updateMe).toHaveBeenCalledWith(
+        expect.objectContaining({ customTranscriptionWords: ['Acme', 'Globex'] })
+      )
+    })
+
+    it('sends an empty list when the field is cleared, so the defaults stay removed', () => {
+      currentUser.set(user({ customTranscriptionWords: ['Whoz'] }))
+      render()
+      internals().startEditing()
+      internals().form.controls.customTranscriptionWords.setValue('')
+
+      internals().save()
+
+      expect(userState.updateMe).toHaveBeenCalledWith(expect.objectContaining({ customTranscriptionWords: [] }))
+    })
+  })
+
   describe('notification preferences', () => {
     const smallCatalog = (): NotificationCatalog => ({
       channels: [{ id: 'in-app', title: 'In the app', description: 'd' }],

@@ -73,7 +73,10 @@ export class UserStateService {
   }
 
   updateMe(
-    patch: Pick<User, 'firstname' | 'lastname' | 'bio' | 'preferredLanguage' | 'promptCacheTtl'>
+    patch: Pick<
+      User,
+      'firstname' | 'lastname' | 'bio' | 'preferredLanguage' | 'promptCacheTtl' | 'customTranscriptionWords'
+    >
   ): Observable<User> {
     const existing = this.currentUser()
     if (!existing) throw new Error('Cannot update: current user not loaded')
