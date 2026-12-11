@@ -10,7 +10,7 @@ below the namespace: projects do not nest.
 ## Model
 
 ```
-(Project {id, namespaceId, name, nameKey, description, removed})-[:BELONGS_TO]->(Namespace)
+(Project {id, namespaceId, name, nameKey, description, visibility, removed})-[:BELONGS_TO]->(Namespace)
 (User)-[:ADMIN|MEMBER]->(Project)
 (Case {..., projectId: String?})-[:BELONGS_TO]->(Namespace)
 ```
@@ -23,13 +23,18 @@ below the namespace: projects do not nest.
   never content) and read only those they belong to.
 - A project name is required, trimmed, 1 to 100 characters, and unique in the namespace ignoring case (`nameKey`). A race
   creating two equal names is accepted: nothing but the name is shared.
+- `visibility` is `PUBLIC` (default) or `PRIVATE`: it decides who sees that the project **exists**, never who reads its
+  content. The stored property is nullable: **null means `PUBLIC`**, so the projects created before it need no migration
+  (a stored value this version does not know reads as `PRIVATE`, fail closed). The rule is
+  `ProjectAccessPolicy.canSeeExistence`.
 - Deleting or archiving a project is **not** supported yet.
 
 ## Who can do what
 
 | | namespace admin | project admin | project member | project guest | namespace member, not in the project |
 |---|---|---|---|---|---|
-| see that the project exists (name, description) | yes | yes | yes | only the projects they are in | yes |
+| see that a **public** project exists (name, description) | yes | yes | yes | only the projects they are in | yes |
+| see that a **private** project exists | yes | yes | yes | only the projects they are in | no: not listed, not named anywhere |
 | read the cases of the project | yes | yes | yes | yes | no (404) |
 | write a case of the project (address an agent, rename, delete, share) | yes | yes | only a case they are direct ADMIN of | no | no |
 | create a case in the project | yes | yes | yes | no | no |
@@ -67,11 +72,11 @@ The permission cache is cleared by every membership change and by a case move (`
 
 | Route | Gate | |
 |---|---|---|
-| `GET /api/projects?namespaceId=` | Namespace READ | every project of the namespace, with the caller's role and `accessible` |
+| `GET /api/projects?namespaceId=` | Namespace READ | the public projects of the namespace, and the private ones the caller can see (member, namespace admin, super-admin), with the caller's role, `accessible` and `visibility` |
 | `GET /api/projects/mine` | authenticated | the projects the caller holds a direct relation on, any namespace: a guest's entry point |
 | `GET /api/projects/{id}` | Project READ (404 otherwise) | the project with the caller's role and rights |
-| `POST /api/projects` | Namespace READ | creates it, the creator becomes ADMIN (409 name used) |
-| `PUT /api/projects/{id}` | Project WRITE | name and description |
+| `POST /api/projects` | Namespace READ | creates it, the creator becomes ADMIN; optional `visibility` (`PUBLIC` when absent); 409 when the name is not available (generic message, see Known limits) |
+| `PUT /api/projects/{id}` | Project WRITE | name, description and `visibility` (null keeps the current one) |
 | `GET` / `PATCH /api/projects/{id}/members` | Project READ / WRITE | a new member must hold a relation on the namespace (422, pointing to the guest invitation) |
 | `POST /api/projects/{id}/guests` | Project WRITE | a guest, with the risk acknowledged (400 otherwise) |
 | `GET /api/projects/{id}/guest-candidates?query=` | Project WRITE | bounded like the case one |
@@ -122,6 +127,10 @@ most 20 shown, with the total): references in them may no longer work.
 
 ## Known limits
 
+- Names are unique per namespace, **hidden private projects included**. Creating or renaming a project to the name of a
+  private project the caller cannot see answers 409 with the generic message "This project name is not available in this
+  namespace", which does not say the project is private. It still tells a determined member that a project of that name
+  exists.
 - No deletion or archiving of a project, no notification when added to one, no live refresh of the project list for
   guests (they have no namespace event stream).
 - Folders cannot be moved between scopes, and the composer has no `project:` file mention.
