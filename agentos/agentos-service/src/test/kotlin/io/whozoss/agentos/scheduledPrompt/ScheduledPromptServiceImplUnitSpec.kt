@@ -1,8 +1,8 @@
 package io.whozoss.agentos.scheduledPrompt
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.TextNode
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.StringNode
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.data.forAll
@@ -582,7 +582,7 @@ class ScheduledPromptServiceImplUnitSpec : StringSpec() {
         "flowConfiguration is refused with 422 when it is not for a LOOP agent or not a JSON object, on create and on update" {
             forAll(
                 row(ExecutionMode.ADVANCED, flowConfiguration, "only allowed for a LOOP agent"),
-                row(ExecutionMode.LOOP, TextNode("not an object"), "must be a JSON object"),
+                row(ExecutionMode.LOOP, StringNode.valueOf("not an object"), "must be a JSON object"),
                 row(ExecutionMode.LOOP, ObjectMapper().readTree("[1, 2]"), "must be a JSON object"),
             ) { mode, config, expectedMessage ->
                 every { agentConfigService.findById(agentConfigId) } returns agentWithMode(mode)

@@ -16,9 +16,10 @@ import java.util.UUID
  * ([AiProviderService.resolveProvider] folds the four overlay layers by precedence); without a user, it is the
  * provider as stored.
  *
- * Lives in `aiModel`, not in `agent`, because it is shared across features: agent resolution
- * (`AgentServiceImpl`) and the generation features that call an LLM before any agent is chosen
- * (`ScheduledPromptGenerationService`).
+ * Lives in `aiModel`, not in `agent`, because it is shared by the generation features that call an LLM before any
+ * agent is chosen (`ScheduledPromptGenerationService`, `ScheduledPromptSummaryService`,
+ * `FlowConfigurationPresetSelector`). An agent run resolves its model with
+ * [io.whozoss.agentos.agent.AgentModelResolver], which adds the case overrides (model, reasoning effort).
  */
 @Component
 class ModelResolver(

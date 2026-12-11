@@ -1,9 +1,9 @@
 package io.whozoss.agentos.sdk.api.agentConfig
 
-import com.fasterxml.jackson.databind.JsonNode
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
+import tools.jackson.databind.JsonNode
 
 /**
  * Request body for the loop-config generation endpoint.
@@ -27,7 +27,10 @@ import jakarta.validation.constraints.Size
 @Schema(name = "LoopConfigGenerationRequest")
 data class LoopConfigGenerationRequest(
     @field:NotBlank(message = "description must not be blank")
-    @field:Size(max = MAX_DESCRIPTION_LENGTH, message = "description must be at most $MAX_DESCRIPTION_LENGTH characters")
+    @field:Size(
+        max = MAX_DESCRIPTION_LENGTH,
+        message = "description must be at most $MAX_DESCRIPTION_LENGTH characters",
+    )
     val description: String,
     @field:Size(max = MAX_TOOL_NAME_LENGTH, message = "searchToolName must be at most $MAX_TOOL_NAME_LENGTH characters")
     @field:Schema(

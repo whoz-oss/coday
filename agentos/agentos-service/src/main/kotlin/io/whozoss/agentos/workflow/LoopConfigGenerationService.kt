@@ -1,8 +1,5 @@
 package io.whozoss.agentos.workflow
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.agent.ResolvedAgentDefinition
 import io.whozoss.agentos.casePlugin.FreeCaseStarterForUserTool
 import io.whozoss.agentos.casePlugin.FreeCaseStarterTool
@@ -12,6 +9,9 @@ import io.whozoss.agentos.sdk.api.agentConfig.LoopConfigGenerationResult
 import io.whozoss.agentos.sdk.tool.StandardTool
 import mu.KLogging
 import org.springframework.stereotype.Service
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 
 /**
  * Translates a natural-language description into the **search block** of a loop configuration:
@@ -306,17 +306,22 @@ class LoopConfigGenerationService(
             }
 
             base.isObject && generated.isObject -> {
-                (generated.deepCopy<JsonNode>() as ObjectNode).also { merged ->
-                    base.fields().forEach { (key, baseValue) ->
-                        merged.set<JsonNode>(key, enrich(baseValue, merged.get(key)?.takeUnless { it.isNull } ?: baseValue))
+                (generated as ObjectNode).deepCopy().also { merged ->
+                    base.properties().forEach { (key, baseValue) ->
+                        merged.set(key, enrich(baseValue, merged.get(key)?.takeUnless { it.isNull } ?: baseValue))
                     }
                 }
             }
 
             base.isArray && generated.isArray -> {
                 objectMapper.createArrayNode().also { merged ->
-                    base.forEach { merged.add(it.deepCopy()) }
-                    generated.filterNot { item -> base.contains(item) }.distinct().forEach { merged.add(it.deepCopy()) }
+                    val baseItems = base.values()
+                    baseItems.forEach { merged.add(it.deepCopy()) }
+                    generated
+                        .values()
+                        .filterNot { item -> baseItems.contains(item) }
+                        .distinct()
+                        .forEach { merged.add(it.deepCopy()) }
                 }
             }
 
@@ -349,7 +354,7 @@ class LoopConfigGenerationService(
         objectMapper.createObjectNode().apply {
             putObject("search").apply {
                 put("tool", searchToolName)
-                set<JsonNode>("params", params)
+                set("params", params)
             }
         }
 

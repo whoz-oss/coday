@@ -1,7 +1,6 @@
 package io.whozoss.agentos.workflow
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.data.forAll
 import io.kotest.data.row
@@ -40,7 +39,7 @@ import java.util.UUID
 class LoopConfigGenerationServiceUnitSpec :
     StringSpec({
 
-        val objectMapper = ObjectMapper().registerKotlinModule()
+        val objectMapper = jacksonObjectMapper()
 
         // -------------------------------------------------------------------------
         // Fixture helpers
@@ -116,9 +115,9 @@ class LoopConfigGenerationServiceUnitSpec :
             return LoopConfigGenerationService(StructuredLlmClient(provider, objectMapper, Dispatchers.Unconfined), objectMapper)
         }
 
-        fun userMessageOf(prompt: Prompt): String = prompt.instructions.last().text
+        fun userMessageOf(prompt: Prompt): String = prompt.instructions.last().text.orEmpty()
 
-        fun systemMessageOf(prompt: Prompt): String = prompt.instructions.first().text
+        fun systemMessageOf(prompt: Prompt): String = prompt.instructions.first().text.orEmpty()
 
         // -------------------------------------------------------------------------
         // Unknown tool

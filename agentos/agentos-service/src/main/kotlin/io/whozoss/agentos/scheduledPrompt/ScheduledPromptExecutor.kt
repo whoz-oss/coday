@@ -1,9 +1,5 @@
 package io.whozoss.agentos.scheduledPrompt
 
-import com.fasterxml.jackson.core.type.TypeReference
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseFlow.Case
@@ -38,6 +34,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import mu.KLogging
+import tools.jackson.core.type.TypeReference
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
@@ -776,7 +776,7 @@ class ScheduledPromptExecutor(
         stored: JsonNode,
         prompt: String,
     ): Map<String, Any?> {
-        val copy = stored.deepCopy<JsonNode>() as? ObjectNode ?: error("flowConfiguration must be a JSON object")
+        val copy = (stored as? ObjectNode)?.deepCopy() ?: error("flowConfiguration must be a JSON object")
         (copy.get("act") as? ObjectNode ?: copy.putObject("act")).put("prompt", prompt)
         return objectMapper.convertValue(copy, MAP_TYPE)
     }

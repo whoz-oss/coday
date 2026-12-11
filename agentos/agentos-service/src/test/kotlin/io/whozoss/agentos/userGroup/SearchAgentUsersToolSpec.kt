@@ -1,6 +1,6 @@
 package io.whozoss.agentos.userGroup
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
@@ -132,7 +132,7 @@ class SearchAgentUsersToolSpec : StringSpec({
     "output schema is the shared SearchResult schema" {
         val schema = tool().outputSchema()
         schema shouldBe SearchResult.SCHEMA
-        schema["required"].map { it.asText() }.toSet() shouldBe setOf("data")
+        schema["required"].values().map { it.asText() }.toSet() shouldBe setOf("data")
     }
 
     "input schema is the one of listAgentUsers" {

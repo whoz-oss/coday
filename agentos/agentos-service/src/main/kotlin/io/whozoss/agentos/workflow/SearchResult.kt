@@ -1,8 +1,8 @@
 package io.whozoss.agentos.workflow
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 
 // All types ignore unknown properties: a Search tool may return richer rows than this contract
 // without breaking the loop, whatever the ObjectMapper configuration.

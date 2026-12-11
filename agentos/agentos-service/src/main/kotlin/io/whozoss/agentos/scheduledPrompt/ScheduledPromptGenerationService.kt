@@ -1,8 +1,5 @@
 package io.whozoss.agentos.scheduledPrompt
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.agent.AgentService
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
@@ -29,6 +26,9 @@ import io.whozoss.agentos.workflow.LoopConfigGenerationService
 import jakarta.validation.Validator
 import mu.KLogging
 import org.springframework.stereotype.Service
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.time.Clock
 import java.time.LocalDate
 import java.util.UUID
@@ -289,8 +289,10 @@ class ScheduledPromptGenerationService(
             get() =
                 baseParams
                     ?.get(RESOLVE_TARGETS_PARAM)
-                    ?.takeIf { it.isArray && it.all { item -> item.isTextual } }
-                    ?.map { it.asText() }
+                    ?.takeIf { it.isArray }
+                    ?.values()
+                    ?.takeIf { items -> items.all { it.isString } }
+                    ?.map { it.asString() }
                     ?.filter { it.isNotBlank() }
                     ?.distinct()
                     ?.takeIf { it.isNotEmpty() }
@@ -1001,7 +1003,7 @@ class ScheduledPromptGenerationService(
         prompt: String?,
     ): ObjectNode =
         objectMapper.createObjectNode().apply {
-            set<JsonNode>("search", searchBlock.deepCopy())
+            set("search", searchBlock.deepCopy())
             putObject("act").apply {
                 put("agentName", targetAgentName)
                 prompt?.let { put("prompt", it) }

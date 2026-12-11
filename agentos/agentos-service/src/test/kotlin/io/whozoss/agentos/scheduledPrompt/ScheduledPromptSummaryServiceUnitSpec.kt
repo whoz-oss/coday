@@ -1,7 +1,7 @@
 package io.whozoss.agentos.scheduledPrompt
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.data.forAll
 import io.kotest.data.row
@@ -31,7 +31,7 @@ import java.util.UUID
 class ScheduledPromptSummaryServiceUnitSpec :
     StringSpec({
 
-        val objectMapper: ObjectMapper = jacksonObjectMapper().findAndRegisterModules()
+        val objectMapper: ObjectMapper = jacksonObjectMapper()
         val modelResolver = mockk<ModelResolver>()
         val client = mockk<StructuredLlmClient>()
         val service = ScheduledPromptSummaryService(modelResolver, client, objectMapper)

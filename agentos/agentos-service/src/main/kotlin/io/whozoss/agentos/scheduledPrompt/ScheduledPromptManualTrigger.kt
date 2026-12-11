@@ -88,7 +88,7 @@ class ScheduledPromptManualTrigger(
         logger.info { "[ManualTrigger] Inserted run correlationId=$correlationId sp=$scheduledPromptId" }
 
         try {
-            executor.materialize(run, scheduledPrompt)
+            executor.materialize(run, scheduledPrompt, agentConfig)
         } catch (e: Exception) {
             logger.error(e) { "[ManualTrigger] materialize failed for run=${run.id} sp=$scheduledPromptId — marking FAILED" }
             runCatching {

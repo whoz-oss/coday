@@ -1,7 +1,6 @@
 package io.whozoss.agentos.generation
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.data.forAll
@@ -31,7 +30,7 @@ import java.util.UUID
  */
 class StructuredLlmClientUnitSpec : StringSpec({
 
-    val objectMapper = ObjectMapper().registerKotlinModule()
+    val objectMapper = jacksonObjectMapper()
     val nsId = UUID.randomUUID()
     val model =
         AiModel(

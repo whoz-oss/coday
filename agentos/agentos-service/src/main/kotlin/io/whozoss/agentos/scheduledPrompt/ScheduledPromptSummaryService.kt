@@ -1,7 +1,5 @@
 package io.whozoss.agentos.scheduledPrompt
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.aiModel.ModelResolver
 import io.whozoss.agentos.generation.StructuredLlmClient
 import io.whozoss.agentos.sdk.api.scheduledPrompt.PlanningDto
@@ -9,6 +7,8 @@ import io.whozoss.agentos.sdk.api.scheduledPrompt.RecurrenceDto
 import kotlinx.coroutines.CancellationException
 import mu.KLogging
 import org.springframework.stereotype.Service
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.util.UUID
 
 /**

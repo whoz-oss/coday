@@ -1,9 +1,9 @@
 package io.whozoss.agentos.scheduledPrompt
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.NullNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.NullNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.data.forAll
@@ -63,7 +63,7 @@ import java.util.UUID
 class ScheduledPromptGenerationServiceUnitSpec :
     StringSpec({
 
-        val objectMapper: ObjectMapper = jacksonObjectMapper().findAndRegisterModules()
+        val objectMapper: ObjectMapper = jacksonObjectMapper()
         val validator = Validation.buildDefaultValidatorFactory().validator
         val today = LocalDate.of(2026, 3, 2)
         val clock = Clock.fixed(Instant.parse("2026-03-02T10:00:00Z"), ZoneOffset.UTC)

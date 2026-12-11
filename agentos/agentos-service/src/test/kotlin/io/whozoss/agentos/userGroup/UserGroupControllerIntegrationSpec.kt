@@ -1,7 +1,7 @@
 package io.whozoss.agentos.userGroup
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.namespace.Namespace
@@ -96,7 +96,7 @@ class UserGroupControllerIntegrationSpec : SuperAdminCallerSpec() {
             .readTree(mockMvc.perform(get("/api/user-groups/$groupId/members/count")).andExpect(status().isOk).andReturn().response.contentAsString)["totalCount"]
             .asInt()
 
-    private fun JsonNode.externalIds() = this["data"].map { it["externalId"].asText() }
+    private fun JsonNode.externalIds() = this["data"].values().map { it["externalId"].asText() }
 
     private fun JsonNode.next() = this["metadata"]["next"].takeUnless { it.isNull }?.asText()
 
@@ -237,7 +237,7 @@ class UserGroupControllerIntegrationSpec : SuperAdminCallerSpec() {
             listOf(first, middle, last).map { it.externalIds() } shouldContainExactly listOf(ids.take(3), ids.subList(3, 6), ids.drop(6))
             countMembers(group.userGroupId) shouldBe 8
             listOf(first.next() != null, middle.next() != null, last.next() == null) shouldContainExactly listOf(true, true, true)
-            first["data"].map { it["role"].asText() } shouldContainExactly listOf("ADMIN", "MEMBER", "MEMBER")
+            first["data"].values().map { it["role"].asText() } shouldContainExactly listOf("ADMIN", "MEMBER", "MEMBER")
         }
 
         "POST members/list resumes strictly after the cursor when members are added or removed behind it" {

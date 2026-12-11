@@ -3,13 +3,13 @@ package io.whozoss.agentos.sdk.api.scheduledPrompt
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.JsonNode
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Valid
 import jakarta.validation.constraints.AssertTrue
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Positive
+import tools.jackson.databind.JsonNode
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -32,8 +32,10 @@ enum class SchedulerUnit { MINUTE, HOUR, DAY, WEEK, MONTH }
 enum class SchedulerEndType {
     /** Runs indefinitely. */
     NEVER,
+
     /** Stops before [PlanningDto.endDate] (exclusive). The run scheduled on endDate itself does NOT fire. Must be strictly after [PlanningDto.startDate]. */
     ON_DATE,
+
     /** Stops after [PlanningDto.maxOccurrenceCount] executions. */
     OCCURRENCES,
 }

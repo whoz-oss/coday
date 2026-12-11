@@ -1,12 +1,12 @@
 package io.whozoss.agentos.sdk.api.scheduledPrompt
 
 import com.fasterxml.jackson.annotation.JsonIgnore
-import com.fasterxml.jackson.databind.JsonNode
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Valid
 import jakarta.validation.constraints.AssertTrue
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
+import tools.jackson.databind.JsonNode
 import java.util.UUID
 
 /**
@@ -48,7 +48,7 @@ data class ScheduledPromptGenerationRequest(
     @field:Size(
         min = 1,
         max = MAX_DESCRIPTION_LENGTH,
-        message = "description must be between 1 and $MAX_DESCRIPTION_LENGTH characters"
+        message = "description must be between 1 and $MAX_DESCRIPTION_LENGTH characters",
     )
     val description: String,
     @field:Size(max = MAX_NAME_LENGTH, message = "loopAgentName must be at most $MAX_NAME_LENGTH characters")
@@ -57,19 +57,19 @@ data class ScheduledPromptGenerationRequest(
     @field:Size(max = MAX_NAME_LENGTH, message = "targetAgentName must be at most $MAX_NAME_LENGTH characters")
     @field:Schema(
         types = ["string", "null"],
-        description = "Agent started for each search result. Inferred when absent."
+        description = "Agent started for each search result. Inferred when absent.",
     )
     val targetAgentName: String? = null,
     @field:Size(max = MAX_PROMPT_LENGTH, message = "prompt must be at most $MAX_PROMPT_LENGTH characters")
     @field:Schema(
         types = ["string", "null"],
-        description = "Opening message of each started case. Inferred when absent."
+        description = "Opening message of each started case. Inferred when absent.",
     )
     val prompt: String? = null,
     @field:Size(max = MAX_NAME_LENGTH, message = "searchToolName must be at most $MAX_NAME_LENGTH characters")
     @field:Schema(
         types = ["string", "null"],
-        description = "Search tool of the loop agent. Chosen by the LLM when absent."
+        description = "Search tool of the loop agent. Chosen by the LLM when absent.",
     )
     val searchToolName: String? = null,
     @field:Schema(
@@ -132,7 +132,15 @@ data class ScheduledPromptGenerationRequest(
             val all = flowConfigurationPresets.orEmpty()
             val presets = all.filterNotNull()
             val names = presets.map { it.name }
-            val unique = names.indices.none { i -> (i + 1 until names.size).any { j -> names[i].equals(names[j], ignoreCase = true) } }
+            val unique =
+                names.indices.none { i ->
+                    (i + 1 until names.size).any { j ->
+                        names[i].equals(
+                            names[j],
+                            ignoreCase = true,
+                        )
+                    }
+                }
             val weight = presets.sumOf { it.name.length + it.baseFlowConfiguration.toString().length }
             return presets.size == all.size && unique && weight <= MAX_PRESETS_TOTAL_LENGTH
         }
@@ -157,7 +165,10 @@ data class ScheduledPromptGenerationRequest(
 @Schema(name = "FlowConfigurationPreset")
 data class FlowConfigurationPreset(
     @field:NotBlank(message = "name must not be blank")
-    @field:Size(max = ScheduledPromptGenerationRequest.MAX_NAME_LENGTH, message = "name must be at most ${ScheduledPromptGenerationRequest.MAX_NAME_LENGTH} characters")
+    @field:Size(
+        max = ScheduledPromptGenerationRequest.MAX_NAME_LENGTH,
+        message = "name must be at most ${ScheduledPromptGenerationRequest.MAX_NAME_LENGTH} characters",
+    )
     val name: String,
     @field:Schema(
         ref = "#/components/schemas/JsonNode",
@@ -233,9 +244,9 @@ data class ScheduledPromptGenerationResult(
         types = ["string", "null"],
         description =
             "Markdown summary of the proposal for a non-technical end user, in their preferred language: a bold " +
-                    "schedule and the agent's name on the opening line, then `- ` bullets for what is selected each time " +
-                    "and what is done for each item. Render it as Markdown. Null when there is no proposal or when it " +
-                    "could not be written.",
+                "schedule and the agent's name on the opening line, then `- ` bullets for what is selected each time " +
+                "and what is done for each item. Render it as Markdown. Null when there is no proposal or when it " +
+                "could not be written.",
     )
     val summary: String? = null,
     val decisions: List<GeneratedFieldDecision> = emptyList(),

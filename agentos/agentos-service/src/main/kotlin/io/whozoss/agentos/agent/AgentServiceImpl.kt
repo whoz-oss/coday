@@ -3,7 +3,6 @@ package io.whozoss.agentos.agent
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.agentConfig.AgentDocumentResolver
-import io.whozoss.agentos.aiModel.ModelResolver
 import io.whozoss.agentos.auth.AuthServiceFactory
 import io.whozoss.agentos.auth.OAuthFlowService
 import io.whozoss.agentos.auth.StaticCredentialFactory
@@ -75,7 +74,8 @@ import java.util.UUID
 class AgentServiceImpl(
     private val chatClientProvider: ChatClientProvider,
     private val toolResolverService: ToolResolverService,
-    private val modelResolver: ModelResolver,
+    /** The model, provider and effort an agent runs with; shared with the composer's effective settings. */
+    private val agentModelResolver: AgentModelResolver,
     private val namespaceService: NamespaceService,
     private val integrationConfigService: IntegrationConfigService,
     private val userService: UserService,
@@ -105,8 +105,6 @@ class AgentServiceImpl(
     /** Feature-specific adjustments of a run's integrations; none unless a feature installs one. */
     private val runIntegrationCustomizers: List<RunIntegrationCustomizer> = emptyList(),
     private val loopWorkflowRunnerService: LoopWorkflowRunnerService,
-    /** The model, provider and effort an agent runs with; shared with the composer's effective settings. */
-    private val agentModelResolver: AgentModelResolver = AgentModelResolver(aiModelService, aiProviderService),
 ) : AgentService {
     /**
      * Resolves an agent by name for a given [context].

@@ -864,7 +864,7 @@ class CaseServiceImplSpec :
                 stored.filterIsInstance<AgentSelectedEvent>() shouldHaveSize 0
                 received.filterIsInstance<MessageEvent>() shouldHaveSize 1
                 runtime.statusFlow.value shouldBe CaseStatus.CREATED
-                verify(exactly = 0) { promptService.findEffective(any(), any()) }
+                verify(exactly = 0) { promptServiceMock.findEffective(any(), any()) }
             } finally {
                 service.shutdown()
             }
@@ -5213,7 +5213,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     usageConfig = UsageConfigProperties(enabled = true),

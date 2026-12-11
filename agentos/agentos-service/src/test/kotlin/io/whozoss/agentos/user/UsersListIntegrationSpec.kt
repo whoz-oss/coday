@@ -1,7 +1,7 @@
 package io.whozoss.agentos.user
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import io.kotest.datatest.withData
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
@@ -16,7 +16,7 @@ import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.neo4j.driver.Driver
 import org.neo4j.driver.Values
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
@@ -79,7 +79,7 @@ class UsersListIntegrationSpec : SuperAdminCallerSpec() {
                 .response.contentAsString,
         )
 
-    private fun JsonNode.externalIds() = this["data"].map { it["externalId"].asText() }
+    private fun JsonNode.externalIds() = this["data"].values().map { it["externalId"].asText() }
 
     private fun JsonNode.next() = this["metadata"]["next"].takeUnless { it.isNull }?.asText()
 
