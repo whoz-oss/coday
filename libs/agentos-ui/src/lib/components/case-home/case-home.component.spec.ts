@@ -85,6 +85,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
   let projectState: {
     projects: ReturnType<typeof signal<Array<{ id: string; name: string }>>>
     selectedProject: ReturnType<typeof signal<{ id: string; canContribute: boolean } | null>>
+    selectedMembers: ReturnType<typeof signal<Array<Record<string, unknown>>>>
     createCaseInProject: jest.Mock
   }
   let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
@@ -126,6 +127,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
     projectState = {
       projects: signal([]),
       selectedProject: signal(null),
+      selectedMembers: signal([]),
       createCaseInProject: jest.fn().mockImplementation(() => {
         calls.push('create-project-case')
         return of({ id: 'case-p' })
@@ -748,6 +750,76 @@ describe('CaseHomeComponent — first message with attachments', () => {
 
       expect(ref.instance['projectId']()).toBe('p-2')
       expect(ref.instance['pendingCaseId']()).toBeNull()
+    })
+
+    describe('toolbar of the landing page', () => {
+      const render = (ref: ReturnType<typeof makeComponent>): HTMLElement => {
+        TestBed.inject(ApplicationRef).attachView(ref.hostView)
+        ref.changeDetectorRef.detectChanges()
+        return ref.location.nativeElement as HTMLElement
+      }
+
+      it('is shown on the landing page of a project', () => {
+        const host = render(inProject())
+
+        expect(host.querySelector('agentos-project-toolbar')).not.toBeNull()
+      })
+
+      it('is not shown on the namespace-level landing page', () => {
+        const host = render(makeComponent())
+
+        expect(host.querySelector('agentos-project-toolbar')).toBeNull()
+      })
+
+      it('is not shown on the composer of a sub-case, even inside a project', () => {
+        TestBed.inject(ActivatedRoute).snapshot.queryParams['parentCase'] = 'root'
+        const host = render(inProject())
+
+        expect(host.querySelector('agentos-project-toolbar')).toBeNull()
+      })
+
+      it('gives the members of the project in view, and none of another project that is still loaded', () => {
+        const ref = inProject()
+        projectState.selectedMembers.set([{ id: 'u-1', email: 'a@acme.test', role: 'MEMBER' }])
+        projectState.selectedProject.set({ id: 'p-other', canContribute: true })
+        expect(ref.instance['projectMembers']()).toEqual([])
+
+        projectState.selectedProject.set({ id: 'p-1', canContribute: true })
+        expect(ref.instance['projectMembers']().map((member: { id: string }) => member.id)).toEqual(['u-1'])
+      })
+
+      it('opens the files, or the members, in the right drawer', () => {
+        const ref = inProject()
+
+        ref.instance['openProjectMembers']()
+        expect(ref.instance['filesOpen']()).toBe(true)
+        expect(ref.instance['drawerPanel']()).toBe('members')
+
+        ref.instance['openProjectFiles']()
+        expect(ref.instance['drawerPanel']()).toBe('files')
+      })
+
+      it('renders the read-only members panel when Members is open', () => {
+        const ref = inProject()
+        projectState.selectedProject.set({ id: 'p-1', canContribute: true })
+        ref.instance['openProjectMembers']()
+        const host = render(ref)
+
+        expect(host.querySelector('agentos-project-members-panel')).not.toBeNull()
+        expect(host.querySelector('agentos-exchange-shell')).toBeNull()
+      })
+
+      it('offers "Manage members" to an administrator only, and goes to the settings page', () => {
+        const ref = inProject()
+        projectState.selectedProject.set({ id: 'p-1', canContribute: true })
+        expect(ref.instance['canManageProject']()).toBe(false)
+
+        projectState.selectedProject.set({ id: 'p-1', canContribute: true, canAdminister: true } as never)
+        expect(ref.instance['canManageProject']()).toBe(true)
+
+        ref.instance['onManageProject']()
+        expect(router.navigate).toHaveBeenCalledWith(['/agentos/projects', 'p-1'])
+      })
     })
   })
 

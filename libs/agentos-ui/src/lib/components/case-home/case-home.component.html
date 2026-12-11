@@ -8,17 +8,35 @@
 >
   <div dsDrawerSide class="case-home__drawer-side">
     @if (filesOpen()) {
-      <agentos-exchange-shell
-        [active]="filesOpen()"
-        [selectable]="true"
-        [referenced]="referencedFiles()"
-        (referenceToggled)="onReferenceToggled($event)"
-        (closeRequested)="filesOpen.set(false)"
-      />
+      @if (drawerPanel() === 'members') {
+        <agentos-project-members-panel
+          [members]="projectMembers()"
+          [canManage]="canManageProject()"
+          (manageRequested)="onManageProject()"
+          (closeRequested)="filesOpen.set(false)"
+        />
+      } @else {
+        <agentos-exchange-shell
+          [active]="filesOpen()"
+          [selectable]="true"
+          [referenced]="referencedFiles()"
+          (referenceToggled)="onReferenceToggled($event)"
+          (closeRequested)="filesOpen.set(false)"
+        />
+      }
     }
   </div>
 
   <div dsDrawerContent class="case-home__host">
+    @if (showProjectToolbar()) {
+      <!-- The bar of a case, for the landing page of a project: its people, and the two tools of a case. -->
+      <agentos-project-toolbar
+        [projectName]="projectName() ?? selectedProjectName()"
+        [members]="projectMembers()"
+        (filesRequested)="openProjectFiles()"
+        (membersRequested)="openProjectMembers()"
+      />
+    }
     <div
       class="case-home"
       (dragenter)="canStageFiles && attachments.onDragEnter($event)"
@@ -145,7 +163,7 @@
                 variant="neutral"
                 title="Browse namespace files"
                 [disabled]="voice.isBusy()"
-                (action)="filesOpen.set(true)"
+                (action)="openProjectFiles()"
               />
               @if (worktreeOffered() && !parentCaseId()) {
                 <label

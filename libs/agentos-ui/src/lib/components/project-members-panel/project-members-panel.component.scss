@@ -1,0 +1,107 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.project-members__sections {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.project-members__section {
+  gap: 0.5rem;
+}
+
+.project-members__list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+// A flat row, like the ones of the Participants panel of a case.
+.project-members__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.25rem 0.25rem 0.25rem 0.375rem;
+  border-radius: var(--radius-md, 0);
+}
+
+// The avatar of a person: the colour of their avatar in the conversation, from the same id.
+.project-members__avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  border: 2px solid hsl(var(--participant-hue, 210) 60% 45%);
+  border-radius: var(--radius-pill, 50%);
+  background: hsl(var(--participant-hue, 210) 60% 88%);
+  color: hsl(var(--participant-hue, 210) 60% 25%);
+  font-family: var(--font-heading);
+  font-size: 9px;
+  font-weight: 600;
+  overflow: hidden;
+}
+
+.project-members__info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.project-members__name {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-members__email {
+  display: block;
+  font-size: 0.6875rem;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-members__role {
+  flex-shrink: 0;
+  font-size: 0.5625rem;
+  font-family: var(--font-heading, monospace);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+  padding: 0.0625rem 0.375rem;
+  border: 1px solid var(--color-border, var(--color-divider));
+  border-radius: var(--radius-pill, 0);
+}
+
+.project-members__empty {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+
+.project-members__actions {
+  display: flex;
+  gap: 0.5rem;
+  flex: 1;
+}

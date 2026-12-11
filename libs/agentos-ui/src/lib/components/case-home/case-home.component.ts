@@ -74,6 +74,8 @@ import { ExchangeFileRef, ExchangeStateService } from '../../services/exchange-s
 import { ExchangeDrawerWidthService } from '../../services/exchange-drawer-width.service'
 import { ExchangeReferenceToggle } from '../exchange-drawer/exchange-drawer.component'
 import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.component'
+import { ProjectMembersPanelComponent } from '../project-members-panel/project-members-panel.component'
+import { ProjectToolbarComponent } from '../project-toolbar/project-toolbar.component'
 import { ComposerAttachmentsComponent } from '../composer-attachments/composer-attachments.component'
 import { ComposerAttachmentsService } from '../composer-attachments/composer-attachments.service'
 import {
@@ -137,6 +139,8 @@ const GENERIC_PLACEHOLDER = 'Describe your task or ask a question…'
     ComposerToolbarComponent,
     DrawerComponent,
     ExchangeShellComponent,
+    ProjectMembersPanelComponent,
+    ProjectToolbarComponent,
     IconButtonComponent,
     PromptAutocompleteComponent,
     AgentAutocompleteComponent,
@@ -203,6 +207,43 @@ export class CaseHomeComponent implements OnInit {
     const selected = this.projectState.selectedProject()
     return this.projectId() !== null && selected !== null && selected.id === this.projectId() && !selected.canContribute
   })
+
+  /**
+   * The bar of a case on the landing page of a project (#2121): a project in view and no parent case. A sub-case composer
+   * keeps today's page, and so does the namespace-level landing page.
+   */
+  protected readonly showProjectToolbar = computed(() => this.projectId() !== null && this.parentCaseId() === null)
+
+  /** The project in view as loaded, only once it is the one of the URL: a switch must not show the previous one. */
+  private readonly loadedProject = computed(() => {
+    const selected = this.projectState.selectedProject()
+    return selected !== null && selected.id === this.projectId() ? selected : null
+  })
+
+  /** Name of the project from its own record, for when the namespace list has not (or will not) name it. */
+  protected readonly selectedProjectName = computed(() => this.loadedProject()?.name ?? null)
+
+  /** The members of the project in view, those of the URL only (never the ones of the previous project). */
+  protected readonly projectMembers = computed(() => (this.loadedProject() ? this.projectState.selectedMembers() : []))
+
+  /** Whether the caller administers the project: the members panel then leads to the page that edits them. */
+  protected readonly canManageProject = computed(() => this.loadedProject()?.canAdminister === true)
+
+  protected openProjectFiles(): void {
+    this.drawerPanel.set('files')
+    this.filesOpen.set(true)
+  }
+
+  protected openProjectMembers(): void {
+    this.drawerPanel.set('members')
+    this.filesOpen.set(true)
+  }
+
+  /** "Manage members": the settings page of the project, where the roster is edited. */
+  protected onManageProject(): void {
+    const id = this.projectId()
+    if (id) void this.router.navigate(['/agentos/projects', id])
+  }
   protected readonly parentCaseTitle = computed(() => {
     const parentId = this.parentCaseId()
     return parentId ? this.caseState.cases().find((c) => c.id === parentId)?.title || parentId : null
@@ -213,6 +254,8 @@ export class CaseHomeComponent implements OnInit {
   protected readonly inputValue = signal('')
   /** Right-side file drawer (namespace files only: there is no case yet). */
   protected readonly filesOpen = signal(false)
+  /** What the right drawer shows: the files, or (landing page of a project) the read-only members. */
+  protected readonly drawerPanel = signal<'files' | 'members'>('files')
   /** Width of the right drawer, resizable and shared with the case chat. */
   protected readonly drawerWidth = inject(ExchangeDrawerWidthService)
   /** Exchange files picked in the drawer: shown as chips, referenced (never uploaded) by the first message. */
