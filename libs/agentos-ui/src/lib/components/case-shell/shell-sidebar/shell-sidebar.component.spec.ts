@@ -707,13 +707,48 @@ describe('ShellSidebarComponent', () => {
       expect(actions).toEqual([{ kind: 'select', projectId: 'p-1' }])
     })
 
-    it('is not offered in "All at once" mode, where the namespaces are the sections', () => {
+    it('is not drawn above the sections in "All at once" mode (it sits in the active section)', () => {
       const ref = makeComponentRef()
       ref.setInput('allNamespaces', true)
       ref.setInput('showProjects', true)
       ref.changeDetectorRef.detectChanges()
 
       expect(host(ref).querySelector('agentos-project-list')).toBeNull()
+    })
+
+    it('is drawn in the active section only, in "All at once" mode, and relays what is clicked', () => {
+      const namespaces = [
+        { id: 'ns-1', name: 'whoz-sprint', favorite: false, personal: false },
+        { id: 'ns-2', name: 'whoz-core', favorite: false, personal: false },
+      ] as NamespaceListItem[]
+      const ref = makeComponentRef()
+      ref.setInput('allNamespaces', true)
+      ref.setInput('showProjects', true)
+      ref.setInput('projects', projects)
+      ref.setInput(
+        'sections',
+        namespaces.map((namespace, index) => ({
+          namespace,
+          separatorBefore: index > 0,
+          expanded: true,
+          active: index === 0,
+          cases: [],
+          workspaces: {},
+          canConfigure: false,
+          canSwitchListMode: false,
+          listMode: 'mine',
+        }))
+      )
+      ref.changeDetectorRef.detectChanges()
+      const actions: unknown[] = []
+      ref.instance.sectionAction.subscribe((action) => actions.push(action))
+
+      expect(host(ref).querySelectorAll('agentos-project-list')).toHaveLength(1)
+      expect(host(ref).querySelector('.namespace-section--active agentos-project-list')).not.toBeNull()
+
+      host(ref).querySelectorAll<HTMLButtonElement>('.project-list__item')[1].click()
+
+      expect(actions).toEqual([{ kind: 'project', namespaceId: 'ns-1', action: { kind: 'select', projectId: 'p-1' } }])
     })
 
     it('hides the Mine / All switch inside a project: its list is every case of it', () => {

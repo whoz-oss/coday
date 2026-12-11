@@ -10,12 +10,14 @@ import {
   viewChild,
 } from '@angular/core'
 import { Case, CaseStatusEnum, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
 import { SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { WorkspaceView } from '../../../services/case-workspace.service'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { recencyWindowStart } from '../../case-drawer/case-visibility'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
+import { ProjectListAction, ProjectListComponent } from '../project-list/project-list.component'
 import { namespaceInitials } from './namespace-order'
 import { searchQueryOf, sectionMatches } from './namespace-sections'
 
@@ -52,6 +54,7 @@ export type NamespaceSectionAction =
   | { kind: 'delete-case'; namespaceId: string; caseId: string }
   | { kind: 'kill-case'; namespaceId: string; caseId: string }
   | { kind: 'move-case'; namespaceId: string; caseId: string }
+  | { kind: 'project'; namespaceId: string; action: ProjectListAction }
 
 /**
  * NamespaceSectionsComponent — every namespace at once, as collapsible sections each listing its cases (the "All at
@@ -70,7 +73,7 @@ export type NamespaceSectionAction =
  */
 @Component({
   selector: 'agentos-namespace-sections',
-  imports: [CaseDrawerComponent, SegmentedComponent],
+  imports: [CaseDrawerComponent, ProjectListComponent, SegmentedComponent],
   templateUrl: './namespace-sections.component.html',
   styleUrl: './namespace-sections.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -82,6 +85,18 @@ export class NamespaceSectionsComponent {
   readonly mobile = input(false)
   /** The caller can move cases of the active namespace (a namespace admin): their rows offer "Move to…" (#2121). */
   readonly canMoveCases = input(false)
+
+  // Projects (#2121): only the active namespace has its projects loaded, so its section alone draws the group.
+  /** The projects of the active namespace. */
+  readonly projects = input<ProjectListItem[]>([])
+  /** The project in view, null at namespace level. */
+  readonly selectedProjectId = input<string | null>(null)
+  /** Whether the caller can open the settings of the project in view. */
+  readonly canAdministerProject = input(false)
+  /** Whether the active section shows the projects group (the caller reads the active namespace). */
+  readonly showProjects = input(false)
+  /** The caller reads projects but not the namespace (a guest): no "Namespace" row, no "New project". */
+  readonly projectOnly = input(false)
   readonly activeCaseId = input<string | null>(null)
   /** The sidebar filter. Applied to every expanded section; a section that matches by its name shows all its cases. */
   readonly filterQuery = input('')

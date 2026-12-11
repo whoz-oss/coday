@@ -1,7 +1,7 @@
 import { WorkspaceView } from '../../../services/case-workspace.service'
 import { ChangeDetectionStrategy, Component, input, model, output, signal } from '@angular/core'
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import type { MyProjectItem } from '@whoz-oss/agentos-api-client'
+import type { MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-client'
 import { AvatarComponent, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
@@ -111,6 +111,12 @@ export class ShellCaseSwitcherMobileComponent {
   readonly moveRequested = output<string>()
   /** The caller is an admin of the namespace: a root case offers "Move to…" (#2121). */
   readonly canMoveCases = input(false)
+  // Projects of the active namespace, drawn in its section when "All at once" is on (#2121).
+  readonly projects = input<ProjectListItem[]>([])
+  readonly selectedProjectId = input<string | null>(null)
+  readonly canAdministerProject = input(false)
+  readonly showProjects = input(false)
+  readonly projectOnly = input(false)
   readonly renameRequested = output<{ id: string; title: string }>()
   readonly navigateTo = output<string>()
   readonly themeToggled = output<void>()

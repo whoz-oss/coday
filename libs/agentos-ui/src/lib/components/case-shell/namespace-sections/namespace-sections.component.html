@@ -160,7 +160,19 @@
           [id]="sectionId(section)"
           [attr.aria-label]="section.namespace.name"
         >
-          @if (section.canSwitchListMode) {
+          @if (section.active && showProjects()) {
+            <agentos-project-list
+              [projects]="projects()"
+              [selectedProjectId]="selectedProjectId()"
+              [canAdministerSelected]="canAdministerProject()"
+              [canCreate]="!projectOnly()"
+              [namespaceRow]="!projectOnly()"
+              [compact]="mobile()"
+              (action)="emit({ kind: 'project', namespaceId: section.namespace.id, action: $event })"
+            />
+          }
+          <!-- A project lists all its cases: the Mine / All switch only applies at namespace level. -->
+          @if (section.canSwitchListMode && !(section.active && selectedProjectId())) {
             <div class="namespace-section__list-mode" [attr.title]="listModeHint">
               <ds-segmented
                 [label]="listModeHint"

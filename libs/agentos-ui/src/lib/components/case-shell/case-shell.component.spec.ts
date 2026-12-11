@@ -2148,6 +2148,43 @@ describe('CaseShellComponent', () => {
         })
       })
 
+      it('serves the projects group of the "All at once" active section, and none of another namespace', () => {
+        const component = makeComponent({ ns: NS_ID })
+
+        component['onSectionAction']({
+          kind: 'project',
+          namespaceId: 'ns-other',
+          action: { kind: 'select', projectId: P_ID },
+        })
+        expect(routerMock.navigate).not.toHaveBeenCalled()
+
+        component['onSectionAction']({
+          kind: 'project',
+          namespaceId: NS_ID,
+          action: { kind: 'select', projectId: P_ID },
+        })
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, project: P_ID },
+        })
+
+        component['onSectionAction']({ kind: 'project', namespaceId: NS_ID, action: { kind: 'create' } })
+        expect(component['newProjectOpen']()).toBe(true)
+      })
+
+      it('closes the mobile drawer when a project of its sections is picked', () => {
+        const component = makeComponent({ ns: NS_ID })
+        component['mobileDrawerOpen'].set(true)
+
+        component['onMobileSectionAction']({
+          kind: 'project',
+          namespaceId: NS_ID,
+          action: { kind: 'namespace' },
+        })
+
+        expect(component['mobileDrawerOpen']()).toBe(false)
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], { queryParams: { ns: NS_ID } })
+      })
+
       it('opens the settings page of the project', () => {
         const component = makeComponent({ ns: NS_ID, project: P_ID })
 
