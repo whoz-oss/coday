@@ -17,6 +17,16 @@ describe('FactoryApiService', () => {
 
   afterEach(() => http.verify())
 
+  it('loads the namespace usage summary from Factory', () => {
+    const result = jest.fn()
+    service.getUsageSummary('ns-1').subscribe(result)
+    const request = http.expectOne((r) => r.url === '/api/factory/usage/summary')
+    expect(request.request.params.get('namespaceId')).toBe('ns-1')
+    const payload = { namespaceId: 'ns-1', byWorkflow: {}, workflowStates: {}, unavailableWorkflowIds: [], total: {}, observedAt: '' }
+    request.flush({ data: payload })
+    expect(result).toHaveBeenCalledWith(payload)
+  })
+
   it('unwraps the { data } envelope for the workflow list', () => {
     let result: unknown[] | undefined
     service.getWorkflows('active', 'ns-1').subscribe((items) => (result = items))

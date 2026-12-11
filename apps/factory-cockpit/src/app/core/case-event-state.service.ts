@@ -3,6 +3,7 @@ import { HttpClient, HttpHeaders } from '@angular/common/http'
 import { BehaviorSubject, EMPTY, Observable, Subscription, catchError, switchMap, tap } from 'rxjs'
 import { RunEvent } from './models'
 import { generateCorrelationId } from './factory-api.service'
+import { formatClock } from './mappers/utils'
 
 /**
  * Origin used to prefix AgentOS API calls (`/api/agentos/api/case-events/*`, `/api/agentos/api/cases/*`).
@@ -72,27 +73,6 @@ export interface AgentOsCaseEvent {
   success?: boolean
   /** ErrorEvent / WarnEvent */
   message?: string
-}
-
-/**
- * Format an ISO-8601 timestamp as HH:mm:ss in UTC.
- *
- * UTC is used deliberately: AgentOS timestamps are always UTC ISO-8601 strings,
- * and using local time would produce runner-dependent values in tests.
- * Returns `'--:--:--'` for invalid or absent values.
- */
-function formatClock(iso: string | undefined): string {
-  if (!iso) return '--:--:--'
-  try {
-    const d = new Date(iso)
-    if (isNaN(d.getTime())) return '--:--:--'
-    const hh = String(d.getUTCHours()).padStart(2, '0')
-    const mm = String(d.getUTCMinutes()).padStart(2, '0')
-    const ss = String(d.getUTCSeconds()).padStart(2, '0')
-    return `${hh}:${mm}:${ss}`
-  } catch {
-    return '--:--:--'
-  }
 }
 
 /**

@@ -2865,6 +2865,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkflowDataEnvelopeMapStringObject"
+  /api/factory/usage/summary:
+    get:
+      tags:
+      - workflows
+      summary: Per-workflow lifetime usage of a workstream namespace (active and removed
+        runs).
+      operationId: summaryUsageSummary
+      parameters:
+      - name: namespaceId
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowDataEnvelopeUsageSummaryDto"
   /api/factory/runs/{runId}:
     get:
       tags:
@@ -4279,6 +4299,105 @@ components:
           $ref: "#/components/schemas/WorkflowActionsResponseDto"
       required:
       - data
+    UsageFiguresDto:
+      type: object
+      properties:
+        cost:
+          type: number
+          format: double
+        unknownCostCount:
+          type: integer
+          format: int64
+        totalTokens:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+      required:
+      - cost
+      - inputTokens
+      - outputTokens
+      - totalTokens
+      - unknownCostCount
+    UsageSummaryDto:
+      type: object
+      properties:
+        namespaceId:
+          type: string
+        observedAt:
+          type: string
+        total:
+          $ref: "#/components/schemas/UsageFiguresDto"
+        byWorkflow:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/WorkflowUsageDto"
+        unavailableWorkflowIds:
+          type: array
+          items:
+            type: string
+        workflowStates:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/WorkflowStateDto"
+      required:
+      - byWorkflow
+      - namespaceId
+      - observedAt
+      - total
+      - unavailableWorkflowIds
+      - workflowStates
+    WorkflowDataEnvelopeUsageSummaryDto:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/UsageSummaryDto"
+      required:
+      - data
+    WorkflowStateDto:
+      type: object
+      properties:
+        status:
+          type: string
+        lifecycle:
+          type: string
+      required:
+      - lifecycle
+      - status
+    WorkflowUsageDto:
+      type: object
+      properties:
+        cost:
+          type: number
+          format: double
+        unknownCostCount:
+          type: integer
+          format: int64
+        totalTokens:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+        removed:
+          type: boolean
+        status:
+          type: string
+      required:
+      - cost
+      - inputTokens
+      - outputTokens
+      - removed
+      - status
+      - totalTokens
+      - unknownCostCount
     FactoryDataEnvelopeListPlanChangeProposalResponse:
       type: object
       properties:

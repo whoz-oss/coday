@@ -87,6 +87,21 @@ class WorkflowSseHttpTest : Neo4jDomainIntegrationTest() {
         assertThat(lines).anyMatch { it.startsWith("data: {\"workflowId\":\"wf-sse-http\"") }
     }
 
+    @Test
+    fun `multi namespace stream skips unmapped namespaces but rejects invalid identifiers`() {
+        val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
+        val unmapped = "1e5ce582-ea48-49e9-b9f8-d0a0b6f82e28"
+        fun request(query: String) = HttpRequest.newBuilder(URI.create("http://localhost:$port/api/factory/workflows/stream?$query"))
+            .header("Accept", "text/event-stream").timeout(Duration.ofSeconds(10)).GET().build()
+        val invalid = client.send(request("namespaceId=$namespace&namespaceId=bad"), HttpResponse.BodyHandlers.ofString())
+        assertThat(invalid.statusCode()).isEqualTo(400)
+        val missing = client.send(request("namespaceId=$unmapped&namespaceId=2e5ce582-ea48-49e9-b9f8-d0a0b6f82e28"), HttpResponse.BodyHandlers.ofString())
+        assertThat(missing.statusCode()).isEqualTo(404)
+        val response = client.sendAsync(request("namespaceId=$namespace&namespaceId=$unmapped"), HttpResponse.BodyHandlers.ofInputStream()).get(10, TimeUnit.SECONDS)
+        assertThat(response.statusCode()).isEqualTo(200)
+        response.body().close()
+    }
+
     /** No implicit subscription is allowed when the namespace is missing. */
     @Test
     fun `stream without namespaceId is rejected before subscription`() {

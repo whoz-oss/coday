@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
 import { provideNoopAnimations } from '@angular/platform-browser/animations'
 import { By } from '@angular/platform-browser'
-import { signal } from '@angular/core'
+import { computed, signal } from '@angular/core'
 import { provideHttpClient } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { BreakpointObserver } from '@angular/cdk/layout'
@@ -34,7 +34,32 @@ function breakpointObserverFake(matches: boolean) {
 
 let http: HttpTestingController | undefined
 
-async function createShell(matches: boolean, me: MeOutcome = ada): Promise<ComponentFixture<ShellComponent>> {
+/** A store double whose workstream selection really scopes the pill, as the real FactoryStore does (AC3). */
+function scopedStoreDouble() {
+  const selected = signal<string | null>(null)
+  const totals: Record<string, number> = { 'ns-a': 1.25, 'ns-b': 4 }
+  const names: Record<string, string> = { 'ns-a': 'Alpha', 'ns-b': 'Beta' }
+  return {
+    selected,
+    store: {
+      costs: computed(() => {
+        const scope = selected()
+        const costUsd = scope ? totals[scope]! : Object.values(totals).reduce((sum, value) => sum + value, 0)
+        return { inProgress: 1, costUsd, unknownCostCount: 0, totalTokens: 100, unknownTokenCount: 0 }
+      }),
+      costScopeLabel: computed(() => (selected() ? names[selected()!]! : 'All workstreams')),
+      usageUnavailable: signal(false),
+      showDestroyed: signal(false),
+      setShowDestroyed: jest.fn(),
+    },
+  }
+}
+
+async function createShell(
+  matches: boolean,
+  me: MeOutcome = ada,
+  storeDouble?: object
+): Promise<ComponentFixture<ShellComponent>> {
   await TestBed.configureTestingModule({
     imports: [ShellComponent],
     providers: [
@@ -54,9 +79,10 @@ async function createShell(matches: boolean, me: MeOutcome = ada): Promise<Compo
       breakpointObserverFake(matches),
       {
         provide: FactoryStore,
-        useValue: {
+        useValue: storeDouble ?? {
           costs: signal({ inProgress: 1, costUsd: 2.5, unknownCostCount: 0, totalTokens: 100, unknownTokenCount: 0 }),
           costScopeLabel: signal('Alpha'),
+          usageUnavailable: signal(false),
           showDestroyed: signal(false),
           setShowDestroyed: jest.fn(),
         },
@@ -102,6 +128,32 @@ describe('Factory navigation simplification', () => {
     ])
     fixture.detectChanges()
     expect(fixture.nativeElement.querySelector('.crumbs a').getAttribute('href')).toBe('/workstreams?namespaceId=ns-a')
+  })
+
+  it('shows the label and total of the globally selected workstream, whatever the page (AC3)', async () => {
+    const { selected, store } = scopedStoreDouble()
+    const fixture = await createShell(false, ada, store)
+    const pill = (): HTMLElement => fixture.nativeElement.querySelector('.cost-pill')
+    expect(pill().querySelector('[data-cost-scope]')?.textContent).toBe('All workstreams')
+    expect(pill().textContent).toContain('$5.25')
+
+    selected.set('ns-a')
+    fixture.detectChanges()
+
+    expect(pill().querySelector('[data-cost-scope]')?.textContent).toBe('Alpha')
+    expect(pill().textContent).toContain('$1.25')
+    expect(pill().textContent).not.toContain('$5.25')
+  })
+
+  it('hints on the pill when a cost summary could not be loaded', async () => {
+    const { store } = scopedStoreDouble()
+    const fixture = await createShell(false, ada, store)
+    const pill = (): HTMLElement => fixture.nativeElement.querySelector('.cost-pill')
+    expect(pill().getAttribute('title')).toBeNull()
+
+    store.usageUnavailable.set(true)
+    fixture.detectChanges()
+    expect(pill().getAttribute('title')).toBe('Cost summary unavailable for some workstreams')
   })
 
   it('redirects old Settings bookmarks to workflows without loading the obsolete import page', () => {

@@ -70,6 +70,46 @@ class WorkflowSseHubTest {
 
     private fun hub() = WorkflowSseHub(ObjectMapper(), heartbeatMs = 60_000)
 
+    @Test
+    fun `multi namespace subscription receives each event once and drops both keys on failure`() {
+        val hub = hub()
+        val emitter = CapturingSseEmitter()
+        hub.register(listOf(scope to "ns-a", scope to "ns-b", scope to "ns-a"), emitter)
+        emitter.frames.clear()
+        hub.publish(scope, "ns-a", mapOf("workflowId" to "a"))
+        hub.publish(scope, "ns-b", mapOf("workflowId" to "b"))
+        assertThat(emitter.frames).hasSize(2)
+        val dead = DisconnectingSseEmitter()
+        hub.register(listOf(scope to "dead-a", scope to "dead-b"), dead)
+        hub.publish(scope, "dead-a", mapOf("workflowId" to "x"))
+        assertThat(hub.size(scope, "dead-a")).isZero()
+        assertThat(hub.size(scope, "dead-b")).isZero()
+    }
+
+    @Test
+    fun `finish notifier publishes only after commit`() {
+        val hub = hub()
+        val emitter = CapturingSseEmitter()
+        hub.register(scope, "ns", emitter)
+        emitter.frames.clear()
+        val notifier = WorkflowRunFinishedNotifier(hub)
+        val template = TransactionTemplate(StubTransactionManager())
+        template.execute {
+            notifier.notify(WorkflowRunFinished(scope, "ns", "wf", "completed"))
+            assertThat(emitter.frames).isEmpty()
+            null
+        }
+        assertThat(emitter.frames).containsExactly("event: workflow-run-finished\ndata: {\"workflowId\":\"wf\",\"namespaceId\":\"ns\",\"status\":\"completed\"}\n\n")
+        emitter.frames.clear()
+        assertThrows<IllegalStateException> {
+            template.execute {
+                notifier.notify(WorkflowRunFinished(scope, "ns", "wf", "failed"))
+                throw IllegalStateException("rollback")
+            }
+        }
+        assertThat(emitter.frames).isEmpty()
+    }
+
     // ------------------------------------------------------------------
     // Framing
     // ------------------------------------------------------------------

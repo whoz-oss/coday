@@ -1,5 +1,6 @@
 import { formatDate } from '@angular/common'
 import { buildAgentOsCaseUrl } from '../../../core/factory.store'
+import { figuresOf } from '../../../core/cost-aggregation'
 import { AllowedActionType, FactoryRun, PhaseSegment, SessionDetail, StopFeedback } from '../../../core/models'
 import { formatDuration, formatTokens, formatUsd } from '../../../shared/pipes/format.pipes'
 import { RunSegment, RunSegmentState } from '../../../shared/ui/run-progress.component'
@@ -150,13 +151,9 @@ function ticketAndBranch(run: FactoryRun): string | undefined {
   return ticket ?? branch
 }
 
-function computeMeta(run: FactoryRun, statusKey: RunStatusKey): string[] {
+function computeMeta(run: FactoryRun): string[] {
   const summary = run.run
-  const knownCost = summary ? summary.costUsd : run.costUsd
-  // A removed run keeps the final cost of its teardown when one is known.
-  const cost = statusKey === 'destroyed' && run.finalCostUsd != null ? run.finalCostUsd : knownCost
-  // `null` (completeness unknown) must reach the formatter unchanged so the `?` marker survives.
-  const unknownCostCount = summary ? summary.unknownCostCount : 0
+  const { cost, unknownCostCount } = figuresOf(run)
   const durationSec = summary?.durationSec ?? run.durationSec
   const location = ticketAndBranch(run)
   return [
@@ -168,7 +165,7 @@ function computeMeta(run: FactoryRun, statusKey: RunStatusKey): string[] {
 }
 
 function computeMetaTitle(run: FactoryRun): string {
-  const tokens = run.run ? run.run.tokens : run.tokens
+  const tokens = figuresOf(run).tokens
   return `Tokens: ${formatTokens(tokens)}`
 }
 
@@ -249,7 +246,7 @@ export function toRunCardView(
     segments,
     progressLabel: segments.length === 0 ? 'No steps' : `Steps: ${segments.map((segment) => segment.label).join(', ')}`,
     reason: computeReason(run, statusKey, session, stopFeedback),
-    meta: computeMeta(run, statusKey),
+    meta: computeMeta(run),
     metaTitle: computeMetaTitle(run),
     conversationUrl: caseId ? buildAgentOsCaseUrl(caseId, run.namespaceId) : null,
     contextualAction,

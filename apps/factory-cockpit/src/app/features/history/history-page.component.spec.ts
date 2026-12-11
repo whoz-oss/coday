@@ -1,10 +1,11 @@
-import { WritableSignal, signal } from '@angular/core'
+import { WritableSignal, computed, signal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
+import { MatSelect } from '@angular/material/select'
 import { MatTableDataSource } from '@angular/material/table'
+import { By } from '@angular/platform-browser'
 import { provideNoopAnimations } from '@angular/platform-browser/animations'
 import { provideRouter } from '@angular/router'
-import { of, throwError } from 'rxjs'
-import { FactoryApiService, NamespaceOption } from '../../core/factory-api.service'
+import { NamespaceOption } from '../../core/factory-api.service'
 import { FactoryStore } from '../../core/factory.store'
 import { FactoryRun } from '../../core/models'
 import { HistoryPageComponent } from './history-page.component'
@@ -16,10 +17,6 @@ type StatusFilter = 'all' | 'working' | 'destroyed'
 interface HistoryInternals {
   query: WritableSignal<string>
   status: WritableSignal<StatusFilter>
-  namespaceId: WritableSignal<string>
-  namespaces: WritableSignal<NamespaceOption[]>
-  namespacesLoading: WritableSignal<boolean>
-  namespacesError: WritableSignal<string | null>
   rows: () => Row[]
   filtered: () => Row[]
   counts: () => { all: number; working: number; destroyed: number }
@@ -32,11 +29,11 @@ interface HistoryInternals {
 
 interface StoreStub {
   runs: WritableSignal<FactoryRun[]>
-  enrichRemovedRunsUsage: jest.Mock
-}
-
-interface ApiStub {
-  getNamespaces: jest.Mock
+  selectedNamespaceId: WritableSignal<string | null>
+  namespaceOptions: WritableSignal<NamespaceOption[]>
+  namespaceOptionsLoading: WritableSignal<boolean>
+  namespaceOptionsError: WritableSignal<unknown>
+  selectNamespace: jest.Mock
 }
 
 const activeRun: FactoryRun = {
@@ -100,7 +97,6 @@ const destroyedWithoutRun: FactoryRun = {
   durationSec: 0,
   tokens: 0,
   phases: [],
-  finalCostUsd: 5,
 }
 
 const otherNamespaceRun: FactoryRun = {
@@ -132,11 +128,14 @@ const defaultNamespaces: NamespaceOption[] = [
 ]
 
 function createStore(runs: FactoryRun[] = [activeRun, destroyedWithRun, destroyedWithoutRun]): StoreStub {
-  return { runs: signal<FactoryRun[]>([...runs]), enrichRemovedRunsUsage: jest.fn() }
-}
-
-function createApi(namespaces: NamespaceOption[] = defaultNamespaces): ApiStub {
-  return { getNamespaces: jest.fn().mockReturnValue(of(namespaces)) }
+  return {
+    runs: signal<FactoryRun[]>([...runs]),
+    selectedNamespaceId: signal<string | null>(null),
+    namespaceOptions: signal(defaultNamespaces),
+    namespaceOptionsLoading: signal(false),
+    namespaceOptionsError: signal(null),
+    selectNamespace: jest.fn(),
+  }
 }
 
 function internals(fixture: ComponentFixture<HistoryPageComponent>): HistoryInternals {
@@ -149,50 +148,17 @@ function tableNames(host: HTMLElement): string[] {
 
 describe('HistoryPageComponent', () => {
   async function setup(
-    runs: FactoryRun[] = [activeRun, destroyedWithRun, destroyedWithoutRun],
-    apiOverrides: Partial<ApiStub> = {}
+    runs: FactoryRun[] = [activeRun, destroyedWithRun, destroyedWithoutRun]
   ): Promise<{ host: HTMLElement; fixture: ComponentFixture<HistoryPageComponent>; c: HistoryInternals }> {
     const store = createStore(runs)
-    const apiStub = { ...createApi(), ...apiOverrides }
     await TestBed.configureTestingModule({
       imports: [HistoryPageComponent],
-      providers: [
-        provideRouter([]),
-        provideNoopAnimations(),
-        { provide: FactoryStore, useValue: store },
-        { provide: FactoryApiService, useValue: apiStub },
-      ],
+      providers: [provideRouter([]), provideNoopAnimations(), { provide: FactoryStore, useValue: store }],
     }).compileComponents()
     const fixture = TestBed.createComponent(HistoryPageComponent)
     fixture.detectChanges()
     return { host: fixture.nativeElement as HTMLElement, fixture, c: internals(fixture) }
   }
-
-  // -- Namespace loading -------------------------------------------------------
-
-  it('loads namespaces from getNamespaces on init and exposes them as NamespaceOption[]', async () => {
-    const { c } = await setup()
-
-    expect(c.namespaces()).toEqual(defaultNamespaces)
-    expect(c.namespacesLoading()).toBe(false)
-    expect(c.namespacesError()).toBeNull()
-  })
-
-  it('sets namespacesError and clears loading when getNamespaces fails', async () => {
-    const { c } = await setup([activeRun], {
-      getNamespaces: jest.fn().mockReturnValue(throwError(() => new Error('network'))),
-    })
-
-    expect(c.namespacesError()).toBe('Namespaces unavailable.')
-    expect(c.namespacesLoading()).toBe(false)
-    expect(c.namespaces()).toEqual([])
-  })
-
-  it('initialises namespaceId to empty string (all namespaces)', async () => {
-    const { c } = await setup()
-
-    expect(c.namespaceId()).toBe('')
-  })
 
   // -- Rendering ---------------------------------------------------------------
 
@@ -223,31 +189,45 @@ describe('HistoryPageComponent', () => {
     expect(c.counts()).toEqual({ all: 3, working: 1, destroyed: 2 })
   })
 
-  // -- Namespace filter --------------------------------------------------------
-
-  it('shows all rows when namespace filter is empty (All)', async () => {
+  it('uses the globally scoped rows without a local namespace filter', async () => {
     const { c } = await setup([activeRun, otherNamespaceRun])
-
-    expect(c.namespaceId()).toBe('')
-    expect(c.filtered().map((r) => r.title)).toEqual(expect.arrayContaining(['wf-active', 'wf-other']))
+    expect(c.filtered().map((r) => r.title)).toEqual(['wf-active', 'wf-other'])
   })
 
-  it('filters rows to the selected namespace id when a namespace is chosen', async () => {
-    const { c, fixture } = await setup([activeRun, destroyedWithRun, destroyedWithoutRun, otherNamespaceRun])
+  it('drives the global workstream selector: choosing a namespace scopes the rows and the footer total', async () => {
+    // A store double whose selection really scopes `runs`, as the real FactoryStore does.
+    const selected = signal<string | null>(null)
+    const all = [activeRun, otherNamespaceRun]
+    const store = {
+      runs: computed(() => all.filter((run) => !selected() || run.namespaceId === selected())),
+      selectedNamespaceId: selected,
+      namespaceOptions: signal(defaultNamespaces),
+      namespaceOptionsLoading: signal(false),
+      namespaceOptionsError: signal(null),
+      selectNamespace: jest.fn((id: string | null) => selected.set(id)),
+    }
+    await TestBed.configureTestingModule({
+      imports: [HistoryPageComponent],
+      providers: [provideRouter([]), provideNoopAnimations(), { provide: FactoryStore, useValue: store }],
+    }).compileComponents()
+    const fixture = TestBed.createComponent(HistoryPageComponent)
+    fixture.detectChanges()
+    const c = internals(fixture)
+    expect(c.filtered().map((r) => r.title)).toEqual(['wf-active', 'wf-other'])
+    expect(c.totalCost()).toBe(4)
 
-    c.namespaceId.set('other-ns')
+    const select = fixture.debugElement.query(By.directive(MatSelect))
+    select.triggerEventHandler('selectionChange', { value: 'other-ns' })
     fixture.detectChanges()
 
+    expect(store.selectNamespace).toHaveBeenCalledWith('other-ns', { remember: true })
     expect(c.filtered().map((r) => r.title)).toEqual(['wf-other'])
-  })
+    expect(c.totalCost()).toBe(1)
 
-  it('shows no rows when a namespace with no run is selected', async () => {
-    const { c, fixture } = await setup([activeRun, destroyedWithRun, destroyedWithoutRun])
-
-    c.namespaceId.set('other-ns')
+    select.triggerEventHandler('selectionChange', { value: '' })
     fixture.detectChanges()
-
-    expect(c.filtered()).toHaveLength(0)
+    expect(store.selectNamespace).toHaveBeenLastCalledWith(null, { remember: true })
+    expect(c.filtered()).toHaveLength(2)
   })
 
   // -- Status filter -----------------------------------------------------------
@@ -327,7 +307,7 @@ describe('HistoryPageComponent', () => {
 
   // -- Cost --------------------------------------------------------------------
 
-  it('computes the total cost from run cost with a finalCostUsd fallback', async () => {
+  it('computes the total cost from the overlaid run figures', async () => {
     const { c } = await setup()
 
     expect(c.rows().map((r) => r.cost)).toEqual([3, 2, 5])
@@ -420,7 +400,7 @@ describe('HistoryPageComponent', () => {
   })
 
   it('does not give a removed run an invented cost when no durable final cost exists', async () => {
-    const removed: FactoryRun = { ...destroyedWithoutRun, finalCostUsd: undefined, costUsd: null }
+    const removed: FactoryRun = { ...destroyedWithoutRun, costUsd: null }
     const { c } = await setup([removed])
 
     expect(c.rows()[0]).toMatchObject({ cost: null, unknownCostCount: null })

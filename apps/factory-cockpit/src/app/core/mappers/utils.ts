@@ -38,12 +38,28 @@ export function toEpochMs(value: unknown): number | null {
   return null
 }
 
-/** Escape-free (UTC) HH:mm:ss clock label for any ISO instant. */
-export function formatClock(value?: string): string {
-  if (!value) return '--:--:--'
+const INVALID_CLOCK = '--:--:--'
+
+/**
+ * HH:mm:ss wall-clock label of an ISO instant (any offset, `Z` included), in the browser's timezone so it
+ * follows DST. Backend instants stay untouched: only the display is zoned.
+ *
+ * `timeZone` (IANA name) overrides the browser zone; production callers omit it, tests pass it to stay
+ * independent of the runner's zone. Returns `--:--:--` for an absent or unparsable value.
+ */
+export function formatClock(value?: string, timeZone?: string): string {
+  if (!value) return INVALID_CLOCK
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '--:--:--'
-  return date.toISOString().slice(11, 19)
+  if (Number.isNaN(date.getTime())) return INVALID_CLOCK
+  // `h23` keeps midnight as `00`, never `24`. The formatter is built per call on purpose: it captures the
+  // zone at construction, and caching it would pin a stale zone if the machine's timezone changes.
+  return new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    ...(timeZone ? { timeZone } : {}),
+  }).format(date)
 }
 
 /** Extract a list from a bare array, a `{ [key]: [...] }` block or `items`/`data` wrappers. */

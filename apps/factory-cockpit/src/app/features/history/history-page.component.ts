@@ -11,8 +11,7 @@ import { MatSelectModule } from '@angular/material/select'
 import { MatSort, MatSortModule } from '@angular/material/sort'
 import { MatTableDataSource, MatTableModule } from '@angular/material/table'
 import { FactoryStore } from '../../core/factory.store'
-import { HistoryStateService } from '../../core/history-state.service'
-import { aggregateCosts } from '../../core/cost-aggregation'
+import { aggregateCosts, figuresOf } from '../../core/cost-aggregation'
 import { FactoryRun } from '../../core/models'
 import { FrPaginatorIntl } from '../../core/paginator-intl.fr'
 import { ShellState } from '../../core/shell-state'
@@ -48,36 +47,22 @@ interface Row extends FactoryRun {
   ],
   templateUrl: './history-page.component.html',
   styleUrl: './history-page.component.scss',
-  providers: [{ provide: MatPaginatorIntl, useClass: FrPaginatorIntl }, HistoryStateService],
+  providers: [{ provide: MatPaginatorIntl, useClass: FrPaginatorIntl }],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class HistoryPageComponent {
-  private readonly historyState = inject(HistoryStateService)
-  private readonly store = inject(FactoryStore)
+  protected readonly store = inject(FactoryStore)
 
   protected readonly columns = ['run', 'namespace', 'branch', 'status', 'phases', 'cost', 'actions']
   protected readonly query = signal('')
   protected readonly status = signal<StatusFilter>('all')
-  protected readonly namespaceId = signal('')
-
-  protected readonly namespaces = this.historyState.namespaces
-  protected readonly namespacesLoading = this.historyState.loading
-  protected readonly namespacesError = computed(() => (this.historyState.error() ? 'Namespaces unavailable.' : null))
 
   /** Run-oriented history: one row per real Factory run. */
   protected readonly rows = computed<Row[]>(() =>
     this.store.runs().map((run) => ({
       ...run,
-      // Removed (destroyed) runs are not readable through the Factory metrics endpoint (it rejects
-      // a removed workflow), so they only have a cost when a durable final cost exists. Active and
-      // history rows never substitute projection/budget values for unavailable analytics.
-      cost:
-        run.status === 'destroyed' && run.finalCostUsd !== undefined
-          ? run.finalCostUsd
-          : run.run
-            ? run.run.costUsd
-            : run.costUsd,
-      unknownCostCount: run.run?.unknownCostCount ?? null,
+      cost: figuresOf(run).cost,
+      unknownCostCount: figuresOf(run).unknownCostCount,
     }))
   )
 
@@ -90,10 +75,8 @@ export class HistoryPageComponent {
   protected readonly filtered = computed(() => {
     const q = this.query().trim().toLowerCase()
     const st = this.status()
-    const ns = this.namespaceId()
     return this.rows().filter(
       (r) =>
-        (!ns || r.namespaceId === ns) &&
         (st === 'all' || (st === 'working' ? r.status !== 'destroyed' : r.status === 'destroyed')) &&
         (!q || [r.title, r.branch, r.id, r.run?.workflow].some((v) => v?.toLowerCase().includes(q)))
     )
@@ -139,12 +122,6 @@ export class HistoryPageComponent {
 
   constructor() {
     inject(ShellState).crumbs.set([{ label: 'Run history', link: '/history' }])
-    this.historyState.loadNamespaces()
-    // Removed runs are not readable through Factory's metrics endpoint: ask the store (once per run,
-    // bounded) for their lifetime usage whenever the history shows removed runs not yet attempted.
-    effect(() => {
-      if (this.store.runs().some((run) => run.status === 'destroyed')) this.store.enrichRemovedRunsUsage()
-    })
     effect(() => {
       this.dataSource.data = this.filtered()
     })
