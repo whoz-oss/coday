@@ -1,7 +1,5 @@
 package io.whozoss.agentos.notification.admin
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import io.whozoss.agentos.notification.NOTIFICATION_NEO4J_CONDITION
 import io.whozoss.agentos.notification.channel.NotificationChannelRegistry
 import io.whozoss.agentos.sdk.notification.NotificationChannelId
@@ -12,6 +10,8 @@ import io.whozoss.agentos.sdk.notification.channel.NotificationChannelAvailabili
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
 import org.springframework.stereotype.Service
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.JsonNodeFactory
 
 /**
  * What the instance allows: which channels can deliver, with which configuration, and which types are enabled.
@@ -58,8 +58,7 @@ class NotificationPolicySnapshot(
     fun availableChannels(): List<NotificationChannel> = channelRegistry.all().filter { isChannelAvailable(it.descriptor.id) }
 
     /** The decrypted configuration, for the channel adapter only; null when none is stored. */
-    fun configuration(id: NotificationChannelId): JsonNode? =
-        channelSettings[id]?.configuration?.takeIf { it.size() > 0 }
+    fun configuration(id: NotificationChannelId): JsonNode? = channelSettings[id]?.configuration?.takeIf { it.size() > 0 }
 
     /** No setting means enabled. */
     fun isTypeEnabled(typeId: NotificationTypeId): Boolean = typeSettings[typeId]?.enabled ?: true
@@ -79,15 +78,23 @@ class NotificationPolicySnapshot(
         val setting = channelSettings[id]
         val schema = channel?.descriptor?.configurationSchema
         return when {
-            channel == null -> NotificationChannelAvailability(NotificationChannelAvailabilityStatus.DISABLED, NOT_REGISTERED)
-            setting?.enabled == false ->
+            channel == null -> {
+                NotificationChannelAvailability(NotificationChannelAvailabilityStatus.DISABLED, NOT_REGISTERED)
+            }
+
+            setting?.enabled == false -> {
                 NotificationChannelAvailability(NotificationChannelAvailabilityStatus.DISABLED, DISABLED_BY_ADMIN)
+            }
+
             schema != null &&
                 NotificationChannelConfigurationSchema.missingRequired(
                     schema,
                     setting?.configuration ?: JsonNodeFactory.instance.objectNode(),
-                ) -> NotificationChannelAvailability(NotificationChannelAvailabilityStatus.NOT_CONFIGURED)
-            else ->
+                ) -> {
+                NotificationChannelAvailability(NotificationChannelAvailabilityStatus.NOT_CONFIGURED)
+            }
+
+            else -> {
                 try {
                     channel.availability(configuration(id))
                 } catch (e: Exception) {
@@ -95,8 +102,12 @@ class NotificationPolicySnapshot(
                     NotificationInstancePolicy.logger.warn {
                         "[NotificationPolicy] availability check of '${id.value}' threw ${e::class.java.simpleName}"
                     }
-                    NotificationChannelAvailability(NotificationChannelAvailabilityStatus.INVALID_CONFIGURATION, EXCEPTION)
+                    NotificationChannelAvailability(
+                        NotificationChannelAvailabilityStatus.INVALID_CONFIGURATION,
+                        EXCEPTION,
+                    )
                 }
+            }
         }
     }
 

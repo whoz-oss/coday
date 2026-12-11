@@ -37,8 +37,8 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.slf4j.MDCContext
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.slf4j.MDCContext
 import mu.KLogging
 import org.slf4j.MDC
 import org.springframework.ai.chat.client.ChatClient
@@ -157,6 +157,7 @@ class AgentSimple(
 
             // Size of the last message list sent to the provider, for the summary of a rejected request.
             var sentMessageCount: Int? = null
+
             fun requestSummary() =
                 ProviderRequestSummary(
                     llmProvider = llmProvider,
@@ -261,7 +262,8 @@ class AgentSimple(
                 var maxIterationsReached: Int? = null
 
                 while (true) {
-                    val allMessages = listOfNotNull(effectiveSystemMessage) + convertEventsToMessages(events + runEvents)
+                    val allMessages =
+                        listOfNotNull(effectiveSystemMessage) + convertEventsToMessages(events + runEvents)
                     sentMessageCount = allMessages.size
 
                     logger.debug {
@@ -272,16 +274,16 @@ class AgentSimple(
                     val iterationEvents = mutableListOf<CaseEvent>()
                     val outcome =
                         streamOnce(
-                            allMessages,
-                            toolCallbacks,
+                            messages = allMessages,
+                            toolCallbacks = toolCallbacks,
                             unknownToolHandler,
-                            toolEventChannel,
-                            iterationEvents,
-                            namespaceId,
-                            caseId,
-                            shouldContinue,
-                            llmTurnMark,
-                            llmTurnIndex,
+                            toolEventChannel = toolEventChannel,
+                            durableEvents = iterationEvents,
+                            namespaceId = namespaceId,
+                            caseId = caseId,
+                            shouldContinue = shouldContinue,
+                            llmTurnMark = llmTurnMark,
+                            llmTurnIndex = llmTurnIndex,
                         )
 
                     val interrupt = outcome.interrupt
@@ -476,7 +478,7 @@ class AgentSimple(
             val promptWithTools =
                 if (toolCallbacks.isNotEmpty()) {
                     prompt
-                        .toolCallbacks(toolCallbacks)
+                        .tools(toolCallbacks)
                         .toolContext(
                             mapOf(
                                 ToolCallRounds.TOOL_CONTEXT_KEY to name,
@@ -876,13 +878,13 @@ class AgentSimple(
 
             override fun call(toolInput: String): String = withMdc(logContext) { callWithLogContext(toolInput, null) }
 
-            /** Spring AI's entry point: its tool context carries the model response that requested the call. */
+            /** Spring AI's entry point; the requesting response comes from [RoundAwareToolCallingManager]. */
             override fun call(
                 toolInput: String,
                 toolContext: SpringToolContext?,
             ): String =
                 withMdc(logContext) {
-                    callWithLogContext(toolInput, rounds.roundOf(toolContext, tool.name, toolInput))
+                    callWithLogContext(toolInput, rounds.roundOf(ToolCallRounds.currentResponse(), tool.name, toolInput))
                 }
 
             private fun callWithLogContext(
@@ -1005,7 +1007,7 @@ class AgentSimple(
                     }
                 if (llmTurnMark != null) {
                     "tool '${tool.name}' executed in $toolDuration, success=${executionResult.success}" +
-                            (executionResult.errorType?.let { ", errorType=$it" } ?: "")
+                        (executionResult.errorType?.let { ", errorType=$it" } ?: "")
                 }
                 // Success and tool-error paths stop the timer here. AgentInterrupt stops it before
                 // rethrowing; cancellation/interruption rethrow without recording a metric.

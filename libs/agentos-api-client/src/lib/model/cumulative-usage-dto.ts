@@ -9,6 +9,7 @@
  */
 
 export interface CumulativeUsageDto {
+  byCaseId?: { [key: string]: CumulativeUsageDto }
   cacheReadTokens: number
   cacheWriteTokens: number
   cost: number

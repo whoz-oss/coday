@@ -106,6 +106,12 @@ class Neo4jWorkflowRepository(
     @Transactional
     override fun insertInstance(scope: TenantScope, record: WorkflowInstanceRecord): WorkflowInstanceRecord {
         val id = instanceId(scope, record.namespaceId, record.workflowId)
+        val type = record.instance["workflowType"] as? String
+        val version = record.instance["definitionVersion"] as? String
+        // The definition pin lock is the FIRST write of the transaction, as in archiveDefinition: both sides
+        // serialize on the same lock before touching anything else, so they wait for each other instead of
+        // interleaving. Taking the lock does not refuse anything: an idempotent replay stays allowed below.
+        if (type != null && version != null) archiveGuard.lock(scope.organizationId, type, version)
         val existing = instances.findById(id).orElse(null)
         if (existing != null) {
             if (existing.creationCommandHash != record.creationCommandHash) {
@@ -113,8 +119,6 @@ class Neo4jWorkflowRepository(
             }
             return existing.toDomain(objectMapper)
         }
-        val type = record.instance["workflowType"] as? String
-        val version = record.instance["definitionVersion"] as? String
         if (type != null && version != null) {
             archiveGuard.assertPinsAvailable(scope.organizationId, mapOf(type to version),
                 (record.instance["definitionHash"] as? String)?.let { mapOf(type to it) }.orEmpty())

@@ -1,10 +1,10 @@
 package io.whozoss.agentos.casePlugin
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 
 /**
  * Tool that tells the agent the id of the case it runs in and the id of the namespace of that case.
@@ -39,13 +39,14 @@ class CurrentCaseTool(
     ): ToolExecutionResult {
         val caseId = context.caseId
         return when (caseId) {
-            null ->
+            null -> {
                 ToolExecutionResult.error(
                     "There is no current case: the tool runs outside a live case.",
                     errorType = "MISSING_CASE_CONTEXT",
                 )
+            }
 
-            else ->
+            else -> {
                 ToolExecutionResult.success(
                     output = "Current case id: $caseId\nCurrent namespace id: ${context.namespaceId}",
                     structuredOutput =
@@ -56,6 +57,7 @@ class CurrentCaseTool(
                             ),
                         ),
                 )
+            }
         }
     }
 

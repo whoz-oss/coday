@@ -35,29 +35,34 @@ export class CumulativeUsageControllerService extends BaseService {
 
   /**
    * @param caseIds
+   * @param includeBreakdown
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */
   public cumulativeUsage(
     caseIds: Array<string>,
+    includeBreakdown?: boolean,
     observe?: 'body',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
   ): Observable<CumulativeUsageDto>
   public cumulativeUsage(
     caseIds: Array<string>,
+    includeBreakdown?: boolean,
     observe?: 'response',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
   ): Observable<HttpResponse<CumulativeUsageDto>>
   public cumulativeUsage(
     caseIds: Array<string>,
+    includeBreakdown?: boolean,
     observe?: 'events',
     reportProgress?: boolean,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
   ): Observable<HttpEvent<CumulativeUsageDto>>
   public cumulativeUsage(
     caseIds: Array<string>,
+    includeBreakdown?: boolean,
     observe: any = 'body',
     reportProgress: boolean = false,
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
@@ -72,6 +77,7 @@ export class CumulativeUsageControllerService extends BaseService {
         localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>element, 'caseIds')
       })
     }
+    localVarQueryParameters = this.addToHttpParams(localVarQueryParameters, <any>includeBreakdown, 'includeBreakdown')
 
     let localVarHeaders = this.defaultHeaders
 

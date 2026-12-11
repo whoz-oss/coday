@@ -69,7 +69,13 @@ class AgentSimpleToolImagesSpec :
             ) = result()
         }
 
-        val imageTool = toolNamed("FILES__readAsImage") { ToolExecutionResult.successWithImages("Loaded image x (attached).", listOf(image)) }
+        val imageTool =
+            toolNamed("FILES__readAsImage") {
+                ToolExecutionResult.successWithImages(
+                    "Loaded image x (attached).",
+                    listOf(image),
+                )
+            }
         val textTool = toolNamed("FILES__readFile") { ToolExecutionResult.success("plain text") }
 
         fun answer(text: String) = ChatResponse(listOf(Generation(AssistantMessage(text))))
@@ -85,8 +91,16 @@ class AgentSimpleToolImagesSpec :
                     AssistantMessage
                         .builder()
                         .content(text)
-                        .toolCalls((0 until count).map { AssistantMessage.ToolCall("call-$index-$it", "function", toolName, "{}") })
-                        .build(),
+                        .toolCalls(
+                            (0 until count).map {
+                                AssistantMessage.ToolCall(
+                                    "call-$index-$it",
+                                    "function",
+                                    toolName,
+                                    "{}",
+                                )
+                            },
+                        ).build(),
                 ),
             ),
         )
@@ -105,7 +119,7 @@ class AgentSimpleToolImagesSpec :
             val prompts = CopyOnWriteArrayList<List<Message>>()
             val requests = AtomicInteger()
             val raw = mockk<ChatModel>()
-            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.options } returns ToolCallingChatOptions.builder().build()
             every { raw.stream(any<Prompt>()) } answers {
                 prompts.add(firstArg<Prompt>().instructions)
                 Flux.just(reply(requests.getAndIncrement()))
@@ -116,7 +130,7 @@ class AgentSimpleToolImagesSpec :
             val agent =
                 AgentSimple(
                     name = "test",
-                    chatClient = ChatClient.builder(tracked).build(),
+                    chatClient = tracked.chatClient(),
                     tools = listOf(tool),
                     llmProvider = "test",
                     llmModel = "test",
@@ -170,7 +184,12 @@ class AgentSimpleToolImagesSpec :
             // The signal that ends the Spring AI call is not a provider failure: the run stays COMPLETED.
             result.usage.failed shouldBe false
             (result.events.indexOf(request) < result.events.indexOf(response)) shouldBe true
-            (result.events.indexOf(response) < result.events.indexOf(result.events.filterIsInstance<MessageEvent>().single())) shouldBe true
+            (
+                result.events.indexOf(response) <
+                    result.events.indexOf(
+                        result.events.filterIsInstance<MessageEvent>().single(),
+                    )
+            ) shouldBe true
         }
 
         "text streamed before the image tool call becomes its own agent message, and the answer another" {
@@ -205,13 +224,19 @@ class AgentSimpleToolImagesSpec :
             val streamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
             val toolCallbacks = slot<List<ToolCallback>>()
             val returned = mutableListOf<String>()
-            every { chatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbacks)).toolContext(any()).stream() } answers {
+            every { chatClient.prompt(any<Prompt>()).tools(capture(toolCallbacks)).toolContext(any()).stream() } answers {
                 returned += toolCallbacks.captured.single().call("{}")
                 streamSpec
             }
             every { streamSpec.chatResponse() } returns chatResponseFlux("The file says plain text.")
             val agent =
-                AgentSimple(name = "test", chatClient = chatClient, tools = listOf(textTool), llmProvider = "test", llmModel = "test")
+                AgentSimple(
+                    name = "test",
+                    chatClient = chatClient,
+                    tools = listOf(textTool),
+                    llmProvider = "test",
+                    llmModel = "test",
+                )
             val input =
                 MessageEvent(
                     namespaceId = UUID.randomUUID(),
@@ -271,13 +296,19 @@ class AgentSimpleToolImagesSpec :
             val toolCallbacks = slot<List<ToolCallback>>()
             var returned: String? = null
             var thrown: Throwable? = null
-            every { chatClient.prompt(any<Prompt>()).toolCallbacks(capture(toolCallbacks)).toolContext(any()).stream() } answers {
+            every { chatClient.prompt(any<Prompt>()).tools(capture(toolCallbacks)).toolContext(any()).stream() } answers {
                 thrown = runCatching { returned = toolCallbacks.captured.single().call("{}") }.exceptionOrNull()
                 streamSpec
             }
             every { streamSpec.chatResponse() } returns Flux.empty()
             val agent =
-                AgentSimple(name = "test", chatClient = chatClient, tools = listOf(imageTool), llmProvider = "test", llmModel = "test")
+                AgentSimple(
+                    name = "test",
+                    chatClient = chatClient,
+                    tools = listOf(imageTool),
+                    llmProvider = "test",
+                    llmModel = "test",
+                )
             val input =
                 MessageEvent(
                     namespaceId = UUID.randomUUID(),

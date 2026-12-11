@@ -1,6 +1,5 @@
 package io.whozoss.agentos.configFile
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.FilesystemAgentConfigRepository
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
@@ -11,6 +10,8 @@ import io.whozoss.agentos.prompt.Prompt
 import io.whozoss.agentos.prompt.PromptParameter
 import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.skill.Skill
+import tools.jackson.databind.ObjectMapper
+
 
 /*
  * What a config looks like in its file under a namespace's `configPath`: one model per kind, shared by
@@ -126,7 +127,9 @@ internal fun promptFileLosses(entity: Prompt): List<String> =
         entity.agentConfigId?.let {
             "A prompt file cannot target an agent: start its content with @agentName to keep the targeting."
         },
-        entity.title?.takeIf { it.isNotBlank() }?.let { "The prompt file format has no title: the file cannot hold it." },
+        entity.title
+            ?.takeIf { it.isNotBlank() }
+            ?.let { "The prompt file format has no title: the file cannot hold it." },
         entity.sourceLanguage.takeIf { it != DEFAULT_PROMPT_LANGUAGE }?.let {
             "The prompt file format has no source language: the file cannot say that this prompt is written in '$it'."
         },
@@ -248,7 +251,11 @@ internal fun unreadYamlFields(
     val parameters = tree["parameters"]?.takeIf { kind == FilesystemEntityKind.PROMPT && it.isArray } ?: return topLevel
     return topLevel +
         parameters.flatMapIndexed { index, parameter ->
-            parameter.properties().map { it.key }.filter { it !in PROMPT_PARAMETER_KEYS }.map { "parameters[$index].$it" }
+            parameter
+                .properties()
+                .map { it.key }
+                .filter { it !in PROMPT_PARAMETER_KEYS }
+                .map { "parameters[$index].$it" }
         }
 }
 
@@ -265,11 +272,12 @@ internal fun unreadSkillFields(
     if (lines.firstOrNull()?.trim() != "---") return emptyList()
     val end = lines.drop(1).indexOfFirst { it.trim() == "---" }.takeIf { it >= 0 } ?: return emptyList()
     val frontmatter =
-        runCatching { yamlMapper.readTree(lines.subList(1, end + 1).joinToString("\n")) }.getOrNull()?.takeIf { it.isObject }
+        runCatching { yamlMapper.readTree(lines.subList(1, end + 1).joinToString("\n")) }
+            .getOrNull()
+            ?.takeIf { it.isObject }
             ?: return emptyList()
     val unknown = frontmatter.properties().map { it.key }.filter { it !in SKILL_FRONTMATTER_KEYS }
     val description = frontmatter["description"]?.asText()
     val reformatted = description != null && description != parsed.description
     return unknown + listOfNotNull(SKILL_DESCRIPTION_REFORMATTED.takeIf { reformatted })
 }
-

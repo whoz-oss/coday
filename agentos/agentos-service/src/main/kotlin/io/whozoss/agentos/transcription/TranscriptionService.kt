@@ -1,8 +1,5 @@
 package io.whozoss.agentos.transcription
 
-import com.fasterxml.jackson.core.JsonProcessingException
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.chat.TranscriptionModelFactory
@@ -10,6 +7,9 @@ import io.whozoss.agentos.sdk.aiProvider.AiModel
 import org.springframework.ai.audio.transcription.AudioTranscriptionPrompt
 import org.springframework.core.io.ByteArrayResource
 import org.springframework.stereotype.Service
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 
 /** Raised when voice transcription cannot run: no platform WHISPER model is configured. */
 class TranscriptionUnavailableException(
@@ -85,7 +85,7 @@ class TranscriptionService(
         val text =
             try {
                 (jsonMapper.readTree(trimmed) as? ObjectNode)?.get("text")?.takeIf { it.isTextual }?.asText()
-            } catch (_: JsonProcessingException) {
+            } catch (_: JacksonException) {
                 null
             }
         return text?.trim() ?: trimmed

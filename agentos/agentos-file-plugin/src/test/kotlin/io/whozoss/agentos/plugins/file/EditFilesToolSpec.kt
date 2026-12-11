@@ -8,10 +8,11 @@ import io.whozoss.agentos.plugins.file.tools.EditFilesTool.PatchEdit
 import io.whozoss.agentos.plugins.file.tools.EditFilesTool.Replacement
 import io.whozoss.agentos.plugins.file.tools.EditFilesTool.WriteEdit
 import io.whozoss.agentos.sdk.tool.ToolContext
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
-import java.util.UUID
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.UUID
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.setPosixFilePermissions
@@ -31,7 +32,7 @@ class EditFilesToolSpec : StringSpec() {
         }
 
         "the content and oldPart descriptions say to leave readFile's line numbers out, in a valid schema" {
-            val mapper = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+            val mapper = jacksonObjectMapper()
             val schema = mapper.readTree(EditFilesTool(tempDir).inputSchema)
             val item = schema["properties"]["edits"]["items"]["properties"]
 
@@ -43,14 +44,16 @@ class EditFilesToolSpec : StringSpec() {
         "write new file should create with content" {
             val tool = EditFilesTool(tempDir)
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        WriteEdit(path = "newfile.txt", content = "New content"),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                WriteEdit(path = "newfile.txt", content = "New content"),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "File write success"
@@ -63,14 +66,16 @@ class EditFilesToolSpec : StringSpec() {
             val file = tempDir.resolve("small.txt")
             file.writeText("Old content")
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        WriteEdit(path = "small.txt", content = "New content"),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                WriteEdit(path = "small.txt", content = "New content"),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "File write success"
@@ -83,14 +88,16 @@ class EditFilesToolSpec : StringSpec() {
             val largeContent = "x".repeat(65 * 1024) // 65 KB
             file.writeText(largeContent)
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        WriteEdit(path = "large.txt", content = "New content"),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                WriteEdit(path = "large.txt", content = "New content"),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             // Per-file error is reported in output but the tool itself succeeds (partial result)
             result.output shouldContain "not accepted"
@@ -102,14 +109,16 @@ class EditFilesToolSpec : StringSpec() {
             val tool = EditFilesTool(tempDir)
             val largeContent = "y".repeat(200 * 1024) // 200 KB
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        WriteEdit(path = "newlarge.txt", content = largeContent),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                WriteEdit(path = "newlarge.txt", content = largeContent),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "File write success"
@@ -119,14 +128,16 @@ class EditFilesToolSpec : StringSpec() {
         "write should create parent directories" {
             val tool = EditFilesTool(tempDir)
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        WriteEdit(path = "a/b/c/file.txt", content = "nested"),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                WriteEdit(path = "a/b/c/file.txt", content = "nested"),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "File write success"
@@ -138,9 +149,10 @@ class EditFilesToolSpec : StringSpec() {
 
             tool.execute(
                 Input(
-                    edits = listOf(
-                        WriteEdit(path = "file.txt", content = "content"),
-                    ),
+                    edits =
+                        listOf(
+                            WriteEdit(path = "file.txt", content = "content"),
+                        ),
                 ),
                 ctx,
             )
@@ -154,17 +166,25 @@ class EditFilesToolSpec : StringSpec() {
             val file = tempDir.resolve("file.txt")
             file.writeText("Hello world, this is a test")
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        PatchEdit(
-                            path = "file.txt",
-                            replacements = listOf(Replacement(oldPart = "Hello world, this", newPart = "Goodbye universe, that")),
-                        ),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                PatchEdit(
+                                    path = "file.txt",
+                                    replacements =
+                                        listOf(
+                                            Replacement(
+                                                oldPart = "Hello world, this",
+                                                newPart = "Goodbye universe, that",
+                                            ),
+                                        ),
+                                ),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "successfully edited by chunks"
@@ -176,17 +196,25 @@ class EditFilesToolSpec : StringSpec() {
             val file = tempDir.resolve("file.txt")
             file.writeText("Hello world")
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        PatchEdit(
-                            path = "file.txt",
-                            replacements = listOf(Replacement(oldPart = "Nonexistent chunk here", newPart = "replacement")),
-                        ),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                PatchEdit(
+                                    path = "file.txt",
+                                    replacements =
+                                        listOf(
+                                            Replacement(
+                                                oldPart = "Nonexistent chunk here",
+                                                newPart = "replacement",
+                                            ),
+                                        ),
+                                ),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "Chunks not found"
@@ -199,17 +227,19 @@ class EditFilesToolSpec : StringSpec() {
             val file = tempDir.resolve("file.txt")
             file.writeText("Hello world here, Hello world here")
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        PatchEdit(
-                            path = "file.txt",
-                            replacements = listOf(Replacement(oldPart = "Hello world here", newPart = "Goodbye")),
-                        ),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                PatchEdit(
+                                    path = "file.txt",
+                                    replacements = listOf(Replacement(oldPart = "Hello world here", newPart = "Goodbye")),
+                                ),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "Duplicate chunks found"
@@ -221,17 +251,19 @@ class EditFilesToolSpec : StringSpec() {
             val file = tempDir.resolve("file.txt")
             file.writeText("Hello world")
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        PatchEdit(
-                            path = "file.txt",
-                            replacements = listOf(Replacement(oldPart = "short", newPart = "replacement")),
-                        ),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                PatchEdit(
+                                    path = "file.txt",
+                                    replacements = listOf(Replacement(oldPart = "short", newPart = "replacement")),
+                                ),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "Chunks too short"
@@ -241,15 +273,17 @@ class EditFilesToolSpec : StringSpec() {
         "batch edits on different files should all execute" {
             val tool = EditFilesTool(tempDir)
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        WriteEdit(path = "file1.txt", content = "Content 1"),
-                        WriteEdit(path = "file2.txt", content = "Content 2"),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                WriteEdit(path = "file1.txt", content = "Content 1"),
+                                WriteEdit(path = "file2.txt", content = "Content 2"),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "file1.txt: File write success"
@@ -263,16 +297,18 @@ class EditFilesToolSpec : StringSpec() {
             val largeFile = tempDir.resolve("large.txt")
             largeFile.writeText("x".repeat(65 * 1024))
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        WriteEdit(path = "success.txt", content = "Success"),
-                        WriteEdit(path = "large.txt", content = "Should fail"),
-                        WriteEdit(path = "success2.txt", content = "Success 2"),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                WriteEdit(path = "success.txt", content = "Success"),
+                                WriteEdit(path = "large.txt", content = "Should fail"),
+                                WriteEdit(path = "success2.txt", content = "Success 2"),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "success.txt: File write success"
@@ -286,17 +322,19 @@ class EditFilesToolSpec : StringSpec() {
         "patch on non-existent file should error" {
             val tool = EditFilesTool(tempDir)
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        PatchEdit(
-                            path = "nonexistent.txt",
-                            replacements = listOf(Replacement(oldPart = "old text here 123", newPart = "new")),
-                        ),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                PatchEdit(
+                                    path = "nonexistent.txt",
+                                    replacements = listOf(Replacement(oldPart = "old text here 123", newPart = "new")),
+                                ),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "nonexistent.txt:"
@@ -308,20 +346,23 @@ class EditFilesToolSpec : StringSpec() {
             val file = tempDir.resolve("file.txt")
             file.writeText("First line here\nSecond line here\nThird line here")
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        PatchEdit(
-                            path = "file.txt",
-                            replacements = listOf(
-                                Replacement(oldPart = "First line here", newPart = "1st line modified"),
-                                Replacement(oldPart = "Second line here", newPart = "2nd line modified"),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                PatchEdit(
+                                    path = "file.txt",
+                                    replacements =
+                                        listOf(
+                                            Replacement(oldPart = "First line here", newPart = "1st line modified"),
+                                            Replacement(oldPart = "Second line here", newPart = "2nd line modified"),
+                                        ),
+                                ),
                             ),
-                        ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "successfully edited by chunks"
@@ -341,14 +382,16 @@ class EditFilesToolSpec : StringSpec() {
         "write should handle unicode content" {
             val tool = EditFilesTool(tempDir)
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        WriteEdit(path = "unicode.txt", content = "Hello \u4e16\u754c \ud83c\udf0d"),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                WriteEdit(path = "unicode.txt", content = "Hello \u4e16\u754c \ud83c\udf0d"),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.success shouldBe true
             result.output shouldContain "File write success"
@@ -361,31 +404,36 @@ class EditFilesToolSpec : StringSpec() {
             val readOnlyDir = tempDir.resolve("readonly")
             Files.createDirectories(readOnlyDir)
 
-            val isPosix = try {
-                readOnlyDir.setPosixFilePermissions(PosixFilePermissions.fromString("r-xr-xr-x"))
-                true
-            } catch (e: UnsupportedOperationException) {
-                false
-            }
+            val isPosix =
+                try {
+                    readOnlyDir.setPosixFilePermissions(PosixFilePermissions.fromString("r-xr-xr-x"))
+                    true
+                } catch (e: UnsupportedOperationException) {
+                    false
+                }
 
             if (isPosix) {
-                val result = tool.execute(
-                    Input(
-                        edits = listOf(
-                            WriteEdit(path = "readonly/file.txt", content = "test content"),
+                val result =
+                    tool.execute(
+                        Input(
+                            edits =
+                                listOf(
+                                    WriteEdit(path = "readonly/file.txt", content = "test content"),
+                                ),
                         ),
-                    ),
-                    ctx,
-                )
+                        ctx,
+                    )
 
                 result.output shouldContain "readonly/file.txt:"
                 result.output shouldContain "Error"
 
                 readOnlyDir.setPosixFilePermissions(PosixFilePermissions.fromString("rwxr-xr-x"))
 
-                val tmpFiles = Files.list(readOnlyDir)
-                    .filter { it.fileName.toString().contains(".tmp") }
-                    .toList()
+                val tmpFiles =
+                    Files
+                        .list(readOnlyDir)
+                        .filter { it.fileName.toString().contains(".tmp") }
+                        .toList()
                 tmpFiles.size shouldBe 0
             }
         }
@@ -393,14 +441,16 @@ class EditFilesToolSpec : StringSpec() {
         "deny-list write attempt to .env should be rejected" {
             val tool = EditFilesTool(tempDir)
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        WriteEdit(path = ".env", content = "SECRET=value"),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                WriteEdit(path = ".env", content = "SECRET=value"),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.output shouldContain ".env:"
             result.output shouldContain "Access denied"
@@ -410,14 +460,16 @@ class EditFilesToolSpec : StringSpec() {
         "deny-list write attempt to .env.local should be rejected" {
             val tool = EditFilesTool(tempDir)
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        WriteEdit(path = ".env.local", content = "SECRET=value"),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                WriteEdit(path = ".env.local", content = "SECRET=value"),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.output shouldContain ".env.local:"
             result.output shouldContain "Access denied"
@@ -428,17 +480,25 @@ class EditFilesToolSpec : StringSpec() {
             val tool = EditFilesTool(tempDir)
             tempDir.resolve(".env").writeText("OLD_SECRET=value")
 
-            val result = tool.execute(
-                Input(
-                    edits = listOf(
-                        PatchEdit(
-                            path = ".env",
-                            replacements = listOf(Replacement(oldPart = "OLD_SECRET=value", newPart = "NEW_SECRET=changed")),
-                        ),
+            val result =
+                tool.execute(
+                    Input(
+                        edits =
+                            listOf(
+                                PatchEdit(
+                                    path = ".env",
+                                    replacements =
+                                        listOf(
+                                            Replacement(
+                                                oldPart = "OLD_SECRET=value",
+                                                newPart = "NEW_SECRET=changed",
+                                            ),
+                                        ),
+                                ),
+                            ),
                     ),
-                ),
-                ctx,
-            )
+                    ctx,
+                )
 
             result.output shouldContain ".env:"
             result.output shouldContain "Access denied"
@@ -450,9 +510,9 @@ class EditFilesToolSpec : StringSpec() {
         "executeWithJson should deserialize WriteEdit" {
             val tool = EditFilesTool(tempDir)
 
-            val result = tool.executeWithJson(
-
-                """
+            val result =
+                tool.executeWithJson(
+                    """
                 {
                     "edits": [
                         {
@@ -463,8 +523,8 @@ class EditFilesToolSpec : StringSpec() {
                     ]
                 }
                 """,
-                ctx,
-            )
+                    ctx,
+                )
 
             result.output shouldContain "File write success"
             tempDir.resolve("hello.txt").readText() shouldBe "Hello from JSON"
@@ -475,8 +535,9 @@ class EditFilesToolSpec : StringSpec() {
             val file = tempDir.resolve("patch-me.txt")
             file.writeText("The quick brown fox jumps")
 
-            val result = tool.executeWithJson(
-                """
+            val result =
+                tool.executeWithJson(
+                    """
                 {
                     "edits": [
                         {
@@ -492,8 +553,8 @@ class EditFilesToolSpec : StringSpec() {
                     ]
                 }
                 """,
-                ctx,
-            )
+                    ctx,
+                )
 
             result.output shouldContain "successfully edited by chunks"
             file.readText() shouldBe "A slow grey cat jumps"
@@ -504,8 +565,9 @@ class EditFilesToolSpec : StringSpec() {
             val existing = tempDir.resolve("existing.txt")
             existing.writeText("Replace this old content here")
 
-            val result = tool.executeWithJson(
-                """
+            val result =
+                tool.executeWithJson(
+                    """
                 {
                     "edits": [
                         {
@@ -526,8 +588,8 @@ class EditFilesToolSpec : StringSpec() {
                     ]
                 }
                 """,
-                ctx,
-            )
+                    ctx,
+                )
 
             result.output shouldContain "new.txt: File write success"
             result.output shouldContain "existing.txt: File successfully edited by chunks"
@@ -538,14 +600,15 @@ class EditFilesToolSpec : StringSpec() {
         "executeWithJson with empty edits array should return no edits provided" {
             val tool = EditFilesTool(tempDir)
 
-            val result = tool.executeWithJson(
-                """
+            val result =
+                tool.executeWithJson(
+                    """
                 {
                     "edits": []
                 }
                 """,
-                ctx,
-            )
+                    ctx,
+                )
 
             result.output shouldContain "No edits provided"
         }
@@ -555,8 +618,9 @@ class EditFilesToolSpec : StringSpec() {
             val file = tempDir.resolve("multi.txt")
             file.writeText("First chunk to replace\nSecond chunk to replace\nThird line stays")
 
-            val result = tool.executeWithJson(
-                """
+            val result =
+                tool.executeWithJson(
+                    """
                 {
                     "edits": [
                         {
@@ -576,8 +640,8 @@ class EditFilesToolSpec : StringSpec() {
                     ]
                 }
                 """,
-                ctx,
-            )
+                    ctx,
+                )
 
             result.output shouldContain "successfully edited by chunks"
             file.readText() shouldBe "First chunk replaced\nSecond chunk replaced\nThird line stays"
@@ -586,8 +650,9 @@ class EditFilesToolSpec : StringSpec() {
         "executeWithJson with missing optional fields should use defaults" {
             val tool = EditFilesTool(tempDir)
 
-            val result = tool.executeWithJson(
-                """
+            val result =
+                tool.executeWithJson(
+                    """
                 {
                     "edits": [
                         {
@@ -597,8 +662,8 @@ class EditFilesToolSpec : StringSpec() {
                     ]
                 }
                 """,
-                ctx,
-            )
+                    ctx,
+                )
 
             result.output shouldContain "File write success"
             tempDir.resolve("defaults.txt").readText() shouldBe ""

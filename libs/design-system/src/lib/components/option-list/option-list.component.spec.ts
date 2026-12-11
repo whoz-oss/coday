@@ -70,8 +70,7 @@ describe('OptionListComponent groups and controlled active option', () => {
       list().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
       fixture.detectChanges()
     }
-    const instance = () =>
-      fixture.debugElement.children[0]!.componentInstance as OptionListComponent<string | null>
+    const instance = () => fixture.debugElement.children[0]!.componentInstance as OptionListComponent<string | null>
     return { fixture, host: fixture.componentInstance, el, list, options, press, instance }
   }
 
