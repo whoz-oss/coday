@@ -2,7 +2,13 @@ import { HttpErrorResponse } from '@angular/common/http'
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
-import { ProjectApiService, type MemberItem, type Project } from '@whoz-oss/agentos-api-client'
+import {
+  ProjectApiService,
+  type MemberItem,
+  type Project,
+  type ProjectUpdateRequest,
+  type ProjectVisibility,
+} from '@whoz-oss/agentos-api-client'
 import {
   AutocompleteInputComponent,
   AutocompleteItem,
@@ -30,8 +36,8 @@ export const GUEST_RISK_TEXT =
   'namespace files and wrote there.'
 
 /**
- * ProjectSettingsComponent — the page of a project at `/agentos/projects/:projectId` (#2121): its name and description,
- * its members, and the guests it invites.
+ * ProjectSettingsComponent — the page of a project at `/agentos/projects/:projectId` (#2121): its name, description and
+ * visibility, its members, and the guests it invites.
  *
  * A project admin (and a namespace admin, who is one of every project of the namespace) edits; any other member reads.
  * A project member must be a member of the namespace: the autocomplete offers the namespace members only, and the
@@ -67,13 +73,22 @@ export class ProjectSettingsComponent implements OnInit {
   // ── Details ──
   protected readonly name = signal('')
   protected readonly description = signal('')
+  protected readonly visibility = signal<ProjectVisibility>('PUBLIC')
   protected readonly detailsError = signal<string | null>(null)
   protected readonly detailsSaving = signal(false)
   protected readonly maxName = PROJECT_NAME_MAX
   protected readonly maxDescription = PROJECT_DESCRIPTION_MAX
+  /** The visibility stored on the project: a project that does not say reads as PUBLIC. */
+  private readonly savedVisibility = computed<ProjectVisibility>(() => this.project()?.visibility ?? 'PUBLIC')
+  protected readonly visibilityDirty = computed(() => this.visibility() !== this.savedVisibility())
+  /** True while a public project is being switched to private: its non-members will stop seeing it. */
+  protected readonly switchingToPrivate = computed(() => this.visibilityDirty() && this.visibility() === 'PRIVATE')
   protected readonly detailsDirty = computed(() => {
     const project = this.project()
-    return !!project && (this.name() !== project.name || this.description() !== (project.description ?? ''))
+    return (
+      !!project &&
+      (this.name() !== project.name || this.description() !== (project.description ?? '') || this.visibilityDirty())
+    )
   })
 
   // ── Members ──
@@ -142,6 +157,7 @@ export class ProjectSettingsComponent implements OnInit {
     this.project.set(project)
     this.name.set(project.name)
     this.description.set(project.description ?? '')
+    this.visibility.set(project.visibility ?? 'PUBLIC')
   }
 
   private loadMembers(): void {
@@ -182,6 +198,11 @@ export class ProjectSettingsComponent implements OnInit {
     this.detailsError.set(null)
   }
 
+  protected onVisibilityChange(event: Event): void {
+    this.visibility.set((event.target as HTMLSelectElement).value === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC')
+    this.detailsError.set(null)
+  }
+
   protected saveDetails(): void {
     if (this.detailsSaving() || !this.canAdminister()) return
     const invalid = validateProjectFields(this.name(), this.description())
@@ -191,8 +212,14 @@ export class ProjectSettingsComponent implements OnInit {
     }
     this.detailsSaving.set(true)
     this.detailsError.set(null)
+    // The visibility goes only when it changed: a page that did not touch it never overwrites it.
+    const body: ProjectUpdateRequest = {
+      name: this.name().trim(),
+      description: this.description().trim() || null,
+      ...(this.visibilityDirty() ? { visibility: this.visibility() } : {}),
+    }
     this.api
-      .update(this.projectId, { name: this.name().trim(), description: this.description().trim() || null })
+      .update(this.projectId, body)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (project) => {
@@ -204,7 +231,7 @@ export class ProjectSettingsComponent implements OnInit {
           this.detailsSaving.set(false)
           this.detailsError.set(
             err.status === 409
-              ? 'A project with this name already exists in the namespace.'
+              ? 'This project name is not available in this namespace.'
               : (err.error?.message ?? 'The project could not be saved.')
           )
         },

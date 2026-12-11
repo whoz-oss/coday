@@ -107,6 +107,7 @@ describe('ProjectSettingsComponent', () => {
       const fixture = render({ canAdminister: false })
 
       expect((host(fixture).querySelector('#project-name') as HTMLInputElement).disabled).toBe(true)
+      expect((host(fixture).querySelector('#project-visibility') as HTMLSelectElement).disabled).toBe(true)
       expect(host(fixture).querySelector('ds-member-row')).toBeNull()
       expect(host(fixture).querySelector('ds-autocomplete-input')).toBeNull()
       expect(host(fixture).textContent).not.toContain('Invite a guest')
@@ -161,7 +162,60 @@ describe('ProjectSettingsComponent', () => {
 
       component(fixture)['saveDetails']()
 
-      expect(component(fixture)['detailsError']()).toBe('A project with this name already exists in the namespace.')
+      expect(component(fixture)['detailsError']()).toBe('This project name is not available in this namespace.')
+    })
+
+    it('shows a project that does not say its visibility as public', () => {
+      const fixture = render()
+      const select = host(fixture).querySelector('#project-visibility') as HTMLSelectElement
+
+      expect(select.value).toBe('PUBLIC')
+    })
+
+    it('shows a private project as private', () => {
+      const fixture = render({ visibility: 'PRIVATE' })
+      const select = host(fixture).querySelector('#project-visibility') as HTMLSelectElement
+
+      expect(select.value).toBe('PRIVATE')
+    })
+
+    it('lets an admin switch to private, warns who will stop seeing it, and sends only that change', () => {
+      const fixture = render({ visibility: 'PUBLIC' })
+      const select = host(fixture).querySelector('#project-visibility') as HTMLSelectElement
+      expect(select.disabled).toBe(false)
+      expect(host(fixture).querySelector('#project-visibility-note')).toBeNull()
+
+      select.value = 'PRIVATE'
+      select.dispatchEvent(new Event('change'))
+      fixture.detectChanges()
+
+      expect(host(fixture).querySelector('#project-visibility-note')?.textContent).toContain(
+        'Namespace members who are not in this project will no longer see it.'
+      )
+      component(fixture)['saveDetails']()
+      expect(api.update).toHaveBeenCalledWith('p-1', { name: 'Alpha', description: 'first', visibility: 'PRIVATE' })
+    })
+
+    it('does not send the visibility when it was not touched', () => {
+      const fixture = render({ visibility: 'PRIVATE' })
+      component(fixture)['name'].set('Beta')
+
+      component(fixture)['saveDetails']()
+
+      expect(api.update).toHaveBeenCalledWith('p-1', { name: 'Beta', description: 'first' })
+    })
+
+    it('shows no warning when a private project is switched back to public', () => {
+      const fixture = render({ visibility: 'PRIVATE' })
+      const select = host(fixture).querySelector('#project-visibility') as HTMLSelectElement
+
+      select.value = 'PUBLIC'
+      select.dispatchEvent(new Event('change'))
+      fixture.detectChanges()
+
+      expect(host(fixture).querySelector('#project-visibility-note')).toBeNull()
+      component(fixture)['saveDetails']()
+      expect(api.update).toHaveBeenCalledWith('p-1', { name: 'Alpha', description: 'first', visibility: 'PUBLIC' })
     })
   })
 
