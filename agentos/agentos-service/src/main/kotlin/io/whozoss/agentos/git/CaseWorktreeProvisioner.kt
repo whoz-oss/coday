@@ -39,6 +39,7 @@ class CaseWorktreeProvisioner(
     private val serviceAccountResolver: GitServiceAccountResolver,
     private val setupRunner: WorktreeSetupRunner,
     private val clock: Clock,
+    private val disk: WorktreeDiskGuard? = null,
 ) {
     /**
      * Bring [binding] to [CaseResourceStatus.READY], creating whatever is still missing.
@@ -60,6 +61,11 @@ class CaseWorktreeProvisioner(
                 verifyAndAdoptWorktree(worktreePath, gitDir, binding.rootCaseId)
             ) {
                 return binding
+            }
+            // Refused before anything is created or fetched: a new worktree or a restore on a full disk only makes it worse.
+            disk?.refusal(worktreePath.parent)?.let { refusal ->
+                failureReason = refusal
+                error(refusal)
             }
             // Later writes start from this row: the copy received is older than the PREPARING mark.
             val preparing = bindingService.markStatus(binding.id, CaseResourceStatus.PREPARING)
@@ -220,7 +226,7 @@ class CaseWorktreeProvisioner(
         // unavailable. Git can allocate a new worktree without discarding its index or metadata.
         runner.runOrThrow(
             GitInvocation(
-                args = listOf("worktree", "add", "--detach", worktreePath.toString(), requireNotNull(binding.baseSha)),
+                args = addArguments(binding, gitDir, worktreePath),
                 gitDir = gitDir,
                 timeout = gitProperties.cloneTimeout,
             ),
@@ -229,8 +235,48 @@ class CaseWorktreeProvisioner(
         // of the new layout, which is already the pinned name, and "repo" (or "repo1"...) for a legacy one.
         // Pin it to the root case id so status/lifecycle never trust the writable pointer file.
         check(verifyAndAdoptWorktree(worktreePath, gitDir, binding.rootCaseId)) { "Git did not register the new worktree" }
-        logger.info { "Worktree for root case ${binding.rootCaseId} created at $worktreePath at ${binding.baseSha} (detached)" }
+        logger.info { "Worktree for root case ${binding.rootCaseId} created at $worktreePath (base ${binding.baseSha})" }
     }
+
+    /**
+     * What `worktree add` is asked for. A first preparation starts detached at the frozen base. A family whose
+     * worktree was released has a retained commit (only a release writes that ref for a family that is still
+     * active) and a recorded branch: it comes back on its local branch, else on `origin/<branch>`, else
+     * detached at the retained commit. Never anything that parses as an option.
+     */
+    private fun addArguments(
+        binding: CaseResourceBinding,
+        gitDir: Path,
+        worktreePath: Path,
+    ): List<String> {
+        val path = worktreePath.toString()
+        val retained = resolveCommit(gitDir, "${GitRefs.AGENTOS_RETAINED}${binding.rootCaseId}")
+            ?: return listOf("worktree", "add", "--detach", path, requireNotNull(binding.baseSha))
+        val branch = binding.branchName?.takeUnless { it.startsWith("-") }
+        val detached = listOf("worktree", "add", "--detach", path, retained)
+        return when {
+            branch == null -> detached
+            resolveCommit(gitDir, GitRefs.head(branch)) != null && !checkedOutElsewhere(gitDir, branch) ->
+                listOf("worktree", "add", path, branch)
+            resolveCommit(gitDir, GitRefs.head(branch)) == null && resolveCommit(gitDir, GitRefs.remoteTracking(branch)) != null ->
+                listOf("worktree", "add", "--no-track", "-b", branch, path, GitRefs.remoteTracking(branch))
+            else -> detached
+        }.also { logger.info { "Worktree of root case ${binding.rootCaseId}: ${it.drop(2).joinToString(" ").replace(path, "<path>")}" } }
+    }
+
+    /** The commit [ref] points to, null when there is no such ref. */
+    private fun resolveCommit(gitDir: Path, ref: String): String? =
+        runner.run(GitInvocation(listOf("rev-parse", "--verify", "--quiet", "$ref^{commit}"), gitDir = gitDir))
+            .let { it as? GitCommandResult.Completed }
+            ?.takeIf { it.successful }
+            ?.stdout?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+    /** Whether another worktree of the repository has [branch] checked out: Git refuses to check it out twice. */
+    private fun checkedOutElsewhere(gitDir: Path, branch: String): Boolean =
+        runner.runOrThrow(GitInvocation(listOf("worktree", "list", "--porcelain"), gitDir = gitDir))
+            .lineSequence()
+            .any { it.trim() == "branch ${GitRefs.head(branch)}" }
 
     /**
      * Whether [path] is the registered worktree of [rootCaseId]: a linked worktree carries a `.git`

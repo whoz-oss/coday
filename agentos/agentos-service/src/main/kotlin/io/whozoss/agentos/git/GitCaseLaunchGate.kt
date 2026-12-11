@@ -21,6 +21,10 @@ import java.util.UUID
  *
  * Failed and removed resources also refuse execution.
  *
+ * A released workspace (see [GitWorkspaceReleaseService]) is restored on demand: the first run that reaches
+ * the gate sends it back to `REQUESTED` and waits, and the worker resumes the held turn once its preparation
+ * settles ([CaseWorkspaceSweep]). Messages are accepted meanwhile, a release is not a removal.
+ *
  * Installed only with `agentos.git.workspaces.enabled`: without it, runs start immediately.
  */
 @Component
@@ -28,6 +32,7 @@ import java.util.UUID
 class GitCaseLaunchGate(
     private val workspaces: CaseWorkspaceResolver,
     private val caseRepository: CaseRepository,
+    private val lifecycle: GitWorkspaceLifecycleService,
 ) : CaseLaunchGate {
     override fun launchDecision(caseId: UUID): LaunchDecision {
         // A lookup failure propagates. Answering Wait would park the turn of any case,
@@ -42,6 +47,15 @@ class GitCaseLaunchGate(
 
         return when {
             workspace == null -> LaunchDecision.Admit
+            workspace.binding.status == CaseResourceStatus.RELEASED -> {
+                // Runs under the family lock (withAdmission): the binding goes back to REQUESTED and the worker recreates it.
+                logger.info { "Case $caseId needs the released workspace ${workspace.binding.id}: restoring it" }
+                lifecycle.requestRestore(workspace.ownerCaseId)
+                LaunchDecision.Wait("Workspace ${workspace.binding.id} is being restored")
+            }
+            workspace.binding.status == CaseResourceStatus.RELEASING -> {
+                LaunchDecision.Wait("Workspace ${workspace.binding.id} is ${workspace.binding.status}")
+            }
             workspace.isPending -> {
                 val status = workspace.binding.status
                 logger.info { "Case $caseId is waiting for workspace ${workspace.binding.id} ($status)" }

@@ -88,7 +88,7 @@ object GitWorktreeTestKit {
         return worktreePath(binding, rootCase)
     }
 
-    fun fixture(): Fixture {
+    fun fixture(disk: WorktreeDiskGuard? = null): Fixture {
         val mount = Files.createTempDirectory("agentos-mount-")
         val storage = ExchangeStorageService(ExchangeStorageConfigProperties(mountRoot = mount.toString()), listOf(GitMetadataEntries()))
         val namespaceId = UUID.randomUUID()
@@ -124,6 +124,7 @@ object GitWorktreeTestKit {
                 serviceAccountResolver = serviceAccounts,
                 setupRunner = WorktreeSetupRunner(gitProperties),
                 clock = Clock.systemUTC(),
+                disk = disk,
             )
         fixtureBindings[provisioner] = bindings
         return Fixture(storage, provisioner, bindings, namespaceId)
@@ -200,6 +201,45 @@ object GitWorktreeTestKit {
             mockk { every { getObject() } returns mockk { every { hasRunningExecutions(any()) } returns false; every { getAllActiveCases() } returns emptyList() } },
             CaseWorkspaceResolver(cases, f.bindings, f.storage), f.storage, runner)
     }
+
+    /** The cases of a family as the repository answers them: the [root] (soft-deleted when [removed]) and its [descendants]. */
+    fun casesOf(
+        root: Case,
+        removed: Boolean = false,
+        descendants: List<Case> = emptyList(),
+    ): io.whozoss.agentos.caseFlow.CaseRepository {
+        val stored = if (removed) root.copy(metadata = root.metadata.copy(removed = true)) else root
+        return mockk {
+            every { findByIds(any(), any()) } returns listOf(stored)
+            every { findByParent(any()) } returns emptyList()
+            every { findDescendants(any()) } returns descendants
+        }
+    }
+
+    /**
+     * Lifecycle as the worker runs it for a family of [cases]; [running] says whether one of its cases is executing,
+     * and [clock] is what a restore is stamped with.
+     */
+    fun familyLifecycle(
+        f: Fixture,
+        cases: io.whozoss.agentos.caseFlow.CaseRepository,
+        running: Boolean = false,
+        clock: Clock = Clock.systemUTC(),
+    ): GitWorkspaceLifecycleService =
+        GitWorkspaceLifecycleService(
+            f.bindings,
+            cases,
+            mockk {
+                every { getObject() } returns mockk {
+                    every { hasRunningExecutions(any()) } returns running
+                    every { getAllActiveCases() } returns emptyList()
+                }
+            },
+            CaseWorkspaceResolver(cases, f.bindings, f.storage),
+            f.storage,
+            runner,
+            clock = clock,
+        )
 
     fun commitIdentity(path: Path) {
         rawGit(path, "config", "user.email", "ci@example.com")

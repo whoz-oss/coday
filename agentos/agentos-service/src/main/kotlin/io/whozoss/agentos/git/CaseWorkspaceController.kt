@@ -67,6 +67,15 @@ class CaseWorkspaceController(
         return get(caseId)
     }
 
+    /** Recreate the worktree of a released family now, without waiting for its next message. */
+    @PostMapping("/api/cases/{caseId}/workspace/restore")
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    fun restore(@PathVariable caseId: UUID): CaseWorkspaceView {
+        authorizedWorkspace(caseId, Action.WRITE)
+        lifecycle.restore(caseId)
+        return get(caseId)
+    }
+
     /** The family's workspace, null for an ordinary family, once [action] is established on the root case that owns it. */
     private fun authorizedWorkspace(caseId: UUID, action: Action): CaseWorkspace? = workspaces.resolve(caseId)?.also {
         access.require(users.getCurrentUser().id.toString(), it, action)

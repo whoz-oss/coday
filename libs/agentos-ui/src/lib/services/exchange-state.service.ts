@@ -421,6 +421,7 @@ export class ExchangeStateService {
         if (
           !workspace.equipped ||
           workspace.status === CaseWorkspaceViewStatusEnum.READY ||
+          workspace.status === CaseWorkspaceViewStatusEnum.RELEASED ||
           workspace.status === CaseWorkspaceViewStatusEnum.REMOVED
         ) {
           // Retry once after the shared state becomes ready; another conflict is a file error.

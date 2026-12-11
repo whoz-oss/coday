@@ -27,7 +27,7 @@ import {
 } from 'rxjs'
 
 export type WorkspaceView = CaseWorkspaceView
-export type WorkspaceAction = 'refresh' | 'retry'
+export type WorkspaceAction = 'refresh' | 'retry' | 'restore'
 export interface WorkspaceState {
   view: WorkspaceView | null
   errorStatus?: number
@@ -168,8 +168,7 @@ export class CaseWorkspaceService {
     action: WorkspaceAction,
     body: WorkspaceRetryRequest = { acknowledgeSetupReplay: false }
   ): Observable<WorkspaceView> {
-    const request =
-      action === 'refresh' ? this.api.refreshCaseWorkspace(caseId) : this.api.retryCaseWorkspace(caseId, body)
+    const request = this.request(caseId, action, body)
     return request.pipe(
       tap((view) => {
         // A child's response must never overwrite the root's state in the sidebar.
@@ -177,6 +176,17 @@ export class CaseWorkspaceService {
         this.actions.next({ caseId, view })
       })
     )
+  }
+  /** Only `retry` carries a body: refreshing observes, restoring recreates a released worktree. */
+  private request(caseId: string, action: WorkspaceAction, body: WorkspaceRetryRequest): Observable<WorkspaceView> {
+    switch (action) {
+      case 'refresh':
+        return this.api.refreshCaseWorkspace(caseId)
+      case 'restore':
+        return this.api.restoreCaseWorkspace(caseId)
+      default:
+        return this.api.retryCaseWorkspace(caseId, body)
+    }
   }
 }
 

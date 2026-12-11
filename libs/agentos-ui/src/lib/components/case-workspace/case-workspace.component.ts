@@ -15,6 +15,15 @@ import { ExchangeStateService } from '../../services/exchange-state.service'
         @if (workspace.rootCaseId !== caseId()) {
           <p>Shared with the root case. Workspace preparation is managed there.</p>
         }
+        @if (workspace.status === Status.RELEASED) {
+          <p>
+            The worktree was released to free disk space. It is recreated, and its setup run again, when a message is
+            sent.
+          </p>
+        }
+        @if (workspace.status === Status.RELEASING) {
+          <p>The worktree is being released to free disk space.</p>
+        }
         @if (workspace.failureReason || workspace.cleanupReason) {
           <p>{{ workspace.failureReason || workspace.cleanupReason }}</p>
         }
@@ -23,6 +32,9 @@ import { ExchangeStateService } from '../../services/exchange-state.service'
         }
         <div class="actions">
           @if (workspace.rootCaseId === caseId() && canWrite()) {
+            @if (workspace.status === Status.RELEASED) {
+              <button type="button" [disabled]="busy()" (click)="act('restore')">Restore worktree</button>
+            }
             @if (workspace.status === Status.FAILED) {
               <button type="button" [disabled]="busy()" (click)="act('retry')">Retry preparation</button>
               <label
@@ -62,6 +74,8 @@ export class CaseWorkspaceComponent {
         view.status === CaseWorkspaceViewStatusEnum.PREPARING ||
         view.status === CaseWorkspaceViewStatusEnum.FAILED ||
         view.status === CaseWorkspaceViewStatusEnum.DELETING ||
+        view.status === CaseWorkspaceViewStatusEnum.RELEASING ||
+        view.status === CaseWorkspaceViewStatusEnum.RELEASED ||
         !!view.failureReason ||
         !!view.cleanupReason)
     )
@@ -98,7 +112,7 @@ export class CaseWorkspaceComponent {
           this.view.set(view)
           this.acknowledgeSetup.set(false)
           this.busy.set(false)
-          if (action === 'retry') this.files.refreshCase()
+          if (action === 'retry' || action === 'restore') this.files.refreshCase()
           this.cases.reloadCurrent()
         }
       },

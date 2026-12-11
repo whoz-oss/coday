@@ -895,6 +895,7 @@ class CaseServiceImplSpec :
                     ),
                 ),
                 repository,
+                mockk(relaxed = true),
             )
 
         fun equip(
@@ -951,7 +952,7 @@ class CaseServiceImplSpec :
                             agent = agent,
                             caseRepository = repository,
                             caseEventService = events,
-                            caseLaunchGate = GitCaseLaunchGate(roots, repository),
+                            caseLaunchGate = GitCaseLaunchGate(roots, repository, mockk(relaxed = true)),
                         )
                     try {
                         if (withWorkspace) {
@@ -1045,7 +1046,7 @@ class CaseServiceImplSpec :
                     ),
                     Path.of("/tmp/case/repo"),
                 )
-            val gate = GitCaseLaunchGate(roots, repository)
+            val gate = GitCaseLaunchGate(roots, repository, mockk(relaxed = true))
             val agent = finishingAgent()
             val service = buildService(agent = agent, caseRepository = repository, caseLaunchGate = gate)
             try {

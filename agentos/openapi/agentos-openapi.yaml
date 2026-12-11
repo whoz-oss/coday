@@ -2333,6 +2333,25 @@ paths:
           description: OK
       tags:
       - case-workspace-controller
+  /api/cases/{caseId}/workspace/restore:
+    post:
+      operationId: restoreCaseWorkspace
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CaseWorkspaceView"
+          description: OK
+      tags:
+      - case-workspace-controller
   /api/cases/{caseId}/workspace/retry:
     post:
       operationId: retryCaseWorkspace
@@ -6547,8 +6566,9 @@ components:
             or a family that is not equipped
         cleanupReason:
           type: string
-          description: Why the workspace of a deleted family is still kept. Never
-            a secret
+          description: "Why the worktree is still kept on disk: a deleted family whose\
+            \ cleanup was refused, or an inactive family whose work is not safe on\
+            \ the remote. Never a secret"
         equipped:
           type: boolean
           description: Whether the case's family owns a Git workspace
@@ -6571,6 +6591,8 @@ components:
           - REQUESTED
           - PREPARING
           - READY
+          - RELEASING
+          - RELEASED
           - FAILED
           - DELETING
           - REMOVED
