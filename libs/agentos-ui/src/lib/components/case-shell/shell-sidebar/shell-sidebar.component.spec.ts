@@ -678,7 +678,7 @@ describe('ShellSidebarComponent', () => {
     })
   })
 
-  describe('Projects group (#2121)', () => {
+  describe('Projects tree and Recent (#2121)', () => {
     const projects = [
       { id: 'p-1', namespaceId: 'ns-1', name: 'Alpha', accessible: true, role: 'MEMBER' },
       { id: 'p-2', namespaceId: 'ns-1', name: 'Secret', accessible: false, role: null },
@@ -689,10 +689,11 @@ describe('ShellSidebarComponent', () => {
       ref.setInput('projects', projects)
       ref.changeDetectorRef.detectChanges()
 
-      expect(host(ref).querySelector('agentos-project-list')).toBeNull()
+      expect(host(ref).querySelector('agentos-project-tree')).toBeNull()
+      expect(host(ref).querySelector('.shell-sidebar__recent-header')).toBeNull()
     })
 
-    it('is shown above the cases when asked, and relays what is clicked', () => {
+    it('is shown above Recent when asked, and relays what is clicked', () => {
       const ref = makeComponentRef()
       ref.setInput('showProjects', true)
       ref.setInput('projects', projects)
@@ -700,11 +701,56 @@ describe('ShellSidebarComponent', () => {
       const actions: unknown[] = []
       ref.instance.projectAction.subscribe((action) => actions.push(action))
 
-      const rows = host(ref).querySelectorAll<HTMLButtonElement>('.project-list__item')
-      expect(Array.from(rows).map((row) => row.disabled)).toEqual([false, false, true])
-      rows[1].click()
+      const rows = host(ref).querySelectorAll<HTMLButtonElement>('.project-tree__item')
+      expect(Array.from(rows).map((row) => row.disabled)).toEqual([false, true])
+      rows[0].click()
 
-      expect(actions).toEqual([{ kind: 'select', projectId: 'p-1' }])
+      expect(actions).toEqual([{ kind: 'open-project', projectId: 'p-1' }])
+      expect(host(ref).querySelector('.shell-sidebar__recent-header')).not.toBeNull()
+    })
+
+    it('has a Recent + that starts a case at namespace level', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.changeDetectorRef.detectChanges()
+      let created = 0
+      ref.instance.recentCreateRequested.subscribe(() => created++)
+
+      host(ref).querySelector<HTMLButtonElement>('.shell-sidebar__recent-new')!.click()
+
+      expect(created).toBe(1)
+    })
+
+    it('lists the namespace-level cases it is given in Recent, not the cases of the place in view', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('cases', [{ id: 'in-view', namespaceId: 'ns-1', title: 'In the project' }])
+      ref.setInput('recentCases', [{ id: 'recent', namespaceId: 'ns-1', title: 'At namespace level' }])
+      ref.changeDetectorRef.detectChanges()
+
+      const titles = Array.from(host(ref).querySelectorAll('.case-tree-node__name')).map((n) => n.textContent?.trim())
+      expect(titles).toEqual(['At namespace level'])
+    })
+
+    it('says Recent is loading while its list has not arrived', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('recentCases', null)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('.shell-sidebar__recent-loading')).not.toBeNull()
+    })
+
+    it('shows no Recent section to a guest, who reads no namespace level', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('projectOnly', true)
+      ref.setInput('projects', projects)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('agentos-project-tree')).not.toBeNull()
+      expect(host(ref).querySelector('.shell-sidebar__recent-header')).toBeNull()
+      expect(host(ref).querySelector('agentos-case-drawer')).toBeNull()
     })
 
     it('is not drawn above the sections in "All at once" mode (it sits in the active section)', () => {
@@ -713,7 +759,7 @@ describe('ShellSidebarComponent', () => {
       ref.setInput('showProjects', true)
       ref.changeDetectorRef.detectChanges()
 
-      expect(host(ref).querySelector('agentos-project-list')).toBeNull()
+      expect(host(ref).querySelector('agentos-project-tree')).toBeNull()
     })
 
     it('is drawn in the active section only, in "All at once" mode, and relays what is clicked', () => {
@@ -743,25 +789,27 @@ describe('ShellSidebarComponent', () => {
       const actions: unknown[] = []
       ref.instance.sectionAction.subscribe((action) => actions.push(action))
 
-      expect(host(ref).querySelectorAll('agentos-project-list')).toHaveLength(1)
-      expect(host(ref).querySelector('.namespace-section--active agentos-project-list')).not.toBeNull()
+      expect(host(ref).querySelectorAll('agentos-project-tree')).toHaveLength(1)
+      expect(host(ref).querySelector('.namespace-section--active agentos-project-tree')).not.toBeNull()
 
-      host(ref).querySelectorAll<HTMLButtonElement>('.project-list__item')[1].click()
+      host(ref).querySelectorAll<HTMLButtonElement>('.project-tree__item')[0].click()
 
-      expect(actions).toEqual([{ kind: 'project', namespaceId: 'ns-1', action: { kind: 'select', projectId: 'p-1' } }])
+      expect(actions).toEqual([
+        { kind: 'project', namespaceId: 'ns-1', action: { kind: 'open-project', projectId: 'p-1' } },
+      ])
     })
 
-    it('hides the Mine / All switch inside a project: its list is every case of it', () => {
+    it('keeps the Mine / All switch with Recent, also while a project is in view', () => {
       const ref = makeComponentRef()
       ref.setInput('canSwitchListMode', true)
       ref.setInput('showProjects', true)
       ref.changeDetectorRef.detectChanges()
-      expect(host(ref).querySelector('.shell-sidebar__list-mode')).not.toBeNull()
+      expect(host(ref).querySelector('.shell-sidebar__list-mode--recent')).not.toBeNull()
 
       ref.setInput('selectedProjectId', 'p-1')
       ref.changeDetectorRef.detectChanges()
 
-      expect(host(ref).querySelector('.shell-sidebar__list-mode')).toBeNull()
+      expect(host(ref).querySelector('.shell-sidebar__list-mode--recent')).not.toBeNull()
     })
   })
 })

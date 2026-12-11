@@ -101,6 +101,12 @@ export class CaseDrawerComponent {
   readonly isActiveNamespace = input<boolean>(false)
   /** "Show N more" clicks so far, owned by the parent. */
   readonly revealedBatches = input<number>(0)
+  /**
+   * Whether the roots are grouped: Favorites on top, then Today / Yesterday / Previous 7 days / Older. Off, the list is
+   * the plain tree, newest first with no group label: the cases of a project node of the sidebar, which is a group
+   * already (#2121). Starring still shows on the row.
+   */
+  readonly grouped = input<boolean>(true)
 
   readonly caseSelected = output<string>()
   readonly createRequested = output<void>()
@@ -129,9 +135,10 @@ export class CaseDrawerComponent {
    * Favorited cases are promoted to a "Pinned" group at the top;
    * remaining cases are grouped by recency (Today / Yesterday / Previous 7 days / Older).
    */
-  protected readonly rootItems = computed(() =>
-    promoteFavoritesAndGroup(buildTree(this.cases(), this.unreadCaseIds()), this.modifiedAt())
-  )
+  protected readonly rootItems = computed(() => {
+    const tree = buildTree(this.cases(), this.unreadCaseIds())
+    return this.grouped() ? promoteFavoritesAndGroup(tree, this.modifiedAt()) : tree
+  })
 
   /** Id → `modified ?? created`, the timestamp of the grouping, the ordering and the recency window. */
   private readonly modifiedAt = computed(

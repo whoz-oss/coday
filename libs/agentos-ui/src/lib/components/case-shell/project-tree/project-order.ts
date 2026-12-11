@@ -1,5 +1,28 @@
 import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
 
+/** localStorage key of the explicit fold / unfold choices of the project nodes, a JSON object `{ [projectId]: boolean }`. */
+export const PROJECT_NODES_STORAGE_KEY = 'agentos.sidebar.projectNodes'
+
+/** The stored choices, or none when absent, unreadable or not an object of booleans. */
+export function readStoredProjectNodes(): Record<string, boolean> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(PROJECT_NODES_STORAGE_KEY) ?? '{}')
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === 'boolean'))
+  } catch {
+    return {}
+  }
+}
+
+/** Remembers the choices in the browser; the choice still applies for the session when the storage is unavailable. */
+export function storeProjectNodes(choices: Readonly<Record<string, boolean>>): void {
+  try {
+    localStorage.setItem(PROJECT_NODES_STORAGE_KEY, JSON.stringify(choices))
+  } catch {
+    // localStorage may be unavailable (e.g. private mode).
+  }
+}
+
 /** Rank of a project in the tree: with activity first, then those with no case, then the ones the caller cannot open. */
 function rank(project: ProjectListItem): number {
   if (!project.accessible) return 2

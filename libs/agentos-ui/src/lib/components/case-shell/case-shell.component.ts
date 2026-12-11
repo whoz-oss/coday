@@ -23,7 +23,8 @@ import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
 import { NewProjectDialogComponent } from '../new-project-dialog/new-project-dialog.component'
 import { MoveCaseDialogComponent } from '../move-case-dialog/move-case-dialog.component'
-import type { ProjectListAction } from './project-list/project-list.component'
+import type { PlaceCaseAction, ProjectTreeAction } from './project-tree/project-tree.component'
+import { isProjectExpanded, readStoredProjectNodes, storeProjectNodes } from './project-tree/project-order'
 import { continueTargets } from '../continue-case-dialog/continue-case-targets'
 import { compareNamespaceNames, visibleNamespaces, NamespaceVisibility } from './namespace-visibility'
 import {
@@ -45,6 +46,7 @@ import { ShellContextService } from '../../services/shell-context.service'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
 import { AvatarComponent } from '@whoz-oss/design-system'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
+import { CasePlace, placeKey, ProjectCasesStateService } from '../../services/project-cases-state.service'
 import { NamespaceVisibilityStateService } from '../../services/namespace-visibility-state.service'
 import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
 import { NamespaceSectionAction, NamespaceSectionView } from './namespace-sections/namespace-sections.component'
@@ -92,7 +94,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     ShellUserMenuComponent,
   ],
   // One instance per shell: it holds the case lists of the sidebar sections, and follows the shell's lifetime.
-  providers: [NamespaceSectionsStateService],
+  providers: [NamespaceSectionsStateService, ProjectCasesStateService],
   templateUrl: './case-shell.component.html',
   styleUrl: './case-shell.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -113,6 +115,7 @@ export class CaseShellComponent {
   private readonly shellContext = inject(ShellContextService)
   private readonly notificationInbox = inject(NotificationInboxStateService)
   private readonly sectionsState = inject(NamespaceSectionsStateService)
+  private readonly projectCasesState = inject(ProjectCasesStateService)
   private readonly unreadCases = inject(UnreadCasesStateService)
   private readonly namespaceVisibility = inject(NamespaceVisibilityStateService)
   private readonly destroyRef = inject(DestroyRef)
@@ -331,17 +334,35 @@ export class CaseShellComponent {
   /** The "New project" dialog is open. */
   protected readonly newProjectOpen = signal(false)
 
+  /**
+   * A case of any list on screen: the place in view first, else the held list that shows it (a node of another project,
+   * or "Recent" while a project is in view).
+   */
+  private findCase(id: string | null): CaseWithProject | undefined {
+    if (!id) return undefined
+    const inView = this.cases().find((item) => item.id === id)
+    return (inView ?? this.projectCasesState.locate(id)?.case) as CaseWithProject | undefined
+  }
+
+  /**
+   * The key of the held list that shows a case, when it is not in the place in view: a row action on it goes through
+   * ProjectCasesStateService, which owns that list. Null for a case of the place in view (CaseStateService's).
+   */
+  private heldKeyOf(id: string): string | null {
+    if (this.cases().some((item) => item.id === id)) return null
+    return this.projectCasesState.locate(id)?.key ?? null
+  }
+
+  /** The project a case is opened in: its own, else the one in view. */
+  private projectOfCase(id: string): string | null {
+    const found = this.findCase(id)
+    return found ? (found.projectId ?? null) : this.projectId()
+  }
+
   /** The root case the "Move to…" dialog is open on, or null when it is closed. */
   protected readonly moveCaseId = signal<string | null>(null)
-  protected readonly moveCaseTitle = computed(() => {
-    const id = this.moveCaseId()
-    return id ? (this.cases().find((item) => item.id === id)?.title ?? '') : ''
-  })
-  protected readonly moveCaseProjectId = computed(() => {
-    const id = this.moveCaseId()
-    const found = id ? (this.cases().find((item) => item.id === id) as CaseWithProject | undefined) : undefined
-    return found?.projectId ?? null
-  })
+  protected readonly moveCaseTitle = computed(() => this.findCase(this.moveCaseId())?.title ?? '')
+  protected readonly moveCaseProjectId = computed(() => this.findCase(this.moveCaseId())?.projectId ?? null)
 
   /**
    * Whether the rows of the case list offer "Move to…": an admin of the namespace, the only one the server lets move a
@@ -424,6 +445,83 @@ export class CaseShellComponent {
       }))
   })
 
+  // ---------------------------------------------------------------------------
+  // Projects tree and "Recent" (#2121)
+  // ---------------------------------------------------------------------------
+
+  /** The explicit fold / unfold choices of the user on the project nodes, kept in the browser. */
+  protected readonly projectNodeOverrides = signal<Record<string, boolean>>(readStoredProjectNodes())
+
+  protected isProjectNodeExpanded(projectId: string): boolean {
+    return isProjectExpanded(projectId, this.projectId(), this.projectNodeOverrides())
+  }
+
+  protected setProjectNodeExpanded(projectId: string, expanded: boolean): void {
+    this.projectNodeOverrides.update((current) => ({ ...current, [projectId]: expanded }))
+    storeProjectNodes(this.projectNodeOverrides())
+  }
+
+  /**
+   * The places the sidebar lists besides the one in view, each kept fresh by ProjectCasesStateService: the unfolded
+   * accessible projects (every one while a search runs), and the namespace level ("Recent") while a project is in view.
+   * A guest lists their projects only: they read no namespace level.
+   */
+  private readonly wantedPlaces = computed<CasePlace[]>(() => {
+    const nsId = this.namespaceId()
+    if (!nsId) return []
+    const inView = this.projectId()
+    const searching = this.sidebarFilterQuery() !== ''
+    const places: CasePlace[] = []
+    for (const project of this.sidebarProjects()) {
+      if (!project.accessible || project.id === inView) continue
+      if (searching || this.isProjectNodeExpanded(project.id)) {
+        places.push({ namespaceId: nsId, projectId: project.id })
+      }
+    }
+    if (inView !== null && !this.projectOnly()) {
+      places.push({ namespaceId: nsId, projectId: null, mode: this.effectiveListMode() })
+    }
+    return places
+  })
+
+  /** The text the sidebar filter holds once it is long enough to count as a search (desktop or mobile drawer). */
+  private readonly sidebarFilterQuery = computed(() =>
+    searchQueryOf(this.mobileDrawerOpen() ? this.mobileFilter() : this.sidebarOpen() ? this.sidebarFilter() : '')
+  )
+
+  /** The case lists of the projects of the tree, by project id: the live one for the project in view, held ones else. */
+  protected readonly projectCases = computed<Record<string, Case[] | null>>(() => {
+    const nsId = this.namespaceId() ?? ''
+    const inView = this.projectId()
+    const result: Record<string, Case[] | null> = {}
+    for (const project of this.sidebarProjects()) {
+      if (!project.accessible) continue
+      const held = this.projectCasesState.casesOf(placeKey({ namespaceId: nsId, projectId: project.id }))
+      // The list of CaseStateService only counts once it is the one of this place: until then the node keeps the last
+      // list known for it, or null ("Loading…"), never an empty list that would blank it.
+      const live =
+        project.id === inView &&
+        this.caseState.listedNamespaceId() === nsId &&
+        this.caseState.listedProjectId() === project.id
+      result[project.id] = live ? this.cases() : held
+    }
+    return result
+  })
+
+  /**
+   * The namespace-level cases of "Recent": the live list when no project is in view, else the held one. Null while it
+   * loads (the last list known is kept meanwhile, never an empty one).
+   */
+  protected readonly recentCases = computed<Case[] | null>(() => {
+    const nsId = this.namespaceId()
+    if (!nsId) return null
+    if (this.projectId() === null) {
+      const live = this.caseState.listedNamespaceId() === nsId && this.caseState.listedProjectId() === null
+      if (live) return this.cases()
+    }
+    return this.projectCasesState.casesOf(placeKey({ namespaceId: nsId, projectId: null }))
+  })
+
   /** The projects of the caller in namespaces they do not belong to: reachable only from the namespace menu. */
   protected readonly sharedProjects = computed<MyProjectItem[]>(() => {
     if (!this.namespacesLoaded()) return []
@@ -437,24 +535,71 @@ export class CaseShellComponent {
     this.router.navigate(['/agentos/home'], { queryParams: { ns: project.namespaceId, project: project.id } })
   }
 
-  /** A click in the "Projects" group of the sidebar: navigation stays in the namespace, the project is a query param. */
-  protected onProjectAction(action: ProjectListAction): void {
+  /** A click in the "Projects" tree of the sidebar: navigation stays in the namespace, the project is a query param. */
+  protected onProjectAction(action: ProjectTreeAction): void {
     const ns = this.namespaceId()
     if (!ns) return
     switch (action.kind) {
-      case 'select':
+      case 'toggle':
+        this.setProjectNodeExpanded(action.projectId, !this.isProjectNodeExpanded(action.projectId))
+        return
+      case 'open-project':
+        // The name of a node opens the landing page of the project and unfolds the node.
+        this.setProjectNodeExpanded(action.projectId, true)
         this.router.navigate(['/agentos/home'], { queryParams: { ns, project: action.projectId } })
         return
-      case 'namespace':
-        this.router.navigate(['/agentos/home'], { queryParams: { ns } })
-        return
-      case 'create':
+      case 'create-project':
         this.newProjectOpen.set(true)
         return
       case 'configure':
         void this.router.navigate(['/agentos/projects', action.projectId])
         return
+      default:
+        this.onProjectCaseAction(action, ns)
     }
+  }
+
+  /** A row action of a case of a project node, or of "Recent" (project id null): the shared handlers route it by place. */
+  private onProjectCaseAction(action: PlaceCaseAction, ns: string): void {
+    switch (action.kind) {
+      case 'select-case':
+        // A case of another place opens in its own place, so that the files and the composer follow it.
+        this.router.navigate(['/agentos/home'], {
+          queryParams: { ns, ...(action.projectId ? { project: action.projectId } : {}), case: action.caseId },
+        })
+        return
+      case 'create-sub-case':
+        this.mobileDrawerOpen.set(false)
+        this.router.navigate(['/agentos/home'], {
+          queryParams: {
+            ns,
+            ...(action.projectId ? { project: action.projectId } : {}),
+            parentCase: action.parentCaseId,
+          },
+        })
+        return
+      case 'move-case':
+        this.onMoveRequested(action.caseId)
+        return
+      case 'star-case':
+        this.onStarToggled({ id: action.caseId, starred: action.starred })
+        return
+      case 'rename-case':
+        this.onRenameRequested({ id: action.caseId, title: action.title })
+        return
+      case 'delete-case':
+        this.onDeleteRequested(action.caseId)
+        return
+      case 'kill-case':
+        this.onKillRequested(action.caseId)
+        return
+    }
+  }
+
+  /** The + of "Recent": a new case at namespace level, whatever project is in view. */
+  protected onRecentCreateRequested(): void {
+    const ns = this.namespaceId()
+    if (ns) this.router.navigate(['/agentos/home'], { queryParams: { ns } })
   }
 
   /** The project was created: close the dialog and open it, its creator being its admin. */
@@ -566,6 +711,16 @@ export class CaseShellComponent {
   protected readonly searchLoading = computed(
     () => this.searchQuery() !== '' && this.sections().some((section) => section.expanded && section.cases === null)
   )
+
+  /** Places the projects-cases service keeps fresh. */
+  private readonly heldPlaces = new Set<string>()
+
+  /**
+   * The last list CaseStateService held for the place in view, kept so it can be handed to the projects-cases service
+   * when that place stops being in view. Replaced only once the next place's list has arrived, so during a switch it
+   * still is the list of the place just left.
+   */
+  private lastPlaceList: { key: string; cases: Case[] } | null = null
 
   /** Namespaces whose list the sections service keeps fresh. */
   private readonly heldSections = new Set<string>()
@@ -737,6 +892,41 @@ export class CaseShellComponent {
       const nsId = this.namespaceId()
       // A guest has no namespace to list: their projects come from `myProjects`.
       if (nsId && this.namespacesLoaded() && !this.projectOnly()) untracked(() => this.projectState.loadProjects(nsId))
+    })
+
+    // The projects tree and "Recent" list several places at once while CaseStateService holds only the one in view.
+    // Every other visible place is kept fresh by ProjectCasesStateService; the list of the place just left is handed
+    // over to it, so that its node does not blank while its own request runs.
+    effect(() => {
+      const wanted = new Map(this.wantedPlaces().map((place) => [placeKey(place), place]))
+      untracked(() => {
+        for (const key of [...this.heldPlaces]) {
+          if (wanted.has(key)) continue
+          this.projectCasesState.release(key)
+          this.heldPlaces.delete(key)
+        }
+        for (const [key, place] of wanted) {
+          // The place that was in view had no held list: hand it the one the chat kept live.
+          if (this.lastPlaceList?.key === key) {
+            this.projectCasesState.seed(key, this.lastPlaceList.cases)
+            this.lastPlaceList = null
+          }
+          this.projectCasesState.hold(place)
+          this.heldPlaces.add(key)
+        }
+        // A list kept for a place that is not wanted is dropped: it would be stale when the place is shown again.
+        if (this.lastPlaceList && !wanted.has(this.lastPlaceList.key)) this.lastPlaceList = null
+      })
+    })
+
+    // Follow the list of the place in view (live patches included), for the hand-over above.
+    effect(() => {
+      const nsId = this.caseState.listedNamespaceId()
+      const projectId = this.caseState.listedProjectId()
+      const cases = this.caseState.cases()
+      if (nsId !== null && nsId === this.namespaceId()) {
+        this.lastPlaceList = { key: placeKey({ namespaceId: nsId, projectId }), cases }
+      }
     })
 
     // Project-only mode with no project in the URL: the namespace level is not theirs, so the first project of that
@@ -1058,8 +1248,11 @@ export class CaseShellComponent {
   }
 
   protected onCaseSelected(caseId: string): void {
+    // A case of the "Recent" list opens at namespace level while a project is in view, and the other way round: the
+    // place of the case decides, the place in view is only the default for a case the lists do not hold.
+    const project = this.projectOfCase(caseId)
     this.router.navigate(['/agentos/home'], {
-      queryParams: { ...this.placeParams(), case: caseId },
+      queryParams: { ns: this.namespaceId(), ...(project ? { project } : {}), case: caseId },
     })
   }
 
@@ -1071,12 +1264,24 @@ export class CaseShellComponent {
 
   protected onSubCaseCreateRequested(parentCaseId: string): void {
     this.mobileDrawerOpen.set(false)
+    const project = this.projectOfCase(parentCaseId)
     this.router.navigate(['/agentos/home'], {
-      queryParams: { ...this.placeParams(), parentCase: parentCaseId },
+      queryParams: { ns: this.namespaceId(), ...(project ? { project } : {}), parentCase: parentCaseId },
     })
   }
 
   protected onDeleteRequested(caseId: string): void {
+    const key = this.heldKeyOf(caseId)
+    if (key !== null) {
+      // A case of a list that is not the place in view: its list is the held one.
+      this.projectCasesState
+        .delete(key, caseId)
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({
+          error: (err) => console.error(`[CaseShell] Failed to delete case ${caseId}:`, err),
+        })
+      return
+    }
     // Worked out before the request: the reload that follows the delete replaces the list the chain is read from.
     const openCaseGoesAway = this.isSelfOrDescendant(this.activeCaseId(), caseId, this.cases())
     this.caseState
@@ -1130,27 +1335,28 @@ export class CaseShellComponent {
 
   /** Stop (kill) a case from the list. The case stays in the list as KILLED and can be reopened. */
   protected onKillRequested(caseId: string): void {
-    this.caseState
-      .killCase(caseId)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        error: (err) => {
-          console.error(`[CaseShell] Failed to stop case ${caseId}:`, err)
-          alert('Could not stop the case. Please try again.')
-        },
-      })
+    const key = this.heldKeyOf(caseId)
+    const request = key === null ? this.caseState.killCase(caseId) : this.projectCasesState.kill(key, caseId)
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      error: (err) => {
+        console.error(`[CaseShell] Failed to stop case ${caseId}:`, err)
+        alert('Could not stop the case. Please try again.')
+      },
+    })
   }
 
   protected onStarToggled(event: { id: string; starred: boolean }): void {
-    this.caseState
-      .setStarred(event.id, event.starred)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        error: (err) => {
-          console.error(`[CaseShell] Failed to update star for case ${event.id}:`, err)
-          alert('Could not update the favorite. Please try again.')
-        },
-      })
+    const key = this.heldKeyOf(event.id)
+    const request =
+      key === null
+        ? this.caseState.setStarred(event.id, event.starred)
+        : this.projectCasesState.setStarred(key, event.id, event.starred)
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      error: (err) => {
+        console.error(`[CaseShell] Failed to update star for case ${event.id}:`, err)
+        alert('Could not update the favorite. Please try again.')
+      },
+    })
   }
 
   /**
@@ -1159,15 +1365,17 @@ export class CaseShellComponent {
    * on failure, so there is nothing to confirm and nowhere to navigate.
    */
   protected onRenameRequested(event: { id: string; title: string }): void {
-    this.caseState
-      .renameCase(event.id, event.title)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        error: (err) => {
-          console.error(`[CaseShell] Failed to rename case ${event.id}:`, err)
-          alert('Could not rename the case. Please try again.')
-        },
-      })
+    const key = this.heldKeyOf(event.id)
+    const request =
+      key === null
+        ? this.caseState.renameCase(event.id, event.title)
+        : this.projectCasesState.rename(key, event.id, event.title)
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      error: (err) => {
+        console.error(`[CaseShell] Failed to rename case ${event.id}:`, err)
+        alert('Could not rename the case. Please try again.')
+      },
+    })
   }
 
   /**
@@ -1273,6 +1481,17 @@ export class CaseShellComponent {
     this.onCreateRequested()
   }
 
+  /** The tree of the mobile drawer: what navigates closes the drawer, folding a node does not. */
+  protected onMobileProjectAction(action: ProjectTreeAction): void {
+    if (action.kind !== 'toggle') this.mobileDrawerOpen.set(false)
+    this.onProjectAction(action)
+  }
+
+  protected onMobileRecentCreate(): void {
+    this.mobileDrawerOpen.set(false)
+    this.onRecentCreateRequested()
+  }
+
   /** Actions of the namespace sections of the mobile drawer ('All at once'): the ones that navigate close the drawer. */
   protected onMobileSectionAction(action: NamespaceSectionAction): void {
     const navigating: NamespaceSectionAction['kind'][] = [
@@ -1283,7 +1502,9 @@ export class CaseShellComponent {
       'move-case',
       'project',
     ]
-    if (navigating.includes(action.kind)) this.mobileDrawerOpen.set(false)
+    // Folding a project node stays in the drawer: it navigates nowhere.
+    const folding = action.kind === 'project' && action.action.kind === 'toggle'
+    if (!folding && navigating.includes(action.kind)) this.mobileDrawerOpen.set(false)
     this.onSectionAction(action)
   }
 

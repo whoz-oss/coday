@@ -1,5 +1,5 @@
 import { WorkspaceView } from '../../../services/case-workspace.service'
-import { ChangeDetectionStrategy, Component, input, model, output, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, input, model, output, signal } from '@angular/core'
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import type { MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-client'
 import { AvatarComponent, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
@@ -13,6 +13,7 @@ import {
   NamespaceSectionsComponent,
   NamespaceSectionView,
 } from '../namespace-sections/namespace-sections.component'
+import { ProjectTreeAction, ProjectTreeComponent } from '../project-tree/project-tree.component'
 import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.component'
 
 /**
@@ -32,6 +33,7 @@ import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.compo
   selector: 'agentos-shell-case-switcher-mobile',
   imports: [
     CaseDrawerComponent,
+    ProjectTreeComponent,
     AvatarComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
@@ -111,12 +113,27 @@ export class ShellCaseSwitcherMobileComponent {
   readonly moveRequested = output<string>()
   /** The caller is an admin of the namespace: a root case offers "Move to…" (#2121). */
   readonly canMoveCases = input(false)
-  // Projects of the active namespace, drawn in its section when "All at once" is on (#2121).
+  // Projects of the active namespace: a tree above the list in menu mode, a group of its section in "All at once" (#2121).
   readonly projects = input<ProjectListItem[]>([])
+  /** The cases of each unfolded project, by project id (null while they load). */
+  readonly projectCases = input<Readonly<Record<string, Case[] | null>>>({})
+  /** The explicit fold / unfold choices of the user on the project nodes, by project id. */
+  readonly projectNodeOverrides = input<Readonly<Record<string, boolean>>>({})
+  /** The namespace-level cases ("Recent"): a list, null while it loads, undefined for the cases of the place in view. */
+  readonly recentCases = input<Case[] | null | undefined>(undefined)
   readonly selectedProjectId = input<string | null>(null)
   readonly canAdministerProject = input(false)
   readonly showProjects = input(false)
   readonly projectOnly = input(false)
+  readonly projectAction = output<ProjectTreeAction>()
+  /** The + of the "Recent" section: a new case at namespace level. */
+  readonly recentCreateRequested = output<void>()
+
+  /** The cases the "Recent" list draws. */
+  protected readonly recentList = computed(() => {
+    const given = this.recentCases()
+    return given === undefined ? this.cases() : given
+  })
   readonly renameRequested = output<{ id: string; title: string }>()
   readonly navigateTo = output<string>()
   readonly themeToggled = output<void>()

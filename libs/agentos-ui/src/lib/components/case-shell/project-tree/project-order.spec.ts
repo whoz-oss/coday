@@ -1,5 +1,11 @@
 import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
-import { isProjectExpanded, sortProjectsByActivity } from './project-order'
+import {
+  isProjectExpanded,
+  PROJECT_NODES_STORAGE_KEY,
+  readStoredProjectNodes,
+  sortProjectsByActivity,
+  storeProjectNodes,
+} from './project-order'
 
 describe('project order', () => {
   const project = (name: string, over: Partial<ProjectListItem> = {}): ProjectListItem => ({
@@ -50,6 +56,31 @@ describe('project order', () => {
 
       expect(sortProjectsByActivity(input).map((p) => p.name)).toEqual(['a', 'b'])
       expect(input.map((p) => p.name)).toEqual(['b', 'a'])
+    })
+  })
+
+  describe('stored fold choices', () => {
+    afterEach(() => localStorage.clear())
+
+    it('reads none when nothing is stored', () => {
+      expect(readStoredProjectNodes()).toEqual({})
+    })
+
+    it('gives back what was stored', () => {
+      storeProjectNodes({ 'p-1': true, 'p-2': false })
+
+      expect(readStoredProjectNodes()).toEqual({ 'p-1': true, 'p-2': false })
+    })
+
+    it('ignores what is not an object of booleans', () => {
+      localStorage.setItem(PROJECT_NODES_STORAGE_KEY, '[1,2]')
+      expect(readStoredProjectNodes()).toEqual({})
+
+      localStorage.setItem(PROJECT_NODES_STORAGE_KEY, '{not json')
+      expect(readStoredProjectNodes()).toEqual({})
+
+      localStorage.setItem(PROJECT_NODES_STORAGE_KEY, JSON.stringify({ ok: true, bad: 'yes' }))
+      expect(readStoredProjectNodes()).toEqual({ ok: true })
     })
   })
 

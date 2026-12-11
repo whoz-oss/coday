@@ -1,19 +1,18 @@
-.project-list {
+.project-tree {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 4px 8px 8px;
-  border-bottom: 1px solid var(--color-border, rgba(0, 0, 0, 0.1));
+  padding: 4px 0 8px;
 }
 
-.project-list__header {
+.project-tree__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 4px;
+  padding: 2px 12px;
 }
 
-.project-list__title {
+.project-tree__title {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -21,11 +20,13 @@
   color: var(--color-text-secondary, #6e6e73);
 }
 
-.project-list__new,
-.project-list__gear {
+.project-tree__new,
+.project-tree__gear,
+.project-tree__chevron {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   width: 24px;
   height: 24px;
   padding: 0;
@@ -39,33 +40,38 @@
     font-size: 16px;
   }
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
     color: var(--color-text, #1d1d1f);
   }
 
   &:focus-visible {
-    outline: 2px solid var(--color-primary, #007aff);
+    outline: 2px solid var(--color-accent);
     outline-offset: 1px;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.4;
   }
 }
 
-.project-list__rows {
+.project-tree__nodes {
   display: flex;
   flex-direction: column;
   gap: 1px;
   margin: 0;
-  padding: 0;
+  padding: 0 8px;
   list-style: none;
 }
 
-.project-list__row {
+.project-tree__row {
   display: flex;
   align-items: center;
   gap: 2px;
 }
 
-.project-list__item {
+.project-tree__item {
   flex: 1 1 auto;
   display: flex;
   align-items: center;
@@ -86,7 +92,7 @@
   }
 
   &:focus-visible {
-    outline: 2px solid var(--color-primary, #007aff);
+    outline: 2px solid var(--color-accent);
     outline-offset: 1px;
   }
 
@@ -103,32 +109,41 @@
   }
 }
 
-.project-list__icon {
+.project-tree__icon {
   flex: 0 0 auto;
   font-size: 16px;
 }
 
-.project-list__name {
+.project-tree__name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.project-list__private {
+.project-tree__private {
   flex: 0 0 auto;
   font-size: 14px;
   color: var(--color-text-secondary, #6e6e73);
 }
 
-.project-list__empty {
+// The cases of an unfolded node, indented under its name.
+.project-tree__cases {
+  padding-left: 18px;
+}
+
+.project-tree__empty {
   margin: 0;
   padding: 2px 8px;
   font-size: 12px;
   color: var(--color-text-secondary, #6e6e73);
+
+  &--none {
+    padding-left: 12px;
+  }
 }
 
-.project-list__sr-only {
+.project-tree__sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -137,13 +152,14 @@
   white-space: nowrap;
 }
 
-.project-list--compact {
-  .project-list__item {
+.project-tree--compact {
+  .project-tree__item {
     min-height: 44px;
   }
 
-  .project-list__new,
-  .project-list__gear {
+  .project-tree__new,
+  .project-tree__gear,
+  .project-tree__chevron {
     width: 44px;
     height: 44px;
   }
