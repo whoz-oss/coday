@@ -26,6 +26,7 @@ import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.sdk.api.project.ExchangeFileMoveRequest
 import io.whozoss.agentos.sdk.api.project.ExchangeLocation
+import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -214,6 +215,29 @@ class ExchangeFileMoveServiceUnitSpec :
             f.write(f.namespaceRoot, "folder/inside.md")
 
             shouldThrow<ResourceNotFoundException> { f.service.move(caller, f.request(f.namespaceAt("folder"), f.projectAt(f.alpha))) }
+        }
+
+        "a private project the caller cannot read is a 404 before any other rule, so that its existence is not revealed" {
+            val f = Fixture()
+            val secret = f.projects.save(Project(namespaceId = namespaceId, name = "Secret", visibility = ProjectVisibility.PRIVATE))
+            f.write(f.namespaceRoot, "doc.md")
+
+            // Not an administrator: a public project would answer 403, and a foreign one 400. Here, 404 as for an unknown id.
+            shouldThrow<ResourceNotFoundException> { f.service.move(caller, f.request(f.namespaceAt("doc.md"), f.projectAt(secret))) }
+            shouldThrow<ResourceNotFoundException> { f.service.preview(caller, f.request(f.namespaceAt("doc.md"), f.projectAt(secret))) }
+            shouldThrow<ResourceNotFoundException> { f.service.preview(caller, f.request(f.projectAt(secret, "a.txt"), f.namespaceAt("a.txt"))) }
+        }
+
+        "a private project the caller reads is resolved like any other" {
+            val f = Fixture()
+            val secret = f.projects.save(Project(namespaceId = namespaceId, name = "Secret", visibility = ProjectVisibility.PRIVATE))
+            f.readableProjects += secret.id
+            f.administersNamespace = true
+            f.write(f.namespaceRoot, "doc.md")
+
+            f.service.move(caller, f.request(f.namespaceAt("doc.md"), f.projectAt(secret)))
+
+            f.projectRoot(secret).resolve("doc.md").exists() shouldBe true
         }
 
         "the case scope is refused, and so is a move from a place to itself" {

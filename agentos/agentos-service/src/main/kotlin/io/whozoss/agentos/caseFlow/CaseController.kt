@@ -334,7 +334,7 @@ class CaseController(
     ): List<CaseDto> {
         logger.debug { "Listing cases for user $userId" }
         val caller = userService.getCurrentUser()
-        val cases = caseService.findConcerningUser(userId).visibleToProjectsOf(userId)
+        val cases = caseService.findConcerningUser(userId).visibleToProjectsOf(userId, caller.id)
         // Enrich with caller's meta only when the caller is the target user;
         // otherwise the caller has no direct relation on these cases so favorite would always be false.
         return if (caller.id == userId) cases.withCallerMeta(caller.id.toString()) else cases.withLastMessageAt()
@@ -349,7 +349,7 @@ class CaseController(
                 ?: throw ResourceNotFoundException("User not found: $externalId")
         logger.debug { "Listing cases for user ${user.id}" }
         val caller = userService.getCurrentUser()
-        val cases = caseService.findConcerningUser(user.id).visibleToProjectsOf(user.id)
+        val cases = caseService.findConcerningUser(user.id).visibleToProjectsOf(user.id, caller.id)
         // Enrich with caller's meta only when the caller is the target user;
         // otherwise the caller has no direct relation on these cases so favorite would always be false.
         return if (caller.id == user.id) cases.withCallerMeta(caller.id.toString()) else cases.withLastMessageAt()
@@ -580,13 +580,28 @@ class CaseController(
 
     /**
      * Keeps the namespace-level cases, and the project cases whose project [userId] reads: the cases concerning a user
-     * across the namespaces must not name a project the user has no longer any access to.
+     * across the namespaces must not name a project the user has no longer any access to. The cases of a PRIVATE project
+     * the caller [callerId] cannot read are dropped too: asking about somebody else must not reveal a project (its id,
+     * the title of its cases) that does not exist for the caller.
      */
-    private fun List<Case>.visibleToProjectsOf(userId: UUID): List<Case> {
+    private fun List<Case>.visibleToProjectsOf(
+        userId: UUID,
+        callerId: UUID,
+    ): List<Case> {
         val projectIds = mapNotNull { it.projectId }.toSet()
         if (projectIds.isEmpty()) return this
         val readable = projectAccessPolicy.readableProjectIds(userId, projectIds)
-        return filter { it.projectId == null || it.projectId in readable }
+        val ofUser = filter { it.projectId == null || it.projectId in readable }
+        return ofUser.withoutPrivateProjectsHiddenFrom(callerId)
+    }
+
+    private fun List<Case>.withoutPrivateProjectsHiddenFrom(callerId: UUID): List<Case> {
+        val projectIds = mapNotNull { it.projectId }.toSet()
+        if (projectIds.isEmpty()) return this
+        val privateIds = projectService.findByIds(projectIds).filter { it.visibility == ProjectVisibility.PRIVATE }.map { it.id }.toSet()
+        if (privateIds.isEmpty()) return this
+        val callerReads = projectAccessPolicy.readableProjectIds(callerId, privateIds)
+        return filter { it.projectId !in privateIds || it.projectId in callerReads }
     }
 
     /**

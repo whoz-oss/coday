@@ -745,6 +745,53 @@ class CaseControllerSpec :
             verify(exactly = 0) { favoriteService.listDirectRelations(any(), any()) }
         }
 
+        "listByUser drops the cases of a private project the caller cannot read, when asking about somebody else" {
+            val otherId = UUID.randomUUID()
+            val privateId = UUID.randomUUID()
+            val publicId = UUID.randomUUID()
+            val hidden = caseEntity(title = "hidden").copy(projectId = privateId)
+            val shown = caseEntity(title = "shown").copy(projectId = publicId)
+            val atNamespace = caseEntity(title = "namespace level")
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.findConcerningUser(otherId) } returns listOf(hidden, shown, atNamespace)
+            // The target user reads both projects; the caller reads neither of the private ones.
+            every { projectAccessPolicy.readableProjectIds(otherId, setOf(privateId, publicId)) } returns setOf(privateId, publicId)
+            every { projectService.findByIds(setOf(privateId, publicId)) } returns
+                listOf(
+                    io.whozoss.agentos.project.Project(
+                        metadata = EntityMetadata(id = privateId),
+                        namespaceId = namespaceId,
+                        name = "Secret",
+                        visibility = io.whozoss.agentos.sdk.api.project.ProjectVisibility.PRIVATE,
+                    ),
+                    io.whozoss.agentos.project.Project(metadata = EntityMetadata(id = publicId), namespaceId = namespaceId, name = "Open"),
+                )
+            every { projectAccessPolicy.readableProjectIds(callerId, setOf(privateId)) } returns emptySet()
+
+            val result = controller.listByUser(otherId)
+
+            result.map { it.title } shouldBe listOf("shown", "namespace level")
+        }
+
+        "listByUser keeps the cases of a private project the caller reads" {
+            val privateId = UUID.randomUUID()
+            val mine = caseEntity(title = "mine").copy(projectId = privateId)
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.findConcerningUser(callerId) } returns listOf(mine)
+            every { projectAccessPolicy.readableProjectIds(callerId, setOf(privateId)) } returns setOf(privateId)
+            every { projectService.findByIds(setOf(privateId)) } returns
+                listOf(
+                    io.whozoss.agentos.project.Project(
+                        metadata = EntityMetadata(id = privateId),
+                        namespaceId = namespaceId,
+                        name = "Secret",
+                        visibility = io.whozoss.agentos.sdk.api.project.ProjectVisibility.PRIVATE,
+                    ),
+                )
+
+            controller.listByUser(callerId).map { it.title } shouldBe listOf("mine")
+        }
+
         // -------------------------------------------------------------------------
         // listByUserExternalId — GET /api/cases/by-user/external/{externalId}
         // -------------------------------------------------------------------------

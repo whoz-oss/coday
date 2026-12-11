@@ -16,6 +16,7 @@ import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import io.whozoss.agentos.sdk.api.project.ExchangeFileMovePreview
 import io.whozoss.agentos.sdk.api.project.ExchangeFileMoveRequest
 import io.whozoss.agentos.sdk.api.project.ExchangeLocation
+import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.api.project.ReferencingCase
 import mu.KLogging
 import org.springframework.security.access.AccessDeniedException
@@ -29,7 +30,8 @@ import java.util.UUID
  * Every rule is checked before anything is written, in this order:
  * 1. both scopes are NAMESPACE or PROJECT (`CASE` is refused: 400) and the two places differ (400, use the `files/move`
  *    route of the scope);
- * 2. both places exist (404) and belong to the same namespace (400);
+ * 2. both places exist (404; a PRIVATE project the caller cannot read is a 404 too, whatever the other rules) and belong
+ *    to the same namespace (400);
  * 3. the caller reads the source (404 otherwise, so that a place they cannot read is not revealed);
  * 4. the caller may move: Namespace WRITE (a namespace admin or a super-admin) for any move; a move between two
  *    projects is also allowed to someone who administers both (403 otherwise).
@@ -123,8 +125,8 @@ class ExchangeFileMoveService(
         request: ExchangeFileMoveRequest,
     ): Pair<Place, Place> {
         requireMovableScopes(request)
-        val source = resolve(request.source)
-        val target = resolve(request.target)
+        val source = resolve(request.source, callerId)
+        val target = resolve(request.target, callerId)
         if (source.namespaceId != target.namespaceId) {
             throw BadRequestException("A file can only be moved inside one namespace")
         }
@@ -144,11 +146,19 @@ class ExchangeFileMoveService(
         }
     }
 
-    private fun resolve(location: ExchangeLocation): Place =
+    /**
+     * The place of [location]. A PRIVATE project the caller cannot read is a 404, like an unknown id and before any other
+     * rule: the refusal of a later rule (400, 403) would reveal that it exists.
+     */
+    private fun resolve(
+        location: ExchangeLocation,
+        callerId: UUID,
+    ): Place =
         when (location.scope) {
             ExchangeScope.PROJECT -> {
                 val project =
                     projectService.findById(location.ownerId)
+                        ?.takeUnless { it.visibility == ProjectVisibility.PRIVATE && !projectAccessPolicy.canRead(callerId, it.id) }
                         ?: throw ResourceNotFoundException("Project not found: ${location.ownerId}")
                 Place(
                     ExchangeScope.PROJECT,
