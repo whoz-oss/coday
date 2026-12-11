@@ -287,7 +287,8 @@ agentos:
     # sending the earlier turns of the current case to the LLM, the second one replacing them by a summary) and
     # CurrentCase (gives the ids of the current case and of its namespace), GetCase (gives the card of a case from its
     # reference agentos://case/<uuid>), and ListCases and SearchCases
-    # (list the past cases of the user in the namespace and search their messages).
+    # (list the past cases of the user in the namespace and search their messages), and ContinueInNewCase
+    # (continues the current case in a new case, in this namespace or another one the user can read).
     #
     # Unlike QUERY_USER, the seeded configuration is NOT auto-granted: the starter tools start work,
     # possibly as another user, so each agent opts in explicitly (and may narrow it to some of the

@@ -29,8 +29,9 @@ import java.util.UUID
  * earlier turns of the current case to the LLM, the second one replacing them by a summary) and `CASE__CurrentCase`
  * (gives the ids of the current case and of its namespace), `CASE__GetCase` (gives the card of a case from its
  * reference `agentos://case/<uuid>`), `CASE__ListCases` and `CASE__SearchCases` (list the past
- * cases of the user in the namespace, and search their messages, to find a conversation without knowing its id).
- * Together, ten tools.
+ * cases of the user in the namespace, and search their messages, to find a conversation without knowing its id), and `CASE__ContinueInNewCase` (continues the current case in a
+ * new case, in this namespace or another one the user can read).
+ * Together, eleven tools.
  *
  * ## Parameters
  *
@@ -143,6 +144,7 @@ class CaseIntegrationConfigSeeder(
                 "(ClearContext) or compact (CompactContext) the context of its own case, get the ids of the current case and " +
                 "namespace (CurrentCase), get a case from its reference agentos://case/<uuid> (GetCase), and list (ListCases) and search (SearchCases) the past cases of the user in the " +
                 "namespace. " +
+                "It can also continue the current case in a new case, here or in another namespace (ContinueInNewCase). " +
                 "Created automatically from agentos.case-plugin.enabled-by-default; " +
                 "override it for a namespace with a configuration of the same name."
     }

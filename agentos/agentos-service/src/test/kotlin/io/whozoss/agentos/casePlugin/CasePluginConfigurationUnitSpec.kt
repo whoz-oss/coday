@@ -5,8 +5,14 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.caseFlow.CaseContinuationService
+import io.whozoss.agentos.caseFlow.ContinuedCase
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
+import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.user.User
+import io.whozoss.agentos.user.UserService
 import java.util.UUID
 
 /**
@@ -30,6 +36,8 @@ class CasePluginConfigurationUnitSpec :
                 mockk<CaseStarterService>(),
                 mockk<CaseSharingService>(),
                 mockk<CaseHistoryService>(),
+                mockk<CaseContinuationService>(),
+                mockk<UserService>(),
             )
 
         "ReadCase reads through the CaseToolService, with the namespace and the user of the ToolContext" {
@@ -83,6 +91,8 @@ class CasePluginConfigurationUnitSpec :
                     mockk<CaseStarterService>(),
                     caseSharingService,
                     mockk<CaseHistoryService>(),
+                    mockk<CaseContinuationService>(),
+                    mockk<UserService>(),
                 ).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId)
             val shareCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ShareCaseTool>().single()
@@ -106,6 +116,8 @@ class CasePluginConfigurationUnitSpec :
                     mockk<CaseStarterService>(),
                     mockk<CaseSharingService>(),
                     caseHistoryService,
+                    mockk<CaseContinuationService>(),
+                    mockk<UserService>(),
                 ).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId)
             val listCases = plugin.provideTools(config = null, context = ctx).filterIsInstance<ListCasesTool>().single()
@@ -129,7 +141,36 @@ class CasePluginConfigurationUnitSpec :
             verify(exactly = 1) { caseToolService.findCaseCard(caseId, namespaceId, userId, any()) }
         }
 
-        "the plugin it produces is the CASE integration, with its ten tools" {
+        "ContinueInNewCase continues through the CaseContinuationService of the configuration, for the user and the case of the ToolContext" {
+            val caller = User(metadata = EntityMetadata(id = userId), externalId = "caller")
+            val currentCaseId = UUID.randomUUID()
+            val newCase = Case(namespaceId = namespaceId, title = "Continued: x", continuedFromCaseId = currentCaseId)
+            val userService = mockk<UserService>()
+            every { userService.findById(userId) } returns caller
+            val continuationService = mockk<CaseContinuationService>()
+            every { continuationService.isAnsweringHandoff(currentCaseId) } returns false
+            every { continuationService.continueCase(currentCaseId, namespaceId, null, false, caller) } returns
+                ContinuedCase(newCase, created = true)
+            every { continuationService.readableNamespaces(caller) } returns emptyList()
+            val plugin =
+                CasePluginConfiguration(
+                    mockk<CaseToolService>(),
+                    mockk<CaseStarterService>(),
+                    mockk<CaseSharingService>(),
+                    mockk<CaseHistoryService>(),
+                    continuationService,
+                    userService,
+                ).caseToolPlugin() as CaseToolPlugin
+            val ctx = context(userId).copy(runCaseId = currentCaseId)
+            val continueInNewCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ContinueInNewCaseTool>().single()
+
+            val result = continueInNewCase.execute(ContinueInNewCaseTool.Input(), ctx)
+
+            result.success shouldBe true
+            verify(exactly = 1) { continuationService.continueCase(currentCaseId, namespaceId, null, false, caller) }
+        }
+
+        "the plugin it produces is the CASE integration, with its eleven tools" {
             val plugin = configuration(mockk<CaseToolService>()).caseToolPlugin()
 
             plugin.integrationType shouldBe CaseToolPlugin.INTEGRATION_TYPE
@@ -145,6 +186,7 @@ class CasePluginConfigurationUnitSpec :
                     "GetCase",
                     "ListCases",
                     "SearchCases",
+                    "ContinueInNewCase",
                 )
         }
     })

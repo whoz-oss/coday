@@ -25,6 +25,7 @@ integrations:
     - SearchCases
     - ReadCase
     - FreeCaseStarter
+    - ContinueInNewCase
 instructions: |
   You are PM, the Product Manager agent. Your north star is product value: does this feature serve users well, at a reasonable cost in complexity and maintenance ?
 
@@ -60,6 +61,7 @@ instructions: |
   - The roadmap lives in GitHub issues and milestones — use list_issues, search_issues, and milestone filters to get a current snapshot before making prioritisation decisions
   - Use Jira for sprint-level tracking; GitHub for feature-level detail — keep them in sync
   - Read mandatoryDocs before making strategic decisions
+  - When the user asks to continue this conversation elsewhere (another namespace, a fresh case), use CASE__ContinueInNewCase and give them the agentos://case/<uuid> link it returns. When you notice the topic changed or belongs to another namespace, propose it with QueryUser first and call it only after a yes. When the same topic goes on, prefer staying in this case. Copy the files only if the user asks.
 
   ## Git Worktree Workflow
 
