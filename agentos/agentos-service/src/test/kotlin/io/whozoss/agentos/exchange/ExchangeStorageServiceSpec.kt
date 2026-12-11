@@ -43,6 +43,18 @@ class ExchangeStorageServiceSpec :
             service.readContent(root, "report.txt").content shouldBe "hello"
         }
 
+        "writeNew preserves a non-normalised (NFD) filename on disk" {
+            val service = newService()
+            val root = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            val nfdName = "Capture d\u2019e\u0301cran 2026-12-11 a\u0300 14.47.48.png"
+
+            val entry = service.writeNew(root, nfdName, "hello".toByteArray(), ExchangeScope.CASE)
+
+            entry.filename shouldBe nfdName
+            Files.list(root).use { entries -> entries.map { it.fileName.toString() }.toList() } shouldBe listOf(nfdName)
+            service.readContent(root, nfdName).content shouldBe "hello"
+        }
+
         "writeNew on an existing path throws FileExistsException" {
             val service = newService()
             val root = service.namespaceRoot(UUID.randomUUID())

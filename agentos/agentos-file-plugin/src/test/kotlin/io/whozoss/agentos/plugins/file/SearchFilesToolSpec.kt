@@ -39,6 +39,42 @@ class SearchFilesToolSpec : StringSpec() {
             result.output shouldNotContain "other.txt"
         }
 
+        "search by NFC fileName should find a file stored under an NFD name" {
+            val tool = SearchFilesTool(tempDir)
+            val nfdName = "Capture d\u2019e\u0301cran 2026-12-11 a\u0300 14.47.48.png"
+            tempDir.resolve(nfdName).writeText("screenshot")
+            tempDir.resolve("other.txt").writeText("text")
+
+            val result = tool.execute(SearchFilesTool.Input(fileName = "\u00E9cran"), ctx)
+
+            result.success shouldBe true
+            result.output shouldContain nfdName
+            result.output shouldNotContain "other.txt"
+        }
+
+        "search by NFC fileName combined with fileContent should find a file stored under an NFD name" {
+            val tool = SearchFilesTool(tempDir)
+            val nfdName = "Capture d\u2019e\u0301cran.txt"
+            tempDir.resolve(nfdName).writeText("needle in a haystack")
+            tempDir.resolve("other.txt").writeText("needle elsewhere")
+
+            val result = tool.execute(SearchFilesTool.Input(fileName = "\u00E9cran", fileContent = "needle"), ctx)
+
+            result.success shouldBe true
+            result.output shouldContain nfdName
+            result.output shouldNotContain "other.txt"
+        }
+
+        "search by fileName with a regular space should find a file named with a narrow no-break space" {
+            val tool = SearchFilesTool(tempDir)
+            tempDir.resolve("shot 14.47\u202FPM.txt").writeText("x")
+
+            val result = tool.execute(SearchFilesTool.Input(fileName = "14.47 PM"), ctx)
+
+            result.success shouldBe true
+            result.output shouldContain "shot 14.47\u202FPM.txt"
+        }
+
         "search by fileContent should find matching files" {
             val tool = SearchFilesTool(tempDir)
             tempDir.resolve("file1.txt").writeText("Hello world")

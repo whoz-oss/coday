@@ -39,6 +39,20 @@ class MoveFileToolSpec : StringSpec() {
             dest.readText() shouldBe "content"
         }
 
+        "move should find a source stored under an NFD name from its NFC spelling" {
+            val tool = MoveFileTool(tempDir)
+            val nfdName = "Capture d\u2019e\u0301cran.png"
+            val source = tempDir.resolve(nfdName).also { it.writeText("content") }
+            val dest = tempDir.resolve("screenshot.png")
+
+            val result = tool.execute(MoveFileTool.Input(from = "Capture d\u2019\u00E9cran.png", to = "screenshot.png"), ctx)
+
+            result.success shouldBe true
+            result.output shouldBe "File moved successfully"
+            source.exists() shouldBe false
+            dest.readText() shouldBe "content"
+        }
+
         "move to non-existent source should error" {
             val tool = MoveFileTool(tempDir)
 

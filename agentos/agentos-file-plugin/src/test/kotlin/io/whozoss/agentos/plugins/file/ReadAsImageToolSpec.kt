@@ -217,6 +217,17 @@ class ReadAsImageToolSpec : StringSpec() {
             tempDir.toFile().deleteRecursively()
         }
 
+        "PNG stored under an NFD name is read with the NFC spelling" {
+            writePng("Capture d\u2019e\u0301cran 2026-12-11 a\u0300 14.47.48.png", 100, 80)
+
+            val result =
+                ReadAsImageTool(tempDir)
+                    .execute(ReadAsImageTool.Input("Capture d\u2019\u00E9cran 2026-12-11 \u00E0 14.47.48.png"), ctx)
+
+            result.success shouldBe true
+            result.images shouldHaveSize 1
+        }
+
         "small PNG passes through untouched with original mime type" {
             val file = writePng("small.png", 100, 80)
             val originalBytes = Files.readAllBytes(file)
