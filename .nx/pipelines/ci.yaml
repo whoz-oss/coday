@@ -1,0 +1,94 @@
+# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+triggers:
+  pull-requests:
+    event: PR
+    branches: ['workstream/forge/master']
+  pushes:
+    event: PUSH
+    branches: ['workstream/forge/master']
+
+# Same as the pre-built linux-large-js template, plus JDK 25.
+# The Gradle builds (agentos/, factory/) request a JDK 25 toolchain, and the default image has no JDK 25.
+launch-templates:
+  linux-large-js-jdk25:
+    resource-class: docker_linux_amd64/large
+    image: ubuntu22.04-node24.14-v1
+    # UTF-8 so Java/Gradle can write test report files whose names hold characters like "—" or "→".
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    # Initial tests :)
+    init-steps:
+      - name: Checkout
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+      - name: Install JDK 25
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-mise/main.yaml
+        inputs:
+          tools: |
+            java=temurin-25
+            jq=1.7.1
+      - name: Expose JDK and jq
+        script: |
+          echo "JAVA_HOME=$(mise where java)" >> $NX_CLOUD_ENV
+          # mise tools are not on PATH by default: add jq's directory for the following steps
+          dirname "$(mise which jq)" >> $NX_CLOUD_PATH
+      - name: Check Java version
+        script: |
+          echo "JAVA_HOME=$(mise where java)"
+          "$(mise where java)/bin/java" -version
+      # agentos-service's WorkspaceProcessGuard runs `lsof`; its tests fail without it.
+      - name: Install lsof
+        script: |
+          sudo apt-get update
+          sudo apt-get install -y lsof
+          lsof -v
+      - name: Restore Node Modules Cache
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/cache/main.yaml
+        inputs:
+          key: 'pnpm-lock.yaml|patches/**'
+          paths: 'node_modules'
+          base-branch: 'master'
+      - name: Install Node
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node/main.yaml
+      - name: Install Node Modules
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
+
+# Two jobs without `needs`, so they start together on two machines (as validate-ts / validate-jvm did).
+workflows:
+  validate-ts:
+    runs-on: linux-large-js
+    # No JDK needed: the JVM projects are excluded from this job.
+    # Tasks run on this one machine, which fits most workspaces.
+    # For a large workspace, uncomment workers to add 3 more machines like this one.
+    # They start with every run: large runs can finish sooner, and runs usually use more credits.
+    # https://nx.dev/docs/reference/nx-cloud/ci-config#jobsjobworkers
+    # workers: 3
+    steps:
+      # Same checks as .github/workflows/validate.yml (validate-ts + validate-jvm).
+      # No --base/--head: Nx uses defaultBase (master). Check the affected list in the first run's log.
+      - name: Lint and test TypeScript projects
+        script: |
+          pnpm exec nx affected -t lint test --exclude="tag:platform:jvm-agentos,tag:platform:jvm-factory" --parallel=4 --verbose
+
+  validate-jvm:
+    runs-on: linux-large-js-jdk25
+    steps:
+      # nx affected cannot take --projects="tag:platform:jvm-*" directly: the tag filter gets forwarded
+      # to the underlying Gradle/Jest commands. Resolve the affected JVM project names first via
+      # nx show projects, then pass the explicit names to nx run-many.
+      - name: Test JVM projects
+        script: |
+          # Fail loudly if jq is missing: the `|| true` below would otherwise turn it into a silent "No affected JVM projects".
+          command -v jq >/dev/null || { echo "::error::jq is not installed"; exit 1; }
+          AFFECTED_AGENTOS=$(pnpm exec nx show projects --affected --projects="tag:platform:jvm-agentos" --json --quiet | jq -r '.[]' || true)
+          AFFECTED_FACTORY=$(pnpm exec nx show projects --affected --projects="tag:platform:jvm-factory" --json --quiet | jq -r '.[]' || true)
+          AFFECTED_JVM=$(echo "$AFFECTED_AGENTOS $AFFECTED_FACTORY" | tr ' ' '\n' | sed '/^$/d' | sort -u | paste -sd ',' -)
+          if [ -n "$AFFECTED_JVM" ]; then
+            pnpm exec nx run-many --targets=test --projects="$AFFECTED_JVM" --parallel=4 --verbose
+          else
+            echo "No affected JVM projects"
+          fi
+
+      - name: Check OpenAPI spec is up to date
+        script: |
+          pnpm exec nx affected -t check-openapi-spec --verbose
