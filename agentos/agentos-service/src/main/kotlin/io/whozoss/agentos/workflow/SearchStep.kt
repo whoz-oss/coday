@@ -10,91 +10,77 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.util.coRunCatching
 import mu.KLogging
 
-/** Why the SEARCH step stopped fetching pages, and what the loop summary says about it. */
+/** Why the SEARCH step stopped fetching pages, and the line the loop summary gives for it. */
 enum class SearchStop(
     /** True when a cursor was left unused: more results may exist. */
     val hasMorePages: Boolean,
 ) {
     /** The search tool returned no further cursor: every result was fetched. */
     EXHAUSTED(hasMorePages = false) {
-        override fun summaryLine(
-            searchTool: String,
-            maxItems: Int,
-            maxPages: Int,
-        ): String? = null
+        override fun summaryLine(outcome: LoopRunOutcome.Completed): String? = null
     },
 
     /** [LimitsConfigProperties.agentLoopMaxItems] distinct entities were collected. */
     MAX_ITEMS(hasMorePages = true) {
-        override fun summaryLine(
-            searchTool: String,
-            maxItems: Int,
-            maxPages: Int,
-        ): String = "More results exist: the search stopped at the limit of $maxItems entities per run."
+        override fun summaryLine(outcome: LoopRunOutcome.Completed): String =
+            "More results exist: the search stopped at the limit of ${outcome.maxItems} entities per run."
     },
 
     /** [LimitsConfigProperties.agentLoopMaxPages] pages were fetched. */
     MAX_PAGES(hasMorePages = true) {
-        override fun summaryLine(
-            searchTool: String,
-            maxItems: Int,
-            maxPages: Int,
-        ): String = "More results exist: the search stopped at the limit of $maxPages page(s) per run."
+        override fun summaryLine(outcome: LoopRunOutcome.Completed): String =
+            "More results exist: the search stopped at the limit of ${outcome.maxPages} page(s) per run."
     },
 
     /** The search tool returned a cursor already followed: it is going round in circles (does it support `next`?). */
     REPEATED_CURSOR(hasMorePages = true) {
-        override fun summaryLine(
-            searchTool: String,
-            maxItems: Int,
-            maxPages: Int,
-        ): String =
-            "The search stopped because '$searchTool' returned the same pagination cursor twice: " +
+        override fun summaryLine(outcome: LoopRunOutcome.Completed): String =
+            "The search stopped because '${outcome.searchTool}' returned the same pagination cursor twice: " +
                 "check that it supports the '${SearchResult.NEXT_PARAM}' param. Results may be incomplete."
+    },
+
+    /** A page after the first failed: the pages already fetched are processed, the rest is not. */
+    PAGE_FAILED(hasMorePages = true) {
+        override fun summaryLine(outcome: LoopRunOutcome.Completed): String =
+            "The search stopped on a failing page, only the ${outcome.pages} page(s) before it were processed: " +
+                "${outcome.searchFailure}"
     },
 
     /** The run was interrupted between two pages. */
     INTERRUPTED(hasMorePages = true) {
-        override fun summaryLine(
-            searchTool: String,
-            maxItems: Int,
-            maxPages: Int,
-        ): String = "Interrupted during the search, before all pages were fetched."
+        override fun summaryLine(outcome: LoopRunOutcome.Completed): String = "Interrupted during the search, before all pages were fetched."
     },
     ;
 
     /** The line of the loop summary explaining this stop; null when there is nothing to report. */
-    abstract fun summaryLine(
-        searchTool: String,
-        maxItems: Int,
-        maxPages: Int,
-    ): String?
+    abstract fun summaryLine(outcome: LoopRunOutcome.Completed): String?
 }
 
 /**
- * What the SEARCH step accumulates page after page, then hands to ACT: the distinct items of all the pages fetched
- * (untrimmed), and what is needed to decide whether to fetch the next one.
+ * What the SEARCH step accumulates page after page: the distinct entities fetched, keyed by `entityId` in the order
+ * they came, and what is needed to decide whether to fetch the next page.
  *
- * @param entityIds   Ids of [items], to drop an entity returned again by a later page (or twice by the same one).
+ * @param byId        The entities, keyed by `entityId`: an entity returned again (by a later page or the same one) is dropped.
  * @param duplicates  Entities dropped that way.
  * @param seenCursors Cursors already followed, to detect a tool going round in circles.
  */
 internal data class SearchState(
-    val items: List<SearchResultItem> = emptyList(),
-    val entityIds: Set<String> = emptySet(),
+    val byId: Map<String, SearchResultItem> = emptyMap(),
     val pages: Int = 0,
     val totalCount: Long? = null,
     val duplicates: Int = 0,
     val seenCursors: Set<String> = emptySet(),
 ) {
+    /** The entities, in the order the search returned them. */
+    val items: List<SearchResultItem> get() = byId.values.toList()
+
     fun withPage(
         page: SearchResult,
         followedCursor: String?,
     ): SearchState {
-        val fresh = page.data.distinctBy { it.entityId }.filterNot { it.entityId in entityIds }
+        val fresh = page.data.distinctBy { it.entityId }.filterNot { it.entityId in byId }
         return copy(
-            items = items + fresh,
-            entityIds = entityIds + fresh.map { it.entityId },
+            byId = byId + fresh.associateBy { it.entityId },
             pages = pages + 1,
             totalCount = page.metadata?.totalCount ?: totalCount,
             duplicates = duplicates + page.data.size - fresh.size,
@@ -105,9 +91,11 @@ internal data class SearchState(
 
 /** Result of [SearchStep.run]: the collected search and why it stopped, or why the run must abort. */
 internal sealed interface SearchStepOutcome {
+    /** @param failure Why a page after the first failed, when [stop] is [SearchStop.PAGE_FAILED]. */
     data class Success(
         val search: SearchState,
         val stop: SearchStop,
+        val failure: String? = null,
     ) : SearchStepOutcome
 
     data class Failure(
@@ -127,7 +115,8 @@ internal sealed interface SearchStepOutcome {
  * - Entities are deduplicated by `entityId` as they are collected: a tool ignoring the cursor, or a dataset shifting
  *   between calls, must not make the next step act twice on the same entity.
  * - Fetching stops for one of the [SearchStop] reasons. A `next` already set in the params counts as followed.
- * - Any page failing makes the step fail: nothing has been acted on yet, so the run can abort cleanly.
+ * - The first page failing makes the step fail. A later page failing stops the search with [SearchStop.PAGE_FAILED]:
+ *   the pages already fetched are kept, since nothing has been acted on yet.
  *
  * **Whoz-specific coupling (V0):** [SearchResult] and the `next` param are tied to the Whoz search tools contract.
  * They should be generalised once a stable cross-tool contract exists (TODO: extract search-result contract to SDK).
@@ -161,39 +150,37 @@ internal class SearchStep(
                 SearchStepOutcome.Failure(
                     "Search params of '$toolName' must be a JSON object to follow pagination, got ${params?.nodeType}.",
                 )
-            else ->
-                collectPages(
-                    fetcher =
-                        PageFetcher(toolName = toolName, context = context, shouldContinue = shouldContinue) { cursor ->
-                            fetchPage(searchTool, toolName, pageParamsJson(params, cursor), toolContext, context)
-                        },
-                    // A cursor set in the payload is followed by the first page: seeing it again is a repeat.
-                    state = SearchState(seenCursors = setOfNotNull(params.cursor())),
-                    cursor = null,
-                )
-        }
-    }
+            else -> {
+                val tool: StandardTool<*> = searchTool
 
-    /**
-     * Fetches the page at [cursor], adds its new entities to [state], and follows the next cursor until [stopReason]
-     * gives a reason to stop. Recursive, with a depth bounded by [LimitsConfigProperties.agentLoopMaxPages].
-     */
-    private suspend fun collectPages(
-        fetcher: PageFetcher,
-        state: SearchState,
-        cursor: String?,
-    ): SearchStepOutcome =
-        when (val outcome = fetcher.fetch(cursor)) {
-            is PageOutcome.Failure ->
-                SearchStepOutcome.Failure(if (state.pages == 0) outcome.reason else "Page ${state.pages + 1}: ${outcome.reason}")
-            is PageOutcome.Success -> {
-                val updated = state.withPage(outcome.result, followedCursor = cursor)
-                val next = outcome.result.metadata?.next?.takeIf { it.isNotBlank() }
-                stopReason(updated, next, fetcher.shouldContinue)
-                    ?.let { stop -> SearchStepOutcome.Success(updated, stop).also { logStop(fetcher, updated, stop, next) } }
-                    ?: collectPages(fetcher, updated, next)
+                // Fetches the page at [cursor], adds its new entities to [state], and follows the next cursor until
+                // [stopReason] gives a reason to stop. Depth bounded by [LimitsConfigProperties.agentLoopMaxPages].
+                suspend fun collect(
+                    state: SearchState,
+                    cursor: String?,
+                ): SearchStepOutcome =
+                    when (val page = fetchPage(tool, toolName, pageParamsJson(params, cursor), toolContext, context)) {
+                        is PageOutcome.Failure ->
+                            if (state.pages == 0) {
+                                SearchStepOutcome.Failure(page.reason)
+                            } else {
+                                SearchStepOutcome.Success(state, SearchStop.PAGE_FAILED, failure = "Page ${state.pages + 1}: ${page.reason}")
+                            }
+                        is PageOutcome.Success -> {
+                            val updated = state.withPage(page.result, followedCursor = cursor)
+                            val next = page.result.metadata?.next?.takeIf { it.isNotBlank() }
+                            stopReason(updated, next, shouldContinue)
+                                ?.let { SearchStepOutcome.Success(updated, it) }
+                                ?: collect(updated, next)
+                        }
+                    }
+
+                // A cursor set in the payload is followed by the first page: seeing it again is a repeat.
+                collect(SearchState(seenCursors = setOfNotNull(params.cursor())), cursor = null)
+                    .also { if (it is SearchStepOutcome.Success) logOutcome(it, toolName, context) }
             }
         }
+    }
 
     /** Why the search must stop after [state], given the [next] cursor; null to follow it. */
     private fun stopReason(
@@ -203,29 +190,35 @@ internal class SearchStep(
     ): SearchStop? =
         when {
             next == null -> SearchStop.EXHAUSTED
-            state.items.size >= limitsConfig.agentLoopMaxItems -> SearchStop.MAX_ITEMS
+            state.byId.size >= limitsConfig.agentLoopMaxItems -> SearchStop.MAX_ITEMS
             state.pages >= limitsConfig.agentLoopMaxPages -> SearchStop.MAX_PAGES
             next in state.seenCursors -> SearchStop.REPEATED_CURSOR
             !shouldContinue() -> SearchStop.INTERRUPTED
             else -> null
         }
 
-    private fun logStop(
-        fetcher: PageFetcher,
-        state: SearchState,
-        stop: SearchStop,
-        next: String?,
+    private fun logOutcome(
+        outcome: SearchStepOutcome.Success,
+        toolName: String,
+        context: LoopRunContext,
     ) {
-        if (stop == SearchStop.REPEATED_CURSOR) {
-            logger.warn {
-                "[SearchStep] Search tool '${fetcher.toolName}' returned the cursor '$next' twice, " +
-                    "stopping after ${state.pages} page(s) (caseId=${fetcher.context.caseId})"
-            }
+        val pages = outcome.search.pages
+        when (outcome.stop) {
+            SearchStop.REPEATED_CURSOR ->
+                logger.warn {
+                    "[SearchStep] Search tool '$toolName' returned a cursor twice, stopping after $pages page(s) (caseId=${context.caseId})"
+                }
+            SearchStop.PAGE_FAILED ->
+                logger.warn {
+                    "[SearchStep] Search tool '$toolName' failed after $pages page(s), processing them: ${outcome.failure} " +
+                        "(caseId=${context.caseId})"
+                }
+            else -> Unit
         }
-        if (state.duplicates > 0) {
+        if (outcome.search.duplicates > 0) {
             logger.warn {
-                "[SearchStep] Search tool '${fetcher.toolName}' returned ${state.duplicates} duplicate entity/entities, " +
-                    "ignored (caseId=${fetcher.context.caseId})"
+                "[SearchStep] Search tool '$toolName' returned ${outcome.search.duplicates} duplicate entity/entities, " +
+                    "ignored (caseId=${context.caseId})"
             }
         }
     }
@@ -287,14 +280,6 @@ internal class SearchStep(
                     )
         }
     }
-
-    /** How the step fetches a page, and what it needs to log and to check for interruption. */
-    private class PageFetcher(
-        val toolName: String,
-        val context: LoopRunContext,
-        val shouldContinue: () -> Boolean,
-        val fetch: suspend (cursor: String?) -> PageOutcome,
-    )
 
     private sealed interface PageOutcome {
         data class Success(

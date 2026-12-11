@@ -35,8 +35,8 @@ import java.util.UUID
  *    checked here: a loop whose end users are all the triggering user does not need it. Without it, every
  *    other end user is refused by the tool (`FORBIDDEN`) and counted as failed.
  * 3. SEARCH, delegated to [SearchStep]: drains the pages of the search tool and hands ACT one complete, deduplicated
- *    list. Any page failing aborts the run; why the search stopped is reported as
- *    [LoopRunOutcome.Completed.searchStop].
+ *    list. The first page failing aborts the run; a later one stops the search, and the pages already fetched are
+ *    processed. Why the search stopped is reported as [LoopRunOutcome.Completed.searchStop].
  * 4. ACT, once the search is complete, for at most [LimitsConfigProperties.agentLoopMaxItems] entities:
  *    a. resolve the end-user via [UserService.findByExternalId] — skip if unknown;
  *    b. call the `FreeCaseStarterForUser` tool, **as the triggering user**, naming the end-user as the target and handing the
@@ -97,8 +97,7 @@ class LoopWorkflowRunnerService(
                     is SearchStepOutcome.Failure -> LoopRunOutcome.Aborted(searchOutcome.reason)
                     is SearchStepOutcome.Success ->
                         actOnAll(
-                            search = searchOutcome.search,
-                            searchStop = searchOutcome.stop,
+                            search = searchOutcome,
                             payload = payload,
                             context = context,
                             triggerUser = triggerUser,
@@ -128,8 +127,7 @@ class LoopWorkflowRunnerService(
      * checking [shouldContinue] before each one (the flow is sequential: an interruption stops the next start).
      */
     private suspend fun actOnAll(
-        search: SearchState,
-        searchStop: SearchStop,
+        search: SearchStepOutcome.Success,
         payload: AgentLoopPayload,
         context: LoopRunContext,
         triggerUser: User,
@@ -137,8 +135,9 @@ class LoopWorkflowRunnerService(
         shouldContinue: () -> Boolean,
     ): LoopRunOutcome.Completed {
         val maxItems = limitsConfig.agentLoopMaxItems
+        val items = search.search.items
         val outcomes =
-            search.items
+            items
                 .tak(maxItems)
                 .asFlow()
                 .takeWhile { shouldContinue() }
@@ -157,20 +156,21 @@ class LoopWorkflowRunnerService(
 
         return LoopRunOutcome.Completed(
             searchTool = payload.search.tool,
-            returned = search.items.size,
-            pages = search.pages,
-            totalCount = search.totalCount,
-            searchStop = searchStop,
-            duplicates = search.duplicates,
+            returned = items.size,
+            pages = search.search.pages,
+            totalCount = search.search.totalCount,
+            searchStop = search.stop,
+            duplicates = search.search.duplicates,
             startedCaseIds = startedCaseIds,
             unknownUser = countByFailureType[ItemOutcome.UnknownUser] ?: 0,
             noAgentAccess = countByFailureType[ItemOutcome.NoAgentAccess] ?: 0,
             failed = countByFailureType[ItemOutcome.Failed] ?: 0,
-            overLimit = (search.items.size - maxItems).coerceAtLeast(0),
+            overLimit = (items.size - maxItems).coerceAtLeast(0),
             maxItems = maxItems,
             maxPages = limitsConfig.agentLoopMaxPages,
             targetAgent = payload.act.agentName,
             interrupted = !shouldContinue(),
+            searchFailure = search.failure,
         )
     }
 

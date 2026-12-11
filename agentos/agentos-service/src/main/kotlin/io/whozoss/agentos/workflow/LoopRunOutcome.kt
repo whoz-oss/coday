@@ -19,6 +19,7 @@ sealed interface LoopRunOutcome {
      * @param startedCaseIds  Ids of the standalone cases started, for traceability.
      * @param overLimit    Entities ignored because [maxItems] was reached.
      * @param interrupted  True when a kill/interrupt stopped the run early.
+     * @param searchFailure Why a page after the first failed, when [searchStop] is [SearchStop.PAGE_FAILED].
      */
     data class Completed(
         val searchTool: String,
@@ -36,6 +37,7 @@ sealed interface LoopRunOutcome {
         val maxPages: Int,
         val targetAgent: String,
         val interrupted: Boolean,
+        val searchFailure: String? = null,
     ) : LoopRunOutcome {
         val started: Int get() = startedCaseIds.size
 
@@ -53,9 +55,7 @@ sealed interface LoopRunOutcome {
                 if (failed > 0) append("\n- Failed to start: $failed")
                 if (duplicates > 0) append("\n- Ignored, returned more than once by the search: $duplicates")
                 if (overLimit > 0) append("\n- Not processed, over the limit of $maxItems per run: $overLimit")
-                searchStop
-                    .summaryLine(searchTool = searchTool, maxItems = maxItems, maxPages = maxPages)
-                    ?.let { append("\n- ").append(it) }
+                searchStop.summaryLine(this@Completed)?.let { append("\n- ").append(it) }
                 if (interrupted && searchStop != SearchStop.INTERRUPTED) append("\n- Interrupted before all entities were processed.")
                 if (startedCaseIds.isNotEmpty()) {
                     append("\n\nStarted cases (first 10):")

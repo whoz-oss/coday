@@ -806,7 +806,7 @@ class LoopWorkflowRunnerUnitSpec :
             outcome.searchStop shouldBe SearchStop.EXHAUSTED
         }
 
-        "a failure on page 2 aborts the run, naming the page, before anything is started" {
+        "a failure on page 2 stops the search, and the entities of page 1 are processed" {
             val f = Fixture(objectMapper)
             f.knownUser("a")
             val received = mutableListOf<JsonNode>()
@@ -819,14 +819,17 @@ class LoopWorkflowRunnerUnitSpec :
                     }
                 }
 
-            val reason = f.run(tool).reason()
+            val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
 
-            reason shouldContain "Page 2"
-            reason shouldContain "backend down"
-            f.calls shouldBe emptyList()
+            outcome.searchStop shouldBe SearchStop.PAGE_FAILED
+            outcome.hasMorePages shouldBe true
+            outcome.pages shouldBe 1
+            outcome.started shouldBe 1
+            outcome.summary() shouldContain "Page 2"
+            outcome.summary() shouldContain "backend down"
         }
 
-        "a search tool throwing on page 2 aborts the run, naming the page, before anything is started" {
+        "a search tool throwing on page 2 stops the search, and the entities of page 1 are processed" {
             val f = Fixture(objectMapper)
             f.knownUser("a")
             val received = mutableListOf<JsonNode>()
@@ -835,11 +838,12 @@ class LoopWorkflowRunnerUnitSpec :
                     if (it == null) pageResult(listOf("a"), next = "c1") else throw IllegalStateException("backend down")
                 }
 
-            val reason = f.run(tool).reason()
+            val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
 
-            reason shouldContain "Page 2"
-            reason shouldContain "backend down"
-            f.calls shouldBe emptyList()
+            outcome.searchStop shouldBe SearchStop.PAGE_FAILED
+            outcome.started shouldBe 1
+            outcome.summary() shouldContain "Page 2"
+            outcome.summary() shouldContain "backend down"
         }
 
         "a cancellation on page 2 propagates, and nothing is started" {
