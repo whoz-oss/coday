@@ -8,8 +8,17 @@ import {
   ExchangeFileEntryScopeEnum,
 } from '@whoz-oss/agentos-api-client'
 import { firstValueFrom, of, Subject, throwError } from 'rxjs'
-import { ExchangeStateService, joinEntryPath, parentEntryPath, validateEntryName } from './exchange-state.service'
+import {
+  ExchangeStateService,
+  extractFolderName,
+  isZipPath,
+  joinEntryPath,
+  parentEntryPath,
+  toBreadcrumb,
+  validateEntryName,
+} from './exchange-state.service'
 import { CaseWorkspaceService } from './case-workspace.service'
+import { ExchangeArchiveApiService } from './exchange-archive-api.service'
 
 describe('ExchangeStateService', () => {
   let controller: {
@@ -36,6 +45,7 @@ describe('ExchangeStateService', () => {
   }
   let service: ExchangeStateService
   let workspaces: { watch: jest.Mock }
+  let archiveApi: { browse: jest.Mock; content: jest.Mock; download: jest.Mock; extract: jest.Mock }
 
   const caseFile: ExchangeDirectoryEntry = {
     path: 'a.txt',
@@ -92,10 +102,17 @@ describe('ExchangeStateService', () => {
       deleteNamespaceFolderExchange: jest.fn(),
     }
     workspaces = { watch: jest.fn().mockReturnValue(of({ view: { equipped: false } })) }
+    archiveApi = {
+      browse: jest.fn().mockReturnValue(of(listing(ExchangeDirectoryListingCapabilityEnum.READ_WRITE))),
+      content: jest.fn(),
+      download: jest.fn(),
+      extract: jest.fn(),
+    }
     TestBed.configureTestingModule({
       providers: [
         ExchangeStateService,
         { provide: ExchangeControllerService, useValue: controller },
+        { provide: ExchangeArchiveApiService, useValue: archiveApi },
         { provide: CaseWorkspaceService, useValue: workspaces },
       ],
     })
@@ -1405,6 +1422,292 @@ describe('ExchangeStateService', () => {
       controller.getCaseFilesManifestExchange.mockReturnValue(throwError(() => ({ status: 403 })))
       expect((await service.downloadAll(ExchangeFileEntryScopeEnum.CASE)).success).toBe(false)
       expect(controller.downloadCaseFileExchange).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('zip archives', () => {
+    const CASE = ExchangeFileEntryScopeEnum.CASE
+    const NAMESPACE = ExchangeFileEntryScopeEnum.NAMESPACE
+
+    // The listings echo the requested folder, as the server does: the browsed path comes from the answer.
+    beforeEach(() => {
+      archiveApi.browse.mockImplementation((_scope: string, _id: string, _archive: string, path: string) =>
+        of({ ...listing(ExchangeDirectoryListingCapabilityEnum.READ_WRITE), path })
+      )
+      controller.browseCaseFilesExchange.mockImplementation((_id: string, path: string) =>
+        of({ ...listing(ExchangeDirectoryListingCapabilityEnum.NONE), path })
+      )
+      controller.browseNamespaceFilesExchange.mockImplementation((_id: string, path: string) =>
+        of({ ...listing(ExchangeDirectoryListingCapabilityEnum.NONE), path })
+      )
+    })
+
+    describe('helpers', () => {
+      it('tells a zip by its extension, whatever the case', () => {
+        expect(isZipPath('docs/report.zip')).toBe(true)
+        expect(isZipPath('REPORT.ZIP')).toBe(true)
+        expect(isZipPath('report.zip.txt')).toBe(false)
+        expect(isZipPath('zip')).toBe(false)
+      })
+
+      it('names the extraction folder after the zip', () => {
+        expect(extractFolderName('docs/report.zip')).toBe('report')
+        expect(extractFolderName('Bundle.ZIP')).toBe('Bundle')
+      })
+
+      it('builds the breadcrumb of an archive from the folder holding it', () => {
+        expect(toBreadcrumb('sub', 'docs/report.zip')).toEqual([
+          { label: 'docs', path: 'docs' },
+          { label: 'report.zip', path: '', archive: 'docs/report.zip' },
+          { label: 'sub', path: 'sub', archive: 'docs/report.zip' },
+        ])
+        expect(toBreadcrumb('', 'a.zip')).toEqual([{ label: 'a.zip', path: '', archive: 'a.zip' }])
+        expect(toBreadcrumb('docs/sub', null)).toEqual([
+          { label: 'docs', path: 'docs' },
+          { label: 'sub', path: 'docs/sub' },
+        ])
+      })
+    })
+
+    describe('browsing', () => {
+      it.each([
+        [CASE, 'cases', 'c-1'],
+        [NAMESPACE, 'namespaces', 'ns-1'],
+      ] as const)('lists the archive of %s through the archive service only', (scope, segment, id) => {
+        init()
+        controller.browseCaseFilesExchange.mockClear()
+        controller.browseNamespaceFilesExchange.mockClear()
+        archiveApi.browse.mockClear()
+
+        if (scope === CASE) service.browseCase('sub', 'docs/a.zip')
+        else service.browseNamespace('sub', 'docs/a.zip')
+
+        expect(archiveApi.browse).toHaveBeenCalledWith(segment, id, 'docs/a.zip', 'sub', 0, 'NAME')
+        expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+        expect(controller.browseNamespaceFilesExchange).not.toHaveBeenCalled()
+        const archive = scope === CASE ? service.caseBrowseArchive : service.namespaceBrowseArchive
+        expect(archive()).toBe('docs/a.zip')
+      })
+
+      it('keeps using the generated client without an archive', () => {
+        init()
+        archiveApi.browse.mockClear()
+        service.browseCase('docs')
+        expect(archiveApi.browse).not.toHaveBeenCalled()
+        expect(controller.browseCaseFilesExchange).toHaveBeenLastCalledWith('c-1', 'docs', 0, undefined, 'NAME')
+        expect(service.caseBrowseArchive()).toBeNull()
+      })
+
+      it('leaves the archive when browsing a plain folder', () => {
+        init()
+        service.browseCase('', 'docs/a.zip')
+        service.browseCase('docs')
+
+        expect(service.caseBrowseArchive()).toBeNull()
+        expect(controller.browseCaseFilesExchange).toHaveBeenLastCalledWith('c-1', 'docs', 0, undefined, 'NAME')
+      })
+
+      it('exposes the breadcrumb of the archive', () => {
+        init()
+        service.browseCase('sub', 'docs/a.zip')
+
+        expect(service.caseBreadcrumb().map((segment) => segment.label)).toEqual(['docs', 'a.zip', 'sub'])
+        expect(service.caseBreadcrumb()[1].archive).toBe('docs/a.zip')
+      })
+
+      it('treats the same folder of two archives as two listings', () => {
+        init()
+        service.browseCase('sub', 'one.zip')
+        archiveApi.browse.mockClear()
+        service.browseCase('sub', 'two.zip')
+        expect(archiveApi.browse).toHaveBeenCalledWith('cases', 'c-1', 'two.zip', 'sub', 0, 'NAME')
+      })
+
+      it.each([404, 400])('returns to the scope root with a message when the archive answers %s', (status) => {
+        archiveApi.browse.mockReturnValue(throwError(() => ({ status })))
+        controller.browseCaseFilesExchange.mockReturnValue(
+          of(listing(ExchangeDirectoryListingCapabilityEnum.READ_WRITE, [caseFile]))
+        )
+        init()
+
+        service.browseCase('sub', 'gone.zip')
+
+        expect(service.caseStatus()).toBe('ready')
+        expect(service.caseBrowseArchive()).toBeNull()
+        expect(service.caseBrowsePath()).toBe('')
+        expect(service.caseFiles()).toEqual([caseFile])
+        expect(service.caseArchiveError()).toBe('This archive could not be opened.')
+
+        service.browseCase('')
+        expect(service.caseArchiveError()).toBeNull()
+      })
+
+      it('does not hide an archive failure that is not a missing or invalid archive', () => {
+        archiveApi.browse.mockReturnValue(throwError(() => ({ status: 500 })))
+        init()
+
+        service.browseCase('', 'a.zip')
+
+        expect(service.caseStatus()).toBe('error')
+        expect(service.caseArchiveError()).toBeNull()
+      })
+
+      it('forgets the archive when the case changes', () => {
+        init()
+        service.browseCase('sub', 'a.zip')
+        service.initializeForCase('ns-1', 'c-2')
+
+        expect(service.caseBrowseArchive()).toBeNull()
+        expect(service.currentDirectory(CASE)).toBe('')
+      })
+    })
+
+    describe('writes', () => {
+      it('uploads next to the archive, never into it', async () => {
+        init()
+        service.browseCase('sub', 'docs/a.zip')
+        controller.uploadCaseFileExchange.mockReturnValue(of(caseFile))
+
+        expect(service.currentDirectory(CASE)).toBe('docs')
+        await service.uploadFile(CASE, new File(['x'], 'a.txt'))
+
+        expect(controller.uploadCaseFileExchange).toHaveBeenCalledWith('c-1', expect.any(File), 'docs')
+      })
+
+      it('uploads at the root when the archive is at the root', () => {
+        init()
+        service.browseCase('', 'a.zip')
+        expect(service.currentDirectory(CASE)).toBe('')
+      })
+    })
+
+    describe('reads', () => {
+      it.each([
+        [CASE, 'cases', 'c-1'],
+        [NAMESPACE, 'namespaces', 'ns-1'],
+      ] as const)('reads an entry of an archive of %s through the archive service', (scope, segment, id) => {
+        init()
+        archiveApi.content.mockReturnValue(of({ content: 'hi', size: 2 }))
+        archiveApi.download.mockReturnValue(of(new Blob(['png'])))
+
+        service.getContent(scope, 'sub/n.md', 'a.zip').subscribe()
+        service.getBlob(scope, 'p.png', 'a.zip').subscribe()
+
+        expect(archiveApi.content).toHaveBeenCalledWith(segment, id, 'a.zip', 'sub/n.md')
+        expect(archiveApi.download).toHaveBeenCalledWith(segment, id, 'a.zip', 'p.png')
+        expect(controller.downloadCaseFileExchange).not.toHaveBeenCalled()
+        expect(controller.downloadNamespaceFileExchange).not.toHaveBeenCalled()
+      })
+
+      it('reads a real file through the generated client', () => {
+        init()
+        const generated = { getCaseFileContentExchange: jest.fn().mockReturnValue(of({ content: 'x', size: 1 })) }
+        Object.assign(controller, generated)
+
+        service.getContent(CASE, 'a.txt').subscribe()
+
+        expect(generated.getCaseFileContentExchange).toHaveBeenCalledWith('c-1', 'a.txt')
+        expect(archiveApi.content).not.toHaveBeenCalled()
+      })
+
+      it('downloads an entry of an archive through the archive service', async () => {
+        init()
+        archiveApi.download.mockReturnValue(of(new Blob(['png'])))
+        const save = jest
+          .spyOn(service as unknown as { saveBlob: (body: Blob | string, filename: string) => void }, 'saveBlob')
+          .mockImplementation(() => undefined)
+
+        const result = await service.downloadFile(CASE, 'img/p.png', 'a.zip')
+
+        expect(result).toEqual({ success: true })
+        expect(archiveApi.download).toHaveBeenCalledWith('cases', 'c-1', 'a.zip', 'img/p.png')
+        expect(save).toHaveBeenCalledWith(expect.any(Blob), 'p.png')
+        expect(controller.downloadCaseFileExchange).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('extract', () => {
+      it.each([
+        [CASE, 'cases', 'c-1'],
+        [NAMESPACE, 'namespaces', 'ns-1'],
+      ] as const)('extracts in %s, opens the new folder and reloads', async (scope, segment, id) => {
+        init()
+        archiveApi.extract.mockReturnValue(of({ path: 'docs/report', name: 'report', directory: true }))
+        if (scope === CASE) service.browseCase('', 'docs/report.zip')
+        else service.browseNamespace('', 'docs/report.zip')
+        archiveApi.browse.mockClear()
+        controller.browseCaseFilesExchange.mockClear()
+        controller.browseNamespaceFilesExchange.mockClear()
+
+        const result = await service.extract(scope, 'docs/report.zip')
+
+        expect(result).toEqual({ success: true })
+        expect(archiveApi.extract).toHaveBeenCalledWith(segment, id, 'docs/report.zip')
+        const archive = scope === CASE ? service.caseBrowseArchive : service.namespaceBrowseArchive
+        const path = scope === CASE ? service.caseBrowsePath : service.namespaceBrowsePath
+        expect(archive()).toBeNull()
+        expect(path()).toBe('docs/report')
+        const reloaded = scope === CASE ? controller.browseCaseFilesExchange : controller.browseNamespaceFilesExchange
+        expect(reloaded).toHaveBeenCalledWith(id, 'docs/report', 0, undefined, 'NAME')
+        expect(archiveApi.browse).not.toHaveBeenCalled()
+      })
+
+      it('invalidates the recursive manifest of the scope', async () => {
+        init()
+        archiveApi.extract.mockReturnValue(of({ path: 'report', name: 'report', directory: true }))
+        const before = service.caseManifestVersion()
+
+        await service.extract(CASE, 'report.zip')
+
+        expect(service.caseManifestVersion()).toBeGreaterThan(before)
+      })
+
+      it.each([
+        [409, undefined, 'A folder named "report" already exists.'],
+        [409, 'Workspace is being prepared', 'Workspace is being prepared'],
+        [
+          422,
+          'Archive exceeds the extraction limit of 10000 entries',
+          'Archive exceeds the extraction limit of 10000 entries',
+        ],
+        [422, undefined, 'This archive exceeds the extraction limits.'],
+        [400, 'Archive contains an unsafe entry name', 'Archive contains an unsafe entry name'],
+        [400, undefined, 'This archive cannot be extracted.'],
+        [403, undefined, 'You do not have permission to change these files.'],
+        [404, undefined, 'This item no longer exists.'],
+      ])('reports the %s answer (%s) as a message', async (status, serverMessage, expected) => {
+        init()
+        archiveApi.extract.mockReturnValue(
+          throwError(() => ({ status, error: serverMessage ? { message: serverMessage } : undefined }))
+        )
+        controller.browseCaseFilesExchange.mockClear()
+
+        const result = await service.extract(CASE, 'docs/report.zip')
+
+        expect(result).toEqual({ success: false, error: expected })
+        expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+      })
+
+      it('does not navigate when the user left the case before the answer', async () => {
+        init()
+        const answer = new Subject<ExchangeDirectoryEntry>()
+        archiveApi.extract.mockReturnValue(answer)
+        const pending = service.extract(CASE, 'docs/report.zip')
+        service.initializeForCase('ns-1', 'c-2')
+        controller.browseCaseFilesExchange.mockClear()
+
+        answer.next({ path: 'docs/report', name: 'report', directory: true })
+        answer.complete()
+
+        expect(await pending).toEqual({ success: true })
+        expect(controller.browseCaseFilesExchange).not.toHaveBeenCalled()
+        expect(service.caseBrowsePath()).toBe('')
+      })
+
+      it('fails without a request when no scope is active', async () => {
+        expect(await service.extract(CASE, 'a.zip')).toEqual({ success: false, error: 'No active scope' })
+        expect(archiveApi.extract).not.toHaveBeenCalled()
+      })
     })
   })
 })

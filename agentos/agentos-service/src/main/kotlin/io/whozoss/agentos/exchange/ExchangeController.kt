@@ -1,5 +1,6 @@
 package io.whozoss.agentos.exchange
 
+import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.enums.ParameterIn
 import io.swagger.v3.oas.annotations.media.Content
@@ -98,6 +99,9 @@ class ExchangeController(
      *
      * Additive, and deliberately not part of the [ExchangeApi] contract: adding an abstract method
      * to an interface that external consumers implement would break them at startup.
+     *
+     * With [archive] (the path of a `.zip` file of the case), [path] is read inside the archive, which is
+     * browsed read-only as if it were a folder.
      */
     @GetMapping("/api/cases/{caseId}/files/directory", produces = [MediaType.APPLICATION_JSON_VALUE])
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
@@ -108,19 +112,42 @@ class ExchangeController(
         @RequestParam(required = false, defaultValue = "0") page: Int,
         @RequestParam(required = false, defaultValue = "200") size: Int,
         @RequestParam(required = false, defaultValue = "NAME") sort: ExchangeDirectorySort,
+        @RequestParam(required = false) archive: String?,
     ): ExchangeDirectoryListing {
         val root = resolvedCase(caseId)
-        val listing = listingFor(root.requireUsable(), path, page, size, sort, EntityType.CASE, caseId)
+        val listing = listingFor(root.requireUsable(), path, page, size, sort, EntityType.CASE, caseId, archive)
         return if (root.ownerCaseId == caseId) listing else listing.copy(capability = sharedCapability(caseId, root))
     }
 
-    @GetMapping("/api/cases/{caseId}/files/content", produces = [MediaType.APPLICATION_JSON_VALUE])
+    /**
+     * The [ExchangeApi] read, kept without any mapping so the SDK contract and its operation id do not change.
+     * The HTTP route is the overload with `archive` below. The check is repeated here because a call from
+     * the overload to this method would not go through the security proxy.
+     */
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
     @HideOnAccessDenied
     override fun getCaseFileContent(
+        caseId: UUID,
+        path: String,
+    ): ExchangeFileContent = contentFor(caseRootFor(caseId), path, null)
+
+    /**
+     * Read the text of a case file, or, with [archive] (the path of a `.zip` file of the case), of an entry
+     * of that archive. Additive, and deliberately not part of the [ExchangeApi] contract (same reasoning as
+     * [browseCaseFiles]).
+     */
+    @GetMapping("/api/cases/{caseId}/files/content", produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(
+        summary = "Read case exchange file content",
+        description = "GET /api/cases/{caseId}/files/content — read the UTF-8 text content of a case exchange file.",
+    )
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
+    @HideOnAccessDenied
+    fun getCaseFileContent(
         @PathVariable caseId: UUID,
         @RequestParam path: String,
-    ): ExchangeFileContent = contentFor(caseRootFor(caseId), path)
+        @RequestParam(required = false) archive: String?,
+    ): ExchangeFileContent = contentFor(caseRootFor(caseId), path, archive)
 
     @GetMapping("/api/cases/{caseId}/files/download", produces = [MediaType.APPLICATION_OCTET_STREAM_VALUE])
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
@@ -128,7 +155,8 @@ class ExchangeController(
     fun downloadCaseFile(
         @PathVariable caseId: UUID,
         @RequestParam path: String,
-    ): ResponseEntity<ByteArray> = downloadFor(caseRootFor(caseId), path)
+        @RequestParam(required = false) archive: String?,
+    ): ResponseEntity<ByteArray> = downloadFor(caseRootFor(caseId), path, archive)
 
     @SwaggerRequestBody(
         content = [
@@ -235,6 +263,23 @@ class ExchangeController(
         @RequestParam path: String,
     ): ExchangeDeleteResponse = withFileMutation(caseId) { root -> deleteFolderFrom(root, path, "case $caseId") }
 
+    /**
+     * Extract a zip archive of a case into a folder named after it (without `.zip`), next to it. The archive is
+     * kept; an existing folder of that name is a 409 and a failure leaves nothing behind.
+     *
+     * Additive, and deliberately not part of the [ExchangeApi] contract (same reasoning as [browseCaseFiles]).
+     */
+    @PostMapping(
+        "/api/cases/{caseId}/files/extract",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    fun extractCaseArchive(
+        @PathVariable caseId: UUID,
+        @RequestBody request: ExchangeArchiveExtractRequest,
+    ): ExchangeDirectoryEntry = withFileMutation(caseId) { root -> extractIn(root, request, "case $caseId") }
+
     // ========================================
     // Namespace scope (reads for any member; writes gated on Namespace WRITE = namespace admin / super-admin)
     // ========================================
@@ -252,7 +297,10 @@ class ExchangeController(
             namespaceId,
         )
 
-    /** Browse one directory level of a namespace's shared files. */
+    /**
+     * Browse one directory level of a namespace's shared files, or, with [archive] (the path of a `.zip` file
+     * of the namespace), of that archive, read-only.
+     */
     @GetMapping("/api/namespaces/{namespaceId}/files/directory", produces = [MediaType.APPLICATION_JSON_VALUE])
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
     @HideOnAccessDenied
@@ -262,6 +310,7 @@ class ExchangeController(
         @RequestParam(required = false, defaultValue = "0") page: Int,
         @RequestParam(required = false, defaultValue = "200") size: Int,
         @RequestParam(required = false, defaultValue = "NAME") sort: ExchangeDirectorySort,
+        @RequestParam(required = false) archive: String?,
     ): ExchangeDirectoryListing =
         listingFor(
             exchangeStorageService.namespaceRoot(namespaceId),
@@ -271,15 +320,30 @@ class ExchangeController(
             sort,
             EntityType.NAMESPACE,
             namespaceId,
+            archive,
         )
 
-    @GetMapping("/api/namespaces/{namespaceId}/files/content", produces = [MediaType.APPLICATION_JSON_VALUE])
+    /** The [ExchangeApi] read, without mapping (see [getCaseFileContent]); the HTTP route is the overload below. */
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
     @HideOnAccessDenied
     override fun getNamespaceFileContent(
+        namespaceId: UUID,
+        path: String,
+    ): ExchangeFileContent = contentFor(exchangeStorageService.namespaceRoot(namespaceId), path, null)
+
+    /** Read the text of a namespace file, or, with [archive], of an entry of that `.zip` file. */
+    @GetMapping("/api/namespaces/{namespaceId}/files/content", produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(
+        summary = "Read namespace exchange file content",
+        description = "GET /api/namespaces/{namespaceId}/files/content — read the UTF-8 text content of a namespace exchange file.",
+    )
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
+    @HideOnAccessDenied
+    fun getNamespaceFileContent(
         @PathVariable namespaceId: UUID,
         @RequestParam path: String,
-    ): ExchangeFileContent = contentFor(exchangeStorageService.namespaceRoot(namespaceId), path)
+        @RequestParam(required = false) archive: String?,
+    ): ExchangeFileContent = contentFor(exchangeStorageService.namespaceRoot(namespaceId), path, archive)
 
     @GetMapping("/api/namespaces/{namespaceId}/files/download", produces = [MediaType.APPLICATION_OCTET_STREAM_VALUE])
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
@@ -287,7 +351,8 @@ class ExchangeController(
     fun downloadNamespaceFile(
         @PathVariable namespaceId: UUID,
         @RequestParam path: String,
-    ): ResponseEntity<ByteArray> = downloadFor(exchangeStorageService.namespaceRoot(namespaceId), path)
+        @RequestParam(required = false) archive: String?,
+    ): ResponseEntity<ByteArray> = downloadFor(exchangeStorageService.namespaceRoot(namespaceId), path, archive)
 
     @SwaggerRequestBody(
         content = [
@@ -383,6 +448,22 @@ class ExchangeController(
     ): ExchangeDeleteResponse =
         deleteFolderFrom(exchangeStorageService.namespaceRoot(namespaceId), path, "namespace $namespaceId")
 
+    /**
+     * Extract a zip archive of a namespace's shared files into a folder named after it, next to it. See
+     * [extractCaseArchive].
+     */
+    @PostMapping(
+        "/api/namespaces/{namespaceId}/files/extract",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'WRITE')")
+    fun extractNamespaceArchive(
+        @PathVariable namespaceId: UUID,
+        @RequestBody request: ExchangeArchiveExtractRequest,
+    ): ExchangeDirectoryEntry =
+        extractIn(exchangeStorageService.namespaceRoot(namespaceId), request, "namespace $namespaceId")
+
     // ========================================
     // Helpers
     // ========================================
@@ -401,13 +482,17 @@ class ExchangeController(
         sort: ExchangeDirectorySort,
         entityType: EntityType,
         entityId: UUID,
+        archive: String? = null,
     ): ExchangeDirectoryListing {
         val pageSize = size.coerceIn(1, MAX_PAGE_SIZE)
         val safePage = page.coerceAtLeast(0)
         val (entries, total) =
             mapStorageErrors {
                 try {
-                    exchangeStorageService.listDirectory(root, path, safePage, pageSize, sort)
+                    when {
+                        archive.isNullOrBlank() -> exchangeStorageService.listDirectory(root, path, safePage, pageSize, sort)
+                        else -> exchangeStorageService.listArchiveDirectory(root, archive, path, safePage, pageSize, sort)
+                    }
                 } catch (e: NotDirectoryException) {
                     throw BadRequestException("Not a directory")
                 }
@@ -434,18 +519,34 @@ class ExchangeController(
             exchangeCapabilityService.capability(currentUserId(), entityType, entityId.toString()),
         )
 
-    /** Read a file's text content under [root], mapping storage failures to HTTP statuses. */
+    /** Read a file's text content under [root], or that of an entry of the archive [archive], mapping storage failures. */
     private fun contentFor(
         root: Path,
         path: String,
-    ): ExchangeFileContent = mapStorageErrors { exchangeStorageService.readContent(root, path) }
+        archive: String?,
+    ): ExchangeFileContent =
+        mapStorageErrors {
+            when {
+                archive.isNullOrBlank() -> exchangeStorageService.readContent(root, path)
+                else -> exchangeStorageService.readArchiveContent(root, archive, path)
+            }
+        }
 
-    /** Stream a file's raw bytes under [root] as an attachment download. */
+    /** Stream a file's raw bytes under [root], or those of an archive entry, as an attachment download. */
     private fun downloadFor(
         root: Path,
         path: String,
+        archive: String?,
     ): ResponseEntity<ByteArray> =
-        downloadResponse(mapStorageErrors { exchangeStorageService.readBytes(root, path) }, path)
+        downloadResponse(
+            mapStorageErrors {
+                when {
+                    archive.isNullOrBlank() -> exchangeStorageService.readBytes(root, path)
+                    else -> exchangeStorageService.readArchiveBytes(root, archive, path)
+                }
+            },
+            path,
+        )
 
     /**
      * Validate the upload against the extension allow-list, then create the file in the folder [directory]
@@ -482,6 +583,15 @@ class ExchangeController(
     ): ExchangeDirectoryEntry {
         logger.debug { "Moving '${request.from}' to '${request.to}' in $logTarget" }
         return mapStorageErrors { exchangeStorageService.move(root, request.from, request.to) }
+    }
+
+    private fun extractIn(
+        root: Path,
+        request: ExchangeArchiveExtractRequest,
+        logTarget: String,
+    ): ExchangeDirectoryEntry {
+        logger.debug { "Extracting archive '${request.path}' in $logTarget" }
+        return mapStorageErrors { exchangeStorageService.extractArchive(root, request.path) }
     }
 
     private fun summaryFor(
@@ -575,6 +685,8 @@ class ExchangeController(
      * - a missing target -> 404 [ResourceNotFoundException] ([NoSuchFileException]).
      * - a non-UTF-8 file read -> 400 [BadRequestException] ([CharacterCodingException]).
      * - a file above the read limit -> 422 [UnprocessableEntityException] ([ExchangeFileTooLargeException]).
+     * - an invalid, corrupt or unsafe zip archive -> 400 [BadRequestException] ([ExchangeArchiveException]).
+     * - an extraction above a configured limit -> 422 [UnprocessableEntityException] ([ExchangeExtractLimitException]).
      * - an invalid path (traversal, over-long segment, blank, illegal chars) -> 400 [BadRequestException]
      *   ([InvalidExchangePathException]).
      * - any other I/O failure -> 400 [BadRequestException] ([IOException]; generic message, since the
@@ -604,6 +716,12 @@ class ExchangeController(
         } catch (e: ExchangeFileTooLargeException) {
             logger.warn(e) { "Exchange file too large: ${e.message}" }
             throw UnprocessableEntityException(e.message ?: "File is too large to read")
+        } catch (e: ExchangeExtractLimitException) {
+            logger.warn(e) { "Exchange extraction limit exceeded: ${e.message}" }
+            throw UnprocessableEntityException(e.message ?: "Archive exceeds the extraction limits")
+        } catch (e: ExchangeArchiveException) {
+            logger.warn(e) { "Exchange archive error: ${e.message}" }
+            throw BadRequestException(e.message ?: "Not a valid zip archive")
         } catch (e: IOException) {
             // Generic message on purpose: a raw FileSystemException carries the absolute server path.
             logger.warn(e) { "Exchange I/O error (${e::class.simpleName}): ${e.message}" }

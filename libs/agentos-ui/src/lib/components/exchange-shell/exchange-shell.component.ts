@@ -122,10 +122,13 @@ export class ExchangeShellComponent {
   /** The viewer holds unsaved edits: the content must not be replaced under them. */
   private readonly viewerDirty = signal(false)
 
-  /** The selected file is a text file of a scope the user may write (fail-closed on anything not ready). */
+  /**
+   * The selected file is a text file of a scope the user may write (fail-closed on anything not ready). An entry of a
+   * zip archive is never editable: the archive is read-only.
+   */
   protected readonly canEditSelected = computed(() => {
     const ref = this.selectedFile()
-    if (!ref || !this.canViewSelected() || this.contentStatus() !== 'ready') return false
+    if (!ref || ref.archive || !this.canViewSelected() || this.contentStatus() !== 'ready') return false
     const isCase = ref.scope === ExchangeFileEntryScopeEnum.CASE
     const scopeReady = (isCase ? this.state.caseStatus() : this.state.namespaceStatus()) === 'ready'
     const canWrite = isCase ? this.state.canWriteCase() : this.state.canWriteNamespace()
@@ -368,12 +371,12 @@ export class ExchangeShellComponent {
   }
 
   // ── View ──────────────────────────────────────────────────────────────────────
-  /** Navigate the drawer into a folder, or back to a breadcrumb level. */
-  protected onFolderOpened(event: { scope: ExchangeScope; path: string }): void {
+  /** Navigate the drawer into a folder, or back to a breadcrumb level. Inside a zip archive, [archive] is its path. */
+  protected onFolderOpened(event: { scope: ExchangeScope; path: string; archive?: string }): void {
     if (event.scope === ExchangeFileEntryScopeEnum.CASE) {
-      this.state.browseCase(event.path)
+      this.state.browseCase(event.path, event.archive ?? null)
     } else {
-      this.state.browseNamespace(event.path)
+      this.state.browseNamespace(event.path, event.archive ?? null)
     }
   }
 
@@ -432,25 +435,26 @@ export class ExchangeShellComponent {
    */
   private fetchContent(ref: ExchangeFileRef, background: boolean): void {
     const generation = ++this.selectionGeneration
-    this.state
-      .getContent(ref.scope, ref.path)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (content) => {
-          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
-            return
-          if (background && content.etag != null && content.etag === this.selectedEtag()) return
-          this.selectedContent.set(content.content)
-          this.selectedEtag.set(content.etag ?? null)
-          this.contentStatus.set('ready')
-        },
-        error: () => {
-          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
-            return
-          // A failed background reload keeps what is shown.
-          if (!background) this.contentStatus.set('error')
-        },
-      })
+    // The archive is passed only for an entry of a zip: a real file keeps the two-argument call.
+    const content$ = ref.archive
+      ? this.state.getContent(ref.scope, ref.path, ref.archive)
+      : this.state.getContent(ref.scope, ref.path)
+    content$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (content) => {
+        if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+          return
+        if (background && content.etag != null && content.etag === this.selectedEtag()) return
+        this.selectedContent.set(content.content)
+        this.selectedEtag.set(content.etag ?? null)
+        this.contentStatus.set('ready')
+      },
+      error: () => {
+        if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+          return
+        // A failed background reload keeps what is shown.
+        if (!background) this.contentStatus.set('error')
+      },
+    })
   }
 
   /** Version of a file in the listing being browsed, null when it is not listed. */
@@ -524,8 +528,20 @@ export class ExchangeShellComponent {
   protected async onDownload(ref: ExchangeFileRef): Promise<void> {
     if (this.scopeForbidden(ref.scope)) return
     this.actionError.set(null)
-    const result = await this.state.downloadFile(ref.scope, ref.path)
+    const result = await (ref.archive
+      ? this.state.downloadFile(ref.scope, ref.path, ref.archive)
+      : this.state.downloadFile(ref.scope, ref.path))
     if (!result.success) this.actionError.set(result.error ?? 'Download failed')
+  }
+
+  /** Extract a zip archive into the folder next to it. The listing then shows that folder. */
+  protected async onExtract(ref: ExchangeFileRef): Promise<void> {
+    if (this.scopeForbidden(ref.scope)) return
+    this.actionError.set(null)
+    const result = await this.state.extract(ref.scope, ref.path)
+    if (!result.success) this.actionError.set(result.error ?? 'The archive could not be extracted.')
+    // The archive may have been the one the viewer is showing an entry of: it is left behind either way.
+    else if (this.selectedFile()?.archive === ref.path) this.clearSelection()
   }
 
   protected async onDownloadAll(scope: ExchangeScope): Promise<void> {
@@ -564,8 +580,8 @@ export class ExchangeShellComponent {
     if (ref && !this.scopeForbidden(ref.scope)) {
       const result = await this.state.deleteFile(ref.scope, ref.path)
       if (result.success) {
-        // Close the viewer if the file being previewed is the one just deleted.
-        if (this.isStillSelected(ref)) this.clearSelection()
+        // Close the viewer if the file being previewed is the one just deleted, or an entry of the zip just deleted.
+        if (this.isSelectedWithin(ref)) this.clearSelection()
       } else {
         this.actionError.set(result.error ?? 'Delete failed')
       }
@@ -639,14 +655,15 @@ export class ExchangeShellComponent {
     this.pendingFolderDelete.set({ ref, items: (summary.files ?? 0) + (summary.directories ?? 0) })
   }
 
-  /** Whether the open file is [ref] itself or lies under it (when [ref] is a folder). */
+  /**
+   * Whether the open file is [ref] itself or lies under it (when [ref] is a folder). An entry of the zip archive [ref]
+   * is under it too: deleting, renaming or moving the archive closes the viewer.
+   */
   private isSelectedWithin(ref: ExchangeFileRef): boolean {
     const current = this.selectedFile()
-    return (
-      current !== null &&
-      current.scope === ref.scope &&
-      (current.path === ref.path || current.path.startsWith(`${ref.path}/`))
-    )
+    if (current === null || current.scope !== ref.scope) return false
+    if (current.archive) return current.archive === ref.path || current.archive.startsWith(`${ref.path}/`)
+    return current.path === ref.path || current.path.startsWith(`${ref.path}/`)
   }
 
   // ── Misc ──────────────────────────────────────────────────────────────────────
@@ -673,25 +690,25 @@ export class ExchangeShellComponent {
    * preview them from an object URL.
    */
   private loadBlob(ref: ExchangeFileRef, generation: number): void {
-    this.state
-      .getBlob(ref.scope, ref.path)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (blob) => {
-          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
-            return
-          const typed = ensureTypedBlob(blob instanceof Blob ? blob : new Blob([blob]), ref.path)
-          this.revokeBlobUrl()
-          this.selectedBlob.set(typed)
-          this.selectedBlobUrl.set(URL.createObjectURL(typed))
-          this.contentStatus.set('ready')
-        },
-        error: () => {
-          if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
-            return
-          this.contentStatus.set('error')
-        },
-      })
+    const blob$ = ref.archive
+      ? this.state.getBlob(ref.scope, ref.path, ref.archive)
+      : this.state.getBlob(ref.scope, ref.path)
+    blob$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (blob) => {
+        if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+          return
+        const typed = ensureTypedBlob(blob instanceof Blob ? blob : new Blob([blob]), ref.path)
+        this.revokeBlobUrl()
+        this.selectedBlob.set(typed)
+        this.selectedBlobUrl.set(URL.createObjectURL(typed))
+        this.contentStatus.set('ready')
+      },
+      error: () => {
+        if (generation !== this.selectionGeneration || !this.isStillSelected(ref) || this.scopeForbidden(ref.scope))
+          return
+        this.contentStatus.set('error')
+      },
+    })
   }
 
   private revokeBlobUrl(): void {
@@ -727,8 +744,18 @@ export class ExchangeShellComponent {
   ): { name?: string; filename?: string; size?: number; lastModified?: string } | undefined {
     const isCase = ref.scope === ExchangeFileEntryScopeEnum.CASE
     const files = isCase ? this.state.caseFiles() : this.state.namespaceFiles()
+    if (ref.archive) {
+      // An entry of an archive is found in the listing of that archive only, and never in the manifest, whose paths are
+      // those of the scope.
+      const browsed = isCase ? this.state.caseBrowseArchive() : this.state.namespaceBrowseArchive()
+      return browsed === ref.archive ? files.find((f) => f.path === ref.path) : undefined
+    }
+    // The listing of an archive holds paths of its own: a real file is never looked up there.
+    const inArchive = isCase ? this.state.caseBrowseArchive() : this.state.namespaceBrowseArchive()
     const manifest = isCase ? this.caseManifest() : this.namespaceManifest()
-    return files.find((f) => f.path === ref.path) ?? manifest?.find((f) => f.path === ref.path)
+    return (
+      (inArchive ? undefined : files.find((f) => f.path === ref.path)) ?? manifest?.find((f) => f.path === ref.path)
+    )
   }
 
   protected readonly caseBrowseUnavailable = this.state.caseBrowseUnavailable.asReadonly()
@@ -750,6 +777,11 @@ export class ExchangeShellComponent {
 
   private isStillSelected(ref: ExchangeFileRef): boolean {
     const current = this.selectedFile()
-    return current !== null && current.scope === ref.scope && current.path === ref.path
+    return (
+      current !== null &&
+      current.scope === ref.scope &&
+      current.path === ref.path &&
+      (current.archive ?? null) === (ref.archive ?? null)
+    )
   }
 }

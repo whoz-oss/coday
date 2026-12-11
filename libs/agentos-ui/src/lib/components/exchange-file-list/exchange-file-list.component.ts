@@ -27,10 +27,18 @@ export class ExchangeFileListComponent {
   /** Paths (of this scope) currently checked by the parent. */
   readonly selectedPaths = input<ReadonlySet<string>>(new Set())
   readonly selectable = input<boolean>(false)
+  /** Offers "Extract" on the zip files of the list. */
+  readonly canExtract = input<boolean>(false)
+  /**
+   * The zip archive the rows are the entries of, when the list shows the inside of one: every ref emitted carries it,
+   * and only a file opened from the same archive is the active one.
+   */
+  readonly archive = input<string | null>(null)
 
   readonly selectionToggled = output<ExchangeFileRef>()
   readonly fileSelected = output<ExchangeFileRef>()
   readonly downloadRequested = output<ExchangeFileRef>()
+  readonly extractRequested = output<ExchangeFileRef>()
   readonly deleteRequested = output<ExchangeFileRef>()
   readonly renameRequested = output<ExchangeFileRef>()
   readonly moveRequested = output<ExchangeFileRef>()
@@ -40,35 +48,50 @@ export class ExchangeFileListComponent {
 
   protected isActive(row: ExchangeFileRow): boolean {
     const active = this.activeFile()
-    return active !== null && active.scope === this.scope() && active.path === row.path
+    return (
+      active !== null &&
+      active.scope === this.scope() &&
+      active.path === row.path &&
+      (active.archive ?? null) === this.archive()
+    )
+  }
+
+  /** The reference to a row: its scope and path, and the archive it is inside when there is one. */
+  private refOf(row: ExchangeFileRow): ExchangeFileRef {
+    const archive = this.archive()
+    return archive ? { scope: this.scope(), path: row.path, archive } : { scope: this.scope(), path: row.path }
   }
 
   protected onView(row: ExchangeFileRow): void {
     if (row.missing) this.onDiff(row)
-    else this.fileSelected.emit({ scope: this.scope(), path: row.path })
+    else this.fileSelected.emit(this.refOf(row))
   }
 
   protected onToggle(row: ExchangeFileRow): void {
-    this.selectionToggled.emit({ scope: this.scope(), path: row.path })
+    this.selectionToggled.emit(this.refOf(row))
   }
 
   protected onDiff(row: ExchangeFileRow): void {
-    this.diffRequested.emit({ scope: this.scope(), path: row.path })
+    this.diffRequested.emit(this.refOf(row))
   }
 
   protected onDownload(row: ExchangeFileRow): void {
-    this.downloadRequested.emit({ scope: this.scope(), path: row.path })
+    this.downloadRequested.emit(this.refOf(row))
+  }
+
+  protected onExtract(row: ExchangeFileRow): void {
+    this.extractRequested.emit(this.refOf(row))
   }
 
   protected onDelete(row: ExchangeFileRow): void {
-    this.deleteRequested.emit({ scope: this.scope(), path: row.path })
+    this.deleteRequested.emit(this.refOf(row))
   }
 
   protected onRename(row: ExchangeFileRow): void {
-    this.renameRequested.emit({ scope: this.scope(), path: row.path })
+    this.renameRequested.emit(this.refOf(row))
   }
 
   protected onMove(row: ExchangeFileRow): void {
-    this.moveRequested.emit({ scope: this.scope(), path: row.path })
+    this.moveRequested.emit(this.refOf(row))
   }
 }

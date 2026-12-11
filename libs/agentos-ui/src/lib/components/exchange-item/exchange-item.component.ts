@@ -4,7 +4,7 @@ import { EntityCardBadge, KebabMenuComponent, KebabMenuItem } from '@whoz-oss/de
 import { GitFileStatus } from '../../services/exchange-environment.service'
 import { GIT_FILE_LABELS } from '../../services/exchange-git-tree.utils'
 import { formatDate, formatSize, getFileIcon } from '../../services/exchange-content.utils'
-import { ExchangeScope } from '../../services/exchange-state.service'
+import { ExchangeScope, extractFolderName, isZipPath } from '../../services/exchange-state.service'
 import { injectCopyFeedback } from '../../services/clipboard.utils'
 import { ExchangeDragSource } from '../../services/exchange-drag-drop.utils'
 import { ExchangeDraggableDirective } from '../exchange-drag-drop/exchange-draggable.directive'
@@ -25,7 +25,8 @@ export interface ExchangeFileRow {
  *
  * Selecting the row (click / Enter / Space) requests a preview. Every other action sits in one kebab menu:
  * "copy relative path" and download are always offered; rename, move and delete only for a writable scope
- * (per the scope's server-computed capability). A deleted (missing) row has no menu. The copied value is
+ * (per the scope's server-computed capability). A zip file also offers "Extract" when `canExtract` is set. A deleted
+ * (missing) row has no menu. The copied value is
  * `row.path`, which is already relative to the scope root.
  *
  * I/O in signals (decision #8), aligned on `ai-provider-item`.
@@ -50,10 +51,12 @@ export class ExchangeItemComponent {
   /** Offers a checkbox to pick the row (never on a missing, i.e. deleted, row). */
   readonly selectable = input<boolean>(false)
   readonly selected = input<boolean>(false)
-
+  /** Offers "Extract" on a zip file (never on a missing row). The parent sets it for a writable scope. */
+  readonly canExtract = input<boolean>(false)
   readonly selectionToggled = output<void>()
   readonly viewRequested = output<void>()
   readonly downloadRequested = output<void>()
+  readonly extractRequested = output<void>()
   readonly deleteRequested = output<void>()
   readonly renameRequested = output<void>()
   /** The "Move to…" button was pressed: the parent asks for the destination. */
@@ -87,6 +90,14 @@ export class ExchangeItemComponent {
       { key: 'copy', label: 'Copy relative path', icon: 'content_copy', track: track('copyPath') },
       { key: 'download', label: 'Download', icon: 'download', track: track('download') },
     ]
+    if (this.canExtract() && !this.row().missing && isZipPath(this.row().filename)) {
+      items.push({
+        key: 'extract',
+        label: `Extract to "${extractFolderName(this.row().filename)}/"`,
+        icon: 'unarchive',
+        track: track('extract'),
+      })
+    }
     if (this.canWrite() && this.canRename()) {
       items.push({ key: 'rename', label: 'Rename', icon: 'drive_file_rename_outline', track: track('rename') })
     }
@@ -109,6 +120,9 @@ export class ExchangeItemComponent {
         break
       case 'download':
         this.downloadRequested.emit()
+        break
+      case 'extract':
+        this.extractRequested.emit()
         break
       case 'rename':
         this.renameRequested.emit()
