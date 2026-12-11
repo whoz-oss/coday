@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { Case, CaseStatusEnum, NamespaceListItem, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
+import type { ProjectListItem } from '@whoz-oss/agentos-api-client'
 import {
   NamespaceSectionAction,
   NamespaceSectionsComponent,
@@ -265,6 +266,82 @@ describe('NamespaceSectionsComponent', () => {
 
       fixture.componentInstance['emit']({ kind: 'list-mode', namespaceId: 'a', mode: 'all' })
       expect(actions).toEqual([{ kind: 'list-mode', namespaceId: 'a', mode: 'all' }])
+    })
+  })
+
+  describe('projects', () => {
+    const project = (id: string, name: string, accessible = true): ProjectListItem => ({
+      id,
+      namespaceId: 'a',
+      name,
+      role: accessible ? 'MEMBER' : null,
+      accessible,
+    })
+
+    function renderWithProjects(
+      sections: NamespaceSectionView[],
+      inputs: Record<string, unknown> = { showProjects: true, projects: [project('p-1', 'Apollo')] }
+    ): HTMLElement {
+      const el = render(sections)
+      for (const [name, value] of Object.entries(inputs)) fixture.componentRef.setInput(name, value)
+      fixture.detectChanges()
+      return el
+    }
+
+    it('draws the projects group in the active section only', () => {
+      const el = renderWithProjects([
+        view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [] }),
+        view(ns('b', 'Bravo'), { expanded: true, cases: [] }),
+      ])
+
+      expect(all(el, 'agentos-project-list')).toHaveLength(1)
+      expect(el.querySelector('.namespace-section--active agentos-project-list')).not.toBeNull()
+      expect(el.querySelector('.project-list__name')).not.toBeNull()
+    })
+
+    it('draws no group when the caller reads no namespace projects, or the active section is closed', () => {
+      const noProjects = renderWithProjects([view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [] })], {
+        showProjects: false,
+      })
+      expect(all(noProjects, 'agentos-project-list')).toHaveLength(0)
+
+      TestBed.resetTestingModule()
+      const closed = renderWithProjects([view(ns('a', 'Alpha'), { active: true, expanded: false })])
+      expect(all(closed, 'agentos-project-list')).toHaveLength(0)
+    })
+
+    it('reports a click of the group as one action carrying the namespace', () => {
+      const el = renderWithProjects([view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [] })])
+
+      el.querySelector<HTMLButtonElement>('button.project-list__item:not(.project-list__item--active)')!.click()
+      el.querySelector<HTMLButtonElement>('button[aria-label="New project"]')!.click()
+
+      expect(actions).toEqual([
+        { kind: 'project', namespaceId: 'a', action: { kind: 'select', projectId: 'p-1' } },
+        { kind: 'project', namespaceId: 'a', action: { kind: 'create' } },
+      ])
+    })
+
+    it('keeps the Namespace row and the New project action out of the project-only mode', () => {
+      const el = renderWithProjects([view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [] })], {
+        showProjects: true,
+        projectOnly: true,
+        projects: [project('p-1', 'Apollo')],
+      })
+
+      expect(button(el, 'New project')).toBeNull()
+      expect(el.textContent).not.toContain('Namespace')
+    })
+
+    it('hides the Mine / All switch of the active section while a project is in view', () => {
+      const sections = [view(ns('a', 'Alpha'), { active: true, expanded: true, cases: [], canSwitchListMode: true })]
+
+      const atNamespace = renderWithProjects(sections, { showProjects: true })
+      expect(all(atNamespace, '.namespace-section__list-mode')).toHaveLength(1)
+
+      fixture.componentRef.setInput('selectedProjectId', 'p-1')
+      fixture.detectChanges()
+      expect(all(atNamespace, '.namespace-section__list-mode')).toHaveLength(0)
     })
   })
 

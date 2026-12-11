@@ -223,6 +223,11 @@
           [hiddenNamespaces]="hiddenNamespaces()"
           [canShowLess]="canShowLessNamespaces()"
           [canMoveCases]="canMoveCases()"
+          [projects]="projects()"
+          [selectedProjectId]="selectedProjectId()"
+          [canAdministerProject]="canAdministerProject()"
+          [showProjects]="showProjects()"
+          [projectOnly]="projectOnly()"
           (action)="sectionAction.emit($event)"
           (showAllToggled)="namespaceListToggled.emit()"
         />

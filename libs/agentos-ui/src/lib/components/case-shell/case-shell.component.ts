@@ -1040,6 +1040,10 @@ export class CaseShellComponent {
         // Only the active namespace offers it: the dialog reads its cases and its projects.
         if (isActive) this.onMoveRequested(action.caseId)
         return
+      case 'project':
+        // Only the active section draws the group: the projects loaded are those of the namespace of the URL.
+        if (isActive) this.onProjectAction(action.action)
+        return
     }
   }
 
@@ -1277,6 +1281,7 @@ export class CaseShellComponent {
       'create-sub-case',
       'configure',
       'move-case',
+      'project',
     ]
     if (navigating.includes(action.kind)) this.mobileDrawerOpen.set(false)
     this.onSectionAction(action)
