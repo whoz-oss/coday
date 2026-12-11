@@ -2,6 +2,7 @@ package io.whozoss.agentos.plugins.file.tools
 
 import io.whozoss.agentos.plugins.file.BoundaryPathResolver
 import io.whozoss.agentos.plugins.file.SensitiveFilePatterns
+import io.whozoss.agentos.plugins.file.UnicodeNames
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
@@ -153,7 +154,9 @@ class SearchFilesTool(
                     add("--fixed-strings")
                     add("--ignore-case")
                     add("--color=never")
-                    params.fileName?.let {
+                    // The glob compares bytes: only use it for queries that normalization cannot affect.
+                    // Other queries are matched by the shared name predicate on the results below.
+                    params.fileName?.takeUnless { UnicodeNames.isNormalizationSensitive(it) }?.let {
                         add("--iglob")
                         add("*$it*")
                     }
@@ -183,7 +186,9 @@ class SearchFilesTool(
             val lines = stdoutFuture.get()
 
             if (process.exitValue() == 0 || process.exitValue() == 1) {
-                lines.map { Path.of(it) }
+                lines
+                    .map { Path.of(it) }
+                    .filter { params.fileName == null || nameMatches(it.name, params.fileName) }
             } else {
                 logger.warn { "Ripgrep exit code ${process.exitValue()}, falling back to NIO" }
                 null // Error, fallback to NIO
@@ -208,7 +213,7 @@ class SearchFilesTool(
                 if (!Files.isRegularFile(path)) return@forEach
 
                 // Filter by fileName
-                if (params.fileName != null && !path.name.contains(params.fileName, ignoreCase = true)) {
+                if (params.fileName != null && !nameMatches(path.name, params.fileName)) {
                     return@forEach
                 }
 
@@ -240,6 +245,11 @@ class SearchFilesTool(
 
         return results
     }
+
+    private fun nameMatches(
+        fileName: String,
+        query: String,
+    ): Boolean = UnicodeNames.comparisonKey(fileName).contains(UnicodeNames.comparisonKey(query), ignoreCase = true)
 
     private fun resolveAllowed(file: Path, resolver: BoundaryPathResolver): Path? =
         try {

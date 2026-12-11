@@ -1,6 +1,7 @@
 package io.whozoss.agentos.plugins.file
 
 import io.whozoss.agentos.sdk.util.SensitiveFileDetector
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -30,6 +31,10 @@ object SensitiveFilePatterns {
  * - Deny-list for sensitive file patterns
  * - Path traversal attack prevention
  * - Null byte and URL encoding rejection
+ *
+ * A segment not found byte-for-byte is looked up by Unicode equivalence (NFC, with U+202F and U+00A0
+ * folded to a space) among the entries of its parent: a unique match resolves to the real on-disk name,
+ * several matches are an error. Names on disk are never changed.
  *
  * @property rootPath The root directory for boundary enforcement
  * @property denyPatterns List of glob-style patterns to block (e.g., "*.key", ".env")
@@ -92,24 +97,34 @@ class BoundaryPathResolver(
         var canonicalCursor = rootCanonical
         var lexicalCursor = rootPath.absolute().normalize()
 
-        for ((idx, segment) in segments.withIndex()) {
+        for ((idx, requestedSegment) in segments.withIndex()) {
+            var segment = requestedSegment
             lexicalCursor = lexicalCursor.resolve(segment)
 
-            // Use lstat to detect symlinks without following them
-            val lstat =
-                try {
-                    Files.readAttributes(lexicalCursor, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-                } catch (e: NoSuchFileException) {
-                    // File doesn't exist
-                    if (createIntent) {
-                        // For create intent, append remaining segments to canonical cursor
-                        val missingSuffix = segments.drop(idx)
-                        canonicalCursor = missingSuffix.fold(canonicalCursor) { acc, s -> acc.resolve(s) }
-                        break
-                    } else {
-                        throw IllegalArgumentException("Path does not exist: $relativePath")
-                    }
+            // Use lstat to detect symlinks without following them. The exact lookup always comes first.
+            var lstat = readLinkAttributes(lexicalCursor)
+
+            // Not found byte-for-byte: look for a Unicode-equivalent entry among its siblings.
+            if (lstat == null) {
+                val realName = findEquivalentEntry(lexicalCursor.parent, segment, relativePath)
+                if (realName != null) {
+                    segment = realName
+                    lexicalCursor = lexicalCursor.parent.resolve(realName)
+                    lstat = readLinkAttributes(lexicalCursor)
                 }
+            }
+
+            if (lstat == null) {
+                // File doesn't exist
+                if (createIntent) {
+                    // For create intent, append remaining segments to canonical cursor
+                    val missingSuffix = segments.drop(idx)
+                    canonicalCursor = missingSuffix.fold(canonicalCursor) { acc, s -> acc.resolve(s) }
+                    break
+                } else {
+                    throw IllegalArgumentException("Path does not exist: $relativePath")
+                }
+            }
 
             // Handle symlinks: resolve and validate target
             if (lstat.isSymbolicLink) {
@@ -155,6 +170,49 @@ class BoundaryPathResolver(
         rootCanonical.relativize(canonicalCursor).forEach { validateSegment(it.pathString) }
 
         return canonicalCursor
+    }
+
+    private fun readLinkAttributes(path: Path): BasicFileAttributes? =
+        try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (e: NoSuchFileException) {
+            null
+        }
+
+    /**
+     * Find the entry of [parent] whose name is Unicode-equivalent to [segment] (see [UnicodeNames]).
+     *
+     * @return the real on-disk name of the unique equivalent entry, or null when there is none
+     * @throws IllegalArgumentException when several entries are equivalent to [segment]
+     */
+    private fun findEquivalentEntry(
+        parent: Path,
+        segment: String,
+        relativePath: String,
+    ): String? {
+        val key = UnicodeNames.comparisonKey(segment)
+        val matches =
+            try {
+                when {
+                    !Files.isDirectory(parent) -> emptyList()
+                    else ->
+                        Files.newDirectoryStream(parent).use { entries ->
+                            entries
+                                .map { it.fileName.toString() }
+                                .filter { UnicodeNames.comparisonKey(it) == key }
+                        }
+                }
+            } catch (e: IOException) {
+                emptyList()
+            }
+
+        return when {
+            matches.size > 1 ->
+                throw IllegalArgumentException(
+                    "Ambiguous path: several entries match '$segment' once Unicode-normalized ($relativePath)",
+                )
+            else -> matches.singleOrNull()
+        }
     }
 
     private fun validateSegment(name: String) {

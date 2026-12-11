@@ -4,6 +4,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createFile
@@ -470,5 +471,125 @@ class BoundaryPathResolverSpec : StringSpec() {
                 tempDir.toFile().deleteRecursively()
             }
         }
+
+        "NFC request resolves to the file stored under its NFD name without renaming it" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                val file = tempDir.resolve(NFD_NAME).createFile()
+
+                resolver.resolve(NFC_NAME, createIntent = false) shouldBe file.toRealPath()
+
+                Files.list(tempDir).use { entries -> entries.map { it.fileName.toString() }.toList() } shouldBe listOf(NFD_NAME)
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "regular space request resolves to a file named with a narrow no-break space" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                val file = tempDir.resolve("a\u202Fb.txt").createFile()
+
+                resolver.resolve("a b.txt", createIntent = false) shouldBe file.toRealPath()
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "NFC request resolves an intermediate directory stored under its NFD name" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                val dir = tempDir.resolve(NFD_DIR).also { Files.createDirectories(it) }
+                val file = dir.resolve("file.txt").createFile()
+
+                resolver.resolve("$NFC_DIR/file.txt", createIntent = false) shouldBe file.toRealPath()
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "several Unicode-equivalent entries are reported as ambiguous without leaking the root" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                tempDir.resolve("a\u202Fb.txt").createFile()
+                tempDir.resolve("a\u00A0b.txt").createFile()
+
+                val exception =
+                    shouldThrow<IllegalArgumentException> {
+                        resolver.resolve("a b.txt", createIntent = false)
+                    }
+
+                exception.message shouldContain "Ambiguous path"
+                exception.message shouldNotContain tempDir.toString()
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "exact match wins over Unicode-equivalent entries" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                val exact = tempDir.resolve("a b.txt").createFile()
+                tempDir.resolve("a\u202Fb.txt").createFile()
+
+                resolver.resolve("a b.txt", createIntent = false) shouldBe exact.toRealPath()
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "createIntent reuses an existing directory stored under its NFD name" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                val dir = tempDir.resolve(NFD_DIR).also { Files.createDirectories(it) }
+
+                val resolved = resolver.resolve("$NFC_DIR/new.txt", createIntent = true)
+
+                resolved shouldBe dir.toRealPath().resolve("new.txt")
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "deny-list still applies when the denied entry is reached through an equivalent spelling" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                tempDir.resolve("e\u0301.key").createFile()
+
+                shouldThrow<IllegalArgumentException> {
+                    resolver.resolve("\u00E9.key", createIntent = false)
+                }.message shouldContain "Access denied"
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "missing entry without any Unicode-equivalent sibling still reports a missing path" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                tempDir.resolve(NFD_NAME).createFile()
+
+                shouldThrow<IllegalArgumentException> {
+                    resolver.resolve("other-\u00E9.png", createIntent = false)
+                }.message shouldContain "Path does not exist"
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+    }
+
+    private companion object {
+        const val NFD_NAME = "Capture d\u2019e\u0301cran 2026-12-11 a\u0300 14.47.48.png"
+        const val NFC_NAME = "Capture d\u2019\u00E9cran 2026-12-11 \u00E0 14.47.48.png"
+        const val NFD_DIR = "e\u0301cran"
+        const val NFC_DIR = "\u00E9cran"
     }
 }

@@ -267,6 +267,25 @@ class ExchangeControllerMvcIntegrationSpec : StringSpec() {
                 .andExpect(jsonPath("$.scope").value("CASE"))
         }
 
+        "POST case file passes an NFD filename to the storage unchanged" {
+            val caseId = UUID.randomUUID()
+            stubCase(caseId)
+            val nfdName = "Capture d\u2019e\u0301cran 2026-12-11 a\u0300 14.47.48.png"
+            every { permissionService.hasPermission(userId, EntityType.CASE, caseId.toString(), Action.WRITE) } returns true
+            every { exchangeStorageService.isUploadAllowed(any()) } returns true
+            every { exchangeStorageService.writeNew(any(), nfdName, any(), ExchangeScope.CASE) } returns
+                entry(nfdName, ExchangeScope.CASE)
+
+            val file = MockMultipartFile("file", nfdName, "image/png", "data".toByteArray())
+
+            mockMvc.perform(multipart("/api/cases/$caseId/files").file(file))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.path").value(nfdName))
+
+            // the upload is never normalised: the storage receives the exact bytes the client sent
+            verify { exchangeStorageService.writeNew(any(), nfdName, any(), ExchangeScope.CASE) }
+        }
+
         "POST case file returns 409 when the target already exists" {
             val caseId = UUID.randomUUID()
             stubCase(caseId)
