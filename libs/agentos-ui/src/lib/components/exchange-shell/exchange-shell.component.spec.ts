@@ -1,10 +1,16 @@
 import { fakeAsync, TestBed, tick } from '@angular/core/testing'
 import { ActivatedRoute } from '@angular/router'
 import { By } from '@angular/platform-browser'
-import { ExchangeControllerService, ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
+import {
+  ExchangeControllerService,
+  ExchangeFileEntryScopeEnum,
+  PROJECT_SCOPE,
+  ProjectExchangeApiService,
+} from '@whoz-oss/agentos-api-client'
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs'
 import { CaseWorkspaceService } from '../../services/case-workspace.service'
 import { MAX_VIEWABLE_SIZE } from '../../services/exchange-content.utils'
+import { ProjectStateService } from '../../services/project-state.service'
 import {
   ExchangeStateService,
   MANIFEST_ERROR_COOLDOWN_MS,
@@ -2288,5 +2294,212 @@ describe('ExchangeShellComponent editing', () => {
       .componentInstance.selectionActionRequested.emit(action)
 
     expect(received).toHaveBeenCalledWith(action)
+  })
+
+  describe('project files section (#2121)', () => {
+    const projectListing = {
+      ...listing,
+      capability: 'READ_WRITE',
+      totalEntries: 1,
+      entries: [{ path: 'MEMORY.md', name: 'MEMORY.md', directory: false, size: 3, lastModified: '' }],
+    }
+
+    function setupWithProject() {
+      const projectApi = {
+        browse: jest.fn().mockReturnValue(of(projectListing)),
+        manifest: jest.fn().mockReturnValue(of({ files: [] })),
+        content: jest.fn().mockReturnValue(of({ content: 'memory' })),
+        download: jest.fn(),
+        upload: jest.fn().mockReturnValue(of({})),
+        createFolder: jest.fn(),
+        move: jest.fn(),
+        folderSummary: jest.fn(),
+        deleteFolder: jest.fn(),
+        deleteFile: jest.fn(),
+        updateContent: jest.fn(),
+      }
+      const route = new BehaviorSubject<Record<string, string>>({ ns: 'ns-1', case: 'c-1', project: 'p-1' })
+      const api = {
+        browseCaseFilesExchange: jest.fn().mockReturnValue(of(listing)),
+        browseNamespaceFilesExchange: jest.fn().mockReturnValue(of(listing)),
+        getCaseFilesManifestExchange: jest.fn().mockReturnValue(of({ files: [] })),
+        getNamespaceFilesManifestExchange: jest.fn().mockReturnValue(of({ files: [] })),
+        getCaseFileContentExchange: jest.fn().mockReturnValue(of({ content: 'body' })),
+        getNamespaceFileContentExchange: jest.fn().mockReturnValue(of({ content: 'body' })),
+      }
+      TestBed.configureTestingModule({
+        imports: [ExchangeShellComponent],
+        providers: [
+          { provide: ActivatedRoute, useValue: { queryParams: route } },
+          { provide: ExchangeControllerService, useValue: api },
+          { provide: ProjectExchangeApiService, useValue: projectApi },
+          { provide: CaseWorkspaceService, useValue: { watch: jest.fn(), enabled$: of(false) } },
+        ],
+      })
+      const fixture = TestBed.createComponent(ExchangeShellComponent)
+      fixture.componentRef.setInput('active', true)
+      fixture.detectChanges()
+      const state = TestBed.inject(ExchangeStateService)
+      return { fixture, state, projectApi, api }
+    }
+
+    it('shows no project section without a project in view', () => {
+      const { fixture } = setup()
+
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('[data-track="ExchangeDrawer-projectSection"]')
+      ).toBeNull()
+      fixture.destroy()
+    })
+
+    it('shows the files of the project in view, next to the case and namespace ones', () => {
+      const { fixture, state, projectApi } = setupWithProject()
+      state.selectProject('p-1')
+      fixture.detectChanges()
+      const host = fixture.nativeElement as HTMLElement
+
+      expect(projectApi.browse).toHaveBeenCalledWith('p-1', '', 0, undefined, 'NAME')
+      expect(host.querySelector('[data-track="ExchangeDrawer-projectSection"]')).not.toBeNull()
+      expect(host.querySelector('[data-track="ExchangeDrawer-caseSection"]')).not.toBeNull()
+      expect(host.querySelector('[data-track="ExchangeDrawer-namespaceSection"]')).not.toBeNull()
+      expect(host.textContent).toContain('MEMORY.md')
+      fixture.destroy()
+    })
+
+    describe('move a file to another place', () => {
+      const open = () => {
+        const ctx = setupWithProject()
+        const projects = TestBed.inject(ProjectStateService)
+        projects.projects.set([
+          { id: 'p-1', namespaceId: 'ns-1', name: 'Alpha', accessible: true, role: 'ADMIN' },
+          { id: 'p-2', namespaceId: 'ns-1', name: 'Beta', accessible: true, role: 'MEMBER' },
+        ])
+        projects.namespaceName.set('Acme')
+        ctx.state.selectProject('p-1')
+        ctx.fixture.detectChanges()
+        return { ...ctx, projects, shell: ctx.fixture.componentInstance as unknown as Record<string, any> }
+      }
+
+      it('is offered on the namespace files to a namespace admin only', () => {
+        const { projects, shell } = open()
+        expect(shell['canTransferNamespaceFiles']()).toBe(false)
+
+        projects.isNamespaceAdmin.set(true)
+
+        expect(shell['canTransferNamespaceFiles']()).toBe(true)
+      })
+
+      it('is offered on the project files to a namespace admin, or to an admin of that project', () => {
+        const { projects, shell } = open()
+        expect(shell['canTransferProjectFiles']()).toBe(true) // ADMIN of p-1
+
+        projects.projects.set([
+          { id: 'p-1', namespaceId: 'ns-1', name: 'Alpha', accessible: true, role: 'MEMBER' },
+        ] as never)
+        expect(shell['canTransferProjectFiles']()).toBe(false)
+
+        projects.isNamespaceAdmin.set(true)
+        expect(shell['canTransferProjectFiles']()).toBe(true)
+      })
+
+      it('opens the dialog on a project file, naming the project it is in', () => {
+        const { shell } = open()
+
+        shell['onTransferRequested']({ scope: PROJECT_SCOPE, path: 'MEMORY.md' })
+
+        expect(shell['fileToMove']()).toEqual({
+          from: { scope: 'PROJECT', ownerId: 'p-1', label: 'Project files · Alpha' },
+          path: 'MEMORY.md',
+        })
+      })
+
+      it('opens the dialog on a namespace file, naming the namespace', () => {
+        const { shell } = open()
+
+        shell['onTransferRequested']({ scope: NAMESPACE, path: 'docs/a.md' })
+
+        expect(shell['fileToMove']()).toEqual({
+          from: { scope: 'NAMESPACE', ownerId: 'ns-1', label: 'Namespace files · Acme' },
+          path: 'docs/a.md',
+        })
+      })
+
+      it('never opens it on a case file', () => {
+        const { shell } = open()
+
+        shell['onTransferRequested']({ scope: CASE, path: 'a.md' })
+
+        expect(shell['fileToMove']()).toBeNull()
+      })
+
+      it('offers a namespace admin the namespace files and the other projects, from a project file', () => {
+        const { projects, shell } = open()
+        projects.isNamespaceAdmin.set(true)
+        shell['onTransferRequested']({ scope: PROJECT_SCOPE, path: 'MEMORY.md' })
+
+        expect(
+          shell['moveFilePlaces']().map(
+            (place: { scope: string; ownerId: string }) => `${place.scope}:${place.ownerId}`
+          )
+        ).toEqual(['NAMESPACE:ns-1', 'PROJECT:p-2'])
+      })
+
+      it('reloads both places after a move, and closes the viewer on the file that moved', () => {
+        const { state, shell } = open()
+        const refreshProject = jest.spyOn(state, 'refreshProject')
+        const refreshNamespace = jest.spyOn(state, 'refreshNamespace')
+        shell['onTransferRequested']({ scope: PROJECT_SCOPE, path: 'MEMORY.md' })
+        shell['selectedFile'].set({ scope: PROJECT_SCOPE, path: 'MEMORY.md' })
+
+        shell['onFileMoved']({
+          from: shell['fileToMove']().from,
+          to: { scope: 'NAMESPACE', ownerId: 'ns-1', label: 'Namespace files' },
+          path: 'MEMORY.md',
+        })
+
+        expect(refreshProject).toHaveBeenCalled()
+        expect(refreshNamespace).toHaveBeenCalled()
+        expect(shell['fileToMove']()).toBeNull()
+        expect(shell['selectedFile']()).toBeNull()
+      })
+    })
+
+    it('hides the section when the server refuses the project', () => {
+      const { fixture, state, projectApi } = setupWithProject()
+      projectApi.browse.mockReturnValue(throwError(() => ({ status: 404 })))
+      state.selectProject('p-1')
+      fixture.detectChanges()
+
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('[data-track="ExchangeDrawer-projectSection"]')
+      ).toBeNull()
+      fixture.destroy()
+    })
+
+    it('browses into a project folder through the project calls only', () => {
+      const { fixture, state, projectApi, api } = setupWithProject()
+      state.selectProject('p-1')
+      fixture.detectChanges()
+      api.browseNamespaceFilesExchange.mockClear()
+
+      fixture.debugElement
+        .query(By.directive(ExchangeDrawerComponent))
+        .componentInstance.folderOpened.emit({ scope: PROJECT_SCOPE, path: 'docs' })
+
+      expect(projectApi.browse).toHaveBeenLastCalledWith('p-1', 'docs', 0, undefined, 'NAME')
+      expect(api.browseNamespaceFilesExchange).not.toHaveBeenCalled()
+      fixture.destroy()
+    })
+
+    it('uploads to the project, not the namespace', async () => {
+      const { fixture, state, projectApi } = setupWithProject()
+      state.selectProject('p-1')
+      fixture.detectChanges()
+
+      await fixture.componentInstance['onUpload']({ scope: PROJECT_SCOPE, files: [new File(['x'], 'a.md')] })
+
+      expect(projectApi.upload).toHaveBeenCalledWith('p-1', expect.any(File), undefined)
+      fixture.destroy()
+    })
   })
 })

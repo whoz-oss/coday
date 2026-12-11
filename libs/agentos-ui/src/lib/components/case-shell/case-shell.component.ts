@@ -14,10 +14,16 @@ import {
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
+import type { MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-client'
+import type { CaseWithProject } from '@whoz-oss/agentos-api-client'
 import { catchError, debounceTime, filter, map, merge, of, pairwise, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
+import { NewProjectDialogComponent } from '../new-project-dialog/new-project-dialog.component'
+import { MoveCaseDialogComponent } from '../move-case-dialog/move-case-dialog.component'
+import type { ProjectListAction } from './project-list/project-list.component'
 import { continueTargets } from '../continue-case-dialog/continue-case-targets'
 import { compareNamespaceNames, visibleNamespaces, NamespaceVisibility } from './namespace-visibility'
 import {
@@ -31,6 +37,8 @@ import {
 import { UserStateService } from '../../services/user-state.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { CaseListMode, CaseStateService } from '../../services/case-state.service'
+import { ProjectStateService } from '../../services/project-state.service'
+import { ExchangeStateService } from '../../services/exchange-state.service'
 import { GlobalStreamService } from '../../services/global-stream.service'
 import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
 import { ShellContextService } from '../../services/shell-context.service'
@@ -76,6 +84,8 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     CaseChatComponent,
     CaseHomeComponent,
     ContinueCaseDialogComponent,
+    NewProjectDialogComponent,
+    MoveCaseDialogComponent,
     ShellSidebarComponent,
     ShellTopbarMobileComponent,
     ShellCaseSwitcherMobileComponent,
@@ -95,6 +105,8 @@ export class CaseShellComponent {
   private readonly preferences = inject(USER_PREFERENCES_PORT)
   private readonly userState = inject(UserStateService)
   private readonly caseState = inject(CaseStateService)
+  protected readonly projectState = inject(ProjectStateService)
+  private readonly exchangeState = inject(ExchangeStateService)
   private readonly globalStream = inject(GlobalStreamService)
   protected readonly workspaceService = inject(CaseWorkspaceService)
   private readonly namespaceState = inject(NamespaceStateService)
@@ -177,15 +189,20 @@ export class CaseShellComponent {
   /** Global toggle for tool calls — visible by default and persisted in localStorage. */
   protected readonly showToolCalls = signal(localStorage.getItem(CaseShellComponent.SHOW_TOOL_CALLS_KEY) !== 'false')
 
-  /** Whether to show the namespace picker (admin or multiple namespaces) */
-  protected readonly showNsPicker = computed(() => this.isAdmin() || this.namespaces().length > 1)
+  /**
+   * Whether to show the namespace picker: an admin, several namespaces, or projects shared from a namespace the caller
+   * is not in (the menu is the only place they are listed).
+   */
+  protected readonly showNsPicker = computed(
+    () => this.isAdmin() || this.namespaces().length > 1 || this.sharedProjects().length > 0
+  )
 
   /**
    * "All at once": the user opted in, and there is a choice to make (same rule as the picker). The sidebar then has no
    * namespace picker: every namespace is a section listing its cases.
    */
   protected readonly allNamespacesMode = computed(
-    () => this.preferences.allNamespacesInSidebar() && this.showNsPicker()
+    () => this.preferences.allNamespacesInSidebar() && (this.isAdmin() || this.namespaces().length > 1)
   )
 
   /** Ids of the cases with an unread notification (their title is bold), and of the namespaces that have one. */
@@ -228,6 +245,16 @@ export class CaseShellComponent {
   )
   protected readonly parentCaseId = computed(() => this._parentCaseIdRaw() ?? null)
 
+  /** The project in view (`?project=`), null at namespace level. Kept by every navigation that stays in the project. */
+  private readonly _projectIdRaw = toSignal(this.route.queryParams.pipe(map((p) => (p['project'] as string) ?? null)))
+  protected readonly projectId = computed(() => this._projectIdRaw() ?? null)
+
+  /** Query params of a navigation inside the current place: the namespace, and the project when one is in view. */
+  private placeParams(): { ns: string | null; project?: string } {
+    const project = this.projectId()
+    return { ns: this.namespaceId(), ...(project ? { project } : {}) }
+  }
+
   /** True on the home composer of a top-level case: "New case" would navigate to the screen already shown. */
   protected readonly isOnNewCaseComposer = computed(() => !this.activeCaseId() && !this.parentCaseId())
 
@@ -246,6 +273,9 @@ export class CaseShellComponent {
    * Degrade to an empty list instead (the home composer still renders).
    */
   protected readonly namespaces = signal<NamespaceListItem[]>([])
+
+  /** The namespace list has answered (even with nothing): before it, an empty list says nothing about the caller. */
+  private readonly namespacesLoaded = signal(false)
 
   protected readonly selectedNamespace = signal<NamespaceListItem | null>(null)
 
@@ -293,6 +323,146 @@ export class CaseShellComponent {
 
   /** The case the "Continue in a new case…" dialog is open on, or null when it is closed. */
   protected readonly continueSourceId = signal<string | null>(null)
+
+  // ---------------------------------------------------------------------------
+  // Projects (#2121)
+  // ---------------------------------------------------------------------------
+
+  /** The "New project" dialog is open. */
+  protected readonly newProjectOpen = signal(false)
+
+  /** The root case the "Move to…" dialog is open on, or null when it is closed. */
+  protected readonly moveCaseId = signal<string | null>(null)
+  protected readonly moveCaseTitle = computed(() => {
+    const id = this.moveCaseId()
+    return id ? (this.cases().find((item) => item.id === id)?.title ?? '') : ''
+  })
+  protected readonly moveCaseProjectId = computed(() => {
+    const id = this.moveCaseId()
+    const found = id ? (this.cases().find((item) => item.id === id) as CaseWithProject | undefined) : undefined
+    return found?.projectId ?? null
+  })
+
+  /**
+   * Whether the rows of the case list offer "Move to…": an admin of the namespace, the only one the server lets move a
+   * case. A guest of a project (project-only mode) is none.
+   */
+  protected readonly canMoveCases = computed(() => !this.projectOnly() && this.canConfigureNamespace())
+
+  protected onMoveRequested(caseId: string): void {
+    if (this.canMoveCases()) this.moveCaseId.set(caseId)
+  }
+
+  protected onMobileMoveRequested(caseId: string): void {
+    this.mobileDrawerOpen.set(false)
+    this.onMoveRequested(caseId)
+  }
+
+  /**
+   * The case was moved: close the dialog, reload the list (the case left it, or entered it) and, when it is the one open,
+   * follow it to its new place so the files, the list and the composer follow too.
+   */
+  protected onCaseMoved(moved: CaseWithProject): void {
+    const movedId = this.moveCaseId()
+    this.moveCaseId.set(null)
+    this.caseState.reloadCurrent()
+    this.projectState.refresh()
+    const ns = this.namespaceId()
+    if (!ns || !movedId) return
+    const opened = this.activeCaseId()
+    // The open case, or one of its sub-cases, is in the tree that moved: it follows the move.
+    const followsMove =
+      opened !== null && (opened === movedId || this.isSelfOrDescendant(opened, movedId, this.cases()))
+    if (!followsMove) return
+    const project = moved.projectId ?? null
+    this.router.navigate(['/agentos/home'], {
+      queryParams: { ns, ...(project ? { project } : {}), case: opened },
+    })
+  }
+
+  /**
+   * Whether the sidebar offers the projects of the namespace: only for a caller who reads the namespace, which a
+   * guest of a project does not (the server answers 403/404 on the listing, and the sidebar has nothing to show).
+   */
+  protected readonly showProjects = computed(() => this.selectedNamespace() !== null)
+
+  /**
+   * Project-only mode (#2121): the namespace in the URL is one the caller does not belong to, but a project of it is
+   * theirs (a guest). Stands in for the namespace: its name comes from the project, and nothing of the namespace is
+   * read (no case list of the namespace, no namespace files, no projects listing).
+   */
+  private readonly projectOnlyNamespace = computed<NamespaceListItem | null>(() => {
+    if (!this.namespacesLoaded()) return null
+    const nsId = this.namespaceId()
+    if (!nsId || this.namespaces().some((namespace) => namespace.id === nsId)) return null
+    const mine = this.projectState.myProjects().find((project) => project.namespaceId === nsId)
+    if (!mine) return null
+    return {
+      id: nsId,
+      name: mine.namespaceName,
+      favorite: false,
+      personal: false,
+      role: NamespaceListItemRoleEnum.MEMBER,
+    }
+  })
+  protected readonly projectOnly = computed(() => this.projectOnlyNamespace() !== null)
+
+  /** The projects of the sidebar: the namespace's, or in project-only mode the caller's own in that namespace. */
+  protected readonly sidebarProjects = computed<ProjectListItem[]>(() => {
+    if (!this.projectOnly()) return this.projectState.projects()
+    const nsId = this.namespaceId()
+    return this.projectState
+      .myProjects()
+      .filter((project) => project.namespaceId === nsId)
+      .map((project) => ({
+        id: project.id,
+        namespaceId: project.namespaceId,
+        name: project.name,
+        description: project.description,
+        role: project.role,
+        accessible: true,
+      }))
+  })
+
+  /** The projects of the caller in namespaces they do not belong to: reachable only from the namespace menu. */
+  protected readonly sharedProjects = computed<MyProjectItem[]>(() => {
+    if (!this.namespacesLoaded()) return []
+    const known = new Set(this.namespaces().map((namespace) => namespace.id))
+    return this.projectState.myProjects().filter((project) => !known.has(project.namespaceId))
+  })
+
+  /** A "Shared projects" entry of the namespace menu: the project of a namespace the caller is a guest in. */
+  protected onSharedProjectSelected(project: MyProjectItem): void {
+    this.nsMenuOpen.set(false)
+    this.router.navigate(['/agentos/home'], { queryParams: { ns: project.namespaceId, project: project.id } })
+  }
+
+  /** A click in the "Projects" group of the sidebar: navigation stays in the namespace, the project is a query param. */
+  protected onProjectAction(action: ProjectListAction): void {
+    const ns = this.namespaceId()
+    if (!ns) return
+    switch (action.kind) {
+      case 'select':
+        this.router.navigate(['/agentos/home'], { queryParams: { ns, project: action.projectId } })
+        return
+      case 'namespace':
+        this.router.navigate(['/agentos/home'], { queryParams: { ns } })
+        return
+      case 'create':
+        this.newProjectOpen.set(true)
+        return
+      case 'configure':
+        void this.router.navigate(['/agentos/projects', action.projectId])
+        return
+    }
+  }
+
+  /** The project was created: close the dialog and open it, its creator being its admin. */
+  protected onProjectCreated(project: { id: string }): void {
+    this.newProjectOpen.set(false)
+    const ns = this.namespaceId()
+    if (ns) this.router.navigate(['/agentos/home'], { queryParams: { ns, project: project.id } })
+  }
 
   // ---------------------------------------------------------------------------
   // Namespace sections ("All at once")
@@ -433,6 +603,13 @@ export class CaseShellComponent {
   /** The case id whose namespace is being (or was) looked up: it is looked up once, whatever the effect re-runs. */
   private resolvingCaseId: string | null = null
 
+  /**
+   * The project of the case a link opened (`?case=<uuid>`, with or without `project`): looked up once per case id when
+   * the held list does not know it. `projectId` is null for a namespace-level case.
+   */
+  private readonly caseProjectLookup = signal<{ caseId: string; projectId: string | null } | null>(null)
+  private resolvingProjectCaseId: string | null = null
+
   constructor() {
     this.namespaceController
       .listAllNamespace()
@@ -443,7 +620,10 @@ export class CaseShellComponent {
         }),
         takeUntilDestroyed(this.destroyRef)
       )
-      .subscribe((list) => this.namespaces.set(list))
+      .subscribe((list) => {
+        this.namespaces.set(list)
+        this.namespacesLoaded.set(true)
+      })
 
     // Leaving the offered case spends the offer, so that coming back to it (Back included) shows nothing. Only a
     // departure FROM that case counts: the navigation that arrives on it, from the source case, keeps the offer.
@@ -458,7 +638,8 @@ export class CaseShellComponent {
 
     effect((cleanup) => {
       const namespaceId = this.selectedNamespace()?.id
-      if (!namespaceId) return
+      // A namespace the caller only reaches through a project has nothing to watch: they read none of it.
+      if (!namespaceId || this.projectOnly()) return
       const sub = this.workspaceService.watchNamespace(namespaceId).subscribe()
       cleanup(() => sub.unsubscribe())
     })
@@ -499,13 +680,16 @@ export class CaseShellComponent {
           return
         }
       }
-      if (!nsList.length) return
+      const standIn = this.projectOnlyNamespace()
+      if (!nsList.length && !(nsId && standIn)) return
       this.shellContext.rememberNamespaceNames(nsList)
       const defaultNamespace = nsList.find((ns) => ns.personal) ?? [...nsList].sort(compareNamespaceNames)[0]
 
       if (nsId) {
         const found = nsList.find((ns) => ns.id === nsId)
-        const next = found ?? defaultNamespace ?? null
+        // Project-only: the namespace of the URL is the stand-in, never the default one (the caller would then read the
+        // cases of a namespace they asked nothing about, under the project of another).
+        const next = found ?? standIn ?? defaultNamespace ?? null
         // Keep the current object when the namespace did not change: a star patches the list, and a new object here
         // would restart the effects that follow the selected namespace (the workspace watch).
         this.selectedNamespace.update((current) => (current?.id === next?.id ? current : next))
@@ -527,6 +711,81 @@ export class CaseShellComponent {
       }
     })
 
+    // The project in view (#2121): selected from `?project=`, with the caller's rights on it. The projects of the
+    // namespace in view are listed for the sidebar, and the caller's own projects once (the entry point of the guests).
+    this.projectState.loadMine()
+    // What the file drawer needs to offer "Move to another place…": whether the caller administers the namespace, and its name.
+    effect(() => {
+      const admin = this.canMoveCases()
+      const name = this.selectedNamespace()?.name ?? null
+      untracked(() => {
+        this.projectState.isNamespaceAdmin.set(admin)
+        this.projectState.namespaceName.set(name)
+      })
+    })
+    effect(() => {
+      const projectId = this.projectId()
+      untracked(() => {
+        this.projectState.select(projectId)
+        // The project files, the third scope of the file drawer, follow the same URL.
+        this.exchangeState.selectProject(projectId)
+      })
+    })
+    // Leaving the shell leaves the project: the drawer of another page must not show its files.
+    this.destroyRef.onDestroy(() => this.exchangeState.selectProject(null))
+    effect(() => {
+      const nsId = this.namespaceId()
+      // A guest has no namespace to list: their projects come from `myProjects`.
+      if (nsId && this.namespacesLoaded() && !this.projectOnly()) untracked(() => this.projectState.loadProjects(nsId))
+    })
+
+    // Project-only mode with no project in the URL: the namespace level is not theirs, so the first project of that
+    // namespace opens instead of a namespace-level list the server would refuse.
+    effect(() => {
+      const nsId = this.namespaceId()
+      if (!nsId || !this.projectOnly() || this.projectId()) return
+      const first = this.sidebarProjects()[0]
+      if (first) {
+        untracked(() =>
+          this.router.navigate(['/agentos/home'], { queryParams: { ns: nsId, project: first.id }, replaceUrl: true })
+        )
+      }
+    })
+
+    // A link that opens a case without saying which project it is in (`?case=<uuid>`), or with another one, is given
+    // the project of that case: the files, the list and the composer then follow the case. A case the held list knows is
+    // not asked for; one it does not know is looked up once. A lookup that fails changes nothing.
+    effect(() => {
+      const caseId = this.activeCaseId()
+      const nsId = this.namespaceId()
+      if (!caseId || !nsId) return
+      // The held list only answers when it is the one of the place the URL names: during a switch it still holds the
+      // previous place's cases, whose projects say nothing about this URL (a case just moved would flip it back).
+      const listIsOfThisPlace =
+        this.caseState.listedNamespaceId() === nsId && (this.caseState.listedProjectId() ?? null) === this.projectId()
+      const known = listIsOfThisPlace
+        ? (this.cases().find((item) => item.id === caseId) as CaseWithProject | undefined)
+        : undefined
+      const lookup = this.caseProjectLookup()
+      const answered = known ? { projectId: known.projectId ?? null } : lookup?.caseId === caseId ? lookup : null
+      if (!answered) {
+        if (this.resolvingProjectCaseId !== caseId) {
+          this.resolvingProjectCaseId = caseId
+          untracked(() => this.lookUpProjectOf(caseId))
+        }
+        return
+      }
+      if (answered.projectId !== this.projectId()) {
+        const project = answered.projectId
+        untracked(() =>
+          this.router.navigate(['/agentos/home'], {
+            queryParams: { ns: nsId, ...(project ? { project } : {}), case: caseId },
+            replaceUrl: true,
+          })
+        )
+      }
+    })
+
     // Load the list, then watch the invalidations of this namespace. They ride the aggregated
     // stream, which one tab holds for the whole browser: a stream per namespace and per tab spent
     // a connection out of the six a browser grants per origin (#1616).
@@ -534,8 +793,13 @@ export class CaseShellComponent {
     effect((cleanup) => {
       const nsId = this.namespaceId()
       if (!nsId) return
+      // A caller who only reaches the namespace through a project has no namespace-level list to load: the project one
+      // is theirs, and with no project in the URL there is nothing yet (the effect above opens their first project).
+      // Until the namespace list answers, nothing is known about the caller, so nothing is asked either.
+      const projectId = this.projectId()
+      if (this.projectOnly() && !projectId) return
 
-      this.caseState.loadCases(nsId)
+      this.caseState.loadCases(nsId, projectId)
       // Reload on this namespace's invalidations, and on every (re)connection of the stream:
       // nothing is replayed on it, so an invalidation published while it was down would be lost
       // and the list would stay stale until a namespace switch or a page reload.
@@ -626,6 +890,16 @@ export class CaseShellComponent {
       .resolveCaseNamespace(caseId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((namespaceId) => this.caseNamespaceLookup.set({ caseId, namespaceId }))
+  }
+
+  /** Asks which project a case belongs to, once, and hands the answer to the effect that rewrites the URL. */
+  private lookUpProjectOf(caseId: string): void {
+    this.caseState
+      .resolveCaseProject(caseId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((answer) => {
+        if (answer) this.caseProjectLookup.set({ caseId, projectId: answer.projectId })
+      })
   }
 
   protected onNamespaceSelected(ns: NamespaceListItem): void {
@@ -762,6 +1036,10 @@ export class CaseShellComponent {
             .subscribe(failed('stop the case'))
         }
         return
+      case 'move-case':
+        // Only the active namespace offers it: the dialog reads its cases and its projects.
+        if (isActive) this.onMoveRequested(action.caseId)
+        return
     }
   }
 
@@ -777,20 +1055,20 @@ export class CaseShellComponent {
 
   protected onCaseSelected(caseId: string): void {
     this.router.navigate(['/agentos/home'], {
-      queryParams: { ns: this.namespaceId(), case: caseId },
+      queryParams: { ...this.placeParams(), case: caseId },
     })
   }
 
   protected onCreateRequested(): void {
     this.router.navigate(['/agentos/home'], {
-      queryParams: { ns: this.namespaceId() },
+      queryParams: this.placeParams(),
     })
   }
 
   protected onSubCaseCreateRequested(parentCaseId: string): void {
     this.mobileDrawerOpen.set(false)
     this.router.navigate(['/agentos/home'], {
-      queryParams: { ns: this.namespaceId(), parentCase: parentCaseId },
+      queryParams: { ...this.placeParams(), parentCase: parentCaseId },
     })
   }
 
@@ -803,7 +1081,7 @@ export class CaseShellComponent {
       .subscribe({
         next: () => {
           if (openCaseGoesAway) {
-            this.router.navigate(['/agentos/home'], { queryParams: { ns: this.namespaceId() } })
+            this.router.navigate(['/agentos/home'], { queryParams: this.placeParams() })
           }
         },
         error: (err) => {
@@ -914,7 +1192,7 @@ export class CaseShellComponent {
 
   protected navigateHome(): void {
     const nsId = this.namespaceId()
-    this.router.navigate(['/agentos/home'], nsId ? { queryParams: { ns: nsId } } : {})
+    this.router.navigate(['/agentos/home'], nsId ? { queryParams: this.placeParams() } : {})
   }
 
   protected collapseSidebar(): void {
@@ -993,7 +1271,13 @@ export class CaseShellComponent {
 
   /** Actions of the namespace sections of the mobile drawer ('All at once'): the ones that navigate close the drawer. */
   protected onMobileSectionAction(action: NamespaceSectionAction): void {
-    const navigating: NamespaceSectionAction['kind'][] = ['select-case', 'create', 'create-sub-case', 'configure']
+    const navigating: NamespaceSectionAction['kind'][] = [
+      'select-case',
+      'create',
+      'create-sub-case',
+      'configure',
+      'move-case',
+    ]
     if (navigating.includes(action.kind)) this.mobileDrawerOpen.set(false)
     this.onSectionAction(action)
   }

@@ -358,6 +358,146 @@ interface PermissionNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
         @Param("checkPlatform") checkPlatform: Boolean,
     ): List<String>
 
+    // ---------------------------------------------------------------------------------------------
+    // Project-aware rules of a Case (silo). `Case` and `Project` are written literally: they are
+    // constants, not parameters (see the security invariant above). A case whose projectId is null is
+    // a namespace-level case and follows the historical rule, unchanged.
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * A direct [:ADMIN] edge on the case that still counts: the case is at namespace level, or the user still holds a
+     * relation on the project of the case. A direct edge grants nothing to someone removed from the project.
+     */
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})-[r:ADMIN]->(c:Case {id: $caseId})
+        WHERE c.projectId IS NULL OR EXISTS { MATCH (u)-[:ADMIN|MEMBER]->(:Project {id: c.projectId}) }
+        RETURN COUNT(r) > 0
+    """,
+    )
+    fun hasDirectCaseAdminInSilo(
+        @Param("userId") userId: String,
+        @Param("caseId") caseId: String,
+    ): Boolean
+
+    /** Same as [hasDirectCaseAdminInSilo] for a direct [:ADMIN] or [:MEMBER] edge (READ). */
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})-[r:ADMIN|MEMBER]->(c:Case {id: $caseId})
+        WHERE c.projectId IS NULL OR EXISTS { MATCH (u)-[:ADMIN|MEMBER]->(:Project {id: c.projectId}) }
+        RETURN COUNT(r) > 0
+    """,
+    )
+    fun hasDirectCaseMemberInSilo(
+        @Param("userId") userId: String,
+        @Param("caseId") caseId: String,
+    ): Boolean
+
+    /** The user is ADMIN of the project of the case: WRITE on every case of the project. False for a namespace-level case. */
+    @Query(
+        $$"""
+        MATCH (c:Case {id: $caseId}) WHERE c.projectId IS NOT NULL
+        MATCH (:User {id: $userId})-[:ADMIN]->(p:Project {id: c.projectId})
+        RETURN COUNT(p) > 0
+    """,
+    )
+    fun hasCaseAccessViaProjectAdmin(
+        @Param("userId") userId: String,
+        @Param("caseId") caseId: String,
+    ): Boolean
+
+    /** The user is ADMIN or MEMBER of the project of the case: READ on every case of the project. False for a namespace-level case. */
+    @Query(
+        $$"""
+        MATCH (c:Case {id: $caseId}) WHERE c.projectId IS NOT NULL
+        MATCH (:User {id: $userId})-[:ADMIN|MEMBER]->(p:Project {id: c.projectId})
+        RETURN COUNT(p) > 0
+    """,
+    )
+    fun hasCaseAccessViaProjectMember(
+        @Param("userId") userId: String,
+        @Param("caseId") caseId: String,
+    ): Boolean
+
+    /**
+     * Batch READ filter of cases. Namespace-level cases keep today's rule (direct ADMIN or namespace ADMIN, see
+     * [filterIdsWhereUserIsAdmin]); a project case is readable by a namespace ADMIN or by a relation on its project.
+     */
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})
+        MATCH (e:Case)
+        WHERE e.id IN $ids
+          AND (e.removed IS NULL OR e.removed = false)
+          AND (
+            (e.projectId IS NULL AND (
+              EXISTS { (u)-[:ADMIN]->(e) }
+              OR EXISTS { (e)-[:BELONGS_TO]->(:Namespace)<-[:ADMIN]-(u) }
+            ))
+            OR (e.projectId IS NOT NULL AND (
+              EXISTS { (e)-[:BELONGS_TO]->(:Namespace)<-[:ADMIN]-(u) }
+              OR EXISTS { MATCH (u)-[:ADMIN|MEMBER]->(:Project {id: e.projectId}) }
+            ))
+          )
+        RETURN e.id
+    """,
+    )
+    fun filterCaseIdsReadable(
+        @Param("userId") userId: String,
+        @Param("ids") ids: Collection<String>,
+    ): List<String>
+
+    /**
+     * Batch WRITE filter of cases. Namespace-level cases keep today's rule; a project case is writable by a namespace
+     * ADMIN, a project ADMIN, or a direct case ADMIN who still holds a relation on the project.
+     */
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})
+        MATCH (e:Case)
+        WHERE e.id IN $ids
+          AND (e.removed IS NULL OR e.removed = false)
+          AND (
+            (e.projectId IS NULL AND (
+              EXISTS { (u)-[:ADMIN]->(e) }
+              OR EXISTS { (e)-[:BELONGS_TO]->(:Namespace)<-[:ADMIN]-(u) }
+            ))
+            OR (e.projectId IS NOT NULL AND (
+              EXISTS { (e)-[:BELONGS_TO]->(:Namespace)<-[:ADMIN]-(u) }
+              OR EXISTS { MATCH (u)-[:ADMIN]->(:Project {id: e.projectId}) }
+              OR (
+                EXISTS { (u)-[:ADMIN]->(e) }
+                AND EXISTS { MATCH (u)-[:ADMIN|MEMBER]->(:Project {id: e.projectId}) }
+              )
+            ))
+          )
+        RETURN e.id
+    """,
+    )
+    fun filterCaseIdsWritable(
+        @Param("userId") userId: String,
+        @Param("ids") ids: Collection<String>,
+    ): List<String>
+
+    /** Batch READ filter of projects: a direct relation, or ADMIN of the namespace. A namespace MEMBER sees nothing. */
+    @Query(
+        $$"""
+        MATCH (u:User {id: $userId})
+        MATCH (p:Project)
+        WHERE p.id IN $ids
+          AND (p.removed IS NULL OR p.removed = false)
+          AND (
+            EXISTS { (u)-[:ADMIN|MEMBER]->(p) }
+            OR EXISTS { (p)-[:BELONGS_TO]->(:Namespace)<-[:ADMIN]-(u) }
+          )
+        RETURN p.id
+    """,
+    )
+    fun filterReadableProjectIds(
+        @Param("userId") userId: String,
+        @Param("ids") ids: Collection<String>,
+    ): List<String>
+
     /**
      * Batch-sets the ADMIN role on users of an entity. The [:ADMIN] edge replaces any
      * [:MEMBER] edge — a user holds a single permission relation per entity

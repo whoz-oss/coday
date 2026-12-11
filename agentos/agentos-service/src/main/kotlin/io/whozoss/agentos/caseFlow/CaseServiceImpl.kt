@@ -230,7 +230,7 @@ class CaseServiceImpl(
         entity: Case,
         worktree: Boolean?,
     ): Case {
-        entity.parentCaseId?.let { requireValidParent(it, entity.namespaceId) }
+        val parent = entity.parentCaseId?.let { requireValidParent(it, entity.namespaceId) }
         requireKnownModel(entity.namespaceId, entity.modelName)
         // Materialise runCostThreshold at creation time from the resolution chain:
         // Case (caller-supplied) ?: Namespace.runCostThreshold ?: platform default.
@@ -248,7 +248,7 @@ class CaseServiceImpl(
                     null
                 }
         val caseToSave =
-            entity.copy(runCostThreshold = resolvedThreshold)
+            entity.copy(runCostThreshold = resolvedThreshold, projectId = inheritedProjectId(entity, parent))
 
         val saved = saveNewCase(caseToSave)
         // The [:PARENT_OF] edge lets countAncestorDepth walk the chain. It is written in this
@@ -272,11 +272,26 @@ class CaseServiceImpl(
             throw ConflictException("Duplicate entity id: ${case.id}", e)
         }
 
+    /**
+     * A sub-case belongs to the project of its parent, always: a different project given with the sub-case is refused.
+     * A root case keeps the project it is created with (the caller has checked the right to create in it).
+     */
+    private fun inheritedProjectId(
+        entity: Case,
+        parent: Case?,
+    ): UUID? =
+        when {
+            parent == null -> entity.projectId
+            entity.projectId != null && entity.projectId != parent.projectId ->
+                throw BadRequestException("A sub-case belongs to the project of its parent case")
+            else -> parent.projectId
+        }
+
     /** A sub-case needs an existing parent in its namespace, below the depth limit, that still accepts input. */
     private fun requireValidParent(
         parentId: UUID,
         namespaceId: UUID,
-    ) {
+    ): Case {
         // A soft-deleted parent does not exist for this purpose (getById would include it).
         val parent = findById(parentId) ?: throw ResourceNotFoundException("Parent case not found: $parentId")
         if (caseRepository.countAncestorDepth(parentId) >= MAX_DELEGATION_DEPTH) {
@@ -286,6 +301,7 @@ class CaseServiceImpl(
             throw BadRequestException("A sub-case must belong to its parent's namespace")
         }
         caseLaunchGate?.requireAccepting(parentId)
+        return parent
     }
 
     override fun update(entity: Case): Case {
@@ -367,6 +383,8 @@ class CaseServiceImpl(
     ): List<Case> = caseRepository.findByIds(ids, withRemoved)
 
     override fun findByParent(parentId: UUID): List<Case> = caseRepository.findByParent(parentId)
+
+    override fun findByProject(projectId: UUID): List<Case> = caseRepository.findByProject(projectId)
 
     override fun findAccessibleByUserInNamespace(
         userId: UUID,
@@ -1112,6 +1130,7 @@ class CaseServiceImpl(
                 // Read at every agent run, so a change applies from the next run on, never during one.
                 reasoningEffort = storedCase?.reasoningEffort,
                 modelName = storedCase?.modelName,
+                projectId = storedCase?.projectId,
             )
         // Resolve the agent before registering so resolution failures cannot leave a live cost session.
         val agentResolutionStartedAtNanos = if (logger.isDebugEnabled) System.nanoTime() else 0L

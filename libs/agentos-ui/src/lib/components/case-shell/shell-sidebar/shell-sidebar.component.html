@@ -89,7 +89,9 @@
                     [namespaces]="namespaces()"
                     [selectedId]="selectedNamespace()?.id ?? null"
                     [selectedName]="selectedNamespace()?.name ?? null"
+                    [sharedProjects]="sharedProjects()"
                     (namespaceSelected)="namespaceSelected.emit($event)"
+                    (projectSelected)="sharedProjectSelected.emit($event)"
                     (starToggled)="namespaceStarToggled.emit($event)"
                     (closeRequested)="nsMenuToggled.emit()"
                   />
@@ -189,7 +191,17 @@
     </div>
 
     <!-- Case list -->
-    @if (canSwitchListMode() && !allNamespaces()) {
+    @if (showProjects() && !allNamespaces()) {
+      <agentos-project-list
+        [projects]="projects()"
+        [selectedProjectId]="selectedProjectId()"
+        [canAdministerSelected]="canAdministerProject()"
+        [canCreate]="!projectOnly()"
+        [namespaceRow]="!projectOnly()"
+        (action)="projectAction.emit($event)"
+      />
+    }
+    @if (canSwitchListMode() && !allNamespaces() && !selectedProjectId()) {
       <div class="shell-sidebar__list-mode" [attr.title]="listModeHint">
         <ds-segmented
           [label]="listModeHint"
@@ -210,6 +222,7 @@
           [searching]="searching()"
           [hiddenNamespaces]="hiddenNamespaces()"
           [canShowLess]="canShowLessNamespaces()"
+          [canMoveCases]="canMoveCases()"
           (action)="sectionAction.emit($event)"
           (showAllToggled)="namespaceListToggled.emit()"
         />
@@ -221,11 +234,13 @@
           [compact]="false"
           [filterQuery]="caseFilter()"
           [unreadCaseIds]="unreadCaseIds()"
+          [canMoveCases]="canMoveCases()"
           (caseSelected)="caseSelected.emit($event)"
           (createRequested)="createRequested.emit()"
           (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
           (deleteRequested)="deleteRequested.emit($event)"
           (killRequested)="killRequested.emit($event)"
+          (moveRequested)="moveRequested.emit($event)"
           (starToggled)="starToggled.emit($event)"
           (renameRequested)="renameRequested.emit($event)"
         />
@@ -339,7 +354,9 @@
             [selectedName]="selectedNamespace()?.name ?? null"
             [canConfigure]="canConfigureNamespace()"
             [showConfigureEntry]="true"
+            [sharedProjects]="sharedProjects()"
             (namespaceSelected)="onCompactNsSelected($event)"
+            (projectSelected)="sharedProjectSelected.emit($event)"
             (starToggled)="namespaceStarToggled.emit($event)"
             (configureRequested)="onCompactConfigureNamespace()"
             (closeRequested)="closeCompactNsMenu()"

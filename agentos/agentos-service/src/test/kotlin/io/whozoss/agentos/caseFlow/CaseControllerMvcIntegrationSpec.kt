@@ -12,6 +12,8 @@ import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
 import io.whozoss.agentos.permissions.PermissionNodeNeo4jRepository
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
+import io.whozoss.agentos.project.Project
+import io.whozoss.agentos.project.ProjectService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.CaseStatusEvent
@@ -66,6 +68,24 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
     @Autowired lateinit var permissionNodeRepository: PermissionNodeNeo4jRepository
     @Autowired lateinit var aiProviderService: AiProviderService
     @Autowired lateinit var aiModelService: AiModelService
+    @Autowired lateinit var projectService: ProjectService
+
+    /** A project of [namespaceId], created through the service: the super-admin caller reads it and contributes. */
+    private fun newProject(namespaceId: UUID, name: String): UUID =
+        projectService.create(Project(namespaceId = namespaceId, name = name, description = null)).id
+
+    /** POSTs a case, in [projectId] when given, and returns its id. */
+    private fun postCase(namespaceId: UUID, title: String, projectId: UUID? = null): UUID {
+        val project = projectId?.let { """, "projectId": "$it" """ } ?: ""
+        val body = mockMvc.perform(
+            post("/api/cases")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{ "namespaceId": "$namespaceId", "title": "$title"$project }"""),
+        )
+            .andExpect(status().isCreated)
+            .andReturn().response.contentAsString
+        return UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(body)!!.groupValues[1])
+    }
 
     /** A model of [namespaceId] that [alias] resolves to, as the case-level model override needs. */
     private fun createModel(namespaceId: UUID, alias: String) {
@@ -214,6 +234,187 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("""{ "title": "no namespace" }""")
             ).andExpect(status().isBadRequest)
+        }
+
+        // -------------------------------------------------------------------------
+        // Projects (#2121): a case belongs to a namespace, and optionally to one of its projects
+        // -------------------------------------------------------------------------
+
+        "POST /api/cases with a projectId creates the case in that project" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-create"))
+            val projectId = newProject(ns.id, "Alpha")
+
+            mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}", "title": "in a project", "projectId": "$projectId" }""")
+            )
+                .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.projectId").value(projectId.toString()))
+                .andExpect(jsonPath("$.namespaceId").value(ns.id.toString()))
+        }
+
+        "POST /api/cases without a projectId creates a namespace-level case, with a null projectId" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-none"))
+
+            mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}", "title": "plain" }""")
+            )
+                .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.projectId").doesNotExist())
+        }
+
+        "POST /api/cases returns 404 for a project that does not exist" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-unknown"))
+
+            mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}", "projectId": "${UUID.randomUUID()}" }""")
+            ).andExpect(status().isNotFound)
+        }
+
+        "POST /api/cases returns 400 for a project of another namespace" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-ns-a"))
+            val other = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-ns-b"))
+            val foreignProject = newProject(other.id, "Foreign")
+
+            mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}", "projectId": "$foreignProject" }""")
+            ).andExpect(status().isBadRequest)
+        }
+
+        "GET /api/cases/by-project lists every case of the project, and none of the namespace level or of another project" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-list"))
+            val alpha = newProject(ns.id, "Alpha")
+            val beta = newProject(ns.id, "Beta")
+            val inAlpha = postCase(ns.id, "in alpha", alpha)
+            postCase(ns.id, "in beta", beta)
+            postCase(ns.id, "plain")
+
+            val body = mockMvc.perform(get("/api/cases/by-project/$alpha"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(inAlpha.toString()))
+                .andExpect(jsonPath("$[0].projectId").value(alpha.toString()))
+                .andReturn().response.contentAsString
+
+            body.contains("in beta") shouldBe false
+            body.contains("plain") shouldBe false
+        }
+
+        "GET /api/cases/by-project lists nothing for a project that does not exist" {
+            // The caller is a super-admin here, who passes the Project READ gate; that a caller with no relation gets
+            // 404 (@HideOnAccessDenied) is covered by ProjectCasePermissionsSpec and the unit specs of the policy.
+            mockMvc.perform(get("/api/cases/by-project/${UUID.randomUUID()}"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.length()").value(0))
+        }
+
+        "the namespace-level listings leave out the cases of a project" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-excluded"))
+            val project = newProject(ns.id, "Alpha")
+            postCase(ns.id, "visible at namespace level")
+            postCase(ns.id, "hidden in the project", project)
+
+            for (route in listOf("/api/cases/by-parentId/${ns.id}", "/api/cases/by-parentId/${ns.id}/mine")) {
+                val body = mockMvc.perform(get(route)).andExpect(status().isOk).andReturn().response.contentAsString
+                body.contains("visible at namespace level") shouldBe true
+                body.contains("hidden in the project") shouldBe false
+            }
+        }
+
+        "a sub-case takes the project of its parent" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-sub"))
+            val project = newProject(ns.id, "Alpha")
+            val parent = postCase(ns.id, "parent", project)
+
+            mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}", "title": "child", "parentCaseId": "$parent" }""")
+            )
+                .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.projectId").value(project.toString()))
+        }
+
+        "POST /api/cases/{id}/move puts a root case in a project, with its sub-cases, and back to the namespace level" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-move"))
+            val project = newProject(ns.id, "Alpha")
+            val root = postCase(ns.id, "root")
+            val child = UUID.fromString(
+                Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(
+                    mockMvc.perform(
+                        post("/api/cases")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""{ "namespaceId": "${ns.id}", "title": "child", "parentCaseId": "$root" }""")
+                    ).andReturn().response.contentAsString,
+                )!!.groupValues[1],
+            )
+
+            mockMvc.perform(
+                post("/api/cases/$root/move").contentType(MediaType.APPLICATION_JSON).content("""{ "targetProjectId": "$project" }""")
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.projectId").value(project.toString()))
+            mockMvc.perform(get("/api/cases/by-project/$project"))
+                .andExpect(jsonPath("$.length()").value(2))
+            mockMvc.perform(get("/api/cases/$child")).andExpect(jsonPath("$.projectId").value(project.toString()))
+
+            mockMvc.perform(
+                post("/api/cases/$root/move").contentType(MediaType.APPLICATION_JSON).content("""{ "targetProjectId": null }""")
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.projectId").doesNotExist())
+            mockMvc.perform(get("/api/cases/by-project/$project")).andExpect(jsonPath("$.length()").value(0))
+        }
+
+        "POST /api/cases/{id}/move refuses a sub-case: its root is what moves" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-move-sub"))
+            val project = newProject(ns.id, "Alpha")
+            val root = postCase(ns.id, "root")
+            val childBody = mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "namespaceId": "${ns.id}", "title": "child", "parentCaseId": "$root" }""")
+            ).andReturn().response.contentAsString
+            val child = Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(childBody)!!.groupValues[1]
+
+            mockMvc.perform(
+                post("/api/cases/$child/move").contentType(MediaType.APPLICATION_JSON).content("""{ "targetProjectId": "$project" }""")
+            ).andExpect(status().isBadRequest)
+        }
+
+        "POST /api/cases/{id}/move returns 400 for a project of another namespace, and for the place the case is in" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-move-bad"))
+            val other = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-move-other"))
+            val foreign = newProject(other.id, "Foreign")
+            val root = postCase(ns.id, "root")
+
+            mockMvc.perform(
+                post("/api/cases/$root/move").contentType(MediaType.APPLICATION_JSON).content("""{ "targetProjectId": "$foreign" }""")
+            ).andExpect(status().isBadRequest)
+            mockMvc.perform(
+                post("/api/cases/$root/move").contentType(MediaType.APPLICATION_JSON).content("""{ "targetProjectId": null }""")
+            ).andExpect(status().isBadRequest)
+        }
+
+        "POST /api/cases/{id}/move/preview changes nothing and says where the case would go" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "project-case-preview"))
+            val project = newProject(ns.id, "Alpha")
+            val root = postCase(ns.id, "root")
+
+            mockMvc.perform(
+                post("/api/cases/$root/move/preview").contentType(MediaType.APPLICATION_JSON).content("""{ "targetProjectId": "$project" }""")
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.targetProjectId").value(project.toString()))
+                .andExpect(jsonPath("$.warnings").isArray)
+            mockMvc.perform(get("/api/cases/by-project/$project")).andExpect(jsonPath("$.length()").value(0))
         }
 
         "POST /api/cases with a valid namespaceId returns 201 (super-admin path)" {

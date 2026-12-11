@@ -122,7 +122,9 @@
             [namespaces]="namespaces()"
             [selectedId]="selectedNamespace()?.id ?? null"
             [selectedName]="selectedNamespace()?.name ?? null"
+            [sharedProjects]="sharedProjects()"
             (namespaceSelected)="namespaceSelected.emit($event)"
+            (projectSelected)="sharedProjectSelected.emit($event)"
             (starToggled)="namespaceStarToggled.emit($event)"
             (closeRequested)="closeMenu()"
           />

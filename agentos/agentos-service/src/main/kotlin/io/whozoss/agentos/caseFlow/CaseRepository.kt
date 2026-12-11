@@ -50,6 +50,12 @@ interface CaseRepository : EntityRepository<Case, UUID> {
     ): List<Case>
 
     /**
+     * Find all non-removed cases of the project [projectId], sub-cases included, whoever they concern.
+     * The caller is responsible for checking that the user may read the project.
+     */
+    fun findByProject(projectId: UUID): List<Case>
+
+    /**
      * Find all active (non-removed), non-terminal sub-cases whose [Case.parentCaseId] matches [parentCaseId].
      *
      */

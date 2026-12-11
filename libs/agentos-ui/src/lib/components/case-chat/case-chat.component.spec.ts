@@ -41,6 +41,7 @@ import {
 } from '@whoz-oss/agentos-api-client'
 import { BehaviorSubject, of, Observable, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
+import { ProjectStateService } from '../../services/project-state.service'
 import { CaseTitle, CaseTitleStateService } from '../../services/case-title-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
@@ -297,6 +298,7 @@ describe('CaseChatComponent — submit with attachments', () => {
             setModel: jest.fn().mockReturnValue(of({})),
           },
         },
+        { provide: ProjectStateService, useValue: { projects: signal<Array<{ id: string; name: string }>>([]) } },
         { provide: AiModelStateService, useValue: aiModels },
         {
           provide: EffectiveSettingsStateService,
@@ -3179,6 +3181,36 @@ describe('CaseChatComponent — submit with attachments', () => {
       const ref = makeComponent()
       const other = makeComponent()
       expect(ref.injector.get(CaseRunCostStateService)).not.toBe(other.injector.get(CaseRunCostStateService))
+    })
+  })
+
+  describe('project of the case in the header (#2121)', () => {
+    const projects = () =>
+      TestBed.inject(ProjectStateService) as unknown as { projects: ReturnType<typeof signal<unknown[]>> }
+    const cases = () =>
+      (TestBed.inject(CaseStateService) as unknown as { cases: ReturnType<typeof signal<unknown[]>> }).cases
+
+    it('names the project the open case is in', () => {
+      const ref = makeComponent()
+      cases().set([{ id: 'c-1', namespaceId: 'ns-1', projectId: 'p-1' }])
+      projects().projects.set([{ id: 'p-1', name: 'Roadmap' }])
+
+      expect(ref.instance['projectName']()).toBe('Roadmap')
+    })
+
+    it('names nothing for a case at namespace level', () => {
+      const ref = makeComponent()
+      cases().set([{ id: 'c-1', namespaceId: 'ns-1', projectId: null }])
+      projects().projects.set([{ id: 'p-1', name: 'Roadmap' }])
+
+      expect(ref.instance['projectName']()).toBeNull()
+    })
+
+    it('names nothing while the list of projects has not arrived, rather than a placeholder', () => {
+      const ref = makeComponent()
+      cases().set([{ id: 'c-1', namespaceId: 'ns-1', projectId: 'p-1' }])
+
+      expect(ref.instance['projectName']()).toBeNull()
     })
   })
 

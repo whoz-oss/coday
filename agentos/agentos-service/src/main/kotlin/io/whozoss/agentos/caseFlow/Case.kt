@@ -108,4 +108,13 @@ data class Case(
      * through `PUT /api/cases/{id}` (which keeps it as it is).
      */
     val invitedAgentNames: List<String> = emptyList(),
+    /**
+     * Id of the [io.whozoss.agentos.project.Project] the case belongs to, null for a namespace-level case (every
+     * case created before projects existed).
+     *
+     * A property only, no edge: moving a case is one property write per case of its tree. A sub-case always shares
+     * the project of its parent. Set on creation, then changed by [CaseService.moveCase] only. The permission rule
+     * of a case with a project is documented on [io.whozoss.agentos.permissions.Neo4jPermissionRepository].
+     */
+    val projectId: UUID? = null,
 ) : Entity

@@ -1,0 +1,74 @@
+@if (open()) {
+  <div
+    class="new-project-dialog__backdrop"
+    (click)="onBackdropClick($event)"
+    (keydown.escape)="onCancel()"
+    tabindex="-1"
+  >
+    <form
+      class="new-project-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="new-project-title"
+      novalidate
+      (submit)="$event.preventDefault(); onSubmit()"
+    >
+      <h2 id="new-project-title" class="new-project-dialog__title">New project</h2>
+      <p class="new-project-dialog__lead">
+        A project is a space of this namespace with its own cases and files. Every member of the namespace sees that it
+        exists; only its members read what is in it.
+      </p>
+
+      <label class="new-project-dialog__field">
+        <span class="new-project-dialog__label">Name</span>
+        <input
+          #nameInput
+          class="new-project-dialog__input"
+          type="text"
+          autocomplete="off"
+          required
+          [attr.maxlength]="maxName"
+          [attr.aria-invalid]="error() ? 'true' : null"
+          [attr.aria-describedby]="error() ? 'new-project-error' : null"
+          [disabled]="submitting()"
+          [value]="name()"
+          (input)="onNameInput($event)"
+        />
+      </label>
+
+      <label class="new-project-dialog__field">
+        <span class="new-project-dialog__label">Description (optional)</span>
+        <textarea
+          class="new-project-dialog__input new-project-dialog__input--area"
+          rows="3"
+          [attr.maxlength]="maxDescription"
+          [disabled]="submitting()"
+          [value]="description()"
+          (input)="onDescriptionInput($event)"
+        ></textarea>
+      </label>
+
+      @if (error(); as message) {
+        <p id="new-project-error" class="new-project-dialog__error" role="alert">{{ message }}</p>
+      }
+
+      <div class="new-project-dialog__actions">
+        <button
+          type="button"
+          class="new-project-dialog__button new-project-dialog__button--cancel"
+          [disabled]="submitting()"
+          (click)="onCancel()"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          class="new-project-dialog__button new-project-dialog__button--confirm"
+          [disabled]="submitting() || !name().trim()"
+        >
+          {{ submitting() ? 'Creating…' : 'Create project' }}
+        </button>
+      </div>
+    </form>
+  </div>
+}

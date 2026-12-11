@@ -90,6 +90,7 @@ internal val KNOWN_SETTINGS: List<KnownSetting> =
         property("agentos.exchange.read-max-size-bytes", "Largest file the read endpoints load"),
         property("agentos.exchange.tools.case-enabled-by-default", "Case file tools granted to every agent"),
         property("agentos.exchange.tools.namespace-enabled-by-default", "Namespace file tools granted to every agent"),
+        property("agentos.exchange.tools.project-enabled-by-default", "Project file tools granted to every agent"),
         property("agentos.exchange.tools.extra-deny-patterns", "Extra file names denied to the file tools"),
         property("agentos.exchange.tools.image-max-dimension", "Longest edge of images handed to the LLM"),
         property("agentos.exchange.tools.image-jpeg-quality", "JPEG quality of those images"),

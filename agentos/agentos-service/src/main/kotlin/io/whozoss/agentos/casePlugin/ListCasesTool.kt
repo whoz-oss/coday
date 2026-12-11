@@ -44,7 +44,7 @@ class ListCasesTool(
     override val inputSchema: String = INPUT_SCHEMA
 
     override val description: String =
-        "List your past cases (conversations) in the current namespace, most recent first: id, title, last " +
+        "List your past cases (conversations) in the current namespace (and its project, when the case belongs to one), most recent first: id, title, last " +
             "activity, status and a short summary. Step 1 of ls -> grep -> sed. Filter by period (sinceDays, or " +
             "from and to) and by words of the title or summary (query). To find a topic that was discussed inside " +
             "the messages, use SearchCases. Then read a case with ReadCase. The current case is not listed. " +

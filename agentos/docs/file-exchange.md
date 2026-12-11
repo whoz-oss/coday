@@ -11,6 +11,7 @@ are **date-sharded** by the case creation date (UTC) to keep per-directory fan-o
 ```
 <mountRoot>/<namespaceId>/cases/<YYYY>/<MM>/<DD>/<caseId>/...   # case-scoped (read/write)
 <mountRoot>/<namespaceId>/shared/...                           # namespace-shared (read; write for namespace admins)
+<mountRoot>/<namespaceId>/projects/<projectId>/shared/...      # project-shared (read for project members; write for non-guest members)
 ```
 
 The shard date is the case's immutable `created` timestamp (carried on `CaseRuntime.caseCreatedAt`),
@@ -97,6 +98,9 @@ sit under their owning resource:
 | `POST /api/namespaces/{namespaceId}/files/move` (JSON `{ from, to }`) | namespace | Namespace `WRITE` |
 | `GET /api/namespaces/{namespaceId}/folders/summary?path=` | namespace | Namespace `READ` |
 | `DELETE /api/namespaces/{namespaceId}/folders?path=` | namespace | Namespace `WRITE` |
+| `GET /api/projects/{projectId}/files/manifest`, `.../files/directory`, `.../files/content?path=`, `.../files/download?path=`, `.../folders/summary?path=` | project | Project `READ` (404 otherwise) |
+| `POST /api/projects/{projectId}/files?path=`, `PUT .../files/content`, `DELETE .../files?path=`, `POST .../folders`, `POST .../files/move`, `DELETE .../folders?path=` | project | Project `READ`, then the right to contribute (403 for a guest) |
+| `POST /api/exchange/file-moves/preview`, `POST /api/exchange/file-moves` (JSON `{ source, target }`) | namespace to project, project to project | see [projects.md](projects.md) |
 
 The manifest reports the caller's capability: `NONE`, `READ`, or `READ_WRITE`. Namespace writes
 (upload/delete) require Namespace `WRITE` (namespace admin / super-admin); plain members are read-only.
@@ -125,11 +129,12 @@ exchange still has one inside its root case's exchange, as `repo/`.
 
 ## Agent Tools
 
-Case and namespace exchange are exposed as **built-in integration types** (`ExchangeIntegrationTypes`):
+Case, project and namespace exchange are exposed as **built-in integration types** (`ExchangeIntegrationTypes`):
 
 | Type | Scope | Access |
 |---|---|---|
 | `CASE_FILE_EXCHANGE` | current case | read / write |
+| `PROJECT_FILE_EXCHANGE` | files of the project of the current case, tool prefix `project-exchange__` | only in a project case; requires the invoking user to read the project; read / write when they can contribute to it (not a guest). Platform default `agentos.exchange.tools.project-enabled-by-default` (`AGENTOS_EXCHANGE_TOOLS_PROJECT_ENABLED_BY_DEFAULT`, `true`) |
 | `NAMESPACE_FILE_EXCHANGE` | namespace shared | requires the invoking user to hold Namespace `READ`; read / write when they hold Namespace `WRITE` (admin) |
 
 They appear in `GET /api/integration-types` with `builtIn = true`, but only when the `FILE_ACCESS`

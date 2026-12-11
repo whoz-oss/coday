@@ -28,6 +28,19 @@ interface CaseNodeNeo4jRepository : Neo4jRepository<CaseNode, String> {
     fun findActiveByNamespaceId(namespaceId: String): List<CaseNode>
 
     /**
+     * Find all non-removed cases of a project, sub-cases included, ordered by creation time. Same shape as
+     * [findActiveByNamespaceId], filtered on the `projectId` property.
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace)
+            WHERE c.projectId = $projectId AND (c.removed IS NULL OR c.removed = false)
+            RETURN c, r, ns ORDER BY c.created ASC
+            """,
+    )
+    fun findActiveByProjectId(projectId: String): List<CaseNode>
+
+    /**
      * Find cases in a namespace that a specific user is allowed to see.
      *
      * Access rule for Case (owner-private, FR15):

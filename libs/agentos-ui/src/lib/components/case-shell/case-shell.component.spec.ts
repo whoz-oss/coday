@@ -19,6 +19,29 @@ import { THEME_PORT } from '../../services/theme.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
 import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
+import { ProjectStateService } from '../../services/project-state.service'
+import { ExchangeStateService } from '../../services/exchange-state.service'
+
+/** A stand-in for the project state: the shell only selects and lists, the service has its own spec. */
+function makeProjectStateStub() {
+  return {
+    projects: signal<unknown[]>([]),
+    myProjects: signal<unknown[]>([]),
+    selectedProject: signal<unknown | null>(null),
+    selectedProjectId: signal<string | null>(null),
+    selectionError: signal<string | null>(null),
+    canContribute: signal(false),
+    canAdminister: signal(false),
+    isNamespaceAdmin: signal(false),
+    namespaceName: signal<string | null>(null),
+    administeredProjectIds: signal(new Set<string>()),
+    loadProjects: jest.fn(),
+    loadMine: jest.fn(),
+    select: jest.fn(),
+    refresh: jest.fn(),
+    create: jest.fn(),
+  }
+}
 
 /** A stand-in for the unread state: the shell only reads its signals and marks a case read. */
 function makeUnreadStub() {
@@ -92,14 +115,17 @@ describe('CaseShellComponent', () => {
     cases: ReturnType<typeof signal<Case[]>>
     /** The namespace whose list `cases` holds: null between a namespace switch and the answer. */
     listedNamespaceId: ReturnType<typeof signal<string | null>>
+    listedProjectId: ReturnType<typeof signal<string | null>>
     loadCases: jest.Mock
     refreshCases: jest.Mock
+    reloadCurrent: jest.Mock
     deleteCase: jest.Mock
     setStarred: jest.Mock
     renameCase: jest.Mock
     listMode: ReturnType<typeof signal<'mine' | 'all'>>
     setListMode: jest.Mock
     resolveCaseNamespace: jest.Mock
+    resolveCaseProject: jest.Mock
   }
   let userStateMock: { currentUser: jest.Mock; loadMe: jest.Mock }
   let namespaceControllerMock: { listAllNamespace: jest.Mock; starNamespace: jest.Mock; unstarNamespace: jest.Mock }
@@ -111,6 +137,8 @@ describe('CaseShellComponent', () => {
   let unreadCount: ReturnType<typeof signal<number>>
   let sectionsMock: ReturnType<typeof makeSectionsStateStub>
   let unreadMock: ReturnType<typeof makeUnreadStub>
+  let projectStateMock: ReturnType<typeof makeProjectStateStub>
+  let exchangeStateMock: { selectProject: jest.Mock }
   let allNamespacesPref: ReturnType<typeof signal<boolean>>
 
   function makeComponent(
@@ -126,6 +154,10 @@ describe('CaseShellComponent', () => {
       allNamespaces?: boolean
       /** The namespace the server gives for the case of a link without `ns` (null: the case cannot be read). */
       caseNamespace?: string | null
+      /** What the server answers for the project of a case the list does not hold (null: not answered). */
+      caseProject?: { projectId: string | null } | null
+      /** Runs once the stubs are built and before the shell is created: to seed what the shell reads at start. */
+      beforeInit?: () => void
       /** Overrides the single namespace built from namespaceRole, to test a switch between namespaces. */
       namespaces?: Array<{
         id: string
@@ -144,14 +176,17 @@ describe('CaseShellComponent', () => {
       cases: casesMock,
       // The list of the namespace of the URL is there from the start, unless a test says otherwise.
       listedNamespaceId: signal<string | null>(queryParams['ns'] ?? null),
+      listedProjectId: signal<string | null>(queryParams['project'] ?? null),
       loadCases: jest.fn(),
       refreshCases: jest.fn(),
+      reloadCurrent: jest.fn(),
       deleteCase: jest.fn().mockReturnValue(of(undefined)),
       setStarred: jest.fn().mockReturnValue(of(undefined)),
       renameCase: jest.fn().mockReturnValue(of(undefined)),
       listMode: signal<'mine' | 'all'>(access.listMode ?? 'mine'),
       setListMode: jest.fn(),
       resolveCaseNamespace: jest.fn().mockReturnValue(of(access.caseNamespace ?? null)),
+      resolveCaseProject: jest.fn().mockReturnValue(of(access.caseProject ?? null)),
     }
     userStateMock = {
       currentUser: jest.fn().mockReturnValue(access.isAdmin ? { isAdmin: true } : null),
@@ -188,6 +223,8 @@ describe('CaseShellComponent', () => {
     unreadCount = signal(0)
     sectionsMock = makeSectionsStateStub()
     unreadMock = makeUnreadStub()
+    projectStateMock = makeProjectStateStub()
+    exchangeStateMock = { selectProject: jest.fn() }
     allNamespacesPref = signal(access.allNamespaces ?? false)
 
     TestBed.configureTestingModule({
@@ -213,10 +250,13 @@ describe('CaseShellComponent', () => {
         { provide: USER_PREFERENCES_PORT, useValue: { allNamespacesInSidebar: allNamespacesPref } },
         { provide: NamespaceSectionsStateService, useValue: sectionsMock },
         { provide: UnreadCasesStateService, useValue: unreadMock },
+        { provide: ProjectStateService, useValue: projectStateMock },
+        { provide: ExchangeStateService, useValue: exchangeStateMock },
         { provide: ElementRef, useValue: { nativeElement: document.createElement('div') } },
       ],
     })
 
+    access.beforeInit?.()
     const component = TestBed.runInInjectionContext(() => new CaseShellComponent())
     // Emit initial query params to drive activeCaseId / namespaceId signals
     queryParams$.next(queryParams)
@@ -706,12 +746,16 @@ describe('CaseShellComponent', () => {
             useValue: {
               cases: signal<Case[]>([]),
               listedNamespaceId: signal<string | null>(null),
+              listedProjectId: signal<string | null>(null),
               loadCases: jest.fn(),
               refreshCases: jest.fn(),
               listMode: signal<'mine' | 'all'>('mine'),
               setListMode: jest.fn(),
+              resolveCaseProject: jest.fn().mockReturnValue(of(null)),
             },
           },
+          { provide: ProjectStateService, useValue: makeProjectStateStub() },
+          { provide: ExchangeStateService, useValue: { selectProject: jest.fn() } },
           {
             provide: UserStateService,
             useValue: { currentUser: jest.fn().mockReturnValue(null), loadMe: () => EMPTY, avatarUrl: signal(null) },
@@ -1829,6 +1873,390 @@ describe('CaseShellComponent', () => {
 
       expect(unreadMock.markCaseRead).not.toHaveBeenCalled()
       expect(component['unreadCaseIds']().has('c-2')).toBe(true)
+    })
+  })
+
+  describe('projects (#2121)', () => {
+    const P_ID = 'p-1'
+    const projectCase = (id: string, projectId: string | null): Case =>
+      ({ id, namespaceId: NS_ID, projectId }) as unknown as Case
+
+    it('loads the case list of the project in view, and selects it', () => {
+      makeComponent({ ns: NS_ID, project: P_ID })
+
+      expect(caseStateMock.loadCases).toHaveBeenCalledWith(NS_ID, P_ID)
+      expect(projectStateMock.select).toHaveBeenCalledWith(P_ID)
+    })
+
+    it('loads the namespace-level list, and selects no project, without the param', () => {
+      makeComponent({ ns: NS_ID })
+
+      expect(caseStateMock.loadCases).toHaveBeenCalledWith(NS_ID, null)
+      expect(projectStateMock.select).toHaveBeenCalledWith(null)
+    })
+
+    describe('moving a case to a project or back', () => {
+      const admin = NamespaceListItemRoleEnum.ADMIN
+      const inProject = (id: string, projectId: string | null, parentCaseId?: string): Case =>
+        ({ id, namespaceId: NS_ID, projectId, ...(parentCaseId ? { parentCaseId } : {}) }) as unknown as Case
+
+      it('is offered to an admin of the namespace only', () => {
+        expect(makeComponent({ ns: NS_ID }, [], { namespaceRole: admin })['canMoveCases']()).toBe(true)
+        TestBed.resetTestingModule()
+        expect(
+          makeComponent({ ns: NS_ID }, [], { namespaceRole: NamespaceListItemRoleEnum.MEMBER })['canMoveCases']()
+        ).toBe(false)
+      })
+
+      it('opens the dialog on the case, and refuses it to a caller who cannot move', () => {
+        const allowed = makeComponent({ ns: NS_ID }, [inProject('c-1', null)], { namespaceRole: admin })
+        allowed['onMoveRequested']('c-1')
+        expect(allowed['moveCaseId']()).toBe('c-1')
+
+        TestBed.resetTestingModule()
+        const member = makeComponent({ ns: NS_ID }, [inProject('c-1', null)], {
+          namespaceRole: NamespaceListItemRoleEnum.MEMBER,
+        })
+        member['onMoveRequested']('c-1')
+        expect(member['moveCaseId']()).toBeNull()
+      })
+
+      it('gives the dialog the project the case is in now', () => {
+        const component = makeComponent({ ns: NS_ID }, [inProject('c-1', P_ID)], { namespaceRole: admin })
+
+        component['onMoveRequested']('c-1')
+
+        expect(component['moveCaseProjectId']()).toBe(P_ID)
+      })
+
+      it('opens it from the "All at once" sections, for the active namespace only', () => {
+        const component = makeComponent({ ns: NS_ID }, [inProject('c-1', null)], { namespaceRole: admin })
+
+        component['onSectionAction']({ kind: 'move-case', namespaceId: 'ns-other', caseId: 'c-1' })
+        expect(component['moveCaseId']()).toBeNull()
+
+        component['onSectionAction']({ kind: 'move-case', namespaceId: NS_ID, caseId: 'c-1' })
+        expect(component['moveCaseId']()).toBe('c-1')
+      })
+
+      it('closes the mobile drawer before opening it', () => {
+        const component = makeComponent({ ns: NS_ID }, [inProject('c-1', null)], { namespaceRole: admin })
+        component['mobileDrawerOpen'].set(true)
+
+        component['onMobileMoveRequested']('c-1')
+
+        expect(component['mobileDrawerOpen']()).toBe(false)
+        expect(component['moveCaseId']()).toBe('c-1')
+      })
+
+      it('reloads the list and the projects once the case is moved', () => {
+        const component = makeComponent({ ns: NS_ID }, [inProject('c-1', null)], { namespaceRole: admin })
+        component['onMoveRequested']('c-1')
+
+        component['onCaseMoved'](inProject('c-1', P_ID) as never)
+
+        expect(component['moveCaseId']()).toBeNull()
+        expect(caseStateMock.reloadCurrent).toHaveBeenCalled()
+        expect(projectStateMock.refresh).toHaveBeenCalled()
+      })
+
+      it('follows the open case to its new project', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' }, [inProject('c-1', null)], {
+          namespaceRole: admin,
+        })
+        routerMock.navigate.mockClear()
+        component['onMoveRequested']('c-1')
+
+        component['onCaseMoved'](inProject('c-1', P_ID) as never)
+
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, project: P_ID, case: 'c-1' },
+        })
+      })
+
+      it('follows a sub-case of the moved case too, and drops the project when moved back to the namespace', () => {
+        const component = makeComponent(
+          { ns: NS_ID, project: P_ID, case: 'child' },
+          [inProject('root', P_ID), inProject('child', P_ID, 'root')],
+          { namespaceRole: admin }
+        )
+        routerMock.navigate.mockClear()
+        component['onMoveRequested']('root')
+
+        component['onCaseMoved'](inProject('root', null) as never)
+
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, case: 'child' },
+        })
+      })
+
+      it('leaves the URL alone when the moved case is not the one open', () => {
+        const component = makeComponent(
+          { ns: NS_ID, case: 'other' },
+          [inProject('c-1', null), inProject('other', null)],
+          {
+            namespaceRole: admin,
+          }
+        )
+        routerMock.navigate.mockClear()
+        component['onMoveRequested']('c-1')
+
+        component['onCaseMoved'](inProject('c-1', P_ID) as never)
+
+        expect(routerMock.navigate).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('project-only mode: a guest reaches a namespace through a project only', () => {
+      const GUEST_NS = 'ns-guest'
+      const shared = {
+        id: P_ID,
+        namespaceId: GUEST_NS,
+        namespaceName: 'Acme',
+        name: 'Roadmap',
+        role: 'MEMBER',
+        guest: true,
+      }
+      /** A member of one other namespace, and a guest of a project of GUEST_NS. */
+      const asGuest = (queryParams: Record<string, string>) => {
+        const component = makeComponent(queryParams, [], {
+          namespaces: [{ id: NS_ID, name: 'Mine', role: NamespaceListItemRoleEnum.MEMBER }],
+          beforeInit: () => projectStateMock.myProjects.set([shared]),
+        })
+        TestBed.flushEffects()
+        return component
+      }
+
+      it("is on when the namespace of the URL is not the caller's but a project of it is", () => {
+        const component = asGuest({ ns: GUEST_NS, project: P_ID })
+
+        expect(component['projectOnly']()).toBe(true)
+      })
+
+      it('is off for a namespace the caller belongs to', () => {
+        const component = asGuest({ ns: NS_ID })
+
+        expect(component['projectOnly']()).toBe(false)
+      })
+
+      it('is off for a namespace the caller knows nothing of: no project of it is theirs', () => {
+        const component = asGuest({ ns: 'ns-stranger' })
+
+        expect(component['projectOnly']()).toBe(false)
+      })
+
+      it('is not redirected to the default namespace: the stand-in is the selected one', () => {
+        const component = asGuest({ ns: GUEST_NS, project: P_ID })
+
+        expect(component['selectedNamespace']()?.id).toBe(GUEST_NS)
+        expect(component['selectedNamespace']()?.name).toBe('Acme')
+        expect(routerMock.navigate).not.toHaveBeenCalledWith(
+          ['/agentos/home'],
+          expect.objectContaining({ queryParams: { ns: NS_ID } })
+        )
+      })
+
+      it('loads the cases of the project, never a namespace-level list', () => {
+        asGuest({ ns: GUEST_NS, project: P_ID })
+
+        expect(caseStateMock.loadCases).toHaveBeenCalledWith(GUEST_NS, P_ID)
+        expect(caseStateMock.loadCases).not.toHaveBeenCalledWith(GUEST_NS, null)
+      })
+
+      it('asks for no namespace-level list while no project is chosen, and opens the first project instead', () => {
+        asGuest({ ns: GUEST_NS })
+
+        expect(caseStateMock.loadCases).not.toHaveBeenCalled()
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: GUEST_NS, project: P_ID },
+          replaceUrl: true,
+        })
+      })
+
+      it('does not list the projects of a namespace the caller cannot read', () => {
+        asGuest({ ns: GUEST_NS, project: P_ID })
+
+        expect(projectStateMock.loadProjects).not.toHaveBeenCalledWith(GUEST_NS)
+      })
+
+      it('lists the own projects of the guest in the sidebar, all accessible', () => {
+        const component = asGuest({ ns: GUEST_NS, project: P_ID })
+
+        expect(component['sidebarProjects']()).toEqual([expect.objectContaining({ id: P_ID, accessible: true })])
+      })
+
+      it('offers the project in the namespace menu, as long as the caller is outside its namespace', () => {
+        const component = asGuest({ ns: NS_ID })
+
+        expect(component['sharedProjects']().map((project: { id: string }) => project.id)).toEqual([P_ID])
+        expect(component['showNsPicker']()).toBe(true)
+      })
+
+      it('does not offer as shared a project of a namespace the caller belongs to', () => {
+        const component = makeComponent({ ns: NS_ID }, [], {
+          namespaces: [{ id: GUEST_NS, name: 'Acme', role: NamespaceListItemRoleEnum.MEMBER }],
+          beforeInit: () => projectStateMock.myProjects.set([shared]),
+        })
+        TestBed.flushEffects()
+
+        expect(component['sharedProjects']()).toEqual([])
+      })
+
+      it('opens a shared project in its namespace and closes the menu', () => {
+        const component = asGuest({ ns: NS_ID })
+        component['nsMenuOpen'].set(true)
+
+        component['onSharedProjectSelected'](shared as never)
+
+        expect(component['nsMenuOpen']()).toBe(false)
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: GUEST_NS, project: P_ID },
+        })
+      })
+    })
+
+    describe('the Projects group of the sidebar', () => {
+      it('opens a project in the namespace, keeping nothing of the case', () => {
+        const component = makeComponent({ ns: NS_ID, case: 'c-1' })
+
+        component['onProjectAction']({ kind: 'select', projectId: P_ID })
+
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, project: P_ID },
+        })
+      })
+
+      it('goes back to the namespace level', () => {
+        const component = makeComponent({ ns: NS_ID, project: P_ID })
+
+        component['onProjectAction']({ kind: 'namespace' })
+
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], { queryParams: { ns: NS_ID } })
+      })
+
+      it('opens the New project dialog, and closes it once the project is created and opened', () => {
+        const component = makeComponent({ ns: NS_ID })
+
+        component['onProjectAction']({ kind: 'create' })
+        expect(component['newProjectOpen']()).toBe(true)
+
+        component['onProjectCreated']({ id: 'p-new' })
+
+        expect(component['newProjectOpen']()).toBe(false)
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, project: 'p-new' },
+        })
+      })
+
+      it('opens the settings page of the project', () => {
+        const component = makeComponent({ ns: NS_ID, project: P_ID })
+
+        component['onProjectAction']({ kind: 'configure', projectId: P_ID })
+
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/projects', P_ID])
+      })
+    })
+
+    it('selects the project files of the drawer with the project in view, and drops them without it', () => {
+      makeComponent({ ns: NS_ID, project: P_ID })
+      expect(exchangeStateMock.selectProject).toHaveBeenLastCalledWith(P_ID)
+
+      TestBed.resetTestingModule()
+      makeComponent({ ns: NS_ID })
+      expect(exchangeStateMock.selectProject).toHaveBeenLastCalledWith(null)
+    })
+
+    it('lists the projects of the namespace, and the own projects of the caller', () => {
+      makeComponent({ ns: NS_ID })
+
+      expect(projectStateMock.loadProjects).toHaveBeenCalledWith(NS_ID)
+      expect(projectStateMock.loadMine).toHaveBeenCalled()
+    })
+
+    it('keeps the project in every navigation that stays in it', () => {
+      const component = makeComponent({ ns: NS_ID, project: P_ID })
+
+      component['onCaseSelected']('c-1')
+      expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+        queryParams: { ns: NS_ID, project: P_ID, case: 'c-1' },
+      })
+
+      component['onCreateRequested']()
+      expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+        queryParams: { ns: NS_ID, project: P_ID },
+      })
+
+      component['onSubCaseCreateRequested']('c-1')
+      expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+        queryParams: { ns: NS_ID, project: P_ID, parentCase: 'c-1' },
+      })
+
+      component['navigateHome']()
+      expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+        queryParams: { ns: NS_ID, project: P_ID },
+      })
+    })
+
+    it('adds no project to a namespace-level navigation', () => {
+      const component = makeComponent({ ns: NS_ID })
+
+      component['onCaseSelected']('c-1')
+
+      expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+        queryParams: { ns: NS_ID, case: 'c-1' },
+      })
+    })
+
+    it('drops the project when another namespace is picked', () => {
+      const component = makeComponent({ ns: NS_ID, project: P_ID })
+
+      component['onNamespaceSelected']({ id: 'ns-2', name: 'Other' } as never)
+
+      expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], { queryParams: { ns: 'ns-2' } })
+    })
+
+    it('adopts the project of the open case when the URL names another one', () => {
+      makeComponent({ ns: NS_ID, case: 'c-1' }, [projectCase('c-1', P_ID)])
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: NS_ID, project: P_ID, case: 'c-1' },
+        replaceUrl: true,
+      })
+    })
+
+    it('drops the project of the URL when the open case is at namespace level', () => {
+      makeComponent({ ns: NS_ID, project: P_ID, case: 'c-1' }, [projectCase('c-1', null)])
+
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: NS_ID, case: 'c-1' },
+        replaceUrl: true,
+      })
+    })
+
+    it('does not rewrite the URL when the open case is already in the project in view', () => {
+      makeComponent({ ns: NS_ID, project: P_ID, case: 'c-1' }, [projectCase('c-1', P_ID)])
+
+      expect(routerMock.navigate).not.toHaveBeenCalled()
+      expect(caseStateMock.resolveCaseProject).not.toHaveBeenCalled()
+    })
+
+    it('asks the server for the project of a case the list does not hold, once', () => {
+      makeComponent({ ns: NS_ID, case: 'c-9' }, [], { caseProject: { projectId: P_ID } })
+      TestBed.flushEffects()
+
+      expect(caseStateMock.resolveCaseProject).toHaveBeenCalledTimes(1)
+      expect(caseStateMock.resolveCaseProject).toHaveBeenCalledWith('c-9')
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+        queryParams: { ns: NS_ID, project: P_ID, case: 'c-9' },
+        replaceUrl: true,
+      })
+    })
+
+    it('leaves the URL alone when the project of the case cannot be resolved', () => {
+      makeComponent({ ns: NS_ID, project: P_ID, case: 'c-9' }, [], { caseProject: null })
+      TestBed.flushEffects()
+
+      expect(routerMock.navigate).not.toHaveBeenCalled()
     })
   })
 

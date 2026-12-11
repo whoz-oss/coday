@@ -162,6 +162,11 @@ agentos:
     # that lists the key decides for itself; an empty list opts out.
     # Override with env var: AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT
       namespace-enabled-by-default: ${AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT:true}
+    # Same platform default for PROJECT_FILE_EXCHANGE, on by default. A project grant also requires the run to
+    # belong to a project case and the invoking user to read that project; write access follows the right to
+    # contribute to it (a guest never writes). An agent that lists the key decides for itself.
+    # Override with env var: AGENTOS_EXCHANGE_TOOLS_PROJECT_ENABLED_BY_DEFAULT
+      project-enabled-by-default: ${AGENTOS_EXCHANGE_TOOLS_PROJECT_ENABLED_BY_DEFAULT:true}
     # Comma-separated extra patterns blocked for the agent file tools, on top of the plugin's
     # built-in sensitive-file list (.env, *.key, *.pem). Additive only, built-ins always apply.
     # A pattern matches the file or directory NAME only, never the path: *suffix, prefix*,

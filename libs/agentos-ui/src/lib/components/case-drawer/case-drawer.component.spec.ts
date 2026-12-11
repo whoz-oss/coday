@@ -479,6 +479,66 @@ describe('CaseDrawerComponent', () => {
     })
   })
 
+  describe('Move to… (#2121)', () => {
+    const root = (overrides: Partial<CaseTreeItem> = {}) => adminNode({ isRoot: true, ...overrides })
+
+    it('is offered on a root case to a caller who can move cases, after Rename and before Copy case ID', () => {
+      const desktop = caseRowActions(root(), false, true).menu
+      const mobile = caseRowActions(root(), true, true).menu
+
+      expect(desktop).toContain('move')
+      expect(desktop.indexOf('move')).toBe(desktop.indexOf('rename') + 1)
+      expect(desktop.indexOf('copyId')).toBe(desktop.indexOf('move') + 1)
+      expect(mobile.indexOf('move')).toBe(mobile.indexOf('rename') + 1)
+      expect(mobile.indexOf('copyId')).toBe(mobile.indexOf('move') + 1)
+    })
+
+    it('is not offered to a caller who cannot move cases, which is the default', () => {
+      expect(caseRowActions(root(), false).menu).not.toContain('move')
+      expect(caseRowActions(root(), false, false).menu).not.toContain('move')
+      expect(caseRowActions(root(), true, false).menu).not.toContain('move')
+    })
+
+    it('is not offered on a sub-case: its root is what moves', () => {
+      expect(caseRowActions(adminNode({ isRoot: false }), false, true).menu).not.toContain('move')
+      expect(caseRowActions(adminNode(), false, true).menu).not.toContain('move')
+    })
+
+    it('is offered whatever the rights on the case itself: a namespace admin moves any case', () => {
+      const noRole = root({ canStar: false, canDelete: false, canRename: false, canCreateSubCase: false })
+
+      expect(caseRowActions(noRole, false, true).menu).toEqual(['move', 'copyId'])
+    })
+
+    it('marks a root case and not its sub-case in the tree', () => {
+      const ref = makeComponentRef([
+        { id: 'r', namespaceId: 'ns', title: 'Root', role: CaseRoleEnum.ADMIN } as unknown as Case,
+        { id: 'c', namespaceId: 'ns', title: 'Child', parentCaseId: 'r', role: CaseRoleEnum.ADMIN } as unknown as Case,
+      ])
+      const roots = ref.instance['rootItems']() as CaseTreeItem[]
+      const flat = roots.flatMap((item) => [item, ...item.children])
+
+      expect(flat.find((item) => item.id === 'r')?.isRoot).toBe(true)
+      expect(flat.find((item) => item.id === 'c')?.isRoot).toBe(false)
+    })
+
+    it('asks the host to open the dialog from the menu, for a root case only and only when allowed', () => {
+      const ref = makeComponentRef()
+      const asked: string[] = []
+      ref.instance.moveRequested.subscribe((id) => asked.push(id))
+
+      ref.instance['onMenuAction'](root({ id: 'r' }), 'move')
+      expect(asked).toEqual([])
+
+      ref.setInput('canMoveCases', true)
+      ref.changeDetectorRef.detectChanges()
+      ref.instance['onMenuAction'](root({ id: 'r' }), 'move')
+      ref.instance['onMenuAction'](adminNode({ id: 'c', isRoot: false }), 'move')
+
+      expect(asked).toEqual(['r'])
+    })
+  })
+
   describe('row actions, rendered', () => {
     const IDLE = {
       id: 'i',

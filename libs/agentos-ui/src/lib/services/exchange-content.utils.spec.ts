@@ -226,6 +226,15 @@ describe('exchange-content.utils', () => {
       expect(exchangeMutationScope('exchange__transferFile')).toBe('both')
     })
 
+    it('maps the project exchange tools to the project scope (#2121)', () => {
+      expect(exchangeMutationScope('project-exchange__editFiles')).toBe('project')
+      expect(exchangeMutationScope('project-exchange__remove')).toBe('project')
+      expect(exchangeMutationScope('project-exchange__moveFile')).toBe('project')
+      expect(exchangeMutationScope('project-exchange__copyFile')).toBe('project')
+      expect(exchangeMutationScope('project-exchange__embedImages')).toBe('project')
+      expect(exchangeMutationScope('project-exchange__readFile')).toBeNull()
+    })
+
     it('returns null for read-only, unknown, or missing tool names', () => {
       expect(exchangeMutationScope('case-exchange__readFile')).toBeNull()
       expect(exchangeMutationScope('case-exchange__listFiles')).toBeNull()

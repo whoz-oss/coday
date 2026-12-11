@@ -13,6 +13,8 @@
       [newCaseDisabled]="isOnNewCaseComposer()"
       [allNamespaces]="allNamespacesMode()"
       [navUnread]="hasUnreadNotifications()"
+      [sharedProjects]="sharedProjects()"
+      (sharedProjectSelected)="onSharedProjectSelected($event)"
       (drawerToggled)="toggleMobileDrawer()"
       (createRequested)="onMobileCreateCase()"
       (namespaceSelected)="onNamespaceSelected($event)"
@@ -50,6 +52,10 @@
     [hiddenNamespaces]="hiddenNamespaces()"
     [canShowLess]="canShowLessNamespaces()"
     [themeVariant]="themeVariant()"
+    [canMoveCases]="canMoveCases()"
+    (moveRequested)="onMobileMoveRequested($event)"
+    [sharedProjects]="sharedProjects()"
+    (sharedProjectSelected)="onSharedProjectSelected($event)"
     [(filterQuery)]="mobileFilter"
     (closed)="mobileDrawerOpen.set(false)"
     (namespaceSelected)="onNamespaceSelected($event)"
@@ -106,6 +112,16 @@
     [canSwitchListMode]="canSwitchListMode()"
     [listMode]="effectiveListMode()"
     [newCaseDisabled]="isOnNewCaseComposer()"
+    [canMoveCases]="canMoveCases()"
+    (moveRequested)="onMoveRequested($event)"
+    [projects]="sidebarProjects()"
+    [selectedProjectId]="projectId()"
+    [canAdministerProject]="projectState.canAdminister()"
+    [showProjects]="showProjects()"
+    [projectOnly]="projectOnly()"
+    [sharedProjects]="sharedProjects()"
+    (sharedProjectSelected)="onSharedProjectSelected($event)"
+    (projectAction)="onProjectAction($event)"
     (collapseRequested)="collapseSidebar()"
     (listModeChanged)="onListModeChanged($event)"
     (homeClicked)="navigateHome()"
@@ -208,6 +224,23 @@
       />
     </div>
   }
+
+  <agentos-move-case-dialog
+    [open]="moveCaseId() !== null"
+    [caseId]="moveCaseId()"
+    [caseTitle]="moveCaseTitle()"
+    [currentProjectId]="moveCaseProjectId()"
+    [projects]="projectState.projects()"
+    (moved)="onCaseMoved($event)"
+    (cancelled)="moveCaseId.set(null)"
+  />
+
+  <agentos-new-project-dialog
+    [open]="newProjectOpen()"
+    [namespaceId]="namespaceId()"
+    (created)="onProjectCreated($event)"
+    (cancelled)="newProjectOpen.set(false)"
+  />
 
   <agentos-continue-case-dialog
     [open]="continueSourceId() !== null"

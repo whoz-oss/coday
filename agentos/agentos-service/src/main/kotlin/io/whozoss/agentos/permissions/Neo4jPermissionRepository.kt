@@ -25,7 +25,7 @@ class Neo4jPermissionRepository(
          * Letting every namespace MEMBER see every owner-private entity would
          * break content isolation.
          */
-        private val OWNER_PRIVATE_ENTITY_TYPES: Set<EntityType> = setOf(EntityType.CASE)
+        private val OWNER_PRIVATE_ENTITY_TYPES: Set<EntityType> = setOf(EntityType.CASE, EntityType.PROJECT)
 
         /**
          * Entity types that can exist in "platform scope" (namespaceId = null) and
@@ -62,26 +62,45 @@ class Neo4jPermissionRepository(
         relation: PermissionRelation,
     ): Boolean =
         try {
-            when (relation) {
-                PermissionRelation.ADMIN -> {
-                    permissionNodeRepository.hasAdminPermission(
-                        userId = userId,
-                        entityId = entityId,
-                        entityLabel = entityType.label,
-                    )
-                }
-
-                PermissionRelation.MEMBER -> {
-                    permissionNodeRepository.hasMemberOrAdminPermission(
-                        userId = userId,
-                        entityId = entityId,
-                        entityLabel = entityType.label,
-                    )
-                }
+            when (entityType) {
+                // A case follows the project-aware rule: a direct edge counts only while the user still holds a
+                // relation on the project of the case. A namespace-level case is unchanged.
+                EntityType.CASE ->
+                    when (relation) {
+                        PermissionRelation.ADMIN ->
+                            permissionNodeRepository.hasDirectCaseAdminInSilo(userId = userId, caseId = entityId)
+                        PermissionRelation.MEMBER ->
+                            permissionNodeRepository.hasDirectCaseMemberInSilo(userId = userId, caseId = entityId)
+                    }
+                else -> hasDirectPermissionOnEntity(userId, entityType, entityId, relation)
             }
         } catch (e: Exception) {
             logger.error(e) { "Error checking direct permission for user=$userId, entity=$entityType:$entityId, relation=$relation" }
             false // Fail-closed: any error returns false
+        }
+
+    private fun hasDirectPermissionOnEntity(
+        userId: String,
+        entityType: EntityType,
+        entityId: String,
+        relation: PermissionRelation,
+    ): Boolean =
+        when (relation) {
+            PermissionRelation.ADMIN -> {
+                permissionNodeRepository.hasAdminPermission(
+                    userId = userId,
+                    entityId = entityId,
+                    entityLabel = entityType.label,
+                )
+            }
+
+            PermissionRelation.MEMBER -> {
+                permissionNodeRepository.hasMemberOrAdminPermission(
+                    userId = userId,
+                    entityId = entityId,
+                    entityLabel = entityType.label,
+                )
+            }
         }
 
     override fun hasTransitivePermission(
@@ -102,7 +121,11 @@ class Neo4jPermissionRepository(
                         userId = userId,
                         entityId = entityId,
                         entityLabel = entityType.label,
-                    )
+                    ) ||
+                        (
+                            entityType == EntityType.CASE &&
+                                permissionNodeRepository.hasCaseAccessViaProjectAdmin(userId = userId, caseId = entityId)
+                        )
                 }
 
                 PermissionRelation.MEMBER -> {
@@ -110,12 +133,17 @@ class Neo4jPermissionRepository(
                         // Owner-private entities (e.g. Case, FR15): a namespace MEMBER
                         // does NOT get transitive READ on children — only a namespace
                         // ADMIN does, or the user with a direct relation on the entity
-                        // (handled in hasDirectPermission upstream).
+                        // (handled in hasDirectPermission upstream). A project case is also
+                        // readable by the members of its project.
                         permissionNodeRepository.hasAdminAccessViaNamespace(
                             userId = userId,
                             entityId = entityId,
                             entityLabel = entityType.label,
-                        )
+                        ) ||
+                            (
+                                entityType == EntityType.CASE &&
+                                    permissionNodeRepository.hasCaseAccessViaProjectMember(userId = userId, caseId = entityId)
+                            )
                     } else {
                         // Shared entities (AgentConfig, IntegrationConfig, AiProvider,
                         // AiModel, Prompt, Skill, AuthSetting): namespace MEMBERs legitimately inherit READ
@@ -300,16 +328,27 @@ class Neo4jPermissionRepository(
         return try {
             when (relation) {
                 PermissionRelation.ADMIN -> {
-                    permissionNodeRepository.filterIdsWhereUserIsAdmin(
-                        userId = userId,
-                        entityLabel = entityType.label,
-                        ids = ids,
-                        checkPlatform = checkPlatform,
-                    )
+                    when (entityType) {
+                        EntityType.CASE ->
+                            permissionNodeRepository.filterCaseIdsWritable(userId = userId, ids = ids)
+                        else ->
+                            permissionNodeRepository.filterIdsWhereUserIsAdmin(
+                                userId = userId,
+                                entityLabel = entityType.label,
+                                ids = ids,
+                                checkPlatform = checkPlatform,
+                            )
+                    }
                 }
 
                 PermissionRelation.MEMBER -> {
-                    if (entityType in OWNER_PRIVATE_ENTITY_TYPES) {
+                    if (entityType == EntityType.CASE) {
+                        // A case is readable by its direct ADMIN, a namespace ADMIN or, for a project case, a member
+                        // of its project (the direct edge counts only while the user is still in the project).
+                        permissionNodeRepository.filterCaseIdsReadable(userId = userId, ids = ids)
+                    } else if (entityType == EntityType.PROJECT) {
+                        permissionNodeRepository.filterReadableProjectIds(userId = userId, ids = ids)
+                    } else if (entityType in OWNER_PRIVATE_ENTITY_TYPES) {
                         // Owner-private entities (Case, FR15) — MEMBER on the namespace does NOT
                         // grant READ on children. Same rule as listEntitiesForUser:
                         // only direct relation OR transitive via namespace ADMIN counts.
@@ -436,6 +475,7 @@ class Neo4jPermissionRepository(
                 EntityType.AI_PROVIDER,
                 EntityType.AI_MODEL,
                 EntityType.USER_GROUP,
+                EntityType.PROJECT,
                 EntityType.PROMPT,
                 EntityType.SCHEDULED_PROMPT,
                 EntityType.SKILL,

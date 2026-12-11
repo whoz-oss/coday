@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
@@ -92,6 +93,7 @@ class ExchangeScopeGuidanceSpec : StringSpec({
         // anyone having to recompute the sum.
         ExchangeScopeGuidance.CASE_TOOL_GUIDANCE.length shouldBeLessThanOrEqual 300
         ExchangeScopeGuidance.NAMESPACE_TOOL_GUIDANCE.length shouldBeLessThanOrEqual 300
+        ExchangeScopeGuidance.PROJECT_TOOL_GUIDANCE.length shouldBeLessThanOrEqual 300
     }
 
     "each write-tool sentence names its own scope, so two identical descriptions stop being identical" {
@@ -107,5 +109,68 @@ class ExchangeScopeGuidanceSpec : StringSpec({
         // job, since it varies with the access.
         ExchangeScopeGuidance.NAMESPACE_TOOL_GUIDANCE shouldNotContain "work in the case scope"
         ExchangeScopeGuidance.CASE_TOOL_GUIDANCE shouldNotContain "namespace"
+    }
+
+    // -------------------------------------------------------------------------
+    // Projects
+    // -------------------------------------------------------------------------
+
+    "without a project scope the block is the one that existed before projects, byte for byte" {
+        // The block sits in the cached prompt prefix: a run without a project scope must keep its cache.
+        val expected =
+            "\n## File scopes\n\n" +
+                "Your file tools reach two different places, and the prefix of a tool name says which one.\n\n" +
+                "- `case-exchange__` — the files of the case you are working on. This is your working surface: " +
+                "what you produce for the task at hand belongs here.\n" +
+                "- `namespace-exchange__` — the files shared by every case of the namespace: common procedures, " +
+                "templates, reference documents. They are visible to every user and every agent of the namespace, " +
+                "from every other case.\n\n" +
+                "Work in the case scope by default, for reading as much as for writing: when the same file exists " +
+                "in both, the case copy is the one your task is about. Reach for the namespace scope only when the " +
+                "user asks you to change those shared files, or to record something that has to outlive this case; " +
+                "reading it for shared reference is fine. Follow your own instructions where they say otherwise."
+
+        ExchangeScopeGuidance.buildBlock(Access.READ_WRITE, Access.READ_WRITE) shouldBe expected
+        ExchangeScopeGuidance.buildBlock(Access.READ_WRITE, Access.READ_WRITE, project = null) shouldBe expected
+    }
+
+    "with a project scope the block names the three scopes and where the memories are" {
+        val block = ExchangeScopeGuidance.buildBlock(Access.READ_WRITE, Access.READ_ONLY, Access.READ_WRITE)
+
+        block.shouldNotBeNull()
+        block shouldStartWith "\n## File scopes"
+        block shouldContain "`${ExchangeIntegrationTypes.CASE_CONFIG_NAME}__`"
+        block shouldContain "`${ExchangeIntegrationTypes.PROJECT_CONFIG_NAME}__`"
+        block shouldContain "`${ExchangeIntegrationTypes.NAMESPACE_CONFIG_NAME}__`"
+        block shouldContain "invisible to the rest of the namespace and to other projects"
+        block shouldContain "the project memory is `MEMORY.md` at the root of the `project-exchange` scope"
+        block shouldContain "the namespace memory is `MEMORY.md` at the root of the `namespace-exchange` scope"
+        block shouldContain "Read them at the start of a task"
+        block shouldContain "only change the namespace memory when the user asks for it"
+    }
+
+    "a read-only project scope is never presented as a write target" {
+        val block = ExchangeScopeGuidance.buildBlock(Access.READ_WRITE, Access.READ_ONLY, Access.READ_ONLY)
+
+        block.shouldNotBeNull()
+        block shouldContain "The project scope is read-only for you"
+    }
+
+    "a project run without the namespace scope names no namespace memory" {
+        val block = ExchangeScopeGuidance.buildBlock(Access.READ_WRITE, null, Access.READ_WRITE)
+
+        block.shouldNotBeNull()
+        block shouldContain "`${ExchangeIntegrationTypes.PROJECT_CONFIG_NAME}__`"
+        block shouldNotContain "${ExchangeIntegrationTypes.NAMESPACE_CONFIG_NAME}__"
+        block shouldNotContain "namespace memory"
+    }
+
+    "the project scope alone is a single surface: no block" {
+        ExchangeScopeGuidance.buildBlock(null, null, Access.READ_WRITE).shouldBeNull()
+    }
+
+    "the project write-tool sentence names the project and its memory" {
+        ExchangeScopeGuidance.PROJECT_TOOL_GUIDANCE shouldContain "project"
+        ExchangeScopeGuidance.PROJECT_TOOL_GUIDANCE shouldContain "MEMORY.md"
     }
 })

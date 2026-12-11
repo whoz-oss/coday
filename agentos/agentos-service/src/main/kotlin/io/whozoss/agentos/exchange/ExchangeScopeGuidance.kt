@@ -71,6 +71,17 @@ object ExchangeScopeGuidance {
             "user asked to make to those shared files."
 
     /**
+     * Appended to the project-scope write tools, only on a run that holds at least two scopes. See the class note on
+     * length. The project memory is `MEMORY.md` at the root of this scope.
+     */
+    const val PROJECT_TOOL_GUIDANCE: String =
+        "Scope: the files shared by the members of the case's project. Write here for the project's shared " +
+            "knowledge, including its memory (MEMORY.md)."
+
+    /** The memory file of a project and of a namespace: `MEMORY.md` at the root of their exchange scope. */
+    const val MEMORY_FILE: String = "MEMORY.md"
+
+    /**
      * The `## File scopes` block for a run that was granted [case] and [namespace], or null when
      * there is nothing to arbitrate.
      *
@@ -82,6 +93,18 @@ object ExchangeScopeGuidance {
      * Namespace READ, which the namespace scope is additionally gated on.
      */
     fun buildBlock(
+        case: Access?,
+        namespace: Access?,
+        project: Access? = null,
+    ): String? =
+        when {
+            // Without a project scope the block is what it always was, byte for byte (prompt cache).
+            project == null -> buildCaseAndNamespaceBlock(case, namespace)
+            listOfNotNull(case, namespace, project).size < 2 -> null
+            else -> buildProjectBlock(case, namespace, project)
+        }
+
+    private fun buildCaseAndNamespaceBlock(
         case: Access?,
         namespace: Access?,
     ): String? =
@@ -112,6 +135,85 @@ object ExchangeScopeGuidance {
                     append(namespaceStance(namespace))
                     append(" Follow your own instructions where they say otherwise.")
                 }.trimEnd()
+        }
+
+    /**
+     * The block of a run granted the project scope, with the case and namespace scopes it also holds (at least one).
+     *
+     * It says what a project is and where the memories are, so that an agent reads them at the start of a task and
+     * updates the project memory when the user asks to remember something about the project. It names no scope the
+     * run was not granted.
+     */
+    private fun buildProjectBlock(
+        case: Access?,
+        namespace: Access?,
+        project: Access,
+    ): String =
+        buildString {
+            appendLine()
+            appendLine("## File scopes")
+            appendLine()
+            appendLine("Your file tools reach different places, and the prefix of a tool name says which one.")
+            appendLine()
+            if (case != null) {
+                appendLine(
+                    "- `${ExchangeIntegrationTypes.CASE_CONFIG_NAME}__` — the files of the case you are " +
+                        "working on. This is your working surface: what you produce for the task at hand " +
+                        "belongs here.",
+                )
+            }
+            appendLine(
+                "- `${ExchangeIntegrationTypes.PROJECT_CONFIG_NAME}__` — the files shared by the members of " +
+                    "this project, invisible to the rest of the namespace and to other projects.",
+            )
+            if (namespace != null) {
+                appendLine(
+                    "- `${ExchangeIntegrationTypes.NAMESPACE_CONFIG_NAME}__` — the files shared by every " +
+                        "case of the namespace: common procedures, templates, reference documents. They are " +
+                        "visible to every user and every agent of the namespace, from every other case.",
+                )
+            }
+            appendLine()
+            val stances =
+                listOfNotNull(
+                    case?.let { caseStance(it) },
+                    projectStance(project),
+                    namespace?.let { namespaceStance(it) },
+                )
+            append(stances.joinToString(" "))
+            append(" Follow your own instructions where they say otherwise.")
+            appendLine()
+            appendLine()
+            append(memoryParagraph(withNamespace = namespace != null))
+        }.trimEnd()
+
+    /**
+     * The memory convention: the project memory is `MEMORY.md` at the root of the project scope, the namespace
+     * memory is `MEMORY.md` at the root of the namespace scope when that scope is granted.
+     */
+    private fun memoryParagraph(withNamespace: Boolean): String =
+        "Memory: the project memory is `$MEMORY_FILE` at the root of the " +
+            "`${ExchangeIntegrationTypes.PROJECT_CONFIG_NAME}` scope" +
+            (
+                if (withNamespace) {
+                    ", the namespace memory is `$MEMORY_FILE` at the root of the " +
+                        "`${ExchangeIntegrationTypes.NAMESPACE_CONFIG_NAME}` scope"
+                } else {
+                    ""
+                }
+            ) +
+            ". Read them at the start of a task. When the user asks you to remember something about this project, " +
+            "update the project memory" +
+            (if (withNamespace) "; only change the namespace memory when the user asks for it." else ".")
+
+    private fun projectStance(project: Access): String =
+        when (project) {
+            Access.READ_WRITE ->
+                "The project scope is the place for what the whole project should keep, such as its memory: reading " +
+                    "it is always fine, write there when the user asks to record something for the project."
+            Access.READ_ONLY ->
+                "The project scope is read-only for you: read it for the project's shared knowledge and memory, " +
+                    "nothing more."
         }
 
     /**

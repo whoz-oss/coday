@@ -44,6 +44,9 @@ import java.util.UUID
  *    silently skips unknown ids; a tool tells the LLM instead.
  * 4. The caller's own entry is dropped, so that an agent never changes the role of its own user. A user given
  *    twice keeps ADMIN. When nothing remains, [CaseShareRefusal.NOTHING_TO_SHARE].
+ * 4b. In a project case, every user must hold a relation on the project ([CaseShareRefusal.NOT_IN_PROJECT]): a case
+ *    of a project is shared with the people of the project only, and a guest is invited on the project, never on the
+ *    case, so the guest confirmation below does not apply to it. Namespace-level cases are unchanged.
  * 5. A user who is a guest of the case (no relation on the namespace, not a super-admin) can only be MEMBER
  *    ([CaseShareRefusal.GUEST_CANNOT_BE_ADMIN], shared with the REST endpoint through [findGuestAdmins]). It is
  *    refused before any warning is shown.
@@ -100,6 +103,7 @@ class CaseSharingService(
         val case = requireCanShare(request)
         val users = resolveUsers(request.members)
         val entries = toShareEntries(request, users)
+        requireInProject(case, entries, users)
         val externalIdById = users.associate { (user, _) -> user.id.toString() to user.externalId }
         val caseIdStr = request.caseId.toString()
 
@@ -351,6 +355,30 @@ class CaseSharingService(
         }
     }
 
+    /**
+     * In a project case, refuses (before any write) the entries that grant a role to a user holding no relation on the
+     * project: a direct relation on a project case grants nothing to somebody outside the project. A namespace-level
+     * case is not concerned.
+     */
+    private fun requireInProject(
+        case: Case,
+        entries: List<Pair<String, PermissionRelation?>>,
+        users: List<Pair<User, PermissionRelation>>,
+    ) {
+        val projectId = case.projectId ?: return
+        val granted = entries.filter { it.second != null }.map { it.first }
+        val inProject = permissionService.listRelationsForUsers(EntityType.PROJECT, projectId.toString(), granted).keys
+        val outside = granted.filter { it !in inProject }
+        if (outside.isNotEmpty()) {
+            val names = users.map { it.first }.filter { it.id.toString() in outside }.joinToString { it.externalId }
+            refuse(
+                CaseShareRefusal.NOT_IN_PROJECT,
+                "This case belongs to a project: only members of the project can be added to it, and guests are " +
+                    "invited on the project itself. Not on the project: $names",
+            )
+        }
+    }
+
     /** Each entry with the user it designates; an entry matching no active user refuses the whole share. */
     private fun resolveUsers(members: List<CaseShareEntry>): List<Pair<User, PermissionRelation>> {
         val userIds = members.mapNotNull { it.userId }.toSet()
@@ -465,6 +493,9 @@ enum class CaseShareRefusal {
 
     /** ADMIN was asked for a guest of the case: someone with no relation on the namespace can only be MEMBER. */
     GUEST_CANNOT_BE_ADMIN,
+
+    /** The case belongs to a project and a user to add holds no relation on that project. */
+    NOT_IN_PROJECT,
 
     /** The requester answered the guest warning with anything but "Share with guest". */
     GUEST_SHARE_DECLINED,

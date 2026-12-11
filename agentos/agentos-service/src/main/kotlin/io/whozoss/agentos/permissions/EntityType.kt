@@ -44,6 +44,7 @@ enum class EntityType(
     INTEGRATION_CONFIG("IntegrationConfig"),
     NAMESPACE("Namespace"),
     PROMPT("Prompt"),
+    PROJECT("Project"),
     SCHEDULED_PROMPT("ScheduledPrompt"),
     SKILL("Skill"),
     USER("User"),

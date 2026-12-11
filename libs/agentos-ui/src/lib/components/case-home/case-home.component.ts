@@ -44,8 +44,11 @@ import {
   NamespaceGitControllerService,
   Prompt,
   ReasoningEffort,
+  type Case,
+  type CaseWithProject,
 } from '@whoz-oss/agentos-api-client'
 import { CaseStateService } from '../../services/case-state.service'
+import { ProjectStateService } from '../../services/project-state.service'
 import { BlueprintDirective, DrawerComponent, IconButtonComponent } from '@whoz-oss/design-system'
 import { PromptAutocompleteComponent } from '../prompt-autocomplete/prompt-autocomplete.component'
 import { AgentAutocompleteComponent } from '../agent-autocomplete/agent-autocomplete.component'
@@ -158,6 +161,7 @@ export class CaseHomeComponent implements OnInit {
   private readonly router = inject(Router)
   private readonly route = inject(ActivatedRoute)
   private readonly caseState = inject(CaseStateService)
+  private readonly projectState = inject(ProjectStateService)
   private readonly destroyRef = inject(DestroyRef)
   private readonly injector = inject(Injector)
   protected readonly preferences = inject(USER_PREFERENCES_PORT)
@@ -185,6 +189,20 @@ export class CaseHomeComponent implements OnInit {
   /** [namespaceId] as a signal, for what follows it (the effective settings of the chip). */
   private readonly namespaceIdSignal = signal(this.namespaceId)
   protected readonly parentCaseId = signal<string | null>(this.route.snapshot.queryParams['parentCase'] ?? null)
+  /** The project the new case is created in (`?project=`), null for a namespace-level case. */
+  protected readonly projectId = signal<string | null>(this.route.snapshot.queryParams['project'] ?? null)
+  protected readonly projectName = computed(() => {
+    const id = this.projectId()
+    return id ? (this.projectState.projects().find((project) => project.id === id)?.name ?? null) : null
+  })
+  /**
+   * True when the project in view is loaded and the caller cannot contribute to it: a guest reads and posts in the
+   * cases of the project, never starts one. Unknown (not loaded, hidden) is not read-only: the server decides.
+   */
+  protected readonly readOnlyProject = computed(() => {
+    const selected = this.projectState.selectedProject()
+    return this.projectId() !== null && selected !== null && selected.id === this.projectId() && !selected.canContribute
+  })
   protected readonly parentCaseTitle = computed(() => {
     const parentId = this.parentCaseId()
     return parentId ? this.caseState.cases().find((c) => c.id === parentId)?.title || parentId : null
@@ -288,13 +306,18 @@ export class CaseHomeComponent implements OnInit {
     this.route.queryParams.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const newNs = params['ns'] as string
       const newParent = (params['parentCase'] as string) || null
-      if (newNs && (newNs !== this.namespaceId || newParent !== this.parentCaseId())) {
+      const newProject = (params['project'] as string) || null
+      if (
+        newNs &&
+        (newNs !== this.namespaceId || newParent !== this.parentCaseId() || newProject !== this.projectId())
+      ) {
         this.creationContext++
         this.creationChanged.next()
         this.voice.reset()
         this.namespaceId = newNs
         this.namespaceIdSignal.set(newNs)
         this.parentCaseId.set(newParent)
+        this.projectId.set(newProject)
         this.autocomplete.init(newNs)
         this.autocomplete.reset()
         this.inputValue.set('')
@@ -468,7 +491,7 @@ export class CaseHomeComponent implements OnInit {
         onSent: () => {
           if (this.abandoned(creationContext)) return
           this.pendingCaseId.set(null)
-          this.router.navigate(['/agentos/home'], { queryParams: { ns: namespaceId, case: caseId } })
+          this.router.navigate(['/agentos/home'], { queryParams: this.caseQueryParams(namespaceId, caseId) })
           this.isCreating.set(false)
         },
       }
@@ -663,8 +686,14 @@ export class CaseHomeComponent implements OnInit {
 
   protected returnToParent(): void {
     this.router.navigate(['/agentos/home'], {
-      queryParams: { ns: this.namespaceId, case: this.parentCaseId() },
+      queryParams: this.caseQueryParams(this.namespaceId, this.parentCaseId() as string),
     })
+  }
+
+  /** Query params that open a case, keeping the project the composer is in. */
+  private caseQueryParams(namespaceId: string, caseId: string): Record<string, string> {
+    const project = this.projectId()
+    return { ns: namespaceId, ...(project ? { project } : {}), case: caseId }
   }
 
   // NOTE: this file exceeds the ~200-line guideline. The submit orchestration is kept
@@ -775,7 +804,7 @@ export class CaseHomeComponent implements OnInit {
       this.referencedFiles.update((current) => withoutFileReferences(current, references))
       this.inputValue.set('')
       this.pendingCaseId.set(null)
-      this.router.navigate(['/agentos/home'], { queryParams: { ns: namespaceId, case: caseId } })
+      this.router.navigate(['/agentos/home'], { queryParams: this.caseQueryParams(namespaceId, caseId) })
     } catch (err) {
       if (this.abandoned(creationContext)) return
       console.error('[CaseHome] Failed to create case or send first message', err)
@@ -801,29 +830,34 @@ export class CaseHomeComponent implements OnInit {
     return defer(() => {
       const pending = this.pendingCaseId()
       if (pending) return of(pending)
-      return this.caseApi
-        .createCase({
-          namespaceId,
-          ...(parentCaseId ? { parentCaseId } : {}),
-          // When the box is offered for a top-level case, the creator's explicit choice is sent (true or false).
-          // Nothing is sent otherwise: the backend rejects a worktree choice on a sub-case.
-          ...(this.worktreeOffered() && !parentCaseId ? { worktree: this.worktree() } : {}),
-          // Only a chosen model or effort is sent: nothing keeps each agent on its own model and effort.
-          ...(this.modelName() ? { modelName: this.modelName() as string } : {}),
-          ...(this.reasoningEffort() ? { reasoningEffort: this.reasoningEffort() as ReasoningEffort } : {}),
-          status: CaseStatusEnum.PENDING,
-          favorite: false,
-          removed: false,
+      const projectId = this.projectId()
+      const body: CaseWithProject = {
+        namespaceId,
+        ...(parentCaseId ? { parentCaseId } : {}),
+        // A case of a project is created in it; a sub-case takes the project of its parent on the server.
+        ...(projectId && !parentCaseId ? { projectId } : {}),
+        // When the box is offered for a top-level case, the creator's explicit choice is sent (true or false).
+        // Nothing is sent otherwise: the backend rejects a worktree choice on a sub-case.
+        ...(this.worktreeOffered() && !parentCaseId ? { worktree: this.worktree() } : {}),
+        // Only a chosen model or effort is sent: nothing keeps each agent on its own model and effort.
+        ...(this.modelName() ? { modelName: this.modelName() as string } : {}),
+        ...(this.reasoningEffort() ? { reasoningEffort: this.reasoningEffort() as ReasoningEffort } : {}),
+        status: CaseStatusEnum.PENDING,
+        favorite: false,
+        removed: false,
+      }
+      // Namespace-level creation keeps going through the generated client, as before projects existed.
+      const created$: Observable<Case> =
+        projectId && !parentCaseId ? this.projectState.createCaseInProject(body) : this.caseApi.createCase(body)
+      return created$.pipe(
+        map((createdCase) => {
+          if (this.abandoned(creationContext)) return null
+          this.caseState.addCase(createdCase)
+          const caseId = createdCase.id ?? ''
+          this.pendingCaseId.set(caseId)
+          return caseId
         })
-        .pipe(
-          map((createdCase) => {
-            if (this.abandoned(creationContext)) return null
-            this.caseState.addCase(createdCase)
-            const caseId = createdCase.id ?? ''
-            this.pendingCaseId.set(caseId)
-            return caseId
-          })
-        )
+      )
     }).pipe(map((caseId) => (this.abandoned(creationContext) ? null : caseId)))
   }
 

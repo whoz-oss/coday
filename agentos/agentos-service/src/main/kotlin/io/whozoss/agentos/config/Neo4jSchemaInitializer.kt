@@ -80,6 +80,18 @@ class Neo4jSchemaInitializer(
 
         neo4jClient
             .query(
+                "CREATE INDEX case_project_id IF NOT EXISTS FOR (c:Case) ON (c.projectId)",
+            ).run()
+        logger.info { "[Neo4jSchemaInitializer] Index case_project_id created" }
+
+        neo4jClient
+            .query(
+                "CREATE INDEX project_namespace_id IF NOT EXISTS FOR (p:Project) ON (p.namespaceId)",
+            ).run()
+        logger.info { "[Neo4jSchemaInitializer] Index project_namespace_id created" }
+
+        neo4jClient
+            .query(
                 "CREATE INDEX agent_config_namespace_id IF NOT EXISTS FOR (a:AgentConfig) ON (a.namespaceId)",
             ).run()
         logger.info { "[Neo4jSchemaInitializer] Index agent_config_namespace_id created" }
@@ -122,6 +134,7 @@ class Neo4jSchemaInitializer(
                 "prompt_id_unique" to "Prompt",
                 "usage_record_id_unique" to "UsageRecord",
                 "skill_id_unique" to "Skill",
+                "project_id_unique" to "Project",
             )
 
         // CaseEvent base label + one entry per subtype derived from the canonical enum.

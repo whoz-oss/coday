@@ -32,6 +32,20 @@
     [namespaceSort]="state.namespaceSort()"
     [namespaceManifest]="namespaceManifest()"
     [namespaceManifestStatus]="namespaceManifestStatus()"
+    [projectName]="projectName()"
+    [projectFiles]="projectBrowseUnavailable() ? [] : state.projectFiles()"
+    [projectFolders]="projectBrowseUnavailable() ? [] : state.projectFolders()"
+    [projectBreadcrumb]="projectBrowseUnavailable() ? [] : state.projectBreadcrumb()"
+    [projectHasMore]="!projectBrowseUnavailable() && state.projectHasMore()"
+    [projectLoadingMore]="state.projectLoadingMore()"
+    [projectStatus]="projectBrowseUnavailable() ? 'error' : state.projectStatus()"
+    [projectSectionVisible]="projectBrowseUnavailable() || state.projectSectionVisible()"
+    [canWriteProject]="!projectBrowseUnavailable() && state.canWriteProject()"
+    [projectUploading]="state.projectUploading()"
+    [projectSort]="state.projectSort()"
+    [canTransferNamespaceFiles]="canTransferNamespaceFiles()"
+    [canTransferProjectFiles]="canTransferProjectFiles()"
+    (transferRequested)="onTransferRequested($event)"
     [activeFile]="selectedFile()"
     [selectedContent]="selectedContent()"
     [blobUrl]="selectedBlobUrl()"
@@ -73,6 +87,14 @@
     (closeRequested)="onClose()"
   />
 </div>
+
+<agentos-move-file-dialog
+  [open]="fileToMove() !== null"
+  [file]="fileToMove()"
+  [places]="moveFilePlaces()"
+  (moved)="onFileMoved($event)"
+  (cancelled)="fileToMove.set(null)"
+/>
 
 <ds-confirm-dialog
   [open]="confirmOpen()"

@@ -1,10 +1,12 @@
-import { inject, Injectable, signal } from '@angular/core'
+import { inject, Injectable, Injector, signal } from '@angular/core'
 import {
   Case,
   CaseControllerService,
   CaseStatusEnum,
   MessageEvent,
+  ProjectApiService,
   ReasoningEffort,
+  type CaseWithProject,
 } from '@whoz-oss/agentos-api-client'
 import { CaseContinuationApiService } from './case-continuation-api.service'
 import {
@@ -46,11 +48,25 @@ export type CaseListMode = 'mine' | 'all'
 export class CaseStateService {
   private readonly caseController = inject(CaseControllerService)
   private readonly continuationApi = inject(CaseContinuationApiService)
+  private readonly injector = inject(Injector)
+
+  /** Resolved on first use: only a project list needs it, and most callers never load one. */
+  private projectApi(): ProjectApiService {
+    return this.injector.get(ProjectApiService)
+  }
 
   /** Reactive case list. Empty until loadCases() completes. */
   readonly cases = signal<Case[]>([])
 
   private readonly _listNamespaceId = signal<string | null>(null)
+
+  private readonly _listProjectId = signal<string | null>(null)
+
+  /**
+   * The project whose cases [cases] holds, null for a namespace-level list or while a project list has not arrived
+   * (use together with [listedNamespaceId], which is null then too).
+   */
+  readonly listedProjectId = this._listProjectId.asReadonly()
 
   /**
    * The namespace whose list [cases] currently holds, for the list mode in force; null while that list has not
@@ -83,6 +99,9 @@ export class CaseStateService {
   /** Namespace of the currently held cases — used to detect a namespace switch. */
   private currentNamespaceId: string | null = null
 
+  /** Project of the currently held cases, null at namespace level — a project switch clears the list like a namespace one. */
+  private currentProjectId: string | null = null
+
   /** Last queued save per case. Different cases can still save independently. */
   private readonly pendingUpdates = new Map<string, { request: Observable<Case>; state: { confirmed: Case } }>()
 
@@ -93,17 +112,22 @@ export class CaseStateService {
    * starrable and carries a `role`; in `all` mode it uses the unfiltered listing, see [setListMode]. On a same-namespace reload the previous list stays
    * visible until the new data arrives (no flicker); on a namespace switch the list is
    * cleared first, so a failed load can't leave the previous namespace's cases showing.
+   *
+   * With a [projectId] the list is the cases of that project (every case of it, the mine/all mode does not apply) and
+   * the namespace-level cases are not listed; switching project, like switching namespace, clears the list first.
    */
-  loadCases(namespaceId: string): void {
-    if (namespaceId === this.currentNamespaceId) {
+  loadCases(namespaceId: string, projectId: string | null = null): void {
+    if (namespaceId === this.currentNamespaceId && projectId === this.currentProjectId) {
       this.refreshCases(namespaceId)
       return
     }
 
     this.currentNamespaceId = namespaceId
+    this.currentProjectId = projectId
     this._listMode.set('mine')
     this.cases.set([])
     this._listNamespaceId.set(null)
+    this._listProjectId.set(null)
     this.refreshPending = false
     this.cancelLoad$.next()
     this.loadInFlight = false
@@ -119,9 +143,11 @@ export class CaseStateService {
     if (mode === this._listMode()) return
     this._listMode.set(mode)
     const namespaceId = this.currentNamespaceId
-    if (!namespaceId) return
+    // In a project every case of it is listed whatever the mode: nothing to reload.
+    if (!namespaceId || this.currentProjectId) return
     this.cases.set([])
     this._listNamespaceId.set(null)
+    this._listProjectId.set(null)
     this.refreshPending = false
     this.cancelLoad$.next()
     this.loadInFlight = false
@@ -144,9 +170,11 @@ export class CaseStateService {
 
   private startLoad(namespaceId: string): void {
     this.loadInFlight = true
+    const projectId = this.currentProjectId
     // The mode is read here, at each (re)start, so a live refresh always follows the mode in force.
-    const source$ =
-      this._listMode() === 'all'
+    const source$: Observable<Case[]> = projectId
+      ? this.projectApi().listCases(projectId)
+      : this._listMode() === 'all'
         ? this.caseController.listByParentCase(namespaceId)
         : this.caseController.listMineByParentCase(namespaceId)
     source$
@@ -156,9 +184,10 @@ export class CaseStateService {
       )
       .subscribe({
         next: (cases) => {
-          if (namespaceId === this.currentNamespaceId) {
+          if (namespaceId === this.currentNamespaceId && projectId === this.currentProjectId) {
             this.cases.set(cases)
             this._listNamespaceId.set(namespaceId)
+            this._listProjectId.set(projectId)
           }
         },
         error: (err) => {
@@ -418,6 +447,18 @@ export class CaseStateService {
   resolveCaseNamespace(caseId: string): Observable<string | null> {
     return this.caseController.getByIdCase(caseId).pipe(
       map((found) => (found.removed ? null : (found.namespaceId ?? null))),
+      catchError(() => of(null))
+    )
+  }
+
+  /**
+   * The project a case belongs to (`projectId: null` for a namespace-level case), for a link that opens a case without
+   * saying which project it is in. Null when the case cannot be read or the request failed: the shell then keeps the
+   * URL as it is, rather than mistake a failure for "namespace level".
+   */
+  resolveCaseProject(caseId: string): Observable<{ projectId: string | null } | null> {
+    return this.caseController.getByIdCase(caseId).pipe(
+      map((found) => (found.removed ? null : { projectId: (found as CaseWithProject).projectId ?? null })),
       catchError(() => of(null))
     )
   }

@@ -33,10 +33,24 @@ const BLOCK_SEPARATOR = '\n\n'
 /** Word that names an exchange in the lines of a message. */
 export type MentionScopeWord = 'case' | 'namespace'
 
+/**
+ * The scopes a message line can name. The project is not one: the composer offers no project attachment or mention
+ * (#2121, out of scope), so such a line is never written and never read back.
+ */
 const MENTION_SCOPES: ExchangeScope[] = [ExchangeFileEntryScopeEnum.CASE, ExchangeFileEntryScopeEnum.NAMESPACE]
 
+/**
+ * The word of a scope in a message line. A project file never reaches a line (see [MENTION_SCOPES]); it would read as
+ * `namespace`, which is why the places that show or act on a file of any scope ask the scope itself, not this word.
+ */
 export function mentionScopeWord(scope: ExchangeScope): MentionScopeWord {
   return scope === ExchangeFileEntryScopeEnum.CASE ? 'case' : 'namespace'
+}
+
+/** Word shown to the user for the scope of a file: the three exchanges, not only the two a message line can name. */
+export function scopeDisplayWord(scope: ExchangeScope): 'case' | 'namespace' | 'project' {
+  if (scope === ExchangeFileEntryScopeEnum.CASE) return 'case'
+  return scope === ExchangeFileEntryScopeEnum.NAMESPACE ? 'namespace' : 'project'
 }
 
 /** `[Files attached to the case exchange: a.pdf, b.png]` */

@@ -51,6 +51,7 @@ export type NamespaceSectionAction =
   | { kind: 'rename-case'; namespaceId: string; caseId: string; title: string }
   | { kind: 'delete-case'; namespaceId: string; caseId: string }
   | { kind: 'kill-case'; namespaceId: string; caseId: string }
+  | { kind: 'move-case'; namespaceId: string; caseId: string }
 
 /**
  * NamespaceSectionsComponent — every namespace at once, as collapsible sections each listing its cases (the "All at
@@ -79,6 +80,8 @@ export class NamespaceSectionsComponent {
   readonly sections = input.required<NamespaceSectionView[]>()
   /** The mobile flavour: touch-sized rows, header folds the section, actions in a bottom sheet. Desktop by default. */
   readonly mobile = input(false)
+  /** The caller can move cases of the active namespace (a namespace admin): their rows offer "Move to…" (#2121). */
+  readonly canMoveCases = input(false)
   readonly activeCaseId = input<string | null>(null)
   /** The sidebar filter. Applied to every expanded section; a section that matches by its name shows all its cases. */
   readonly filterQuery = input('')

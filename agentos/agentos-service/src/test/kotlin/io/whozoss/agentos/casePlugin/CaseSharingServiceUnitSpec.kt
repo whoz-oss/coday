@@ -6,6 +6,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -632,5 +633,60 @@ class CaseSharingServiceUnitSpec :
             )
 
             f.applied.single() shouldBe listOf(alice.id.toString() to PermissionRelation.ADMIN)
+        }
+
+        // -------------------------------------------------------------------------
+        // Project cases
+        // -------------------------------------------------------------------------
+
+        /** The case of the fixture moved into a project that only [inProject] holds a relation on. */
+        fun projectFixture(vararg inProject: User): Fixture {
+            val f = Fixture()
+            val projectId = UUID.randomUUID()
+            every { f.caseRepository.findByIds(listOf(caseId)) } returns
+                listOf(Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId, title = "Shared plan", projectId = projectId))
+            every { f.permissionService.listRelationsForUsers(EntityType.PROJECT, projectId.toString(), any()) } answers {
+                thirdArg<Collection<String>>()
+                    .filter { id -> inProject.any { it.id.toString() == id } }
+                    .associateWith { PermissionRelation.MEMBER }
+            }
+            return f
+        }
+
+        "in a project case, a member of the project is added" {
+            val f = projectFixture(alice)
+
+            f.service.share(f.request(byId(alice)))
+
+            f.applied.single() shouldBe listOf(alice.id.toString() to PermissionRelation.MEMBER)
+        }
+
+        "in a project case, a user of the namespace who is not in the project is refused NOT_IN_PROJECT, and nothing is shared" {
+            val f = projectFixture(alice)
+
+            val refusal = refusalOf { f.service.share(f.request(byId(alice), byId(bob))) }
+
+            refusal.reason shouldBe CaseShareRefusal.NOT_IN_PROJECT
+            refusal.message shouldContain bob.externalId
+            refusal.message shouldNotContain alice.externalId
+            verify(exactly = 0) { f.permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "in a project case, a guest of the namespace is refused NOT_IN_PROJECT and no confirmation is asked" {
+            val f = projectFixture(alice)
+
+            val refusal = refusalOf { f.service.share(f.request(byId(outsider))) }
+
+            refusal.reason shouldBe CaseShareRefusal.NOT_IN_PROJECT
+            verify(exactly = 0) { f.permissionService.applyShareBatch(any(), any(), any()) }
+        }
+
+        "a namespace-level case is shared exactly as before: nobody is asked for a project" {
+            val f = Fixture()
+
+            f.service.share(f.request(byId(alice), byId(bob)))
+
+            verify(exactly = 0) { f.permissionService.listRelationsForUsers(EntityType.PROJECT, any(), any()) }
+            f.applied.single().map { it.first }.toSet() shouldBe setOf(alice.id.toString(), bob.id.toString())
         }
     })

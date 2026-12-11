@@ -1,0 +1,75 @@
+<nav class="project-list" [class.project-list--compact]="compact()" aria-label="Projects">
+  <div class="project-list__header">
+    <span class="project-list__title">Projects</span>
+    @if (canCreate()) {
+      <button
+        type="button"
+        class="project-list__new"
+        title="New project"
+        aria-label="New project"
+        data-track="ProjectList-new"
+        (click)="action.emit({ kind: 'create' })"
+      >
+        <span class="material-icons" aria-hidden="true">add</span>
+      </button>
+    }
+  </div>
+
+  <ul class="project-list__rows" role="list">
+    @if (namespaceRow()) {
+      <li class="project-list__row">
+        <button
+          type="button"
+          class="project-list__item"
+          [class.project-list__item--active]="atNamespaceLevel()"
+          [attr.aria-current]="atNamespaceLevel() ? 'true' : null"
+          data-track="ProjectList-namespace"
+          (click)="action.emit({ kind: 'namespace' })"
+        >
+          <span class="project-list__icon material-icons" aria-hidden="true">folder_shared</span>
+          <span class="project-list__name">Namespace</span>
+        </button>
+      </li>
+    }
+
+    @for (project of projects(); track project.id) {
+      <li class="project-list__row">
+        <button
+          type="button"
+          class="project-list__item"
+          [class.project-list__item--active]="project.id === selectedProjectId()"
+          [class.project-list__item--locked]="!project.accessible"
+          [disabled]="!project.accessible"
+          [attr.aria-current]="project.id === selectedProjectId() ? 'true' : null"
+          [attr.title]="project.accessible ? (project.description ?? project.name) : lockedHint"
+          [attr.data-track]="'ProjectList-project'"
+          (click)="select(project)"
+        >
+          <span class="project-list__icon material-icons" aria-hidden="true">{{
+            project.accessible ? 'folder_special' : 'lock'
+          }}</span>
+          <span class="project-list__name">{{ project.name }}</span>
+          @if (!project.accessible) {
+            <span class="project-list__sr-only">, {{ lockedHint }}</span>
+          }
+        </button>
+        @if (project.id === selectedProjectId() && canAdministerSelected()) {
+          <button
+            type="button"
+            class="project-list__gear"
+            [attr.aria-label]="'Settings of ' + project.name"
+            [title]="'Settings of ' + project.name"
+            data-track="ProjectList-settings"
+            (click)="action.emit({ kind: 'configure', projectId: project.id })"
+          >
+            <span class="material-icons" aria-hidden="true">settings</span>
+          </button>
+        }
+      </li>
+    }
+  </ul>
+
+  @if (!hasProjects()) {
+    <p class="project-list__empty">No project yet.</p>
+  }
+</nav>

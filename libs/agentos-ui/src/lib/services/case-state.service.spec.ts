@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { Case, CaseControllerService, ReasoningEffort } from '@whoz-oss/agentos-api-client'
+import { Case, CaseControllerService, ProjectApiService, ReasoningEffort } from '@whoz-oss/agentos-api-client'
 import { of, Subject, throwError } from 'rxjs'
 import { CaseContinuationApiService } from './case-continuation-api.service'
 import { CaseStateService } from './case-state.service'
@@ -829,6 +829,107 @@ describe('CaseStateService', () => {
       expect(controllerMock.setReasoningEffortCase).toHaveBeenCalledTimes(1)
       expect(svc.cases()[0].title).toBe('renamed')
       expect(svc.cases()[0].reasoningEffort).toBe(ReasoningEffort.XHIGH)
+    })
+  })
+
+  describe('project listing (#2121)', () => {
+    let projectApi: { listCases: jest.Mock }
+    let listMine: jest.Mock
+    let listAll: jest.Mock
+
+    function makeProjectService(): CaseStateService {
+      projectApi = { listCases: jest.fn().mockReturnValue(of([caseWith('pc')])) }
+      listMine = jest.fn().mockReturnValue(of([caseWith('ns-case')]))
+      listAll = jest.fn().mockReturnValue(of([caseWith('ns-case-all')]))
+      TestBed.configureTestingModule({
+        providers: [
+          CaseStateService,
+          { provide: CaseControllerService, useValue: { listMineByParentCase: listMine, listByParentCase: listAll } },
+          { provide: CaseContinuationApiService, useValue: { continueCase: jest.fn() } },
+          { provide: ProjectApiService, useValue: projectApi },
+        ],
+      })
+      return TestBed.inject(CaseStateService)
+    }
+
+    it('lists the cases of the project, not the namespace-level ones', () => {
+      const svc = makeProjectService()
+
+      svc.loadCases('ns-1', 'p-1')
+
+      expect(projectApi.listCases).toHaveBeenCalledWith('p-1')
+      expect(listMine).not.toHaveBeenCalled()
+      expect(svc.cases().map((c) => c.id)).toEqual(['pc'])
+      expect(svc.listedNamespaceId()).toBe('ns-1')
+      expect(svc.listedProjectId()).toBe('p-1')
+    })
+
+    it('keeps the namespace-level list when no project is given', () => {
+      const svc = makeProjectService()
+
+      svc.loadCases('ns-1')
+
+      expect(projectApi.listCases).not.toHaveBeenCalled()
+      expect(svc.listedProjectId()).toBeNull()
+      expect(svc.cases().map((c) => c.id)).toEqual(['ns-case'])
+    })
+
+    it('clears the list on a project switch so a failed load cannot show the previous project', () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const svc = makeProjectService()
+      svc.loadCases('ns-1', 'p-1')
+      expect(svc.cases()).toHaveLength(1)
+
+      projectApi.listCases.mockReturnValue(throwError(() => new Error('boom')))
+      svc.loadCases('ns-1', 'p-2')
+
+      expect(svc.cases()).toEqual([])
+      expect(svc.listedNamespaceId()).toBeNull()
+      expect(svc.listedProjectId()).toBeNull()
+    })
+
+    it('clears the list when going from a project back to the namespace level', () => {
+      const svc = makeProjectService()
+      svc.loadCases('ns-1', 'p-1')
+
+      svc.loadCases('ns-1')
+
+      expect(svc.cases().map((c) => c.id)).toEqual(['ns-case'])
+      expect(svc.listedProjectId()).toBeNull()
+    })
+
+    it('refreshes the project list in place on a same-project reload', () => {
+      const svc = makeProjectService()
+      svc.loadCases('ns-1', 'p-1')
+      projectApi.listCases.mockReturnValue(of([caseWith('pc'), caseWith('pc2')]))
+
+      svc.loadCases('ns-1', 'p-1')
+
+      expect(svc.cases()).toHaveLength(2)
+      expect(projectApi.listCases).toHaveBeenCalledTimes(2)
+    })
+
+    it('follows the project on a live refresh of the namespace', () => {
+      const svc = makeProjectService()
+      svc.loadCases('ns-1', 'p-1')
+      projectApi.listCases.mockClear()
+
+      svc.refreshCases('ns-1')
+
+      expect(projectApi.listCases).toHaveBeenCalledWith('p-1')
+      expect(listMine).not.toHaveBeenCalled()
+    })
+
+    it('ignores the mine/all mode inside a project', () => {
+      const svc = makeProjectService()
+      svc.loadCases('ns-1', 'p-1')
+      projectApi.listCases.mockClear()
+
+      svc.setListMode('all')
+
+      expect(projectApi.listCases).not.toHaveBeenCalled()
+      expect(listAll).not.toHaveBeenCalled()
+      expect(svc.cases().map((c) => c.id)).toEqual(['pc'])
     })
   })
 })
