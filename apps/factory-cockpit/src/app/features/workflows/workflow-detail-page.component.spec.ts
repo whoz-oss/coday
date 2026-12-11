@@ -846,12 +846,12 @@ describe('WorkflowDetailPageComponent', () => {
   })
 
   it('shows an error banner when the API call fails', async () => {
-    const error: FactoryApiError = { code: 'NOT_FOUND', message: 'définition introuvable', status: 404, raw: null }
+    const error: FactoryApiError = { code: 'NOT_FOUND', message: 'definition not found', status: 404, raw: null }
     const api = createApi({ getWorkflowDefinition: jest.fn().mockReturnValue(throwError(() => error)) })
     const { host } = await setup(api)
 
     const banner = query<HTMLElement>(host, '[data-workflow-detail-error]')
-    expect(banner.textContent).toContain('définition introuvable')
+    expect(banner.textContent).toContain('definition not found')
     expect(host.querySelector('[data-workflow-detail-json]')).toBeNull()
   })
 

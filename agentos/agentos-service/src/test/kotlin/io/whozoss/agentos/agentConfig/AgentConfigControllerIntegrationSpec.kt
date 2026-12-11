@@ -2,11 +2,11 @@ package io.whozoss.agentos.agentConfig
 
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
-import io.whozoss.agentos.security.SuperAdminCallerSpec
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.security.SuperAdminCallerSpec
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
@@ -15,9 +15,10 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delet
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
-import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 /**
@@ -36,68 +37,110 @@ import java.util.UUID
 @ActiveProfiles("test", "embedded-neo4j")
 @Import(EmbeddedNeo4jTestConfiguration::class)
 class AgentConfigControllerIntegrationSpec : SuperAdminCallerSpec() {
+    @Autowired
+    lateinit var mockMvc: MockMvc
 
-    @Autowired lateinit var mockMvc: MockMvc
+    @Autowired
+    lateinit var agentConfigService: AgentConfigService
 
-    @Autowired lateinit var agentConfigService: AgentConfigService
-
-    @Autowired lateinit var agentConfigRepository: AgentConfigRepository
+    @Autowired
+    lateinit var agentConfigRepository: AgentConfigRepository
 
     private val namespaceId = UUID.randomUUID()
 
     init {
         "timeout override survives persistence and PUT null or omission restores inheritance" {
-            val created = mockMvc.perform(
-                post("/api/agent-configs").contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"namespaceId":"$namespaceId","name":"timeout-agent","modelName":"BIG","delegationTimeoutSeconds":3600}"""),
-            ).andExpect(status().isCreated)
+            val created =
+                mockMvc
+                    .perform(
+                        post("/api/agent-configs")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(
+                                """{"namespaceId":"$namespaceId","name":"timeout-agent","modelName":"BIG","delegationTimeoutSeconds":3600}""",
+                            ),
+                    ).andExpect(status().isCreated)
+                    .andExpect(jsonPath("$.delegationTimeoutSeconds").value(3600))
+                    .andReturn()
+                    .response.contentAsString
+            val id =
+                tools.jackson.module.kotlin
+                    .jacksonObjectMapper()
+                    .readTree(created)["id"]
+                    .asText()
+            mockMvc
+                .perform(get("/api/agent-configs/$id"))
+                .andExpect(status().isOk)
                 .andExpect(jsonPath("$.delegationTimeoutSeconds").value(3600))
-                .andReturn().response.contentAsString
-            val id = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readTree(created)["id"].asText()
-            mockMvc.perform(get("/api/agent-configs/$id"))
-                .andExpect(status().isOk).andExpect(jsonPath("$.delegationTimeoutSeconds").value(3600))
             for (reset in listOf(
                 """{"name":"timeout-agent","modelName":"BIG","delegationTimeoutSeconds":null}""",
                 """{"name":"timeout-agent","modelName":"BIG"}""",
             )) {
-                mockMvc.perform(put("/api/agent-configs/$id").contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"name":"timeout-agent","modelName":"BIG","delegationTimeoutSeconds":1200}"""))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.delegationTimeoutSeconds").value(1200))
-                mockMvc.perform(put("/api/agent-configs/$id").contentType(MediaType.APPLICATION_JSON).content(reset))
-                    .andExpect(status().isOk).andExpect(jsonPath("$.delegationTimeoutSeconds").doesNotExist())
+                mockMvc
+                    .perform(
+                        put("/api/agent-configs/$id")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""{"name":"timeout-agent","modelName":"BIG","delegationTimeoutSeconds":1200}"""),
+                    ).andExpect(status().isOk)
+                    .andExpect(jsonPath("$.delegationTimeoutSeconds").value(1200))
+                mockMvc
+                    .perform(put("/api/agent-configs/$id").contentType(MediaType.APPLICATION_JSON).content(reset))
+                    .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.delegationTimeoutSeconds").doesNotExist())
                 agentConfigService.findById(UUID.fromString(id))!!.delegationTimeoutSeconds shouldBe null
             }
             for (invalid in listOf("0", "-1", "2147483648")) {
-                mockMvc.perform(post("/api/agent-configs").contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"namespaceId":"$namespaceId","name":"invalid-timeout","modelName":"BIG","delegationTimeoutSeconds":$invalid}"""))
-                    .andExpect(status().isBadRequest)
-                mockMvc.perform(put("/api/agent-configs/$id").contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"name":"timeout-agent","modelName":"BIG","delegationTimeoutSeconds":$invalid}"""))
-                    .andExpect(status().isBadRequest)
+                mockMvc
+                    .perform(
+                        post("/api/agent-configs")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(
+                                """{"namespaceId":"$namespaceId","name":"invalid-timeout","modelName":"BIG","delegationTimeoutSeconds":$invalid}""",
+                            ),
+                    ).andExpect(status().isBadRequest)
+                mockMvc
+                    .perform(
+                        put("/api/agent-configs/$id")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""{"name":"timeout-agent","modelName":"BIG","delegationTimeoutSeconds":$invalid}"""),
+                    ).andExpect(status().isBadRequest)
             }
         }
 
         "delegation models survive creation update and read" {
-            val created = mockMvc.perform(post("/api/agent-configs").contentType(MediaType.APPLICATION_JSON)
-                .content("""{"namespaceId":"$namespaceId","name":"delegator-models","modelName":"BIG","delegationModels":[" small "," ","Large"]}"""))
-                .andExpect(status().isCreated).andExpect(jsonPath("$.delegationModels[0]").value("small"))
-                .andExpect(jsonPath("$.delegationModels[1]").value("Large"))
-                .andReturn().response.contentAsString
-            val id = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readTree(created)["id"].asText()
-            mockMvc.perform(put("/api/agent-configs/$id").contentType(MediaType.APPLICATION_JSON)
-                .content("""{"name":"delegator-models","modelName":"BIG","delegationModels":["other"]}"""))
-                .andExpect(status().isOk).andExpect(jsonPath("$.delegationModels[0]").value("other"))
-            mockMvc.perform(get("/api/agent-configs/$id"))
-                .andExpect(status().isOk).andExpect(jsonPath("$.delegationModels[0]").value("other"))
+            val created =
+                mockMvc
+                    .perform(
+                        post("/api/agent-configs")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(
+                                """{"namespaceId":"$namespaceId","name":"delegator-models","modelName":"BIG","delegationModels":[" small "," ","Large"]}""",
+                            ),
+                    ).andExpect(status().isCreated)
+                    .andExpect(jsonPath("$.delegationModels[0]").value("small"))
+                    .andExpect(jsonPath("$.delegationModels[1]").value("Large"))
+                    .andReturn()
+                    .response.contentAsString
+            val id = jacksonObjectMapper().readTree(created)["id"].asString()
+            mockMvc
+                .perform(
+                    put("/api/agent-configs/$id")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""{"name":"delegator-models","modelName":"BIG","delegationModels":["other"]}"""),
+                ).andExpect(status().isOk)
+                .andExpect(jsonPath("$.delegationModels[0]").value("other"))
+            mockMvc
+                .perform(get("/api/agent-configs/$id"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.delegationModels[0]").value("other"))
         }
 
         "defaults endpoint exposes the configured timeout" {
-            mockMvc.perform(get("/api/agent-configs/defaults"))
+            mockMvc
+                .perform(get("/api/agent-configs/defaults"))
                 .andExpect(status().isOk)
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.delegationTimeoutSeconds").value(600))
         }
-
 
         // -------------------------------------------------------------------------
         // POST /api/agent-configs — create
@@ -175,7 +218,9 @@ class AgentConfigControllerIntegrationSpec : SuperAdminCallerSpec() {
                 .perform(
                     post("/api/agent-configs")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""{ "namespaceId": "$namespaceId", "name": "advanced-agent", "modelName": "BIG", "advancedExecution": true }"""),
+                        .content(
+                            """{ "namespaceId": "$namespaceId", "name": "advanced-agent", "modelName": "BIG", "advancedExecution": true }""",
+                        ),
                 ).andExpect(status().isCreated)
                 .andExpect(jsonPath("$.advancedExecution").value(true))
         }
@@ -185,7 +230,9 @@ class AgentConfigControllerIntegrationSpec : SuperAdminCallerSpec() {
                 .perform(
                     post("/api/agent-configs")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""{ "namespaceId": "$namespaceId", "name": "advanced-by-mode", "modelName": "BIG", "executionMode": "ADVANCED" }"""),
+                        .content(
+                            """{ "namespaceId": "$namespaceId", "name": "advanced-by-mode", "modelName": "BIG", "executionMode": "ADVANCED" }""",
+                        ),
                 ).andExpect(status().isCreated)
                 .andExpect(jsonPath("$.executionMode").value("ADVANCED"))
                 .andExpect(jsonPath("$.advancedExecution").value(true))
@@ -345,7 +392,12 @@ class AgentConfigControllerIntegrationSpec : SuperAdminCallerSpec() {
             // Instead verify that a disabled agent created here is present in the response.
             val disabledName = "platform-disabled-${UUID.randomUUID()}"
             agentConfigService.create(
-                AgentConfig(metadata = EntityMetadata(id = UUID.randomUUID()), namespaceId = null, name = disabledName, enabled = false),
+                AgentConfig(
+                    metadata = EntityMetadata(id = UUID.randomUUID()),
+                    namespaceId = null,
+                    name = disabledName,
+                    enabled = false,
+                ),
             )
 
             mockMvc
@@ -361,10 +413,18 @@ class AgentConfigControllerIntegrationSpec : SuperAdminCallerSpec() {
         "GET /api/agent-configs/by-parentId/{namespaceId} returns configs for a super-admin caller" {
             val listNamespaceId = UUID.randomUUID()
             agentConfigService.create(
-                AgentConfig(metadata = EntityMetadata(id = UUID.randomUUID()), namespaceId = listNamespaceId, name = "agent-a"),
+                AgentConfig(
+                    metadata = EntityMetadata(id = UUID.randomUUID()),
+                    namespaceId = listNamespaceId,
+                    name = "agent-a",
+                ),
             )
             agentConfigService.create(
-                AgentConfig(metadata = EntityMetadata(id = UUID.randomUUID()), namespaceId = listNamespaceId, name = "agent-b"),
+                AgentConfig(
+                    metadata = EntityMetadata(id = UUID.randomUUID()),
+                    namespaceId = listNamespaceId,
+                    name = "agent-b",
+                ),
             )
 
             // The response includes namespace agents UNION platform agents — assert on presence
@@ -432,11 +492,19 @@ class AgentConfigControllerIntegrationSpec : SuperAdminCallerSpec() {
             // (AgentConfigControllerUnitSpec) which mocks PermissionService directly.
             val a =
                 agentConfigService.create(
-                    AgentConfig(metadata = EntityMetadata(id = UUID.randomUUID()), namespaceId = namespaceId, name = "byid-a"),
+                    AgentConfig(
+                        metadata = EntityMetadata(id = UUID.randomUUID()),
+                        namespaceId = namespaceId,
+                        name = "byid-a",
+                    ),
                 )
             val b =
                 agentConfigService.create(
-                    AgentConfig(metadata = EntityMetadata(id = UUID.randomUUID()), namespaceId = namespaceId, name = "byid-b"),
+                    AgentConfig(
+                        metadata = EntityMetadata(id = UUID.randomUUID()),
+                        namespaceId = namespaceId,
+                        name = "byid-b",
+                    ),
                 )
 
             mockMvc

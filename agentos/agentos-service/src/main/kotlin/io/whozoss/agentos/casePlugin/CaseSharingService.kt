@@ -1,6 +1,5 @@
 package io.whozoss.agentos.casePlugin
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.caseFlow.Case
@@ -24,6 +23,7 @@ import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import mu.KLogging
 import org.springframework.stereotype.Service
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
@@ -126,7 +126,8 @@ class CaseSharingService(
         }
 
         // Read before the write: after it, nobody can tell who was already on the case.
-        val onCaseBefore = permissionService.listRelationsForUsers(EntityType.CASE, caseIdStr, entries.map { it.first }).keys
+        val onCaseBefore =
+            permissionService.listRelationsForUsers(EntityType.CASE, caseIdStr, entries.map { it.first }).keys
         val applied = permissionService.applyShareBatch(EntityType.CASE, caseIdStr, entries).toSet()
         logger.info {
             "[CaseSharing] case ${request.caseId} shared by user ${request.callerUserId}: " +
@@ -168,17 +169,21 @@ class CaseSharingService(
                 )
         val outcome = guestConfirmation(request, runCaseId, entries)
         when (outcome.status) {
-            GuestConfirmation.CONFIRMED ->
+            GuestConfirmation.CONFIRMED -> {
                 logger.info {
                     "[CaseSharing] case ${request.caseId}: ${guests.size} guest(s) invited by user " +
                         "${request.callerUserId} after confirmation ${outcome.questionId}"
                 }
-            GuestConfirmation.DECLINED ->
+            }
+
+            GuestConfirmation.DECLINED -> {
                 refuse(
                     CaseShareRefusal.GUEST_SHARE_DECLINED,
                     "The user declined to share this case with $guestExternalIds. Nothing was shared. " +
                         "Do not call ShareCase again for them unless the user asks for it.",
                 )
+            }
+
             GuestConfirmation.NONE -> {
                 val proposal =
                     CaseGuestShareProposal(
@@ -186,7 +191,13 @@ class CaseSharingService(
                         caseId = request.caseId,
                         askedInCaseId = runCaseId,
                         callerUserId = request.callerUserId,
-                        entries = entries.map { CaseGuestShareEntry(UUID.fromString(it.first), checkNotNull(it.second).name) },
+                        entries =
+                            entries.map {
+                                CaseGuestShareEntry(
+                                    UUID.fromString(it.first),
+                                    checkNotNull(it.second).name,
+                                )
+                            },
                         guestUserIds = guests.map { it.id },
                         createdAtEpochMillis = clock.millis(),
                     )
@@ -222,7 +233,8 @@ class CaseSharingService(
         val events = caseEventService.findByParent(runCaseId).effectiveConversation()
         val wanted = entries.map { it.first to checkNotNull(it.second).name }.toSet()
 
-        val found = events.withIndex().lastOrNull { (_, event) -> readProposal(event, request, runCaseId, wanted) != null }
+        val found =
+            events.withIndex().lastOrNull { (_, event) -> readProposal(event, request, runCaseId, wanted) != null }
         val proposalIndex = found?.index ?: -1
         val proposal = found?.let { readProposal(it.value, request, runCaseId, wanted) }
         val questionIndex =
@@ -242,11 +254,21 @@ class CaseSharingService(
         val answer = answered?.value as? AnswerEvent
 
         return when {
-            proposal == null || answered == null || answer == null -> GuestConfirmationOutcome(GuestConfirmation.NONE)
-            isNoLongerCurrent(events.drop(answered.index + 1), proposal) -> GuestConfirmationOutcome(GuestConfirmation.NONE)
-            answer.answer.trim().equals(CaseGuestShareOptions.CONFIRM, ignoreCase = true) ->
+            proposal == null || answered == null || answer == null -> {
+                GuestConfirmationOutcome(GuestConfirmation.NONE)
+            }
+
+            isNoLongerCurrent(events.drop(answered.index + 1), proposal) -> {
+                GuestConfirmationOutcome(GuestConfirmation.NONE)
+            }
+
+            answer.answer.trim().equals(CaseGuestShareOptions.CONFIRM, ignoreCase = true) -> {
                 GuestConfirmationOutcome(GuestConfirmation.CONFIRMED, proposal.questionId)
-            else -> GuestConfirmationOutcome(GuestConfirmation.DECLINED, proposal.questionId)
+            }
+
+            else -> {
+                GuestConfirmationOutcome(GuestConfirmation.DECLINED, proposal.questionId)
+            }
         }
     }
 
@@ -260,8 +282,14 @@ class CaseSharingService(
         (event as? ToolResponseEvent)
             ?.takeIf { isShareCaseTool(it.toolName) }
             ?.structuredOutput
-            ?.let { json -> runCatching { objectMapper.treeToValue(json, CaseGuestShareProposal::class.java) }.getOrNull() }
-            ?.takeIf {
+            ?.let { json ->
+                runCatching {
+                    objectMapper.treeToValue(
+                        json,
+                        CaseGuestShareProposal::class.java,
+                    )
+                }.getOrNull()
+            }?.takeIf {
                 it.schema == GUEST_SHARE_SCHEMA &&
                     it.askedInCaseId == runCaseId &&
                     it.caseId == request.caseId &&
@@ -337,14 +365,26 @@ class CaseSharingService(
             val added =
                 entries
                     .mapNotNull { (userId, role) ->
-                        role?.takeIf { userId !in onCaseBefore && userId in applied }?.let { UUID.fromString(userId) to it }
+                        role
+                            ?.takeIf { userId !in onCaseBefore && userId in applied }
+                            ?.let { UUID.fromString(userId) to it }
                     }.toMap()
-            val initiator = added.takeIf { it.isNotEmpty() }?.let { userService.findByIds(listOf(request.callerUserId)).firstOrNull() }
+            val initiator =
+                added
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { userService.findByIds(listOf(request.callerUserId)).firstOrNull() }
             when {
-                added.isEmpty() -> Unit
-                initiator == null ->
+                added.isEmpty() -> {
+                    Unit
+                }
+
+                initiator == null -> {
                     logger.warn { "[CaseSharing] initiator ${request.callerUserId} not found: no notification sent" }
-                else -> caseAddedNotifier.notifyAdded(case, initiator, added)
+                }
+
+                else -> {
+                    caseAddedNotifier.notifyAdded(case, initiator, added)
+                }
             }
         } catch (e: Exception) {
             logger.warn(e) { "[CaseSharing] could not notify the users added to case ${request.caseId}" }
@@ -370,7 +410,8 @@ class CaseSharingService(
             members.map { entry ->
                 entry to (entry.userId?.let { byId[it] } ?: entry.externalId?.let { byExternalId[it] })
             }
-        val unknown = resolved.filter { it.second == null }.map { (entry, _) -> entry.userId?.toString() ?: entry.externalId }
+        val unknown =
+            resolved.filter { it.second == null }.map { (entry, _) -> entry.userId?.toString() ?: entry.externalId }
         if (unknown.isNotEmpty()) {
             refuse(CaseShareRefusal.UNKNOWN_USER, "Unknown user(s), nothing was shared: ${unknown.joinToString()}")
         }

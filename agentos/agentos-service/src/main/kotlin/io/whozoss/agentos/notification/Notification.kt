@@ -1,9 +1,9 @@
 package io.whozoss.agentos.notification
 
-import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.agentos.sdk.notification.NotificationChannelId
 import io.whozoss.agentos.sdk.notification.NotificationEntityReference
 import io.whozoss.agentos.sdk.notification.NotificationTypeId
+import tools.jackson.databind.JsonNode
 import java.time.Instant
 import java.util.UUID
 

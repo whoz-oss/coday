@@ -2,7 +2,7 @@ import { formatDate } from '@angular/common'
 import { Pipe, PipeTransform } from '@angular/core'
 
 /**
- * 1.0723 → "$1.0723" (format des captures, indépendant de la locale).
+ * 1.0723 → "$1.0723" (screenshot format, independent of the locale).
  *
  * When the value is a lower bound (`unknownCostCount > 0`) the output is
  * prefixed with `≥` so an incomplete cost is never displayed as exact.

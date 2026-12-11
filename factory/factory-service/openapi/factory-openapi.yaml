@@ -4229,6 +4229,19 @@ components:
       required:
       - expectedRevision
       - type
+    BlockerDecisionDto:
+      type: object
+      properties:
+        actionId:
+          type: string
+        actorId:
+          type: string
+        decidedAt:
+          type: string
+        targetStepId:
+          type: string
+      required:
+      - actionId
     WorkflowActionsResponseDto:
       type: object
       properties:
@@ -4254,6 +4267,8 @@ components:
           type: string
         details:
           type: string
+        decision:
+          $ref: "#/components/schemas/BlockerDecisionDto"
       required:
       - code
       - message

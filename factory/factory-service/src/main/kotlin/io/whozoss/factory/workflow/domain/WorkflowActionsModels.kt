@@ -33,6 +33,12 @@ object WorkflowActionTypes {
 /** Stable `code` values of a [WorkflowBlockerDto]. */
 object WorkflowBlockerCodes {
     const val WAITING_HUMAN_INTERACTION = "WAITING_HUMAN_INTERACTION"
+
+    /**
+     * A human decision on a checkpoint is recorded and its gate is closed, but the run has not applied it yet
+     * (the step is still `waiting_human`). Read-only: it carries the [BlockerDecisionDto].
+     */
+    const val PROCESSING_HUMAN_DECISION = "PROCESSING_HUMAN_DECISION"
     const val STEP_BLOCKED = "STEP_BLOCKED"
     const val ATTEMPT_FAILED = "ATTEMPT_FAILED"
     const val REAL_COST_PAUSED = "REAL_COST_PAUSED"
@@ -93,6 +99,19 @@ data class WorkflowBlockerDto(
     val message: String,
     /** Optional machine detail of the blocker (e.g. the workspace pre-check code); null when not applicable. */
     val details: String? = null,
+    /** The recorded human decision of a `PROCESSING_HUMAN_DECISION` blocker; null for every other blocker. */
+    val decision: BlockerDecisionDto? = null,
+)
+
+/** A human checkpoint decision that is recorded and being applied. */
+data class BlockerDecisionDto(
+    /** `approve` or `reject`. */
+    val actionId: String,
+    val actorId: String? = null,
+    /** ISO-8601 instant of the decision; null for a decision recorded before this field existed. */
+    val decidedAt: String? = null,
+    /** The step the work is sent back to, only for a reject whose step declares `fail.return`. */
+    val targetStepId: String? = null,
 )
 
 /** Enveloped payload of the authoritative actions/blockers read. */

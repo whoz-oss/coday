@@ -1,9 +1,9 @@
 import { signal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
-import { provideRouter } from '@angular/router'
+import { provideRouter, Router } from '@angular/router'
 import { NotificationItem } from '@whoz-oss/agentos-api-client'
-import { CompanionNavigationService } from '../../services/companion-navigation.service'
 import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
+import { TabCoordinatorService } from '../../services/tab-coordinator.service'
 import { NotificationBellComponent } from './notification-bell.component'
 
 describe('NotificationBellComponent', () => {
@@ -21,7 +21,12 @@ describe('NotificationBellComponent', () => {
     loadMore: jest.Mock
     delete: jest.Mock
   }
-  let navigateTo: jest.Mock
+  let navigate: jest.SpyInstance
+  let tabCoordinator: {
+    findTabForNamespace: jest.Mock
+    isCurrentTab: jest.Mock
+    broadcastNavigate: jest.Mock
+  }
 
   const caseId = 'case-1'
   const namespaceId = 'ns-1'
@@ -62,15 +67,21 @@ describe('NotificationBellComponent', () => {
       loadMore: jest.fn(),
       delete: jest.fn(),
     }
-    navigateTo = jest.fn()
+    // Another tab owns the namespace: the cross-tab navigation of the Companion would only broadcast to it.
+    tabCoordinator = {
+      findTabForNamespace: jest.fn().mockReturnValue('other-tab'),
+      isCurrentTab: jest.fn().mockReturnValue(false),
+      broadcastNavigate: jest.fn(),
+    }
     TestBed.configureTestingModule({
       imports: [NotificationBellComponent],
       providers: [
         provideRouter([]),
         { provide: NotificationInboxStateService, useValue: inbox },
-        { provide: CompanionNavigationService, useValue: { navigateTo } },
+        { provide: TabCoordinatorService, useValue: tabCoordinator },
       ],
     })
+    navigate = jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
     fixture = TestBed.createComponent(NotificationBellComponent)
   })
 
@@ -285,15 +296,24 @@ describe('NotificationBellComponent', () => {
   })
 
   describe('an entry', () => {
-    it('marks it read and opens its case on click', () => {
-      inbox.items.set([item('a')])
+    it('marks a member notification (case.added) read and opens its case on click', () => {
+      inbox.items.set([item('a', { typeId: 'case.added' })])
       openPanel()
       ;(element().querySelector('.notification-bell__item') as HTMLButtonElement).click()
       render()
 
       expect(inbox.markRead).toHaveBeenCalledWith('a')
-      expect(navigateTo).toHaveBeenCalledWith(namespaceId, caseId)
+      expect(navigate).toHaveBeenCalledWith(['/home'], { queryParams: { ns: namespaceId, case: caseId } })
       expect(element().querySelector('[role="dialog"]')).toBeNull()
+    })
+
+    it('opens its case in this tab even when another tab owns the namespace', () => {
+      inbox.items.set([item('a')])
+      openPanel()
+      ;(element().querySelector('.notification-bell__item') as HTMLButtonElement).click()
+
+      expect(navigate).toHaveBeenCalledWith(['/home'], { queryParams: { ns: namespaceId, case: caseId } })
+      expect(tabCoordinator.broadcastNavigate).not.toHaveBeenCalled()
     })
 
     it('does not mark an entry already read again, but still opens its case', () => {
@@ -302,7 +322,7 @@ describe('NotificationBellComponent', () => {
       ;(element().querySelector('.notification-bell__item') as HTMLButtonElement).click()
 
       expect(inbox.markRead).not.toHaveBeenCalled()
-      expect(navigateTo).toHaveBeenCalledWith(namespaceId, caseId)
+      expect(navigate).toHaveBeenCalledWith(['/home'], { queryParams: { ns: namespaceId, case: caseId } })
     })
 
     it('only marks read, and leaves the panel open, when it names no case the user can open', () => {
@@ -312,7 +332,7 @@ describe('NotificationBellComponent', () => {
       render()
 
       expect(inbox.markRead).toHaveBeenCalledWith('a')
-      expect(navigateTo).not.toHaveBeenCalled()
+      expect(navigate).not.toHaveBeenCalled()
       expect(element().querySelector('[role="dialog"]')).not.toBeNull()
     })
 
@@ -355,9 +375,18 @@ describe('NotificationBellComponent', () => {
       ;(element().querySelector('.notification-bell__group-open') as HTMLButtonElement).click()
       render()
 
-      expect(navigateTo).toHaveBeenCalledWith(namespaceId, caseId)
+      expect(navigate).toHaveBeenCalledWith(['/home'], { queryParams: { ns: namespaceId, case: caseId } })
       expect(inbox.markRead).not.toHaveBeenCalled()
       expect(element().querySelector('[role="dialog"]')).toBeNull()
+    })
+
+    it('opens the root case from the header in this tab even when another tab owns the namespace', () => {
+      inbox.items.set([item('a')])
+      openPanel()
+      ;(element().querySelector('.notification-bell__group-open') as HTMLButtonElement).click()
+
+      expect(navigate).toHaveBeenCalledWith(['/home'], { queryParams: { ns: namespaceId, case: caseId } })
+      expect(tabCoordinator.broadcastNavigate).not.toHaveBeenCalled()
     })
 
     it('deletes one entry from its own button, without opening its case or marking it read', () => {
@@ -366,7 +395,7 @@ describe('NotificationBellComponent', () => {
       ;(element().querySelectorAll('.notification-bell__item-delete')[1] as HTMLButtonElement).click()
 
       expect(inbox.delete).toHaveBeenCalledWith(['b'])
-      expect(navigateTo).not.toHaveBeenCalled()
+      expect(navigate).not.toHaveBeenCalled()
       expect(inbox.markRead).not.toHaveBeenCalled()
     })
 

@@ -77,6 +77,8 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     namespaces: ReturnType<typeof signal<Map<string, string>>>
     answeringQuestionId: ReturnType<typeof signal<string | null>>
     questionFeedback: ReturnType<typeof signal<null>>
+    replyingInteractionId: ReturnType<typeof signal<null>>
+    replyFeedback: ReturnType<typeof signal<null>>
     selectSession: jest.Mock
     clearSessionSelection: jest.Mock
   } {
@@ -86,6 +88,8 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
       namespaces: signal(new Map()),
       answeringQuestionId: signal(null),
       questionFeedback: signal(null),
+      replyingInteractionId: signal(null),
+      replyFeedback: signal(null),
       selectSession: jest.fn(),
       clearSessionSelection: jest.fn(),
     }
@@ -306,6 +310,69 @@ describe('SessionPageComponent — currentNamespaceId()', () => {
     expect(routing.querySelectorAll('sf-workflow-definition-diagram [data-step-node]')).toHaveLength(2)
   })
 
+  it('words a correction triggered by a human gate as a send-back with its round, and keeps the legacy wording otherwise', () => {
+    function renderCorrection(triggeringKind: 'human' | 'agent'): HTMLElement {
+      TestBed.resetTestingModule()
+      const session = sessionBase()
+      session.routingSteps = [
+        { id: 'plan', name: 'Plan', responsibility: { kind: 'agent', name: 'Architect' } },
+        {
+          id: 'review',
+          name: 'Review',
+          dependsOn: ['plan'],
+          responsibility: { kind: triggeringKind, name: 'Owner' },
+          outcomeTransitions: { fail: { action: 'return', target: 'plan' } },
+        },
+      ]
+      session.correction = {
+        cycleId: 'c',
+        cycleNumber: 1,
+        maxCycles: 2,
+        status: 'active',
+        triggeringStepId: 'review',
+        returnTargetStepId: 'plan',
+      }
+      const store = {
+        ...makeStore([runWithNs('ns-1')], session),
+        parentRunFor: jest.fn().mockReturnValue(undefined),
+        renameFeedback: signal(null),
+        renamingRunId: signal(null),
+        stopFeedback: signal(null),
+        resumingResearchStepId: signal(null),
+        researchResumptionFeedback: signal(null),
+        retryingStepId: signal(null),
+        retryFeedback: signal(null),
+        decidingCorrectionInteractionId: signal(null),
+        correctionDecisionFeedback: signal(null),
+        continuingAgentStepIds: signal(new Set<string>()),
+        continueAgentFeedback: signal(null),
+      }
+      TestBed.configureTestingModule({
+        imports: [SessionPageComponent],
+        providers: [
+          provideRouter([]),
+          { provide: FactoryStore, useValue: store },
+          {
+            provide: ActivatedRoute,
+            useValue: { paramMap: of(new Map([['runId', 'wf-1']])), queryParamMap: of(new Map()) },
+          },
+        ],
+      })
+      const fixture = TestBed.createComponent(SessionPageComponent)
+      fixture.detectChanges()
+      return (fixture.nativeElement as HTMLElement).querySelector('section[aria-label="Correction cycle"]')!
+        .parentElement as HTMLElement
+    }
+
+    const human = renderCorrection('human').querySelector('section[aria-label="Correction cycle"]')!
+    expect(human.querySelector('h2')?.textContent).toContain('Sent back to plan (round 1/2)')
+    expect(human.textContent).toContain('Reject from')
+
+    const agent = renderCorrection('agent').querySelector('section[aria-label="Correction cycle"]')!
+    expect(agent.querySelector('h2')?.textContent).toContain('Correction cycle 1 of 2')
+    expect(agent.textContent).toContain('FAIL/NEEDS_RESEARCH from')
+  })
+
   it('returns run.namespaceId when the run is loaded — primary source', () => {
     const run = runWithNs('ns-uuid-abc')
     const component = makeComponent('wf-1', [run], sessionBase())
@@ -450,6 +517,8 @@ describe('SessionPageComponent — rename', () => {
       namespaces: signal(new Map()),
       answeringQuestionId: signal(null),
       questionFeedback: signal(null),
+      replyingInteractionId: signal(null),
+      replyFeedback: signal(null),
       selectSession: jest.fn(),
       clearSessionSelection: jest.fn(),
       renameRun: jest.fn(),

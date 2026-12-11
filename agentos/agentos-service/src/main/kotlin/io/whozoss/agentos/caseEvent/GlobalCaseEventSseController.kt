@@ -18,6 +18,7 @@ import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.security.declarative.AgentOsAuthentication
 import io.whozoss.agentos.user.UserService
+import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -68,6 +69,23 @@ class GlobalCaseEventSseController(
     private val pollIntervalMs get() = caseConfig.globalEventsPollIntervalMs
 
     /**
+     * Parent of every connection's scope, owned by this controller.
+     *
+     * A connection's scope is otherwise cancelled only by the emitter callbacks (onCompletion, onTimeout,
+     * onError), and Spring fires those only for an emitter bound to a live async request. An emitter that
+     * never reached one (an aborted dispatch, a unit test calling [streamMyEvents] directly) would leave its
+     * reconciliation loop polling forever. Parenting the scopes here gives them an owner that always ends:
+     * [shutdown], on context close.
+     */
+    private val streamsJob = SupervisorJob()
+
+    /** Stops every stream this controller started, whatever state their emitter is in. */
+    @PreDestroy
+    fun shutdown() {
+        streamsJob.cancel()
+    }
+
+    /**
      * Stream notifiable events across all of the current user's active cases via SSE.
      *
      * GET /api/cases/events/mine
@@ -111,7 +129,8 @@ class GlobalCaseEventSseController(
         logger.debug { "Client connecting to global event stream for user: $userId" }
 
         val emitter = SseEmitter(0L) // Infinite timeout
-        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        // Child of streamsJob: cancelling this scope ends only this connection, cancelling streamsJob ends them all.
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob(streamsJob))
         val childJobs = mutableMapOf<UUID, Job>() // mutated only from the reconciliation coroutine
 
         // While this connection is open the user is counted as connected: the presence count stays accurate.

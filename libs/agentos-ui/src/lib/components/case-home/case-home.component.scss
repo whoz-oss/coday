@@ -156,15 +156,7 @@
     }
   }
 
-  // ── Composer footer ───────────────────────────────────────────────────────────
-
-  &__composer-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 6px 10px 10px;
-  }
+  // The toolbar component owns its layout (one row, never wraps); the status line sits above the composer.
 
   // Attach button: 30x30, border:1px solid var(--color-divider)
   &__attach-btn {
@@ -183,28 +175,6 @@
     flex-shrink: 0;
     justify-content: space-between;
     padding: 0.5rem 0.5rem 0.5rem 0.5rem;
-  }
-
-  &__footer-left {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-
-    // Many controls: wrap rather than overflow on top of the textarea.
-    @media (max-width: 600px) {
-      flex-wrap: wrap;
-      flex: 1 1 0;
-      min-width: 0;
-      gap: 0.5rem;
-    }
-  }
-
-  // Mic + send, kept together on the right of the footer
-  &__footer-right {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex: none;
   }
 
   &__attachments {
@@ -231,6 +201,7 @@
 
   &__worktree {
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 0.375rem;
     font-size: 12px;

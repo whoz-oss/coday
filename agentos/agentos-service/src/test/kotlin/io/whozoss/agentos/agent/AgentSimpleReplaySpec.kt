@@ -25,7 +25,6 @@ import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.flow.toList
-import org.springframework.ai.chat.client.ChatClient
 import org.springframework.ai.chat.messages.AssistantMessage
 import org.springframework.ai.chat.messages.Message
 import org.springframework.ai.chat.messages.ToolResponseMessage
@@ -142,7 +141,7 @@ class AgentSimpleReplaySpec :
             reply: (Int) -> ChatResponse,
         ): AgentSimple {
             val raw = mockk<ChatModel>()
-            every { raw.defaultOptions } returns ToolCallingChatOptions.builder().build()
+            every { raw.options } returns ToolCallingChatOptions.builder().build()
             every { raw.stream(any<Prompt>()) } answers {
                 val prompt = firstArg<Prompt>()
                 requests += prompt
@@ -153,7 +152,8 @@ class AgentSimpleReplaySpec :
             return AgentSimple(
                 metadata = EntityMetadata(id = id),
                 name = name,
-                chatClient = ChatClient.builder(tracked).build(),
+                // As in production (ChatClientProvider): the tracked model owns the tool loop, the advisor must not run it.
+                chatClient = tracked.chatClient(),
                 tools = tools,
                 llmProvider = "test",
                 llmModel = "test",
@@ -347,7 +347,8 @@ class AgentSimpleReplaySpec :
 
             replayed shouldHaveSize 4
             (replayed[1] as AssistantMessage).toolCalls.map { it.id() } shouldBe listOf("r1", "r2")
-            (replayed[1] as AssistantMessage).text shouldBe null
+            // Spring AI 2.1: a message made only of tool calls has an empty text, no longer null.
+            (replayed[1] as AssistantMessage).text shouldBe ""
             replayed.last().let(::shape) shouldBe "assistant text=Done. calls=[]"
         }
 
@@ -408,7 +409,7 @@ class AgentSimpleReplaySpec :
             replayed.map(::shape) shouldBe
                 listOf(
                     "user <user name=\"User\">@A look it up</user>",
-                    "assistant text=null calls=[toolu_a testTool {\"n\":1}]",
+                    "assistant text= calls=[toolu_a testTool {\"n\":1}]",
                     "tool [toolu_a testTool done]",
                     "user <agent name=\"A\">Let me look.Done.</agent>",
                     "user <user name=\"User\">@B what now?</user>",

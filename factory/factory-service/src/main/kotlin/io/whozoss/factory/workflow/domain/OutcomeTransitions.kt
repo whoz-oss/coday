@@ -13,7 +13,7 @@ data class OutcomeAction(val action: String, val target: String? = null, val max
  * Definition-owned routing of the outcome of a step.
  *
  *  - [pass]: `continue` or `activate` a direct successor;
- *  - [fail]: `block` or `return` (accepted agent FAIL, or the real red CI verdict of `github-pr-checks`);
+ *  - [fail]: `block` or `return` (accepted agent FAIL, a human Reject, or the real red CI verdict of `github-pr-checks`);
  *  - [needsResearch]: `block` or `return` (accepted agent `NEEDS_RESEARCH` only, so `return` is valid on agent steps only).
  *    Omitting it parks the step in `needs_research` for the governed human `resume_research`.
  *
@@ -96,10 +96,10 @@ object OutcomeReplayPlan {
                     // NEEDS_RESEARCH is only ever produced by an agent result: code and human steps never emit it.
                     if (step.responsibility.kind != ResponsibilityKind.AGENT) return "return_requires_agent_result"
                 } else {
-                    // Eligible fail triggers: an accepted structured agent FAIL, or a real red CI verdict of the CI-check code
-                    // step. Every other code/human failure (and a CI timeout or refusal) blocks.
+                    // Eligible fail triggers: an accepted structured agent FAIL, a human Reject, or a real red CI verdict of
+                    // the CI-check code step. Every other code failure (and a CI timeout or refusal) blocks.
                     val ciReturnCapable = step.responsibility.kind == ResponsibilityKind.CODE && step.responsibility.name == CI_RETURN_CAPABLE
-                    if (step.responsibility.kind != ResponsibilityKind.AGENT && !ciReturnCapable) return "return_requires_agent_result"
+                    if (step.responsibility.kind == ResponsibilityKind.CODE && !ciReturnCapable) return "return_requires_agent_result"
                 }
                 val target = returned.target ?: return "return_target_missing"
                 if (steps.none { it.id == target } || step.id !in scope(steps, target)) return "return_target_must_be_self_or_ancestor"

@@ -49,9 +49,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * the model, in both provider formats and through both tool loops: AgentOS's (usage tracking on, as in production)
  * and Spring AI's (usage tracking off).
  *
- * Streamed through Spring AI's own loop, Anthropic only runs the last tool call of a response (Spring AI 1.1.2
- * aggregates the tool blocks of a stream by replacing them): the other calls are dropped without a result, before
- * and after this fix. The tests account for it rather than hide it.
+ * Every call of a response runs, in both loops and both formats: Spring AI 1.1.2 dropped all but the last tool call of
+ * a streamed Anthropic response in its own loop, Spring AI 2 no longer does.
  */
 class AgentSimpleMalformedToolCallWireSpec :
     StringSpec({
@@ -301,8 +300,6 @@ class AgentSimpleMalformedToolCallWireSpec :
                 val loop = if (usageTracking) "AgentOS tool loop" else "Spring AI tool loop"
                 val path = paths.getValue(apiType)
                 val answer = if (apiType == AiApiType.Anthropic) ::anthropic else ::openAi
-                // Only the last call of a response runs there, see the class comment.
-                val onlyLastCallRuns = apiType == AiApiType.Anthropic && !usageTracking
 
                 fun agent(maxToolRounds: Int? = null) =
                     AgentSimple(
@@ -365,15 +362,10 @@ class AgentSimpleMalformedToolCallWireSpec :
                     val events = agent().run(listOf(userMessage("Read a and b"))) { true }.toList()
 
                     val unknownResult = UnknownToolCallback.message("FILES__readFile", listOf("repo__readFile"))
-                    val expectedResults =
-                        if (onlyLastCallRuns) {
-                            mapOf("call_b" to unknownResult)
-                        } else {
-                            mapOf("call_a" to "file content", "call_b" to unknownResult)
-                        }
+                    val expectedResults = mapOf("call_a" to "file content", "call_b" to unknownResult)
                     withClue("events:\n${events.describe()}") {
                         events.filterIsInstance<WarnEvent>().shouldBeEmpty()
-                        readFileRuns.get() shouldBe if (onlyLastCallRuns) 0 else 1
+                        readFileRuns.get() shouldBe 1
                         events.filterIsInstance<ToolResponseEvent>().associate { it.toolName to it.text() } shouldBe
                             expectedResults.mapKeys { (id, _) -> if (id == "call_a") "repo__readFile" else "FILES__readFile" }
                         mapper.readTree(stub.requestBodies(path)[1]).toolResults() shouldBe expectedResults

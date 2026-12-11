@@ -1,20 +1,26 @@
 package io.whozoss.agentos.sdk.notification
 
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import java.time.Instant
 import java.util.UUID
 
 /** Stable identifier contributed by a notification catalog provider. */
 @JvmInline
-value class NotificationTypeId(val value: String)
+value class NotificationTypeId(
+    val value: String,
+)
 
 /** Stable identifier for an optional catalog category. */
 @JvmInline
-value class NotificationCategoryId(val value: String)
+value class NotificationCategoryId(
+    val value: String,
+)
 
 /** Stable identifier for a channel contributed by the service or a plugin. */
 @JvmInline
-value class NotificationChannelId(val value: String)
+value class NotificationChannelId(
+    val value: String,
+)
 
 /** A generic link target. Authorization for the referenced entity is checked on read. */
 data class NotificationEntityReference(

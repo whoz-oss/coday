@@ -89,7 +89,6 @@ import { caseReference } from '../../services/case-reference.utils'
 import { COPY_FEEDBACK_MS, copyText } from '../../services/clipboard.utils'
 import { downloadBlob } from '../../utils/download-text-file'
 import { DelegationCardComponent } from '../delegation/delegation-card/delegation-card.component'
-import { AgentActivityComponent } from '../agent-activity/agent-activity.component'
 import { AgentActivity, describeAgentActivity, toolActivityLabel } from '../agent-activity/agent-activity.models'
 import { buildDelegations, isCorrelatedDelegateTool } from '../delegation/models/delegation.models'
 import { PromptAutocompleteComponent } from '../prompt-autocomplete/prompt-autocomplete.component'
@@ -113,7 +112,14 @@ import {
 } from '../composer-autocomplete/file-mention'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
-import { MOBILE_SHELL_QUERY } from '../../layout/layout-breakpoints'
+import { COARSE_POINTER_QUERY, MOBILE_SHELL_QUERY } from '../../layout/layout-breakpoints'
+import { ComposerStatusComponent } from '../composer-status/composer-status.component'
+import { resolveComposerStatus } from '../composer-status/composer-status.utils'
+import {
+  ComposerMicControl,
+  ComposerPrimaryAction,
+  ComposerToolbarComponent,
+} from '../composer-toolbar/composer-toolbar.component'
 import { ComposerDraftService } from '../../services/composer-draft.service'
 import {
   ExchangeFileRef,
@@ -239,7 +245,6 @@ function hasActiveSelection(): boolean {
     '(document:paste)': 'onDocumentPaste($event)',
   },
   imports: [
-    AgentActivityComponent,
     AgentosCaseRefsDirective,
     AudioMessageComponent,
     AvatarComponent,
@@ -247,6 +252,8 @@ function hasActiveSelection(): boolean {
     CaseMembersComponent,
     CaseStatusGlyphComponent,
     CaseUsageComponent,
+    ComposerStatusComponent,
+    ComposerToolbarComponent,
     ConfigChangeCardComponent,
     ConfirmDialogComponent,
     CopyButtonComponent,
@@ -308,6 +315,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly isPhone = toSignal(
     inject(BreakpointObserver)
       .observe(MOBILE_SHELL_QUERY)
+      .pipe(map((state) => state.matches)),
+    { initialValue: false }
+  )
+  /** Whether the primary pointer is a finger (COARSE_POINTER_QUERY): no key hints in the composer status line. */
+  protected readonly isTouch = toSignal(
+    inject(BreakpointObserver)
+      .observe(COARSE_POINTER_QUERY)
       .pipe(map((state) => state.matches)),
     { initialValue: false }
   )
@@ -596,6 +610,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         .join(', ')}`
   )
   protected readonly sendError = signal('')
+  /** The text of `sendError` when it comes from a failed send: only that error offers Retry. */
+  private readonly retryableError = signal<string | null>(null)
   /** A message is on its way: its comments are already taken, removing one now would not take it out of it. */
   protected readonly sending = signal(false)
   private readonly selectedTeamAgent = signal<string | null>(null)
@@ -1825,6 +1841,76 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     return this.voice.isRecording() || this.canSend
   }
 
+  /** Something is ready to be sent: typed text, staged or referenced files, comments, or a recording. */
+  private readonly hasDraft = computed(
+    () =>
+      !!this.inputValue().trim() ||
+      this.attachments.hasAttachments() ||
+      this.referencedFiles().length > 0 ||
+      this.annotations().length > 0 ||
+      this.voice.isRecording()
+  )
+
+  /**
+   * What the one primary button of the toolbar does. Outside a room nothing but `/btw` (sent with Enter) can be sent
+   * while an agent runs, so it is Stop. In a room the people can still be messaged: it is Send as soon as something is
+   * ready, Stop otherwise. A guest never gets Stop.
+   */
+  protected readonly primaryAction = computed<ComposerPrimaryAction>(() => {
+    if (!this.isRunning() || this.isGuest()) return 'send'
+    return this.roomChat() && this.hasDraft() ? 'send' : 'stop'
+  })
+
+  /** `Interrupt` is the name the stop control has always had. */
+  protected readonly primaryTitle = computed(() =>
+    this.primaryAction() === 'stop' ? 'Interrupt' : this.voice.isRecording() ? 'Send voice message' : 'Send'
+  )
+
+  protected onPrimaryAction(): void {
+    if (this.primaryAction() === 'stop') this.interrupt()
+    else this.onSendClick()
+  }
+
+  /** The mic of the toolbar: absent for a guest or without voice, Cancel while recording. */
+  protected readonly micControl = computed<ComposerMicControl | null>(() => {
+    if (this.isGuest() || !this.voiceCapability.available()) return null
+    return this.voice.isRecording() ? 'cancel' : 'record'
+  })
+
+  protected onMicAction(): void {
+    if (this.voice.isRecording()) this.cancelRecording()
+    else this.startRecording()
+  }
+
+  /** Short placeholders: the hints live in the status line. */
+  protected readonly placeholder = computed(() => {
+    if (this.isGuest()) return 'Message the people of this case…'
+    if (this.teamChat()) return 'Message the team…'
+    if (this.roomChat()) return 'Message the room…'
+    return 'Reply…'
+  })
+
+  /** The single state and hint above the composer. */
+  protected readonly composerStatus = computed(() => {
+    const error = this.sendError()
+    const hands = this.handRaises()
+    const firstHand = hands[0]
+    const running = this.isRunning()
+    return resolveComposerStatus({
+      error: error ? { text: error, retryable: error === this.retryableError() } : null,
+      warning: this.roomChat() && this.addressedAgent() && running ? 'Wait for the agent to finish' : null,
+      recording: this.voice.isRecording() ? { elapsedMs: this.voice.elapsedMs() } : null,
+      activity: running ? this.activity() : null,
+      raisedHand: firstHand ? { agentName: firstHand.agentName, count: hands.length } : null,
+      guest: this.isGuest(),
+      // roomChat includes teamChat: without this the room hint would always hide the team one.
+      room: this.roomChat() && !this.teamChat(),
+      team: this.teamChat(),
+      touch: this.isTouch(),
+      enterKeyBehavior: this.preferences.enterKeyBehavior(),
+    })
+  })
+
   /** The key that sends, for the recording hint: the Enter preference decides whether it needs Ctrl/Cmd. */
   protected get sendKeyLabel(): string {
     return this.preferences.enterKeyBehavior() === 'newline' ? 'Ctrl/Cmd+Enter' : 'Enter'
@@ -2734,7 +2820,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    * The user asked an agent to act on a selection of an exchange document: send it right away when the
    * composer could send now, so the agent runs on it directly. Otherwise (a turn is running, the case is
    * over, an upload, a recording or a send is in flight) the message is put in the composer, never lost.
-   * The files drawer stays open either way.
+   * The files drawer stays open either way. In a room the message is still sent to an agent, routed by the
+   * mention of the instruction, never by the chat composer.
    */
   protected onSelectionAction(action: ExchangeSelectionAction): void {
     const request = this.selectionRequests.register({
@@ -2754,7 +2841,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       !this.submitting &&
       !this.voice.isBusy()
     ) {
-      this.postMessage(message)
+      // A selection action asks an agent: in a room it must not go as a plain message to the people (#2114).
+      // Routed by the server from its leading @mention, else the last selected agent, else the default one.
+      this.postMessage(message, !this.isGuest())
       return
     }
     const draft = this.inputValue().trim()
@@ -2798,6 +2887,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   private postMessage(content: string, resumeAgent = false, annotations: DraftAnnotation[] = []): Promise<boolean> {
     this.sendError.set('')
+    this.retryableError.set(null)
     // A guest only talks to the people of the case: always a team message, an @agent stays plain text.
     const collaborative = (this.roomChat() || this.isGuest()) && !resumeAgent
     const agentName = collaborative ? this.addressedAgent() : null
@@ -2829,6 +2919,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         this.sendError.set(
           reason ? `The message was not sent: ${reason}` : 'The message was not sent. Please try again.'
         )
+        this.retryableError.set(this.sendError())
         console.error('[CaseChat] Failed to send message', err)
         if (!humanOnly) this.isRunning.set(false)
         return false

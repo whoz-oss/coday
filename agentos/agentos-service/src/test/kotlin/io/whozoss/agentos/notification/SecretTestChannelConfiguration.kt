@@ -1,7 +1,5 @@
 package io.whozoss.agentos.notification
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.sdk.notification.NotificationChannelId
 import io.whozoss.agentos.sdk.notification.channel.NotificationChannel
 import io.whozoss.agentos.sdk.notification.channel.NotificationChannelAvailability
@@ -12,6 +10,8 @@ import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryResult
 import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryStatus
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 
 /**
  * Registers a channel with a configuration schema holding a secret, as a plugin would: `host` and `token` are

@@ -30,15 +30,31 @@ need not claim a composition is execution-ready.
 Destination is mandatory only for activate/return. PASS activate names a direct nonconditional successor and is initially
 redundant with DAG activation: all other successors and all AND prerequisites remain.
 It cannot replace a decision, skip work or bypass an approval. Return is restricted to
-agent steps with a finalized accepted structured FAIL. Technical termination, timeout,
-indeterminate state, validator-rejected PASS and code failure do not
-consume correction budget. Code/human return declarations are rejected, not ignored.
+agent steps with a finalized accepted structured FAIL, human steps for a reviewer Reject (#2116) and the
+`github-pr-checks` code step for a real red CI verdict. Technical termination, timeout,
+indeterminate state, validator-rejected PASS and any other code failure do not
+consume correction budget. Other code return declarations are rejected, not ignored.
+
+Human checkpoints (#2116): a `human` step may declare `checkpoint: {approve?: {label?, comment?}, reject?: {label?, comment?}}`
+(`comment` is `none|optional|required`, default `optional`; `label` is 1-64 characters, default Approve/Reject). It is
+emitted only when declared, so existing definition hashes are byte-identical, and it is refused on any non-human step.
+`CapabilityExecutionService.recordHuman` copies the resolved rules into the interaction payload, so a running gate keeps the
+rules it opened with, and adds a bounded `submission` (accepted summary and markdown artifacts of each direct predecessor,
+plus the gate's mission). `WorkflowService.replyInteraction` enforces the rules (`COMMENT_REQUIRED` /
+`COMMENT_NOT_ALLOWED`, both 400), refuses an answered gate with a 409, saves the plain-text comment on the `human-decision`
+evidence (`facts.comment`, with the historical `decisionTextHash`) and on the interaction `response`, then queues the resume
+through `SessionRunSubmissionService` (`checkpoint-resume:<interactionId>`) in the same transaction and returns: the HTTP
+reply never waits for the next step. While the gate is closed but its step is still `waiting_human`, `workflowActions`
+exposes a read-only `PROCESSING_HUMAN_DECISION` blocker (and no `reply` action); a resume that died shows as
+`ATTEMPT_FAILED` / `CHECKPOINT_RESUME_FAILED` instead. A human step declaring `fail.return` turns a Reject into a send-back:
+`OutcomeTransitionService.humanTrigger` (key `human:<interactionId>`) replays the target region with the comment in
+`correctionContext`, and the repository-neutral instruction asks the agent to address the feedback and update its work.
 
 `needsResearch` (#1929): Factory no longer spawns an implicit `Searcher` agent when a step ends with an accepted
 `NEEDS_RESEARCH` result (`NeedsResearchRouter.route` and its hardcoded `<stepId>--searcher` step are removed). The
 append-only `needs-research` proof is always preserved (`NeedsResearchRouter.preserveProof`) and the step is parked in
 `needs_research`. Without `needsResearch.return` it waits for the governed human `resume_research`; with
-`needsResearch.return` (agent steps only, code/human steps are rejected with `return_requires_agent_result`) the
+`needsResearch.return` (agent steps only, code and human steps are rejected with `return_requires_agent_result`) the
 sequencer replays the target scope like a `fail.return`, sharing the same ledger, `correctionContext` and region
 `maxCycles` budget, and escalates to `waiting_human` (`correction_exhausted`) when the budget is spent. `resume_research`
 is then not advertised for that step, and a `AGENT_NEEDS_RESEARCH` attempt pinned to a previous execution is not a

@@ -9,7 +9,6 @@
   >
     <span class="voice-recorder__pulse" aria-hidden="true"></span>
     <span class="voice-recorder__time">{{ formatElapsed(elapsedMs()) }}</span>
-    <span class="voice-recorder__hint">Recording… press {{ sendKey() }} to send</span>
   </div>
 } @else if (state() === states.SENDING) {
   <div class="voice-recorder voice-recorder--sending" role="status">

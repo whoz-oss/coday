@@ -121,7 +121,20 @@ export interface LegacyContract {
   exit?: string[]
 }
 
-/** One step of a full workflow definition (`GET /api/factory/workflow-definitions/:type/:version`). */
+export type CheckpointCommentRule = 'none' | 'optional' | 'required'
+
+/** Label and comment rule of one checkpoint button; both optional (defaults: Approve / Reject, optional). */
+export interface CheckpointButton {
+  label?: string
+  comment?: CheckpointCommentRule
+}
+
+export interface CheckpointSettings {
+  approve?: CheckpointButton
+  reject?: CheckpointButton
+}
+
+/** Declarative outcome routing of one step of a full workflow definition. */
 export interface OutcomeTransitions {
   pass?: { action: 'continue' | 'activate'; target?: string }
   fail?: { action: 'block' | 'return'; target?: string; maxCycles?: number }
@@ -138,6 +151,8 @@ export interface FullWorkflowStep {
   join?: string
   /** Declarative outcome routing. Legacy definitions omit this field. */
   outcomeTransitions?: OutcomeTransitions
+  /** Human steps only: label and comment rule of the Approve / Reject buttons. Absent keeps the defaults. */
+  checkpoint?: CheckpointSettings
   status?: string
   activation?: string
   routeDecision?: { selectedRoutes: string[] }

@@ -1,10 +1,10 @@
 package io.whozoss.agentos.plugins.gradle
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.File
 
 class GradleConfigParserUnitSpec :
@@ -28,12 +28,14 @@ class GradleConfigParserUnitSpec :
         }
 
         "JSON null projectDirectory should throw" {
-            val ex = shouldThrow<IllegalArgumentException> { GradleConfigParser.parse(json("""{"projectDirectory": null}""")) }
+            val ex =
+                shouldThrow<IllegalArgumentException> { GradleConfigParser.parse(json("""{"projectDirectory": null}""")) }
             ex.message shouldContain "projectDirectory"
         }
 
         "blank projectDirectory should throw" {
-            val ex = shouldThrow<IllegalArgumentException> { GradleConfigParser.parse(json("""{"projectDirectory": "   "}""")) }
+            val ex =
+                shouldThrow<IllegalArgumentException> { GradleConfigParser.parse(json("""{"projectDirectory": "   "}""")) }
             ex.message shouldContain "projectDirectory"
         }
 
@@ -58,21 +60,29 @@ class GradleConfigParserUnitSpec :
         }
 
         "a relative gradlewDirectory is resolved against the project directory" {
-            val config = GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "gradlewDirectory": "backend"}"""))
+            val config =
+                GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "gradlewDirectory": "backend"}"""))
 
             config.gradlewDirectory shouldBe "backend"
             config.gradleDirectory shouldBe File("/tmp/p/backend")
         }
 
         "an absolute gradlewDirectory inside the project directory is accepted" {
-            val config = GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "gradlewDirectory": "/tmp/p/backend"}"""))
+            val config =
+                GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "gradlewDirectory": "/tmp/p/backend"}"""))
 
             config.gradleDirectory shouldBe File("/tmp/p/backend")
         }
 
         "a gradlewDirectory with a dot or a dot-dot that stays inside the project is normalized" {
-            GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "gradlewDirectory": "."}""")).gradleDirectory shouldBe File("/tmp/p")
-            GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "gradlewDirectory": "a/../backend"}""")).gradleDirectory shouldBe
+            GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "gradlewDirectory": "."}""")).gradleDirectory shouldBe
+                File(
+                    "/tmp/p",
+                )
+            GradleConfigParser
+                .parse(
+                    json("""{"projectDirectory": "/tmp/p", "gradlewDirectory": "a/../backend"}"""),
+                ).gradleDirectory shouldBe
                 File("/tmp/p/backend")
         }
 
@@ -112,7 +122,8 @@ class GradleConfigParserUnitSpec :
         }
 
         "inheritEnvironment lists the variables to pass through" {
-            val config = json("""{"projectDirectory": "/tmp", "inheritEnvironment": ["ORG_GRADLE_PROJECT_token", " B_C ", ""]}""")
+            val config =
+                json("""{"projectDirectory": "/tmp", "inheritEnvironment": ["ORG_GRADLE_PROJECT_token", " B_C ", ""]}""")
 
             GradleConfigParser.parse(config).inheritEnvironment shouldBe setOf("ORG_GRADLE_PROJECT_token", "B_C")
         }
@@ -141,12 +152,18 @@ class GradleConfigParserUnitSpec :
         }
 
         "relative javaHome should throw" {
-            val ex = shouldThrow<IllegalArgumentException> { GradleConfigParser.parse(json("""{"projectDirectory": "/tmp", "javaHome": "jdk"}""")) }
+            val ex =
+                shouldThrow<IllegalArgumentException> {
+                    GradleConfigParser.parse(
+                        json("""{"projectDirectory": "/tmp", "javaHome": "jdk"}"""),
+                    )
+                }
             ex.message shouldContain "javaHome"
         }
 
         "relative projectDirectory should throw" {
-            val ex = shouldThrow<IllegalArgumentException> { GradleConfigParser.parse(json("""{"projectDirectory": "relative/path"}""")) }
+            val ex =
+                shouldThrow<IllegalArgumentException> { GradleConfigParser.parse(json("""{"projectDirectory": "relative/path"}""")) }
             ex.message shouldContain "absolute"
         }
     })

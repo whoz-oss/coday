@@ -245,9 +245,12 @@
   min-height: 0;
   padding: 2px 0 10px;
 
-  // The sections fill the list and draw their own spacing.
+  // The sections fill the list and draw their own spacing. The list scrolls when the section headers do not fit,
+  // like .shell-sidebar__cases-scroll--sections on desktop.
   &--sections {
     padding: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
   }
 }
 

@@ -1,6 +1,5 @@
 package io.whozoss.agentos.caseFlow
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.notification.NotificationIds
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.sdk.notification.NotificationEntityReference
@@ -9,6 +8,7 @@ import io.whozoss.agentos.sdk.notification.NotificationEventPublisher
 import io.whozoss.agentos.user.User
 import mu.KLogging
 import org.springframework.stereotype.Component
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 import java.util.UUID
 

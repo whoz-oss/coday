@@ -1,9 +1,9 @@
 package io.whozoss.agentos.configFile
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
+import tools.jackson.databind.ObjectMapper
 
 class ConfigFileSecretsUnitSpec :
     StringSpec({
@@ -23,7 +23,8 @@ class ConfigFileSecretsUnitSpec :
                     """.trimIndent(),
                 )
 
-            credentialParameters(parameters) shouldBe listOf("env.GITHUB_PERSONAL_ACCESS_TOKEN", "headers.X-API-Key", "jiraToken", "args[1]")
+            credentialParameters(parameters) shouldBe
+                listOf("env.GITHUB_PERSONAL_ACCESS_TOKEN", "headers.X-API-Key", "jiraToken", "args[1]")
         }
 
         "numbers, blank values and AgentOS tokens are not credentials" {

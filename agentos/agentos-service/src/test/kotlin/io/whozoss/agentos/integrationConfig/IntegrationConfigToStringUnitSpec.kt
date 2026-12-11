@@ -1,10 +1,10 @@
 package io.whozoss.agentos.integrationConfig
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import tools.jackson.databind.ObjectMapper
 
 /** The parameters of an integration may hold credentials: `toString()` shows their keys only. */
 class IntegrationConfigToStringUnitSpec :
@@ -27,6 +27,6 @@ class IntegrationConfigToStringUnitSpec :
             val config = IntegrationConfig(name = "MY_API", integrationType = "HTTP_API", parameters = parameters)
 
             (config == config.copy()) shouldBe true
-            config.parameters!!["token"].asText() shouldBe secret
+            config.parameters!!["token"].asString() shouldBe secret
         }
     })

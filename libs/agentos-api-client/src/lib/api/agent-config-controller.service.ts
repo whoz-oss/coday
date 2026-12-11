@@ -334,41 +334,25 @@ export class AgentConfigControllerService extends BaseService {
     id: string,
     observe?: 'body',
     reportProgress?: boolean,
-    options?: {
-      httpHeaderAccept?: 'application/json' | 'application/yaml'
-      context?: HttpContext
-      transferCache?: boolean
-    }
+    options?: { httpHeaderAccept?: 'application/yaml'; context?: HttpContext; transferCache?: boolean }
   ): Observable<string>
   public exportAgentConfig(
     id: string,
     observe?: 'response',
     reportProgress?: boolean,
-    options?: {
-      httpHeaderAccept?: 'application/json' | 'application/yaml'
-      context?: HttpContext
-      transferCache?: boolean
-    }
+    options?: { httpHeaderAccept?: 'application/yaml'; context?: HttpContext; transferCache?: boolean }
   ): Observable<HttpResponse<string>>
   public exportAgentConfig(
     id: string,
     observe?: 'events',
     reportProgress?: boolean,
-    options?: {
-      httpHeaderAccept?: 'application/json' | 'application/yaml'
-      context?: HttpContext
-      transferCache?: boolean
-    }
+    options?: { httpHeaderAccept?: 'application/yaml'; context?: HttpContext; transferCache?: boolean }
   ): Observable<HttpEvent<string>>
   public exportAgentConfig(
     id: string,
     observe: any = 'body',
     reportProgress: boolean = false,
-    options?: {
-      httpHeaderAccept?: 'application/json' | 'application/yaml'
-      context?: HttpContext
-      transferCache?: boolean
-    }
+    options?: { httpHeaderAccept?: 'application/yaml'; context?: HttpContext; transferCache?: boolean }
   ): Observable<any> {
     if (id === null || id === undefined) {
       throw new Error('Required parameter id was null or undefined when calling exportAgentConfig.')
@@ -377,7 +361,7 @@ export class AgentConfigControllerService extends BaseService {
     let localVarHeaders = this.defaultHeaders
 
     const localVarHttpHeaderAcceptSelected: string | undefined =
-      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/json', 'application/yaml'])
+      options?.httpHeaderAccept ?? this.configuration.selectHeaderAccept(['application/yaml'])
     if (localVarHttpHeaderAcceptSelected !== undefined) {
       localVarHeaders = localVarHeaders.set('Accept', localVarHttpHeaderAcceptSelected)
     }

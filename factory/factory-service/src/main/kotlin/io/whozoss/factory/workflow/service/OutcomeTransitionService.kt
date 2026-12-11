@@ -111,6 +111,7 @@ class OutcomeTransitionService(
                 state.status == WorkflowStatuses.NEEDS_RESEARCH -> needsResearchTrigger(scope, namespace, workflow, step, current)
                 step.responsibility.kind == ResponsibilityKind.AGENT -> agentTrigger(scope, namespace, workflow, step, current)
                 step.responsibility.kind == ResponsibilityKind.CODE -> ciTrigger(scope, namespace, workflow, step, current)
+                step.responsibility.kind == ResponsibilityKind.HUMAN -> humanTrigger(scope, namespace, workflow, step, current)
                 else -> null
             } ?: continue
             val handled = (instance.projection["outcomeDecisions"] as? List<*>)?.filterIsInstance<String>().orEmpty()
@@ -769,11 +770,15 @@ class OutcomeTransitionService(
         val claims: Any?,
         val ci: Boolean = false,
         val needsResearch: Boolean = false,
+        val human: Boolean = false,
     )
 
     /** Corrective instruction handed to the replayed target step, tailored to what triggered the return. */
     private fun correctionInstruction(step: WorkflowStepDefinition, trigger: Trigger): String =
-        if (trigger.needsResearch) {
+        if (trigger.human) {
+            // Repository-neutral on purpose: a workflow that needs more (branch, PR, page...) says so in the step mission.
+            "The reviewer rejected your previous output. Address each point of their feedback and update your previous work rather than starting over."
+        } else if (trigger.needsResearch) {
             "Address the research questions or plan discrepancies reported by '${step.id}' in the existing worktree/branch/PR. " +
                 "Read the referenced summary, findings, artifacts and workspace evidence, update the plan or specification if needed " +
                 "without starting over, and do not initialize a new branch or duplicate the PR. " +
@@ -825,6 +830,37 @@ class OutcomeTransitionService(
             key = result.resultId, attemptId = latest.attemptId, resultEvidenceId = latest.resultEvidenceId,
             completedAt = latest.completedAt?.toString(), summary = result.summary,
             findings = result.findings, artifacts = result.artifacts, claims = result.claims,
+        )
+    }
+
+    /**
+     * Eligible human trigger: the closed `checkpoint` gate of the step's CURRENT execution was answered `reject`.
+     * The key is the interaction id, so a replayed advance never opens a second cycle for the same Reject. The
+     * reviewer's own words become the summary (and the single finding) handed to the replayed target step.
+     */
+    private fun humanTrigger(
+        scope: TenantScope, namespace: String, workflow: String, step: WorkflowStepDefinition, current: Map<String, Any?>,
+    ): Trigger? {
+        val executionId = current["executionId"] ?: return null
+        val gate = interactions.list(scope, namespace, workflow, openOnly = false)
+            .filter {
+                it.stepId == step.id && it.interactionType == "checkpoint" && it.status == "closed" &&
+                    it.payload["executionId"] == executionId
+            }
+            .maxByOrNull { it.revision } ?: return null
+        val response = gate.payload["response"] as? Map<*, *> ?: return null
+        if (response["actionId"] != "reject") return null
+        val comment = (response["text"] as? String)?.takeIf { it.isNotBlank() }
+        val decision = evidence.list(scope, namespace, workflow, step.id)
+            .lastOrNull { it.kind == "human-decision" && it.facts["interactionId"] == gate.interactionId }
+        val summary = comment ?: "The reviewer rejected the work without a comment."
+        return Trigger(
+            key = "human:${gate.interactionId}", attemptId = null, resultEvidenceId = decision?.evidenceId,
+            completedAt = current["completedAt"] as? String, summary = summary,
+            findings = listOf(mapOf("severity" to "error", "code" to "HUMAN_REJECTION", "summary" to summary.take(MAX_FINDING_SUMMARY))),
+            artifacts = emptyList(),
+            claims = mapOf("reviewerId" to response["actorId"], "decidedAt" to response["decidedAt"]).filterValues { it != null },
+            human = true,
         )
     }
 
@@ -885,6 +921,7 @@ class OutcomeTransitionService(
         )
         private const val CI_CHECKS_EVIDENCE_KIND = "ci-checks"
         private const val MAX_ARTIFACT_BYTES = 262_144
+        private const val MAX_FINDING_SUMMARY = 1000
 
         /** The display label of every decision, the single source shared by the interaction and the actions read. */
         val CORRECTION_ACTION_LABELS: Map<CorrectionDecision, String> =

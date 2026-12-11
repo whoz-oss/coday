@@ -1,8 +1,5 @@
 package io.whozoss.agentos.notification.admin
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.notification.NOTIFICATION_NEO4J_CONDITION
@@ -15,6 +12,8 @@ import io.whozoss.agentos.user.User
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
 import org.springframework.stereotype.Service
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.time.Clock
 import java.time.Instant
 
@@ -82,7 +81,12 @@ class NotificationAdminService(
                                             available = policy.isChannelAvailable(channelId),
                                             catalogDefault = resolver.defaultEnabled(category, channelId),
                                             instanceDefault = instanceDefault,
-                                            effectiveDefault = resolver.defaultEnabled(category, channelId, instanceDefault),
+                                            effectiveDefault =
+                                                resolver.defaultEnabled(
+                                                    category,
+                                                    channelId,
+                                                    instanceDefault,
+                                                ),
                                         )
                                     },
                             )
@@ -102,7 +106,8 @@ class NotificationAdminService(
         request: NotificationChannelUpdateRequest,
     ): NotificationAdminConfigurationDto {
         val id = NotificationChannelId(channelId)
-        val channel = channelRegistry.find(id) ?: throw ResourceNotFoundException("Unknown notification channel '$channelId'")
+        val channel =
+            channelRegistry.find(id) ?: throw ResourceNotFoundException("Unknown notification channel '$channelId'")
         val schema = channel.descriptor.configurationSchema
         val secrets = NotificationChannelConfigurationSchema.secretFields(schema)
         val current = instancePolicy.snapshot().channelSetting(id)
@@ -120,7 +125,12 @@ class NotificationAdminService(
 
         val errors = mutableListOf<NotificationFieldError>()
         request.clearSecrets.filter { it !in secrets }.distinct().forEach {
-            errors += NotificationFieldError(it, NotificationChannelConfigurationSchema.NOT_A_SECRET, "This field is not a secret")
+            errors +=
+                NotificationFieldError(
+                    it,
+                    NotificationChannelConfigurationSchema.NOT_A_SECRET,
+                    "This field is not a secret",
+                )
         }
         val merged = merge(stored, submitted, secrets)
         request.clearSecrets.filter { it in secrets }.forEach { merged.remove(it) }
@@ -207,13 +217,18 @@ class NotificationAdminService(
     ): ObjectNode {
         val merged = mapper.createObjectNode()
         when (submitted) {
-            null -> merged.setAll<ObjectNode>(stored)
+            null -> {
+                merged.setAll(stored)
+            }
+
             else -> {
-                submitted.fields().forEach { (name, value) -> if (name !in secrets) merged.set<JsonNode>(name, value) }
+                submitted
+                    .properties()
+                    .forEach { (name, value) -> if (name !in secrets) merged.set(name, value) }
                 secrets.forEach { name ->
                     val sent = submitted.get(name)
-                    val replacement = sent?.takeIf { it.isTextual && it.asText().isNotEmpty() }
-                    (replacement ?: stored.get(name))?.let { merged.set<JsonNode>(name, it) }
+                    val replacement = sent?.takeIf { it.isString && it.asString().isNotEmpty() }
+                    (replacement ?: stored.get(name))?.let { merged.set(name, it) }
                 }
             }
         }
@@ -226,7 +241,7 @@ class NotificationAdminService(
         after: ObjectNode,
         secrets: Set<String>,
     ): List<String> =
-        (before.fieldNames().asSequence() + after.fieldNames().asSequence())
+        (before.propertyNames().asSequence() + after.propertyNames().asSequence())
             .distinct()
             .filter { before.get(it) != after.get(it) }
             .sorted()

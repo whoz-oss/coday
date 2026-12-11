@@ -132,8 +132,13 @@ private class NullSafeSpringExtensionFactory(
                 "Extension ${extensionClass.name} has no initialised plugin wrapper; " +
                     "instantiating via root ApplicationContext"
             }
-            manager.applicationContext.autowireCapableBeanFactory
-                .createBean(extensionClass)
+            // Spring 7 bounds createBean's type parameter to non-null; PF4J's create() leaves it unbounded.
+            // asSubclass(Any) only re-types the class (every class is one) and Class.cast checks the result,
+            // so no unchecked cast is needed.
+            val bean: Any =
+                manager.applicationContext.autowireCapableBeanFactory
+                    .createBean(extensionClass.asSubclass(Any::class.java))
+            extensionClass.cast(bean)
         } else {
             super.create(extensionClass)
         }

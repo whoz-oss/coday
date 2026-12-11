@@ -1,8 +1,8 @@
 package io.whozoss.agentos.notification.admin
 
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.sdk.notification.NotificationChannelId
 import io.whozoss.agentos.sdk.notification.NotificationTypeId
+import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 
 /**

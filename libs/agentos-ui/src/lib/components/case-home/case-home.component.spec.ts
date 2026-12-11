@@ -296,11 +296,62 @@ describe('CaseHomeComponent — first message with attachments', () => {
     const attach = host.querySelector<HTMLButtonElement>('button[title="Attach files"]')!
     expect(attach.querySelector('mat-icon')!.textContent!.trim()).toBe('attach_file')
     const footerButtons = Array.from(
-      host.querySelectorAll<HTMLButtonElement>('.case-home__footer-left > ds-icon-button button')
+      host.querySelectorAll<HTMLButtonElement>('agentos-composer-toolbar ds-icon-button button')
     )
     expect(footerButtons[0]).toBe(attach)
     expect(footerButtons[1]).toBe(host.querySelector('button[title="Browse namespace files"]'))
     ref.destroy()
+  })
+
+  describe('composer toolbar and status line (#2080)', () => {
+    function render(): { ref: ComponentRef<CaseHomeComponent>; host: HTMLElement } {
+      const ref = makeComponent()
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    it('lays the toolbar out as attach, folder, then the model chip', () => {
+      const { ref, host } = render()
+      const toolbar = host.querySelector('agentos-composer-toolbar')!
+      const start = toolbar.querySelector('.composer-toolbar__start')!
+      const order = Array.from(start.children).map((child) => child.tagName.toLowerCase())
+      expect(order[0]).toBe('ds-icon-button')
+      expect(order[1]).toBe('ds-icon-button')
+      expect(order[order.length - 1]).toBe('agentos-case-settings')
+      expect(start.querySelector('button[title="Attach files"]')).not.toBeNull()
+      expect(start.querySelectorAll('ds-icon-button')[1]!.querySelector('button')!.title).toBe('Browse namespace files')
+      ref.destroy()
+    })
+
+    it('shows the failed first message in the status line, with Retry, and Retry submits again', () => {
+      const { ref, host } = render()
+      const submit = jest.spyOn(ref.instance as unknown as { submit: () => Promise<void> }, 'submit')
+      submit.mockResolvedValue(undefined)
+
+      ref.instance['submitError'].set('The case could not be created.')
+      ref.changeDetectorRef.detectChanges()
+
+      const status = host.querySelector('agentos-composer-status')!
+      expect(status.querySelector('[role="alert"]')?.textContent).toContain('The case could not be created.')
+      status.querySelector<HTMLButtonElement>('button.composer-status__retry')!.click()
+      expect(submit).toHaveBeenCalledTimes(1)
+      ref.destroy()
+    })
+
+    it('shows the key hints while idle on a pointer device', () => {
+      const { ref, host } = render()
+      expect(host.querySelector('agentos-composer-status')?.textContent).toContain('new line')
+      ref.destroy()
+    })
+
+    it('has no inline alert paragraph in the composer any more', () => {
+      const { ref, host } = render()
+      ref.instance['submitError'].set('boom')
+      ref.changeDetectorRef.detectChanges()
+      expect(host.querySelector('.case-home__composer p[role="alert"]')).toBeNull()
+      ref.destroy()
+    })
   })
 
   describe('unsent prompt (#1788)', () => {

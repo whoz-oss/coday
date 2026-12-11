@@ -32,7 +32,11 @@ export function stepCardLines(step: FullWorkflowStep, context: DiagramRunContext
   if (step.join) lines.push(`Join · ${step.join}`)
   if (step.status) lines.push(`${step.status} · ${step.activation ?? ''}`)
   const fail = step.outcomeTransitions?.fail
-  if (fail?.action === 'return') lines.push(`FAIL → ${fail.target ?? ''} · ≤${fail.maxCycles ?? 2} cycles`)
+  if (fail?.action === 'return') {
+    // On a human gate the return is the reviewer's Reject, not an agent FAIL.
+    const trigger = step.responsibility?.kind === 'human' ? 'REJECT' : 'FAIL'
+    lines.push(`${trigger} → ${fail.target ?? ''} · ≤${fail.maxCycles ?? 2} cycles`)
+  }
   const research = step.outcomeTransitions?.needsResearch
   if (research?.action === 'return') {
     lines.push(`NEEDS_RESEARCH → ${research.target ?? ''} · ≤${research.maxCycles ?? 2} cycles`)
@@ -89,7 +93,11 @@ export function layoutDefinition(
   )
   const returnSpecs = steps.flatMap((step) => {
     const specs = [
-      { kind: 'fail-return' as const, outcome: step.outcomeTransitions?.fail, label: 'FAIL' },
+      {
+        kind: 'fail-return' as const,
+        outcome: step.outcomeTransitions?.fail,
+        label: step.responsibility?.kind === 'human' ? 'REJECT' : 'FAIL',
+      },
       { kind: 'research-return' as const, outcome: step.outcomeTransitions?.needsResearch, label: 'NEEDS_RESEARCH' },
     ]
     return specs.flatMap((spec) =>

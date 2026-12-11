@@ -404,9 +404,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -2948,9 +2945,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -4522,9 +4516,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -5032,9 +5023,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -5767,6 +5755,7 @@ components:
             \ from its sub-case, nested delegations included, before stopping it.\
             \ Null or omitted inherits the server default; on PUT this clears an existing\
             \ override."
+          exclusiveMinimum: 0
           minimum: 1
         description:
           type: string
@@ -8824,6 +8813,7 @@ components:
         maxOccurrenceCount:
           type: integer
           format: int32
+          exclusiveMinimum: 0
         startDate:
           type: string
           format: date
@@ -9141,6 +9131,7 @@ components:
           format: int32
         timeUtc:
           type: string
+          format: time-local
         unit:
           type: string
           enum:
@@ -9849,6 +9840,7 @@ components:
           type: string
         email:
           type: string
+          format: email
         externalId:
           type: string
         firstname:

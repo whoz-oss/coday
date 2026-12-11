@@ -1,7 +1,5 @@
 package io.whozoss.agentos.notification
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
@@ -21,6 +19,9 @@ import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryRequest
 import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryResult
 import io.whozoss.agentos.sdk.notification.channel.NotificationDeliveryStatus
 import org.pf4j.PluginManager
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 
 class NotificationInstancePolicySpec :
@@ -73,7 +74,7 @@ class NotificationInstancePolicySpec :
                 NotificationChannelSetting(
                     NotificationChannelId(id),
                     enabled,
-                    mapper.readTree(json) as com.fasterxml.jackson.databind.node.ObjectNode,
+                    mapper.readTree(json) as ObjectNode,
                     now,
                     "admin",
                 ),

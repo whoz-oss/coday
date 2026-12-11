@@ -1938,6 +1938,80 @@ describe('FactoryStore', () => {
     flushInitialWorkflows([])
   })
 
+  describe('replyInteraction feedback (#2116)', () => {
+    const replyUrl = '/api/factory/workflows/wf-1/interactions/i-1/reply'
+    const payload = { actionId: 'reject', text: 'redo it', expectedRevision: 3 }
+
+    beforeEach(() => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+    })
+
+    it('locks the gate while sending and ignores a second click', () => {
+      store.replyInteraction('wf-1', 'i-1', payload)
+      expect(store.replyingInteractionId()).toEqual({ interactionId: 'i-1', actionId: 'reject' })
+
+      store.replyInteraction('wf-1', 'i-1', { ...payload, actionId: 'approve' })
+      expect(http.match((r) => r.url === replyUrl)).toHaveLength(1)
+    })
+
+    it('unlocks once the reply is accepted and refetches the state', () => {
+      store.replyInteraction('wf-1', 'i-1', payload)
+      http.expectOne((r) => r.url === replyUrl).flush({ data: { ok: true } })
+
+      expect(store.replyingInteractionId()).toBeNull()
+      expect(store.replyFeedback()).toBeNull()
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('shows a 409 as already recorded and refreshes the authoritative state', () => {
+      store.replyInteraction('wf-1', 'i-1', payload)
+      http
+        .expectOne((r) => r.url === replyUrl)
+        .flush({ error: { code: 'INTERACTION_STALE', message: 'stale' } }, { status: 409, statusText: 'Conflict' })
+
+      expect(store.replyingInteractionId()).toBeNull()
+      expect(store.replyFeedback()).toEqual({
+        interactionId: 'i-1',
+        kind: 'conflict',
+        message: 'This decision was already recorded. Refreshing...',
+      })
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('shows the server message of a 400 and does not refresh', () => {
+      store.replyInteraction('wf-1', 'i-1', { actionId: 'reject', expectedRevision: 3 })
+      http
+        .expectOne((r) => r.url === replyUrl)
+        .flush(
+          { error: { code: 'COMMENT_REQUIRED', message: 'This decision requires a comment.' } },
+          { status: 400, statusText: 'Bad Request' }
+        )
+
+      expect(store.replyingInteractionId()).toBeNull()
+      expect(store.replyFeedback()).toEqual({
+        interactionId: 'i-1',
+        kind: 'error',
+        message: 'This decision requires a comment.',
+      })
+    })
+
+    it('clears the previous feedback when the next reply starts', () => {
+      store.replyInteraction('wf-1', 'i-1', payload)
+      http
+        .expectOne((r) => r.url === replyUrl)
+        .flush({ error: { code: 'X', message: 'boom' } }, { status: 500, statusText: 'Error' })
+      expect(store.replyFeedback()?.kind).toBe('error')
+
+      store.replyInteraction('wf-1', 'i-1', payload)
+
+      expect(store.replyFeedback()).toBeNull()
+      http.expectOne((r) => r.url === replyUrl)
+    })
+  })
+
   describe('correction decision', () => {
     const intent = {
       interactionId: 'i',

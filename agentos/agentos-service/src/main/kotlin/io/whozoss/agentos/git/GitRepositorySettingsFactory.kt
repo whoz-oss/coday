@@ -1,6 +1,5 @@
 package io.whozoss.agentos.git
 
-import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.git.core.GitRefNames
 import io.whozoss.agentos.git.core.GitRemoteUrlValidator
@@ -8,6 +7,7 @@ import io.whozoss.agentos.git.core.InvalidGitRemoteException
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.util.trimmedTextOrNull
 import org.springframework.stereotype.Component
+import tools.jackson.databind.JsonNode
 import java.util.UUID
 
 /**

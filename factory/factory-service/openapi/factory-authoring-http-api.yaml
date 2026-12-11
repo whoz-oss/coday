@@ -77,6 +77,36 @@ components:
           schema:
             $ref: '#/components/schemas/WorkflowDefinition'
   schemas:
+    CheckpointButton:
+      type: object
+      additionalProperties: false
+      description: Label and comment rule of one checkpoint button. Both fields are optional.
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Button label. Defaults to "Approve" or "Reject".
+        comment:
+          type: string
+          enum: [none, optional, required]
+          description: >-
+            Whether the button asks for a reviewer comment. `required` refuses a blank comment (COMMENT_REQUIRED),
+            `none` refuses any comment (COMMENT_NOT_ALLOWED). Defaults to `optional`.
+    Checkpoint:
+      type: object
+      additionalProperties: false
+      description: >-
+        Optional Approve / Reject settings of a `human` step; refused on any other step kind. Omission keeps the
+        historical behaviour and the canonical definition hash. The resolved rules are copied into the gate when it
+        opens, so a running gate keeps the rules it opened with. The reviewer comment is stored as plain text on the
+        `human-decision` evidence and, on a Reject of a step declaring `outcomeTransitions.fail.return`, given to the
+        agent that redoes the work.
+      properties:
+        approve:
+          $ref: '#/components/schemas/CheckpointButton'
+        reject:
+          $ref: '#/components/schemas/CheckpointButton'
     OutcomeTransitions:
       type: object
       additionalProperties: false
@@ -84,8 +114,9 @@ components:
         Optional definition-owned routing. Omission preserves legacy behavior and hashes.
         PASS activate names a direct nonconditional successor but retains every DAG activation and AND prerequisite;
         it is initially declarative/redundant, not an exclusive branch or jump.
-        FAIL return requires a finalized accepted agent FAIL, never runtime failure, code refusal, timeout,
-        NEEDS_RESEARCH or human rejection. The only code step allowed to declare it is responsibility.name
+        FAIL return requires a finalized accepted agent FAIL or a human Reject (a `human` step declaring `fail.return`
+        sends the work back to the target with the reviewer comment), never runtime failure, code refusal, timeout,
+        NEEDS_RESEARCH. The only code step allowed to declare it is responsibility.name
         "github-pr-checks", and only a real red CI verdict of its current execution triggers it (a poll timeout,
         a missing token, a draft PR or any other refusal blocks instead). Polls never consume maxCycles. Target is self or ancestor; replay invalidates target and all descendants.
         NEEDS_RESEARCH is routed by the optional needsResearch entry: return is valid on agent steps only (code and human
@@ -250,6 +281,8 @@ components:
                   target: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
         outcomeTransitions:
           $ref: '#/components/schemas/OutcomeTransitions'
+        checkpoint:
+          $ref: '#/components/schemas/Checkpoint'
         join:
           type: string
           pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'

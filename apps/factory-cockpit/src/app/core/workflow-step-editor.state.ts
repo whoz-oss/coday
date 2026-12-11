@@ -6,6 +6,8 @@ import {
   FactoryApiService,
   FullWorkflowDefinition,
   FullWorkflowStep,
+  CheckpointCommentRule,
+  CheckpointSettings,
   NamespaceOption,
   extractNamespaceOptions,
 } from './factory-api.service'
@@ -44,6 +46,9 @@ export function validateDraft(draft: StepDraft): string | null {
 }
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+/** Keep in sync with CheckpointSettings in Factory workflow/domain. */
+const CHECKPOINT_LABEL_MAX = 64
+const CHECKPOINT_COMMENTS: readonly string[] = ['none', 'optional', 'required']
 /** Keep in sync with ModelIdentifier in Factory workflow/domain. */
 const MODEL_ID = /^(?!.*:\/\/)[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
 
@@ -90,6 +95,15 @@ export function validateStructure(
         return `${step.id}: model must be an alias or API model name (letters, digits, . _ : / -), up to 128 characters.`
     }
     if (step.dependsOn?.some((id) => !ids.has(id))) return `${step.id}: missing predecessor.`
+    if (step.checkpoint) {
+      if (step.responsibility?.kind !== 'human') return `${step.id}: checkpoint settings only apply to a human step.`
+      for (const [button, settings] of Object.entries(step.checkpoint)) {
+        if (settings?.label !== undefined && (!settings.label.trim() || settings.label.length > CHECKPOINT_LABEL_MAX))
+          return `${step.id}: the ${button} button label must contain 1–${CHECKPOINT_LABEL_MAX} characters.`
+        if (settings?.comment !== undefined && !CHECKPOINT_COMMENTS.includes(settings.comment))
+          return `${step.id}: the ${button} comment must be none, optional or required.`
+      }
+    }
     if (new Set(step.dependsOn).size !== (step.dependsOn?.length ?? 0)) return `${step.id}: duplicate predecessor.`
     const contract = explicitContract(step)
     if (contract) {
@@ -152,9 +166,14 @@ export function validateStructure(
       return visit(step.id)
     }
     // FAIL and NEEDS_RESEARCH returns share the exact same replay rules and the same region budget.
-    // Only the trigger eligibility differs: the CI-check code step may return on a real red CI, never on NEEDS_RESEARCH.
+    // Only the trigger eligibility differs: the CI-check code step may return on a real red CI, a human step on a
+    // Reject, and only an agent step on NEEDS_RESEARCH.
     const returns = [
-      { label: 'FAIL', outcome: fail, eligible: step.responsibility?.kind === 'agent' || isCiCheckStep(step) },
+      {
+        label: 'FAIL',
+        outcome: fail,
+        eligible: step.responsibility?.kind === 'agent' || step.responsibility?.kind === 'human' || isCiCheckStep(step),
+      },
       {
         label: 'NEEDS_RESEARCH',
         outcome: transitions?.needsResearch,
@@ -472,11 +491,39 @@ export class WorkflowStepEditorState {
     })
   }
 
-  canConfigureFailReturn(step: FullWorkflowStep | null = this.selected()): boolean {
-    return step?.responsibility?.kind === 'agent' || (!!step && isCiCheckStep(step))
+  /**
+   * Sets the label or the comment rule of one checkpoint button of the selected human step. A value that equals the
+   * default (an empty label, or an `optional` comment) is removed, and an emptied setting disappears entirely, so a
+   * step left at its defaults serializes exactly like one that never had the setting (same definition hash).
+   */
+  updateCheckpoint(button: 'approve' | 'reject', field: 'label' | 'comment', raw: string): void {
+    const step = this.selected()
+    if (step?.responsibility?.kind !== 'human') return
+    const value = field === 'label' ? raw.trim() : raw
+    const kept = value && !(field === 'comment' && value === 'optional') ? value : undefined
+    const next: Record<string, string> = { ...step.checkpoint?.[button] }
+    if (kept === undefined) delete next[field]
+    else next[field] = kept
+    const checkpoint: CheckpointSettings = { ...step.checkpoint }
+    if (Object.keys(next).length > 0) checkpoint[button] = next
+    else delete checkpoint[button]
+    this.updateBlock({ checkpoint: Object.keys(checkpoint).length > 0 ? checkpoint : undefined })
   }
 
-  /** Unlike FAIL, the CI-check code step cannot return on NEEDS_RESEARCH: only an agent can report it. */
+  checkpointComment(step: FullWorkflowStep | null, button: 'approve' | 'reject'): CheckpointCommentRule {
+    return step?.checkpoint?.[button]?.comment ?? 'optional'
+  }
+
+  checkpointLabel(step: FullWorkflowStep | null, button: 'approve' | 'reject'): string {
+    return step?.checkpoint?.[button]?.label ?? ''
+  }
+
+  canConfigureFailReturn(step: FullWorkflowStep | null = this.selected()): boolean {
+    const kind = step?.responsibility?.kind
+    return kind === 'agent' || kind === 'human' || (!!step && isCiCheckStep(step))
+  }
+
+  /** Unlike FAIL, only an agent step can report NEEDS_RESEARCH: not the CI-check code step, not a human gate. */
   canConfigureNeedsResearchReturn(step: FullWorkflowStep | null = this.selected()): boolean {
     return step?.responsibility?.kind === 'agent'
   }

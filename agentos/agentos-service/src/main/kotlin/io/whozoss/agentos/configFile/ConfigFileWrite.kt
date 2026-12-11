@@ -1,7 +1,5 @@
 package io.whozoss.agentos.configFile
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import org.yaml.snakeyaml.DumperOptions
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
@@ -10,6 +8,8 @@ import org.yaml.snakeyaml.events.DocumentStartEvent
 import org.yaml.snakeyaml.events.NodeEvent
 import org.yaml.snakeyaml.nodes.MappingNode
 import org.yaml.snakeyaml.nodes.ScalarNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.io.StringReader
 
 /*
@@ -69,7 +69,12 @@ internal fun planYamlFile(
                 }
         }
     // A field the file already holds, under its own key or an alias it keeps, is not added again.
-    val held = decisions.filterValues { it != Decision.REMOVE }.keys.map { aliases[it] ?: it }.toSet()
+    val held =
+        decisions
+            .filterValues { it != Decision.REMOVE }
+            .keys
+            .map { aliases[it] ?: it }
+            .toSet()
     val added = copyTree.properties().map { it.key }.filter { it !in held }
     val replaced = decisions.filterValues { it != Decision.KEEP }.keys
     if (replaced.isEmpty() && added.isEmpty()) return PlannedFile(raw, emptySet())
