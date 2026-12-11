@@ -38,70 +38,28 @@ export function toEpochMs(value: unknown): number | null {
   return null
 }
 
-/** Shown in place of an absent or unreadable instant. */
-export const CLOCK_PLACEHOLDER = '--:--:--'
-
-const UTC_ZONES = new Set(['UTC', 'Etc/UTC'])
-
-const CLOCK_OPTIONS: Intl.DateTimeFormatOptions = {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-  timeZoneName: 'shortOffset',
-}
-
-/** Formatters of explicit IANA zones, built once; `null` when the runtime does not know the zone. */
-const zoneFormatters = new Map<string, Intl.DateTimeFormat | null>()
-
-function zoneFormatter(timeZone: string): Intl.DateTimeFormat | null {
-  if (!zoneFormatters.has(timeZone)) {
-    try {
-      zoneFormatters.set(timeZone, new Intl.DateTimeFormat('en-GB', { ...CLOCK_OPTIONS, timeZone }))
-    } catch {
-      zoneFormatters.set(timeZone, null)
-    }
-  }
-  return zoneFormatters.get(timeZone) ?? null
-}
-
-function pad2(value: number): string {
-  return String(value).padStart(2, '0')
-}
+const INVALID_CLOCK = '--:--:--'
 
 /**
- * HH:mm:ss clock of an ISO instant, in the time zone of the browser, or in [timeZone] (an IANA name) when given.
+ * HH:mm:ss wall-clock label of an ISO instant (any offset, `Z` included), in the browser's timezone so it
+ * follows DST. Backend instants stay untouched: only the display is zoned.
  *
- * The services stamp and store every instant in UTC; only what is displayed is converted, so that an event reads at the
- * hour of the person looking at it (never at a fixed offset: the zone follows the date, summer time included). Name the
- * zone next to the clock with {@link clockZoneLabel}. An unknown [timeZone] falls back on the browser's zone.
- * Returns {@link CLOCK_PLACEHOLDER} for an absent or invalid instant.
+ * `timeZone` (IANA name) overrides the browser zone; production callers omit it, tests pass it to stay
+ * independent of the runner's zone. Returns `--:--:--` for an absent or unparsable value.
  */
 export function formatClock(value?: string, timeZone?: string): string {
-  if (!value) return CLOCK_PLACEHOLDER
+  if (!value) return INVALID_CLOCK
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return CLOCK_PLACEHOLDER
-  const formatter = timeZone ? zoneFormatter(timeZone) : null
-  if (!formatter) return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
-  const parts = formatter.formatToParts(date)
-  const part = (type: string): string => parts.find((candidate) => candidate.type === type)?.value ?? '00'
-  return `${part('hour')}:${part('minute')}:${part('second')}`
-}
-
-/**
- * Name of the zone a clock is read in at [at]: `UTC`, or its offset (`GMT+1` in winter, `GMT+2` in summer in Paris).
- * The browser's zone unless [timeZone] (an IANA name) is given. Empty for an invalid date.
- */
-export function clockZoneLabel(at: Date = new Date(), timeZone?: string): string {
-  if (Number.isNaN(at.getTime())) return ''
-  const formatter = (timeZone ? zoneFormatter(timeZone) : null) ?? new Intl.DateTimeFormat('en-GB', CLOCK_OPTIONS)
-  const offset = formatter.formatToParts(at).find((candidate) => candidate.type === 'timeZoneName')?.value ?? ''
-  return UTC_ZONES.has(formatter.resolvedOptions().timeZone) ? 'UTC' : offset
-}
-
-/** IANA name of the time zone of the browser (`Europe/Paris`). */
-export function browserTimeZone(): string {
-  return new Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (Number.isNaN(date.getTime())) return INVALID_CLOCK
+  // `h23` keeps midnight as `00`, never `24`. The formatter is built per call on purpose: it captures the
+  // zone at construction, and caching it would pin a stale zone if the machine's timezone changes.
+  return new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    ...(timeZone ? { timeZone } : {}),
+  }).format(date)
 }
 
 /** Extract a list from a bare array, a `{ [key]: [...] }` block or `items`/`data` wrappers. */

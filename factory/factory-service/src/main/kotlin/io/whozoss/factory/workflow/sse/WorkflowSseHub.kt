@@ -24,6 +24,7 @@ object WorkflowProjectionEvents {
     const val REMOVED = "workflow-projection-removed"
     const val RESTORED = "workflow-projection-restored"
     const val PURGED = "workflow-projection-purged"
+    const val RUN_FINISHED = "workflow-run-finished"
 }
 
 /**
@@ -70,6 +71,7 @@ class WorkflowSseHub(
 
     private class Client(
         val emitter: SseEmitter,
+        val keys: List<String>,
         @Volatile var heartbeat: ScheduledFuture<*>? = null,
         @Volatile var closed: Boolean = false,
     )
@@ -94,7 +96,7 @@ class WorkflowSseHub(
      * unit-test use). Production callers must use the scope-aware overload so
      * connections are partitioned by tenant.
      */
-    fun register(namespaceId: String, emitter: SseEmitter): SseEmitter = registerClient(namespaceId, emitter)
+    fun register(namespaceId: String, emitter: SseEmitter): SseEmitter = registerClient(listOf(namespaceId), emitter)
 
     /**
      * Registers for [namespaceId] **within** [scope]. A blank/absent namespace is
@@ -105,13 +107,20 @@ class WorkflowSseHub(
 
     /** Registers a caller-provided scoped emitter (used by tests to observe exact frames). */
     fun register(scope: TenantScope, namespaceId: String?, emitter: SseEmitter): SseEmitter =
-        registerClient(subscriptionKey(scope, namespaceId), emitter)
+        registerClient(listOf(subscriptionKey(scope, namespaceId)), emitter)
 
-    private fun registerClient(key: String, emitter: SseEmitter): SseEmitter {
-        val client = Client(emitter)
-        clients.computeIfAbsent(key) { ConcurrentHashMap.newKeySet() }.add(client)
+    fun register(subscriptions: List<Pair<TenantScope, String>>, emitter: SseEmitter = SseEmitter(0L)): SseEmitter =
+        registerClient(subscriptions.map { (scope, namespace) -> subscriptionKey(scope, namespace) }.distinct(), emitter)
 
-        emitter.onCompletion { removeClient(key, client) }
+    private fun registerClient(keys: List<String>, emitter: SseEmitter): SseEmitter {
+        val client = Client(emitter, keys)
+        for (key in keys) {
+            clients.compute(key) { _, current ->
+                (current ?: ConcurrentHashMap.newKeySet<Client>()).apply { add(client) }
+            }
+        }
+
+        emitter.onCompletion { removeClient(client) }
         // Complete the emitter on async timeout so the servlet container is not
         // left holding an open async request (which stalls graceful shutdown and
         // surfaces an `AsyncRequestTimeoutException`). The container has already
@@ -122,11 +131,11 @@ class WorkflowSseHub(
                 runCatching { emitter.complete() }
                     .onFailure { ex -> logger.debug(ex) { "SSE emitter complete() on timeout was refused" } }
             }
-            removeClient(key, client)
+            removeClient(client)
         }
-        emitter.onError { removeClient(key, client) }
+        emitter.onError { removeClient(client) }
         client.heartbeat = scheduler.scheduleAtFixedRate(
-            { sendHeartbeat(key, client) },
+            { sendHeartbeat(client) },
             heartbeatMs,
             heartbeatMs,
             TimeUnit.MILLISECONDS,
@@ -135,17 +144,22 @@ class WorkflowSseHub(
         // response body emitter is handed back, then flushes it as soon as the
         // stream is initialized — so the client observes an open stream without
         // waiting for the first heartbeat.
-        sendFrame(key, client, OPEN_FRAME, "open")
+        sendFrame(client, OPEN_FRAME, "open")
         return emitter
     }
 
-    private fun removeClient(key: String, client: Client) {
-        if (client.closed) return
-        client.closed = true
-        client.heartbeat?.cancel(false)
-        val namespaceClients = clients[key] ?: return
-        namespaceClients.remove(client)
-        if (namespaceClients.isEmpty()) clients.remove(key, namespaceClients)
+    private fun removeClient(client: Client) {
+        synchronized(client) {
+            if (client.closed) return
+            client.closed = true
+            client.heartbeat?.cancel(false)
+            for (key in client.keys) {
+                clients.computeIfPresent(key) { _, namespaceClients ->
+                    namespaceClients.remove(client)
+                    namespaceClients.takeUnless { it.isEmpty() }
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -214,7 +228,7 @@ class WorkflowSseHub(
             return
         }
         for (client in namespaceClients.toList()) {
-            sendFrame(key, client, frame, "event '$event'")
+            sendFrame(client, frame, "event '$event'")
         }
     }
 
@@ -222,8 +236,8 @@ class WorkflowSseHub(
     // Emission + disconnect handling
     // ------------------------------------------------------------------
 
-    private fun sendHeartbeat(key: String, client: Client) {
-        sendFrame(key, client, HEARTBEAT_FRAME, "heartbeat")
+    private fun sendHeartbeat(client: Client) {
+        sendFrame(client, HEARTBEAT_FRAME, "heartbeat")
     }
 
     /**
@@ -236,7 +250,7 @@ class WorkflowSseHub(
      * error. Any other failure is logged but, like a disconnect, never rethrown —
      * a slow or dead consumer must never fail the caller's business execution.
      */
-    private fun sendFrame(key: String, client: Client, frame: String, label: String) {
+    private fun sendFrame(client: Client, frame: String, label: String) {
         if (client.closed) return
         try {
             client.emitter.send(RawSseEvent(frame))
@@ -246,7 +260,7 @@ class WorkflowSseHub(
             } else {
                 logger.warn(ex) { "SSE send failed for $label frame; client dropped" }
             }
-            removeClient(key, client)
+            removeClient(client)
         }
     }
 
@@ -266,13 +280,13 @@ class WorkflowSseHub(
      * "Graceful shutdown aborted with one or more requests still active".
      */
     override fun onApplicationEvent(event: ContextClosedEvent) {
-        for ((key, namespaceClients) in clients) {
+        for ((_, namespaceClients) in clients) {
             for (client in namespaceClients.toList()) {
                 if (!client.closed) {
                     runCatching { client.emitter.complete() }
                         .onFailure { ex -> logger.debug(ex) { "SSE emitter already closed during shutdown" } }
                 }
-                removeClient(key, client)
+                removeClient(client)
             }
         }
         scheduler.shutdownNow()

@@ -70,14 +70,14 @@
       <span class="kpi-sub"><span class="ok-dot"></span>running or waiting</span>
     </article>
     <article class="kpi sf-panel">
-      <h2 class="sf-overline">Total cost</h2>
+      <h2 class="sf-overline">Cost of displayed runs</h2>
       <span class="kpi-value kpi-value--cyan">{{ k.costUsd | usd: 2 : k.unknownCostCount }}</span>
-      <span class="kpi-sub">cumulative real cost</span>
+      <span class="kpi-sub">cumulative real cost of the filtered runs</span>
     </article>
     <article class="kpi sf-panel">
-      <h2 class="sf-overline">Total tokens</h2>
+      <h2 class="sf-overline">Tokens of displayed runs</h2>
       <span class="kpi-value">{{ k.totalTokens | tokens: k.unknownTokenCount }}</span>
-      <span class="kpi-sub">cumulative tokens</span>
+      <span class="kpi-sub">cumulative tokens of the filtered runs</span>
     </article>
   </section>
 

@@ -1,73 +1,59 @@
-import { CLOCK_PLACEHOLDER, browserTimeZone, clockZoneLabel, formatClock } from './utils'
+import { formatClock } from './utils'
 
-// Paris is UTC+1 in winter and UTC+2 from the last Sunday of March (01:00Z) to the last Sunday of October (01:00Z).
-const WINTER_UTC = '2024-01-15T13:03:05.000Z'
-const SUMMER_UTC = '2024-07-15T12:03:05.000Z'
+/** Browser-zone clock computed with plain Date getters, independent of the formatter under test. */
+function localClock(iso: string): string {
+  const date = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
 
 describe('formatClock', () => {
-  it('reads a winter instant in Europe/Paris one hour after UTC', () => {
-    expect(formatClock(WINTER_UTC, 'Europe/Paris')).toBe('14:03:05')
+  const PARIS = 'Europe/Paris'
+
+  // The zone is passed explicitly so these assertions do not depend on the runner's timezone.
+  describe('in Europe/Paris', () => {
+    it('shows UTC+1 in winter', () => {
+      expect(formatClock('2026-01-15T10:30:00.000Z', PARIS)).toBe('11:30:00')
+    })
+
+    it('shows UTC+2 in summer (DST)', () => {
+      expect(formatClock('2026-07-15T10:30:00.000Z', PARIS)).toBe('12:30:00')
+    })
+
+    it('follows the DST switch of 2026-03-29 at 01:00 UTC', () => {
+      expect(formatClock('2026-03-29T00:59:59Z', PARIS)).toBe('01:59:59')
+      expect(formatClock('2026-03-29T01:00:00Z', PARIS)).toBe('03:00:00')
+    })
+
+    it('renders the same wall clock for instants given with an explicit offset', () => {
+      expect(formatClock('2026-07-15T12:30:00+02:00', PARIS)).toBe('12:30:00')
+      expect(formatClock('2026-07-15T06:30:00-04:00', PARIS)).toBe('12:30:00')
+      expect(formatClock('2026-01-15T11:30:00+01:00', PARIS)).toBe('11:30:00')
+      expect(formatClock('2026-01-15T11:30:00+01:00', PARIS)).toBe(formatClock('2026-01-15T10:30:00Z', PARIS))
+    })
+
+    it('renders midnight as 00:00:00, never 24:00:00', () => {
+      expect(formatClock('2026-01-14T23:00:00Z', PARIS)).toBe('00:00:00')
+    })
+
+    it('keeps the seconds and ignores fractional seconds', () => {
+      expect(formatClock('2026-01-15T10:30:07.999Z', PARIS)).toBe('11:30:07')
+    })
   })
 
-  it('reads a summer instant in Europe/Paris two hours after UTC', () => {
-    expect(formatClock(SUMMER_UTC, 'Europe/Paris')).toBe('14:03:05')
+  it('is not pinned to UTC or to Paris: another zone gives its own wall clock', () => {
+    expect(formatClock('2026-01-15T10:30:00Z', 'UTC')).toBe('10:30:00')
+    expect(formatClock('2026-01-15T10:30:00Z', 'America/New_York')).toBe('05:30:00')
   })
 
-  it('keeps UTC as UTC', () => {
-    expect(formatClock(WINTER_UTC, 'UTC')).toBe('13:03:05')
-    expect(formatClock(SUMMER_UTC, 'UTC')).toBe('12:03:05')
-  })
-
-  it('follows the date across the summer time changes, never a fixed offset', () => {
-    expect(formatClock('2024-03-31T00:59:59Z', 'Europe/Paris')).toBe('01:59:59')
-    expect(formatClock('2024-03-31T01:00:00Z', 'Europe/Paris')).toBe('03:00:00')
-    expect(formatClock('2024-10-27T00:59:59Z', 'Europe/Paris')).toBe('02:59:59')
-    expect(formatClock('2024-10-27T01:00:00Z', 'Europe/Paris')).toBe('02:00:00')
-  })
-
-  it('writes midnight as 00, not 24', () => {
-    expect(formatClock('2024-01-15T23:30:00Z', 'Europe/Paris')).toBe('00:30:00')
-  })
-
-  it('converts an instant that carries its own offset', () => {
-    expect(formatClock('2024-07-15T14:03:05+02:00', 'UTC')).toBe('12:03:05')
-    expect(formatClock('2024-07-15T14:03:05+02:00', 'Europe/Paris')).toBe('14:03:05')
-  })
-
-  it('uses the zone of the machine without an explicit zone (pinned to UTC by the jest config)', () => {
-    expect(formatClock(WINTER_UTC)).toBe('13:03:05')
-  })
-
-  it('falls back on the zone of the machine for a zone the runtime does not know', () => {
-    expect(formatClock(WINTER_UTC, 'Nowhere/City')).toBe('13:03:05')
-  })
-
-  it('returns the placeholder for an absent or invalid instant, whatever the zone', () => {
-    for (const zone of [undefined, 'UTC', 'Europe/Paris']) {
-      expect(formatClock(undefined, zone)).toBe(CLOCK_PLACEHOLDER)
-      expect(formatClock('', zone)).toBe(CLOCK_PLACEHOLDER)
-      expect(formatClock('not-a-date', zone)).toBe(CLOCK_PLACEHOLDER)
+  it('uses the browser timezone when no zone is given', () => {
+    for (const iso of ['2026-01-15T10:30:00.000Z', '2026-07-15T10:30:00.000Z', '2026-07-15T12:30:00+02:00']) {
+      expect(formatClock(iso)).toBe(localClock(iso))
     }
-    expect(CLOCK_PLACEHOLDER).toBe('--:--:--')
-  })
-})
-
-describe('clockZoneLabel', () => {
-  it('names Paris by its offset at the date: GMT+1 in winter, GMT+2 in summer', () => {
-    expect(clockZoneLabel(new Date(WINTER_UTC), 'Europe/Paris')).toBe('GMT+1')
-    expect(clockZoneLabel(new Date(SUMMER_UTC), 'Europe/Paris')).toBe('GMT+2')
   })
 
-  it('names UTC as UTC', () => {
-    expect(clockZoneLabel(new Date(WINTER_UTC), 'UTC')).toBe('UTC')
-  })
-
-  it('names the zone of the machine without an explicit zone (pinned to UTC by the jest config)', () => {
-    expect(clockZoneLabel(new Date(WINTER_UTC))).toBe('UTC')
-    expect(browserTimeZone()).toBe('UTC')
-  })
-
-  it('is empty for an invalid date', () => {
-    expect(clockZoneLabel(new Date('not-a-date'), 'Europe/Paris')).toBe('')
+  it.each([undefined, '', 'not-a-date', '2026-13-45T99:99:99Z'])('returns --:--:-- for %p', (value) => {
+    expect(formatClock(value)).toBe('--:--:--')
+    expect(formatClock(value, 'Europe/Paris')).toBe('--:--:--')
   })
 })

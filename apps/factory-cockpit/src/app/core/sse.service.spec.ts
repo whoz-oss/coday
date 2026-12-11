@@ -120,6 +120,73 @@ describe('SseService', () => {
     expect(reconnects).toHaveLength(1)
   })
 
+  it('shards namespaces and reconnects only the failed stream', () => {
+    const ids = Array.from({ length: 150 }, (_, i) => `ns-${i.toString().padStart(3, '0')}`)
+    const reconnects = jest.fn()
+    service.reconnected$.subscribe(reconnects)
+    service.connect(ids)
+    expect(FakeEventSource.instances).toHaveLength(2)
+    expect(FakeEventSource.instances[0].url.match(/namespaceId=/g)).toHaveLength(100)
+    expect(FakeEventSource.instances[1].url.match(/namespaceId=/g)).toHaveLength(50)
+    service.connect([...ids].reverse())
+    expect(FakeEventSource.instances).toHaveLength(2)
+    FakeEventSource.instances[0].open()
+    FakeEventSource.instances[1].open()
+    FakeEventSource.instances[1].fail()
+    jest.advanceTimersByTime(2000)
+    expect(FakeEventSource.instances).toHaveLength(3)
+    FakeEventSource.instances[2].open()
+    expect(reconnects).toHaveBeenCalledTimes(1)
+    service.close()
+    expect(FakeEventSource.instances[0].closed).toBe(true)
+    expect(FakeEventSource.instances[2].closed).toBe(true)
+  })
+
+  it('delivers finish events separately from invalidations', () => {
+    const finished = jest.fn()
+    const invalidations = jest.fn()
+    service.runFinished$.subscribe(finished)
+    service.invalidations$.subscribe(invalidations)
+    service.connect(['b', 'a'])
+    expect(FakeEventSource.instances[0].url).toBe('/api/factory/workflows/stream?namespaceId=a&namespaceId=b')
+    FakeEventSource.instances[0].emit(
+      'workflow-run-finished',
+      JSON.stringify({ workflowId: 'wf', namespaceId: 'a', status: 'completed' })
+    )
+    expect(finished).toHaveBeenCalledWith(
+      expect.objectContaining({ workflowId: 'wf', namespaceId: 'a', status: 'completed' })
+    )
+    expect(invalidations).not.toHaveBeenCalled()
+  })
+
+  it('ignores a finish event without workflow or namespace id', () => {
+    const finished = jest.fn()
+    service.runFinished$.subscribe(finished)
+    service.connect('a')
+    FakeEventSource.instances[0].emit('workflow-run-finished', JSON.stringify({ workflowId: 'wf' }))
+    FakeEventSource.instances[0].emit('workflow-run-finished', 'not-json')
+    expect(finished).not.toHaveBeenCalled()
+  })
+
+  it('does nothing when the requested set equals the connected one', () => {
+    service.connect(['b', 'a'])
+    service.connect(['a', 'b', ' a '])
+    expect(FakeEventSource.instances).toHaveLength(1)
+    expect(FakeEventSource.instances[0].closed).toBe(false)
+  })
+
+  it('opens a fresh connection for a changed set without emitting reconnected$', () => {
+    const reconnects = jest.fn()
+    service.reconnected$.subscribe(reconnects)
+    service.connect(['a'])
+    FakeEventSource.instances[0].open()
+    service.connect(['a', 'b'])
+    expect(FakeEventSource.instances).toHaveLength(2)
+    expect(FakeEventSource.instances[0].closed).toBe(true)
+    FakeEventSource.instances[1].open()
+    expect(reconnects).not.toHaveBeenCalled()
+  })
+
   it('cancels any pending reconnect on close', () => {
     service.connect('ns-1')
     FakeEventSource.instances[0].fail()

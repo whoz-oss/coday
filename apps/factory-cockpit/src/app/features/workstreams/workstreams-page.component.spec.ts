@@ -31,7 +31,6 @@ interface StoreStub {
   selectNamespace: jest.Mock
   namespaces: WritableSignal<Map<string, string>>
   destroyedRuns: WritableSignal<FactoryRun[]>
-  enrichRemovedRunsUsage: jest.Mock
   costs: WritableSignal<CostSummary>
   workstreams: WritableSignal<WorkstreamView[]>
   recentTasks: WritableSignal<RecentTask[]>
@@ -105,7 +104,6 @@ function createStore(
     destroyedRuns: signal(
       (overrides.workstreams ?? []).flatMap((group) => group.runs).filter((run) => run.status === 'destroyed')
     ),
-    enrichRemovedRunsUsage: jest.fn(),
     costs: signal<CostSummary>(
       overrides.costs ?? {
         inProgress: 0,
@@ -248,7 +246,7 @@ describe('WorkstreamsPageComponent', () => {
     )
 
     const labels = Array.from(host.querySelectorAll('.kpi')).map((el) => el.querySelector('h2')?.textContent?.trim())
-    expect(labels).toContain('Total tokens')
+    expect(labels).toContain('Tokens of displayed runs')
     const values = Array.from(host.querySelectorAll('.kpi-value')).map((el) => el.textContent?.trim())
     expect(values).toContain('606.5k')
   })
@@ -436,7 +434,6 @@ describe('WorkstreamsPageComponent', () => {
 
       store.showDestroyed.set(true)
       await settle()
-      expect(store.enrichRemovedRunsUsage).toHaveBeenCalled()
       expect(host.querySelector('[data-workstreams-kpi-scope]')?.textContent).toContain('destroyed runs included')
       expect(chipLabels(host)).toContain('Destroyed \u00b7 1')
       expect(chipLabels(host)).toContain('Running \u00b7 1')
@@ -460,6 +457,33 @@ describe('WorkstreamsPageComponent', () => {
       expect(kpiValues(host)[0]).toBe('1')
       expect(kpiValues(host)[1]).toBe('$3.00')
       expect(host.querySelector('[data-workstreams-kpi-scope]')?.textContent).toContain('filtered by status')
+    })
+
+    it('labels the KPIs as displayed runs and aggregates only the filtered runs, while the pill keeps the scope total', async () => {
+      const pillTotal: CostSummary = {
+        inProgress: 3,
+        costUsd: 7.5,
+        unknownCostCount: 0,
+        totalTokens: 5000,
+        unknownTokenCount: 0,
+      }
+      const store = createStore({ workstreams: twoWorkstreams(), costs: pillTotal })
+      const { host } = await setup(store)
+
+      await clickChip(host, 'Running')
+      await clickChip(host, 'Failed')
+
+      const headings = Array.from(host.querySelectorAll('.kpi h2')).map((el) => el.textContent?.trim())
+      expect(headings).toContain('Cost of displayed runs')
+      expect(headings).toContain('Tokens of displayed runs')
+      expect(headings).not.toContain('Total cost')
+      expect(headings).not.toContain('Total tokens')
+      // Only the 2 filtered runs (1.5 + 1.5 USD, 1000 + 1000 tokens), not the 5 of the scope.
+      expect(kpiValues(host)[1]).toBe('$3.00')
+      expect(kpiValues(host)[2]).toBe('2.0k')
+      // The pill source (store.costs()) is not affected by the page filter.
+      expect(store.costs()).toBe(pillTotal)
+      expect(store.costs().costUsd).toBe(7.5)
     })
 
     it('returns to All when All or the last selected status is clicked', async () => {

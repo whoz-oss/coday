@@ -31,18 +31,24 @@
     <span class="sf-spacer"></span>
 
     <mat-form-field appearance="outline" class="project" subscriptSizing="dynamic">
-      <mat-label>Namespace</mat-label>
-      <mat-select [value]="namespaceId()" (selectionChange)="namespaceId.set($event.value)">
-        <mat-option value="">All</mat-option>
-        @for (ns of namespaces(); track ns.id) {
-          <mat-option [value]="ns.id">{{ ns.name }}</mat-option>
+      <mat-label>Workstream</mat-label>
+      <mat-select
+        [value]="store.selectedNamespaceId() ?? ''"
+        (selectionChange)="store.selectNamespace($event.value || null, { remember: true })"
+        data-history-namespace="true"
+      >
+        <mat-option value="">All workstreams</mat-option>
+        @for (namespace of store.namespaceOptions(); track namespace.namespaceId ?? namespace.id) {
+          @let id = namespace.namespaceId ?? namespace.id ?? '';
+          @if (id) {
+            <mat-option [value]="id">{{ namespace.name ?? id }}</mat-option>
+          }
         }
       </mat-select>
-      @if (namespacesLoading()) {
-        <mat-hint>Loading…</mat-hint>
-      }
-      @if (namespacesError()) {
-        <mat-hint class="hint--error">{{ namespacesError() }}</mat-hint>
+      @if (store.namespaceOptionsLoading()) {
+        <mat-hint>Loading namespaces…</mat-hint>
+      } @else if (store.namespaceOptionsError()) {
+        <mat-hint>Namespaces unavailable.</mat-hint>
       }
     </mat-form-field>
   </div>

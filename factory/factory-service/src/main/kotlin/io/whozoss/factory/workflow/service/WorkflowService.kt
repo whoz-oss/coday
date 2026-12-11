@@ -89,6 +89,10 @@ import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import io.whozoss.factory.workflow.sse.WorkflowProjectionEvents
 import io.whozoss.factory.workflow.sse.WorkflowSseHub
+import io.whozoss.factory.workflow.web.UsageSummaryDto
+import io.whozoss.factory.workflow.web.UsageFiguresDto
+import io.whozoss.factory.workflow.web.WorkflowUsageDto
+import io.whozoss.factory.workflow.web.WorkflowStateDto
 import mu.KotlinLogging
 import org.pf4j.PluginManager
 import org.pf4j.PluginState
@@ -715,6 +719,7 @@ class WorkflowService(
             toStepId = request.stepId,
             payload = mapOf("expectedRevision" to request.expectedRevision, "requestedStatus" to request.requestedStatus),
         )
+        syncProjection(scope, namespaceId, workflowId, applied)
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to applied.revision))
         return WorkflowHttpResult(
             200,
@@ -771,6 +776,7 @@ class WorkflowService(
                 createdAt = null,
             ),
         )
+        syncProjection(scope, namespaceId, workflowId, applied)
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to workflowId, "namespaceId" to namespaceId, "revision" to applied.revision))
         return WorkflowHttpResult(
             200,
@@ -781,6 +787,22 @@ class WorkflowService(
                 "idempotent" to false,
                 "projection" to applied.projection,
             ),
+        )
+    }
+
+    /** Mirrors a governed transition to the published projection in the same transaction. */
+    private fun syncProjection(scope: TenantScope, namespaceId: String, workflowId: String, applied: WorkflowSnapshot) {
+        val previous = repository.findProjection(scope, namespaceId, workflowId) ?: return
+        repository.publishProjection(
+            scope,
+            previous.copy(
+                revision = 0,
+                projectionHash = CanonicalHash.workflowProjectionHash(applied.projection),
+                status = applied.projection["status"] as? String ?: previous.status,
+                projection = applied.projection,
+                instance = applied.instance,
+            ),
+            expectedRevision = null,
         )
     }
 
@@ -2540,15 +2562,12 @@ class WorkflowService(
         val evidence = evidenceRepository.list(scope, namespaceId, workflowId)
         val interactions = interactionRepository.list(scope, namespaceId, workflowId, openOnly = false)
         val realCost = aggregateRealCost(scope, namespaceId, workflowId, actorId)
-        val caseIds = resolveWorkflowUsageCaseIds(scope, namespaceId, workflowId)
-        val usage = when {
-            caseIds.isNotEmpty() -> runCatching {
-                agentOsProxyClient?.getCumulativeUsage(caseIds, actorId, includeCaseCosts)
+        val usage = when (val cases = resolveUsageCases(scope, namespaceId, workflowId)) {
+            is UsageCases.Cases -> runCatching {
+                agentOsProxyClient?.getCumulativeUsage(cases.ids, actorId, includeCaseCosts)
             }.getOrNull()
-            // A parent-Run fragment without attempts shares its root case with its siblings: unavailable, not zero (D1).
-            repository.findInstance(scope, namespaceId, workflowId)?.let(::isParentRunFragment) == true -> null
-            // No AgentOS case has been spawned yet (waiting or code-only): zero usage is the true value, no AgentOS call.
-            else -> CumulativeUsageDto(
+            UsageCases.Unavailable -> null
+            UsageCases.NoCase -> CumulativeUsageDto(
                 cost = 0.0,
                 unknownCostCount = 0L,
                 totalTokens = 0L,
@@ -2598,6 +2617,117 @@ class WorkflowService(
         }
     }
 
+    private sealed interface UsageCases {
+        data class Cases(val ids: List<String>, val familyKeys: Set<String>) : UsageCases
+        data object NoCase : UsageCases
+        data object Unavailable : UsageCases
+    }
+
+    /**
+     * Case ids whose AgentOS trees make up the lifetime usage of THIS workflow only, shared by [metrics] and
+     * [usageSummary].
+     *
+     * Unlike [resolveWorkflowCaseIds] (cost controls, which may legitimately act on the shared
+     * controller case), analytics must not include a case the workflow does not own: AgentOS aggregates
+     * the whole descendant tree of every id it receives and drops ids that have an ancestor in the set.
+     * The controller case is therefore unsafe here:
+     *  - a fragment of a parent Run has the Run's shared root case as controller case, and every fragment's
+     *    step case is a child of that root, so including it would count every sibling fragment;
+     *  - a caller-supplied controller case (create-run `caseId`) is not workflow-owned either.
+     *
+     * Family semantics (see CapabilityExecutionService.resolveCaseFamily): the entry step of a standalone
+     * workflow runs in the root case (which parents the other step cases), and a Run fragment's steps each
+     * run in their own case. The durable attempts' own case ids are thus exactly the workflow-owned roots;
+     * retries share their predecessor's case and are deduplicated, except sub-case recovery, whose new case is
+     * a child of the root and is aggregated through it. The controller case is used only when no
+     * durable attempt exists yet (legacy/polling path) and the workflow is not a Run fragment.
+     *
+     * Results: [UsageCases.Cases] with the case ids and their family keys (the attempts' `rootCaseId`, else the
+     * case id itself, used by [usageSummary] to keep overlapping case trees in one AgentOS request);
+     * [UsageCases.Unavailable] for a Run fragment without attempts; [UsageCases.NoCase] for a true zero.
+     */
+    private fun resolveUsageCases(scope: TenantScope, namespaceId: String, workflowId: String): UsageCases {
+        val attempts = durableAgentAttemptService?.findByWorkflow(scope, namespaceId, workflowId).orEmpty()
+        val ids = attempts.map { it.caseId }.filter { it.isNotBlank() }.distinct()
+        if (ids.isNotEmpty()) return UsageCases.Cases(ids, attempts.mapNotNull { a ->
+            a.caseId.takeIf { it.isNotBlank() }?.let { a.rootCaseId?.takeIf(String::isNotBlank) ?: it }
+        }.toSet())
+        val instance = repository.findInstance(scope, namespaceId, workflowId)
+        if (instance?.let(::isParentRunFragment) == true) return UsageCases.Unavailable
+        val id = ((instance?.instance?.get("controllerExecution") as? Map<*, *>)?.get("caseId") as? String)?.takeIf { it.isNotBlank() }
+        return if (id == null) UsageCases.NoCase else UsageCases.Cases(listOf(id), setOf(id))
+    }
+
+    @Transactional(readOnly = true)
+    fun usageSummary(scope: TenantScope, namespaceId: String, actorId: String): UsageSummaryDto {
+        val workflows = repository.listProjections(scope, namespaceId, "active").map { it to false } +
+            repository.listProjections(scope, namespaceId, "removed").map { it to true }
+        val states = linkedMapOf<String, WorkflowStateDto>()
+        val entries = linkedMapOf<String, WorkflowUsageDto>()
+        val unavailable = linkedSetOf<String>()
+        val cases = linkedMapOf<String, UsageCases.Cases>()
+        fun add(workflow: WorkflowProjectionRecord, removed: Boolean, figures: List<CumulativeUsageDto>) {
+            entries[workflow.workflowId] = WorkflowUsageDto(figures.sumOf { it.cost }, figures.sumOf { it.unknownCostCount },
+                figures.sumOf { it.totalTokens }, figures.sumOf { it.inputTokens }, figures.sumOf { it.outputTokens }, removed, workflow.status)
+        }
+        for ((workflow, removed) in workflows) {
+            val id = workflow.workflowId
+            states[id] = WorkflowStateDto(workflow.status, if (removed) "removed" else "active")
+            when (val resolved = resolveUsageCases(scope, namespaceId, id)) {
+                UsageCases.NoCase -> add(workflow, removed, emptyList())
+                UsageCases.Unavailable -> unavailable.add(id)
+                is UsageCases.Cases -> cases[id] = resolved
+            }
+        }
+        val duplicateIds = cases.values.flatMap { it.ids }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        val families = mutableListOf<MutableList<String>>()
+        for ((id, current) in cases) {
+            val keys = current.ids.toSet() + current.familyKeys
+            val related = families.filter { family -> family.any { member ->
+                val other = cases.getValue(member)
+                (other.ids.toSet() + other.familyKeys).any { it in keys }
+            } }
+            if (related.isEmpty()) families.add(mutableListOf(id)) else {
+                related.first().add(id)
+                related.drop(1).forEach { other -> related.first().addAll(other); families.remove(other) }
+            }
+        }
+        val chunks = mutableListOf<MutableList<String>>()
+        for (family in families) {
+            val allIds = family.flatMap { cases.getValue(it).ids }.distinct()
+            if (allIds.size > 200) { unavailable.addAll(family); continue }
+            val eligible = family.filter { id -> cases.getValue(id).ids.none { it in duplicateIds } }
+            unavailable.addAll(family - eligible.toSet())
+            if (eligible.isEmpty()) continue
+            val last = chunks.lastOrNull()
+            if (last == null || (last.flatMap { cases.getValue(it).ids } + eligible.flatMap { cases.getValue(it).ids }).distinct().size > 200) {
+                chunks.add(eligible.toMutableList())
+            } else last.addAll(eligible)
+        }
+        val byId = workflows.associate { it.first.workflowId to it }
+        for (chunk in chunks) {
+            val ids = chunk.flatMap { cases.getValue(it).ids }.distinct()
+            val result = runCatching { agentOsProxyClient?.getCumulativeUsage(ids, actorId, includeBreakdown = true) }
+                .onFailure { logger.warn(it) { "Usage summary: AgentOS cumulative usage failed for ${ids.size} case ids of namespace $namespaceId" } }
+                .getOrNull()
+            if (result == null) logger.warn { "Usage summary: AgentOS cumulative usage unavailable for ${ids.size} case ids of namespace $namespaceId" }
+            val breakdown = result?.byCaseId
+            for (id in chunk) {
+                val pieces = cases.getValue(id).ids.mapNotNull { breakdown?.get(it) }
+                if (pieces.size != cases.getValue(id).ids.size) unavailable.add(id) else {
+                    val (workflow, removed) = byId.getValue(id)
+                    add(workflow, removed, pieces)
+                }
+            }
+        }
+        val ordered = linkedMapOf<String, WorkflowUsageDto>()
+        workflows.forEach { (workflow, _) -> entries[workflow.workflowId]?.let { ordered[workflow.workflowId] = it } }
+        val values = ordered.values
+        return UsageSummaryDto(namespaceId, nowIso(), UsageFiguresDto(values.sumOf { it.cost }, values.sumOf { it.unknownCostCount },
+            values.sumOf { it.totalTokens }, values.sumOf { it.inputTokens }, values.sumOf { it.outputTokens }), ordered,
+            workflows.map { it.first.workflowId }.filter { it in unavailable }, states)
+    }
+
     /** Aggregated real run cost of a workflow, as exposed under `realCost` in [metrics]. */
     private data class RealCostAggregate(
         val cost: Double = 0.0,
@@ -2620,37 +2750,6 @@ class WorkflowService(
     }
 
     /**
-     * Case ids whose AgentOS trees make up the lifetime usage of THIS workflow only.
-     *
-     * Unlike [resolveWorkflowCaseIds] (cost controls, which may legitimately act on the shared
-     * controller case), analytics must not include a case the workflow does not own: AgentOS aggregates
-     * the whole descendant tree of every id it receives and drops ids that have an ancestor in the set.
-     * The controller case is therefore unsafe here:
-     *  - a fragment of a parent Run has the Run's shared root case as controller case, and every fragment's
-     *    step case is a child of that root, so including it would count every sibling fragment;
-     *  - a caller-supplied controller case (create-run `caseId`) is not workflow-owned either.
-     *
-     * Family semantics (see CapabilityExecutionService.resolveCaseFamily): the entry step of a standalone
-     * workflow runs in the root case (which parents the other step cases), and a Run fragment's steps each
-     * run in their own case. The durable attempts' own case ids are thus exactly the workflow-owned roots;
-     * retries share their predecessor's case and are deduplicated, except sub-case recovery, whose new case is
-     * a child of the root and is aggregated through it. The controller case is used only when no
-     * durable attempt exists yet (legacy/polling path) and the workflow is not a Run fragment.
-     */
-    private fun resolveWorkflowUsageCaseIds(scope: TenantScope, namespaceId: String, workflowId: String): List<String> {
-        val attemptCaseIds = LinkedHashSet<String>()
-        durableAgentAttemptService
-            ?.findByWorkflow(scope, namespaceId, workflowId)
-            ?.forEach { attempt -> attempt.caseId.takeIf { it.isNotBlank() }?.let(attemptCaseIds::add) }
-        if (attemptCaseIds.isNotEmpty()) return attemptCaseIds.toList()
-        val record = repository.findInstance(scope, namespaceId, workflowId) ?: return emptyList()
-        if (isParentRunFragment(record)) return emptyList()
-        return listOfNotNull(
-            ((record.instance["controllerExecution"] as? Map<*, *>)?.get("caseId") as? String)?.takeIf { it.isNotBlank() },
-        )
-    }
-
-    /**
      * Whether the persisted workflow is a fragment of a parent Run (its instance carries a non-blank `runId`,
      * directly or through its relations). Its controller case is the Run's shared root, so it never owns usage.
      */
@@ -2665,7 +2764,7 @@ class WorkflowService(
      * 1. `controllerExecution.caseId` of the persisted workflow instance,
      * 2. the `caseId` of every persisted durable agent attempt of the workflow.
      *
-     * Ids are deduped by exact value for controls. Cumulative analytics uses [resolveWorkflowUsageCaseIds]
+     * Ids are deduped by exact value for controls. Cumulative analytics uses [resolveUsageCases]
      * instead and sends its set to AgentOS, which reduces ancestry before aggregating its union.
      * Never sum per-case tree totals here: a parent and child can overlap. A requested
      * case id is honoured only when it belongs to the workflow.

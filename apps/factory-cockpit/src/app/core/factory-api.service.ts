@@ -9,6 +9,7 @@ import {
   GetActionsResponse,
   ParentRunDetail,
   WorkflowBlocker,
+  UsageSummary,
 } from './models'
 import { extractHumanWaits } from './mappers/actions'
 
@@ -216,25 +217,6 @@ export function extractNamespaceOptions(payload: unknown): NamespaceOption[] {
   return Array.from(options.values()).sort((left, right) => left.name.localeCompare(right.name))
 }
 
-/**
- * Lifetime usage of the UNION of AgentOS case trees (AgentOS
- * `GET /api/usage-records/aggregate/case-trees`). The cost is a USD lower bound
- * when `unknownCostCount > 0`.
- */
-export interface CumulativeUsage {
-  cost: number
-  unknownCostCount: number
-  totalTokens: number
-  inputTokens: number
-  outputTokens: number
-  cacheReadTokens: number
-  cacheWriteTokens: number
-  liveTokens: number
-}
-
-/** Max case ids AgentOS accepts in one cumulative-usage read. */
-export const MAX_CUMULATIVE_USAGE_CASE_IDS = 200
-
 /** Bounded caller-owned input of the canonical create-run use case. */
 export interface CreateWorkflowRunRequest {
   namespaceId: string
@@ -425,6 +407,14 @@ export function isWorkflowConflict(error: FactoryApiError | null | undefined): b
 export class FactoryApiService {
   private readonly http = inject(HttpClient)
 
+  /**
+   * GET `/api/factory/usage/summary?namespaceId=…` → per-workflow lifetime usage of the namespace (active and removed
+   * runs), the single cost source of the cockpit.
+   */
+  getUsageSummary(namespaceId: string): Observable<UsageSummary> {
+    return this.request<UsageSummary>('/api/factory/usage/summary', {}, requireNamespaceId(namespaceId))
+  }
+
   /** GET `/api/factory/workflows?state=active|removed&namespaceId=…` → snapshot items. */
   getWorkflows(state: WorkflowState, namespaceId: string): Observable<unknown[]> {
     return this.request<unknown>('/api/factory/workflows', { state }, requireNamespaceId(namespaceId)).pipe(
@@ -501,18 +491,6 @@ export class FactoryApiService {
       { includeCaseCosts: options.includeCaseCosts ? 'true' : undefined },
       namespaceId
     )
-  }
-
-  /**
-   * GET AgentOS `usage-records/aggregate/case-trees` through the same-origin gateway: the lifetime
-   * usage of the union of the given case trees (retries, failed turns and live work included).
-   * Used for REMOVED runs, whose Factory `/metrics` read is refused. At most
-   * {@link MAX_CUMULATIVE_USAGE_CASE_IDS} ids are accepted.
-   */
-  getCumulativeUsage(caseIds: string[]): Observable<CumulativeUsage> {
-    return this.request<CumulativeUsage>('/api/agentos/api/usage-records/aggregate/case-trees', {
-      caseIds: caseIds.join(','),
-    })
   }
 
   /**
