@@ -78,6 +78,12 @@ object WorkflowErrorCodes {
     const val INTERACTION_SCOPE_MISMATCH = "INTERACTION_SCOPE_MISMATCH"
     const val INVALID_INTERACTION = "INVALID_INTERACTION"
     const val INVALID_REPLY = "INVALID_REPLY"
+
+    /** 400 — the pressed checkpoint button requires a reviewer comment and none was given. */
+    const val COMMENT_REQUIRED = "COMMENT_REQUIRED"
+
+    /** 400 — the pressed checkpoint button does not accept a reviewer comment. */
+    const val COMMENT_NOT_ALLOWED = "COMMENT_NOT_ALLOWED"
     const val INVALID_RETRY_REQUEST = "INVALID_RETRY_REQUEST"
 
     /** 409: recovery is left to a human. `details.reason` says why; nothing was written. */
@@ -166,6 +172,8 @@ fun workflowStatusCode(code: String): Int = when (code) {
     WorkflowErrorCodes.INVALID_EVIDENCE,
     WorkflowErrorCodes.INVALID_INTERACTION,
     WorkflowErrorCodes.INVALID_REPLY,
+    WorkflowErrorCodes.COMMENT_REQUIRED,
+    WorkflowErrorCodes.COMMENT_NOT_ALLOWED,
     WorkflowErrorCodes.INVALID_RETRY_REQUEST,
     WorkflowErrorCodes.ACTION_NOT_ALLOWED,
     WorkflowErrorCodes.WORKFLOW_DEFINITION_INVALID,

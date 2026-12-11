@@ -138,6 +138,8 @@ data class WorkflowStepDefinition(
     /** Decision step whose branches converge here. Ordinary dependencies remain AND. */
     val join: String? = null,
     val outcomeTransitions: OutcomeTransitions? = null,
+    /** Optional rules of the Approve / Reject buttons of a `human` step. Absent keeps the historical behaviour. */
+    val checkpoint: CheckpointSettings? = null,
 ) {
     companion object {
         /** Rebuilds a step from an already validated projection. */
@@ -153,10 +155,97 @@ data class WorkflowStepDefinition(
                 decision = WorkflowDecision.parse(raw["decision"]),
                 join = raw["join"] as? String,
                 outcomeTransitions = OutcomeTransitions.parse(raw["outcomeTransitions"]),
+                checkpoint = CheckpointSettings.parse(raw["checkpoint"]),
             )
         }
     }
 }
+
+/** Whether a checkpoint button asks for a reviewer comment. */
+enum class CheckpointComment(val wire: String) {
+    NONE("none"),
+    OPTIONAL("optional"),
+    REQUIRED("required"),
+    ;
+
+    companion object {
+        fun fromWire(value: Any?): CheckpointComment? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/** Declared settings of one checkpoint button. A missing field takes its default when the gate opens. */
+data class CheckpointButton(
+    val label: String? = null,
+    val comment: CheckpointComment? = null,
+) {
+    fun toJson(): Map<String, Any?> = buildMap {
+        label?.let { put("label", it) }
+        comment?.let { put("comment", it.wire) }
+    }
+}
+
+/** A checkpoint button once its defaults are applied: what the gate really shows and enforces. */
+data class ResolvedCheckpointAction(val id: String, val label: String, val comment: CheckpointComment) {
+    fun toJson(): Map<String, Any?> = linkedMapOf("id" to id, "label" to label, "comment" to comment.wire)
+}
+
+/**
+ * Optional `checkpoint` setting of a `human` step: the label and the comment rule of each button.
+ * Only the declared parts are serialized, so a definition without it keeps its historical canonical hash.
+ */
+data class CheckpointSettings(
+    val approve: CheckpointButton? = null,
+    val reject: CheckpointButton? = null,
+) {
+    fun toJson(): Map<String, Any?> = buildMap {
+        approve?.let { put("approve", it.toJson()) }
+        reject?.let { put("reject", it.toJson()) }
+    }
+
+    /** The two buttons with their defaults applied, in display order (Approve, then Reject). */
+    fun resolve(): List<ResolvedCheckpointAction> = resolveCheckpoint(this)
+
+    companion object {
+        const val APPROVE = "approve"
+        const val REJECT = "reject"
+        const val MAX_LABEL_LENGTH = 64
+        const val DEFAULT_APPROVE_LABEL = "Approve"
+        const val DEFAULT_REJECT_LABEL = "Reject"
+
+        /** Strict parser shared by definition ingestion and trusted projection reconstruction. */
+        fun parse(value: Any?): CheckpointSettings? {
+            val raw = value as? Map<*, *> ?: return null
+            if (raw.keys.any { it != APPROVE && it != REJECT }) return null
+            fun button(key: String): Pair<Boolean, CheckpointButton?> {
+                if (!raw.containsKey(key)) return true to null
+                val item = raw[key] as? Map<*, *> ?: return false to null
+                if (item.keys.any { it != "label" && it != "comment" }) return false to null
+                val label = if (item.containsKey("label")) {
+                    (item["label"] as? String)?.takeIf { it.isNotBlank() && it.length <= MAX_LABEL_LENGTH } ?: return false to null
+                } else null
+                val comment = if (item.containsKey("comment")) CheckpointComment.fromWire(item["comment"]) ?: return false to null else null
+                return true to CheckpointButton(label, comment)
+            }
+            val (approveValid, approve) = button(APPROVE)
+            val (rejectValid, reject) = button(REJECT)
+            return if (approveValid && rejectValid) CheckpointSettings(approve, reject) else null
+        }
+    }
+}
+
+/** The two checkpoint buttons of [settings] (or of no settings at all) with their defaults applied. */
+fun resolveCheckpoint(settings: CheckpointSettings?): List<ResolvedCheckpointAction> = listOf(
+    ResolvedCheckpointAction(
+        CheckpointSettings.APPROVE,
+        settings?.approve?.label ?: CheckpointSettings.DEFAULT_APPROVE_LABEL,
+        settings?.approve?.comment ?: CheckpointComment.OPTIONAL,
+    ),
+    ResolvedCheckpointAction(
+        CheckpointSettings.REJECT,
+        settings?.reject?.label ?: CheckpointSettings.DEFAULT_REJECT_LABEL,
+        settings?.reject?.comment ?: CheckpointComment.OPTIONAL,
+    ),
+)
 
 /** Ordered prose obligations, not machine-verified predicates or orchestration commands. */
 data class WorkflowStepContract(

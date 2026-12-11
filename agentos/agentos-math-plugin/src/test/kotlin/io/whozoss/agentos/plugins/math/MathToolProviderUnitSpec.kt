@@ -1,6 +1,5 @@
 package io.whozoss.agentos.plugins.math
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -8,6 +7,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 class MathToolProviderUnitSpec :
@@ -40,11 +40,19 @@ class MathToolProviderUnitSpec :
         "config schema exposes the precision property" {
             val schema = provider.configSchema.shouldNotBeNull()
 
-            schema.get("properties").get("precision").get("type").asText() shouldBe "integer"
+            schema
+                .get("properties")
+                .get("precision")
+                .get("type")
+                .asText() shouldBe "integer"
         }
 
         "config schema exposes the maxExpressionLength property" {
-            val property = provider.configSchema.shouldNotBeNull().get("properties").get("maxExpressionLength")
+            val property =
+                provider.configSchema
+                    .shouldNotBeNull()
+                    .get("properties")
+                    .get("maxExpressionLength")
 
             property.get("type").asText() shouldBe "integer"
             property.get("default").asInt() shouldBe 10000

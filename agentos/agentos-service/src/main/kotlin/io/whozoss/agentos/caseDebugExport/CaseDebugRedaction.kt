@@ -1,12 +1,12 @@
 package io.whozoss.agentos.caseDebugExport
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.ArrayNode
-import com.fasterxml.jackson.databind.node.ObjectNode
-import com.fasterxml.jackson.databind.node.TextNode
 import io.whozoss.agentos.configFile.credentialParameters
 import io.whozoss.agentos.configFile.isCredentialName
 import io.whozoss.agentos.configFile.isTokenReference
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.databind.node.StringNode
 
 /** What replaces a credential in the parameters of an exported integration. */
 internal const val REDACTED = "<redacted>"
@@ -50,10 +50,14 @@ internal fun redactCredentials(parameters: JsonNode?): Pair<JsonNode?, List<Stri
             node.isObject -> {
                 val copy = (node as ObjectNode).objectNode()
                 node.properties().forEach { (key, value) ->
-                    copy.set<JsonNode>(key, walk(value, if (path.isEmpty()) key else "$path.$key", afterCredentialFlag = false))
+                    copy.set(
+                        key,
+                        walk(value, if (path.isEmpty()) key else "$path.$key", afterCredentialFlag = false),
+                    )
                 }
                 copy
             }
+
             node.isArray -> {
                 val copy = (node as ArrayNode).arrayNode()
                 var previousIsCredentialFlag = false
@@ -63,6 +67,7 @@ internal fun redactCredentials(parameters: JsonNode?): Pair<JsonNode?, List<Stri
                 }
                 copy
             }
+
             node.isTextual -> {
                 val text = node.textValue()
                 val masked =
@@ -75,10 +80,13 @@ internal fun redactCredentials(parameters: JsonNode?): Pair<JsonNode?, List<Stri
                     node
                 } else {
                     redacted += path
-                    TextNode(masked)
+                    StringNode(masked)
                 }
             }
-            else -> node
+
+            else -> {
+                node
+            }
         }
     return walk(parameters, "", afterCredentialFlag = false) to redacted.toList()
 }

@@ -98,6 +98,9 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
     private lateinit var interactionRepository: HumanInteractionRepository
 
     @Autowired
+    private lateinit var outboxRepository: io.whozoss.factory.agentattempt.persistence.SpringDataNeo4jOutboxRepository
+
+    @Autowired
     private lateinit var sseHub: WorkflowSseHub
 
     @Autowired
@@ -955,8 +958,8 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
         val interaction = interactionRepository.list(scope, namespace, workflowId, openOnly = true).single()
         assertThat(interaction.payload["actions"]).isEqualTo(
             listOf(
-                mapOf("id" to "approve", "label" to "Approuver"),
-                mapOf("id" to "reject", "label" to "Rejeter"),
+                mapOf("id" to "approve", "label" to "Approve", "comment" to "optional"),
+                mapOf("id" to "reject", "label" to "Reject", "comment" to "optional"),
             ),
         )
 
@@ -975,12 +978,132 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(interactionRepository.find(scope, namespace, workflowId, interaction.interactionId)?.status)
             .isEqualTo("closed")
 
-        // Auto human resumption: the downstream code step is executed by
-        // `replyInteraction` itself, with no manual `runSession`/`/continue`.
+        // The reply returns right after the decision is committed: the downstream step has NOT run yet, and the
+        // resume is queued exactly once under the interaction's idempotency key.
+        assertThat(statusOf(workflowId, "s2")).isEqualTo(WorkflowStatuses.WAITING_HUMAN)
+        assertThat(statusOf(workflowId, "s3")).isEqualTo(WorkflowStatuses.PENDING)
+        val resumes = outboxRepository.findAllByOrganization(scope.organizationId)
+            .filter { it.eventType == SessionRunSubmissionService.SESSION_RUN_REQUESTED && it.payload.contains(workflowId) }
+            .filter { it.payload.contains("checkpoint-resume:${interaction.interactionId}") }
+        assertThat(resumes).hasSize(1)
+
+        // The saved decision keeps the reviewer's words as plain text.
+        val decision = evidenceRepository.list(scope, namespace, workflowId).single { it.kind == "human-decision" }
+        assertThat(decision.facts["comment"]).isEqualTo("looks good")
+
+        // The outbox worker would now resume the run; here it is driven by hand.
+        sessionRunService.runSession(scope, namespace, workflowId, repoRoot)
         assertThat(statusOf(workflowId, "s2")).isEqualTo(WorkflowStatuses.COMPLETED)
         assertThat(statusOf(workflowId, "s3")).isEqualTo(WorkflowStatuses.COMPLETED)
         val state = sessionRunService.sessionState(scope, namespace, workflowId)!!
         assertThat(state.status).isEqualTo(WorkflowStatuses.COMPLETED)
+    }
+
+    @Test
+    fun `the checkpoint comment rules are pinned in the gate and enforced on reply`() {
+        val workflowId = "wf-human-comment-rules"
+        startSession(
+            "human-comment-dag",
+            workflowId,
+            listOf(
+                stepJson("s1", "human", "reviewer", emptyList()) + ("checkpoint" to mapOf(
+                    "approve" to mapOf("label" to "Looks good", "comment" to "none"),
+                    "reject" to mapOf("label" to "Request changes", "comment" to "required"),
+                )),
+            ),
+        )
+        sessionRunService.runSession(scope, namespace, workflowId, repoRoot)
+        val interaction = interactionRepository.list(scope, namespace, workflowId, openOnly = true).single()
+        assertThat(interaction.payload["actions"]).isEqualTo(
+            listOf(
+                mapOf("id" to "approve", "label" to "Looks good", "comment" to "none"),
+                mapOf("id" to "reject", "label" to "Request changes", "comment" to "required"),
+            ),
+        )
+
+        fun reply(actionId: String, text: String?) = workflowService.replyInteraction(
+            scope, namespace, workflowId, interaction.interactionId, interaction.revision, actionId, text, "alice", repoRoot,
+        )
+        fun errorOf(actionId: String, text: String?): String =
+            try {
+                reply(actionId, text)
+                "no error"
+            } catch (error: io.whozoss.factory.workflow.domain.WorkflowException) {
+                "${error.statusCode} ${error.errorCode}"
+            }
+
+        assertThat(errorOf("reject", null)).isEqualTo("400 COMMENT_REQUIRED")
+        assertThat(errorOf("reject", "   ")).isEqualTo("400 COMMENT_REQUIRED")
+        assertThat(errorOf("approve", "ship it")).isEqualTo("400 COMMENT_NOT_ALLOWED")
+        // A refused reply changes nothing: the gate is still open and nothing was recorded or queued.
+        assertThat(interactionRepository.find(scope, namespace, workflowId, interaction.interactionId)?.status).isEqualTo("waiting")
+        assertThat(evidenceRepository.list(scope, namespace, workflowId).filter { it.kind == "human-decision" }).isEmpty()
+
+        assertThat(reply("approve", null).status).isEqualTo(200)
+    }
+
+    @Test
+    fun `a Reject saves the plain-text comment on the evidence and on the interaction`() {
+        val workflowId = "wf-human-reject-comment"
+        startSession(
+            "human-reject-comment-dag",
+            workflowId,
+            listOf(stepJson("s1", "human", "reviewer", emptyList())),
+        )
+        sessionRunService.runSession(scope, namespace, workflowId, repoRoot)
+        val interaction = interactionRepository.list(scope, namespace, workflowId, openOnly = true).single()
+
+        workflowService.replyInteraction(
+            scope, namespace, workflowId, interaction.interactionId, interaction.revision, "reject", "  Missing the error cases.  ", "alice", repoRoot,
+        )
+
+        val decision = evidenceRepository.list(scope, namespace, workflowId).single { it.kind == "human-decision" }
+        assertThat(decision.outcome).isEqualTo("fail")
+        assertThat(decision.facts["comment"]).isEqualTo("Missing the error cases.")
+        // The hash stays for compatibility with what was already recorded.
+        assertThat(decision.facts["decisionTextHash"] as String).startsWith("sha256:")
+        val response = interactionRepository.find(scope, namespace, workflowId, interaction.interactionId)!!.payload["response"] as Map<*, *>
+        assertThat(response["text"]).isEqualTo("Missing the error cases.")
+        assertThat(response["actorId"]).isEqualTo("alice")
+        assertThat(response["decidedAt"]).isNotNull()
+    }
+
+    @Test
+    fun `a human gate can never be answered twice`() {
+        writeScript("pass", "exit 0")
+        writeManifest("check" to "./factory/verification/pass")
+        val workflowId = "wf-human-twice"
+        startSession(
+            "human-twice-dag",
+            workflowId,
+            listOf(
+                stepJson("s1", "human", "reviewer", emptyList()),
+                stepJson("s2", "code", "check", listOf("s1")),
+            ),
+        )
+        sessionRunService.runSession(scope, namespace, workflowId, repoRoot)
+        val interaction = interactionRepository.list(scope, namespace, workflowId, openOnly = true).single()
+
+        workflowService.replyInteraction(
+            scope, namespace, workflowId, interaction.interactionId, interaction.revision, "approve", null, "alice", repoRoot,
+        )
+        // Same revision as the first call, and the revision after closing: both are refused with a 409.
+        for (revision in listOf(interaction.revision, interaction.revision + 1)) {
+            org.assertj.core.api.Assertions.assertThatThrownBy {
+                workflowService.replyInteraction(
+                    scope, namespace, workflowId, interaction.interactionId, revision, "reject", null, "bob", repoRoot,
+                )
+            }.isInstanceOfSatisfying(io.whozoss.factory.workflow.domain.WorkflowException::class.java) {
+                assertThat(it.statusCode).isEqualTo(409)
+            }
+        }
+
+        // No second decision, no second resume.
+        assertThat(evidenceRepository.list(scope, namespace, workflowId).filter { it.kind == "human-decision" }).hasSize(1)
+        assertThat(
+            outboxRepository.findAllByOrganization(scope.organizationId)
+                .filter { it.payload.contains("checkpoint-resume:${interaction.interactionId}") },
+        ).hasSize(1)
     }
 
     @Test

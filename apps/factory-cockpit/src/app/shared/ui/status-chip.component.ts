@@ -3,8 +3,8 @@ import { MatIconModule } from '@angular/material/icon'
 import { Tone } from '../../core/models'
 
 /**
- * Pastille de statut : toujours icône + libellé (jamais la couleur seule).
- * <sf-status-chip tone="blue" icon="progress_activity" spin>au travail</sf-status-chip>
+ * Status chip: always an icon + a label (never colour alone).
+ * <sf-status-chip tone="blue" icon="progress_activity" spin>working</sf-status-chip>
  */
 @Component({
   selector: 'sf-status-chip',

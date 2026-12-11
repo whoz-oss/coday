@@ -6,6 +6,11 @@
  * to the host component — this is the base primitive only.
  */
 
+// Toolbar controls keep their size inside a flex row.
+:host(.ds-icon-button--round) {
+  flex: none;
+}
+
 .icon-button {
   transition:
     color 0.2s ease,
@@ -63,5 +68,69 @@
     --icon-button-shadow-color: rgba(255, 59, 48, 0.3);
 
     color: var(--color-error, #ff3b30);
+  }
+
+  // --- Composer toolbar variants: round, fixed size, outlined icon, no scale ---
+
+  &.variant-neutral,
+  &.variant-filled {
+    --mat-icon-button-state-layer-size: 36px;
+    --mat-icon-button-icon-size: 20px;
+
+    @media (pointer: coarse) {
+      --mat-icon-button-state-layer-size: 40px;
+      --mat-icon-button-icon-size: 22px;
+    }
+
+    mat-icon {
+      width: var(--mat-icon-button-icon-size);
+      height: var(--mat-icon-button-icon-size);
+      font-size: var(--mat-icon-button-icon-size);
+    }
+
+    &:hover:not(:disabled),
+    &:active:not(:disabled) {
+      transform: none;
+    }
+  }
+
+  &.variant-neutral {
+    --mat-icon-button-icon-color: var(--color-text-secondary, #6e6e73);
+    --mat-icon-button-disabled-icon-color: var(--color-text-secondary, #6e6e73);
+
+    color: var(--color-text-secondary, #6e6e73);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+
+    &:hover:not(:disabled) {
+      --mat-icon-button-icon-color: var(--color-text, #1d1d1f);
+
+      color: var(--color-text, #1d1d1f);
+      background: color-mix(in srgb, currentColor 16%, transparent);
+    }
+
+    &:disabled {
+      opacity: 0.45;
+    }
+  }
+
+  &.variant-filled {
+    --icon-button-accent-color: var(--color-accent, var(--color-primary, #007aff));
+    --mat-icon-button-icon-color: var(--color-text-inverse, #ffffff);
+    --mat-icon-button-disabled-icon-color: var(--color-text-secondary, #6e6e73);
+
+    color: var(--color-text-inverse, #ffffff);
+    background: var(--icon-button-accent-color);
+    box-shadow: none;
+
+    &:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--icon-button-accent-color) 85%, black);
+    }
+
+    // Disabled: the neutral look, not a pale accent.
+    &:disabled {
+      color: var(--color-text-secondary, #6e6e73);
+      background: color-mix(in srgb, currentColor 10%, transparent);
+      opacity: 0.6;
+    }
   }
 }

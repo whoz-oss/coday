@@ -10,9 +10,8 @@ import {
   signal,
   viewChild,
 } from '@angular/core'
-import { RouterLink } from '@angular/router'
+import { Router, RouterLink } from '@angular/router'
 import { NotificationItem } from '@whoz-oss/agentos-api-client'
-import { CompanionNavigationService } from '../../services/companion-navigation.service'
 import { NotificationInboxStateService } from '../../services/notification-inbox-state.service'
 import { groupNotifications, NotificationGroup } from '../../utils/notification-inbox-groups'
 import { presentNotification, toNotificationContent } from '../../utils/notification-content'
@@ -43,7 +42,8 @@ interface NotificationView {
  * into any shell (sidebar, collapsed rail, mobile and settings topbars). The panel is `position: fixed` and clamped to
  * the viewport, so no host `overflow` clips it.
  *
- * An entry is a button: clicking it marks it read and, when it names a case the user can still read, opens it.
+ * An entry is a button: clicking it marks it read and, when it names a case the user can still read, opens it in this
+ * very tab (not through the cross-tab navigation of the Companion, which may hand the click to another tab).
  * Entries are grouped by root case: a group header offers "Open case" (the root case) and deletes the loaded entries of
  * the group; each entry has its own delete button, a sibling of the entry button (never nested in it). An entry that
  * names no readable case is shown alone, with no header.
@@ -63,7 +63,7 @@ interface NotificationView {
 })
 export class NotificationBellComponent {
   private readonly inbox = inject(NotificationInboxStateService)
-  private readonly companionNavigation = inject(CompanionNavigationService)
+  private readonly router = inject(Router)
   private readonly destroyRef = inject(DestroyRef)
 
   readonly variant = input<NotificationBellVariant>('sidebar')
@@ -130,7 +130,7 @@ export class NotificationBellComponent {
     if (view.unread) this.inbox.markRead(view.item.id)
     if (view.target) {
       this.close(false)
-      this.companionNavigation.navigateTo(view.target.namespaceId, view.target.caseId)
+      this.openTarget(view.target)
     }
   }
 
@@ -142,7 +142,7 @@ export class NotificationBellComponent {
   protected openCase(group: NotificationGroup<NotificationView>): void {
     if (!group.target) return
     this.close(false)
-    this.companionNavigation.navigateTo(group.target.namespaceId, group.target.caseId)
+    this.openTarget(group.target)
   }
 
   protected deleteEntry(view: NotificationView): void {
@@ -160,6 +160,11 @@ export class NotificationBellComponent {
   /** The preferences link leaves the page: the panel has no reason to stay open behind it. */
   protected onPreferencesClick(): void {
     this.close(false)
+  }
+
+  /** Opens the case in the tab of the click, whatever the other tabs of the browser are doing. */
+  private openTarget(target: { namespaceId: string; caseId: string }): void {
+    void this.router.navigate(['/home'], { queryParams: { ns: target.namespaceId, case: target.caseId } })
   }
 
   /** Anchors the panel next to the bell, then keeps it inside the viewport (the rail sits at the left edge). */

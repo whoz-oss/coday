@@ -1,7 +1,5 @@
 package io.whozoss.agentos.chat
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
@@ -19,31 +17,25 @@ import org.springframework.ai.chat.messages.SystemMessage
 import org.springframework.ai.chat.messages.ToolResponseMessage
 import org.springframework.ai.chat.messages.UserMessage
 import org.springframework.ai.chat.prompt.Prompt
-import org.springframework.ai.model.tool.DefaultToolCallingManager
-import org.springframework.ai.model.tool.DefaultToolExecutionEligibilityPredicate
 import org.springframework.ai.openai.OpenAiChatModel
 import org.springframework.ai.openai.OpenAiChatOptions
-import org.springframework.ai.openai.api.OpenAiApi
-import org.springframework.ai.retry.RetryUtils
 import org.springframework.ai.tool.ToolCallback
 import org.springframework.ai.tool.definition.ToolDefinition
-import org.springframework.http.HttpHeaders
-import org.springframework.http.MediaType
-import org.springframework.http.client.reactive.JdkClientHttpConnector
-import org.springframework.web.reactive.function.client.WebClient
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.time.Duration
 import java.util.UUID
 
 /**
  * Wire-level spec of [RequestyPromptCache] hooked into the real [ChatModelFactory] + [ChatClientProvider] chain:
- * what actually leaves AgentOS for an OpenAI-compatible provider, for blocking calls (RestClient) and for
- * streaming calls (WebClient, the path agent turns use).
+ * what actually leaves AgentOS for an OpenAI-compatible provider, for blocking and streaming calls (the path agent
+ * turns use), both through the OkHttp transport of the OpenAI SDK behind Spring AI 2.
  *
  * The loopback [ProviderStubServer] stands in for Requesty through the internal [ChatModelFactory] constructor;
  * the "not Requesty" cases keep the production host matching, which never matches 127.0.0.1.
  *
  * "Unchanged" is checked byte for byte against the construction path that existed before the setting: a plain
- * `OpenAiApi.Builder().baseUrl().apiKey().build()` model, with no RestClient / WebClient builder of ours.
+ * `OpenAiChatModel` built from its options alone, with no HTTP hook of ours.
  */
 class RequestyPromptCacheWireSpec :
     StringSpec({
@@ -98,32 +90,21 @@ class RequestyPromptCacheWireSpec :
             )
         }
 
-        /**
-         * The chat client as built before the setting existed (no usage tracking): the reference for "unchanged".
-         */
         fun originalChatClient(modelName: String = claude): ChatClient {
-            val api =
-                OpenAiApi
-                    .Builder()
-                    .baseUrl(stub.baseUrl)
-                    .apiKey("sk-test")
-                    .build()
             val options =
                 OpenAiChatOptions
                     .builder()
+                    // The OpenAI SDK behind Spring AI 2 expects the base URL to end with /v1, like ChatModelFactory sends it.
+                    .baseUrl(ChatModelFactory.toOpenAiSdkBaseUrl(stub.baseUrl))
+                    .apiKey("sk-test")
+                    // The timeout is part of the headers the SDK sends (x-stainless-timeout): the reference must carry
+                    // the one ChatModelFactory configures, or the framing comparison would differ for that reason only.
+                    .timeout(AiProviderProperties().requestTimeout)
                     .temperature(0.7)
                     .model(modelName)
                     .maxCompletionTokens(1024)
                     .build()
-            val model =
-                OpenAiChatModel(
-                    api,
-                    options,
-                    DefaultToolCallingManager.builder().build(),
-                    RetryUtils.DEFAULT_RETRY_TEMPLATE,
-                    ObservationRegistry.NOOP,
-                    DefaultToolExecutionEligibilityPredicate(),
-                )
+            val model = OpenAiChatModel.builder().options(options).build()
             return ChatClient.builder(model).build()
         }
 
@@ -150,8 +131,16 @@ class RequestyPromptCacheWireSpec :
                     AssistantMessage
                         .builder()
                         .content("")
-                        .toolCalls(listOf(AssistantMessage.ToolCall("call-1", "function", "get_weather", """{"city":"Paris"}""")))
-                        .build(),
+                        .toolCalls(
+                            listOf(
+                                AssistantMessage.ToolCall(
+                                    "call-1",
+                                    "function",
+                                    "get_weather",
+                                    """{"city":"Paris"}""",
+                                ),
+                            ),
+                        ).build(),
                     ToolResponseMessage
                         .builder()
                         .responses(listOf(ToolResponseMessage.ToolResponse("call-1", "get_weather", "sunny")))
@@ -176,7 +165,13 @@ class RequestyPromptCacheWireSpec :
             withClue("headers sent were: ${sent.headers}") {
                 sent.headers["authorization"] shouldBe "Bearer sk-test"
                 // A Content-Length, when sent, must match the body actually sent; otherwise the body is chunked.
-                sent.headers["content-length"]?.let { it shouldBe sent.body.toByteArray(Charsets.UTF_8).size.toString() }
+                sent.headers["content-length"]?.let {
+                    it shouldBe
+                        sent.body
+                            .toByteArray(Charsets.UTF_8)
+                            .size
+                            .toString()
+                }
                     ?: (sent.headers["transfer-encoding"] shouldBe "chunked")
             }
             return sent
@@ -190,7 +185,7 @@ class RequestyPromptCacheWireSpec :
         ): Sent {
             stub.reset()
             stub.streaming = streaming
-            val request = client.prompt(prompt).toolCallbacks(weatherTool)
+            val request = client.prompt(prompt).tools(weatherTool)
             val answer =
                 if (streaming) {
                     request
@@ -207,10 +202,10 @@ class RequestyPromptCacheWireSpec :
             return received()
         }
 
-        fun JsonNode.message(role: String): JsonNode = get("messages").single { it.get("role").asText() == role }
+        fun JsonNode.message(role: String): JsonNode = get("messages").single { it.get("role").asString() == role }
 
         fun JsonNode.cacheControlCount(): Int =
-            (if (has("cache_control")) 1 else 0) + elements().asSequence().sumOf { it.cacheControlCount() }
+            (if (has("cache_control")) 1 else 0) + values().sumOf { it.cacheControlCount() }
 
         fun assertMarkers(
             body: String,
@@ -223,11 +218,17 @@ class RequestyPromptCacheWireSpec :
             }
             val expected = mapper.readTree(marker)
             withClue("the system message must carry the cache_control $marker, body was: $body") {
-                (request.message("system").get("content").last().get("cache_control") == expected) shouldBe true
+                (
+                    request
+                        .message("system")
+                        .get("content")
+                        .last()
+                        .get("cache_control") == expected
+                ) shouldBe true
             }
             withClue("the last message (tool result) must carry the cache_control $marker, body was: $body") {
                 val tool = request.message("tool")
-                tool.get("tool_call_id").asText() shouldBe "call-1"
+                tool.get("tool_call_id").asString() shouldBe "call-1"
                 (tool.get("content").last().get("cache_control") == expected) shouldBe true
             }
             withClue("the assistant tool-call message must not be touched, body was: $body") {
@@ -235,7 +236,7 @@ class RequestyPromptCacheWireSpec :
             }
             request.cacheControlCount() shouldBe 2
             // The options Spring AI set are still there.
-            request.get("model").asText() shouldBe model
+            request.get("model").asString() shouldBe model
             request.get("max_completion_tokens").asInt() shouldBe 1024
             request.get("tools").size() shouldBe 1
         }
@@ -246,7 +247,7 @@ class RequestyPromptCacheWireSpec :
         ) = assertMarkers(body, """{"type":"ephemeral","ttl":"1h"}""", model)
 
         listOf(false, true).forEach { streaming ->
-            val mode = if (streaming) "streaming (WebClient)" else "blocking (RestClient)"
+            val mode = if (streaming) "streaming" else "blocking"
 
             "$mode, Requesty with 1h: the body carries 1h markers and turns automatic caching off" {
                 val sent = send(chatClient(PromptCacheTtl.EXTENDED, requesty = true), streaming)
@@ -254,24 +255,39 @@ class RequestyPromptCacheWireSpec :
                 assertOneHourMarkers(sent.body)
                 (mapper.readTree(sent.body).get("stream")?.asBoolean() ?: false) shouldBe streaming
                 // The rewritten body is sent with its own, exact length (checked in send).
-                sent.headers["content-length"] shouldBe sent.body.toByteArray(Charsets.UTF_8).size.toString()
+                sent.headers["content-length"] shouldBe
+                    sent.body
+                        .toByteArray(Charsets.UTF_8)
+                        .size
+                        .toString()
             }
 
             "$mode, Requesty with 1h and usage tracking disabled: the body carries 1h markers" {
-                assertOneHourMarkers(send(chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false), streaming).body)
+                assertOneHourMarkers(
+                    send(
+                        chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false),
+                        streaming,
+                    ).body,
+                )
             }
 
             "$mode, Requesty with 5m: the body carries 5-minute markers and turns automatic caching off" {
                 // Requesty's automatic caching never caches the first request of a run: the markers are explicit.
-                val sent = send(chatClient(PromptCacheTtl.STANDARD, requesty = true, usageTracking = false), streaming)
+                val sent =
+                    send(chatClient(PromptCacheTtl.STANDARD, requesty = true, usageTracking = false), streaming)
 
                 assertMarkers(sent.body, """{"type":"ephemeral"}""")
-                sent.headers["content-length"] shouldBe sent.body.toByteArray(Charsets.UTF_8).size.toString()
+                sent.headers["content-length"] shouldBe
+                    sent.body
+                        .toByteArray(Charsets.UTF_8)
+                        .size
+                        .toString()
             }
 
             "$mode, another provider with 1h: the body is byte-for-byte the one sent before the setting existed" {
                 val baseline = send(originalChatClient(), streaming)
-                val otherProvider = send(chatClient(PromptCacheTtl.EXTENDED, requesty = false, usageTracking = false), streaming)
+                val otherProvider =
+                    send(chatClient(PromptCacheTtl.EXTENDED, requesty = false, usageTracking = false), streaming)
 
                 otherProvider.body shouldBe baseline.body
                 otherProvider.framing shouldBe baseline.framing
@@ -298,7 +314,10 @@ class RequestyPromptCacheWireSpec :
                 val gpt = "openai/gpt-5"
                 val baseline = send(originalChatClient(gpt), streaming)
                 val otherModel =
-                    send(chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false, modelName = gpt), streaming)
+                    send(
+                        chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false, modelName = gpt),
+                        streaming,
+                    )
 
                 otherModel.body shouldBe baseline.body
                 otherModel.framing shouldBe baseline.framing
@@ -306,64 +325,19 @@ class RequestyPromptCacheWireSpec :
             }
 
             "$mode, Requesty with 1h and a body above the rewrite cap: the body is byte-for-byte the one sent before" {
-                val huge = Prompt(listOf(SystemMessage("System"), UserMessage("a".repeat(RequestyPromptCache.MAX_REWRITE_BYTES.toInt()))))
+                val huge =
+                    Prompt(
+                        listOf(
+                            SystemMessage("System"),
+                            UserMessage("a".repeat(RequestyPromptCache.MAX_REWRITE_BYTES.toInt())),
+                        ),
+                    )
                 val baseline = send(originalChatClient(), streaming, huge)
-                val oneHour = send(chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false), streaming, huge)
+                val oneHour =
+                    send(chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false), streaming, huge)
 
                 (oneHour.body == baseline.body) shouldBe true
-                // Streaming keeps the encoder's Content-Length; blocking calls with the hook are buffered, so they
-                // carry a Content-Length where the original is chunked (its exactness is checked in send).
-                if (streaming) oneHour.framing shouldBe baseline.framing
                 oneHour.body.contains("cache_control") shouldBe false
             }
-        }
-
-        // ---------------------------------------------------------------------------------------------
-        // The WebClient hook on the JDK connector (the one Spring AI's streaming calls use here), directly
-        // ---------------------------------------------------------------------------------------------
-
-        /** POSTs [body], JSON-encoded by WebClient's Jackson encoder as for Spring AI, through the hook. */
-        fun postThroughJdkConnector(body: Map<String, Any>): Sent {
-            stub.reset()
-            WebClient
-                .builder()
-                .clientConnector(JdkClientHttpConnector())
-                .baseUrl(stub.baseUrl)
-                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer sk-test")
-                .filter(RequestyPromptCache.filter(PromptCacheTtl.EXTENDED))
-                .build()
-                .post()
-                .uri(ProviderStubServer.OPENAI_PATH)
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(body)
-                .retrieve()
-                .bodyToMono(String::class.java)
-                .block(Duration.ofSeconds(30))
-            return received()
-        }
-
-        fun chatBody(userText: String): Map<String, Any> =
-            linkedMapOf("model" to claude, "messages" to listOf(linkedMapOf("role" to "user", "content" to userText)))
-
-        "JDK connector, body above the rewrite cap: the original body arrives byte for byte with its Content-Length" {
-            val body = chatBody("a".repeat(RequestyPromptCache.MAX_REWRITE_BYTES.toInt()))
-            val expected = mapper.writeValueAsString(body)
-
-            val sent = postThroughJdkConnector(body)
-
-            (sent.body == expected) shouldBe true
-            sent.headers["content-length"] shouldBe expected.toByteArray(Charsets.UTF_8).size.toString()
-        }
-
-        "JDK connector, body within the rewrite cap: the body arrives rewritten with its new Content-Length" {
-            val body = chatBody("Hello")
-
-            val sent = postThroughJdkConnector(body)
-
-            val request = mapper.readTree(sent.body)
-            request.get("requesty").get("auto_cache").asBoolean() shouldBe false
-            (request.get("messages").get(0).get("content").get(0).get("cache_control") ==
-                mapper.readTree("""{"type":"ephemeral","ttl":"1h"}""")) shouldBe true
-            sent.headers["content-length"] shouldBe sent.body.toByteArray(Charsets.UTF_8).size.toString()
         }
     })

@@ -361,6 +361,104 @@ describe('workflow block composition', () => {
     expect(state.validation()).toBeNull()
   })
 
+  it('offers FAIL return on a human step as a reviewer Reject, with the same target and budget rules', () => {
+    const { state } = setup()
+    state.definition.set({
+      workflowType: 'review',
+      title: 'Review',
+      version: '1.0.0',
+      steps: [
+        { id: 'plan', name: 'Plan', responsibility: { kind: 'agent', name: 'Architect' }, dependsOn: [] },
+        { id: 'gate', name: 'Gate', responsibility: { kind: 'human', name: 'Owner' }, dependsOn: ['plan'] },
+      ],
+    })
+    state.select('gate')
+    state.edit()
+    expect(state.canConfigureFailReturn()).toBe(true)
+    state.updateOutcome('fail', 'return')
+    state.updateOutcomeTarget('fail', 'plan')
+    expect(state.selected()?.outcomeTransitions?.fail).toEqual({ action: 'return', target: 'plan', maxCycles: 2 })
+    expect(state.validation()).toBeNull()
+    // The target must still be this step or an ancestor.
+    state.updateOutcomeTarget('fail', 'missing')
+    expect(state.validation()).toContain('ancestor')
+  })
+
+  describe('checkpoint settings of a human step', () => {
+    function humanSetup() {
+      const ctx = setup()
+      ctx.state.definition.set({
+        workflowType: 'review',
+        title: 'Review',
+        version: '1.0.0',
+        steps: [
+          { id: 'plan', name: 'Plan', responsibility: { kind: 'agent', name: 'Architect' }, dependsOn: [] },
+          { id: 'gate', name: 'Gate', responsibility: { kind: 'human', name: 'Owner' }, dependsOn: ['plan'] },
+        ],
+      })
+      ctx.state.select('gate')
+      ctx.state.edit()
+      return ctx
+    }
+
+    it('stores a label and a comment rule per button', () => {
+      const { state } = humanSetup()
+      state.updateCheckpoint('reject', 'label', '  Request changes ')
+      state.updateCheckpoint('reject', 'comment', 'required')
+      state.updateCheckpoint('approve', 'comment', 'none')
+
+      expect(state.selected()?.checkpoint).toEqual({
+        approve: { comment: 'none' },
+        reject: { label: 'Request changes', comment: 'required' },
+      })
+      expect(state.checkpointComment(state.selected(), 'reject')).toBe('required')
+      expect(state.validation()).toBeNull()
+    })
+
+    it('removes a value back at its default, and the whole setting once nothing is left', () => {
+      const { state } = humanSetup()
+      state.updateCheckpoint('reject', 'label', 'Request changes')
+      state.updateCheckpoint('reject', 'comment', 'required')
+
+      state.updateCheckpoint('reject', 'comment', 'optional')
+      expect(state.selected()?.checkpoint).toEqual({ reject: { label: 'Request changes' } })
+      state.updateCheckpoint('reject', 'label', '   ')
+
+      // Same shape as a step that never had the setting, so the definition hash does not change.
+      expect(state.selected()?.checkpoint).toBeUndefined()
+    })
+
+    it('is ignored on a step that is not human', () => {
+      const { state } = humanSetup()
+      state.select('plan')
+      state.updateCheckpoint('reject', 'comment', 'required')
+      expect(state.selected()?.checkpoint).toBeUndefined()
+    })
+
+    it('matches the backend: human steps only, label 1-64 characters, a known comment rule', () => {
+      const base: any = {
+        workflowType: 'x',
+        title: 'X',
+        steps: [
+          {
+            id: 'a',
+            name: 'A',
+            responsibility: { kind: 'human', name: 'Owner' },
+            dependsOn: [],
+            checkpoint: { reject: { label: 'x'.repeat(65) } },
+          },
+        ],
+      }
+      expect(validateStructure(base)).toContain('label')
+      base.steps[0].checkpoint = { reject: { label: 'Request changes', comment: 'mandatory' } }
+      expect(validateStructure(base)).toContain('comment')
+      base.steps[0].checkpoint = { reject: { label: 'Request changes', comment: 'required' } }
+      expect(validateStructure(base)).toBeNull()
+      base.steps[0].responsibility = { kind: 'agent', name: 'Dev' }
+      expect(validateStructure(base)).toContain('human step')
+    })
+  })
+
   it('configures NEEDS_RESEARCH return, rewrites its target on rename and resets it when the target is removed', () => {
     const { state, api } = setup()
     state.definition.set({

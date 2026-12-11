@@ -35,17 +35,47 @@ test('TC-010 — case file search restores navigation and leaves namespace searc
     let status = 200
     if (url.pathname === `${caseBase}/directory`) {
       const path = url.searchParams.get('path') ?? ''
-      const entries = path === '' ? [entry('current', true), entry('docs', true)] :
-        path === 'current' ? [entry('current/notes.txt')] : null
-      if (entries) body = { path, entries, totalEntries: entries.length, page: 0, pageSize: 200, hasMore: false, capability: 'READ' }
-      else { status = 404; body = { message: 'Unknown synthetic directory' } }
+      const entries =
+        path === ''
+          ? [entry('current', true), entry('docs', true)]
+          : path === 'current'
+            ? [entry('current/notes.txt')]
+            : null
+      if (entries)
+        body = {
+          path,
+          entries,
+          totalEntries: entries.length,
+          page: 0,
+          pageSize: 200,
+          hasMore: false,
+          capability: 'READ',
+        }
+      else {
+        status = 404
+        body = { message: 'Unknown synthetic directory' }
+      }
     } else if (url.pathname === `${namespaceBase}/directory`) {
-      body = { path: '', entries: [entry('shared.txt')], totalEntries: 1, page: 0, pageSize: 200, hasMore: false, capability: 'READ' }
+      body = {
+        path: '',
+        entries: [entry('shared.txt')],
+        totalEntries: 1,
+        page: 0,
+        pageSize: 200,
+        hasMore: false,
+        capability: 'READ',
+      }
     } else if (url.pathname === `${caseBase}/manifest`) {
       body = { capability: 'READ', files: [manifestFile(guidePath, 'CASE'), manifestFile('current/notes.txt', 'CASE')] }
     } else if (url.pathname === `${namespaceBase}/manifest`) {
-      body = { capability: 'READ', files: [manifestFile('shared.txt', 'NAMESPACE'), manifestFile(guidePath, 'NAMESPACE')] }
-    } else if ((url.pathname === `${caseBase}/content` || url.pathname === `${namespaceBase}/content`) && url.searchParams.get('path') === guidePath) {
+      body = {
+        capability: 'READ',
+        files: [manifestFile('shared.txt', 'NAMESPACE'), manifestFile(guidePath, 'NAMESPACE')],
+      }
+    } else if (
+      (url.pathname === `${caseBase}/content` || url.pathname === `${namespaceBase}/content`) &&
+      url.searchParams.get('path') === guidePath
+    ) {
       body = { content, size: 32, mimeType: 'text/markdown', etag: 'synthetic' }
     } else if (url.pathname === '/api/agentos/api/git-workspaces-configuration') {
       body = { enabled: false }
@@ -57,9 +87,11 @@ test('TC-010 — case file search restores navigation and leaves namespace searc
     }
     await route.fulfill({ status, json: body })
   })
-  await page.route('**/api/setup/status', (route) => route.fulfill({
-    json: { mode: 'managed', setupEnabled: false, setupDone: true, steps: { agentos: { state: 'done' } } },
-  }))
+  await page.route('**/api/setup/status', (route) =>
+    route.fulfill({
+      json: { mode: 'managed', setupEnabled: false, setupDone: true, steps: { agentos: { state: 'done' } } },
+    })
+  )
 
   await page.goto(`/home?ns=${namespaceId}&case=${caseId}`)
   await page.locator('[data-track="CaseChat-openFiles"]').click()

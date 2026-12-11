@@ -158,7 +158,14 @@
                   <span class="ds-meta">{{ row.config.integrationType }}</span>
                 }
               </label>
-              @if (row.enabled()) {
+              @if (row.enabled() && row.optedOut()) {
+                <p class="ds-hint ds-indent">
+                  No tools: this agent opts out of this integration, even when it is granted to every agent.
+                </p>
+                <div class="ds-indent">
+                  <button dsButton variant="ghost" type="button" (click)="allowTools(row)">Allow tools</button>
+                </div>
+              } @else if (row.enabled()) {
                 <input
                   dsControl
                   class="ds-indent"

@@ -34,6 +34,7 @@ import io.whozoss.factory.environment.domain.WorkEnvironmentState
 import io.whozoss.factory.capability.PREPARE_WORK_BRANCH
 import io.whozoss.factory.environment.persistence.WorkEnvironmentRepository
 import io.whozoss.factory.worktree.WorktreeExecutionOccupancyService
+import io.whozoss.factory.persistence.Neo4jTransientRetry
 import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.proxy.AgentOsUnavailableException
@@ -43,6 +44,8 @@ import io.whozoss.factory.sdk.spi.FactoryWorkflowExecutionPolicy
 import io.whozoss.factory.workflow.domain.LegacyStepContract
 import io.whozoss.factory.workflow.domain.AllowedActionDto
 import io.whozoss.factory.workflow.domain.CanonicalHash
+import io.whozoss.factory.workflow.domain.CheckpointComment
+import io.whozoss.factory.workflow.domain.BlockerDecisionDto
 import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.HumanInteractionEventRecord
 import io.whozoss.factory.workflow.domain.HumanInteractionRecord
@@ -163,6 +166,8 @@ class WorkflowService(
     private val workEnvironmentRepository: WorkEnvironmentRepository? = null,
     private val outcomeTransitionService: OutcomeTransitionService? = null,
     private val worktreeExecutionOccupancyService: WorktreeExecutionOccupancyService? = null,
+    /** Read-only view of the run continuation, used to tell a queued decision from one whose resume died. */
+    private val outboxDrainService: io.whozoss.factory.agentattempt.service.OutboxDrainService? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -175,6 +180,15 @@ class WorkflowService(
     private val replyTransaction: TransactionTemplate? = transactionManager?.let { manager ->
         TransactionTemplate(manager).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }
     }
+
+    /**
+     * Replays a short write unit in a fresh transaction when Neo4j reports a transient error (lock contention,
+     * deadlock). Only for units that are safe to replay and own their transaction; inline when no transaction
+     * manager is configured (narrow unit tests).
+     */
+    private val transientRetry: Neo4jTransientRetry? = transactionManager?.let { Neo4jTransientRetry(it) }
+
+    private fun <T> retryingTransient(block: () -> T): T = transientRetry?.inTransaction(block) ?: block()
 
     /** Runs [block] in a fresh short transaction, or inline when none is configured. */
     private fun <T : Any> inReplyTransaction(block: () -> T): T {
@@ -194,10 +208,12 @@ class WorkflowService(
         repository.saveDefinition(scope, record)
     }
 
-    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
-    @Transactional
+    /**
+     * Archives a definition idempotently; returns false if absent and refuses active pins.
+     * Not `@Transactional`: the transient retry owns the transaction so a lost lock race is replayed, not a 500.
+     */
     fun archiveDefinition(scope: TenantScope, workflowType: String, version: String): Boolean =
-        repository.archiveDefinition(scope, workflowType, version)
+        retryingTransient { repository.archiveDefinition(scope, workflowType, version) }
 
     @Transactional(readOnly = true)
     fun listDefinitions(scope: TenantScope, includeDeprecated: Boolean = false): Map<String, Any?> =
@@ -212,10 +228,12 @@ class WorkflowService(
         repository.saveDefinition(scope, record)
     }
 
-    /** Archives a definition idempotently; returns false if absent and refuses active pins. */
-    @Transactional
+    /**
+     * Archives a definition idempotently; returns false if absent and refuses active pins.
+     * Not `@Transactional`: the transient retry owns the transaction so a lost lock race is replayed, not a 500.
+     */
     fun archiveDefinition(scope: OrganizationScope, workflowType: String, version: String): Boolean =
-        repository.archiveDefinition(scope, workflowType, version)
+        retryingTransient { repository.archiveDefinition(scope, workflowType, version) }
 
     @Transactional(readOnly = true)
     fun listDefinitions(scope: OrganizationScope, includeDeprecated: Boolean = false): Map<String, Any?> =
@@ -526,9 +544,15 @@ class WorkflowService(
             projection = created.projection,
             ownerExternalUserId = ownerExternalUserId?.takeIf { it.isNotBlank() },
         )
-        repository.insertInstance(scope, record)
-        publishProjectionRow(scope, namespaceId, command.workflowId, created.projection, command.workflowType, definitionRecord, controllerExecution)
-        val submission = submitCreatedWorkflow(scope, namespaceId, effectiveCommand, repoRoot, record.ownerExternalUserId)
+        // Each write below is its own short transaction and is idempotent (existing instance, revision-0
+        // projection, stable submission id), so a transient lock error replays it instead of failing the start.
+        retryingTransient { repository.insertInstance(scope, record) }
+        retryingTransient {
+            publishProjectionRow(scope, namespaceId, command.workflowId, created.projection, command.workflowType, definitionRecord, controllerExecution)
+        }
+        val submission = retryingTransient {
+            submitCreatedWorkflow(scope, namespaceId, effectiveCommand, repoRoot, record.ownerExternalUserId)
+        }
         sseHub.publish(scope, namespaceId, mapOf("workflowId" to command.workflowId, "namespaceId" to namespaceId, "revision" to 1))
         return WorkflowHttpResult(
             201,
@@ -1213,11 +1237,15 @@ class WorkflowService(
     }
 
     /**
-     * Human reply: the interaction update, the audited `human-decision` evidence,
-     * the governed transition and the interaction closure all commit in ONE short,
-     * isolated transaction. Only once that transaction has committed is the
-     * session resumption triggered — outside the reply transaction — so a failing
-     * (or long) resumption can never roll the human reply back.
+     * Human reply: the interaction update, the audited `human-decision` evidence, the governed transition, the
+     * interaction closure and, for a DAG `checkpoint`, the durable resume request all commit in ONE short, isolated
+     * transaction. The HTTP reply returns right after that commit: the run itself is resumed later by the background
+     * outbox worker (idempotency key `checkpoint-resume:<interactionId>`), so a slow or failing next step can never
+     * delay or roll back the human decision. A failed enqueue rolls the whole reply back, so a decision is never
+     * recorded without its resume being queued.
+     *
+     * Without a durable submission service (narrow unit tests only) the legacy behaviour is kept: the session is
+     * resumed inline once the transaction has committed.
      */
     fun replyInteraction(
         scope: TenantScope,
@@ -1230,16 +1258,27 @@ class WorkflowService(
         actorId: String,
         repoRoot: Path? = null,
     ): WorkflowHttpResult {
-        // Transaction 1 (short): commit the human response + evidence + transition
-        // + interaction closure atomically.
-        val outcome = inReplyTransaction {
-            replyInteractionTransactional(scope, namespaceId, workflowId, interactionId, expectedRevision, actionId, text, actorId)
+        val submitter = sessionRunSubmissionService
+        // The repo root is resolved BEFORE the transaction: it may call AgentOS, which must never run inside it.
+        val queuedRoot = submitter?.let {
+            interactionRepository.find(scope, namespaceId, workflowId, interactionId)
+                ?.takeIf { interaction -> interaction.interactionType == CHECKPOINT_INTERACTION_TYPE }
+                ?.let { (repoRoot ?: resolveRepoRoot(namespaceId, instanceActorId(scope, namespaceId, workflowId))).toAbsolutePath().normalize().toString() }
         }
-        // Post-transaction resumption: a separate execution context that does not
-        // join (or inherit) the committed reply transaction.
-        resumeCheckpointSession(scope, namespaceId, workflowId, outcome.interaction, repoRoot)
+        val outcome = inReplyTransaction {
+            val replied = replyInteractionTransactional(scope, namespaceId, workflowId, interactionId, expectedRevision, actionId, text, actorId)
+            if (submitter != null && queuedRoot != null && replied.interaction.interactionType == CHECKPOINT_INTERACTION_TYPE) {
+                submitter.submit(scope, namespaceId, workflowId, queuedRoot, checkpointResumeOperation(interactionId), null)
+            }
+            replied
+        }
+        if (submitter == null) resumeCheckpointSession(scope, namespaceId, workflowId, outcome.interaction, repoRoot)
         return outcome.result
     }
+
+    private fun instanceActorId(scope: TenantScope, namespaceId: String, workflowId: String): String? =
+        (repository.findInstance(scope, namespaceId, workflowId)?.instance?.get("controllerRequest") as? Map<*, *>)
+            ?.get("actorId") as? String
 
     private fun replyInteractionTransactional(
         scope: TenantScope,
@@ -1256,6 +1295,10 @@ class WorkflowService(
         if (interaction.interactionType == "correction_exhausted") {
             throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED, "Use POST /workflows/{id}/correction-decisions for a correction budget decision.")
         }
+        // A gate is answered once: a closed one is a 409 whatever the revision the caller holds.
+        if (interaction.status == "closed") {
+            throw workflowException(WorkflowErrorCodes.INTERACTION_STALE, "This decision was already recorded.")
+        }
         val pinnedExecution = interaction.payload["executionId"]
         val currentExecution = repository.findStepStates(scope, namespaceId, workflowId)
             .firstOrNull { it.stepId == interaction.stepId }?.payload?.get("execution") as? Map<*, *>
@@ -1267,6 +1310,17 @@ class WorkflowService(
         }
         val action = actions.firstOrNull { it["id"] == actionId }
             ?: throw workflowException(WorkflowErrorCodes.ACTION_NOT_ALLOWED)
+        // The comment rule is the one pinned in the gate when it opened; a legacy gate has none (optional).
+        val comment = text?.trim()?.takeIf { it.isNotEmpty() }
+        when (CheckpointComment.fromWire(action["comment"]) ?: CheckpointComment.OPTIONAL) {
+            CheckpointComment.REQUIRED -> if (comment == null) {
+                throw workflowException(WorkflowErrorCodes.COMMENT_REQUIRED, "This decision requires a comment.")
+            }
+            CheckpointComment.NONE -> if (comment != null) {
+                throw workflowException(WorkflowErrorCodes.COMMENT_NOT_ALLOWED, "This decision does not accept a comment.")
+            }
+            CheckpointComment.OPTIONAL -> Unit
+        }
         val instance = activeInstance(scope, namespaceId, workflowId)
         assertNotSealed(instance)
         val snapshot = instance.toSnapshot()
@@ -1318,7 +1372,11 @@ class WorkflowService(
             facts = buildMap {
                 put("interactionId", interactionId)
                 put("actionId", actionId)
-                if (!text.isNullOrEmpty()) put("decisionTextHash", "sha256:${CanonicalHash.sha256Hex(text)}")
+                if (comment != null) {
+                    // The reviewer's words themselves, plus the historical hash kept for compatibility.
+                    put("comment", comment)
+                    put("decisionTextHash", "sha256:${CanonicalHash.sha256Hex(comment)}")
+                }
             },
             idempotencyKey = "human:$interactionId",
             createdAt = null,
@@ -1351,7 +1409,20 @@ class WorkflowService(
         )
         val decision = WorkflowTransitionPolicy.evaluateHumanResolutionTransition(request, synchronizedSnapshot, definition, evidence, execution)
         if (decision is TransitionDecision.Denied) throw decision.toException()
-        val applied = WorkflowTransitionPolicy.applyTransition(synchronizedSnapshot, definition, request)
+        val applied = WorkflowTransitionPolicy.applyTransition(synchronizedSnapshot, definition, request).let { next ->
+            // A Reject that the definition sends back is not the end of the run: keep it running so it is not sealed
+            // as failed before the router has replayed the declared region.
+            val sendsBack = interaction.interactionType == CHECKPOINT_INTERACTION_TYPE && actionId == "reject" &&
+                definition.steps.firstOrNull { it.id == interaction.stepId }?.outcomeTransitions?.fail?.action == "return"
+            if (sendsBack) {
+                next.copy(
+                    instance = next.instance + ("status" to WorkflowStatuses.RUNNING),
+                    projection = next.projection + ("status" to WorkflowStatuses.RUNNING),
+                )
+            } else {
+                next
+            }
+        }
         if (!repository.updateInstance(scope, namespaceId, workflowId, workflowRevision, applied.toInstance(instance))) {
             throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "The expected revision is stale.")
         }
@@ -1374,7 +1445,19 @@ class WorkflowService(
                 workflowId,
                 interactionId,
                 interactionRevision,
-                interaction.copy(status = "closed", revision = interactionRevision + 1, payload = interaction.payload + ("response" to mapOf("actionId" to actionId, "actorId" to actorId))),
+                interaction.copy(
+                    status = "closed",
+                    revision = interactionRevision + 1,
+                    payload = interaction.payload + (
+                        "response" to buildMap<String, Any?> {
+                            put("actionId", actionId)
+                            put("actorId", actorId)
+                            put("decidedAt", nowIso())
+                            put("evidenceId", recorded.evidenceId)
+                            if (comment != null) put("text", comment)
+                        }
+                        ),
+                ),
             )
         ) {
             throw workflowException(WorkflowErrorCodes.REVISION_CONFLICT, "The interaction revision is stale.")
@@ -2701,8 +2784,8 @@ class WorkflowService(
         val actions = mutableListOf<AllowedActionDto>()
         val blockers = mutableListOf<WorkflowBlockerDto>()
         val seenBlockers = mutableSetOf<Pair<String, String?>>()
-        fun blocker(code: String, stepId: String?, message: String, details: String? = null) {
-            if (seenBlockers.add(code to stepId)) blockers.add(WorkflowBlockerDto(code, stepId, message, details))
+        fun blocker(code: String, stepId: String?, message: String, details: String? = null, decision: BlockerDecisionDto? = null) {
+            if (seenBlockers.add(code to stepId)) blockers.add(WorkflowBlockerDto(code, stepId, message, details, decision))
         }
 
         // Open human interactions -> reply action (authorized callers only).
@@ -2757,6 +2840,54 @@ class WorkflowService(
             }
         }
 
+        // A checkpoint answered but not yet applied: its gate is closed while the persisted step STATE is still
+        // `waiting_human` (the sequencer resolves it on the queued resume). Read-only: no reply action is offered.
+        val openStepIds = interactions.map { it.stepId }.toSet()
+        val processingStepIds = mutableSetOf<String>()
+        // Only a definition with a human step can have such a gate, and only a step whose state is still
+        // `waiting_human` without an open gate can hold a decision being applied. The step states and the closed
+        // gates are read only then, so most runs pay no extra read.
+        val hasHumanStep = definitionSteps?.values?.any { it.responsibility.kind == ResponsibilityKind.HUMAN } == true
+        val undecidedStates = if (hasHumanStep) {
+            stepStates.filter { it.status == WorkflowStatuses.WAITING_HUMAN && it.stepId !in openStepIds }
+        } else {
+            emptyList()
+        }
+        val closedGates = if (undecidedStates.isEmpty()) {
+            emptyList()
+        } else {
+            interactionRepository.list(scope, namespaceId, workflowId, openOnly = false)
+                .filter { it.interactionType == CHECKPOINT_INTERACTION_TYPE && it.status == "closed" }
+        }
+        undecidedStates.forEach { state ->
+            val execution = (state.payload["execution"] as? Map<*, *>)?.get("executionId")
+            val gate = closedGates
+                .filter { it.stepId == state.stepId && (execution == null || it.payload["executionId"] == execution) }
+                .maxByOrNull { it.revision } ?: return@forEach
+            val response = gate.payload["response"] as? Map<*, *> ?: return@forEach
+            val actionId = response["actionId"] as? String ?: return@forEach
+            val target = definitionSteps?.get(state.stepId)?.outcomeTransitions?.fail
+                ?.takeIf { actionId == "reject" && it.action == "return" }?.target
+            val decided = BlockerDecisionDto(actionId, response["actorId"] as? String, response["decidedAt"] as? String, target)
+            processingStepIds += state.stepId
+            // A resume that died is shown as a failure the operator can act on, never as "processing" forever.
+            if (outboxDrainService?.continuationSnapshot(scope, namespaceId, workflowId)?.status == "dead") {
+                blocker(
+                    WorkflowBlockerCodes.ATTEMPT_FAILED,
+                    state.stepId,
+                    "The decision on step '${state.stepId}' is recorded, but the run could not be resumed. Continue the run to retry.",
+                    "CHECKPOINT_RESUME_FAILED",
+                )
+            } else {
+                blocker(
+                    WorkflowBlockerCodes.PROCESSING_HUMAN_DECISION,
+                    state.stepId,
+                    "Decision recorded on step '${state.stepId}'. The run is applying it.",
+                    decision = decided,
+                )
+            }
+        }
+
         val latestAttempts = attempts.groupBy { it.stepId }.mapValues { (_, values) -> values.maxByOrNull { it.attemptNumber } }
         val failureDetails = latestAttempts.mapNotNull { (stepId, attempt) ->
             val code = attempt?.failureCode
@@ -2773,6 +2904,8 @@ class WorkflowService(
         // only to authoritative root failures; blocked descendants stay blockers.
         steps.forEach { step ->
             val stepId = step["id"] as? String ?: return@forEach
+            // A step whose decision is being applied reports it through its own read-only blocker above.
+            if (stepId in processingStepIds) return@forEach
             when (step["status"] as? String) {
                 WorkflowStatuses.BLOCKED ->
                     blocker(WorkflowBlockerCodes.STEP_BLOCKED, stepId, "Step '$stepId' is blocked by a dependency.")
@@ -3213,6 +3346,9 @@ class WorkflowService(
 
         /** Interaction type of a DAG-owned human checkpoint (opened by the capability resolver). */
         const val CHECKPOINT_INTERACTION_TYPE = "checkpoint"
+
+        /** Idempotency key (runner submission operation) of the resume that follows a checkpoint decision. */
+        fun checkpointResumeOperation(interactionId: String): String = "checkpoint-resume:$interactionId"
         const val MAX_AGENT_ANSWER_LENGTH = 2_000
         const val DEFAULT_CONTINUATION_MESSAGE = "Continue"
         const val ALREADY_CONTINUED = "already_continued"
@@ -3259,6 +3395,7 @@ fun WorkflowDefinitionRecord.toPolicyDefinition(): WorkflowPolicyDefinition {
             decision = WorkflowDecision.parse(step["decision"]),
             join = step["join"] as? String,
             outcomeTransitions = io.whozoss.factory.workflow.domain.OutcomeTransitions.parse(step["outcomeTransitions"]),
+            checkpoint = io.whozoss.factory.workflow.domain.CheckpointSettings.parse(step["checkpoint"]),
         )
     }
     return WorkflowPolicyDefinition(workflowType = workflowType, version = version, definitionHash = definitionHash, steps = steps)
@@ -3327,6 +3464,7 @@ private fun HumanInteractionRecord.toJson(): Map<String, Any?> = buildMap {
     put("revision", revision)
     put("actions", payload["actions"])
     put("prompt", payload["prompt"])
+    payload["submission"]?.let { put("submission", it) }
     (payload["response"] as? Map<*, *>)?.let { put("response", it) }
     // Phase 4 ask-step-question: surface the full Q&A and the attempt N -> N+1
     // link so Cockpit can display the question, the audited human answer and

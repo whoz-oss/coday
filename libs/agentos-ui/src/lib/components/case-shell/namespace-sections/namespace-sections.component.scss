@@ -4,19 +4,23 @@
   display: block;
   flex: 1 1 auto;
   min-height: 0;
+
+  // Height of a section header: also the floor of a section row (see .namespace-sections).
+  --namespace-section-header-height: 32px;
 }
 
-// One grid row per section (and per divider and message). As in the exchange drawer, rows are sized
-// `minmax(0, auto)`: the free height is shared equally, but a short section never takes more than its content, so what
-// it leaves goes to a long one, which scrolls inside its own body. A namespace with many cases can no longer push the
-// others out of view, and a namespace left alone gets all the height. `align-content: start` keeps the rows from
-// stretching past their content.
+// One grid row per section (and per divider and message). As in the exchange drawer, the free height is shared equally,
+// but a short section never takes more than its content, so what it leaves goes to a long one, which scrolls inside its
+// own body. A namespace with many cases can no longer push the others out of view, and a namespace left alone gets all
+// the height. `align-content: start` keeps the rows from stretching past their content. A section row never gets less
+// than its header height (min-height of .namespace-section): past that, the list overflows its container and the
+// sidebar / drawer around it scrolls, instead of squeezing and clipping the headers.
 .namespace-sections {
   height: 100%;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: minmax(0, auto);
+  grid-auto-rows: auto;
   align-content: start;
 
   &__sep {
@@ -84,7 +88,7 @@
   // A column bounded by its grid row: the header keeps its height, the body takes the rest and scrolls.
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  min-height: var(--namespace-section-header-height);
   overflow: hidden;
   border-left: 2px solid transparent;
 
@@ -100,6 +104,7 @@
     align-items: center;
     gap: 2px;
     min-width: 0;
+    min-height: var(--namespace-section-header-height);
     padding: 0 6px 0 2px;
 
     &:hover,
@@ -329,5 +334,168 @@
     padding: 8px 16px;
     font-size: 13px;
     color: var(--color-neutral-500);
+  }
+}
+
+// ── Mobile flavour (no hover: touch-sized targets, always-visible actions, bottom sheet) ─────────────────────────────
+// Everything is scoped under the host class, or on classes that only the mobile template renders: desktop is untouched.
+
+:host(.namespace-sections--mobile) {
+  --namespace-section-header-height: 44px;
+
+  .namespace-section__header--mobile {
+    padding: 0 2px 0 2px;
+
+    // No hover on a phone: the header only reacts to keyboard focus.
+    &:hover:not(:focus-within) {
+      background: transparent;
+    }
+  }
+
+  .namespace-section--active-collapsed > .namespace-section__header--mobile:hover:not(:focus-within) {
+    background: var(--color-accent-100);
+  }
+
+  // The whole row (chevron, mark, name, dot, count) is one button that folds the section.
+  .namespace-section__row {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px 0 4px;
+    border: 0;
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    .namespace-section__chevron {
+      flex: none;
+      color: var(--color-neutral-500);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
+  }
+
+  // A 44px target around a 28px filled square, always visible.
+  .namespace-section__new--mobile {
+    width: 44px;
+    height: 44px;
+    margin-left: 0;
+    padding: 8px;
+    background: var(--color-accent);
+    background-clip: content-box;
+    opacity: 1;
+    border-radius: 0;
+
+    .material-icons {
+      font-size: 20px;
+    }
+  }
+
+  .namespace-section__more-btn {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-neutral-600);
+    cursor: pointer;
+
+    .material-icons {
+      font-size: 22px;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
+  }
+
+  .namespace-sections__more {
+    min-height: 44px;
+  }
+}
+
+// Bottom sheet of the actions of one namespace. Its z-index values sit above the panel of the mobile drawer (which is
+// its stacking context) and below the notification bell panel.
+.namespace-sections__sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, var(--color-neutral-900) 35%, transparent);
+  cursor: default;
+}
+
+.namespace-sections__sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 61;
+  max-height: 70dvh;
+  overflow-y: auto;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--color-bg);
+  border-top: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0) var(--radius-md, 0) 0 0;
+  box-shadow: var(--shadow-lg);
+
+  &:focus {
+    outline: none;
+  }
+}
+
+.namespace-sections__sheet-title {
+  margin: 0;
+  padding: 12px 16px 6px;
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--color-neutral-600);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.namespace-sections__sheet-item {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+
+  .material-icons {
+    flex: none;
+    font-size: 20px;
+    color: var(--color-neutral-600);
+  }
+
+  &:hover {
+    background: var(--color-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
   }
 }

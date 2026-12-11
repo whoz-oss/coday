@@ -1,89 +1,135 @@
 <!-- ═══ MOBILE TOPBAR ═══
-     Maquette: hamburger | {C} logo | NS picker | spacer | + New case
+     Menu:         hamburger | {C} logo | NS picker | spacer | bell | + New case
+     All at once:  hamburger (unread dot) | active namespace label | bell | + New case
 -->
 <div class="shell-topbar-mobile__inner">
-  <!-- Hamburger — opens the case drawer -->
-  <button class="shell-topbar-mobile__hamburger" type="button" title="Cases" (click)="drawerToggled.emit()">
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.5"
-      stroke-linecap="round"
-      aria-hidden="true"
-    >
-      <line x1="4" x2="20" y1="6" y2="6" />
-      <line x1="4" x2="20" y1="12" y2="12" />
-      <line x1="4" x2="20" y1="18" y2="18" />
-    </svg>
-  </button>
-
-  <!-- Logo image -->
-  <img class="shell-topbar-mobile__logo-img" src="CODAY-Logo.png" alt="Coday" />
-
-  <!-- Namespace picker -->
-  <div class="shell-topbar-mobile__ns-wrap">
-    <button
-      class="shell-topbar-mobile__ns-btn"
-      type="button"
-      [class.shell-topbar-mobile__ns-btn--open]="nsMenuOpen()"
-      (click)="nsMenuToggled.emit($event)"
-    >
-      <span class="shell-topbar-mobile__ns-mark">{{ (selectedNamespace()?.name ?? 'N').charAt(0).toUpperCase() }}</span>
-      <span class="shell-topbar-mobile__ns-name">{{ selectedNamespace()?.name ?? '' }}</span>
-      @if (canConfigureNamespace() && selectedNamespace()) {
-        <span class="shell-topbar-mobile__ns-gear-slot" aria-hidden="true"></span>
+  @if (allNamespaces()) {
+    <!-- Hamburger — opens the drawer with the sections of every namespace -->
+    <span class="shell-topbar-mobile__hamburger-wrap">
+      <button
+        class="shell-topbar-mobile__hamburger"
+        type="button"
+        [title]="navUnread() ? 'Cases, unread notifications' : 'Cases'"
+        (click)="drawerToggled.emit()"
+      >
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <line x1="4" x2="20" y1="6" y2="6" />
+          <line x1="4" x2="20" y1="12" y2="12" />
+          <line x1="4" x2="20" y1="18" y2="18" />
+        </svg>
+      </button>
+      @if (navUnread()) {
+        <span class="shell-topbar-mobile__hamburger-dot" aria-hidden="true"></span>
       }
+    </span>
+
+    <!-- The active namespace: a label, not a picker. Tapping it opens the drawer, where every namespace is. -->
+    <button
+      class="shell-topbar-mobile__ns-label"
+      type="button"
+      [attr.aria-label]="'Open cases of ' + (selectedNamespace()?.name ?? 'the namespace')"
+      (click)="drawerToggled.emit()"
+    >
+      <span class="shell-topbar-mobile__ns-label-mark" aria-hidden="true">{{
+        initials(selectedNamespace()?.name)
+      }}</span>
+      <span class="shell-topbar-mobile__ns-label-name">{{ selectedNamespace()?.name ?? '' }}</span>
+    </button>
+  } @else {
+    <!-- Hamburger — opens the case drawer -->
+    <button class="shell-topbar-mobile__hamburger" type="button" title="Cases" (click)="drawerToggled.emit()">
       <svg
-        width="13"
-        height="13"
+        width="18"
+        height="18"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
         stroke-width="1.5"
         stroke-linecap="round"
-        stroke-linejoin="round"
-        class="shell-topbar-mobile__ns-chevron"
         aria-hidden="true"
       >
-        <path d="m6 9 6 6 6-6" />
+        <line x1="4" x2="20" y1="6" y2="6" />
+        <line x1="4" x2="20" y1="12" y2="12" />
+        <line x1="4" x2="20" y1="18" y2="18" />
       </svg>
     </button>
 
-    @if (canConfigureNamespace() && selectedNamespace(); as ns) {
-      <button
-        class="shell-topbar-mobile__ns-gear"
-        type="button"
-        [attr.aria-label]="'Configure ' + ns.name"
-        [title]="'Configure ' + ns.name"
-        (click)="configureNamespaceRequested.emit()"
-      >
-        <span class="material-icons" aria-hidden="true">settings</span>
-      </button>
-    }
+    <!-- Logo image -->
+    <img class="shell-topbar-mobile__logo-img" src="CODAY-Logo.png" alt="Coday" />
 
-    @if (nsMenuOpen()) {
-      <div
-        class="shell-topbar-mobile__ns-backdrop"
-        role="presentation"
-        tabindex="-1"
-        (click)="nsMenuClosed.emit($event)"
-        (keyup.escape)="nsMenuClosed.emit($event)"
-      ></div>
-      <div class="shell-topbar-mobile__ns-menu">
-        <agentos-namespace-menu
-          [namespaces]="namespaces()"
-          [selectedId]="selectedNamespace()?.id ?? null"
-          [selectedName]="selectedNamespace()?.name ?? null"
-          (namespaceSelected)="namespaceSelected.emit($event)"
-          (starToggled)="namespaceStarToggled.emit($event)"
-          (closeRequested)="closeMenu()"
-        />
-      </div>
-    }
-  </div>
+    <!-- Namespace picker -->
+    <div class="shell-topbar-mobile__ns-wrap">
+      <button
+        class="shell-topbar-mobile__ns-btn"
+        type="button"
+        [class.shell-topbar-mobile__ns-btn--open]="nsMenuOpen()"
+        (click)="nsMenuToggled.emit($event)"
+      >
+        <span class="shell-topbar-mobile__ns-mark">{{
+          (selectedNamespace()?.name ?? 'N').charAt(0).toUpperCase()
+        }}</span>
+        <span class="shell-topbar-mobile__ns-name">{{ selectedNamespace()?.name ?? '' }}</span>
+        @if (canConfigureNamespace() && selectedNamespace()) {
+          <span class="shell-topbar-mobile__ns-gear-slot" aria-hidden="true"></span>
+        }
+        <svg
+          width="13"
+          height="13"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          class="shell-topbar-mobile__ns-chevron"
+          aria-hidden="true"
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+
+      @if (canConfigureNamespace() && selectedNamespace(); as ns) {
+        <button
+          class="shell-topbar-mobile__ns-gear"
+          type="button"
+          [attr.aria-label]="'Configure ' + ns.name"
+          [title]="'Configure ' + ns.name"
+          (click)="configureNamespaceRequested.emit()"
+        >
+          <span class="material-icons" aria-hidden="true">settings</span>
+        </button>
+      }
+
+      @if (nsMenuOpen()) {
+        <div
+          class="shell-topbar-mobile__ns-backdrop"
+          role="presentation"
+          tabindex="-1"
+          (click)="nsMenuClosed.emit($event)"
+          (keyup.escape)="nsMenuClosed.emit($event)"
+        ></div>
+        <div class="shell-topbar-mobile__ns-menu">
+          <agentos-namespace-menu
+            [namespaces]="namespaces()"
+            [selectedId]="selectedNamespace()?.id ?? null"
+            [selectedName]="selectedNamespace()?.name ?? null"
+            (namespaceSelected)="namespaceSelected.emit($event)"
+            (starToggled)="namespaceStarToggled.emit($event)"
+            (closeRequested)="closeMenu()"
+          />
+        </div>
+      }
+    </div>
+  }
 
   <!-- Spacer -->
   <span class="shell-topbar-mobile__spacer"></span>

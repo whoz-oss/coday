@@ -40,6 +40,8 @@ fun WorkflowStepDefinition.routingJson(): Map<String, Any?> = buildMap {
     decision?.let { put("decision", it.toJson()) }
     join?.let { put("join", it) }
     outcomeTransitions?.let { put("outcomeTransitions", it.toJson()) }
+    // Only emitted when declared, so the canonical hash of every definition without it is unchanged.
+    checkpoint?.let { put("checkpoint", it.toJson()) }
 }
 
 object WorkflowRouting {

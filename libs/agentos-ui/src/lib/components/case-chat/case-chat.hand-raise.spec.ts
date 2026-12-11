@@ -28,6 +28,7 @@ import { PromptStateService } from '../../services/prompt-state.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { UserStateService } from '../../services/user-state.service'
 import { CaseChatComponent } from './case-chat.component'
+import { ComposerStatusComponent } from '../composer-status/composer-status.component'
 
 const CASE_ID = 'c-1'
 const ME = 'u-0'
@@ -178,7 +179,7 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
     })
     TestBed.overrideComponent(CaseChatComponent, {
       set: {
-        imports: [NgTemplateOutlet, JsonPipe, CostPipe, TokenCountPipe],
+        imports: [NgTemplateOutlet, JsonPipe, CostPipe, TokenCountPipe, ComposerStatusComponent],
         schemas: [NO_ERRORS_SCHEMA],
       },
     })
@@ -521,7 +522,9 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
       expect(component()['isRunning']()).toBe(false)
       expect(component()['yieldingFloorAgent']()).toBeNull()
       expect(component()['sendError']()).toContain('already running')
-      expect(root().querySelector('.case-chat__notice-bar[role="alert"]')?.textContent).toContain('already running')
+      expect(root().querySelector('agentos-composer-status [role="alert"]')?.textContent).toContain('already running')
+      // A refusal of the floor is not a failed send: there is nothing to resubmit.
+      expect(root().querySelector('agentos-composer-status button')).toBeNull()
       expect(hands()).toHaveLength(1)
       expect(giveFloorButton()!.disabled).toBe(false)
     })

@@ -1,6 +1,6 @@
 package io.whozoss.agentos.git
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
@@ -114,7 +114,7 @@ class NamespaceGitController(
         }
 
         val parameters =
-            objectMapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(
+            objectMapper.valueToTree<tools.jackson.databind.JsonNode>(
                 buildMap {
                     put(GitRepositoryIntegration.PARAM_REPOSITORY_URL, request.repositoryUrl.trim())
                     put(

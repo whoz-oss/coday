@@ -1,6 +1,6 @@
 package io.whozoss.agentos.configFile
 
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 
 /*
  * What a config file must not hold: it is meant to be committed, so a credential written in it ends up in
@@ -60,8 +60,16 @@ internal fun credentialParameters(parameters: JsonNode?): List<String> {
         name: String,
     ) {
         when {
-            node.isObject -> node.properties().forEach { (key, value) -> walk(value, if (path.isEmpty()) key else "$path.$key", key) }
-            node.isArray -> node.forEachIndexed { index, value -> walk(value, "$path[$index]", name) }
+            node.isObject -> {
+                node
+                    .properties()
+                    .forEach { (key, value) -> walk(value, if (path.isEmpty()) key else "$path.$key", key) }
+            }
+
+            node.isArray -> {
+                node.forEachIndexed { index, value -> walk(value, "$path[$index]", name) }
+            }
+
             node.isTextual -> {
                 val text = node.textValue().trim()
                 if (text.isNotEmpty() && !isTokenReference(text) &&

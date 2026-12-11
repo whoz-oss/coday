@@ -66,6 +66,11 @@
   --tone: var(--color-warning);
   --tone-text: var(--sf-warning-text);
 }
+/* A decision already taken that the run is applying: calm, read-only. */
+.blocker--processing {
+  --tone: var(--color-accent);
+  --tone-text: var(--color-accent-700);
+}
 /* Real execution failures — high severity */
 .blocker--failure {
   --tone: var(--color-error);
@@ -194,6 +199,44 @@
 .action-meta {
   font-size: 12px;
   color: var(--color-text-secondary);
+}
+
+/* The work a human gate asks to judge: bounded, scrolls instead of growing the card. */
+.submission {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 0);
+  border: 1px solid var(--color-divider);
+  background: var(--color-surface);
+}
+.submission-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.submission-step {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+.submission-case {
+  align-self: flex-start;
+  font-size: 11px;
+  color: var(--color-accent-700);
+}
+.submission-instructions,
+.submission-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.submission-text a {
+  color: var(--color-accent-700);
 }
 .reply-text {
   height: 34px;

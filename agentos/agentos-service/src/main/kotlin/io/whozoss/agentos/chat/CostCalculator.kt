@@ -5,12 +5,26 @@ import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.ModelPricing
 import io.whozoss.agentos.sdk.usage.LlmUsage
 import mu.KLogging
+import org.springframework.ai.chat.metadata.Usage
 import org.springframework.ai.chat.model.ChatResponse
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Normalises native cache counts without introducing provider dependencies in the SDK.
- * Missing/unreadable native metadata is unknown cost, never a zero-input estimate.
+ * Normalises provider token counts into [LlmUsage] without introducing provider dependencies in the SDK.
+ *
+ * Since Spring AI 2.0 the portable [Usage] contract carries the prompt-cache counts
+ * ([Usage.getCacheReadInputTokens], [Usage.getCacheWriteInputTokens]), so no provider-native type is read.
+ * Since Spring AI 2.1 the prompt count includes the cached tokens for every provider (checked in the 2.1.0 sources),
+ * so the cache counts are subtracted from it to avoid double-counting:
+ * - Anthropic: `promptTokens` is the native `input_tokens` plus `cache_read_input_tokens` and
+ *   `cache_creation_input_tokens` (on `message_delta` when streaming), which are the cache read and write counts.
+ *   Spring AI 2.0 reported `input_tokens` alone.
+ * - OpenAI / vLLM: `promptTokens` is `prompt_tokens`, which includes `prompt_tokens_details.cached_tokens` (the cache
+ *   read count). There is no cache write count.
+ *
+ * A response without provider usage (no native usage object) is unknown cost, never a zero-input estimate. Spring AI
+ * only drops the native usage when it sums several responses; AgentOS never asks it to, so a response that carries
+ * token counts without one is logged once per provider: cost accounting is then off for that provider.
  * Prices are snapshotted from the model used by the call; historical costs never change.
  */
 object CostCalculator : KLogging() {
@@ -30,9 +44,9 @@ object CostCalculator : KLogging() {
         val usage = response.metadata.usage ?: return LlmUsage.ZERO
         val output = usage.completionTokens?.toLong() ?: 0L
         val total = usage.totalTokens?.toLong() ?: 0L
-        val input = nativeInput(usage.nativeUsage, apiType)
-        // Anthropic cache-only responses have zero generic counts. Inspect native
-        // cache usage before discarding an empty chunk (also important on cancellation).
+        val input = input(usage, apiType)
+        // Anthropic cache-only responses have zero generic counts. Inspect cache usage
+        // before discarding an empty chunk (also important on cancellation).
         if (total == 0L && (usage.promptTokens ?: 0) == 0 && output == 0L &&
             (input == null || input.tokens + input.read + input.write == 0L)
         ) {
@@ -57,48 +71,48 @@ object CostCalculator : KLogging() {
         pricing: ModelPricing?,
     ): CostSplit? =
         when {
-            pricing == null || pricing.isEmpty || usage.estimatedCostUsd == null -> null
-            else ->
+            pricing == null || pricing.isEmpty || usage.estimatedCostUsd == null -> {
+                null
+            }
+
+            else -> {
                 CostSplit(
                     input = usage.inputTokens * (pricing.inputMTokens ?: 0.0) / 1_000_000.0,
                     output = usage.outputTokens * (pricing.outputMTokens ?: 0.0) / 1_000_000.0,
                     cache =
-                        (usage.cacheReadTokens * (pricing.cacheRead ?: 0.0) + usage.cacheWriteTokens * (pricing.cacheWrite ?: 0.0)) /
+                        (
+                            usage.cacheReadTokens * (
+                                pricing.cacheRead
+                                    ?: 0.0
+                            ) + usage.cacheWriteTokens * (pricing.cacheWrite ?: 0.0)
+                        ) /
                             1_000_000.0,
                 )
+            }
         }
 
-    private fun nativeInput(
-        native: Any?,
+    private fun input(
+        usage: Usage,
         apiType: AiApiType,
     ): Input? {
-        if (native == null) return null
-        return runCatching {
-            when (apiType) {
-                AiApiType.Anthropic ->
-                    Input(
-                        count(native, "inputTokens"),
-                        count(native, "cacheReadInputTokens"),
-                        count(native, "cacheCreationInputTokens"),
-                    )
-                AiApiType.OpenAI, AiApiType.vLLM -> {
-                    val prompt = count(native, "promptTokens")
-                    val details = native.javaClass.getMethod("promptTokensDetails").invoke(native)
-                    val cached = details?.let { count(it, "cachedTokens") } ?: 0L
-                    Input((prompt - cached).coerceAtLeast(0), cached, 0)
-                }
-                else -> null // Counts cannot be reliably normalised for these providers yet.
+        if (usage.nativeUsage == null) {
+            val counted = (usage.promptTokens ?: 0) > 0 || (usage.completionTokens ?: 0) > 0
+            if (counted && warned.add(apiType)) {
+                logger.warn { "Usage of $apiType carries token counts without provider usage: its cost stays unknown" }
             }
-        }.getOrElse {
-            if (warned.add(apiType)) logger.warn { "Usage metadata for $apiType could not be read; cost remains unknown" }
-            null
+            return null
+        }
+        val prompt = usage.promptTokens.nonNegative()
+        val read = usage.cacheReadInputTokens.nonNegative()
+        val write = usage.cacheWriteInputTokens.nonNegative()
+        return when (apiType) {
+            AiApiType.Anthropic -> Input((prompt - read - write).coerceAtLeast(0), read, write)
+            AiApiType.OpenAI, AiApiType.vLLM -> Input((prompt - read).coerceAtLeast(0), read, 0)
+            else -> null // Counts cannot be reliably normalised for these providers yet.
         }
     }
 
-    private fun count(
-        native: Any,
-        method: String,
-    ): Long = (native.javaClass.getMethod(method).invoke(native) as? Number)?.toLong()?.coerceAtLeast(0) ?: 0L
+    private fun Number?.nonNegative(): Long = this?.toLong()?.coerceAtLeast(0) ?: 0L
 
     private fun estimate(
         pricing: ModelPricing?,
@@ -133,6 +147,4 @@ object CostCalculator : KLogging() {
             estimatedCostUsd = usage.estimatedCostUsd?.let { estimate(pricing, input, usage.outputTokens) },
         )
     }
-
-    internal fun resetWarnings() = warned.clear()
 }

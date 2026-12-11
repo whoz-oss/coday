@@ -58,6 +58,8 @@ export class WorkflowDetailPageComponent {
   protected readonly deleteError = signal<string | null>(null)
   /** True when the registry marks this version archived (`DEPRECATED`): read-only, unavailable for new runs. */
   protected readonly archived = computed(() => this.state.definition()?.registryStatus === 'DEPRECATED')
+  /** The two buttons of a human gate, in display order. */
+  protected readonly checkpointButtons: readonly ('approve' | 'reject')[] = ['approve', 'reject']
 
   protected deleteWorkflow(): void {
     const definition = this.state.definition()

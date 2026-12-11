@@ -1,0 +1,146 @@
+import type { EnterKeyBehavior } from '../../services/user-preferences.service'
+import type { AgentActivity } from '../agent-activity/agent-activity.models'
+import { formatElapsed } from '../voice-recorder/voice-recorder.utils'
+
+/** Key label that sends the message in `send` mode. */
+export const SEND_KEY = '↵'
+/** Key label that sends the message in `newline` mode. */
+export const SEND_KEY_NEWLINE_MODE = 'Ctrl/Cmd+↵'
+export const NEW_LINE_KEY = '⇧↵'
+export const CANCEL_KEY = 'Esc'
+export const BTW_KEY = '/btw'
+export const MENTION_KEY = '@'
+export const MENTION_AGENT_KEY = '@agent'
+
+export const GUEST_STATE_TEXT = 'Guest · people only'
+
+export interface ComposerStatusContext {
+  /** A failure to show (row 1). `retryable`: a failed send that Retry can resubmit. */
+  error?: { text: string; retryable: boolean } | null
+  /** A blocking warning (row 2), e.g. 'Wait for the agent to finish'. */
+  warning?: string | null
+  /** A voice message is being recorded (row 3). */
+  recording?: { elapsedMs: number } | null
+  /** What the running agent is doing; set only while a turn runs (row 4). */
+  activity?: AgentActivity | null
+  /** Name of the first agent with a raised hand (row 5), and how many hands are up. */
+  raisedHand?: { agentName: string; count: number } | null
+  /** The user is a guest: people only (row 6). */
+  guest?: boolean
+  /** Invited agents listen, and the case is NOT shared with people (row 7). */
+  room?: boolean
+  /** The case is shared with other people (row 8). */
+  team?: boolean
+  /** `(pointer: coarse)`: no key hints. */
+  touch?: boolean
+  enterKeyBehavior: EnterKeyBehavior
+}
+
+export type ComposerStateKind = 'error' | 'warning' | 'recording' | 'activity' | 'hand' | 'guest'
+
+export interface ComposerState {
+  kind: ComposerStateKind
+  text: string
+  /** Error only: offer Retry. */
+  retry?: boolean
+  /** Activity only: the step the agent is on. */
+  activity?: AgentActivity
+}
+
+export interface ComposerHintPart {
+  key: string
+  label: string
+}
+
+export interface ComposerHint {
+  parts: ComposerHintPart[]
+}
+
+export interface ComposerStatus {
+  state: ComposerState | null
+  hint: ComposerHint | null
+}
+
+function hint(...parts: ComposerHintPart[]): ComposerHint {
+  return { parts }
+}
+
+/**
+ * The single state and the single hint of the status line above a composer.
+ *
+ * One ordered list: the first matching row wins. Rows 1–6 give a state and its hint, rows 7–9 give only a hint.
+ *
+ * | # | Condition       | State                        | Hint                                  |
+ * |---|-----------------|------------------------------|---------------------------------------|
+ * | 1 | error           | error (+ Retry if retryable) | none                                  |
+ * | 2 | warning         | warning                      | none                                  |
+ * | 3 | recording       | recording + elapsed          | send key, Esc (not on touch)          |
+ * | 4 | activity        | agent activity               | /btw (not for a guest)                |
+ * | 5 | raisedHand      | hand raised                  | @agent give the floor (not for guest) |
+ * | 6 | guest           | guest                        | none                                  |
+ * | 7 | room            | none                         | @agent to get a reply                 |
+ * | 8 | team            | none                         | @ agent or teammate                   |
+ * | 9 | not touch       | none                         | send and new line keys                |
+ *
+ * Adding a state or a hint is one row here, not a new element in a template.
+ *
+ * @returns `null` when there is neither a state nor a hint: the status line is then not rendered at all.
+ */
+export function resolveComposerStatus(context: ComposerStatusContext): ComposerStatus | null {
+  const status = resolveRows(context)
+  return status.state || status.hint ? status : null
+}
+
+function resolveRows(context: ComposerStatusContext): ComposerStatus {
+  const { error, warning, recording, activity, raisedHand, guest, room, team, touch, enterKeyBehavior } = context
+  const newlineMode = enterKeyBehavior === 'newline'
+
+  if (error?.text) {
+    return { state: { kind: 'error', text: error.text, retry: error.retryable }, hint: null }
+  }
+  if (warning) {
+    return { state: { kind: 'warning', text: warning }, hint: null }
+  }
+  if (recording) {
+    return {
+      state: { kind: 'recording', text: `Recording · ${formatElapsed(recording.elapsedMs)}` },
+      hint: touch
+        ? null
+        : hint(
+            { key: newlineMode ? SEND_KEY_NEWLINE_MODE : SEND_KEY, label: 'send' },
+            { key: CANCEL_KEY, label: 'cancel' }
+          ),
+    }
+  }
+  if (activity) {
+    return {
+      state: { kind: 'activity', text: activity.label, activity },
+      hint: guest ? null : hint({ key: BTW_KEY, label: 'side question' }),
+    }
+  }
+  if (raisedHand) {
+    const { agentName, count } = raisedHand
+    return {
+      state: { kind: 'hand', text: count > 1 ? `${count} hands raised` : `${agentName} raised a hand` },
+      hint: guest ? null : hint({ key: `@${agentName}`, label: 'give the floor' }),
+    }
+  }
+  if (guest) {
+    return { state: { kind: 'guest', text: GUEST_STATE_TEXT }, hint: null }
+  }
+  if (room) {
+    return { state: null, hint: hint({ key: MENTION_AGENT_KEY, label: 'to get a reply' }) }
+  }
+  if (team) {
+    return { state: null, hint: hint({ key: MENTION_KEY, label: 'agent or teammate' }) }
+  }
+  if (!touch) {
+    return {
+      state: null,
+      hint: newlineMode
+        ? hint({ key: SEND_KEY_NEWLINE_MODE, label: 'send' }, { key: SEND_KEY, label: 'new line' })
+        : hint({ key: SEND_KEY, label: 'send' }, { key: NEW_LINE_KEY, label: 'new line' }),
+    }
+  }
+  return { state: null, hint: null }
+}

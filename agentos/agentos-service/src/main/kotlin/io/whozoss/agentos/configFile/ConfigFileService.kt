@@ -1,6 +1,5 @@
 package io.whozoss.agentos.configFile
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.agentConfig.AgentConfigRepository
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.exception.ConflictException
@@ -22,6 +21,7 @@ import io.whozoss.agentos.skill.SkillService
 import mu.KLogging
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.stereotype.Service
+import tools.jackson.databind.ObjectMapper
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.AccessDeniedException
@@ -44,11 +44,14 @@ import kotlin.io.path.name
  * masks it; shows the differences between the two; writes a copy back to its file, or discards it.
  *
  * Both sides are rendered with the file models ([agentFileModel] and its siblings), the ones the YAML
- * exports write: a copy is "modified" only when it differs from its file in what AgentOS reads, never
+ * exports write: a copy is "modified" only when it differs from its file in the fields they share, never
  * because of the file's formatting or comments, nor of what the forms change on their own (the spaces
- * around a text, see [withTrimmedTexts], the order of an agent's lists, see [agentFileModel]). The same
- * rendering is what [writeToFile] writes and [download] hands out, so the three always agree. What the file holds and AgentOS does not read is
- * listed apart ([ConfigFileDiffDto.unread]): a write removes it.
+ * around a text, see [withTrimmedTexts], the order of an agent's lists, see [agentFileModel]).
+ *
+ * [writeToFile] writes only those shared fields, and only the ones the copy changes: the rest of the
+ * file stays as it is ([planYamlFile]), namely what AgentOS does not read ([ConfigFileDiffDto.unread]) and
+ * what only a file holds ([ConfigFileDiffDto.fileOnly]). The diff shows the file as it is against the file
+ * as the write would leave it, which is also what [download] hands out.
  *
  * Permissions are the callers' concern.
  */
@@ -74,8 +77,16 @@ class ConfigFileService(
                 find = { agentConfigRepository.findByIds(listOf(it)).firstOrNull() },
                 sharedNamespaceOf = { it.namespaceId },
                 nameOf = { it.name },
-                render = { agent, file -> single(file, agentFileModel(agent.withTrimmedTexts(), file.file.parent, orderOf = file.entity)) },
+                render = { agent, file ->
+                    val comparable = agent.withTrimmedTexts().withoutFileOnlyFields()
+                    single(file, agentFileModel(comparable, orderOf = file.entity))
+                },
                 unread = { _, content -> unreadYamlFields(FilesystemEntityKind.AGENT, content, yamlMapper) },
+                plan = { raw, fileModel, copyModel, _, _ ->
+                    val written = AGENT_FILE_KEYS - AGENT_FILE_ONLY_KEYS
+                    planYamlFile(raw, fileModel, copyModel, written, yamlMapper, AGENT_FILE_ALIASES)
+                },
+                fileOnly = { file -> agentFileOnlyFields(file.entity) },
                 delete = agentConfigService::delete,
                 deleteBlockers = { agent ->
                     val prompts = promptRepository.countActiveByAgentConfigId(agent.metadata.id)
@@ -96,6 +107,9 @@ class ConfigFileService(
                 nameOf = { it.name },
                 render = { config, file -> single(file, integrationFileModel(config.withTrimmedTexts(), file.root.toString())) },
                 unread = { _, content -> unreadYamlFields(FilesystemEntityKind.INTEGRATION, content, yamlMapper) },
+                plan = { raw, fileModel, copyModel, _, _ ->
+                    planYamlFile(raw, fileModel, copyModel, INTEGRATION_FILE_KEYS, yamlMapper)
+                },
                 delete = integrationConfigService::delete,
                 writeBlockers = { config ->
                     credentialParameters(config.parameters).map { path ->
@@ -119,6 +133,9 @@ class ConfigFileService(
                     )
                 },
                 unread = { file, content -> unreadSkillFields(content, file.entity, yamlMapper) },
+                plan = { raw, fileContent, copyContent, file, skill ->
+                    planSkillFile(raw, fileContent, copyContent, skill.body != file.entity.body, yamlMapper)
+                },
                 delete = skillService::delete,
             ),
             KindSupport(
@@ -129,6 +146,9 @@ class ConfigFileService(
                 nameOf = { it.name },
                 render = { prompt, file -> single(file, promptFileModel(prompt.withTrimmedTexts()), promptFileLosses(prompt)) },
                 unread = { _, content -> unreadYamlFields(FilesystemEntityKind.PROMPT, content, yamlMapper) },
+                plan = { raw, fileModel, copyModel, _, _ ->
+                    planYamlFile(raw, fileModel, copyModel, PROMPT_FILE_KEYS, yamlMapper)
+                },
                 delete = promptService::delete,
                 deleteBlockers = { prompt ->
                     listOfNotNull(
@@ -157,7 +177,11 @@ class ConfigFileService(
         configId: UUID,
     ): ConfigFileDiffDto = support(kind).diff(configId)
 
-    /** The database copy [configId] in its file format: the file that [writeToFile] would write. */
+    /**
+     * The database copy [configId] in its file format: the file that [writeToFile] would write, or the copy
+     * alone, without the fields of the file it does not hold, when the file is to edit by hand
+     * ([ConfigFileDiffDto.editByHand]).
+     */
     fun download(
         kind: FilesystemEntityKind,
         configId: UUID,
@@ -211,8 +235,15 @@ class ConfigFileService(
         val sharedNamespaceOf: (T) -> UUID?,
         val nameOf: (T) -> String,
         val render: (T, ConfigFile<T>) -> RenderedConfig,
-        /** What the file's main [content] holds and AgentOS does not read: a write removes it. */
+        /** What the file's main content holds and AgentOS does not read: a write keeps it. */
         val unread: (ConfigFile<T>, String) -> List<String>,
+        /**
+         * The main file as a write would leave it, from its content on disk and the file and the copy in
+         * the file model: see [planYamlFile].
+         */
+        val plan: (raw: String, fileModel: String, copyModel: String, ConfigFile<T>, copy: T) -> PlannedFile,
+        /** What of the file only a file holds, so that the copy runs without it: a write keeps it. */
+        val fileOnly: (ConfigFile<T>) -> List<String> = { emptyList() },
         val delete: (UUID) -> Boolean,
         /** What, in the copy, a file cannot hold safely: refuses the write, not the discard. */
         val writeBlockers: (T) -> List<String> = { emptyList() },
@@ -234,7 +265,8 @@ class ConfigFileService(
 
         fun diff(configId: UUID): ConfigFileDiffDto {
             val override = resolve(configId)
-            val paths = (listOf(override.file.relativePath) + (override.fileSide.files.keys + override.copySide.files.keys).sorted()).distinct()
+            val others = (override.onDisk.keys + override.planned.keys).sorted()
+            val paths = (listOf(override.file.relativePath) + others).distinct()
             val cannotDiscard = deleteBlockers(override.copy)
             return ConfigFileDiffDto(
                 kind = kind,
@@ -242,21 +274,34 @@ class ConfigFileService(
                 configId = configId,
                 path = override.file.relativePath,
                 modified = override.modified,
-                files = paths.map { ConfigFileDiffEntryDto(it, override.fileSide.files[it], override.copySide.files[it]) },
+                files =
+                    paths.map {
+                        ConfigFileDiffEntryDto(
+                            it,
+                            override.onDisk[it],
+                            override.planned[it],
+                        )
+                    },
+                editByHand = override.refusal != null,
                 notes = override.copySide.notes,
                 unread = override.unread,
+                fileOnly = override.fileOnly,
+                lostOnWrite = override.lostOnWrite,
                 hash = override.hash,
                 alsoReadBy = alsoReadBy(override.namespaceId),
-                cannotWrite = override.copySide.notes + writeBlockers(override.copy) + cannotDiscard,
+                cannotWrite = override.writeRefusals + writeBlockers(override.copy) + cannotDiscard,
                 cannotDiscard = cannotDiscard,
             )
         }
 
         fun download(configId: UUID): ConfigFileDownload {
             val override = resolve(configId)
-            val files = override.copySide.files
+            val files = override.planned
             if (kind != FilesystemEntityKind.SKILL) {
-                return ConfigFileDownload(override.file.file.name, files.getValue(override.file.relativePath).toByteArray())
+                return ConfigFileDownload(
+                    override.file.file.name,
+                    files.getValue(override.file.relativePath).toByteArray(),
+                )
             }
             // A skill is a folder: hand it out as a zip of that folder, to unpack under skills/.
             val skillsFolder = override.file.root.resolve(FilesystemSkillRepository.SKILLS_SUBDIR)
@@ -282,7 +327,7 @@ class ConfigFileService(
                     "The file ${override.file.relativePath} or this copy changed since you opened the differences: reload them.",
                 )
             }
-            val refusals = override.copySide.notes + writeBlockers(override.copy) + deleteBlockers(override.copy)
+            val refusals = override.writeRefusals + writeBlockers(override.copy) + deleteBlockers(override.copy)
             if (refusals.isNotEmpty()) throw UnprocessableEntityException(refusals.joinToString(" "))
             if (!override.modified) return deleteCopy(override, written = false)
             write(override)
@@ -320,12 +365,21 @@ class ConfigFileService(
          * nothing; then each one is moved over its target.
          */
         private fun write(override: Override<T>) {
-            val root = override.file.root.toAbsolutePath().normalize()
+            val root =
+                override.file.root
+                    .toAbsolutePath()
+                    .normalize()
             // The folder this config owns: the skill's folder, or the kind's folder of a single file.
-            val owned = override.file.file.toAbsolutePath().normalize().parent
+            val owned =
+                override.file.file
+                    .toAbsolutePath()
+                    .normalize()
+                    .parent
             val folder = root.relativize(owned).invariantSeparatorsPathString
-            val targets = override.copySide.files.mapKeys { (path, _) -> root.resolve(path).normalize() }
-            val old = override.fileSide.files.keys.map { root.resolve(it).normalize() }
+            val targets = override.planned.mapKeys { (path, _) -> root.resolve(path).normalize() }
+            val old =
+                override.fileSide.files.keys
+                    .map { root.resolve(it).normalize() }
             requireInside(owned, targets.keys + old, root)
             val staged = mutableMapOf<Path, Path>()
             try {
@@ -336,8 +390,17 @@ class ConfigFileService(
                 // Compared once the new files exist, so that a resource whose path only differs by `./` or by
                 // case (on a case-insensitive disk) is not taken for an old one and deleted.
                 old
-                    .filter { previous -> targets.keys.none { it == previous || (Files.exists(previous) && Files.isSameFile(it, previous)) } }
-                    .forEach(Files::deleteIfExists)
+                    .filter { previous ->
+                        targets.keys.none {
+                            it == previous || (
+                                Files.exists(previous) &&
+                                    Files.isSameFile(
+                                        it,
+                                        previous,
+                                    )
+                            )
+                        }
+                    }.forEach(Files::deleteIfExists)
             } catch (e: IOException) {
                 logger.warn(e) { "[ConfigFileService] Cannot write ${override.file.file}" }
                 throw ConfigFileWriteException(writeFailure(e, folder))
@@ -360,7 +423,12 @@ class ConfigFileService(
                 try {
                     owned.toRealPath()
                 } catch (e: IOException) {
-                    throw ConfigFileWriteException(writeFailure(e, root.relativize(owned).invariantSeparatorsPathString))
+                    throw ConfigFileWriteException(
+                        writeFailure(
+                            e,
+                            root.relativize(owned).invariantSeparatorsPathString,
+                        ),
+                    )
                 }
             paths.firstOrNull { Files.isSymbolicLink(it) || !realLocation(it).startsWith(ownedReal) }?.let {
                 throw UnprocessableEntityException(
@@ -398,29 +466,79 @@ class ConfigFileService(
         /** The copy [configId] and the file it masks, read again from disk. */
         private fun resolve(configId: UUID): Override<T> {
             val copy = find(configId) ?: throw ResourceNotFoundException("${kind.label} not found: $configId")
-            val namespaceId = sharedNamespaceOf(copy) ?: throw ResourceNotFoundException("${kind.label} $configId does not override a file")
+            val namespaceId =
+                sharedNamespaceOf(copy)
+                    ?: throw ResourceNotFoundException("${kind.label} $configId does not override a file")
             source.reloadConfigFiles(namespaceId)
             val file =
                 source.configFiles(namespaceId).firstOrNull { it.overriddenBy?.metadata?.id == configId }
                     ?: throw ResourceNotFoundException("${kind.label} $configId does not override a file")
             val fileSide = render(file.entity, file)
             val copySide = render(copy, file)
-            val content = runCatching { Files.readString(file.file) }.getOrDefault("")
-            return Override(copy, file, namespaceId, fileSide, copySide, unread(file, content), hashOf(file, fileSide, copySide))
+            val onDisk =
+                fileSide.files.keys
+                    .mapNotNull { path -> readOrNull(file.root.resolve(path))?.let { path to it } }
+                    .toMap()
+            val main = file.relativePath
+            val content = onDisk[main] ?: ""
+            val plannedMain =
+                if (fileSide.files == copySide.files) {
+                    PlannedFile(content, emptySet())
+                } else {
+                    plan(content, fileSide.files[main].orEmpty(), copySide.files.getValue(main), file, copy)
+                }
+            val unread = unread(file, content)
+            // What AgentOS does not read inside a field that the copy changes goes with that field. A
+            // description AgentOS reads shortened is no longer kept once the copy gives a new one. A file
+            // to edit by hand loses nothing: nothing is written.
+            val lost =
+                if (plannedMain.refusal != null) {
+                    emptyList()
+                } else {
+                    unread.filter { topLevelField(it) in plannedMain.replaced }
+                }
+            return Override(
+                copy =copy,
+                file= file,
+                namespaceId= namespaceId,
+                fileSide =
+                fileSide,
+               copySide = copySide,
+                onDisk = onDisk,
+                planned = copySide.files + (main to plannedMain.content),
+                unread= unread - lost.toSet(),
+                fileOnly = fileOnly(file),
+                lostOnWrite = lost - SKILL_DESCRIPTION_REFORMATTED,
+                refusal = plannedMain.refusal,
+                hash =
+                hashOf(file, fileSide, copySide),
+            )
         }
     }
 
-    /** A database [copy] and the [file] it masks, both rendered in the file format. */
+    /**
+     * A database [copy] and the [file] it masks: both rendered in the file format ([fileSide], [copySide]),
+     * the files [onDisk], and the files as a write would leave them ([planned]).
+     */
     private class Override<T>(
         val copy: T,
         val file: ConfigFile<T>,
         val namespaceId: UUID,
         val fileSide: RenderedConfig,
         val copySide: RenderedConfig,
+        val onDisk: Map<String, String>,
+        val planned: Map<String, String>,
         val unread: List<String>,
+        val fileOnly: List<String>,
+        val lostOnWrite: List<String>,
+        /** Why the main file cannot be written field by field: the write is refused. */
+        val refusal: String?,
         val hash: String,
     ) {
         val modified: Boolean get() = fileSide.files != copySide.files
+
+        /** What the copy holds that its file cannot, and a file that cannot be written field by field. */
+        val writeRefusals: List<String> get() = copySide.notes + listOfNotNull(refusal)
     }
 
     /** A config in its file format: content by path relative to the namespace's `configPath`. */
@@ -431,6 +549,12 @@ class ConfigFileService(
 
     companion object : KLogging() {
         private val MISSING = "\u0000missing\u0000".toByteArray()
+
+        private fun readOrNull(path: Path): String? = runCatching { Files.readString(path) }.getOrNull()
+
+        /** The top-level key of a field as [unreadYamlFields] names it: `parameters` for `parameters[0].hint`. */
+        private fun topLevelField(field: String): String =
+            field.substringBefore(' ').substringBefore('[').substringBefore('.')
 
         /** What a new config file gets on a POSIX file system: `rw-r--r--`, like a file a user creates. */
         private val NEW_FILE_PERMISSIONS = PosixFilePermissions.fromString("rw-r--r--")
@@ -490,10 +614,22 @@ class ConfigFileService(
             folder: String,
         ): String =
             when {
-                e is AccessDeniedException || (e is FileSystemException && e.reason?.contains("read-only", ignoreCase = true) == true) ->
+                e is AccessDeniedException || (
+                    e is FileSystemException && e.reason?.contains(
+                        "read-only",
+                        ignoreCase = true,
+                    ) == true
+                ) -> {
                     "AgentOS is not allowed to write in $folder of this namespace's config folder."
-                e is NoSuchFileException -> "The folder $folder no longer exists in this namespace's config folder."
-                else -> "The file could not be written (${e.javaClass.simpleName})."
+                }
+
+                e is NoSuchFileException -> {
+                    "The folder $folder no longer exists in this namespace's config folder."
+                }
+
+                else -> {
+                    "The file could not be written (${e.javaClass.simpleName})."
+                }
             }
 
         private fun attachedMessage(

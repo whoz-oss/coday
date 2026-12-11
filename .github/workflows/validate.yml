@@ -40,6 +40,24 @@ jobs:
       - name: Lint and test TypeScript projects
         run: npx nx affected --base=origin/${GITHUB_BASE_REF} --head=HEAD --target="lint,test" --exclude="tag:platform:jvm-agentos,tag:platform:jvm-factory" --parallel=$NX_MAX_WORKERS --verbose
 
+      # Build the affected npm packages (tag platform:npm: client, factory-cockpit, server, desktop; web has no build
+      # target and is skipped by run-many) with the same `build` target the workstream build and the release run.
+      # lint and test do not catch everything a build catches: jest only transpiles (isolatedModules) and the shared
+      # libs (e.g. libs/agentos-ui) are only compiled, strict, inside the apps' production builds. Without this step a
+      # PR could be merged and only fail afterwards, in workstream-build.yml publish-npm (#2083).
+      # Names are resolved first and passed to run-many, as for the JVM projects below: a plain `nx affected -t build`
+      # would also pick agentos-plugins-filesystem (Gradle build target, no platform:jvm-* tag) and there is no JDK here.
+      # No `|| true`: if the project resolution fails, the step must fail (fail closed).
+      - name: Build affected npm packages
+        run: |
+          AFFECTED_NPM=$(npx nx show projects --affected --base=origin/${GITHUB_BASE_REF} --head=HEAD --projects="tag:platform:npm" --json --quiet | jq -r '.[]' | paste -sd ',' -)
+          if [ -n "$AFFECTED_NPM" ]; then
+            echo "Building affected npm packages: $AFFECTED_NPM"
+            npx nx run-many --targets=build --projects="$AFFECTED_NPM" --parallel=$NX_MAX_WORKERS --outputStyle=static --verbose
+          else
+            echo "No affected npm package"
+          fi
+
   validate-jvm:
     runs-on: ubuntu-latest
     if: ${{ !github.event.pull_request.draft }}
@@ -124,9 +142,6 @@ jobs:
     needs: [validate-ts, validate-jvm, merge-gate]
     # Conditions for this job to run:
     #   - validation must have passed (no failure/cancel in any needed job)
-    #   - the PR must not carry the 'skip-automerge' label (opt-out: validation still runs,
-    #     but the PR is left for a manual merge). The label is also re-checked live in the
-    #     first step, since the event payload is a snapshot taken when the run started.
     #   - the PR target must be a workstream branch
     #   - the PR must come from the same repository (not a fork)
     #
@@ -134,10 +149,18 @@ jobs:
     # The job is SKIPPED (not failed) for fork PRs.
     # We deliberately do NOT use pull_request_target, which would run
     # fork-authored code with full secret access -- a serious security risk.
+    #
+    # Automerge is OPT-IN: the PR is merged only if it carries the 'automerge' label. The label
+    # is read LIVE by .github/scripts/automerge-to-workstream.sh, after merge-gate. The job-level
+    # `if` below must NOT test the label: the event payload is a snapshot taken when the run
+    # started, so a label added during the (long) validation would be missed. The job therefore
+    # always runs for same-repo workstream PRs and the script decides. A label added after a
+    # green validation is handled by automerge-on-label.yml (same script, same concurrency group).
+    # Do not add the `labeled` trigger to this workflow: it would rerun validation and create
+    # `skipped` check runs on the same SHA, which count as green for Factory.
     if: |
       always() &&
       !github.event.pull_request.draft &&
-      !contains(github.event.pull_request.labels.*.name, 'skip-automerge') &&
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled') &&
       startsWith(github.base_ref, 'workstream/') &&
@@ -159,56 +182,10 @@ jobs:
       BASE_REF: ${{ github.base_ref }}
       HEAD_REF: ${{ github.head_ref }}
     steps:
-      # Opt-out check on the LIVE labels. The job-level `if` only sees the labels as they
-      # were when the run started; a label added during the (long) validation would be
-      # missed. If the label is present, stop here and merge nothing.
-      - name: Check skip-automerge label
-        id: optout
-        run: |
-          LABELS=$(gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name')
-          if echo "$LABELS" | grep -qx 'skip-automerge'; then
-            echo "::notice::PR #${PR_NUMBER} has the 'skip-automerge' label: not merging automatically."
-            echo "skip=true" >> $GITHUB_OUTPUT
-          else
-            echo "skip=false" >> $GITHUB_OUTPUT
-          fi
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/scripts
 
-      # Cross-check the slug of head_ref against the slug of base_ref.
-      # A mismatch means a work/foo/* PR is targeting workstream/bar/* -- user error,
-      # do not merge it automatically.
-      - name: Validate workstream slug
-        if: steps.optout.outputs.skip != 'true'
-        run: |
-          SLUG=$(echo "$BASE_REF" | cut -d'/' -f2)
-          HEAD_SLUG=$(echo "$HEAD_REF" | cut -d'/' -f2)
-
-          if [ "$HEAD_SLUG" != "$SLUG" ]; then
-            MSG="Slug mismatch: head branch '${HEAD_REF}' slug '${HEAD_SLUG}' does not"
-            MSG="${MSG} match target branch '${BASE_REF}' slug '${SLUG}'."
-            MSG="${MSG} This PR is targeting the wrong workstream branch."
-            gh pr comment "$PR_NUMBER" \
-              --body "Automerge skipped -- workstream slug mismatch. ${MSG}"
-            echo "::error::${MSG}"
-            exit 1
-          fi
-
-      # Enable auto-merge on the PR, pinned to the validated head SHA.
-      # If auto-merge cannot be enabled (e.g. the PR is already in a clean state, or
-      # auto-merge is disabled on the repository), fall back to an immediate merge.
-      - name: Merge PR into target branch
-        if: steps.optout.outputs.skip != 'true'
-        run: |
-          echo "Merging PR #${PR_NUMBER} (${HEAD_REF} @ ${PR_HEAD_SHA}) into ${BASE_REF}..."
-
-          if gh pr merge "$PR_NUMBER" --auto --merge --match-head-commit "$PR_HEAD_SHA"; then
-            echo "::notice::Auto-merge enabled (or PR merged) for #${PR_NUMBER} into ${BASE_REF}."
-          elif gh pr merge "$PR_NUMBER" --merge --match-head-commit "$PR_HEAD_SHA"; then
-            echo "::notice::PR #${PR_NUMBER} merged into ${BASE_REF}."
-          else
-            BODY="Automerge failed. The PR passed validation but could not be merged into ${BASE_REF}."
-            BODY="${BODY} Likely causes: merge conflict with the target branch, unmet branch-protection requirements,"
-            BODY="${BODY} or the head moved since validation. Rebase or merge ${BASE_REF} into this branch and push again."
-            gh pr comment "$PR_NUMBER" --body "$BODY"
-            echo "::error::Automerge failed. See PR comment."
-            exit 1
-          fi
+      # Live label/state/head checks, slug cross-check and merge: see the script.
+      - name: Merge PR into target branch (if labelled automerge)
+        run: bash .github/scripts/automerge-to-workstream.sh

@@ -359,6 +359,249 @@ describe('ActionBarComponent', () => {
     expect(emitted).toEqual([{ interactionId: 'i-1', actionId: 'approve', expectedRevision: 3 }])
   })
 
+  describe('human gate reply (#2116)', () => {
+    const replyAction: AllowedAction = { type: 'reply', interactionId: 'g-1', stepId: 'review', expectedRevision: 2 }
+    const gate = (actions: HumanInteraction['actions'], extra: Partial<HumanInteraction> = {}): HumanInteraction => ({
+      interactionId: 'g-1',
+      stepId: 'review',
+      interactionType: 'checkpoint',
+      status: 'waiting',
+      actions,
+      ...extra,
+    })
+    const typeComment = (host: HTMLElement, value: string): void => {
+      const box = host.querySelector('.reply-text') as HTMLInputElement
+      box.value = value
+      box.dispatchEvent(new Event('input'))
+      fixture.detectChanges()
+    }
+
+    it('disables both buttons and the comment box while sending, and labels only the clicked one', () => {
+      fixture.componentRef.setInput('replyingInteraction', { interactionId: 'g-1', actionId: 'reject' })
+      const host = render(
+        [replyAction],
+        [],
+        [
+          gate([
+            { id: 'approve', label: 'Approve' },
+            { id: 'reject', label: 'Reject' },
+          ]),
+        ]
+      )
+
+      const choices = buttons(host)
+      expect(choices.map((button) => button.disabled)).toEqual([true, true])
+      expect(choices.map((button) => button.textContent?.trim())).toEqual(['Approve', 'Sending...'])
+      expect((host.querySelector('.reply-text') as HTMLInputElement).disabled).toBe(true)
+    })
+
+    it('emits nothing while a reply is in flight', () => {
+      const emitted: ReplyIntent[] = []
+      fixture.componentInstance.reply.subscribe((intent) => emitted.push(intent))
+      fixture.componentRef.setInput('replyingInteraction', { interactionId: 'g-1', actionId: 'approve' })
+      const host = render([replyAction], [], [gate([{ id: 'approve', label: 'Approve' }])])
+
+      buttons(host)[0]?.click()
+
+      expect(emitted).toEqual([])
+    })
+
+    it('shows the 409 and the server error inline, on the gate they belong to only', () => {
+      fixture.componentRef.setInput('replyFeedback', {
+        interactionId: 'g-1',
+        kind: 'conflict',
+        message: 'This decision was already recorded. Refreshing...',
+      })
+      let host = render([replyAction], [], [gate([{ id: 'approve', label: 'Approve' }])])
+      expect(host.querySelector('.action-feedback--conflict')?.textContent).toContain('already recorded')
+
+      fixture.componentRef.setInput('replyFeedback', {
+        interactionId: 'g-1',
+        kind: 'error',
+        message: 'A comment is required.',
+      })
+      fixture.detectChanges()
+      host = fixture.nativeElement as HTMLElement
+      expect(host.querySelector('.action-feedback--error')?.textContent).toContain('A comment is required.')
+
+      fixture.componentRef.setInput('replyFeedback', { interactionId: 'other', kind: 'error', message: 'Elsewhere' })
+      fixture.detectChanges()
+      expect(host.querySelector('.action-feedback')).toBeNull()
+    })
+
+    it('asks for the comment its rules say, and hides the box when no button takes one', () => {
+      let host = render(
+        [replyAction],
+        [],
+        [
+          gate([
+            { id: 'approve', label: 'Approve', comment: 'optional' },
+            { id: 'reject', label: 'Request changes', comment: 'required' },
+          ]),
+        ]
+      )
+      expect((host.querySelector('.reply-text') as HTMLInputElement).placeholder).toBe(
+        'Comment (required to Request changes)'
+      )
+
+      host = render(
+        [replyAction],
+        [],
+        [
+          gate([
+            { id: 'approve', label: 'Approve', comment: 'none' },
+            { id: 'reject', label: 'Reject', comment: 'required' },
+          ]),
+        ]
+      )
+      expect((host.querySelector('.reply-text') as HTMLInputElement).placeholder).toBe('Comment (required)')
+
+      host = render(
+        [replyAction],
+        [],
+        [
+          gate([
+            { id: 'approve', label: 'Approve', comment: 'none' },
+            { id: 'reject', label: 'Reject', comment: 'none' },
+          ]),
+        ]
+      )
+      expect(host.querySelector('.reply-text')).toBeNull()
+    })
+
+    it('keeps a button disabled until its required comment is filled, and sends no comment for a none button', () => {
+      const emitted: ReplyIntent[] = []
+      fixture.componentInstance.reply.subscribe((intent) => emitted.push(intent))
+      const host = render(
+        [replyAction],
+        [],
+        [
+          gate([
+            { id: 'approve', label: 'Approve', comment: 'none' },
+            { id: 'reject', label: 'Request changes', comment: 'required' },
+          ]),
+        ]
+      )
+      expect(buttons(host).map((button) => button.disabled)).toEqual([false, true])
+
+      typeComment(host, '  fix the tests  ')
+      expect(buttons(host).map((button) => button.disabled)).toEqual([false, false])
+
+      // Approve takes no comment: the typed text is not sent with it.
+      buttons(host)[0]?.click()
+      buttons(host)[1]?.click()
+      expect(emitted).toEqual([
+        { interactionId: 'g-1', actionId: 'approve', expectedRevision: 2 },
+        { interactionId: 'g-1', actionId: 'reject', text: 'fix the tests', expectedRevision: 2 },
+      ])
+    })
+
+    it('treats a gate opened before the rules existed as an optional comment', () => {
+      const emitted: ReplyIntent[] = []
+      fixture.componentInstance.reply.subscribe((intent) => emitted.push(intent))
+      const host = render(
+        [replyAction],
+        [],
+        [
+          gate([
+            { id: 'approve', label: 'Approve' },
+            { id: 'reject', label: 'Reject' },
+          ]),
+        ]
+      )
+      expect((host.querySelector('.reply-text') as HTMLInputElement).placeholder).toBe('Comment (optional)')
+      expect(buttons(host).map((button) => button.disabled)).toEqual([false, false])
+
+      buttons(host)[1]?.click()
+
+      expect(emitted).toEqual([{ interactionId: 'g-1', actionId: 'reject', expectedRevision: 2 }])
+    })
+
+    it('shows the submitted work above the buttons, with safe clickable links', () => {
+      const host = render(
+        [replyAction],
+        [],
+        [
+          gate([{ id: 'approve', label: 'Approve' }], {
+            submission: {
+              instructions: 'Check the plan covers the error cases.',
+              items: [
+                {
+                  stepId: 'plan',
+                  summary: 'Plan ready: https://example.com/pull/7 <b>bold</b>',
+                  artifacts: [
+                    { kind: 'notes', content: 'See [the doc](javascript:alert(1)) and [ok](https://example.com/doc)' },
+                  ],
+                },
+              ],
+            },
+          }),
+        ]
+      )
+
+      const panel = host.querySelector('.submission') as HTMLElement
+      expect(panel.textContent).toContain('Check the plan covers the error cases.')
+      expect(panel.textContent).toContain('Plan ready:')
+      // Markup is shown as text, never interpreted.
+      expect(panel.querySelector('b')).toBeNull()
+      expect(panel.textContent).toContain('<b>bold</b>')
+      const links = Array.from(panel.querySelectorAll('a')).map((anchor) => anchor.getAttribute('href'))
+      expect(links).toEqual(['https://example.com/pull/7', 'https://example.com/doc'])
+      expect(Array.from(panel.querySelectorAll('a')).every((anchor) => anchor.rel.includes('noopener'))).toBe(true)
+    })
+
+    it('links each submitted item to the agent case when the case is known', () => {
+      const host = render(
+        [replyAction],
+        [],
+        [
+          gate([{ id: 'approve', label: 'Approve' }], {
+            submission: {
+              items: [
+                { stepId: 'plan', caseId: 'case-plan-1', summary: 'Plan ready', artifacts: [] },
+                { stepId: 'other', summary: 'No case', artifacts: [] },
+              ],
+            },
+          }),
+        ]
+      )
+
+      const links = Array.from(host.querySelectorAll('.submission-case')) as HTMLAnchorElement[]
+      expect(links.length).toBe(1)
+      expect(links[0]?.textContent).toContain('Open Case')
+      expect(links[0]?.getAttribute('href')).toContain('case-plan-1')
+    })
+
+    it('renders the decision being applied as a read-only line after a reload, with no reply card', () => {
+      const host = render(
+        [],
+        [
+          {
+            code: 'PROCESSING_HUMAN_DECISION',
+            label: 'Decision recorded.',
+            stepId: 'review',
+            decision: { actionId: 'reject', actorId: 'alice', decidedAt: '2026-01-01T14:32:00Z', targetStepId: 'plan' },
+          },
+        ],
+        []
+      )
+
+      const line = host.querySelector('.blocker--processing') as HTMLElement
+      expect(line.textContent).toContain('Changes requested by alice')
+      expect(line.textContent).toContain('Sending back to plan...')
+      expect(buttons(host)).toHaveLength(0)
+    })
+
+    it('words an approval and a final rejection differently', () => {
+      const render1 = (decision: NonNullable<WorkflowBlocker['decision']>) =>
+        render([], [{ code: 'PROCESSING_HUMAN_DECISION', label: 'x', stepId: 'review', decision }], []).querySelector(
+          '.blocker--processing'
+        )?.textContent
+      expect(render1({ actionId: 'approve', actorId: 'bob' })).toContain('Approved by bob. Starting next step...')
+      expect(render1({ actionId: 'reject', actorId: 'bob' })).toContain('Rejected by bob. Stopping the run...')
+    })
+  })
+
   it('answers only the selected open agent question with matching reply revision', () => {
     const emitted: unknown[] = []
     fixture.componentInstance.agentQuestionAnswered.subscribe((intent) => emitted.push(intent))

@@ -16,8 +16,9 @@ import { formatElapsed } from './voice-recorder.utils'
 /**
  * VoiceRecorderComponent: presentational recording area of the composer.
  *
- * It takes the place of the textarea while a voice message is recorded: a pulsing dot, the elapsed time and a short
- * hint. While the recording is uploaded and transcribed it shows a spinner and its own line. An error from the recorder
+ * It takes the place of the textarea while a voice message is recorded: a pulsing dot and the elapsed time. The keys
+ * that send and cancel are named by the composer status line. While the recording is uploaded and transcribed it shows
+ * a spinner and its own line. An error from the recorder
  * is one line, whatever the state. Renders nothing when idle without an error.
  *
  * It has no button: the composer's action bar sends (its send button) and cancels (where the mic was).
@@ -38,7 +39,7 @@ export class VoiceRecorderComponent {
   readonly state = input.required<VoiceRecorderState>()
   readonly elapsedMs = input(0)
   readonly error = input<string | null>(null)
-  /** The key that sends the recording, as the host's Enter preference defines it (shown in the hint). */
+  /** The key that sends the recording, as the host's Enter preference defines it. No longer rendered (see the status line). */
   readonly sendKey = input('Enter')
 
   /** A key pressed while the recording bar has the focus. */

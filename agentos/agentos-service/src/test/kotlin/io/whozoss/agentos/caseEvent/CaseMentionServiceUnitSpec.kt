@@ -1,6 +1,5 @@
 package io.whozoss.agentos.caseEvent
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
@@ -21,6 +20,7 @@ import io.whozoss.agentos.sdk.notification.NotificationEventPublisher
 import io.whozoss.agentos.sdk.notification.NotificationPublishReceipt
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import tools.jackson.databind.ObjectMapper
 import java.util.UUID
 
 class CaseMentionServiceUnitSpec :
@@ -91,9 +91,21 @@ class CaseMentionServiceUnitSpec :
         ): CaseMentionService {
             val permissions =
                 mockk<PermissionService> {
-                    every { listUsersWithPermission(EntityType.CASE, caseId.toString(), PermissionRelation.ADMIN) } returns
+                    every {
+                        listUsersWithPermission(
+                            EntityType.CASE,
+                            caseId.toString(),
+                            PermissionRelation.ADMIN,
+                        )
+                    } returns
                         emptyList()
-                    every { listUsersWithPermission(EntityType.CASE, caseId.toString(), PermissionRelation.MEMBER) } returns
+                    every {
+                        listUsersWithPermission(
+                            EntityType.CASE,
+                            caseId.toString(),
+                            PermissionRelation.MEMBER,
+                        )
+                    } returns
                         members.map { it.id.toString() }
                 }
             val users =
@@ -112,7 +124,13 @@ class CaseMentionServiceUnitSpec :
             val cases =
                 mockk<CaseRepository> {
                     every { findByIds(listOf(caseId), any()) } returns
-                        listOf(Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId, title = "Roadmap"))
+                        listOf(
+                            Case(
+                                metadata = EntityMetadata(id = caseId),
+                                namespaceId = namespaceId,
+                                title = "Roadmap",
+                            ),
+                        )
                 }
             return CaseMentionService(permissions, users, publisher, cases, ObjectMapper())
         }
@@ -121,7 +139,12 @@ class CaseMentionServiceUnitSpec :
             val publisher = FakePublisher()
 
             service(listOf(alice, bob), publisher)
-                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("hello @bob, the report is ready")))
+                .notifyMentions(
+                    caseId,
+                    namespaceId,
+                    author,
+                    listOf(MessageContent.Text("hello @bob, the report is ready")),
+                )
 
             val event = publisher.events.single()
             event.typeId shouldBe NotificationIds.CASE_MENTION
@@ -147,7 +170,10 @@ class CaseMentionServiceUnitSpec :
             service.notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@bob first")))
             service.notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@bob second")))
 
-            publisher.events.map { it.idempotencyKey }.toSet().size shouldBe 2
+            publisher.events
+                .map { it.idempotencyKey }
+                .toSet()
+                .size shouldBe 2
         }
 
         "notifies a member named in a comment on a passage, not one named in the quoted passage" {
@@ -169,7 +195,10 @@ class CaseMentionServiceUnitSpec :
                 )
 
             publisher.events.map { it.recipientUserId } shouldBe listOf(bob.id)
-            publisher.events.single().variables["snippet"].asText() shouldBe "@bob can you check?"
+            publisher.events
+                .single()
+                .variables["snippet"]
+                .asText() shouldBe "@bob can you check?"
         }
 
         "never notifies the author of their own message" {

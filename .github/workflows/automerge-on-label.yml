@@ -1,0 +1,77 @@
+name: Automerge workstream PR on label
+
+# Entry point of the automerge opt-in for a PR labelled AFTER its validation went green.
+# The other entry point is the automerge-to-target job of validate.yml, which merges a PR
+# labelled before or during validation. Both converge on
+# .github/scripts/automerge-to-workstream.sh.
+#
+# Why a separate workflow and not a `labeled` trigger in validate.yml: re-running validate.yml on
+# a label event would create `skipped` check runs (validate-ts, validate-jvm, merge-gate) on the
+# same head SHA, and a skipped conclusion counts as green for Factory's PullRequestChecksCapability,
+# which could mask a red check. This workflow therefore defines no job named like a validation job.
+#
+# Fork PRs have no access to RELEASE_PAT: the job-level `if` skips them. We deliberately do NOT
+# use pull_request_target, which would run fork-authored code with full secret access.
+
+on:
+  pull_request:
+    types: [labeled]
+    branches:
+      - 'workstream/**'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  automerge-on-label:
+    runs-on: ubuntu-latest
+    if: |
+      github.event.label.name == 'automerge' &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    # Same group as automerge-to-target in validate.yml: merges into a given workstream branch
+    # are serialised across both entry points. cancel-in-progress: false so a merge in flight
+    # is never interrupted.
+    concurrency:
+      group: workstream-${{ github.base_ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_REF: ${{ github.base_ref }}
+      HEAD_REF: ${{ github.head_ref }}
+    steps:
+      # Only merge when validation of this very head SHA is already green. Otherwise nothing to do
+      # here, and exiting 0 keeps this workflow green:
+      #   - validation still running: its automerge-to-target job reads the live labels after
+      #     merge-gate and will merge;
+      #   - merge-gate red, cancelled or skipped (e.g. validated while draft): the next push or
+      #     the ready_for_review run revalidates the PR.
+      # No `| head` / `| tail` here: bash runs with -eo pipefail.
+      - name: Check merge-gate on the head SHA
+        id: gate
+        run: |
+          GATE=$(gh api "repos/${GH_REPO}/commits/${PR_HEAD_SHA}/check-runs?check_name=merge-gate&filter=all" \
+            --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last | if . == null then "absent" else "\(.status)/\(.conclusion)" end')
+          echo "merge-gate on ${PR_HEAD_SHA}: ${GATE}"
+          if [ "$GATE" = "completed/success" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::merge-gate is '${GATE}' on ${PR_HEAD_SHA}: not merging from the label event. A running validation merges the PR itself once green (it reads the live labels); a failed or skipped validation is rerun by the next push."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.gate.outputs.ready == 'true'
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Merge PR into target branch
+        if: steps.gate.outputs.ready == 'true'
+        run: bash .github/scripts/automerge-to-workstream.sh
