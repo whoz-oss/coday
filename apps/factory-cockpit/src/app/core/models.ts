@@ -1,3 +1,8 @@
+export interface UsageFigures { cost: number; unknownCostCount: number; totalTokens: number; inputTokens: number; outputTokens: number }
+export interface WorkflowUsage extends UsageFigures { removed: boolean; status: string }
+export interface UsageSummary { namespaceId: string; observedAt: string; total: UsageFigures; byWorkflow: Record<string, WorkflowUsage>; unavailableWorkflowIds: string[]; workflowStates: Record<string, { status: string; lifecycle: 'active' | 'removed' }> }
+export type FrozenUsage = ({ kind: 'entry'; usage: WorkflowUsage } | { kind: 'unavailable' }) & { lifecycle: 'active' | 'removed' }
+
 export type SandboxStatus = 'working' | 'idle' | 'failed' | 'blocked' | 'waiting_human' | 'destroyed'
 export type RunStatus = 'running' | 'succeeded' | 'failed' | 'queued'
 export type Tone = 'violet' | 'cyan' | 'amber' | 'green' | 'blue' | 'red' | 'neutral'

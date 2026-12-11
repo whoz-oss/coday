@@ -881,8 +881,12 @@ describe('FactoryStore', () => {
       respond([wait])
       flushOtherReads()
       expect(store.session('wf-1')?.status).toBe('succeeded')
-      for (let i = 0; i < (recovers ? 2 : 15); i += 1) {
-        jest.advanceTimersByTime(4000)
+      FakeEventSource.instances.at(-1)?.emit('workflow-projection-updated', JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1' }))
+      http.expectOne(isWaits).flush({}, { status: 503, statusText: 'Unavailable' })
+      flushOtherReads()
+      http.match((r) => r.url === '/api/factory/workflows').forEach((req) => req.flush({ data: { items: [terminal] } }))
+      for (let i = 1; i < (recovers ? 2 : 15); i += 1) {
+        jest.advanceTimersByTime(Math.min(2000 * 2 ** (i - 1), 60_000))
         http.expectOne(isWaits).flush({}, { status: 503, statusText: 'Unavailable' })
         flushOtherReads()
         expect(store.session('wf-1')?.humanWaits).toEqual([wait])
@@ -893,7 +897,7 @@ describe('FactoryStore', () => {
         flushOtherReads()
         expect(store.session('wf-1')?.humanWaits?.[0]?.state).toBe('interrupted')
       }
-      jest.advanceTimersByTime(8000)
+      jest.advanceTimersByTime(60_000)
       http.expectNone(isWaits)
     } finally {
       store.ngOnDestroy()
@@ -956,10 +960,9 @@ describe('FactoryStore', () => {
     detailRead(null, true)
     expect(store.session('wf-1')?.caseCostsByCaseId).toEqual(caseCosts)
     store.clearSessionSelection('wf-1')
-    store.refreshActiveUsage()
-    const overviewMetrics = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
-    expect(overviewMetrics.request.params.has('includeCaseCosts')).toBe(false)
-    overviewMetrics.flush({ data: { realCost: { cost: 4 } } })
+    store.refresh()
+    flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
     expect(store.session('wf-1')?.caseCostsByCaseId).toEqual(caseCosts)
     detailRead(null, true)
     expect(store.session('wf-1')?.caseCostsByCaseId).toEqual(caseCosts)
@@ -1354,25 +1357,16 @@ describe('FactoryStore', () => {
     expect(store.costs().costUsd).toBeNull()
   })
 
-  it('keeps a lower-bound dashboard total when one of several runs has unavailable analytics', () => {
+  it('keeps a lower-bound dashboard total when a run is absent from the summary', () => {
     flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')])
-    // wf-1 reports a known cost (2.5, 0 unknown, 400 tokens); wf-2 reports no analytics (unavailable, never zero).
+    http.expectOne((r) => r.url === '/api/factory/usage/summary').flush({ data: {
+      namespaceId: 'ns-1', observedAt: '', total: { cost: 2.5, unknownCostCount: 0, totalTokens: 400, inputTokens: 0, outputTokens: 0 },
+      byWorkflow: { 'wf-1': { cost: 2.5, unknownCostCount: 0, totalTokens: 400, inputTokens: 0, outputTokens: 0, status: 'running', removed: false } },
+      unavailableWorkflowIds: ['wf-2'], workflowStates: { 'wf-1': { status: 'running', lifecycle: 'active' }, 'wf-2': { status: 'running', lifecycle: 'active' } },
+    } })
     flushRunEnrichment('wf-1', false)
     flushRunEnrichment('wf-2', false)
-    expect(store.runs().find((run) => run.id === 'wf-1')?.run?.costUsd).toBeNull()
-    store.refreshActiveUsage()
-    http
-      .expectOne((r) => r.url.endsWith('/wf-1/metrics'))
-      .flush({ data: { workflowId: 'wf-1', realCost: { cost: 2.5, unknownCostCount: 0, totalTokens: 400 } } })
-    // refreshActiveUsage also targets wf-2 (running, enriched): answer it as unavailable so no request stays open.
-    http.expectOne((r) => r.url.endsWith('/wf-2/metrics')).flush({ data: { workflowId: 'wf-2' } })
-
-    expect(store.costs()).toMatchObject({
-      costUsd: 2.5,
-      unknownCostCount: 1,
-      totalTokens: 400,
-      unknownTokenCount: 1,
-    })
+    expect(store.costs()).toMatchObject({ costUsd: 2.5, unknownCostCount: 1, totalTokens: 400, unknownTokenCount: 1 })
   })
 
   it('treats a zero-case run (cost 0, tokens 0) as a known zero, not an unavailable one', () => {
@@ -1428,57 +1422,15 @@ describe('FactoryStore', () => {
     http.match((r) => r.url.includes('/wf-1/')).forEach((r) => r.flush({ data: {} }))
   })
 
-  it('refreshes only the metrics of running runs while a namespace is selected, one pass at a time', () => {
-    flushInitialWorkflows([snapshot])
-    flushRunEnrichment('wf-1', false)
-    expect(store.selectedNamespaceId()).toBe('ns-1')
-    expect(store.runs()[0]?.run?.status).toBe('running')
-
-    store.refreshActiveUsage()
-    // A pass still in flight is never duplicated by the next tick.
-    store.refreshActiveUsage()
-    const request = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
-    expect(request.request.params.get('namespaceId')).toBe('ns-1')
-    http.expectNone((r) => r.url.includes('/wf-1/') && !r.url.endsWith('/metrics'))
-    request.flush({
-      data: {
-        workflowId: 'wf-1',
-        realCost: { cost: 2.5, unknownCostCount: 1, totalTokens: 1200, inputTokens: 800, outputTokens: 400 },
-      },
-    })
-
-    expect(store.runs()[0]?.run?.costUsd).toBe(2.5)
-    expect(store.runs()[0]?.run?.unknownCostCount).toBe(1)
-    expect(store.runs()[0]?.run?.tokens).toBe(1200)
-
-    // Once the pass completed, the next one may start.
-    store.refreshActiveUsage()
-    http.expectOne((r) => r.url.endsWith('/wf-1/metrics')).flush({ data: { workflowId: 'wf-1' } })
-  })
-
-  it('keeps the previous usage when a periodic metrics read fails and never refreshes without a namespace', () => {
-    flushInitialWorkflows([snapshot])
-    flushRunEnrichment('wf-1', false)
-    store.refreshActiveUsage()
-    http
-      .expectOne((r) => r.url.endsWith('/wf-1/metrics'))
-      .flush({
-        data: { workflowId: 'wf-1', realCost: { cost: 2.5, unknownCostCount: 0, totalTokens: 700 } },
-      })
-    expect(store.runs()[0]?.run?.costUsd).toBe(2.5)
-
-    store.refreshActiveUsage()
-    http
-      .expectOne((r) => r.url.endsWith('/wf-1/metrics'))
-      .flush({ error: { code: 'BOOM' } }, { status: 500, statusText: 'Server Error' })
-    // The failed read neither fabricates a zero nor drops the last known usage.
-    expect(store.runs()[0]?.run?.costUsd).toBe(2.5)
-    expect(store.runs()[0]?.run?.tokens).toBe(700)
-
-    store.selectNamespace(null)
-    store.refreshActiveUsage()
-    http.expectNone((r) => r.url.endsWith('/metrics'))
-    http.match((r) => r.url === '/api/factory/workflows' || r.url === '/api/agentos/api/namespaces')
+  it('does not periodically refresh metrics when the selected run has no running attempt', () => {
+    jest.useFakeTimers()
+    try {
+      flushInitialWorkflows([snapshot])
+      flushRunEnrichment('wf-1', false)
+      http.match((r) => r.url === '/api/factory/usage/summary').forEach((r) => r.flush({ data: { namespaceId: 'ns-1', byWorkflow: {}, workflowStates: {}, unavailableWorkflowIds: [], total: {}, observedAt: '' } }))
+      jest.advanceTimersByTime(300_000)
+      http.expectNone((r) => r.url.startsWith('/api/factory/'))
+    } finally { jest.useRealTimers() }
   })
 
   it('aggregates the real workflow costs and uncertainty into CostSummary', () => {
@@ -2633,95 +2585,40 @@ describe('FactoryStore', () => {
     expect(store.overviewError()?.code).toBe('BOOM')
   })
 
-  // ---------------------------------------------------------------------------
-  // Removed runs: lifetime usage from AgentOS (Factory refuses /metrics for removed workflows)
-  // ---------------------------------------------------------------------------
-
-  const removedSnapshot = {
-    workflowId: 'wf-removed',
-    namespaceId: 'ns-1',
-    revision: 4,
-    relations: { rootWorkflowId: 'wf-removed', ticket: 'ABC-9' },
-    controllerExecution: { caseId: 'case-ctl' },
-    projection: { schemaVersion: '2', title: 'Removed workflow', status: 'completed', steps: [] },
-  }
-
-  function flushRemovedAttempts(): void {
-    http
-      .expectOne((r) => r.url.endsWith('/wf-removed/attempts'))
-      .flush({
-        data: [
-          { attemptId: 'a-1', stepId: 's', attemptNumber: 1, agentName: 'x', status: 'failed', caseId: 'case-a' },
-          { attemptId: 'a-2', stepId: 's', attemptNumber: 2, agentName: 'x', status: 'completed', caseId: 'case-b' },
-          // Retry sharing the first attempt's case: counted once.
-          { attemptId: 'a-3', stepId: 's', attemptNumber: 3, agentName: 'x', status: 'completed', caseId: 'case-a' },
-        ],
+  it('debounces finish events and freezes the other running workflow', () => {
+    jest.useFakeTimers()
+    try {
+      flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')])
+      const entry = (cost: number, status: string) => ({ cost, unknownCostCount: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0, removed: false, status })
+      const payload = (a: number, b: number, aStatus: string) => ({
+        namespaceId: 'ns-1', observedAt: '', total: { cost: a + b, unknownCostCount: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0 },
+        byWorkflow: { 'wf-1': entry(a, aStatus), 'wf-2': entry(b, 'running') }, unavailableWorkflowIds: [],
+        workflowStates: { 'wf-1': { status: aStatus, lifecycle: 'active' }, 'wf-2': { status: 'running', lifecycle: 'active' } },
       })
-  }
-
-  it('reads the lifetime usage of a removed run once, over its attempt cases only (shared controller excluded)', () => {
-    flushInitialWorkflows([], [removedSnapshot])
-    expect(store.destroyedRuns()[0]?.costUsd).toBeNull()
-
-    store.enrichRemovedRunsUsage()
-    // The metrics endpoint refuses removed workflows: it is never called for them.
-    http.expectNone((r) => r.url.endsWith('/wf-removed/metrics'))
-    flushRemovedAttempts()
-    const usage = http.expectOne((r) => r.url === '/api/agentos/api/usage-records/aggregate/case-trees')
-    // Deduplicated attempt cases; the controller case (a root possibly shared by other Run
-    // fragments) must never be sent, or another workflow's usage would leak into this run.
-    const sent = usage.request.params.get('caseIds')?.split(',').sort()
-    expect(sent).toEqual(['case-a', 'case-b'])
-    expect(sent).not.toContain('case-ctl')
-    usage.flush({
-      cost: 3.5,
-      unknownCostCount: 2,
-      totalTokens: 9000,
-      inputTokens: 6000,
-      outputTokens: 3000,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-      liveTokens: 0,
-    })
-
-    const removed = store.destroyedRuns()[0]
-    expect(removed?.status).toBe('destroyed')
-    expect(removed?.finalCostUsd).toBe(3.5)
-    expect(removed?.run?.costUsd).toBe(3.5)
-    expect(removed?.run?.unknownCostCount).toBe(2)
-    expect(removed?.run?.tokens).toBe(9000)
-
-    // Attempted once only: a later pass never re-reads, and a reload keeps the value.
-    store.enrichRemovedRunsUsage()
-    http.expectNone((r) => r.url.includes('/wf-removed/') || r.url.includes('usage-records'))
-    store.refresh()
-    flushInitialWorkflows([], [removedSnapshot])
-    expect(store.destroyedRuns()[0]?.run?.costUsd).toBe(3.5)
-    expect(store.destroyedRuns()[0]?.run?.unknownCostCount).toBe(2)
-    expect(store.destroyedRuns()[0]?.unknownCostCount).toBe(2)
+      http.expectOne((r) => r.url === '/api/factory/usage/summary').flush({ data: payload(1, 2, 'running') })
+      flushRunEnrichment('wf-1', false)
+      flushRunEnrichment('wf-2', false)
+      const source = FakeEventSource.instances.at(-1)!
+      for (let i = 0; i < 3; i++) source.emit('workflow-run-finished', JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1', status: 'completed' }))
+      jest.advanceTimersByTime(2000)
+      http.expectOne((r) => r.url === '/api/factory/usage/summary').flush({ data: payload(4, 8, 'completed') })
+      expect(store.costs().costUsd).toBe(6)
+      expect(store.runs().find((run) => run.id === 'wf-2')?.costUsd).toBe(2)
+      http.expectNone((r) => r.url === '/api/factory/usage/summary')
+    } finally { jest.useRealTimers() }
   })
 
-  it('leaves a removed run unavailable (never zero) when the usage read fails or no attempt case exists, even with a controller case', () => {
-    // Controller case present but no durable attempt: it must NOT be used as a fallback.
-    const withoutAttempts = { ...removedSnapshot, workflowId: 'wf-nocase' }
-    flushInitialWorkflows([], [removedSnapshot, withoutAttempts])
-
-    store.enrichRemovedRunsUsage()
-    flushRemovedAttempts()
-    http.expectOne((r) => r.url.endsWith('/wf-nocase/attempts')).flush({ data: [] })
-    http
-      .expectOne((r) => r.url === '/api/agentos/api/usage-records/aggregate/case-trees')
-      .flush({ error: { code: 'BOOM' } }, { status: 500, statusText: 'Server Error' })
-    http.expectNone((r) => r.url === '/api/agentos/api/usage-records/aggregate/case-trees')
-
-    for (const run of store.destroyedRuns()) {
-      expect(run.run?.costUsd).toBeNull()
-      expect(run.finalCostUsd).toBeUndefined()
-      expect(run.tokens).toBeNull()
-    }
-    // A failed read is not retried in a loop.
-    store.enrichRemovedRunsUsage()
-    http.expectNone((r) => r.url.includes('/attempts') || r.url.includes('usage-records'))
+  it('overlays removed runs from the namespace summary even when hidden', () => {
+    const removed = { ...snapshot, workflowId: 'wf-removed', projection: { ...snapshot.projection, status: 'completed' } }
+    flushInitialWorkflows([], [removed])
+    http.expectOne((r) => r.url === '/api/factory/usage/summary').flush({ data: {
+      namespaceId: 'ns-1', observedAt: '', total: { cost: 3.5, unknownCostCount: 0, totalTokens: 90, inputTokens: 0, outputTokens: 0 },
+      byWorkflow: { 'wf-removed': { cost: 3.5, unknownCostCount: 0, totalTokens: 90, inputTokens: 0, outputTokens: 0, removed: true, status: 'completed' } },
+      unavailableWorkflowIds: [], workflowStates: { 'wf-removed': { status: 'completed', lifecycle: 'removed' } },
+    } })
+    expect(store.destroyedRuns()[0]?.costUsd).toBe(3.5)
+    expect(store.costs().costUsd).toBe(3.5)
+    expect(store.visibleRuns()).toHaveLength(0)
   })
 
   // ---------------------------------------------------------------------------

@@ -1,3 +1,5 @@
+import { TestBed } from '@angular/core/testing'
+import { ClockService } from '../../core/clock.service'
 import {
   DurationPipe,
   RelativeTimePipe,
@@ -115,11 +117,20 @@ describe('formatRelativeAge', () => {
 })
 
 describe('RelativeTimePipe', () => {
-  const pipe = new RelativeTimePipe()
-
   it('formats against the current time and tolerates an absent date', () => {
+    const pipe = TestBed.runInInjectionContext(() => new RelativeTimePipe())
     expect(pipe.transform(new Date(Date.now() - 5 * 60_000).toISOString())).toBe('5 min')
     expect(pipe.transform(undefined)).toBe('')
     expect(pipe.transform(null)).toBe('')
+  })
+
+  it('uses the clock signal when the minute changes', () => {
+    const pipe = TestBed.runInInjectionContext(() => new RelativeTimePipe())
+    const clock = TestBed.inject(ClockService)
+    const now = Date.now()
+    clock.now.set(now)
+    expect(pipe.transform(new Date(now).toISOString())).toBe('just now')
+    clock.now.set(now + 60_000)
+    expect(pipe.transform(new Date(now).toISOString())).toBe('1 min')
   })
 })

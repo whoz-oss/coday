@@ -1,4 +1,4 @@
-import { CostSummary, FactoryRun } from './models'
+import { CostSummary, FactoryRun, FrozenUsage } from './models'
 
 /** The cost and token figures of one run, as shown on a cost surface. Null means unavailable, never zero. */
 export interface RunCostFigures {
@@ -8,6 +8,13 @@ export interface RunCostFigures {
   unknownCostCount: number | null
   /** Run total tokens, null when unavailable. */
   tokens: number | null
+}
+
+export const UNAVAILABLE_FIGURES: RunCostFigures = { cost: null, unknownCostCount: null, tokens: null }
+
+export function figuresFromSummary(run: FactoryRun, displayed: ReadonlyMap<string, ReadonlyMap<string, FrozenUsage>>): RunCostFigures {
+  const state = run.namespaceId ? displayed.get(run.namespaceId)?.get(run.id) : undefined
+  return state?.kind === 'entry' ? { cost: state.usage.cost, unknownCostCount: state.usage.unknownCostCount, tokens: state.usage.totalTokens } : UNAVAILABLE_FIGURES
 }
 
 /** Completeness-aware totals of a set of runs, shared by every cost surface of the cockpit. */

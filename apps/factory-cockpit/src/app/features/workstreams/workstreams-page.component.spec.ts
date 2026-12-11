@@ -436,7 +436,7 @@ describe('WorkstreamsPageComponent', () => {
 
       store.showDestroyed.set(true)
       await settle()
-      expect(store.enrichRemovedRunsUsage).toHaveBeenCalled()
+      expect(store.enrichRemovedRunsUsage).not.toHaveBeenCalled()
       expect(host.querySelector('[data-workstreams-kpi-scope]')?.textContent).toContain('destroyed runs included')
       expect(chipLabels(host)).toContain('Destroyed \u00b7 1')
       expect(chipLabels(host)).toContain('Running \u00b7 1')
