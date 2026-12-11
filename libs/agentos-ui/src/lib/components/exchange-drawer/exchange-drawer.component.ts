@@ -495,7 +495,11 @@ export class ExchangeDrawerComponent {
     )
   )
 
-  private sectionMenuItems(canWrite: boolean, hasContent: boolean): KebabMenuItem[] {
+  private sectionMenuItems(
+    prefix: 'case' | 'namespace' | 'project',
+    canWrite: boolean,
+    hasContent: boolean
+  ): KebabMenuItem[] {
     const items: KebabMenuItem[] = []
     if (canWrite) {
       items.push({
