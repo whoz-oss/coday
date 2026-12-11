@@ -1,13 +1,16 @@
 package io.whozoss.agentos.casePlugin
 
+import io.whozoss.agentos.caseFlow.CaseContinuationService
 import io.whozoss.agentos.sdk.tool.ToolPlugin
+import io.whozoss.agentos.user.UserService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Lazy
 
 /**
  * Spring configuration for the CASE internal integration ([CaseToolPlugin]: `ReadCase`,
  * `FreeCaseStarter`, `FreeCaseStarterForUser`, `ShareCase`, `ClearContext`, `CompactContext`, `CurrentCase`,
- * `GetCase`, `ListCases` and `SearchCases`).
+ * `GetCase`, `ListCases`, `SearchCases` and `ContinueInNewCase`).
  * The two context tools and `CurrentCase` are stateless and need no service.
  *
  * Declared in a dedicated `@Configuration` class (mirroring
@@ -26,6 +29,9 @@ import org.springframework.context.annotation.Configuration
  *   `CaseService`.
  * - [CaseHistoryService]: the past cases (`ListCases`, `SearchCases`). Like [CaseToolService], it injects
  *   repositories and services rather than `CaseService`.
+ * - [CaseContinuationService]: the continuation (`ContinueInNewCase`). It depends on `CaseService`, so it is injected
+ *   `@Lazy` here, as [CaseStarterService] does with `CaseService`, to avoid closing the
+ *   `CaseService -> AgentService -> ToolRegistryService -> plugins` cycle.
  */
 @Configuration
 class CasePluginConfiguration(
@@ -33,6 +39,8 @@ class CasePluginConfiguration(
     private val caseStarterService: CaseStarterService,
     private val caseSharingService: CaseSharingService,
     private val caseHistoryService: CaseHistoryService,
+    @Lazy private val caseContinuationService: CaseContinuationService,
+    private val userService: UserService,
 ) {
     @Bean
     fun caseToolPlugin(): ToolPlugin =
@@ -42,5 +50,7 @@ class CasePluginConfiguration(
             caseSharingService = caseSharingService,
             caseHistoryService = caseHistoryService,
             caseToolService = caseToolService,
+            caseContinuationService = caseContinuationService,
+            userService = userService,
         )
 }

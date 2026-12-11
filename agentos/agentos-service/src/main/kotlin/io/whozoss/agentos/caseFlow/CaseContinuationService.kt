@@ -36,10 +36,14 @@ import java.nio.file.Path
 import java.time.Clock
 import java.util.UUID
 
-/** The case a continuation produced, and whether this call created it (false: a replay found it). */
+/**
+ * The case a continuation produced, and whether this call created it (false: a replay found it).
+ * [copiedFiles] is the number of files this call copied to it: 0 for a replay and without `includeFiles`.
+ */
 data class ContinuedCase(
     val case: Case,
     val created: Boolean,
+    val copiedFiles: Int = 0,
 )
 
 /**
@@ -51,8 +55,8 @@ data class ContinuedCase(
  * namespace answers. The source is only read: its events, status, files and members are never touched, and its
  * runtime is never rehydrated (a running source is read as persisted).
  *
- * Every refusal happens before anything is written: a guest of the source, an unknown target namespace, a
- * caller who cannot read the target, a requested id used by another case. Then the case is created, the caller
+ * Every refusal happens before anything is written: a guest of the source, a caller without WRITE on the
+ * source, an unknown target namespace, a caller who cannot read the target, a requested id used by another case. Then the case is created, the caller
  * is given ADMIN on it (mandatory: they must be able to open what they asked for), the transcript is written and
  * the handoff message is sent. A failure of any of these soft-deletes the new case and is rethrown, as
  * `CaseStarterService` does.
@@ -70,8 +74,9 @@ data class ContinuedCase(
  * shows, an unusable Git workspace, the size) is checked before the case is created. The copy is written to the case
  * root of the new case, like the transcript, which then lists what was actually copied.
  *
- * The caller's write access to the source is checked by the controller (`@PreAuthorize`); this service owns the
- * rules about the target.
+ * The service checks the caller's WRITE access to the source itself, so that the REST endpoint and the
+ * `ContinueInNewCase` tool enforce the same rule; the `@PreAuthorize` of the controller stays as a second barrier.
+ * It also owns the rules about the target.
  */
 @Service
 class CaseContinuationService(
@@ -92,8 +97,8 @@ class CaseContinuationService(
      * @param requestedCaseId id the new case must have, to make the call idempotent; random when null
      * @param includeFiles whether the files of the source case are copied to the new one; ignored by a replay
      * @throws ResourceNotFoundException the source or the target namespace does not exist
-     * @throws AccessDeniedException the caller is a guest of the source, cannot read the target namespace, or cannot
-     *   read the case that owns the files of the source
+     * @throws AccessDeniedException the caller is a guest of the source, has no WRITE access to it, cannot read the
+     *   target namespace, or cannot read the case that owns the files of the source
      * @throws ConflictException [requestedCaseId] designates another case, or the files of the source are not
      *   available right now
      * @throws UnprocessableEntityException the files to copy exceed [MAX_COPIED_BYTES]
@@ -108,6 +113,9 @@ class CaseContinuationService(
         val source = caseService.findById(sourceCaseId) ?: throw ResourceNotFoundException("Case not found: $sourceCaseId")
         if (caseGuestPolicy.isGuest(caller.id, source.id)) {
             throw AccessDeniedException("A guest cannot continue a case elsewhere")
+        }
+        if (!permissionService.hasPermission(caller.id.toString(), EntityType.CASE, source.id.toString(), Action.WRITE)) {
+            throw AccessDeniedException("No write access to the case ${source.id}")
         }
         val target =
             namespaceService.findById(targetNamespaceId)
@@ -169,16 +177,58 @@ class CaseContinuationService(
         val filesPlan = if (includeFiles) planFiles(source, caller) else null
 
         val continued = insert(source, target, requestedCaseId, caller)
-        if (continued.created) {
-            val copied = populate(continued.case, source, caller, transcriptSource, events, filesPlan, link)
-            caseListUpdateBroadcaster.publishCaseCreated(target.id)
-            logger.info {
-                "[CaseContinuation] user ${caller.id} continued case ${source.id} (ns ${source.namespaceId}) " +
-                    "as ${continued.case.id} in ns ${target.id}, includeFiles=$includeFiles, " +
-                    "${copied.size} file(s) copied, ${filesPlan?.totalBytes ?: 0} byte(s)"
+        return when {
+            continued.created -> {
+                val copied = populate(continued.case, source, caller, transcriptSource, events, filesPlan, link)
+                caseListUpdateBroadcaster.publishCaseCreated(target.id)
+                logger.info {
+                    "[CaseContinuation] user ${caller.id} continued case ${source.id} (ns ${source.namespaceId}) " +
+                        "as ${continued.case.id} in ns ${target.id}, includeFiles=$includeFiles, " +
+                        "${copied.size} file(s) copied, ${filesPlan?.totalBytes ?: 0} byte(s)"
+                }
+                continued.copy(copiedFiles = copied.size)
             }
+            else -> continued
         }
-        return continued
+    }
+
+    /**
+     * Whether [caseId] runs the turn answering a handoff message: its top-level case (the parent chain is walked up,
+     * removed cases included) is a continuation whose effective conversation holds no user message other than the
+     * handoff. A later user message ends it, so the user can continue again from the second turn on. Answers to a
+     * question do not count.
+     */
+    fun isAnsweringHandoff(caseId: UUID): Boolean {
+        val top =
+            caseService.findById(caseId, withRemoved = true)?.let { first ->
+                generateSequence(first) { case ->
+                    case.parentCaseId?.let { parentId -> caseService.findById(parentId, withRemoved = true) }
+                }.last()
+            }
+        return when {
+            top == null || top.continuedFromCaseId == null -> false
+            else ->
+                caseEventService
+                    .findByParent(top.id)
+                    .effectiveConversation()
+                    .count { it is MessageEvent && it.actor.role == ActorRole.USER } <= 1
+        }
+    }
+
+    /**
+     * The namespaces [caller] can continue a case in, by name (case-insensitive): every namespace for a super-admin,
+     * the ones they can read otherwise.
+     */
+    fun readableNamespaces(caller: User): List<Namespace> {
+        val namespaces =
+            when {
+                caller.isAdmin -> namespaceService.findAll()
+                else ->
+                    namespaceService
+                        .findIdsVisibleTo(caller.id.toString(), Action.READ)
+                        .let { ids -> if (ids.isEmpty()) emptyList() else namespaceService.findByIds(ids) }
+            }
+        return namespaces.filter { !it.metadata.removed }.sortedBy { it.name.lowercase() }
     }
 
     /** The files of the source to copy, and where they are. */
@@ -365,7 +415,9 @@ class CaseContinuationService(
         private const val MAX_TITLE_LENGTH = 80
         private const val MEBIBYTE = 1024L * 1024L
         private const val PREVIOUS_TRANSCRIPT = "previous-transcript.md"
-        private const val FILES_UNAVAILABLE_MESSAGE =
+
+        /** Message of the [ConflictException] raised when the files of the source cannot be read right now. */
+        const val FILES_UNAVAILABLE_MESSAGE =
             "The files of this case are not available right now. Retry, or continue without the files."
 
         /** The most the files of a case may total to be copied: 50 MiB. Above it the call is refused (422). */

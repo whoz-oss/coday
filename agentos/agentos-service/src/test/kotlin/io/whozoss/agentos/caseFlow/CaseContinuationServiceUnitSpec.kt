@@ -851,12 +851,195 @@ class CaseContinuationServiceUnitSpec :
             every { flaky.copyFile(any(), "gone.txt", any(), any()) } throws java.nio.file.NoSuchFileException("gone.txt")
             val service = f.newService(flaky)
 
-            service.continueCase(f.source.id, targetNamespace.id, null, true, caller)
+            val result = service.continueCase(f.source.id, targetNamespace.id, null, true, caller)
 
             val case = f.created.single()
             val transcript = f.transcriptOf(case)
             transcript shouldContain "- `a.txt`"
             transcript shouldNotContain "gone.txt"
             f.deleted shouldBe emptyList()
+            result.copiedFiles shouldBe 1
+        }
+
+        // -------------------------------------------------------------------------
+        // WRITE on the source, owned by the service
+        // -------------------------------------------------------------------------
+
+        "a caller without WRITE on the source is refused, and nothing is created" {
+            val f = Fixture()
+            f.casePermission(f.source.id, Action.WRITE, false)
+            f.sourceFile("a.txt")
+
+            val failure = shouldThrow<AccessDeniedException> { f.continueCase(includeFiles = true) }
+
+            failure.message shouldContain "No write access"
+            f.created shouldBe emptyList()
+            f.sent shouldBe emptyList()
+            verify(exactly = 0) { f.permissionService.grantPermission(any(), any(), any(), any()) }
+            verify(exactly = 0) { f.broadcaster.publishCaseCreated(any()) }
+        }
+
+        "a guest is refused as a guest, before the WRITE check" {
+            val f = Fixture()
+            f.guests += caller.id
+            f.casePermission(f.source.id, Action.WRITE, false)
+
+            shouldThrow<AccessDeniedException> { f.continueCase() }.message shouldContain "guest"
+
+            f.created shouldBe emptyList()
+        }
+
+        "the WRITE refusal comes before the target is looked up" {
+            val f = Fixture()
+            f.casePermission(f.source.id, Action.WRITE, false)
+
+            shouldThrow<AccessDeniedException> { f.continueCase(target = UUID.randomUUID()) }
+        }
+
+        // -------------------------------------------------------------------------
+        // copiedFiles
+        // -------------------------------------------------------------------------
+
+        "copiedFiles is the number of files copied when the case is created" {
+            val f = Fixture()
+            f.sourceFile("a.txt")
+            f.sourceFile("docs/b.md")
+            f.sourceFile("repo/c.kt")
+
+            f.continueCase(includeFiles = true).copiedFiles shouldBe 2
+        }
+
+        "copiedFiles is 0 without includeFiles" {
+            val f = Fixture()
+            f.sourceFile("a.txt")
+
+            f.continueCase(includeFiles = false).copiedFiles shouldBe 0
+        }
+
+        "copiedFiles is 0 on a replay" {
+            val f = Fixture()
+            f.sourceFile("a.txt")
+            val requested = UUID.randomUUID()
+            f.continueCase(requested = requested, includeFiles = true).copiedFiles shouldBe 1
+
+            val replay = f.continueCase(requested = requested, includeFiles = true)
+
+            replay.created shouldBe false
+            replay.copiedFiles shouldBe 0
+        }
+
+        // -------------------------------------------------------------------------
+        // isAnsweringHandoff
+        // -------------------------------------------------------------------------
+
+        "a case that is not a continuation is not answering a handoff" {
+            val f = Fixture()
+            f.events = listOf(f.message(author, "hello"))
+
+            f.service.isAnsweringHandoff(f.source.id) shouldBe false
+        }
+
+        "an unknown case is not answering a handoff" {
+            val f = Fixture()
+
+            f.service.isAnsweringHandoff(UUID.randomUUID()) shouldBe false
+        }
+
+        "a continuation with only its handoff message, and agent messages, is answering a handoff" {
+            val f = Fixture()
+            val continuation = Case(namespaceId = targetNamespace.id, continuedFromCaseId = f.source.id)
+            f.cases[continuation.id] = continuation
+            f.events = listOf(f.message(author, "handoff"), f.message(agent, "summary"))
+
+            f.service.isAnsweringHandoff(continuation.id) shouldBe true
+        }
+
+        "a continuation is no longer answering a handoff once a second user message exists" {
+            val f = Fixture()
+            val continuation = Case(namespaceId = targetNamespace.id, continuedFromCaseId = f.source.id)
+            f.cases[continuation.id] = continuation
+            f.events = listOf(f.message(author, "handoff"), f.message(agent, "summary"), f.message(author, "next"))
+
+            f.service.isAnsweringHandoff(continuation.id) shouldBe false
+        }
+
+        "a sub-case answers a handoff when its top-level case is such a continuation" {
+            val f = Fixture()
+            val continuation = Case(namespaceId = targetNamespace.id, continuedFromCaseId = f.source.id)
+            val child = Case(namespaceId = targetNamespace.id, parentCaseId = continuation.id)
+            val grandChild = Case(namespaceId = targetNamespace.id, parentCaseId = child.id)
+            f.cases[continuation.id] = continuation
+            f.cases[child.id] = child
+            f.cases[grandChild.id] = grandChild
+            f.events = listOf(f.message(author, "handoff"))
+
+            f.service.isAnsweringHandoff(grandChild.id) shouldBe true
+        }
+
+        "a removed parent is still walked up to the continuation" {
+            val f = Fixture()
+            val continuation =
+                Case(metadata = EntityMetadata(removed = true), namespaceId = targetNamespace.id, continuedFromCaseId = f.source.id)
+            val child = Case(namespaceId = targetNamespace.id, parentCaseId = continuation.id)
+            f.cases[continuation.id] = continuation
+            f.cases[child.id] = child
+            f.events = listOf(f.message(author, "handoff"))
+
+            f.service.isAnsweringHandoff(child.id) shouldBe true
+        }
+
+        "a re-run of the handoff message still counts as one user message" {
+            val f = Fixture()
+            val continuation = Case(namespaceId = targetNamespace.id, continuedFromCaseId = f.source.id)
+            f.cases[continuation.id] = continuation
+            val handoff = f.message(author, "handoff")
+            f.events = listOf(handoff, f.message(agent, "summary"), f.message(author, "handoff again", rerunOf = handoff.id))
+
+            f.service.isAnsweringHandoff(continuation.id) shouldBe true
+        }
+
+        // -------------------------------------------------------------------------
+        // readableNamespaces
+        // -------------------------------------------------------------------------
+
+        "a super-admin can continue in every namespace, sorted by name" {
+            val f = Fixture()
+            val admin = caller.copy(isAdmin = true)
+            every { f.namespaceService.findAll() } returns listOf(sourceNamespace, targetNamespace)
+
+            f.service.readableNamespaces(admin).map { it.name } shouldBe listOf("Finance", "Personal")
+
+            verify(exactly = 0) { f.namespaceService.findIdsVisibleTo(any(), any()) }
+        }
+
+        "a member can continue only in the namespaces they can read, sorted by name ignoring the case" {
+            val f = Fixture()
+            val lower = Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "alpha")
+            every { f.namespaceService.findIdsVisibleTo(caller.id.toString(), Action.READ) } returns
+                listOf(targetNamespace.id, lower.id)
+            every { f.namespaceService.findByIds(listOf(targetNamespace.id, lower.id), any()) } returns
+                listOf(targetNamespace, lower)
+
+            f.service.readableNamespaces(caller).map { it.name } shouldBe listOf("alpha", "Personal")
+
+            verify(exactly = 0) { f.namespaceService.findAll() }
+        }
+
+        "a caller who reads no namespace gets an empty list, without reading any" {
+            val f = Fixture()
+            every { f.namespaceService.findIdsVisibleTo(caller.id.toString(), Action.READ) } returns emptyList()
+
+            f.service.readableNamespaces(caller) shouldBe emptyList()
+
+            verify(exactly = 0) { f.namespaceService.findByIds(any(), any()) }
+        }
+
+        "a removed namespace is not readable" {
+            val f = Fixture()
+            val gone = Namespace(metadata = EntityMetadata(removed = true), name = "Gone")
+            every { f.namespaceService.findIdsVisibleTo(caller.id.toString(), Action.READ) } returns listOf(gone.id)
+            every { f.namespaceService.findByIds(any(), any()) } returns listOf(gone)
+
+            f.service.readableNamespaces(caller) shouldBe emptyList()
         }
     })

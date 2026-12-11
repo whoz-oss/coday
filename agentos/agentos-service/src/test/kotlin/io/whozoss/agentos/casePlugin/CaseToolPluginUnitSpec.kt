@@ -8,10 +8,12 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.collections.shouldContain
 import io.mockk.mockk
+import io.whozoss.agentos.caseFlow.CaseContinuationService
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
+import io.whozoss.agentos.user.UserService
 import java.util.UUID
 
 class CaseToolPluginUnitSpec :
@@ -23,10 +25,12 @@ class CaseToolPluginUnitSpec :
         val sharingService = mockk<CaseSharingService>()
         val historyService = mockk<CaseHistoryService>()
         val toolService = mockk<CaseToolService>()
+        val continuationService = mockk<CaseContinuationService>()
+        val userService = mockk<UserService>()
         val mapper = jacksonObjectMapper()
 
         fun plugin(loader: (UUID, UUID, UUID?) -> List<CaseEvent>? = noopLoader) =
-            CaseToolPlugin(loader, starterService, sharingService, historyService, toolService)
+            CaseToolPlugin(loader, starterService, sharingService, historyService, toolService, continuationService, userService)
 
         /** Anonymous context: no user, no case events. What a ReadCase caller without identity looks like. */
         fun context() =
@@ -71,10 +75,10 @@ class CaseToolPluginUnitSpec :
             plugin().integrationType shouldBe "CASE"
         }
 
-        "provides the ten tools, ReadCase, the two starters, ShareCase, ClearContext, CompactContext, CurrentCase, GetCase, ListCases and SearchCases, when context is provided" {
+        "provides the eleven tools, ReadCase, the two starters, ShareCase, ClearContext, CompactContext, CurrentCase, GetCase, ListCases, SearchCases and ContinueInNewCase, when context is provided" {
             val tools = plugin().provideTools(config = null, context = context())
 
-            tools shouldHaveSize 10
+            tools shouldHaveSize 11
             tools.readCase()
             tools.starter()
             tools.starterForUser()
@@ -85,6 +89,7 @@ class CaseToolPluginUnitSpec :
             tools.filterIsInstance<GetCaseTool>().single()
             tools.filterIsInstance<ListCasesTool>().single()
             tools.filterIsInstance<SearchCasesTool>().single()
+            tools.filterIsInstance<ContinueInNewCaseTool>().single()
         }
 
         "the configSchema declares the read and the start parameters, and refuses anything else" {
@@ -110,7 +115,7 @@ class CaseToolPluginUnitSpec :
         "defaults includesTechnicalEvents to true when config has no 'includesTechnicalEvents' key" {
             val config = mapper.readTree("{\"someOtherKey\": 42}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 10
+            tools shouldHaveSize 11
         }
 
         // -------------------------------------------------------------------------
@@ -122,7 +127,7 @@ class CaseToolPluginUnitSpec :
             // here we only verify that the plugin reads the config value without breaking the tool set.
             val config = mapper.readTree("{\"includesTechnicalEvents\": false}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 10
+            tools shouldHaveSize 11
             // The flag value is tested in ReadCaseToolUnitSpec and CaseTranscriptFormatterUnitSpec.
             tools.readCase()
         }
@@ -130,7 +135,7 @@ class CaseToolPluginUnitSpec :
         "propagates includesTechnicalEvents=true from config" {
             val config = mapper.readTree("{\"includesTechnicalEvents\": true}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 10
+            tools shouldHaveSize 11
             tools.readCase()
         }
 
@@ -154,6 +159,7 @@ class CaseToolPluginUnitSpec :
             tools.map { it.name } shouldContain "CASE_prod__GetCase"
             tools.map { it.name } shouldContain "CASE_prod__ListCases"
             tools.map { it.name } shouldContain "CASE_prod__SearchCases"
+            tools.map { it.name } shouldContain "CASE_prod__ContinueInNewCase"
         }
 
         "uses default tool names when configName is null" {
@@ -170,6 +176,7 @@ class CaseToolPluginUnitSpec :
                     "GetCase",
                     "ListCases",
                     "SearchCases",
+                    "ContinueInNewCase",
                 )
         }
 
