@@ -141,9 +141,12 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
         { provide: PromptStateService, useValue: { listEffective: jest.fn().mockReturnValue(of([])) } },
         // ngOnInit loads the models for the /model command: without this mock the real API client runs on the
         // bare Configuration above and throws (selectHeaderAccept is not a function).
-                {
+        {
           provide: AiModelStateService,
-          useValue: { listAvailable: jest.fn().mockReturnValue(of([])), listProvidersOf: jest.fn().mockReturnValue(of([])) },
+          useValue: {
+            listAvailable: jest.fn().mockReturnValue(of([])),
+            listProvidersOf: jest.fn().mockReturnValue(of([])),
+          },
         },
         // ngOnInit reads who the case is shared with, which decides the team chat: a case on its own here.
         { provide: CaseMemberStateService, useValue: { listMembers: jest.fn().mockReturnValue(of([])) } },

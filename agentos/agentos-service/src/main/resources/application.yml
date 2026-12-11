@@ -105,6 +105,55 @@ management:
 # datadog/agent:latest
 
 agentos:
+  # Compatibility preserves unbound legacy settings; configured endpoint policies still apply to aliases.
+  connections:
+    mode: ${AGENTOS_CONNECTIONS_MODE:COMPATIBILITY}
+    policies:
+      google-workspace:
+        allowed-auth-types: [OAUTH_REGISTERED]
+        authorization-urls: ["https://accounts.google.com/o/oauth2/v2/auth"]
+        token-urls: ["https://oauth2.googleapis.com/token"]
+        allowed-integration-types: [GOOGLE_WORKSPACE]
+        # Any Auth Setting with an endpoint on these domains (or a subdomain) is governed by this policy, whatever its name
+        # and the mode. One provider, one policy: extend this one rather than adding a second Google policy (refused at startup).
+        provider-domains: [google.com, googleapis.com]
+        # The only place the Google scopes and origin are written: the plugin reads them from the host, per service.
+        # A scope listed here is allowed; the Auth Setting bound to the integration can only narrow it, and a
+        # service is offered to the agent only when the setting requests all of its scopes.
+        # The policy allows read and write services. An Auth Setting that requests only the read-only scopes never
+        # receives the write ones, so a read-only integration stays read-only.
+        # GMAIL_DRAFTS needs gmail.compose, which also lets an application SEND mail at Google's side: the plugin has
+        # no send route, but bind an Auth Setting requesting it only to agents with no other network access (HTTP_API,
+        # MCP, BASH...), and use a separate Auth Setting from the read-only one.
+        # DRIVE_WRITE needs drive.file: Google lets it create files and change only the files this application created,
+        # never a file written by a person; the plugin narrows it to the writable drives and to the files the same
+        # integration uploaded. Bind it with drive.readonly in an Auth Setting of its own (e.g. GOOGLE_DRIVE_RW).
+        service-scopes:
+          DRIVE: ["https://www.googleapis.com/auth/drive.readonly"]
+          CALENDAR: ["https://www.googleapis.com/auth/calendar.readonly"]
+          GMAIL: ["https://www.googleapis.com/auth/gmail.readonly"]
+          GMAIL_DRAFTS: ["https://www.googleapis.com/auth/gmail.compose"]
+          CALENDAR_WRITE: ["https://www.googleapis.com/auth/calendar.events"]
+          DRIVE_WRITE: ["https://www.googleapis.com/auth/drive.file"]
+        resource-origins:
+          - "https://www.googleapis.com"
+        # Google Workspace MCP servers, one endpoint per service: a service listed here is called through its MCP server
+        # (the /mcp/v1self endpoints: no approval by a person, so lists leave out what Google would ask a person to approve),
+        # the others through the REST APIs of resource-origins.
+        # Requires, in the Google Cloud project of the OAuth client: the MCP services enabled (drivemcp, calendarmcp,
+        # gmailmcp) and the client marked "Use this client for an AI-powered agent" (otherwise HTTP 401).
+        # Every service goes through MCP but DRIVE_WRITE and CALENDAR_WRITE. DRIVE_WRITE has no MCP route: the Drive MCP
+        # server cannot mark nor tell the files an integration uploaded, which is what lets drive_update change only those
+        # files. CALENDAR_WRITE stays on REST for now: the Calendar MCP server asks a person to approve create_event
+        # (MCP -32021, form elicitation, which the plugin does not implement) unless the Google Admin console allows it
+        # (Agents > Agent access management > User review for external agents > Internal collaboration: Allow).
+        # To move it to MCP once that is decided: CALENDAR_WRITE: "https://calendarmcp.googleapis.com/mcp/v1self".
+        # gmailDrafts.connectedAccountDomains reads the address of the account from the Gmail REST profile (gmail.compose).
+        service-endpoints:
+          DRIVE: "https://drivemcp.googleapis.com/mcp/v1self"
+          CALENDAR: "https://calendarmcp.googleapis.com/mcp/v1self"
+          GMAIL: "https://gmailmcp.googleapis.com/mcp/v1self"
+          GMAIL_DRAFTS: "https://gmailmcp.googleapis.com/mcp/v1self"
   usage:
     # LLM usage accounting, analytical records and the run-cost guard (the live usage panel of a case, the
     # run-cost threshold and its confirmation). Enabled by default in every profile, including Whoz.
@@ -206,7 +255,7 @@ agentos:
   # and a KTLINT overlay could point projectDirectory at / to rewrite any Kotlin file the service can write. Platform and namespace-shared
   # configs are unaffected. Setting the list replaces the default entirely.
   # Override with env var: AGENTOS_INTEGRATIONS_USER_SCOPE_DENIED_TYPES
-  # user-scope-denied-types: HTTP_API,MCP_STDIO,MCP_HTTP,GIT,BASH,GRADLE,KTLINT
+  # user-scope-denied-types: HTTP_API,MCP_STDIO,MCP_HTTP,GIT,BASH,GRADLE,KTLINT,GOOGLE_WORKSPACE
   # Comma-separated integration types that may set autoGrant, i.e. be handed to every agent within
   # a config's scope without any agent naming it. At platform scope that is every agent of the
   # environment at once, so the list starts closed and setting it replaces the default entirely.
@@ -479,6 +528,9 @@ springdoc:
 logging:
   level:
     root: INFO
+    # The audit trail of governed connections (see AuditLog). Pinned, so that lowering the root level
+    # or the io.whozoss.agentos one never silences it.
+    AUDIT: INFO
     # INFO: some DEBUG lines of the tree carry prompts and tool payloads. For a debugging session, activate
     # the 'debug' profile (application-debug.yml), which raises it to DEBUG.
     io.whozoss.agentos: INFO

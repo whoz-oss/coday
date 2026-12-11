@@ -332,13 +332,8 @@ class AgentServiceImpl(
                         val credential =
                             kotlinx.coroutines.runBlocking {
                                 oAuthFlowService.resolveOAuthCredential(
-                                    userId = userId,
-                                    authSetting = setting,
-                                    namespaceId = context.namespaceId,
-                                    caseId = context.caseId,
-                                    agentId = UUID.nameUUIDFromBytes(agentConfig.name.toByteArray()),
-                                    agentName = agentConfig.name,
-                                    emitEvent = context.emitEvent,
+                                    userId, setting, context.namespaceId, context.caseId,
+                                    UUID.nameUUIDFromBytes(agentConfig.name.toByteArray()), agentConfig.name, context.emitEvent,
                                 )
                             }
                         if (credential == null) {

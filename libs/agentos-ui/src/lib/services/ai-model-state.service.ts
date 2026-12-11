@@ -1,5 +1,10 @@
 import { inject, Injectable } from '@angular/core'
-import { AiModel, AiModelControllerService, AiProvider, AiProviderControllerService } from '@whoz-oss/agentos-api-client'
+import {
+  AiModel,
+  AiModelControllerService,
+  AiProvider,
+  AiProviderControllerService,
+} from '@whoz-oss/agentos-api-client'
 import { catchError, forkJoin, map, Observable, of } from 'rxjs'
 
 /**
