@@ -54,7 +54,7 @@ export class ProjectListComponent {
   protected readonly lockedHint = 'You are not a member of this project'
 
   /** Tooltip of the marker of a private project: the list holds one only for those who can see that it exists. */
-  protected readonly privateHint = 'Private: only members see this project'
+  protected readonly privateHint = 'Private: only members of the project and namespace admins see that it exists'
 
   protected select(project: ProjectListItem): void {
     if (!project.accessible) return

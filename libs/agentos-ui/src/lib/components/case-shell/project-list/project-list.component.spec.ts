@@ -107,7 +107,9 @@ describe('ProjectListComponent', () => {
     const marker = rows()[1].querySelector('.project-list__private') as HTMLElement
 
     expect(marker).not.toBeNull()
-    expect(marker.getAttribute('title')).toBe('Private: only members see this project')
+    expect(marker.getAttribute('title')).toBe(
+      'Private: only members of the project and namespace admins see that it exists'
+    )
     expect(rows()[1].textContent).toContain('private project')
   })
 

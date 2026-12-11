@@ -48,7 +48,9 @@
             (change)="onVisibilityChange($event)"
           >
             <option value="PUBLIC">Public: every member of the namespace sees that this project exists</option>
-            <option value="PRIVATE">Private: only members see this project</option>
+            <option value="PRIVATE">
+              Private: only members of the project and namespace admins see that it exists
+            </option>
           </select>
         </ds-form-field>
         @if (switchingToPrivate()) {
