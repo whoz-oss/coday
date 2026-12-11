@@ -1583,13 +1583,13 @@ describe('ExchangeStateService', () => {
       }
 
       expect((await service.createFolder(PROJECT_SCOPE, 'notes')).success).toBe(true)
-      expect(projectApi.createFolder).toHaveBeenCalledWith('p-1', 'notes')
+      expect(projectApi.createFolder).toHaveBeenCalledWith('p-1', { path: 'notes' })
 
       expect((await service.rename(PROJECT_SCOPE, 'docs/a.md', 'b.md')).success).toBe(true)
-      expect(projectApi.move).toHaveBeenLastCalledWith('p-1', 'docs/a.md', 'docs/b.md')
+      expect(projectApi.move).toHaveBeenLastCalledWith('p-1', { from: 'docs/a.md', to: 'docs/b.md' })
 
       expect((await service.move(PROJECT_SCOPE, 'docs/a.md', 'archive')).success).toBe(true)
-      expect(projectApi.move).toHaveBeenLastCalledWith('p-1', 'docs/a.md', 'archive/a.md')
+      expect(projectApi.move).toHaveBeenLastCalledWith('p-1', { from: 'docs/a.md', to: 'archive/a.md' })
 
       expect((await service.deleteFolder(PROJECT_SCOPE, 'old')).success).toBe(true)
       expect(projectApi.deleteFolder).toHaveBeenCalledWith('p-1', 'old')
