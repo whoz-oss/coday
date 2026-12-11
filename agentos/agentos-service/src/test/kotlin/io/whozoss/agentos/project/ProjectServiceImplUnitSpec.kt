@@ -10,6 +10,7 @@ import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
+import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.util.UUID
 
@@ -65,6 +66,24 @@ class ProjectServiceImplUnitSpec :
 
             shouldThrow<ConflictException> { service.create(project("alpha")) }
             shouldThrow<ConflictException> { service.create(project("  ALPHA ")) }
+        }
+
+        "the 409 of a taken name is generic: it does not name the project, which may be private" {
+            val service = service()
+            service.create(project("Secret").copy(visibility = ProjectVisibility.PRIVATE))
+
+            val failure = shouldThrow<ConflictException> { service.create(project("secret")) }
+
+            failure.message shouldBe ProjectServiceImpl.NAME_NOT_AVAILABLE_MESSAGE
+            failure.message shouldBe "This project name is not available in this namespace"
+        }
+
+        "a PRIVATE project keeps its visibility through creation and update" {
+            val service = service()
+            val created = service.create(project("Alpha").copy(visibility = ProjectVisibility.PRIVATE))
+
+            created.visibility shouldBe ProjectVisibility.PRIVATE
+            service.update(created.copy(description = "d")).visibility shouldBe ProjectVisibility.PRIVATE
         }
 
         "the same name can be used in another namespace" {

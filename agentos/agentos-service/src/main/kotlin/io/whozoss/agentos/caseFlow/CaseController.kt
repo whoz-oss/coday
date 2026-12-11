@@ -24,6 +24,7 @@ import io.whozoss.agentos.sdk.api.case.CaseReasoningEffortRequest
 import io.whozoss.agentos.sdk.api.case.ListByUserInNamespaceRequest
 import io.whozoss.agentos.sdk.api.case.RewindCaseRequest
 import io.whozoss.agentos.sdk.api.case.UnreadCountResponse
+import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
@@ -565,6 +566,10 @@ class CaseController(
         namespaceId: UUID,
     ) {
         val project = projectService.findById(projectId) ?: throw ResourceNotFoundException("Project not found: $projectId")
+        // A private project the caller cannot read does not exist for them: same 404 as an unknown id, before any other check.
+        if (project.visibility == ProjectVisibility.PRIVATE && !projectAccessPolicy.canRead(callerId, projectId)) {
+            throw ResourceNotFoundException("Project not found: $projectId")
+        }
         if (project.namespaceId != namespaceId) {
             throw BadRequestException("The project does not belong to the namespace of the case")
         }

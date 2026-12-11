@@ -96,6 +96,42 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
             mockMvc.perform(postProject(ns, " roadmap ", null)).andExpect(status().isConflict)
         }
 
+        "POST /api/projects returns 409 with a generic message that does not name the project" {
+            val ns = newNamespace("project-dup-message-ns")
+            mockMvc.perform(postProject(ns, "Hidden roadmap", null, "PRIVATE")).andExpect(status().isCreated)
+
+            val message = mockMvc.perform(postProject(ns, "hidden roadmap", null))
+                .andExpect(status().isConflict)
+                .andReturn().resolvedException?.message.orEmpty()
+
+            message shouldBe "This project name is not available in this namespace"
+        }
+
+        "POST /api/projects stores PRIVATE when asked to" {
+            val ns = newNamespace("project-private-create-ns")
+
+            mockMvc.perform(postProject(ns, "Secret", null, "PRIVATE"))
+                .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.visibility").value("PRIVATE"))
+
+            mockMvc.perform(get("/api/projects").param("namespaceId", ns.toString()))
+                .andExpect(jsonPath("$[0].visibility").value("PRIVATE"))
+        }
+
+        "POST /api/projects gives PUBLIC when no visibility is sent" {
+            val ns = newNamespace("project-default-visibility-ns")
+
+            mockMvc.perform(postProject(ns, "Open", null))
+                .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.visibility").value("PUBLIC"))
+        }
+
+        "POST /api/projects returns 400 for an unknown visibility" {
+            val ns = newNamespace("project-bad-visibility-ns")
+
+            mockMvc.perform(postProject(ns, "Odd", null, "SECRET")).andExpect(status().isBadRequest)
+        }
+
         "POST /api/projects accepts the same name in another namespace" {
             val first = newNamespace("project-same-name-a")
             val second = newNamespace("project-same-name-b")
@@ -120,6 +156,20 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(jsonPath("$[1].name").value("Zulu"))
                 .andExpect(jsonPath("$[0].role").value("ADMIN"))
                 .andExpect(jsonPath("$[0].accessible").value(true))
+        }
+
+        "GET /api/projects lists a private project to a super-admin, with its visibility" {
+            val ns = newNamespace("project-list-private-ns")
+            createProject(ns, "Open")
+            mockMvc.perform(postProject(ns, "Secret", null, "PRIVATE")).andExpect(status().isCreated)
+
+            mockMvc.perform(get("/api/projects").param("namespaceId", ns.toString()))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].name").value("Open"))
+                .andExpect(jsonPath("$[0].visibility").value("PUBLIC"))
+                .andExpect(jsonPath("$[1].name").value("Secret"))
+                .andExpect(jsonPath("$[1].visibility").value("PRIVATE"))
         }
 
         "GET /api/projects does not list the projects of another namespace" {
@@ -149,9 +199,45 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
             body.contains("project-mine-ns") shouldBe true
         }
 
+        "GET /api/projects/mine lists a private project the caller is a member of, with its visibility" {
+            val ns = newNamespace("project-mine-private-ns")
+            val id = createPrivateProject(ns, "Mine private")
+
+            val body = mockMvc.perform(get("/api/projects/mine")).andReturn().response.contentAsString
+
+            body.contains(id.toString()) shouldBe true
+            body.contains("\"visibility\":\"PRIVATE\"") shouldBe true
+        }
+
         // -------------------------------------------------------------------------
         // GET and PUT /api/projects/{id}
         // -------------------------------------------------------------------------
+
+        "PUT /api/projects/{id} without a visibility keeps the current one" {
+            val id = createPrivateProject(newNamespace("project-put-keep-visibility-ns"), "Keeper")
+
+            mockMvc.perform(
+                put("/api/projects/$id")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"name":"Keeper","description":"changed"}"""),
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.visibility").value("PRIVATE"))
+        }
+
+        "PUT /api/projects/{id} switches the visibility" {
+            val id = createProject(newNamespace("project-put-switch-visibility-ns"), "Switcher")
+
+            mockMvc.perform(
+                put("/api/projects/$id")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"name":"Switcher","visibility":"PRIVATE"}"""),
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.visibility").value("PRIVATE"))
+
+            mockMvc.perform(get("/api/projects/$id")).andExpect(jsonPath("$.visibility").value("PRIVATE"))
+        }
 
         "GET /api/projects/{id} returns the project with the caller's rights" {
             val id = createProject(newNamespace("project-get-ns"), "Readable")
@@ -337,18 +423,25 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
         namespaceId: UUID,
         name: String,
         description: String?,
+        visibility: String? = null,
     ) = post("/api/projects")
         .contentType(MediaType.APPLICATION_JSON)
         .content(
-            """{"namespaceId":"$namespaceId","name":"$name"${description?.let { ""","description":"$it"""" } ?: ""}}""",
+            """{"namespaceId":"$namespaceId","name":"$name"${description?.let { ""","description":"$it"""" } ?: ""}${visibility?.let { ""","visibility":"$it"""" } ?: ""}}""",
         )
+
+    private fun createPrivateProject(
+        namespaceId: UUID,
+        name: String,
+    ): UUID = createProject(namespaceId, name, "PRIVATE")
 
     private fun createProject(
         namespaceId: UUID,
         name: String,
+        visibility: String? = null,
     ): UUID {
         val response =
-            mockMvc.perform(postProject(namespaceId, name, null))
+            mockMvc.perform(postProject(namespaceId, name, null, visibility))
                 .andExpect(status().isCreated)
                 .andReturn().response.contentAsString
         return UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(response)!!.groupValues[1])

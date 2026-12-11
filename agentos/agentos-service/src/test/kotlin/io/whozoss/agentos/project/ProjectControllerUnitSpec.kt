@@ -6,6 +6,7 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.Action
@@ -14,6 +15,7 @@ import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.project.ProjectCreateRequest
 import io.whozoss.agentos.sdk.api.project.ProjectUpdateRequest
+import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
@@ -49,7 +51,13 @@ class ProjectControllerUnitSpec :
                     }
                     every { listRelationsForUsers(EntityType.NAMESPACE, namespace.id.toString(), any()) } returns emptyMap()
                 }
-            val policy = mockk<ProjectAccessPolicy>(relaxed = true)
+            val policy =
+                mockk<ProjectAccessPolicy>(relaxed = true) {
+                    // The visibility rule is pure: the real one decides, the rest of the policy stays relaxed.
+                    every { canSeeExistence(any(), any(), any()) } answers {
+                        ProjectAccessPolicy(mockk(), mockk(), mockk()).canSeeExistence(firstArg(), secondArg(), thirdArg())
+                    }
+                }
             val controller = ProjectController(projects, policy, namespaces, users, permissions)
         }
 
@@ -114,6 +122,100 @@ class ProjectControllerUnitSpec :
                 it.id shouldBe mine.id
                 it.namespaceName shouldBe "Acme"
                 it.role shouldBe "ADMIN"
+            }
+        }
+
+        "an update with no visibility keeps the current one" {
+            val f = Fixture()
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Alpha", visibility = ProjectVisibility.PRIVATE))
+
+            val updated = f.controller.update(project.id, ProjectUpdateRequest("Alpha", "new", null))
+
+            updated.visibility shouldBe ProjectVisibility.PRIVATE
+            f.projects.findById(project.id)!!.visibility shouldBe ProjectVisibility.PRIVATE
+        }
+
+        "an update can switch a project to PRIVATE and back to PUBLIC" {
+            val f = Fixture()
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Alpha"))
+
+            f.controller.update(project.id, ProjectUpdateRequest("Alpha", null, ProjectVisibility.PRIVATE)).visibility shouldBe
+                ProjectVisibility.PRIVATE
+            f.controller.update(project.id, ProjectUpdateRequest("Alpha", null, ProjectVisibility.PUBLIC)).visibility shouldBe
+                ProjectVisibility.PUBLIC
+        }
+
+        "creating with PRIVATE stores PRIVATE" {
+            val f = Fixture()
+
+            val created = f.controller.create(ProjectCreateRequest(namespace.id, "Secret", null, ProjectVisibility.PRIVATE))
+
+            created.visibility shouldBe ProjectVisibility.PRIVATE
+            f.projects.findById(created.id)!!.visibility shouldBe ProjectVisibility.PRIVATE
+        }
+
+        "creating without a visibility gives PUBLIC" {
+            val f = Fixture()
+
+            val created = f.controller.create(ProjectCreateRequest(namespace.id, "Open"))
+
+            created.visibility shouldBe ProjectVisibility.PUBLIC
+            f.projects.findById(created.id)!!.visibility shouldBe ProjectVisibility.PUBLIC
+        }
+
+        "creating a project with the name of a private one is a 409 with the generic message" {
+            val f = Fixture()
+            f.projects.create(Project(namespaceId = namespace.id, name = "Secret", visibility = ProjectVisibility.PRIVATE))
+
+            val failure = runCatching { f.controller.create(ProjectCreateRequest(namespace.id, "secret")) }.exceptionOrNull()
+
+            (failure is ConflictException) shouldBe true
+            failure!!.message shouldBe "This project name is not available in this namespace"
+        }
+
+        "the listing hides a private project from a namespace member outside it, and still shows a public one" {
+            val f = Fixture()
+            f.projects.create(Project(namespaceId = namespace.id, name = "Open"))
+            f.projects.create(Project(namespaceId = namespace.id, name = "Secret", visibility = ProjectVisibility.PRIVATE))
+
+            val items = f.controller.listByNamespace(namespace.id)
+
+            items.map { it.name } shouldContainExactly listOf("Open")
+            items.single().visibility shouldBe ProjectVisibility.PUBLIC
+        }
+
+        "the listing shows a private project to its member, with its visibility" {
+            val f = Fixture()
+            val secret = f.projects.create(Project(namespaceId = namespace.id, name = "Secret", visibility = ProjectVisibility.PRIVATE))
+            f.projects.create(Project(namespaceId = namespace.id, name = "Hidden", visibility = ProjectVisibility.PRIVATE))
+            f.repository.relations[caller.id] = mutableMapOf(secret.id to PermissionRelation.MEMBER)
+
+            val items = f.controller.listByNamespace(namespace.id)
+
+            items.single().also {
+                it.id shouldBe secret.id
+                it.visibility shouldBe ProjectVisibility.PRIVATE
+                it.accessible shouldBe true
+            }
+        }
+
+        "the listing shows every private project to a namespace administrator or a super-admin, who both hold namespace WRITE" {
+            val f = Fixture()
+            f.administersNamespace = true
+            f.projects.create(Project(namespaceId = namespace.id, name = "Open"))
+            f.projects.create(Project(namespaceId = namespace.id, name = "Secret", visibility = ProjectVisibility.PRIVATE))
+
+            f.controller.listByNamespace(namespace.id).map { it.name } shouldContainExactly listOf("Open", "Secret")
+        }
+
+        "mine lists a private project the caller is a guest of, with its visibility" {
+            val f = Fixture()
+            val secret = f.projects.create(Project(namespaceId = namespace.id, name = "Secret", visibility = ProjectVisibility.PRIVATE))
+            f.repository.relations[caller.id] = mutableMapOf(secret.id to PermissionRelation.MEMBER)
+
+            f.controller.listMine().single().also {
+                it.id shouldBe secret.id
+                it.visibility shouldBe ProjectVisibility.PRIVATE
             }
         }
 

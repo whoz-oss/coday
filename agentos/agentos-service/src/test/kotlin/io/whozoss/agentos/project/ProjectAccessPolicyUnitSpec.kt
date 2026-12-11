@@ -8,6 +8,7 @@ import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
@@ -70,6 +71,34 @@ class ProjectAccessPolicyUnitSpec :
             policy.canRead(outsider.id, projectId) shouldBe false
             policy.canContribute(outsider.id, projectId) shouldBe false
             policy.isGuest(outsider.id, projectId) shouldBe false
+        }
+
+        "a PUBLIC project exists for every namespace member, with or without a relation or an admin role" {
+            val policy = policy()
+
+            policy.canSeeExistence(project, administersNamespace = false, directRelation = null) shouldBe true
+            policy.canSeeExistence(project, administersNamespace = true, directRelation = null) shouldBe true
+            policy.canSeeExistence(project, administersNamespace = false, directRelation = PermissionRelation.MEMBER) shouldBe true
+        }
+
+        "a PRIVATE project does not exist for a namespace member with no relation on it" {
+            val private = project.copy(visibility = ProjectVisibility.PRIVATE)
+
+            policy().canSeeExistence(private, administersNamespace = false, directRelation = null) shouldBe false
+        }
+
+        "a PRIVATE project exists for its members and admins, guests included" {
+            val private = project.copy(visibility = ProjectVisibility.PRIVATE)
+            val policy = policy()
+
+            policy.canSeeExistence(private, administersNamespace = false, directRelation = PermissionRelation.MEMBER) shouldBe true
+            policy.canSeeExistence(private, administersNamespace = false, directRelation = PermissionRelation.ADMIN) shouldBe true
+        }
+
+        "a PRIVATE project exists for those who administer the namespace, with no relation on it" {
+            val private = project.copy(visibility = ProjectVisibility.PRIVATE)
+
+            policy().canSeeExistence(private, administersNamespace = true, directRelation = null) shouldBe true
         }
 
         "administering follows Project WRITE" {
