@@ -55,6 +55,8 @@ data class CaseResourceBindingNode(
     val worktreePath: String? = null,
     /** Frozen config path relative to the Git root; empty string means the same directory, absent means none. */
     val configPathInRepository: String? = null,
+    /** When the worktree was last requested again after a release; absent on rows never restored. */
+    val restoredAt: Instant? = null,
     // EntityMetadata fields
     @Version val version: Long? = null,
     @CreatedDate val created: Instant = Instant.now(),
@@ -88,6 +90,7 @@ data class CaseResourceBindingNode(
             setup = SetupState.valueOf(setupState),
             worktreePath = worktreePath,
             configPathInRepository = configPathInRepository,
+            restoredAt = restoredAt,
         )
 
     companion object : KLogging() {
@@ -125,6 +128,7 @@ data class CaseResourceBindingNode(
                 setupState = binding.setup.name,
                 worktreePath = binding.worktreePath,
                 configPathInRepository = binding.configPathInRepository,
+                restoredAt = binding.restoredAt,
                 version = binding.metadata.version,
                 created = binding.metadata.created,
                 createdBy = binding.metadata.createdBy,

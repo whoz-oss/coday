@@ -431,11 +431,17 @@ class CaseWorkspaceWorkerSpec :
             val case = rootCase()
             val order = mutableListOf<String>()
             val release = mockk<GitWorkspaceReleaseService> {
-                every { releaseInactiveFamilies(any()) } answers { order += "release"; emptyList() }
+                every { releaseInactiveFamilies(any()) } answers {
+                    order += "release"
+                    emptyList()
+                }
             }
             val h = harness(listOf(case), release = release)
             request(h, case)
-            every { h.provisioner.ensureReady(any(), any(), any()) } answers { order += "provision"; firstArg() }
+            every { h.provisioner.ensureReady(any(), any(), any()) } answers {
+                order += "provision"
+                firstArg()
+            }
 
             h.worker.provisionPending()
 

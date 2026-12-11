@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.time.Clock
 import java.util.UUID
 
 /**
@@ -35,6 +36,7 @@ class GitWorkspaceLifecycleService(
     private val runner: GitCommandRunner,
     private val processes: WorkspaceProcessGuard = WorkspaceProcessGuard(),
     private val gitProperties: GitExecutionProperties = GitExecutionProperties(),
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     /**
      * Position of the cleanup sweep. Only the worker's sweep reads and writes it, one pass at a time,
@@ -213,11 +215,17 @@ class GitWorkspaceLifecycleService(
 
     /**
      * Back to [CaseResourceStatus.REQUESTED]: the worker's ordinary preparation recreates the worktree. Its setup
-     * state was reset when the worktree was released, so the setup runs again without acknowledgement.
+     * state was reset when the worktree was released, so the setup runs again without acknowledgement. The restore
+     * counts as activity ([CaseResourceBinding.restoredAt]): the release pass leaves the family alone for a while.
      */
     private fun doRestore(b: CaseResourceBinding): CaseResourceBinding {
         logger.info { "Worktree of root case ${b.rootCaseId} requested again" }
-        return bindings.update(b.copy(status = CaseResourceStatus.REQUESTED, failureReason = null, cleanupReason = null))
+        return bindings.update(
+            b.copy(
+                status = CaseResourceStatus.REQUESTED, failureReason = null, cleanupReason = null,
+                restoredAt = clock.instant(),
+            ),
+        )
     }
 
     /**

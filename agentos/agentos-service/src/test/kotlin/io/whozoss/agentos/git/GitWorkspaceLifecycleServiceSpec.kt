@@ -254,6 +254,24 @@ class GitWorkspaceLifecycleServiceSpec :
             rawGit(common, "rev-parse", "refs/agentos/retained/${root.id}").trim() shouldBe head
         }
 
+        "a restore, explicit or asked by the launch gate, is stamped as activity" {
+            val now = Instant.parse("2026-12-01T10:00:00Z")
+            val clock = java.time.Clock.fixed(now, java.time.ZoneOffset.UTC)
+            val bindings = InMemoryCaseResourceBindingService()
+            fun released() = bindings.create(CaseResourceBinding(
+                rootCaseId = UUID.randomUUID(), namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID(),
+                status = CaseResourceStatus.RELEASED,
+            ))
+            val lifecycle = GitWorkspaceLifecycleService(bindings, mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), clock = clock)
+            val explicit = released()
+            val asked = released()
+
+            lifecycle.restore(explicit.rootCaseId).restoredAt shouldBe now
+            lifecycle.requestRestore(asked.rootCaseId).restoredAt shouldBe now
+            bindings.findByRootCaseId(explicit.rootCaseId)!!.restoredAt shouldBe now
+            explicit.restoredAt shouldBe null
+        }
+
         "a released family is restored explicitly, and only when it is released" {
             val bindings = InMemoryCaseResourceBindingService()
             val released = bindings.create(CaseResourceBinding(

@@ -216,11 +216,15 @@ object GitWorktreeTestKit {
         }
     }
 
-    /** Lifecycle as the worker runs it for a family of [cases]; [running] says whether one of its cases is executing. */
+    /**
+     * Lifecycle as the worker runs it for a family of [cases]; [running] says whether one of its cases is executing,
+     * and [clock] is what a restore is stamped with.
+     */
     fun familyLifecycle(
         f: Fixture,
         cases: io.whozoss.agentos.caseFlow.CaseRepository,
         running: Boolean = false,
+        clock: Clock = Clock.systemUTC(),
     ): GitWorkspaceLifecycleService =
         GitWorkspaceLifecycleService(
             f.bindings,
@@ -234,6 +238,7 @@ object GitWorktreeTestKit {
             CaseWorkspaceResolver(cases, f.bindings, f.storage),
             f.storage,
             runner,
+            clock = clock,
         )
 
     fun commitIdentity(path: Path) {

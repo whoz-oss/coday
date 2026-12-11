@@ -1,6 +1,7 @@
 package io.whozoss.agentos.git
 
 import io.whozoss.agentos.caseEvent.CaseEventService
+import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -14,8 +15,10 @@ import java.util.UUID
  * [GitWorkspaceReleaseProperties.inactiveAfter] (or any, under disk pressure) and whose work is entirely
  * on the remote. The removal itself, with its own safeguards, is [GitWorkspaceLifecycleService.release].
  *
- * The family is inactive when none of its cases (the root and every descendant) received a message in that
- * time. The work is safe when the worktree is detached at its frozen base, or on a branch that the remote
+ * The family is inactive when none of its cases (the root and every descendant) received a message, and its
+ * worktree was not restored, in that time. A restore is activity: the user asked for the worktree, so a family
+ * restored within the delay is kept even under disk pressure (the high watermark still refuses new preparations).
+ * The work is safe when the worktree is detached at its frozen base, or on a branch that the remote
  * branch of the same name contains. Whatever else (unpushed commits, a branch the remote does not have, a
  * remote that cannot be reached) keeps the worktree, and the reason is recorded for the user. The pull
  * request state is deliberately not a signal: it is never sufficient on its own.
@@ -45,7 +48,8 @@ class GitWorkspaceReleaseService(
     /**
      * Look at the next few ready (or half-released) workspaces and release the ones that qualify.
      *
-     * @return the root cases whose workspace is released after this pass: their held turns can be resumed.
+     * @return the root cases whose held turns can be resumed: their workspace is released, or a release that
+     *   was under way was given up and the workspace is ready again.
      */
     fun releaseInactiveFamilies(stopRequested: () -> Boolean): List<UUID> {
         if (!properties.enabled) return emptyList()
@@ -66,14 +70,14 @@ class GitWorkspaceReleaseService(
         return released
     }
 
-    /** Whether the family's workspace is released once [binding] has been looked at. */
+    /** Whether the family's held turns can be resumed once [binding] has been looked at. */
     private fun examine(binding: CaseResourceBinding): Boolean {
         val root = cases.findByIds(listOf(binding.rootCaseId), withRemoved = true).firstOrNull()
         if (root == null || root.metadata.removed || binding.settings == null) return false
         val worktreesRoot = workspaces.of(binding).worktreePath.parent
         // Also registers the gauges of this worktrees root.
         val pressure = disk?.underPressure(worktreesRoot) == true
-        if (binding.status == CaseResourceStatus.READY && !pressure && !inactive(root.id, root.metadata.created)) {
+        if (binding.status == CaseResourceStatus.READY && keepForNow(binding, root, pressure)) {
             if (binding.cleanupReason != null) lifecycle.noteKept(root.id, null)
             return false
         }
@@ -92,8 +96,12 @@ class GitWorkspaceReleaseService(
             binding.status == CaseResourceStatus.RELEASING -> {
                 // Removal never started: back to ready. Started: its commit is retained, finish it.
                 val abandoned = lifecycle.abandonRelease(root.id, refusal)
-                abandoned.status == CaseResourceStatus.RELEASING &&
-                    lifecycle.release(root.id, null).status == CaseResourceStatus.RELEASED
+                // Back to ready: a turn the gate held meanwhile must not wait for another message.
+                abandoned.status == CaseResourceStatus.READY ||
+                    (
+                        abandoned.status == CaseResourceStatus.RELEASING &&
+                            lifecycle.release(root.id, null).status == CaseResourceStatus.RELEASED
+                    )
             }
             else -> keep(binding, refusal)
         }
@@ -104,11 +112,32 @@ class GitWorkspaceReleaseService(
         return false
     }
 
-    /** Whether no case of the family received a message since the inactivity delay. */
-    private fun inactive(rootId: UUID, rootCreated: Instant): Boolean {
+    /**
+     * Whether a ready family is left alone this pass: restored within the delay (even under disk pressure), or,
+     * without pressure, active within the delay.
+     */
+    private fun keepForNow(
+        binding: CaseResourceBinding,
+        root: Case,
+        pressure: Boolean,
+    ): Boolean {
+        val cutoff = clock.instant().minus(properties.inactiveAfter)
+        val restored = binding.restoredAt
+        return when {
+            restored != null && restored > cutoff -> true
+            pressure -> false
+            else -> lastActivity(root.id, root.metadata.created, restored) > cutoff
+        }
+    }
+
+    /** The latest of the root's creation, its restore and the last message of any case of the family. */
+    private fun lastActivity(
+        rootId: UUID,
+        rootCreated: Instant,
+        restoredAt: Instant?,
+    ): Instant {
         val family = listOf(rootId) + cases.findDescendants(rootId).map { it.id }
-        val lastActivity = (events.findLastMessageTimestamps(family).values + rootCreated).max()
-        return lastActivity <= clock.instant().minus(properties.inactiveAfter)
+        return (events.findLastMessageTimestamps(family).values + listOfNotNull(rootCreated, restoredAt)).max()
     }
 
     /** Why the work of [head] may not be only here, null when it is safe on the remote. */

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.whozoss.agentos.sdk.entity.Entity
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.nio.file.Path
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -63,6 +64,11 @@ data class CaseResourceBinding(
      * binding). Tells where the namespace configuration lives inside the worktree. Frozen like [worktreePath].
      */
     val configPathInRepository: String? = null,
+    /**
+     * When the worktree was last requested again after a release. Counts as activity for the release rule,
+     * so a worktree someone asked for is not released again at once; null when never restored.
+     */
+    val restoredAt: Instant? = null,
 ) : Entity {
     /**
      * The single source of truth for where this family's worktree is: [worktreePath] when the binding

@@ -52,6 +52,7 @@ class GitWorkspaceReleaseServiceSpec :
             val path: Path,
             val ready: CaseResourceBinding,
             val service: GitWorkspaceReleaseService,
+            val lifecycle: GitWorkspaceLifecycleService,
         ) {
             fun binding(): CaseResourceBinding = f.bindings.findByRootCaseId(root.id)!!
 
@@ -82,18 +83,19 @@ class GitWorkspaceReleaseServiceSpec :
                 hosting = mockk(relaxed = true),
                 clock = later,
             )
+            val lifecycle = familyLifecycle(f, cases, clock = later)
             val service = GitWorkspaceReleaseService(
                 bindings = f.bindings,
                 cases = cases,
                 events = events,
                 workspaces = CaseWorkspaceResolver(cases, f.bindings, f.storage),
                 status = status,
-                lifecycle = familyLifecycle(f, cases),
+                lifecycle = lifecycle,
                 properties = properties,
                 clock = later,
                 disk = disk,
             )
-            return Family(f, root, child, f.provisioner.worktreePath(root), ready, service)
+            return Family(f, root, child, f.provisioner.worktreePath(root), ready, service, lifecycle)
         }
 
         fun Family.commit(message: String) {
@@ -217,6 +219,70 @@ class GitWorkspaceReleaseServiceSpec :
             family.pass() shouldBe emptyList()
 
             family.binding().status shouldBe CaseResourceStatus.READY
+        }
+
+        "a family restored within the delay is kept, even though its messages are old, and a stale reason is cleared" {
+            val family = family(messages = { root, _ -> mapOf(root.id to later.instant().minus(Duration.ofDays(20))) })
+            family.f.bindings.update(
+                family.binding().copy(
+                    restoredAt = later.instant().minus(Duration.ofHours(1)),
+                    cleanupReason = "${branchPrefix}Not pushed.",
+                ),
+            )
+
+            family.pass() shouldBe emptyList()
+
+            family.binding().status shouldBe CaseResourceStatus.READY
+            family.binding().cleanupReason shouldBe null
+            family.path.exists() shouldBe true
+        }
+
+        "a family restored within the delay is kept even under disk pressure" {
+            val disk = WorktreeDiskGuard(GitWorktreeDiskProperties(), SimpleMeterRegistry(), usageOf = { DiskUsage(100, 10) })
+            val family = family(disk = disk)
+            family.f.bindings.update(family.binding().copy(restoredAt = later.instant().minus(Duration.ofHours(1))))
+
+            family.pass() shouldBe emptyList()
+
+            family.binding().status shouldBe CaseResourceStatus.READY
+            family.path.exists() shouldBe true
+        }
+
+        "a restore older than the delay no longer protects an inactive family" {
+            val family = family(messages = { root, _ -> mapOf(root.id to later.instant().minus(Duration.ofDays(20))) })
+            family.f.bindings.update(family.binding().copy(restoredAt = later.instant().minus(Duration.ofDays(8))))
+
+            family.pass() shouldBe listOf(family.root.id)
+
+            family.binding().status shouldBe CaseResourceStatus.RELEASED
+        }
+
+        "an explicit restore is not undone by the release passes that follow it" {
+            val family = family(messages = { root, _ -> mapOf(root.id to later.instant().minus(Duration.ofDays(20))) })
+            family.pass() shouldBe listOf(family.root.id)
+            family.binding().status shouldBe CaseResourceStatus.RELEASED
+
+            family.lifecycle.restore(family.root.id).restoredAt shouldBe later.instant()
+            val settings = family.binding().settings!!
+            family.f.provisioner.ensureReady(family.binding(), settings, family.root).status shouldBe CaseResourceStatus.READY
+
+            family.pass() shouldBe emptyList()
+            family.pass() shouldBe emptyList()
+
+            family.binding().status shouldBe CaseResourceStatus.READY
+            family.path.exists() shouldBe true
+        }
+
+        "a release given up because the work is no longer safe hands the held turns back" {
+            val family = family()
+            family.commit("Only here")
+            family.f.bindings.update(family.binding().copy(status = CaseResourceStatus.RELEASING))
+
+            family.pass() shouldBe listOf(family.root.id)
+
+            family.binding().status shouldBe CaseResourceStatus.READY
+            family.binding().cleanupReason shouldBe branchPrefix + "The worktree is on a detached commit that is not on the remote."
+            family.path.exists() shouldBe true
         }
 
         "a pause between two families stops the pass before the next one" {

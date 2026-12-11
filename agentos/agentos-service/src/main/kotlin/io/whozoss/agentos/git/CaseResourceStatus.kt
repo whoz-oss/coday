@@ -48,7 +48,4 @@ enum class CaseResourceStatus {
 
     /** Whether removal has started: the workspace accepts no new work. */
     val isRemovalStarted: Boolean get() = this == DELETING || this == REMOVED
-
-    /** Whether the worktree was, or is being, released while the family stays active. */
-    val isReleased: Boolean get() = this == RELEASING || this == RELEASED
 }
