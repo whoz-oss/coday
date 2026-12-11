@@ -56,6 +56,12 @@ interface CaseRepository : EntityRepository<Case, UUID> {
     fun findByProject(projectId: UUID): List<Case>
 
     /**
+     * The most recent modification of a non-removed case of each of [projectIds]. A project with no case is absent from
+     * the result. One query for the whole set.
+     */
+    fun lastModifiedByProject(projectIds: Collection<UUID>): Map<UUID, java.time.Instant>
+
+    /**
      * Find all active (non-removed), non-terminal sub-cases whose [Case.parentCaseId] matches [parentCaseId].
      *
      */

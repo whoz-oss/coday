@@ -53,6 +53,8 @@ export interface ProjectListItem {
   role?: ProjectRole | null
   /** True when the caller can read the content of the project. */
   accessible: boolean
+  /** Last modification of a case of the project; null or absent when it has none, or when the caller cannot read it. */
+  lastActivityAt?: string | null
 }
 
 /** A project of the caller, any namespace (entry point of the guests). */
