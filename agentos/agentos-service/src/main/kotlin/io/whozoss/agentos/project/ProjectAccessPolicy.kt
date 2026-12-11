@@ -3,7 +3,9 @@ package io.whozoss.agentos.project
 import io.whozoss.agentos.membership.findGuests
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.user.UserService
 import org.springframework.stereotype.Component
 import java.util.UUID
@@ -29,6 +31,22 @@ class ProjectAccessPolicy(
         userId: UUID,
         projectId: UUID,
     ): Boolean = permissionService.hasPermission(userId.toString(), EntityType.PROJECT, projectId.toString(), Action.READ)
+
+    /**
+     * Whether the caller learns that [project] exists. A PUBLIC project exists for every member of its namespace. A
+     * PRIVATE one exists only for those who administer the namespace (namespace ADMIN, super-admin: [administersNamespace])
+     * and for those who hold a direct relation on it ([directRelation], guests included). It says nothing of the
+     * content, which [canRead] alone decides.
+     */
+    fun canSeeExistence(
+        project: Project,
+        administersNamespace: Boolean,
+        directRelation: PermissionRelation?,
+    ): Boolean =
+        when (project.visibility) {
+            ProjectVisibility.PUBLIC -> true
+            ProjectVisibility.PRIVATE -> administersNamespace || directRelation != null
+        }
 
     /** Edits the project and manages its members: project ADMIN, namespace ADMIN, super-admin. */
     fun canAdminister(

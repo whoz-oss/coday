@@ -33,8 +33,9 @@ import java.util.UUID
  * REST API of projects: siloed sub-spaces of a namespace (see `agentos/docs/projects.md`).
  *
  * Authorization:
- * - list of a namespace: Namespace READ. Every member sees every project (name, description, own role) and whether the
- *   content is accessible to them, never the content.
+ * - list of a namespace: Namespace READ. Every member sees every PUBLIC project (name, description, own role) and
+ *   whether the content is accessible to them, never the content. A PRIVATE project is listed only to its members, to
+ *   the namespace admins and to the super-admins ([ProjectAccessPolicy.canSeeExistence]).
  * - `mine`: any authenticated user, their own direct relations only. It is the entry point of a guest.
  * - one project, update: Project READ / WRITE; READ answers 404 (`@HideOnAccessDenied`) to a user with no relation.
  * - create: Namespace READ. The creator becomes ADMIN of the project.
@@ -60,17 +61,21 @@ class ProjectController(
         val administersNamespace =
             permissionService.hasPermission(caller.id.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
         val direct = projectService.findWithDirectRelation(caller.id)
-        return projectService.findByNamespace(namespaceId).map { project ->
-            val relation = direct[project.id]
-            ProjectListItem(
-                id = project.id,
-                namespaceId = project.namespaceId,
-                name = project.name,
-                description = project.description,
-                role = effectiveRole(administersNamespace, relation),
-                accessible = administersNamespace || relation != null,
-            )
-        }
+        return projectService
+            .findByNamespace(namespaceId)
+            .filter { projectAccessPolicy.canSeeExistence(it, administersNamespace, direct[it.id]) }
+            .map { project ->
+                val relation = direct[project.id]
+                ProjectListItem(
+                    id = project.id,
+                    namespaceId = project.namespaceId,
+                    name = project.name,
+                    description = project.description,
+                    visibility = project.visibility,
+                    role = effectiveRole(administersNamespace, relation),
+                    accessible = administersNamespace || relation != null,
+                )
+            }
     }
 
     @GetMapping("/mine")
@@ -96,6 +101,7 @@ class ProjectController(
                     namespaceName = namespaces.getValue(project.namespaceId).name,
                     name = project.name,
                     description = project.description,
+                    visibility = project.visibility,
                     role = direct.getValue(project.id).name,
                     guest = project.namespaceId in guestNamespaceIds,
                 )
@@ -121,7 +127,15 @@ class ProjectController(
         @RequestBody request: ProjectCreateRequest,
     ): ProjectDto {
         val caller = userService.getCurrentUser()
-        val project = projectService.create(Project(namespaceId = request.namespaceId, name = request.name, description = request.description))
+        val project =
+            projectService.create(
+                Project(
+                    namespaceId = request.namespaceId,
+                    name = request.name,
+                    description = request.description,
+                    visibility = request.visibility,
+                ),
+            )
         try {
             permissionService.grantPermission(caller.id.toString(), EntityType.PROJECT, project.id.toString(), PermissionRelation.ADMIN)
         } catch (e: Exception) {
@@ -141,7 +155,14 @@ class ProjectController(
         @RequestBody request: ProjectUpdateRequest,
     ): ProjectDto {
         val existing = requireProject(id)
-        val updated = projectService.update(existing.copy(name = request.name, description = request.description))
+        val updated =
+            projectService.update(
+                existing.copy(
+                    name = request.name,
+                    description = request.description,
+                    visibility = request.visibility ?: existing.visibility,
+                ),
+            )
         return toDto(updated, userService.getCurrentUser().id)
     }
 
@@ -160,6 +181,7 @@ class ProjectController(
             namespaceId = project.namespaceId,
             name = project.name,
             description = project.description,
+            visibility = project.visibility,
             created = project.metadata.created,
             modified = project.metadata.modified,
             role =

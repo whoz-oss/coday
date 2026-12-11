@@ -1,6 +1,7 @@
 package io.whozoss.agentos.project
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.entity.Entity
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import java.util.UUID
@@ -20,6 +21,7 @@ data class Project(
     val namespaceId: UUID,
     val name: String,
     val description: String? = null,
+    val visibility: ProjectVisibility = ProjectVisibility.PUBLIC,
 ) : Entity {
     /** Lower-cased trimmed name, the key of the uniqueness rule of a namespace. */
     val nameKey: String get() = nameKeyOf(name)

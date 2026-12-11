@@ -5,7 +5,8 @@ import io.swagger.v3.oas.annotations.media.Schema
 import java.util.UUID
 
 /**
- * What every member of a namespace sees of a project: its name and description, never its content.
+ * What a member of a namespace sees of a project they can see: its name and description, never its content.
+ * Private projects are listed only for the people who can see that they exist.
  */
 @Schema(name = "ProjectListItem")
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -14,6 +15,8 @@ data class ProjectListItem(
     val namespaceId: UUID,
     val name: String,
     val description: String? = null,
+    @field:Schema(description = "Who can see that the project exists. PUBLIC by default.")
+    val visibility: ProjectVisibility = ProjectVisibility.PUBLIC,
     @field:Schema(
         description = "The caller's effective role on the project, or null when the caller has none.",
         allowableValues = ["ADMIN", "MEMBER"],

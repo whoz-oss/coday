@@ -59,13 +59,18 @@ class ProjectServiceImpl(
         return project.copy(name = name, description = description)
     }
 
-    /** 409 when another non-removed project of the namespace has the same name, ignoring case. */
+    /**
+     * 409 when another non-removed project of the namespace has the same name, ignoring case. The message is generic on
+     * purpose: the other project may be private, and the caller may not be allowed to know it exists.
+     */
     private fun requireNameFree(project: Project) {
         val sameName = projectRepository.findByName(project.namespaceId, project.name)
         if (sameName != null && sameName.id != project.id) {
-            throw ConflictException("A project named '${project.name}' already exists in this namespace")
+            throw ConflictException(NAME_NOT_AVAILABLE_MESSAGE)
         }
     }
 
-    companion object : KLogging()
+    companion object : KLogging() {
+        const val NAME_NOT_AVAILABLE_MESSAGE = "This project name is not available in this namespace"
+    }
 }

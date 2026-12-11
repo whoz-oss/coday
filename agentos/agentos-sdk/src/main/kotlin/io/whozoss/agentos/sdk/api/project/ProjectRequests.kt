@@ -13,6 +13,11 @@ data class ProjectCreateRequest(
     val name: String,
     @field:Schema(description = "Optional, at most 1000 characters.", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     val description: String? = null,
+    @field:Schema(
+        description = "Optional: PUBLIC when absent.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val visibility: ProjectVisibility = ProjectVisibility.PUBLIC,
 )
 
 /** Body of `PUT /api/projects/{id}`. */
@@ -23,6 +28,11 @@ data class ProjectUpdateRequest(
     val name: String,
     @field:Schema(description = "Optional, at most 1000 characters.", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     val description: String? = null,
+    @field:Schema(
+        description = "Optional: when absent the current visibility is kept.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val visibility: ProjectVisibility? = null,
 )
 
 /** Body of `POST /api/projects/{id}/guests`: invites a user who holds no role on the namespace, as a MEMBER-only guest. */

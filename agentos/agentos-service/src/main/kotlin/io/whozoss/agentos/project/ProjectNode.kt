@@ -1,5 +1,6 @@
 package io.whozoss.agentos.project
 
+import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.springframework.data.annotation.Version
 import org.springframework.data.neo4j.core.schema.Id
@@ -11,6 +12,8 @@ import java.util.UUID
 /**
  * Spring Data Neo4j projection for [Project]. [nameKey] is the lower-cased trimmed name, stored to look a name up
  * case-insensitively. [version] carries optimistic locking, as on [io.whozoss.agentos.caseFlow.CaseNode].
+ * [visibility] holds the name of a [ProjectVisibility]: null (a project stored before the field existed) is read as
+ * PUBLIC, so no migration is needed.
  */
 @Node("Project")
 data class ProjectNode(
@@ -20,6 +23,7 @@ data class ProjectNode(
     val name: String,
     val nameKey: String,
     val description: String? = null,
+    val visibility: String? = null,
     val created: Instant = now(),
     val createdBy: String? = null,
     val modified: Instant = now(),
@@ -42,9 +46,17 @@ data class ProjectNode(
             namespaceId = UUID.fromString(namespaceId),
             name = name,
             description = description,
+            visibility = visibilityOf(visibility),
         )
 
     companion object {
+        /** Null (stored before the field existed) is PUBLIC; a value this version does not know fails closed to PRIVATE. */
+        fun visibilityOf(stored: String?): ProjectVisibility =
+            when (stored) {
+                null -> ProjectVisibility.PUBLIC
+                else -> ProjectVisibility.entries.firstOrNull { it.name == stored } ?: ProjectVisibility.PRIVATE
+            }
+
         fun fromDomain(project: Project): ProjectNode =
             ProjectNode(
                 id = project.id.toString(),
@@ -52,6 +64,7 @@ data class ProjectNode(
                 name = project.name,
                 nameKey = project.nameKey,
                 description = project.description,
+                visibility = project.visibility.name,
                 created = project.metadata.created,
                 createdBy = project.metadata.createdBy,
                 modified = project.metadata.modified,

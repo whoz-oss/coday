@@ -19,6 +19,8 @@ data class ProjectDto(
     val namespaceId: UUID,
     val name: String,
     val description: String? = null,
+    @field:Schema(description = "Who can see that the project exists. PUBLIC by default.")
+    val visibility: ProjectVisibility = ProjectVisibility.PUBLIC,
     val created: Instant? = null,
     val modified: Instant? = null,
     @field:Schema(

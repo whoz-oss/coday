@@ -16,6 +16,8 @@ data class MyProjectItem(
     val namespaceName: String,
     val name: String,
     val description: String? = null,
+    @field:Schema(description = "Who can see that the project exists. PUBLIC by default.")
+    val visibility: ProjectVisibility = ProjectVisibility.PUBLIC,
     @field:Schema(description = "The caller's direct role on the project.", allowableValues = ["ADMIN", "MEMBER"])
     val role: String,
     @field:Schema(description = "True when the caller holds no role on the namespace of the project.")
