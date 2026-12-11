@@ -6,6 +6,7 @@ import {
   effect,
   ElementRef,
   inject,
+  Injector,
   input,
   output,
   signal,
@@ -109,8 +110,16 @@ export function fileMoveErrorMessage(err: unknown): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MoveFileDialogComponent {
-  private readonly api = inject(ProjectApiService)
+  private readonly injector = inject(Injector)
   private readonly destroyRef = inject(DestroyRef)
+
+  /**
+   * Resolved on first use, like in ProjectStateService: the dialog is rendered (closed) by every exchange shell, and
+   * only needs the HTTP client once a move is actually previewed, so its hosts (and their specs) do not depend on it.
+   */
+  private get api(): ProjectApiService {
+    return this.injector.get(ProjectApiService)
+  }
 
   readonly open = input(false)
   /** The file to move; null while the dialog is closed. */

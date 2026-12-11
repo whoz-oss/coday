@@ -234,13 +234,14 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
             val id = createProject(newNamespace("project-outsider-ns"), "Closed")
             val outsider = userService.resolveOrCreateByExternalId("project-outsider-${UUID.randomUUID()}@example.com")
 
+            // MockMvc does not render the error page: the message is read from the exception, not from the body.
             val message = mockMvc.perform(
                 patch("/api/projects/$id/members")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("""[{"userId":"${outsider.id}","role":"MEMBER"}]"""),
             )
                 .andExpect(status().`is`(422))
-                .andReturn().response.contentAsString
+                .andReturn().resolvedException?.message.orEmpty()
 
             message.contains("guest") shouldBe true
         }
