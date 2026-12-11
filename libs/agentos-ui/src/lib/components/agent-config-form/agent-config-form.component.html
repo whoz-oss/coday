@@ -308,9 +308,12 @@
             spellcheck="false"
             autocomplete="off"
           ></textarea>
-          <p class="ds-hint">
-            Default payload for this loop agent. Overridden at launch time if the first message contains a valid
-            <code>AgentLoopPayload</code>. Leave empty if you always provide the payload at launch.
+          @if (loopConfigControl.invalid && loopConfigControl.touched) {
+            <p class="agent-config-form__field-error" role="alert">Invalid JSON — please fix the syntax.</p>
+          }
+          <p class="agent-config-form__field-hint">
+            Default payload for this loop agent. A configuration sent with the start message (launch page, scheduled
+            prompt) takes precedence over it.
           </p>
         </ds-form-field>
       }

@@ -1,5 +1,6 @@
 package io.whozoss.agentos.scheduledPrompt
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.swagger.v3.oas.annotations.Operation
 import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
@@ -14,11 +15,14 @@ import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptApi
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptDto
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptEffectiveRequest
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptRunDto
+import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptGenerationRequest
+import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptGenerationResult
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptSearchRequest
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
 import io.whozoss.agentos.user.UserService
 import jakarta.validation.Valid
+import kotlinx.coroutines.runBlocking
 import mu.KLogging
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.http.HttpStatus
@@ -91,6 +95,7 @@ class ScheduledPromptController(
     private val overlayScopeAuthorizer: OverlayScopeAuthorizer,
     /** Absent when the scheduler is disabled on the instance (`agentos.prompt.scheduler.enabled`). */
     private val manualTrigger: ObjectProvider<ScheduledPromptManualTrigger>,
+    private val scheduledPromptGenerationService: ScheduledPromptGenerationService,
 ) : ScheduledPromptApi {
 
     private val crud =
@@ -101,7 +106,10 @@ class ScheduledPromptController(
             entityType = EntityType.SCHEDULED_PROMPT,
             toResource = { entity ->
                 val scheduledPrompt = entity as ScheduledPrompt
-                val (_, promptContent) = scheduledPromptService.findByIdWithContent(scheduledPrompt.id, withRemoved = true)
+                val (_, promptContent) = scheduledPromptService.findByIdWithContent(
+                    scheduledPrompt.id,
+                    withRemoved = true
+                )
                     ?: (scheduledPrompt to "")
                 toDto(scheduledPrompt, promptContent)
             },
@@ -116,7 +124,11 @@ class ScheduledPromptController(
     @HideOnAccessDenied
     override fun getById(@PathVariable id: UUID): ScheduledPromptDto = crud.getById(id)
 
-    @PostMapping("/by-ids", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @PostMapping(
+        "/by-ids",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE]
+    )
     @PreAuthorize("isAuthenticated()")
     override fun getByIds(@RequestBody request: SdkGetByIdsRequest): List<ScheduledPromptDto> =
         crud.getByIds(GetByIdsRequest(request.ids, request.withRemoved))
@@ -187,6 +199,7 @@ class ScheduledPromptController(
             worktree = resource.worktree,
             nextRunAt = java.time.Instant.EPOCH,
             externalMetadata = resource.externalMetadata,
+            flowConfiguration = resource.flowConfiguration.orNull(),
         )
         val (saved, promptContent) = scheduledPromptService.createWithPrompt(entity, resource.promptContent)
         return toDto(saved, promptContent)
@@ -239,6 +252,54 @@ class ScheduledPromptController(
     }
 
     // -------------------------------------------------------------------------
+    // Generation
+    // -------------------------------------------------------------------------
+
+    /**
+     * Proposes a scheduled prompt driving a LOOP agent from a natural-language description. Nothing is persisted.
+     *
+     * Authorized like creating a namespace-shared scheduled prompt (Namespace **WRITE**): one can only generate what
+     * one could create, and the call is billed to the namespace's model. The namespace is first resolved, with
+     * Namespace READ, by [OverlayScopeAuthorizer.authorizeEffectiveOrThrow], which also yields the caller; WRITE is
+     * then required by [OverlayScopeAuthorizer.authorizeCreateOrThrow]. Both checks need the request body, which is
+     * why this is not a declarative `@PreAuthorize` (see the class KDoc).
+     *
+     * Not part of [ScheduledPromptApi]: the SDK contract stays free of `suspend`, like `generateLoopConfig`, which is
+     * not part of `AgentConfigApi`.
+     */
+    @Operation(
+        summary = "Propose a scheduled prompt driving a LOOP agent from a natural-language description",
+        description = "Returns a proposal, nothing is persisted. Every field but the description is optional: " +
+                "missing ones (loop agent, target agent, prompt, recurrence, planning, search tool) are decided by an LLM. " +
+                "The proposed scheduledPrompt is disabled and can be POSTed as is to /api/scheduled-prompts once reviewed. " +
+                "When no baseFlowConfiguration is given, flowConfigurationPresets (named base flow configurations) can be " +
+                "provided: the LLM chooses one from the description, which is then used as the base, and its name is " +
+                "returned as chosenPreset. " +
+                "Requires WRITE on the namespace.",
+    )
+    @PostMapping("/generate", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    @PreAuthorize("isAuthenticated()")
+    override fun generate(@Valid @RequestBody request: ScheduledPromptGenerationRequest): ScheduledPromptGenerationResult {
+        val scope = overlayScopeAuthorizer.authorizeEffectiveOrThrow(
+            pluralLabel = "scheduled prompts",
+            namespaceId = request.namespaceId,
+            namespaceExternalId = request.namespaceExternalId,
+        )
+        val namespaceId = requireNotNull(scope.namespaceId) { "authorizeEffectiveOrThrow resolved no namespace" }
+        val callerId = requireNotNull(scope.userId) { "authorizeEffectiveOrThrow resolved no caller" }
+        overlayScopeAuthorizer.authorizeCreateOrThrow(
+            entityLabel = "ScheduledPrompt",
+            requestedNamespaceId = namespaceId,
+            requestedUserId = null,
+        )
+        logger.info {
+            "[ScheduledPrompt] Generating a scheduled prompt proposal in namespace $namespaceId (user=$callerId, " +
+                    "base=${request.baseFlowConfiguration != null}, presets=${request.flowConfigurationPresets?.size ?: 0})"
+        }
+        return runBlocking { scheduledPromptGenerationService.generate(namespaceId, callerId, request) }
+    }
+
+    // -------------------------------------------------------------------------
     // Run now
     // -------------------------------------------------------------------------
 
@@ -270,6 +331,7 @@ class ScheduledPromptController(
             enabled = resource.enabled,
             worktree = resource.worktree,
             externalMetadata = resource.externalMetadata,
+            flowConfiguration = resource.flowConfiguration.orNull(),
         )
 
     companion object : KLogging()
@@ -278,6 +340,9 @@ class ScheduledPromptController(
 // ---------------------------------------------------------------------------
 // DTO <-> Domain conversion extensions
 // ---------------------------------------------------------------------------
+
+// An explicit JSON null counts as no value, like an absent field.
+private fun JsonNode?.orNull(): JsonNode? = this?.takeUnless { it.isNull }
 
 internal fun RecurrenceDto.toDomain(): Recurrence = Recurrence(
     unit = unit,
@@ -333,4 +398,5 @@ internal fun toDto(entity: ScheduledPrompt, promptContent: String): ScheduledPro
         updatedOn = entity.metadata.modified,
         removed = entity.metadata.removed,
         externalMetadata = entity.externalMetadata,
+        flowConfiguration = entity.flowConfiguration,
     )

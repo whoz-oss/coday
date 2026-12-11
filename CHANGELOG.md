@@ -1,3 +1,197 @@
+## 3.52.0 (2026-12-02)
+
+### 🚀 Features
+
+- **agentos:** add user fetch pagination (WZ-35739) ([8d4a90b47](https://github.com/whoz-oss/coday/commit/8d4a90b47))
+- **agentos:** add paged user and group-member lists with count endpoints (WZ-35739) ([076a18363](https://github.com/whoz-oss/coday/commit/076a18363))
+- **agentos:** fix neo4j request and add text index on email (WZ-35739) ([076e8dc0b](https://github.com/whoz-oss/coday/commit/076e8dc0b))
+- **agentos:** externalid index and improved query (WZ-35739) ([7ee0daf62](https://github.com/whoz-oss/coday/commit/7ee0daf62))
+- **agentos:** improve index names to avoid potential clashes (WZ-35739) ([e139a3bd0](https://github.com/whoz-oss/coday/commit/e139a3bd0))
+- **agentos:** add data driven tests (WZ-35739) ([7f1c368df](https://github.com/whoz-oss/coday/commit/7f1c368df))
+- **agentos:** add user fetch pagination (WZ-35739) ([#1708](https://github.com/whoz-oss/coday/pull/1708))
+
+### ❤️ Thank You
+
+- Tim Crellin
+- tim-crellin-whoz
+
+## 3.51.0 (2026-11-20)
+
+### 🚀 Features
+
+- wz-36265 - increase limit of cases run by agent loop to 100 ([b7238bcea](https://github.com/whoz-oss/coday/commit/b7238bcea))
+- wz-36265 - increase limit of cases run by agent loop to 100 ([#1707](https://github.com/whoz-oss/coday/pull/1707))
+
+### ❤️ Thank You
+
+- thomas-martin-whoz @thomas-martin-whoz
+- thomas.martin @thomas-martin-whoz
+
+## 3.50.0 (2026-11-20)
+
+### 🚀 Features
+
+- #WZ-36230 write scheduled prompt in the recipient's voice, using resolveTargets as a hint ([c3089a01a](https://github.com/whoz-oss/coday/commit/c3089a01a))
+- wz-36256 - unit test fix ([c832ae1c1](https://github.com/whoz-oss/coday/commit/c832ae1c1))
+- #WZ-36256 write scheduled prompt in the recipient's voice, using resolveTargets as a hint ([#1703](https://github.com/whoz-oss/coday/pull/1703))
+
+### 🩹 Fixes
+
+- #WZ-36230 restore resolveTargets as the recipient hint, keeping the neutral examples ([f618ae774](https://github.com/whoz-oss/coday/commit/f618ae774))
+
+### ❤️ Thank You
+
+- thomas-martin-whoz @thomas-martin-whoz
+- thomas.martin @thomas-martin-whoz
+
+## 3.49.0 (2026-11-19)
+
+### 🚀 Features
+
+- wz-35375 - introduce configuration presets ([d129452ed](https://github.com/whoz-oss/coday/commit/d129452ed))
+- wz-35375 - regenerate clients and open api ([70a9bc7f0](https://github.com/whoz-oss/coday/commit/70a9bc7f0))
+- wz-35375 - add missing frontend file ([98fa41d8f](https://github.com/whoz-oss/coday/commit/98fa41d8f))
+- wz-35375 - introduce flow configuration presets in scheduled prompt generation ([#1681](https://github.com/whoz-oss/coday/pull/1681))
+
+### 🩹 Fixes
+
+- wz-35375 - address review of configuration presets ([2aeba37cf](https://github.com/whoz-oss/coday/commit/2aeba37cf))
+- wz-35375 - give the loop agent's system prompt to the preset choice ([b76899956](https://github.com/whoz-oss/coday/commit/b76899956))
+
+### ❤️ Thank You
+
+- thomas-martin-whoz @thomas-martin-whoz
+- thomas.martin @thomas-martin-whoz
+
+## 3.48.1 (2026-11-18)
+
+### 🩹 Fixes
+
+- any namespace writer can generate a scheduled prompt config (WZ-35375) ([8222984a8](https://github.com/whoz-oss/coday/commit/8222984a8))
+- any namespace writer can generate a scheduled prompt config (WZ-… ([#1679](https://github.com/whoz-oss/coday/pull/1679))
+
+### ❤️ Thank You
+
+- thomas-martin-whoz @thomas-martin-whoz
+- thomas.martin @thomas-martin-whoz
+
+## 3.48.0 (2026-11-18)
+
+### 🚀 Features
+
+- **agentos-service:** #35375 improve LoopConfigGenerationService ([#1678](https://github.com/whoz-oss/coday/pull/1678), [#35375](https://github.com/whoz-oss/coday/issues/35375))
+
+### ❤️ Thank You
+
+- Vincent Couturier - Whoz @vincent-couturier-whoz
+
+## 3.47.0 (2026-11-17)
+
+### 🚀 Features
+
+- wz-35375 - add generate endpoint to SDK ([1c46000b6](https://github.com/whoz-oss/coday/commit/1c46000b6))
+- wz-35375 - add generate endpoint to SDK ([06514ff2f](https://github.com/whoz-oss/coday/commit/06514ff2f))
+- wz-35375 - add generate endpoint to SDK ([#1675](https://github.com/whoz-oss/coday/pull/1675))
+
+### ❤️ Thank You
+
+- thomas-martin-whoz @thomas-martin-whoz
+- thomas.martin @thomas-martin-whoz
+
+## 3.46.0 (2026-11-17)
+
+### 🚀 Features
+
+- wz-35375 - LLM loop config generation ([e1bc4781b](https://github.com/whoz-oss/coday/commit/e1bc4781b))
+- #35375 POST /api/scheduled-prompts/generate proposes a full scheduled loop from a description ([#35375](https://github.com/whoz-oss/coday/issues/35375))
+- wz-35375 - open api ([7bc1a6ca8](https://github.com/whoz-oss/coday/commit/7bc1a6ca8))
+- wz-35375 - generate api client ([826b3818e](https://github.com/whoz-oss/coday/commit/826b3818e))
+- wz-35375 - generate api client ([c710c8887](https://github.com/whoz-oss/coday/commit/c710c8887))
+- wz-35375 - generate api doc and client ([798d7fb58](https://github.com/whoz-oss/coday/commit/798d7fb58))
+- #35375 end-user summary of the generated scheduled prompt ([#35375](https://github.com/whoz-oss/coday/issues/35375))
+- wz-35375 - generate api doc and client ([f053208be](https://github.com/whoz-oss/coday/commit/f053208be))
+- wz-35375 - log prompt to select tools ([3043eae71](https://github.com/whoz-oss/coday/commit/3043eae71))
+- #35375 baseFlowConfiguration, a configuration the generation only enriches ([#35375](https://github.com/whoz-oss/coday/issues/35375))
+- wz-35375 - generate api doc and client ([a067e8ab0](https://github.com/whoz-oss/coday/commit/a067e8ab0))
+- wz-35375 - fix unit test ([f1f4ce437](https://github.com/whoz-oss/coday/commit/f1f4ce437))
+- #35375 base arrays are combined with the generated values ([#35375](https://github.com/whoz-oss/coday/issues/35375))
+- wz-35375 - fix unit test ([cf6ca94d3](https://github.com/whoz-oss/coday/commit/cf6ca94d3))
+- #35375 LLM generation of scheduled loop configurations ([#1665](https://github.com/whoz-oss/coday/pull/1665), [#35375](https://github.com/whoz-oss/coday/issues/35375))
+
+### 🩹 Fixes
+
+- #35375 address review of PR 1665 on search tool selection ([#35375](https://github.com/whoz-oss/coday/issues/35375))
+- #35375 address second review of PR 1665 ([#35375](https://github.com/whoz-oss/coday/issues/35375))
+- #35375 no smart cast needed on the search outcome ([#35375](https://github.com/whoz-oss/coday/issues/35375))
+- #35375 summary is plain Markdown, asked as text and normalized ([#35375](https://github.com/whoz-oss/coday/issues/35375))
+- #35375 address human review of PR 1665 ([#35375](https://github.com/whoz-oss/coday/issues/35375))
+
+### ❤️ Thank You
+
+- thomas-martin-whoz @thomas-martin-whoz
+- thomas.martin @thomas-martin-whoz
+
+## 3.45.0 (2026-11-16)
+
+### 🚀 Features
+
+- #35374 #35676 flowConfiguration on scheduled prompts for loop agents ([#1651](https://github.com/whoz-oss/coday/pull/1651), [#35374](https://github.com/whoz-oss/coday/issues/35374), [#35676](https://github.com/whoz-oss/coday/issues/35676))
+
+### ❤️ Thank You
+
+- Vincent Couturier - Whoz @vincent-couturier-whoz
+
+## 3.44.0 (2026-11-16)
+
+### 🚀 Features
+
+- **agentos-service:** #35374 add SearchAgentUsersTool ([#1644](https://github.com/whoz-oss/coday/pull/1644), [#35374](https://github.com/whoz-oss/coday/issues/35374))
+
+### ❤️ Thank You
+
+- Vincent Couturier - Whoz @vincent-couturier-whoz
+
+## 3.43.0 (2026-11-16)
+
+### 🚀 Features
+
+- **agentos-service:** #35374 started cases inherit the scheduled prompt of the calling case ([#1645](https://github.com/whoz-oss/coday/pull/1645), [#35374](https://github.com/whoz-oss/coday/issues/35374))
+
+### ❤️ Thank You
+
+- Vincent Couturier - Whoz @vincent-couturier-whoz
+
+## 3.42.0 (2026-11-10)
+
+### 🚀 Features
+
+- wz-35031 - handle mentions with link ([1e77d1072](https://github.com/whoz-oss/coday/commit/1e77d1072))
+- wz-35031 - PR review ([23560c2f4](https://github.com/whoz-oss/coday/commit/23560c2f4))
+- wz-35031 - PR review ([21007e15d](https://github.com/whoz-oss/coday/commit/21007e15d))
+- wz-35031 - handle mentions with link ([#1529](https://github.com/whoz-oss/coday/pull/1529))
+
+### 🩹 Fixes
+
+- wz-35031 address review on agent mention parsing ([3bd518862](https://github.com/whoz-oss/coday/commit/3bd518862))
+- wz-35031 address review comments on mention parsing and its tests ([1e74eeb84](https://github.com/whoz-oss/coday/commit/1e74eeb84))
+
+### ❤️ Thank You
+
+- thomas-martin-whoz @thomas-martin-whoz
+- thomas.martin @thomas-martin-whoz
+
+## 3.41.0 (2026-11-09)
+
+### 🚀 Features
+
+- wz-35528 - add 50000 member limit to user groups ([84e0639cc](https://github.com/whoz-oss/coday/commit/84e0639cc))
+- wz-35528 - add 50000 member limit to user groups ([#1601](https://github.com/whoz-oss/coday/pull/1601))
+
+### ❤️ Thank You
+
+- thomas-martin-whoz @thomas-martin-whoz
+- thomas.martin @thomas-martin-whoz
+
 ## 3.40.1 (2026-10-26)
 
 ### 🩹 Fixes

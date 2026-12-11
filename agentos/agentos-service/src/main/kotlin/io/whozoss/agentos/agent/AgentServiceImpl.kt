@@ -3,8 +3,7 @@ package io.whozoss.agentos.agent
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.agentConfig.AgentDocumentResolver
-import io.whozoss.agentos.aiModel.AiModelService
-import io.whozoss.agentos.aiProvider.AiProviderService
+import io.whozoss.agentos.aiModel.ModelResolver
 import io.whozoss.agentos.auth.AuthServiceFactory
 import io.whozoss.agentos.auth.OAuthFlowService
 import io.whozoss.agentos.auth.StaticCredentialFactory
@@ -76,8 +75,7 @@ import java.util.UUID
 class AgentServiceImpl(
     private val chatClientProvider: ChatClientProvider,
     private val toolResolverService: ToolResolverService,
-    private val aiModelService: AiModelService,
-    private val aiProviderService: AiProviderService,
+    private val modelResolver: ModelResolver,
     private val namespaceService: NamespaceService,
     private val integrationConfigService: IntegrationConfigService,
     private val userService: UserService,

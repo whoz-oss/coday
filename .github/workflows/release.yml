@@ -241,6 +241,8 @@ jobs:
   # Each resolves its own platform tag so the downstream publish jobs are
   # fully isolated: agentos and factory never share a Gradle invocation.
   compute-agentos-projects:
+  # Job 3: Resolve the list of JVM projects to publish from the platform:jvm tag
+  compute-jvm-projects:
     runs-on: ubuntu-latest
     needs: release
     if: needs.release.outputs.new_version
@@ -270,6 +272,7 @@ jobs:
           PROJECTS=$(npx nx show projects --projects="tag:platform:jvm-agentos" --json --quiet | jq -c '.' || echo '[]')
           echo "projects=$PROJECTS" >> $GITHUB_OUTPUT
 
+  # Job 4: Publish all JVM artifacts to GitHub Packages
   compute-factory-projects:
     runs-on: ubuntu-latest
     needs: release

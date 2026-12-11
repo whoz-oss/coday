@@ -84,6 +84,24 @@
         ></textarea>
       </ds-form-field>
 
+      <ds-form-field
+        label="Loop configuration (JSON)"
+        controlId="sp-flow-configuration"
+        hint="Loop agents only. The loop starts one case per search result with the opening message above; the loop agent must be deployed to a single user, otherwise the run fails. Leave empty to use the agent's own loop configuration."
+        [error]="flowConfigurationJsonControl.invalid && flowConfigurationJsonControl.touched ? 'Invalid JSON.' : null"
+      >
+        <textarea
+          dsControl
+          mono
+          id="sp-flow-configuration"
+          rows="10"
+          [placeholder]="flowConfigurationPlaceholder"
+          [formControl]="flowConfigurationJsonControl"
+          spellcheck="false"
+          autocomplete="off"
+        ></textarea>
+      </ds-form-field>
+
       <ds-fieldset legend="Recurrence">
         <ds-form-field label="Unit" controlId="sp-unit" required>
           <select dsControl id="sp-unit" [formControl]="unitControl">

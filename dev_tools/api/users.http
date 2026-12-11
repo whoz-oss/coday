@@ -6,6 +6,23 @@ GET {{apiBaseUrl}}/api/users
 Content-Type: application/json
 Authorization: {{token}}
 
+### List users, one cursor page (SUPER_ADMIN); send metadata.next back as "next" for the following page
+POST {{apiBaseUrl}}/api/users/list
+Content-Type: application/json
+Authorization: {{token}}
+
+{
+  "limit": 100,
+  "filters": { "fullText": "jane smith" }
+}
+
+### Count the users matching the same filters (SUPER_ADMIN)
+POST {{apiBaseUrl}}/api/users/count
+Content-Type: application/json
+Authorization: {{token}}
+
+{ "fullText": "jane smith" }
+
 ### Delete user access
 DELETE {{apiBaseUrl}}/api/users/{{userId}}/access
 Content-Type: application/json

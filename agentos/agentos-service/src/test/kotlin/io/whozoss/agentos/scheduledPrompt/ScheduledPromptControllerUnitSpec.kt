@@ -3,7 +3,12 @@ package io.whozoss.agentos.scheduledPrompt
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.NullNode
 import io.mockk.clearAllMocks
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -13,17 +18,21 @@ import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
+import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.OverlayScopeAuthorizer
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.scheduledPrompt.PlanningDto
 import io.whozoss.agentos.sdk.api.scheduledPrompt.RecurrenceDto
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptDto
+import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptGenerationRequest
+import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptGenerationResult
 import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerEndType
 import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerUnit
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.security.access.AccessDeniedException
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -43,8 +52,9 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
     val overlayScopeAuthorizer = OverlayScopeAuthorizer(permissionService, userService, externalIdentifierResolver)
     val manualTrigger = mockk<ScheduledPromptManualTrigger>(relaxed = true)
     val manualTriggerProvider = mockk<ObjectProvider<ScheduledPromptManualTrigger>>()
+    val generationService = mockk<ScheduledPromptGenerationService>()
     val controller = ScheduledPromptController(
-        service, userService, permissionService, overlayScopeAuthorizer, manualTriggerProvider,
+        service, userService, permissionService, overlayScopeAuthorizer, manualTriggerProvider,generationService,
     )
 
     val namespaceId: UUID = UUID.randomUUID()
@@ -85,6 +95,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         lastRunAt: Instant? = null,
         worktree: Boolean = false,
         externalMetadata: Map<String, Any?>? = null,
+        flowConfiguration: JsonNode? = null,
     ) = ScheduledPrompt(
         metadata = EntityMetadata(id = id),
         namespaceId = nsId,
@@ -99,6 +110,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         nextRunAt = nextRunAt,
         lastRunAt = lastRunAt,
         externalMetadata = externalMetadata,
+        flowConfiguration = flowConfiguration,
     )
 
     fun dto(
@@ -112,6 +124,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         content: String = promptContent,
         worktree: Boolean = false,
         externalMetadata: Map<String, Any?>? = null,
+        flowConfiguration: JsonNode? = null,
     ) = ScheduledPromptDto(
         id = id,
         namespaceId = nsId,
@@ -124,6 +137,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         enabled = enabled,
         worktree = worktree,
         externalMetadata = externalMetadata,
+        flowConfiguration = flowConfiguration,
     )
 
     beforeTest {
@@ -716,5 +730,71 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         every { service.findById(id, withRemoved = true) } returns entity
         every { service.findByIdWithContent(id, withRemoved = true) } returns Pair(entity, promptContent)
         controller.getById(id).worktree shouldBe false
+    }
+
+    // -------------------------------------------------------------------------
+    // flowConfiguration — opaque JSON, passed through; replaced as a whole on update
+    // -------------------------------------------------------------------------
+
+    val flowConfiguration = ObjectMapper().readTree(
+        """{"search": {"tool": "searchAgentUsers", "params": {"agentConfigId": "abc"}}, "act": {"agentName": "Caretaker"}}""",
+    )
+
+    "create hands the flowConfiguration to the service as is, and an explicit JSON null counts as none" {
+        val captured = mutableListOf<ScheduledPrompt>()
+        every { service.createWithPrompt(any(), any()) } answers {
+            captured += firstArg<ScheduledPrompt>()
+            Pair(firstArg<ScheduledPrompt>().copy(promptTemplateId = promptId), secondArg())
+        }
+
+        val exposed = controller.create(dto(flowConfiguration = flowConfiguration)).flowConfiguration
+        controller.create(dto(flowConfiguration = NullNode.instance))
+
+        captured[0].flowConfiguration shouldBe flowConfiguration
+        exposed shouldBe flowConfiguration
+        captured[1].flowConfiguration shouldBe null
+    }
+
+    "update with a null flowConfiguration clears the existing one" {
+        val id = UUID.randomUUID()
+        every { service.findById(id) } returns sp(id = id, flowConfiguration = flowConfiguration)
+        every { service.updateWithPrompt(any(), any()) } answers { Pair(firstArg(), secondArg()) }
+
+        controller.update(id, dto(id = id)).flowConfiguration shouldBe null
+    }
+
+    // -------------------------------------------------------------------------
+    // generate — authorized like /effective, then delegated
+    // -------------------------------------------------------------------------
+
+    "generate delegates to the generation service with the authorized namespace and the caller" {
+        val request = ScheduledPromptGenerationRequest(namespaceId = namespaceId, description = "weekly check")
+        val expected = ScheduledPromptGenerationResult(scheduledPrompt = null, warnings = listOf("w"))
+        coEvery { generationService.generate(namespaceId, userId, request) } returns expected
+
+        controller.generate(request) shouldBe expected
+
+        coVerify(exactly = 1) { generationService.generate(namespaceId, userId, request) }
+    }
+
+    "generate is refused without Namespace READ, before any generation" {
+        every { userService.getCurrentUser() } returns regularUser()
+        every { permissionService.hasPermission(any(), any(), any(), any()) } returns false
+        val request = ScheduledPromptGenerationRequest(namespaceId = namespaceId, description = "weekly check")
+
+        shouldThrow<AccessDeniedException> { controller.generate(request) }
+
+        coVerify(exactly = 0) { generationService.generate(any(), any(), any()) }
+    }
+
+    "generate requires WRITE on the namespace: Namespace READ alone is refused, before any generation" {
+        every { userService.getCurrentUser() } returns regularUser()
+        every { permissionService.hasPermission(any(), any(), any(), Action.READ) } returns true
+        every { permissionService.hasPermission(any(), any(), any(), Action.WRITE) } returns false
+        val request = ScheduledPromptGenerationRequest(namespaceId = namespaceId, description = "weekly check")
+
+        shouldThrow<AccessDeniedException> { controller.generate(request) }
+
+        coVerify(exactly = 0) { generationService.generate(any(), any(), any()) }
     }
 })

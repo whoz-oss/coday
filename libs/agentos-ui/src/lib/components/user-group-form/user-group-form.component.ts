@@ -1,15 +1,18 @@
 import { NgTemplateOutlet } from '@angular/common'
 import { HttpErrorResponse } from '@angular/common/http'
-import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms'
 import { ActivatedRoute, Router } from '@angular/router'
-import { AgentConfig, UserGroupMemberRoleEnum, UserGroupSearchResult } from '@whoz-oss/agentos-api-client'
+import {
+  AgentConfig,
+  UserGroupMemberRoleEnum,
+  UserGroupMembersListResponse,
+  UserGroupSearchResult,
+} from '@whoz-oss/agentos-api-client'
 import { DS_PAGE_KIT, MemberRoleOption, MemberRowComponent } from '@whoz-oss/design-system'
 import { Observable } from 'rxjs'
 import { UserGroupStateService } from '../../services/user-group-state.service'
-import { computeMemberDiff, memberLabel, orderAgentsForGroup } from './user-group-form.util'
-
 /** A user currently selected as a member, with a display label and their role in the group. */
 interface SelectedMember {
   externalId: string
@@ -17,6 +20,19 @@ interface SelectedMember {
   email?: string
   role: UserGroupMemberRoleEnum
 }
+import { ListFooterComponent } from '../list-footer/list-footer.component'
+import { UserGroupMemberAutocompleteDataSource } from './user-group-member.data-source'
+import {
+  computeAdminDelta,
+  computeMemberDiff,
+  orderAgentsForGroup,
+  memberLabel,
+  describeLimitOverflows,
+  IdSet,
+  MemberBaseline,
+  mergeMemberPage,
+  SelectedMember,
+} from './user-group-form.util'
 
 /** Max name length — mirrors the backend @Size(max = 250) on UserGroupCreateRequest. */
 const MAX_NAME_LENGTH = 250
@@ -31,17 +47,22 @@ const MAX_NAME_LENGTH = 250
  * The form manages the group name, its deployed agents (a grouped checklist of platform +
  * namespace agent configs, which can be shared across multiple groups),
  * and its members (an inline list with a per-member MEMBER/ADMIN role select + a type-ahead over
- * the namespace's users). On submit, member changes are diffed into the add/remove lists and the
- * full ADMIN set is sent as adminExternalIds.
- *
- * Slightly over the ~200-line component guideline: HTTP orchestration is already extracted to
- * UserGroupStateService and pure transforms to user-group-form.util.ts. What remains is the
- * agent- and member-selection handlers, which the template binds to directly and cannot move
- * out without a child-component split not warranted here. Kept as one cohesive form.
+ * the namespace's users). In edit mode only the first page of members is loaded; "Load more" fetches
+ * the next ones. On submit, member and admin changes are diffed against the roles the server returned
+ * (the baseline), so members that were never loaded are left untouched. Create sends the full ADMIN set.
+ * A save is one request: while any id set it carries exceeds the server's per-request cap, Save is
+ * disabled and a message says what to trim.
  */
 @Component({
   selector: 'agentos-user-group-form',
-  imports: [NgTemplateOutlet, ReactiveFormsModule, DS_PAGE_KIT, MemberRowComponent],
+  imports: [
+    NgTemplateOutlet,
+    ReactiveFormsModule,
+    DS_PAGE_KIT,
+    MemberRowComponent,
+    AutocompleteInputComponent,
+    ListFooterComponent,
+  ],
   templateUrl: './user-group-form.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -87,9 +108,78 @@ export class UserGroupFormComponent implements OnInit {
     { value: 'ADMIN', label: 'Admin' },
   ]
   protected readonly selectedMembers = signal<SelectedMember[]>([])
+  /** Server role of every member loaded so far; membership and admin diffs are computed from it. */
+  protected readonly baseline = signal<MemberBaseline>(new Map())
+  protected readonly nextCursor = signal<string | null>(null)
+  protected readonly totalMembers = signal<number | null>(null)
+  protected readonly isLoadingMoreMembers = signal(false)
+  protected readonly loadMoreMembersFailed = signal(false)
   protected readonly memberInputValue = signal('')
   protected readonly memberInputError = signal<string | null>(null)
   private originalMemberExternalIds: string[] = []
+
+  protected readonly memberDataSource = new UserGroupMemberAutocompleteDataSource(
+    () => this.candidateUsers(),
+    () => new Set(this.selectedMembers().map((member) => member.externalId))
+  )
+
+  private readonly selectedIds = computed(() => this.selectedMembers().map((member) => member.externalId))
+  private readonly newAdminIds = computed(() =>
+    this.selectedMembers()
+      .filter((member) => member.role === UserGroupMemberRoleEnum.ADMIN)
+      .map((member) => member.externalId)
+  )
+  private readonly updateChanges = computed(() => {
+    const baseline = this.baseline()
+    const { toAdd, toRemove } = computeMemberDiff([...baseline.keys()], this.selectedIds())
+    const admins = computeAdminDelta(baseline, this.selectedMembers())
+    return {
+      memberExternalIdsToAdd: toAdd,
+      memberExternalIdsToRemove: toRemove,
+      adminExternalIdsToAdd: admins.toAdd,
+      adminExternalIdsToRemove: admins.toRemove,
+    }
+  })
+
+  /** Why the request this form would send is too large; null while it fits. */
+  protected readonly limitMessage = computed(() => {
+    const agents: IdSet = { label: 'agents', ids: [...this.selectedAgentIds()] }
+    let sets: IdSet[]
+    if (this.isEditMode()) {
+      const changes = this.updateChanges()
+      sets = [
+        {
+          label: 'members to add',
+          ids: changes.memberExternalIdsToAdd,
+          remedy: (n) => `Leave out ${n}, save, then reopen the group to add the rest.`,
+        },
+        {
+          label: 'members to remove',
+          ids: changes.memberExternalIdsToRemove,
+          remedy: (n) => `Keep ${n} of them in the group, save, then reopen the group to remove the rest.`,
+        },
+        {
+          label: 'admin promotions',
+          ids: changes.adminExternalIdsToAdd,
+          remedy: (n) => `Leave out ${n}, save, then reopen the group to promote the rest.`,
+        },
+        {
+          label: 'admin demotions',
+          ids: changes.adminExternalIdsToRemove,
+          remedy: (n) => `Keep ${n} of them as admins, save, then reopen the group to demote the rest.`,
+        },
+        agents,
+      ]
+    } else {
+      const remedy = (n: number) => `Leave out ${n}, create the group, then add the rest by editing it.`
+      sets = [
+        { label: 'new members', ids: this.selectedIds(), remedy },
+        { label: 'new admins', ids: this.newAdminIds(), remedy },
+        agents,
+      ]
+    }
+    return describeLimitOverflows(sets)
+  })
 
   ngOnInit(): void {
     this.isEditMode.set(!!this.userGroupId)
@@ -125,6 +215,13 @@ export class UserGroupFormComponent implements OnInit {
 
   private loadExistingGroup(id: string): void {
     this.userGroupState
+      .countMembers(id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (total) => this.totalMembers.set(total),
+        error: (err) => console.error('[UserGroupForm] Failed to count members', err),
+      })
+    this.userGroupState
       .loadExistingGroup(id)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
@@ -134,15 +231,7 @@ export class UserGroupFormComponent implements OnInit {
           // Edit mode: the agents already deployed to the group lead each block. Set before isLoading turns
           // false, so the first render is already in its final order.
           this.orderAgentBlocks(new Set(group.agentIds))
-          this.originalMemberExternalIds = members.map((member) => member.externalId)
-          this.selectedMembers.set(
-            members.map((member) => ({
-              externalId: member.externalId,
-              label: memberLabel(member),
-              email: member.email,
-              role: member.role,
-            }))
-          )
+          this.applyMemberPage(members)
           this.isLoading.set(false)
         },
         error: (err) => {
@@ -153,6 +242,34 @@ export class UserGroupFormComponent implements OnInit {
           this.navigateBack()
         },
       })
+  }
+
+  protected loadMoreMembers(): void {
+    const next = this.nextCursor()
+    if (!this.userGroupId || !next || this.isLoadingMoreMembers()) return
+    this.isLoadingMoreMembers.set(true)
+    this.loadMoreMembersFailed.set(false)
+    this.userGroupState
+      .loadMembersPage(this.userGroupId, next)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (page) => {
+          this.applyMemberPage(page)
+          this.isLoadingMoreMembers.set(false)
+        },
+        error: (err) => {
+          console.error('[UserGroupForm] Failed to load more members', err)
+          this.isLoadingMoreMembers.set(false)
+          this.loadMoreMembersFailed.set(true)
+        },
+      })
+  }
+
+  private applyMemberPage(page: UserGroupMembersListResponse): void {
+    const merged = mergeMemberPage(this.selectedMembers(), this.baseline(), page.data)
+    this.selectedMembers.set(merged.rows)
+    this.baseline.set(merged.baseline)
+    this.nextCursor.set(page.metadata.next ?? null)
   }
 
   // ---------------------------------------------------------------------------
@@ -202,7 +319,11 @@ export class UserGroupFormComponent implements OnInit {
     }
     this.selectedMembers.update((members) => [
       ...members,
-      { externalId, label: externalId, role: UserGroupMemberRoleEnum.MEMBER },
+      {
+        externalId,
+        label: externalId,
+        role: this.baseline().get(item.id) ?? UserGroupMemberRoleEnum.MEMBER,
+      },
     ])
     this.memberInputValue.set('')
     this.memberInputError.set(null)
@@ -223,7 +344,9 @@ export class UserGroupFormComponent implements OnInit {
     const nextRole =
       role === UserGroupMemberRoleEnum.ADMIN ? UserGroupMemberRoleEnum.ADMIN : UserGroupMemberRoleEnum.MEMBER
     this.selectedMembers.update((members) =>
-      members.map((member) => (member.externalId === externalId ? { ...member, role: nextRole } : member))
+      members.map((member) =>
+        member.externalId === externalId ? { ...member, role: nextRole, roleEdited: true } : member
+      )
     )
   }
 
@@ -232,21 +355,17 @@ export class UserGroupFormComponent implements OnInit {
   // ---------------------------------------------------------------------------
 
   protected submit(): void {
-    if (this.nameControl.invalid || this.isSubmitting()) return
+    if (this.nameControl.invalid || this.isSubmitting() || this.limitMessage()) return
     this.isSubmitting.set(true)
     this.errorMessage.set(null)
 
     const name = this.nameControl.value.trim()
     const agentIds = [...this.selectedAgentIds()]
-    const selectedMemberIds = this.selectedMembers().map((member) => member.externalId)
-    const adminExternalIds = this.selectedMembers()
-      .filter((member) => member.role === UserGroupMemberRoleEnum.ADMIN)
-      .map((member) => member.externalId)
 
     const call$ =
       this.isEditMode() && this.userGroupId
-        ? this.updateGroup(this.userGroupId, name, agentIds, selectedMemberIds, adminExternalIds)
-        : this.createGroup(name, agentIds, selectedMemberIds, adminExternalIds)
+        ? this.updateGroup(this.userGroupId, name, agentIds)
+        : this.createGroup(name, agentIds)
 
     call$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => this.navigateBack(),
@@ -263,36 +382,18 @@ export class UserGroupFormComponent implements OnInit {
     })
   }
 
-  private createGroup(
-    name: string,
-    agentIds: string[],
-    memberExternalIds: string[],
-    adminExternalIds: string[]
-  ): Observable<UserGroupSearchResult> {
+  private createGroup(name: string, agentIds: string[]): Observable<UserGroupSearchResult> {
     return this.userGroupState.create({
       namespaceId: this.namespaceId,
       name,
       agentIds,
-      memberExternalIdsToAdd: memberExternalIds,
-      adminExternalIds,
+      memberExternalIdsToAdd: this.selectedIds(),
+      adminExternalIds: this.newAdminIds(),
     })
   }
 
-  private updateGroup(
-    id: string,
-    name: string,
-    agentIds: string[],
-    selectedMemberIds: string[],
-    adminExternalIds: string[]
-  ): Observable<UserGroupSearchResult> {
-    const { toAdd, toRemove } = computeMemberDiff(this.originalMemberExternalIds, selectedMemberIds)
-    return this.userGroupState.update(id, {
-      name,
-      agentIds,
-      memberExternalIdsToAdd: toAdd,
-      memberExternalIdsToRemove: toRemove,
-      adminExternalIds,
-    })
+  private updateGroup(id: string, name: string, agentIds: string[]): Observable<UserGroupSearchResult> {
+    return this.userGroupState.update(id, { name, agentIds, ...this.updateChanges() })
   }
 
   protected cancel(): void {
