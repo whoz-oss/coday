@@ -8718,6 +8718,12 @@ components:
           enum:
           - ADMIN
           - MEMBER
+        visibility:
+          type: string
+          description: Who can see that the project exists. PUBLIC by default.
+          enum:
+          - PUBLIC
+          - PRIVATE
       required:
       - guest
       - id
@@ -8725,6 +8731,7 @@ components:
       - namespaceId
       - namespaceName
       - role
+      - visibility
     Namespace:
       type: object
       properties:
@@ -9658,10 +9665,17 @@ components:
           enum:
           - ADMIN
           - MEMBER
+        visibility:
+          type: string
+          description: Who can see that the project exists. PUBLIC by default.
+          enum:
+          - PUBLIC
+          - PRIVATE
       required:
       - id
       - name
       - namespaceId
+      - visibility
     ProjectCreateRequest:
       type: object
       properties:
@@ -9675,6 +9689,12 @@ components:
         namespaceId:
           type: string
           format: uuid
+        visibility:
+          type: string
+          description: "Optional: PUBLIC when absent."
+          enum:
+          - PUBLIC
+          - PRIVATE
       required:
       - name
       - namespaceId
@@ -9717,11 +9737,18 @@ components:
           enum:
           - ADMIN
           - MEMBER
+        visibility:
+          type: string
+          description: Who can see that the project exists. PUBLIC by default.
+          enum:
+          - PUBLIC
+          - PRIVATE
       required:
       - accessible
       - id
       - name
       - namespaceId
+      - visibility
     ProjectUpdateRequest:
       type: object
       properties:
@@ -9732,6 +9759,12 @@ components:
           type: string
           description: "Required, trimmed, 1 to 100 characters, unique in the namespace\
             \ (case-insensitive)."
+        visibility:
+          type: string
+          description: "Optional: when absent the current visibility is kept."
+          enum:
+          - PUBLIC
+          - PRIVATE
       required:
       - name
     Prompt:
