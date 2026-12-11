@@ -84,13 +84,17 @@ describe('writtenExchangeFiles', () => {
     expect(writtenExchangeFiles('exchange__transferFile', toNamespace, true)).toEqual([
       { scope: NAMESPACE, path: 'shared/a.png' },
     ])
+    const toProject = JSON.stringify({ fromScope: 'case', from: 'a.png', toScope: 'project', to: 'a.png' })
+    expect(writtenExchangeFiles('exchange__transferFile', toProject, true)).toEqual([
+      { scope: PROJECT_SCOPE, path: 'a.png' },
+    ])
   })
 
   it('offers nothing for a failed transfer or an unknown toScope', () => {
     const args = JSON.stringify({ fromScope: 'case', from: 'a.png', toScope: 'namespace', to: 'a.png' })
     expect(writtenExchangeFiles('exchange__transferFile', args, false)).toEqual([])
     expect(writtenExchangeFiles('exchange__transferFile', args, undefined)).toEqual([])
-    const unknown = JSON.stringify({ fromScope: 'case', from: 'a.png', toScope: 'project', to: 'a.png' })
+    const unknown = JSON.stringify({ fromScope: 'case', from: 'a.png', toScope: 'galaxy', to: 'a.png' })
     expect(writtenExchangeFiles('exchange__transferFile', unknown, true)).toEqual([])
     expect(writtenExchangeFiles('exchange__transferFile', '{"to":"a.png"}', true)).toEqual([])
   })

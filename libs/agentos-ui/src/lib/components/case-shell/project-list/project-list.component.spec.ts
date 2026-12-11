@@ -25,13 +25,15 @@ describe('ProjectListComponent', () => {
 
   const host = () => fixture.nativeElement as HTMLElement
   const rows = () => Array.from(host().querySelectorAll<HTMLButtonElement>('.project-list__item'))
+  /** The visible label of a row: the name, without the icon ligature that sits in the same button. */
+  const names = () => rows().map((row) => row.querySelector('.project-list__name')?.textContent?.trim())
 
   afterEach(() => TestBed.resetTestingModule())
 
   it('lists the Namespace row first, then every project, accessible or not', () => {
     render({ projects: [item('a'), item('b', false)] })
 
-    expect(rows().map((row) => row.textContent?.trim())).toEqual(['Namespace', 'a', expect.stringContaining('b')])
+    expect(names()).toEqual(['Namespace', 'a', 'b'])
   })
 
   it('locks a project the caller is not a member of: disabled, with the reason', () => {

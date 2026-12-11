@@ -221,6 +221,8 @@ describe('ExchangeItemComponent move to another place (#2121)', () => {
   afterEach(() => TestBed.resetTestingModule())
 
   function setup(inputs: { transferable?: boolean; canWrite?: boolean; missing?: boolean }) {
+    // A test calls setup() several times: each call starts from a fresh TestBed.
+    TestBed.resetTestingModule()
     TestBed.configureTestingModule({ imports: [ExchangeItemComponent] })
     const fixture = TestBed.createComponent(ExchangeItemComponent)
     fixture.componentRef.setInput('row', { ...row, missing: inputs.missing })

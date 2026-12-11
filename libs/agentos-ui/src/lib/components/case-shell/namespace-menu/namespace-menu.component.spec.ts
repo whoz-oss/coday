@@ -364,9 +364,15 @@ describe('NamespaceMenuComponent', () => {
       const el = renderWith([shared('p1', 'Roadmap', 'Acme'), shared('p2', 'Audit', 'Globex')])
 
       expect(el.querySelector('.namespace-menu__group-title')?.textContent).toContain('Shared projects')
-      expect(entries(el).map((entry) => entry.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-        'folder_special Roadmap Acme',
-        'folder_special Audit Globex',
+      expect(
+        entries(el).map((entry) =>
+          Array.from(entry.querySelectorAll('.namespace-menu__item-name, .namespace-menu__item-hint')).map((part) =>
+            part.textContent?.trim()
+          )
+        )
+      ).toEqual([
+        ['Roadmap', 'Acme'],
+        ['Audit', 'Globex'],
       ])
     })
 
