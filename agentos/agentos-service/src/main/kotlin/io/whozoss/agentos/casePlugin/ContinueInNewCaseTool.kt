@@ -219,7 +219,7 @@ class ContinueInNewCaseTool(
     ): ToolExecutionResult {
         val reference = CaseReference.of(newCaseId)
         val namespaceName = readable.firstOrNull { it.id == namespaceId }?.name ?: namespaceId.toString()
-        val lead = if (created) "Continued in a new case" else "Already continued in"
+        val lead = if (created) "Continued in a new case:" else "Already continued in"
         val rest =
             if (created) {
                 "$copiedFiles file(s) copied. The user opens it from this link; this case is unchanged."
@@ -227,7 +227,7 @@ class ContinueInNewCaseTool(
                 "Nothing was created by this call. The user opens it from this link; this case is unchanged."
             }
         return ToolExecutionResult.success(
-            output = "$lead: $reference (\"$title\", namespace $namespaceName). $rest",
+            output = "$lead $reference (\"$title\", namespace $namespaceName). $rest",
             structuredOutput =
                 objectMapper.createObjectNode().apply {
                     put("caseId", newCaseId.toString())
