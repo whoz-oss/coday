@@ -11,8 +11,8 @@ import java.util.UUID
 
 /**
  * The case workspace part of the Git worker's sweep: requeue preparations a crash interrupted,
- * clean up deleted families, prepare requested workspaces, and hand the turns their families held
- * back to the launch gate.
+ * clean up deleted families, prepare requested workspaces, release the worktrees of inactive families
+ * ([GitWorkspaceReleaseService]), and hand the turns their families held back to the launch gate.
  *
  * Installed only with `agentos.git.workspaces.enabled`. [CaseWorkspaceWorker] drives it with its own
  * cadence, pause and metrics, and works on namespace checkouts alone without it.
@@ -26,6 +26,7 @@ class CaseWorkspaceSweep(
     private val caseRepository: CaseRepository,
     private val caseService: CaseService,
     private val meterRegistry: MeterRegistry = SimpleMeterRegistry(),
+    private val release: GitWorkspaceReleaseService? = null,
 ) {
     /**
      * Hand back to the worker's sweep any workspace left mid-preparation by a crash.
@@ -65,6 +66,14 @@ class CaseWorkspaceSweep(
 
     /** Remove the workspaces of deleted families, a few per pass. */
     fun cleanupDeletedCases(stopRequested: () -> Boolean) = lifecycle.cleanupDeletedCases(stopRequested)
+
+    /**
+     * Release the worktrees of inactive families whose work is on the remote, a few per pass. A turn that
+     * arrived while a family was still `RELEASING` after a crash is handed back to the gate once it is released.
+     */
+    fun releaseInactiveFamilies(stopRequested: () -> Boolean) {
+        release?.releaseInactiveFamilies(stopRequested)?.forEach(::releaseHeldTurns)
+    }
 
     /** The oldest workspaces waiting for preparation. */
     fun requested(limit: Int): List<CaseResourceBinding> =

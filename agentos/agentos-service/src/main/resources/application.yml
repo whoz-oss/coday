@@ -120,6 +120,14 @@ agentos:
       # asks for one. Set AGENTOS_GIT_WORKSPACES_ENABLED=false and every case keeps its own Exchange
       # directory and runs exactly as without Git, whatever the namespace's Git association.
       enabled: ${AGENTOS_GIT_WORKSPACES_ENABLED:true}
+      release:
+        # Release the worktree of an inactive family once its work is on the remote (see git-workspaces.md).
+        enabled: ${AGENTOS_GIT_WORKSPACES_RELEASE_ENABLED:true}
+        inactive-after: ${AGENTOS_GIT_WORKSPACES_RELEASE_INACTIVE_AFTER:7d}
+      disk:
+        # Used-space ratios of the disk holding the worktrees.
+        low-watermark: ${AGENTOS_GIT_WORKSPACES_DISK_LOW_WATERMARK:0.85}
+        high-watermark: ${AGENTOS_GIT_WORKSPACES_DISK_HIGH_WATERMARK:0.95}
   encryption:
     key: ${AGENTOS_ENCRYPTION_KEY:NONE}
     salt: ${AGENTOS_ENCRYPTION_SALT:NONE}

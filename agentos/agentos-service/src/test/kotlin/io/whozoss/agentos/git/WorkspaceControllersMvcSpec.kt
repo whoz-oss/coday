@@ -12,6 +12,7 @@ import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.exception.BadRequestException
+import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
@@ -366,6 +367,59 @@ class WorkspaceControllersMvcSpec : StringSpec() {
                 .andExpect(jsonPath("$.git.prState").value("OPEN"))
                 .andExpect(jsonPath("$.git.prNumber").value(42))
             verify(exactly = 1) { statuses.refresh(ready, Path.of("/fixture/exchange/${case.id}/repo")) }
+        }
+
+        "a writer can restore the released worktree of a root case and receives the requested workspace" {
+            val case = Case(namespaceId = UUID.randomUUID())
+            val released = CaseResourceBinding(rootCaseId = case.id, namespaceId = case.namespaceId,
+                integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.RELEASED)
+            var restored = false
+            stubCase(case, released)
+            every { bindings.findByRootCaseId(case.id) } answers {
+                if (restored) released.copy(status = CaseResourceStatus.REQUESTED) else released
+            }
+            every { lifecycle.restore(case.id) } answers {
+                restored = true
+                released.copy(status = CaseResourceStatus.REQUESTED)
+            }
+            allow(EntityType.CASE, case.id, Action.WRITE)
+            allow(EntityType.CASE, case.id, Action.READ)
+
+            mockMvc.perform(post("/api/cases/${case.id}/workspace/restore"))
+                .andExpect(status().isOk)
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.equipped").value(true))
+                .andExpect(jsonPath("$.status").value("REQUESTED"))
+            verify(exactly = 1) { lifecycle.restore(case.id) }
+        }
+
+        "restoring a worktree that is not released is a conflict" {
+            val case = Case(namespaceId = UUID.randomUUID())
+            val ready = CaseResourceBinding(rootCaseId = case.id, namespaceId = case.namespaceId,
+                integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.READY)
+            stubCase(case, ready)
+            every { lifecycle.restore(case.id) } throws ConflictException("Only a released worktree can be restored")
+            allow(EntityType.CASE, case.id, Action.WRITE)
+            allow(EntityType.CASE, case.id, Action.READ)
+
+            mockMvc.perform(post("/api/cases/${case.id}/workspace/restore")).andExpect(status().isConflict)
+        }
+
+        "case READ alone cannot restore a worktree, and a sub-case never restores its root's" {
+            val root = Case(namespaceId = UUID.randomUUID())
+            val child = Case(namespaceId = root.namespaceId, parentCaseId = root.id)
+            val released = CaseResourceBinding(rootCaseId = root.id, namespaceId = root.namespaceId,
+                integrationConfigId = UUID.randomUUID(), status = CaseResourceStatus.RELEASED)
+            stubCase(root, released)
+            stubCase(child)
+            allow(EntityType.CASE, root.id, Action.READ)
+            allow(EntityType.CASE, child.id, Action.READ)
+            allow(EntityType.CASE, child.id, Action.WRITE)
+
+            mockMvc.perform(post("/api/cases/${root.id}/workspace/restore")).andExpect(status().isForbidden)
+            // WRITE on the sub-case alone does not give the right on the root that owns the worktree.
+            mockMvc.perform(post("/api/cases/${child.id}/workspace/restore")).andExpect(status().isForbidden)
+            verify(exactly = 0) { lifecycle.restore(any()) }
         }
 
         "even a super-admin cannot associate a missing or removed namespace" {

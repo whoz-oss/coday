@@ -3,6 +3,7 @@ package io.whozoss.agentos.git
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.every
 import io.mockk.mockk
@@ -55,6 +56,7 @@ class CaseWorkspaceWorkerSpec :
             lifecycle: GitWorkspaceLifecycleService? = null,
             executor: GitWorkRunner = GitWorkRunner { it.run() },
             control: GitWorkspacesControl = GitWorkspacesControl(),
+            release: GitWorkspaceReleaseService? = null,
         ): Harness {
             val bindings = InMemoryCaseResourceBindingService()
             val byId = cases.associateBy { it.id }
@@ -75,7 +77,7 @@ class CaseWorkspaceWorkerSpec :
             val cleanup = lifecycle ?: mockk(relaxed = true) {
                 every { cleanupDeleted(any()) } answers { requireNotNull(bindings.findByRootCaseId(firstArg())) }
             }
-            val sweep = CaseWorkspaceSweep(bindings, provisioner, cleanup, caseRepository, caseService, meters)
+            val sweep = CaseWorkspaceSweep(bindings, provisioner, cleanup, caseRepository, caseService, meters, release)
             return Harness(
                 bindings,
                 association,
@@ -420,9 +422,104 @@ class CaseWorkspaceWorkerSpec :
 
         "every error counter exists before the first failure" {
             val h = harness(emptyList())
-            listOf("sweep", "checkout", "worktree").forEach {
+            listOf("sweep", "checkout", "worktree", "release").forEach {
                 h.meters.get(CaseWorkspaceWorker.ERROR_COUNTER).tag("operation", it).counter().count() shouldBe 0.0
             }
+        }
+
+        "the release pass runs after the requested workspaces are provisioned" {
+            val case = rootCase()
+            val order = mutableListOf<String>()
+            val release = mockk<GitWorkspaceReleaseService> {
+                every { releaseInactiveFamilies(any()) } answers { order += "release"; emptyList() }
+            }
+            val h = harness(listOf(case), release = release)
+            request(h, case)
+            every { h.provisioner.ensureReady(any(), any(), any()) } answers { order += "provision"; firstArg() }
+
+            h.worker.provisionPending()
+
+            order shouldBe listOf("provision", "release")
+        }
+
+        "a family released by the pass hands its held turns back to the gate" {
+            val case = rootCase()
+            val child = Case(metadata = EntityMetadata(), namespaceId = namespaceId, title = "Delegated")
+            val release = mockk<GitWorkspaceReleaseService> {
+                every { releaseInactiveFamilies(any()) } returns listOf(case.id)
+            }
+            val h = harness(listOf(case), descendants = listOf(child), release = release)
+
+            h.worker.provisionPending()
+
+            verify(exactly = 1) { h.caseService.resumeIfPending(case.id) }
+            verify(exactly = 1) { h.caseService.resumeIfPending(child.id) }
+        }
+
+        "a paused worker releases nothing" {
+            val release = mockk<GitWorkspaceReleaseService>(relaxed = true)
+            val control = GitWorkspacesControl().also { it.pauseProvisioning() }
+            val h = harness(emptyList(), release = release, control = control)
+
+            h.worker.provisionPending()
+
+            verify(exactly = 0) { release.releaseInactiveFamilies(any()) }
+        }
+
+        "a pause during provisioning skips the release pass" {
+            val case = rootCase()
+            val control = GitWorkspacesControl()
+            val release = mockk<GitWorkspaceReleaseService>(relaxed = true)
+            val h = harness(listOf(case), release = release, control = control)
+            request(h, case)
+            every { h.provisioner.ensureReady(any(), any(), any()) } answers {
+                control.pauseProvisioning()
+                firstArg()
+            }
+
+            h.worker.provisionPending()
+
+            verify(exactly = 0) { release.releaseInactiveFamilies(any()) }
+        }
+
+        "a failing release pass is counted and never ends the sweep" {
+            val release = mockk<GitWorkspaceReleaseService> {
+                every { releaseInactiveFamilies(any()) } throws IllegalStateException("boom")
+            }
+            val h = harness(emptyList(), release = release)
+
+            h.worker.provisionPending()
+            h.worker.provisionPending()
+
+            verify(exactly = 2) { release.releaseInactiveFamilies(any()) }
+            h.meters.get(CaseWorkspaceWorker.ERROR_COUNTER).tag("operation", "release").counter().count() shouldBe 2.0
+            h.meters.get(CaseWorkspaceWorker.ERROR_COUNTER).tag("operation", "sweep").counter().count() shouldBe 0.0
+        }
+
+        "a message to a released family goes through the gate, the worker and back to the held turn" {
+            val case = rootCase()
+            val h = harness(listOf(case))
+            val released = request(h, case, status = CaseResourceStatus.RELEASED)
+            // The gate's lifecycle writes to the harness's own bindings.
+            val gateLifecycle = GitWorkspaceLifecycleService(h.bindings, mockk(), mockk(), mockk(), mockk(), mockk(), mockk())
+            val resolver = mockk<CaseWorkspaceResolver> {
+                every { resolve(case.id) } answers {
+                    CaseWorkspace(h.bindings.findByRootCaseId(case.id)!!, java.nio.file.Path.of("/tmp/case/repo"))
+                }
+            }
+            val cases = io.whozoss.agentos.caseFlow.InMemoryCaseRepository().also { it.save(case) }
+            val gate = GitCaseLaunchGate(resolver, cases, gateLifecycle)
+            every { h.provisioner.ensureReady(any(), any(), any()) } answers {
+                h.bindings.markStatus(firstArg<CaseResourceBinding>().id, CaseResourceStatus.READY)
+            }
+
+            gate.launchDecision(case.id).shouldBeInstanceOf<io.whozoss.agentos.caseFlow.LaunchDecision.Wait>()
+            h.bindings.findByRootCaseId(case.id)!!.status shouldBe CaseResourceStatus.REQUESTED
+            h.worker.provisionPending()
+
+            h.bindings.findByRootCaseId(case.id)!!.status shouldBe CaseResourceStatus.READY
+            verify(exactly = 1) { h.provisioner.ensureReady(match { it.id == released.id }, any(), any()) }
+            verify(exactly = 1) { h.caseService.resumeIfPending(case.id) }
         }
 
     })

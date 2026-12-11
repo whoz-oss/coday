@@ -92,9 +92,25 @@ The current hosting adapter observes GitHub.com PRs using the namespace service 
 
 A PR checked out under a local alias (for example `pr-1301`) is also recognized through GitHub's [commit-associated PRs](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit), when exactly one PR targeting the configured repository has that exact head commit. PRs that merely contain the commit are excluded. This fallback accepts fork PRs, but does not associate the initial workspace base, the main branch or a detached HEAD. Ambiguous matches remain unknown. Without a matching remote branch name, the association requires an exact PR head: local commits or an outdated checkout can therefore leave it unresolved, and GitHub's commit endpoint may omit closed, unmerged PRs.
 
+## Releasing inactive worktrees
+
+A family that has been quiet for a while keeps its worktree on disk for nothing. When its work is entirely on the remote, the worker removes the worktree and recreates it when the family is needed again. The family stays active: its messages, the files of the cases' own exchanges, its branches and its PR badge are untouched, and the workspace is `RELEASED` instead of `READY`.
+
+**When a worktree is released.** All of these hold, checked on a few ready workspaces per worker pass, after the requested workspaces were prepared (users waiting always go first):
+
+- no case of the family (the root and every descendant) has a running or admitted execution, and the root case is not deleted (a deleted family is left to the deletion cleanup below);
+- none of its cases received a message for `agentos.git.workspaces.release.inactive-after` (7 days by default), or the disk holding the worktrees is above the low watermark (see Deployment), in which case the delay is waived, oldest families first;
+- nothing is local only: the worktree is clean (no modified, staged or untracked file, ignored files excepted), it holds no other linked worktree, and its HEAD is either detached at the family's frozen base or on a branch that the remote branch **of the same name** contains. A branch that does not exist on the remote, a commit that is not on it, a detached HEAD on another commit, or a remote that cannot be reached all keep the worktree. The PR state is deliberately not a signal: a merged or closed PR never releases a worktree on its own.
+
+When a worktree is kept, the reason is recorded as `cleanupReason` (`Worktree kept on disk: ...`) and shown by the workspace banner, then cleared as soon as the family qualifies or is active again.
+
+**What a release does.** Under the family lock, it stops the processes still using the worktree, checks again that the commit and the branch it verified are still the worktree's, retains HEAD under `refs/agentos/retained/<root case id>`, runs `git worktree remove` without force, removes the workspace support directory (setup HOME and caches) and records `RELEASED` with the setup reset to `NOT_STARTED`. Git-ignored files in the worktree (dependency caches, a local `.env`) are lost, as in a deletion. The release is crash-safe: the transitional status is `RELEASING`, a removal interrupted midway is completed on a later pass under the same rules as deletion, and the setup is only reset once the worktree is really gone. A release that fails before removing anything puts the workspace back to `READY` with the reason.
+
+**Restore.** The next message to any case of the family waits (the case is `PENDING`, the banner says the worktree is being prepared), the workspace goes back to `REQUESTED`, and the worker recreates the worktree at the **same** frozen path, runs the setup again without acknowledgement (the directory is new), then starts the held turn. `POST /api/cases/{caseId}/workspace/restore` (the family's root case, Case `WRITE`) does the same without a message, and the banner offers it as **Restore worktree**. The worktree comes back on its local branch when it exists and is not checked out elsewhere, else on a new local branch cut from `origin/<branch>`, else detached at the retained commit. If preparation fails, for instance because the disk is full, the workspace is `FAILED` with the reason and is retried explicitly.
+
 ## Case deletion and worktree cleanup
 
-AgentOS keeps its existing deletion behavior: stop the case's in-memory execution, mark it `removed` in Neo4j and hide it from normal listings. Events remain stored. Deleting a root does not delete its descendants. There is no separate finalisation or archive workflow, and closing or merging a PR has no effect on cases or worktrees.
+AgentOS keeps its existing deletion behavior: stop the case's in-memory execution, mark it `removed` in Neo4j and hide it from normal listings. Events remain stored. Deleting a root does not delete its descendants. There is no separate finalisation or archive workflow, and closing or merging a PR has no effect on cases or worktrees. Release of an inactive family (above) is the only other path that removes a worktree; a family whose worktree was released and that is then deleted goes to `REMOVED` without any directory to remove.
 
 The workspace worker observes this existing deletion marker and removes the local worktree only after every case in its family has been deleted and executions/tools have stopped. Surviving sub-cases continue using the same worktree, even after deletion of the root case. Deleting a case without Git remains unchanged. A worktree that holds another linked worktree (for example one an agent created in an ignored directory) is kept until that worktree is removed. A removal interrupted midway, for example by a redeploy, is completed on a later pass when the service's own removal marker is present and the commit retained before removal is still the worktree's HEAD.
 
@@ -108,6 +124,7 @@ All existing Case/Namespace permission checks apply. Using a family's worktree a
 - `GET /api/namespaces/{namespaceId}/workspaces`
 - `POST /api/cases/{caseId}/workspace/refresh`
 - `POST /api/cases/{caseId}/workspace/retry` (the family's root case)
+- `POST /api/cases/{caseId}/workspace/restore` (the family's root case, a released worktree only)
 
 `retry` belongs to the root case and accepts `acknowledgeSetupReplay` (default false). Refresh is available from each case. Deletion continues to use the existing Case DELETE endpoint.
 
@@ -115,7 +132,18 @@ All existing Case/Namespace permission checks apply. Using a family's worktree a
 
 Managed workspaces require Git and CA certificates; cleanup also requires `lsof`, and repositories using Git LFS require `git-lfs`. The service Dockerfile adds these runtime dependencies and a writable data directory. Repository-specific toolchains and plugin deployment follow the existing deployment configuration.
 
-Managed Git runs on Linux or macOS only: it relies on a POSIX shell, POSIX permissions and `lsof`. Deploy the `agentos-git-plugin` JAR with the other plugins (`./gradlew deployPlugins` locally) to enable Git on an instance. Server-side Git runs through the `agentos-git` library, shared by the service and the plugin, and the service binds the `agentos.git` settings. Also enable the background worker with `AGENTOS_GIT_WORKER_ENABLED=true`: it prepares repositories and, with `AGENTOS_GIT_WORKSPACES_ENABLED=true`, worktrees and their cleanup. Both are off by default. The service logs a notice when the GIT plugin is loaded without the worker, saving a repository association is refused without it, and no case is equipped while workspaces are enabled without it: nothing would prepare their worktree. Its metrics, `agentos.git.worker.sweep` (timer) and `agentos.git.worker.errors` (counter tagged by operation), are exposed through Actuator.
+Managed Git runs on Linux or macOS only: it relies on a POSIX shell, POSIX permissions and `lsof`. Deploy the `agentos-git-plugin` JAR with the other plugins (`./gradlew deployPlugins` locally) to enable Git on an instance. Server-side Git runs through the `agentos-git` library, shared by the service and the plugin, and the service binds the `agentos.git` settings. Also enable the background worker with `AGENTOS_GIT_WORKER_ENABLED=true`: it prepares repositories and, with `AGENTOS_GIT_WORKSPACES_ENABLED=true`, worktrees and their cleanup. Both are off by default. The service logs a notice when the GIT plugin is loaded without the worker, saving a repository association is refused without it, and no case is equipped while workspaces are enabled without it: nothing would prepare their worktree. Its metrics, `agentos.git.worker.sweep` (timer) and `agentos.git.worker.errors` (counter tagged by operation: `sweep`, `checkout`, `worktree`, `release`), are exposed through Actuator.
+
+The disk holding the worktrees is watched by `agentos.git.workspaces.disk.free` (usable bytes) and `agentos.git.workspaces.disk.used.ratio` (0 to 1), both tagged with the `path` of the worktrees folder. Four settings drive the release of inactive worktrees and the disk thresholds:
+
+| Setting | Environment variable | Default | Effect |
+| ------- | -------------------- | ------- | ------ |
+| `agentos.git.workspaces.release.enabled` | `AGENTOS_GIT_WORKSPACES_RELEASE_ENABLED` | `true` | Release the worktrees of inactive families. `false` keeps every worktree until its family is deleted. |
+| `agentos.git.workspaces.release.inactive-after` | `AGENTOS_GIT_WORKSPACES_RELEASE_INACTIVE_AFTER` | `7d` | Time without a message in the whole family before its worktree may be released. |
+| `agentos.git.workspaces.disk.low-watermark` | `AGENTOS_GIT_WORKSPACES_DISK_LOW_WATERMARK` | `0.85` | Used ratio above which safe families are released without waiting for the delay. |
+| `agentos.git.workspaces.disk.high-watermark` | `AGENTOS_GIT_WORKSPACES_DISK_HIGH_WATERMARK` | `0.95` | Used ratio above which preparing or restoring a worktree is refused (`FAILED`, with an explicit reason, retried explicitly). |
+
+The ratios are those of the file store holding the worktrees folder (its nearest existing ancestor while the folder does not exist yet). A measure that cannot be read never blocks anything. Rolling the service back to a version without the release leaves `RELEASING` and `RELEASED` bindings that this version cannot read: disable the release and restore the released worktrees first.
 
 Only HTTPS remotes are allowed by default. Private network remotes (a self-hosted forge) require `AGENTOS_GIT_ALLOW_PRIVATE_REMOTE_HOSTS=true`. The tools of a `GIT` integration follow the same setting, like HTTP_API and MCP_HTTP: an integration cannot allow private network remotes on its own. Managed clone and fetch authenticate with the Auth Setting the association names (see above), through a temporary askpass helper: credentials are never embedded in the remote URL. `AGENTOS_GIT_BINARY` pins the Git executable; the other `agentos.git` settings are listed in `GitExecutionProperties`.
 

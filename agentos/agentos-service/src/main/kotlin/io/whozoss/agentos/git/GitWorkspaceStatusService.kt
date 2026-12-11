@@ -97,11 +97,16 @@ class GitWorkspaceStatusService(
     private fun observeBranch(current: CaseResourceBinding, progress: Observation): Observation {
         settings(current)
         runner.assertNoHostileLocalConfig(commonGitDir(current))
+        return progress.copy(branch = readBranch(current))
+    }
+
+    /** The branch HEAD is on, null for a detached HEAD (not a branch named HEAD). Throws when it cannot be read. */
+    private fun readBranch(current: CaseResourceBinding): String? {
         val symbolic = runner.run(
             GitInvocation(listOf("symbolic-ref", "--quiet", "HEAD"), gitDir = worktreeGitDir(current)),
         )
         check(symbolic is GitCommandResult.Completed) { "Cannot inspect the worktree branch" }
-        val branch = when (symbolic.exitCode) {
+        return when (symbolic.exitCode) {
             SYMBOLIC_REF_FOUND ->
                 symbolic.stdout.trim()
                     .also { check(it.startsWith(GitRefs.HEADS)) { "HEAD resolves outside ${GitRefs.HEADS}" } }
@@ -110,8 +115,43 @@ class GitWorkspaceStatusService(
             SYMBOLIC_REF_DETACHED -> null
             else -> error("Cannot inspect the worktree branch")
         }
-        return progress.copy(branch = branch)
     }
+
+    /** Where the worktree is now: its branch (null when detached) and its commit. */
+    data class LocalHead(
+        val branch: String?,
+        val sha: String,
+    )
+
+    /** The current branch and commit of the family's worktree, read without taking any lock. Throws when unreadable. */
+    fun localHead(binding: CaseResourceBinding): LocalHead {
+        runner.assertNoHostileLocalConfig(commonGitDir(binding))
+        val branch = readBranch(binding)
+        val sha = runner.runOrThrow(
+            GitInvocation(listOf("rev-parse", "--verify", "HEAD^{commit}"), gitDir = worktreeGitDir(binding)),
+        )
+        return LocalHead(branch, sha)
+    }
+
+    /**
+     * Whether [head] is contained in the remote [branch]: the remote has the branch, and it is at [head] or
+     * ahead of it. Network and authentication errors propagate, the caller decides what an unknown means.
+     */
+    fun remoteContains(binding: CaseResourceBinding, branch: String, head: String): Boolean {
+        val settings = settings(binding)
+        val remote = listRemoteBranch(binding, settings, branch) ?: return false
+        return remote == head || commitsMissingFromRemote(binding, settings, branch, head).second == 0
+    }
+
+    /** The commit of [branch] on the remote, null when the remote has no such branch. */
+    private fun listRemoteBranch(current: CaseResourceBinding, settings: GitRepositorySettings, branch: String): String? =
+        runner.runOrThrow(
+            GitInvocation(
+                listOf("ls-remote", settings.repositoryUrl, GitRefs.head(branch)),
+                gitDir = commonGitDir(current),
+                credentials = accounts.resolve(settings, current.familyUserId),
+            ),
+        ).lineSequence().firstOrNull { it.isNotBlank() }?.substringBefore('\t')
 
     /** The commit and the local changes of the worktree. */
     private fun observeHead(current: CaseResourceBinding, path: Path, progress: Observation): Observation {
@@ -132,13 +172,7 @@ class GitWorkspaceStatusService(
     private fun observeRemote(current: CaseResourceBinding, branch: String, progress: Observation): Observation {
         val settings = settings(current)
         val head = progress.summary.headSha
-        val remote = runner.runOrThrow(
-            GitInvocation(
-                listOf("ls-remote", settings.repositoryUrl, GitRefs.head(branch)),
-                gitDir = commonGitDir(current),
-                credentials = accounts.resolve(settings, current.familyUserId),
-            ),
-        ).lineSequence().firstOrNull { it.isNotBlank() }?.substringBefore('\t')
+        val remote = listRemoteBranch(current, settings, branch)
         val summary = when (remote) {
             null -> progress.summary.copy(branchState = BranchState.LOCAL_ONLY)
             // Nothing to fetch: the remote is exactly at the worktree's commit.
@@ -158,6 +192,24 @@ class GitWorkspaceStatusService(
         branch: String,
         summary: GitWorkspaceSummary,
     ): GitWorkspaceSummary {
+        val (remote, ahead) = commitsMissingFromRemote(current, settings, branch, summary.headSha)
+        return summary.copy(
+            branchState = if (ahead > 0) BranchState.UNPUSHED_COMMITS else BranchState.PUSHED,
+            remoteSha = remote,
+            unpushedCommits = ahead,
+        )
+    }
+
+    /**
+     * Fetch [branch] into the family's observed ref and count the commits of [head] the fetched remote commit
+     * lacks, answering that commit and the count.
+     */
+    private fun commitsMissingFromRemote(
+        current: CaseResourceBinding,
+        settings: GitRepositorySettings,
+        branch: String,
+        head: String?,
+    ): Pair<String, Int> {
         val common = commonGitDir(current)
         val observed = GitRefs.AGENTOS_OBSERVED + current.rootCaseId
         // Only the objects are needed to count unpushed commits. Never update the agent's
@@ -173,13 +225,9 @@ class GitWorkspaceStatusService(
             GitInvocation(listOf("rev-parse", "--verify", "$observed^{commit}"), gitDir = common),
         )
         val ahead = runner.runOrThrow(
-            GitInvocation(listOf("rev-list", "--count", "$remote..${summary.headSha}"), gitDir = common),
+            GitInvocation(listOf("rev-list", "--count", "$remote..$head"), gitDir = common),
         ).toInt()
-        return summary.copy(
-            branchState = if (ahead > 0) BranchState.UNPUSHED_COMMITS else BranchState.PUSHED,
-            remoteSha = remote,
-            unpushedCommits = ahead,
-        )
+        return remote to ahead
     }
 
     /** The pull request of [branch], as the forge reports it. */

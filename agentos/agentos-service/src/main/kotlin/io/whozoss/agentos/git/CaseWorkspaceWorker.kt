@@ -96,6 +96,9 @@ class CaseWorkspaceWorker(
             prepareRequestedCheckouts()
             if (stopRequested()) return
             workspaceSweep?.let(::prepareRequestedWorkspaces)
+            // Users waiting for a workspace always go before the release of idle ones.
+            if (stopRequested()) return
+            releaseInactiveWorkspaces()
         } catch (e: Exception) {
             // A sweep must never die: the next tick has to run.
             countError(OPERATION_SWEEP)
@@ -107,6 +110,16 @@ class CaseWorkspaceWorker(
 
     /** Checked between items: a pause or a shutdown never interrupts the item in progress. */
     private fun stopRequested(): Boolean = control.isProvisioningPaused() || Thread.currentThread().isInterrupted
+
+    /** A failed release is counted and never ends the sweep: the worktree simply stays where it is. */
+    private fun releaseInactiveWorkspaces() {
+        try {
+            workspaceSweep?.releaseInactiveFamilies(::stopRequested)
+        } catch (e: Exception) {
+            countError(OPERATION_RELEASE)
+            logger.error(e) { "Could not release inactive workspaces" }
+        }
+    }
 
     /** Failures by operation, exposed through Actuator next to the sweep timer. */
     private fun countError(operation: String) = meterRegistry.counter(ERROR_COUNTER, "operation", operation).increment()
@@ -175,7 +188,7 @@ class CaseWorkspaceWorker(
         /** Duration and count of sweeps. */
         const val SWEEP_TIMER = "agentos.git.worker.sweep"
 
-        /** Failed preparations, tagged by `operation`: checkout, worktree or the whole sweep. */
+        /** Failed preparations, tagged by `operation`: checkout, worktree, release or the whole sweep. */
         const val ERROR_COUNTER = "agentos.git.worker.errors"
 
         private const val OPERATION_SWEEP = "sweep"
@@ -184,7 +197,10 @@ class CaseWorkspaceWorker(
         /** Counted by [CaseWorkspaceSweep], which prepares the case worktrees. */
         internal const val OPERATION_WORKTREE = "worktree"
 
-        private val OPERATIONS = listOf(OPERATION_SWEEP, OPERATION_CHECKOUT, OPERATION_WORKTREE)
+        /** Release of the worktrees of inactive families. */
+        internal const val OPERATION_RELEASE = "release"
+
+        private val OPERATIONS = listOf(OPERATION_SWEEP, OPERATION_CHECKOUT, OPERATION_WORKTREE, OPERATION_RELEASE)
 
         /** Bound each pass so pending work and cleanup alternate regularly. */
         private const val BATCH_SIZE = 5

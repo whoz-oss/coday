@@ -65,6 +65,10 @@ data class CaseWorkspace(
                 "The workspace for this case has been removed."
             }
 
+            CaseResourceStatus.RELEASING, CaseResourceStatus.RELEASED -> {
+                "The workspace of this case was released: its worktree was removed to free disk space. It is recreated when a message is sent."
+            }
+
             else -> {
                 if (isUsable) null else "The workspace for this case is ${binding.status} and cannot be used."
             }

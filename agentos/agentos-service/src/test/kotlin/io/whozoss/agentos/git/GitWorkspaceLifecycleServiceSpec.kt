@@ -15,8 +15,10 @@ import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.git.GitWorktreeTestKit.binding
+import io.whozoss.agentos.git.GitWorktreeTestKit.casesOf
 import io.whozoss.agentos.git.GitWorktreeTestKit.commitIdentity
 import io.whozoss.agentos.git.GitWorktreeTestKit.deletedFamilyLifecycle
+import io.whozoss.agentos.git.GitWorktreeTestKit.familyLifecycle
 import io.whozoss.agentos.git.GitWorktreeTestKit.fixture
 import io.whozoss.agentos.git.GitWorktreeTestKit.originRepository
 import io.whozoss.agentos.git.GitWorktreeTestKit.rawGit
@@ -125,6 +127,205 @@ class GitWorkspaceLifecycleServiceSpec :
             val lifecycle = GitWorkspaceLifecycleService(bindings, cases, mockk(), mockk(), mockk(), mockk(), mockk())
             repeat(2) { lifecycle.cleanupDeletedCases() }
             visited shouldBe rows.map { it.rootCaseId } + rows.map { it.rootCaseId }
+        }
+
+        "releasing an idle family removes its worktree and support files, keeps its commit, and resets the setup" {
+            val f = fixture()
+            val configured = settings(f.namespaceId, originRepository(), "printf cache > \"${'$'}HOME/cache\"")
+            val root = rootCase(f.namespaceId, "Release")
+            val ready = f.provisioner.ensureReady(binding(f, root, configured), configured, root)
+            val path = f.provisioner.worktreePath(root)
+            val support = f.storage.workspaceSupportDirectory(f.namespaceId, root.id)
+            val common = f.storage.namespaceGitDirectory(f.namespaceId)
+            path.parent.resolve("attachment.txt").writeText("Keep this document")
+            support.resolve("cache").exists() shouldBe true
+            ready.setup shouldBe SetupState.COMPLETED
+
+            val released = familyLifecycle(f, casesOf(root))
+                .release(root.id, GitWorkspaceLifecycleService.ReleaseCandidate(ready.baseSha!!, null))
+
+            released.status shouldBe CaseResourceStatus.RELEASED
+            released.setup shouldBe SetupState.NOT_STARTED
+            released.cleanupReason shouldBe null
+            path.exists() shouldBe false
+            common.resolve("worktrees/${root.id}").exists() shouldBe false
+            support.exists() shouldBe false
+            rawGit(common, "rev-parse", "refs/agentos/retained/${root.id}").trim() shouldBe ready.baseSha
+            path.parent.resolve("attachment.txt").readText() shouldBe "Keep this document"
+            f.bindings.findByRootCaseId(root.id)!!.status shouldBe CaseResourceStatus.RELEASED
+        }
+
+        "a release remembers the branch the worktree was on" {
+            val f = fixture()
+            val configured = settings(f.namespaceId, originRepository())
+            val root = rootCase(f.namespaceId, "Release a branch")
+            f.provisioner.ensureReady(binding(f, root, configured), configured, root)
+            val path = f.provisioner.worktreePath(root)
+            rawGit(path, "switch", "-c", "workflow/kept")
+            val head = rawGit(path, "rev-parse", "HEAD").trim()
+
+            val released = familyLifecycle(f, casesOf(root))
+                .release(root.id, GitWorkspaceLifecycleService.ReleaseCandidate(head, "workflow/kept"))
+
+            released.status shouldBe CaseResourceStatus.RELEASED
+            released.branchName shouldBe "workflow/kept"
+        }
+
+        "a release keeps a worktree with uncommitted work and says why" {
+            val f = fixture()
+            val configured = settings(f.namespaceId, originRepository())
+            val root = rootCase(f.namespaceId, "Local work")
+            val ready = f.provisioner.ensureReady(binding(f, root, configured), configured, root)
+            val path = f.provisioner.worktreePath(root)
+            path.resolve("local.txt").writeText("Unsaved work")
+
+            val kept = familyLifecycle(f, casesOf(root))
+                .release(root.id, GitWorkspaceLifecycleService.ReleaseCandidate(ready.baseSha!!, null))
+
+            kept.status shouldBe CaseResourceStatus.READY
+            kept.cleanupReason shouldBe "Worktree kept on disk: The worktree contains uncommitted or untracked work."
+            path.resolve("local.txt").readText() shouldBe "Unsaved work"
+        }
+
+        "a release refuses a worktree that moved since it was checked" {
+            val f = fixture()
+            val configured = settings(f.namespaceId, originRepository())
+            val root = rootCase(f.namespaceId, "Moved")
+            f.provisioner.ensureReady(binding(f, root, configured), configured, root)
+            val path = f.provisioner.worktreePath(root)
+
+            val kept = familyLifecycle(f, casesOf(root))
+                .release(root.id, GitWorkspaceLifecycleService.ReleaseCandidate("0".repeat(40), null))
+
+            kept.status shouldBe CaseResourceStatus.READY
+            kept.cleanupReason shouldBe "Worktree kept on disk: The worktree changed since it was checked. Release will be retried."
+            path.exists() shouldBe true
+        }
+
+        "a release refuses a family that is running and keeps its worktree" {
+            val f = fixture()
+            val configured = settings(f.namespaceId, originRepository())
+            val root = rootCase(f.namespaceId, "Running")
+            val ready = f.provisioner.ensureReady(binding(f, root, configured), configured, root)
+            val path = f.provisioner.worktreePath(root)
+
+            val kept = familyLifecycle(f, casesOf(root), running = true)
+                .release(root.id, GitWorkspaceLifecycleService.ReleaseCandidate(ready.baseSha!!, null))
+
+            kept.status shouldBe CaseResourceStatus.READY
+            kept.cleanupReason shouldBe "Worktree kept on disk: A case of the family is running."
+            path.exists() shouldBe true
+        }
+
+        "a release never touches the family of a deleted root, which belongs to the deletion cleanup" {
+            val f = fixture()
+            val configured = settings(f.namespaceId, originRepository())
+            val root = rootCase(f.namespaceId, "Deleted")
+            val ready = f.provisioner.ensureReady(binding(f, root, configured), configured, root)
+            val path = f.provisioner.worktreePath(root)
+
+            val untouched = familyLifecycle(f, casesOf(root, removed = true))
+                .release(root.id, GitWorkspaceLifecycleService.ReleaseCandidate(ready.baseSha!!, null))
+
+            untouched.status shouldBe CaseResourceStatus.READY
+            untouched.cleanupReason shouldBe null
+            path.exists() shouldBe true
+        }
+
+        "a release finishes a removal that was interrupted after its inspection" {
+            val f = fixture()
+            val configured = settings(f.namespaceId, originRepository())
+            val root = rootCase(f.namespaceId, "Interrupted release")
+            f.provisioner.ensureReady(binding(f, root, configured), configured, root)
+            val path = f.provisioner.worktreePath(root)
+            val common = f.storage.namespaceGitDirectory(f.namespaceId)
+            val admin = common.resolve("worktrees/${root.id}")
+            val head = rawGit(path, "rev-parse", "HEAD").trim()
+            rawGit(common, "update-ref", "refs/agentos/retained/${root.id}", head)
+            admin.resolve(GitWorkspaceLifecycleService.REMOVAL_MARKER).writeText("${root.id}\n")
+            Files.delete(path.resolve("README.md"))
+            f.bindings.update(f.bindings.findByRootCaseId(root.id)!!.copy(status = CaseResourceStatus.RELEASING))
+
+            val released = familyLifecycle(f, casesOf(root)).release(root.id, null)
+
+            released.status shouldBe CaseResourceStatus.RELEASED
+            path.exists() shouldBe false
+            admin.exists() shouldBe false
+            rawGit(common, "rev-parse", "refs/agentos/retained/${root.id}").trim() shouldBe head
+        }
+
+        "a released family is restored explicitly, and only when it is released" {
+            val bindings = InMemoryCaseResourceBindingService()
+            val released = bindings.create(CaseResourceBinding(
+                rootCaseId = UUID.randomUUID(), namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID(),
+                status = CaseResourceStatus.RELEASED, cleanupReason = "stale", failureReason = "stale",
+            ))
+            val ready = bindings.create(CaseResourceBinding(
+                rootCaseId = UUID.randomUUID(), namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID(),
+                status = CaseResourceStatus.READY,
+            ))
+            val lifecycle = lifecycleOf(bindings)
+
+            shouldThrow<ConflictException> { lifecycle.restore(ready.rootCaseId) }.message shouldBe
+                "Only a released worktree can be restored"
+            bindings.findByRootCaseId(ready.rootCaseId)!!.status shouldBe CaseResourceStatus.READY
+
+            val requested = lifecycle.restore(released.rootCaseId)
+            requested.status shouldBe CaseResourceStatus.REQUESTED
+            requested.cleanupReason shouldBe null
+            requested.failureReason shouldBe null
+            requested.setup shouldBe SetupState.NOT_STARTED
+        }
+
+        "a restore requested by the launch gate changes only a released family" {
+            val bindings = InMemoryCaseResourceBindingService()
+            val released = bindings.create(CaseResourceBinding(
+                rootCaseId = UUID.randomUUID(), namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID(),
+                status = CaseResourceStatus.RELEASED,
+            ))
+            val ready = bindings.create(CaseResourceBinding(
+                rootCaseId = UUID.randomUUID(), namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID(),
+                status = CaseResourceStatus.READY,
+            ))
+            val lifecycle = lifecycleOf(bindings)
+
+            lifecycle.requestRestore(ready.rootCaseId) shouldBe ready
+            lifecycle.requestRestore(released.rootCaseId).status shouldBe CaseResourceStatus.REQUESTED
+            bindings.findByRootCaseId(ready.rootCaseId) shouldBe ready
+        }
+
+        "noting why a worktree is kept only touches a ready workspace, and clears the reason with null" {
+            val bindings = InMemoryCaseResourceBindingService()
+            val ready = bindings.create(CaseResourceBinding(
+                rootCaseId = UUID.randomUUID(), namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID(),
+                status = CaseResourceStatus.READY,
+            ))
+            val released = bindings.create(CaseResourceBinding(
+                rootCaseId = UUID.randomUUID(), namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID(),
+                status = CaseResourceStatus.RELEASED,
+            ))
+            val lifecycle = lifecycleOf(bindings)
+
+            lifecycle.noteKept(ready.rootCaseId, "Not pushed.")!!.cleanupReason shouldBe "Worktree kept on disk: Not pushed."
+            lifecycle.noteKept(ready.rootCaseId, null)!!.cleanupReason shouldBe null
+            lifecycle.noteKept(released.rootCaseId, "Not pushed.")!!.cleanupReason shouldBe null
+            lifecycle.noteKept(UUID.randomUUID(), "Not pushed.") shouldBe null
+        }
+
+        "a family released then deleted is cleaned up to removed without a directory to remove" {
+            val f = fixture()
+            val configured = settings(f.namespaceId, originRepository())
+            val root = rootCase(f.namespaceId, "Released then deleted")
+            val ready = f.provisioner.ensureReady(binding(f, root, configured), configured, root)
+            familyLifecycle(f, casesOf(root))
+                .release(root.id, GitWorkspaceLifecycleService.ReleaseCandidate(ready.baseSha!!, null))
+                .status shouldBe CaseResourceStatus.RELEASED
+            val common = f.storage.namespaceGitDirectory(f.namespaceId)
+
+            deletedFamilyLifecycle(f, root).cleanupDeletedCases()
+
+            f.bindings.findByRootCaseId(root.id)!!.status shouldBe CaseResourceStatus.REMOVED
+            rawGit(common, "rev-parse", "refs/agentos/retained/${root.id}").trim() shouldBe ready.baseSha
         }
 
         "only case deletion triggers cleanup, even once the branch PR is merged" {
