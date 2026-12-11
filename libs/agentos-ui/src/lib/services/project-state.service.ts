@@ -6,6 +6,7 @@ import {
   type Project,
   type ProjectCreateRequest,
   type ProjectListItem,
+  type ProjectVisibility,
 } from '@whoz-oss/agentos-api-client'
 import { Observable, tap } from 'rxjs'
 
@@ -161,8 +162,13 @@ export class ProjectStateService {
    * Create a project; the creator becomes its admin. The list of the namespace is reloaded on success. Returns the
    * request so that the dialog can show a 409 (name already used) or a 400 inline.
    */
-  create(namespaceId: string, name: string, description?: string | null): Observable<Project> {
-    const body: ProjectCreateRequest = { namespaceId, name, ...(description ? { description } : {}) }
+  create(
+    namespaceId: string,
+    name: string,
+    description?: string | null,
+    visibility: ProjectVisibility = 'PUBLIC'
+  ): Observable<Project> {
+    const body: ProjectCreateRequest = { namespaceId, name, ...(description ? { description } : {}), visibility }
     return this.api.create(body).pipe(
       tap(() => {
         if (namespaceId === this.currentNamespaceId) this.loadProjects(namespaceId)

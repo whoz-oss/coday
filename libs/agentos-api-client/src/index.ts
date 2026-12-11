@@ -44,6 +44,7 @@ export type {
   ProjectListItem,
   ProjectRole,
   ProjectUpdateRequest,
+  ProjectVisibility,
   ReferencingCase,
 } from './custom/project-types'
 export { ToolInvokeApiService } from './custom/tool-invoke-api.service'

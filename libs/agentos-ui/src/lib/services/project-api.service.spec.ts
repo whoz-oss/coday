@@ -53,6 +53,18 @@ describe('ProjectApiService (hand-written client)', () => {
     expect(update.request.body).toEqual({ name: 'Beta', description: 'd' })
   })
 
+  it('sends the visibility on create and update when there is one', () => {
+    api.create({ namespaceId: 'ns-1', name: 'Secret', visibility: 'PRIVATE' }).subscribe()
+    expect(http.expectOne(`${BASE}/api/projects`).request.body).toEqual({
+      namespaceId: 'ns-1',
+      name: 'Secret',
+      visibility: 'PRIVATE',
+    })
+
+    api.update('p-1', { name: 'Beta', visibility: 'PUBLIC' }).subscribe()
+    expect(http.expectOne(`${BASE}/api/projects/p-1`).request.body).toEqual({ name: 'Beta', visibility: 'PUBLIC' })
+  })
+
   it('reads and patches the members, invites a guest and searches guest candidates', () => {
     api.getMembers('p-1').subscribe()
     expect(http.expectOne(`${BASE}/api/projects/p-1/members`).request.method).toBe('GET')

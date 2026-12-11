@@ -162,16 +162,28 @@ describe('ProjectStateService', () => {
 
     svc.create('ns-1', 'Alpha', 'desc').subscribe()
 
-    expect(api.create).toHaveBeenCalledWith({ namespaceId: 'ns-1', name: 'Alpha', description: 'desc' })
+    expect(api.create).toHaveBeenCalledWith({
+      namespaceId: 'ns-1',
+      name: 'Alpha',
+      description: 'desc',
+      visibility: 'PUBLIC',
+    })
     expect(api.listByNamespace).toHaveBeenCalledWith('ns-1')
     expect(api.listMine).toHaveBeenCalled()
+  })
+
+  it('sends the chosen visibility with the create request', () => {
+    const svc = makeService()
+    svc.create('ns-1', 'Secret', '', 'PRIVATE').subscribe()
+
+    expect(api.create).toHaveBeenCalledWith({ namespaceId: 'ns-1', name: 'Secret', visibility: 'PRIVATE' })
   })
 
   it('omits an empty description from the create request', () => {
     const svc = makeService()
     svc.create('ns-1', 'Alpha', '').subscribe()
 
-    expect(api.create).toHaveBeenCalledWith({ namespaceId: 'ns-1', name: 'Alpha' })
+    expect(api.create).toHaveBeenCalledWith({ namespaceId: 'ns-1', name: 'Alpha', visibility: 'PUBLIC' })
   })
 
   it('lets the dialog see a 409 on create', () => {

@@ -49,6 +49,12 @@
             project.accessible ? 'folder_special' : 'lock'
           }}</span>
           <span class="project-list__name">{{ project.name }}</span>
+          @if (project.visibility === 'PRIVATE') {
+            <span class="project-list__private material-icons" [attr.title]="privateHint" aria-hidden="true"
+              >visibility_off</span
+            >
+            <span class="project-list__sr-only">, private project</span>
+          }
           @if (!project.accessible) {
             <span class="project-list__sr-only">, {{ lockedHint }}</span>
           }

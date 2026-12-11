@@ -15,8 +15,7 @@
     >
       <h2 id="new-project-title" class="new-project-dialog__title">New project</h2>
       <p class="new-project-dialog__lead">
-        A project is a space of this namespace with its own cases and files. Every member of the namespace sees that it
-        exists; only its members read what is in it.
+        A project is a space of this namespace with its own cases and files. Only its members read what is in it.
       </p>
 
       <label class="new-project-dialog__field">
@@ -47,6 +46,32 @@
           (input)="onDescriptionInput($event)"
         ></textarea>
       </label>
+
+      <fieldset class="new-project-dialog__options">
+        <legend class="new-project-dialog__label">Visibility</legend>
+        <label class="new-project-dialog__option">
+          <input
+            type="radio"
+            name="new-project-visibility"
+            value="PUBLIC"
+            [checked]="visibility() === 'PUBLIC'"
+            [disabled]="submitting()"
+            (change)="onVisibilityChange('PUBLIC')"
+          />
+          <span>Public: every member of the namespace sees that this project exists</span>
+        </label>
+        <label class="new-project-dialog__option">
+          <input
+            type="radio"
+            name="new-project-visibility"
+            value="PRIVATE"
+            [checked]="visibility() === 'PRIVATE'"
+            [disabled]="submitting()"
+            (change)="onVisibilityChange('PRIVATE')"
+          />
+          <span>Private: only members see this project</span>
+        </label>
+      </fieldset>
 
       @if (error(); as message) {
         <p id="new-project-error" class="new-project-dialog__error" role="alert">{{ message }}</p>

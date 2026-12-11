@@ -12,9 +12,10 @@ export type ProjectListAction =
  * ProjectListComponent — the "Projects" group of the sidebar (#2121): a "Namespace" row to go back to namespace level,
  * one row per project of the namespace, and a "New project" action.
  *
- * Every namespace member sees every project; one the caller is not a member of is a disabled, locked row (the server
- * answers 404 on its content). The project in view is highlighted, and its gear opens the settings of the project for
- * a caller who can administer it. Presentational: the host navigates.
+ * Every namespace member sees every public project; one the caller is not a member of is a disabled, locked row (the
+ * server answers 404 on its content). A private project is listed by the server only to those who can see that it
+ * exists, and carries a small "Private" marker: nothing is filtered here. The project in view is highlighted, and its
+ * gear opens the settings of the project for a caller who can administer it. Presentational: the host navigates.
  *
  * A project is not related to the Coday local project / worktree.
  */
@@ -51,6 +52,9 @@ export class ProjectListComponent {
   protected readonly atNamespaceLevel = computed(() => this.selectedProjectId() === null)
 
   protected readonly lockedHint = 'You are not a member of this project'
+
+  /** Tooltip of the marker of a private project: the list holds one only for those who can see that it exists. */
+  protected readonly privateHint = 'Private: only members see this project'
 
   protected select(project: ProjectListItem): void {
     if (!project.accessible) return

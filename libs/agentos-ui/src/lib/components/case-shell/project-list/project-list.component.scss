@@ -115,6 +115,12 @@
   white-space: nowrap;
 }
 
+.project-list__private {
+  flex: 0 0 auto;
+  font-size: 14px;
+  color: var(--color-text-secondary, #6e6e73);
+}
+
 .project-list__empty {
   margin: 0;
   padding: 2px 8px;

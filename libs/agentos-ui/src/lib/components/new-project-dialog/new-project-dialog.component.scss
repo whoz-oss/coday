@@ -79,6 +79,39 @@
   }
 }
 
+.new-project-dialog__options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  legend {
+    padding: 0;
+    margin-bottom: 0.25rem;
+  }
+}
+
+.new-project-dialog__option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+  font-size: 0.875rem;
+  color: var(--color-text, #1d1d1f);
+  cursor: pointer;
+
+  input {
+    margin: 0;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-primary, #007aff);
+      outline-offset: 2px;
+    }
+  }
+}
+
 .new-project-dialog__error {
   margin: 0;
   font-size: 0.875rem;

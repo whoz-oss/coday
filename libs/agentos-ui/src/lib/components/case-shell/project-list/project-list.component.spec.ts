@@ -102,6 +102,27 @@ describe('ProjectListComponent', () => {
     expect(host().querySelector('.project-list__new')).toBeNull()
   })
 
+  it('marks a private project, with a tooltip and a text for screen readers', () => {
+    render({ projects: [{ ...item('secret'), visibility: 'PRIVATE' }] })
+    const marker = rows()[1].querySelector('.project-list__private') as HTMLElement
+
+    expect(marker).not.toBeNull()
+    expect(marker.getAttribute('title')).toBe('Private: only members see this project')
+    expect(rows()[1].textContent).toContain('private project')
+  })
+
+  it('shows no marker on a public project, nor on one with no visibility', () => {
+    render({ projects: [{ ...item('a'), visibility: 'PUBLIC' }, item('b')] })
+
+    expect(host().querySelector('.project-list__private')).toBeNull()
+  })
+
+  it('does not filter: every project it is given is listed, private ones included', () => {
+    render({ projects: [item('a'), { ...item('secret'), visibility: 'PRIVATE' }] })
+
+    expect(names()).toEqual(['Namespace', 'a', 'secret'])
+  })
+
   it('says there is no project yet', () => {
     render({ projects: [] })
 

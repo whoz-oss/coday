@@ -13,7 +13,7 @@ import {
 } from '@angular/core'
 import { HttpErrorResponse } from '@angular/common/http'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
-import type { Project } from '@whoz-oss/agentos-api-client'
+import type { Project, ProjectVisibility } from '@whoz-oss/agentos-api-client'
 import { ProjectStateService } from '../../services/project-state.service'
 
 /** The limits the server enforces: the dialog only spares a round trip for the obvious. */
@@ -34,7 +34,8 @@ export function validateProjectFields(name: string, description: string): string
 /** What the creator is told when the server refused or failed the creation. */
 export function projectCreateErrorMessage(err: unknown): string {
   if (err instanceof HttpErrorResponse) {
-    if (err.status === 409) return 'A project with this name already exists in the namespace.'
+    // Generic on purpose: the name may be taken by a private project the creator is not allowed to know about.
+    if (err.status === 409) return 'This project name is not available in this namespace.'
     if (err.status === 400) return err.error?.message ?? 'This name or description is not valid.'
     if (err.status === 403) return 'You cannot create a project in this namespace.'
   }
@@ -42,8 +43,9 @@ export function projectCreateErrorMessage(err: unknown): string {
 }
 
 /**
- * NewProjectDialogComponent — asks for the name (required) and the description (optional) of a project of the
- * namespace (#2121). The creator becomes its admin. A name already used (409) is shown inline and the dialog stays open.
+ * NewProjectDialogComponent — asks for the name (required), the description (optional) and the visibility (public by
+ * default) of a project of the namespace (#2121). The creator becomes its admin. A name not available (409) is shown
+ * inline and the dialog stays open.
  *
  * Visibility is controlled by the host through [open]; it closes the dialog on [created] and on [cancelled].
  */
@@ -66,6 +68,7 @@ export class NewProjectDialogComponent {
 
   protected readonly name = signal('')
   protected readonly description = signal('')
+  protected readonly visibility = signal<ProjectVisibility>('PUBLIC')
   protected readonly submitting = signal(false)
   protected readonly error = signal<string | null>(null)
 
@@ -88,6 +91,7 @@ export class NewProjectDialogComponent {
   private reset(): void {
     this.name.set('')
     this.description.set('')
+    this.visibility.set('PUBLIC')
     this.error.set(null)
     this.submitting.set(false)
   }
@@ -102,6 +106,10 @@ export class NewProjectDialogComponent {
     this.error.set(null)
   }
 
+  protected onVisibilityChange(visibility: ProjectVisibility): void {
+    this.visibility.set(visibility)
+  }
+
   protected onSubmit(): void {
     if (this.submitting()) return
     const namespaceId = this.namespaceId()
@@ -114,7 +122,7 @@ export class NewProjectDialogComponent {
     this.submitting.set(true)
     this.error.set(null)
     this.projects
-      .create(namespaceId, this.name().trim(), this.description().trim())
+      .create(namespaceId, this.name().trim(), this.description().trim(), this.visibility())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (project) => {

@@ -16,12 +16,20 @@ export type ExchangeScopeValue = ExchangeFileEntryScopeEnum | typeof PROJECT_SCO
 
 export type ProjectRole = 'ADMIN' | 'MEMBER'
 
+/**
+ * Who can see that a project exists: PUBLIC, every member of the namespace; PRIVATE, only its members, the namespace
+ * admins and the super-admins. It never changes who reads the content. Mirrors the SDK enum ProjectVisibility.
+ */
+export type ProjectVisibility = 'PUBLIC' | 'PRIVATE'
+
 /** A project, with the caller's rights on it. */
 export interface Project {
   id: string
   namespaceId: string
   name: string
   description?: string | null
+  /** Always sent by the backend; optional here so that a client-built item without it reads as PUBLIC. */
+  visibility?: ProjectVisibility
   created?: string
   modified?: string
   /** The caller's effective role: ADMIN (project admin, namespace admin or super-admin), MEMBER or none. */
@@ -34,12 +42,14 @@ export interface Project {
   canAdminister: boolean
 }
 
-/** What every namespace member sees of a project. */
+/** What a namespace member sees of a project they can see (a private one is listed only to those who can see it). */
 export interface ProjectListItem {
   id: string
   namespaceId: string
   name: string
   description?: string | null
+  /** Always sent by the backend; absent reads as PUBLIC. */
+  visibility?: ProjectVisibility
   role?: ProjectRole | null
   /** True when the caller can read the content of the project. */
   accessible: boolean
@@ -52,6 +62,8 @@ export interface MyProjectItem {
   namespaceName: string
   name: string
   description?: string | null
+  /** Always sent by the backend; absent reads as PUBLIC. */
+  visibility?: ProjectVisibility
   role: ProjectRole
   guest: boolean
 }
@@ -60,11 +72,15 @@ export interface ProjectCreateRequest {
   namespaceId: string
   name: string
   description?: string | null
+  /** PUBLIC when absent. */
+  visibility?: ProjectVisibility
 }
 
 export interface ProjectUpdateRequest {
   name: string
   description?: string | null
+  /** When absent the current visibility is kept. */
+  visibility?: ProjectVisibility
 }
 
 export interface ProjectGuestInviteRequest {

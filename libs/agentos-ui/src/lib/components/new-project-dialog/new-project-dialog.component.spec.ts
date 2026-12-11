@@ -29,7 +29,7 @@ describe('projectCreateErrorMessage', () => {
     new HttpErrorResponse({ status, error: message ? { message } : null })
 
   it('names the cause the creator can act on', () => {
-    expect(projectCreateErrorMessage(http(409))).toBe('A project with this name already exists in the namespace.')
+    expect(projectCreateErrorMessage(http(409))).toBe('This project name is not available in this namespace.')
     expect(projectCreateErrorMessage(http(400, 'Name too long'))).toBe('Name too long')
     expect(projectCreateErrorMessage(http(400))).toBe('This name or description is not valid.')
     expect(projectCreateErrorMessage(http(403))).toBe('You cannot create a project in this namespace.')
@@ -97,8 +97,45 @@ describe('NewProjectDialogComponent', () => {
 
     submit()
 
-    expect(create).toHaveBeenCalledWith('ns-1', 'Alpha', 'the first one')
+    expect(create).toHaveBeenCalledWith('ns-1', 'Alpha', 'the first one', 'PUBLIC')
     expect(created).toHaveLength(1)
+  })
+
+  it('is public by default: the public choice is checked and PUBLIC is sent', () => {
+    render()
+    const radio = (value: string) => host().querySelector(`input[type="radio"][value="${value}"]`) as HTMLInputElement
+    type('input[type="text"]', 'Alpha')
+
+    expect(radio('PUBLIC').checked).toBe(true)
+    expect(radio('PRIVATE').checked).toBe(false)
+    submit()
+
+    expect(create.mock.calls[0][3]).toBe('PUBLIC')
+  })
+
+  it('sends PRIVATE when the private choice is picked', () => {
+    render()
+    type('input[type="text"]', 'Secret')
+    const priv = host().querySelector('input[type="radio"][value="PRIVATE"]') as HTMLInputElement
+    priv.click()
+    fixture.detectChanges()
+
+    submit()
+
+    expect(create).toHaveBeenCalledWith('ns-1', 'Secret', '', 'PRIVATE')
+  })
+
+  it('goes back to public at each opening', () => {
+    render()
+    ;(host().querySelector('input[type="radio"][value="PRIVATE"]') as HTMLInputElement).click()
+    fixture.detectChanges()
+
+    fixture.componentRef.setInput('open', false)
+    fixture.detectChanges()
+    fixture.componentRef.setInput('open', true)
+    fixture.detectChanges()
+
+    expect((host().querySelector('input[type="radio"][value="PUBLIC"]') as HTMLInputElement).checked).toBe(true)
   })
 
   it('shows a name already used inline, and stays open', () => {
@@ -108,7 +145,7 @@ describe('NewProjectDialogComponent', () => {
 
     submit()
 
-    expect(host().querySelector('[role="alert"]')?.textContent).toContain('already exists')
+    expect(host().querySelector('[role="alert"]')?.textContent).toContain('not available')
     expect(created).toEqual([])
     expect(host().querySelector('form')).not.toBeNull()
   })
