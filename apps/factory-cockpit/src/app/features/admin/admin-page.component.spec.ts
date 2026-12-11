@@ -332,7 +332,12 @@ describe('AdminPageComponent', () => {
     })
 
     it('shows the API error with its code when the save call fails', async () => {
-      const error: FactoryApiError = { code: 'INVALID_VALUE', message: 'token must not be blank', status: 400, raw: null }
+      const error: FactoryApiError = {
+        code: 'INVALID_VALUE',
+        message: 'token must not be blank',
+        status: 400,
+        raw: null,
+      }
       const api = createApi({ updateGitHubToken: jest.fn().mockReturnValue(throwError(() => error)) })
       const { host, fixture } = await setup(api)
 

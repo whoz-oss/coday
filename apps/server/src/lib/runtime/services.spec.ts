@@ -70,10 +70,13 @@ describe('buildAgentosSpec (FACTORY_URL)', () => {
     expect(spec.env['FACTORY_URL']).toBe('https://factory.acme.com')
   })
 
-  it.each(['unmanaged', 'managed'])('sets nothing when the managed Factory is disabled in the %s profile', (profile) => {
-    const spec = agentos({ factoryPort: 3003, profile, baseEnv: { CODAY_NO_FACTORY: '1' } })
-    expect(spec.env['FACTORY_URL']).toBeUndefined()
-  })
+  it.each(['unmanaged', 'managed'])(
+    'sets nothing when the managed Factory is disabled in the %s profile',
+    (profile) => {
+      const spec = agentos({ factoryPort: 3003, profile, baseEnv: { CODAY_NO_FACTORY: '1' } })
+      expect(spec.env['FACTORY_URL']).toBeUndefined()
+    }
+  )
 
   it.each(['unmanaged', 'managed'])('sets nothing without a Factory port in the %s profile', (profile) => {
     expect(agentos({ profile }).env['FACTORY_URL']).toBeUndefined()

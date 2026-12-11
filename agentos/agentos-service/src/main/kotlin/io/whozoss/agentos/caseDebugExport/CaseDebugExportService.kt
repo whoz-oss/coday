@@ -1,8 +1,5 @@
 package io.whozoss.agentos.caseDebugExport
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.TextNode
 import io.whozoss.agentos.agent.AgentService
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
@@ -29,6 +26,9 @@ import kotlinx.coroutines.CancellationException
 import mu.KLogging
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.stereotype.Service
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.StringNode
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
@@ -192,8 +192,12 @@ class CaseDebugExportService(
                 descendants.mapTo(HashSet()) { it.id }
             } else {
                 permissionService
-                    .filterVisibleIds(caller.id.toString(), EntityType.CASE, descendants.map { it.id.toString() }, Action.READ)
-                    .mapTo(HashSet()) { UUID.fromString(it) }
+                    .filterVisibleIds(
+                        caller.id.toString(),
+                        EntityType.CASE,
+                        descendants.map { it.id.toString() },
+                        Action.READ,
+                    ).mapTo(HashSet()) { UUID.fromString(it) }
             }
         val children =
             descendants
@@ -241,7 +245,12 @@ class CaseDebugExportService(
                     agentConfigService.findByName(agent.namespaceId, agent.name)
                         ?: agentConfigService.findByName(null, agent.name)
                 if (config == null) {
-                    missing += CaseDebugManifest.MissingAgent(agent.name, null, CaseDebugManifest.MissingAgent.Reason.NOT_FOUND)
+                    missing +=
+                        CaseDebugManifest.MissingAgent(
+                            agent.name,
+                            null,
+                            CaseDebugManifest.MissingAgent.Reason.NOT_FOUND,
+                        )
                 } else {
                     found.putIfAbsent(config.id, config to agent.namespaceId)
                 }
@@ -249,7 +258,12 @@ class CaseDebugExportService(
                 agent.configIds.forEach { id ->
                     val config = agentConfigService.findById(id)
                     if (config == null) {
-                        missing += CaseDebugManifest.MissingAgent(agent.name, id, CaseDebugManifest.MissingAgent.Reason.NOT_FOUND)
+                        missing +=
+                            CaseDebugManifest.MissingAgent(
+                                agent.name,
+                                id,
+                                CaseDebugManifest.MissingAgent.Reason.NOT_FOUND,
+                            )
                     } else {
                         found.putIfAbsent(config.id, config to agent.namespaceId)
                     }
@@ -261,12 +275,21 @@ class CaseDebugExportService(
                 found.keys
             } else {
                 permissionService
-                    .filterVisibleIds(caller.id.toString(), EntityType.AGENT_CONFIG, found.keys.map { it.toString() }, Action.READ)
-                    .mapTo(HashSet()) { UUID.fromString(it) }
+                    .filterVisibleIds(
+                        caller.id.toString(),
+                        EntityType.AGENT_CONFIG,
+                        found.keys.map { it.toString() },
+                        Action.READ,
+                    ).mapTo(HashSet()) { UUID.fromString(it) }
             }
         val (readable, hidden) = found.values.partition { (config, _) -> config.id in visible }
         hidden.forEach { (config, _) ->
-            missing += CaseDebugManifest.MissingAgent(config.name, config.id, CaseDebugManifest.MissingAgent.Reason.NOT_READABLE)
+            missing +=
+                CaseDebugManifest.MissingAgent(
+                    config.name,
+                    config.id,
+                    CaseDebugManifest.MissingAgent.Reason.NOT_READABLE,
+                )
         }
         val names = FileNames()
         val entries =
@@ -298,9 +321,13 @@ class CaseDebugExportService(
                 when (event) {
                     // The id of a selection may be derived from the name only: it is not a config id.
                     is AgentSelectedEvent -> null to event.agentName
+
                     is AgentRunningEvent -> event.agentId to event.agentName
+
                     is AgentFinishedEvent -> event.agentId to event.agentName
+
                     is SubCaseStartedEvent -> null to event.agentName
+
                     else -> null
                 }
             }.toCollection(LinkedHashSet())
@@ -344,7 +371,11 @@ class CaseDebugExportService(
                     instructions = definition.instructions,
                     tools =
                         tools.map {
-                            CaseDebugResolvedAgent.Tool(name = it.name, description = it.description, inputSchema = schema(it.inputSchema))
+                            CaseDebugResolvedAgent.Tool(
+                                name = it.name,
+                                description = it.description,
+                                inputSchema = schema(it.inputSchema),
+                            )
                         },
                     skills = definition.skills.map { it.name },
                 ),
@@ -357,7 +388,7 @@ class CaseDebugExportService(
         }
 
     private fun schema(inputSchema: String): JsonNode =
-        runCatching { objectMapper.readTree(inputSchema) }.getOrElse { TextNode(inputSchema) }
+        runCatching { objectMapper.readTree(inputSchema) }.getOrElse { StringNode(inputSchema) }
 
     /**
      * Writes the integrations used by [agents] (named by one of them, or granted to every agent) that [caller] may
@@ -372,14 +403,19 @@ class CaseDebugExportService(
         if (agents.isEmpty()) return emptyList()
         val used = agents.flatMap { it.integrations?.keys.orEmpty() }.toSet()
         // No user: the user layer holds a person's own settings (often their tokens), not to be sent with the archive.
-        val configs = integrationConfigService.findEffective(namespaceId, null).filter { it.name in used || it.autoGrant }
+        val configs =
+            integrationConfigService.findEffective(namespaceId, null).filter { it.name in used || it.autoGrant }
         val visible =
             if (caller.isAdmin) {
                 configs.mapTo(HashSet()) { it.id }
             } else {
                 permissionService
-                    .filterVisibleIds(caller.id.toString(), EntityType.INTEGRATION_CONFIG, configs.map { it.id.toString() }, Action.READ)
-                    .mapTo(HashSet()) { UUID.fromString(it) }
+                    .filterVisibleIds(
+                        caller.id.toString(),
+                        EntityType.INTEGRATION_CONFIG,
+                        configs.map { it.id.toString() },
+                        Action.READ,
+                    ).mapTo(HashSet()) { UUID.fromString(it) }
             }
         val names = FileNames()
         return configs.filter { it.id in visible }.map { config ->
@@ -407,7 +443,12 @@ class CaseDebugExportService(
         private val taken = HashSet<String>()
 
         fun next(name: String): String {
-            val base = name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "unnamed" }
+            val base =
+                name
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "-")
+                    .trim('-')
+                    .ifEmpty { "unnamed" }
             var candidate = base
             var index = 2
             while (!taken.add(candidate)) candidate = "$base-${index++}"

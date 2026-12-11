@@ -6,15 +6,14 @@ import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
+import org.springframework.ai.anthropic.AnthropicCacheOptions
+import org.springframework.ai.anthropic.AnthropicCacheStrategy
 import org.springframework.ai.anthropic.AnthropicChatModel
 import org.springframework.ai.anthropic.AnthropicChatOptions
-import org.springframework.ai.anthropic.api.AnthropicApi
-import org.springframework.ai.anthropic.api.AnthropicCacheOptions
-import org.springframework.ai.anthropic.api.AnthropicCacheStrategy
 import org.springframework.ai.chat.model.ChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions
-import org.springframework.ai.model.tool.DefaultToolExecutionEligibilityPredicate
+import org.springframework.ai.model.tool.ToolCallingManager
 import org.springframework.ai.ollama.OllamaChatModel
 import org.springframework.ai.ollama.api.OllamaApi
 import org.springframework.ai.ollama.api.OllamaChatOptions
@@ -22,15 +21,12 @@ import org.springframework.ai.ollama.management.ModelManagementOptions
 import org.springframework.ai.ollama.management.PullModelStrategy
 import org.springframework.ai.openai.OpenAiChatModel
 import org.springframework.ai.openai.OpenAiChatOptions
-import org.springframework.ai.openai.api.OpenAiApi
+import org.springframework.ai.openai.http.okhttp.OpenAiHttpClientBuilderCustomizer
 import org.springframework.ai.retry.RetryUtils
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.bind.DefaultValue
 import org.springframework.stereotype.Component
-import org.springframework.util.LinkedMultiValueMap
-import org.springframework.web.client.RestClient
-import org.springframework.web.reactive.function.client.WebClient
 
 /**
  * Configuration for Anthropic-specific features.
@@ -54,6 +50,12 @@ data class AnthropicProperties(
 /**
  * Builds the provider-specific [ChatModel] for an [AiApiType].
  *
+ * Spring AI 2 chat models never execute tools (checked in the 2.0.2 sources of the OpenAI, Anthropic, Google GenAI
+ * and Ollama models): they only read the tool definitions of the request and return the tool calls. Tools run in
+ * [UsageTrackingChatModel] or in the `ChatClient` advisor, both through [io.whozoss.agentos.agent.RoundAwareToolCallingManager]
+ * (see [ChatClientProvider]). So no tool calling manager is given to the OpenAI and Anthropic builders (the setter is
+ * deprecated for removal), and Gemini and Ollama, whose constructors require one, get [DEFINITIONS_ONLY].
+ *
  * [requestyPromptCache] tells which models get the explicit prompt cache markers through Requesty.
  * [isRequestyBaseUrl] tells whether a base URL is the Requesty router. Spring always uses the public constructor,
  * which matches on the host ([RequestyPromptCache.isRequesty]); the internal one lets the wire tests stand a
@@ -65,6 +67,7 @@ class ChatModelFactory internal constructor(
     private val anthropicProperties: AnthropicProperties,
     private val usageConfig: UsageConfigProperties,
     private val requestyPromptCache: RequestyPromptCacheProperties = RequestyPromptCacheProperties(),
+    private val aiProviderProperties: AiProviderProperties = AiProviderProperties(),
     private val isRequestyBaseUrl: (String) -> Boolean,
 ) {
     @Autowired
@@ -73,7 +76,15 @@ class ChatModelFactory internal constructor(
         anthropicProperties: AnthropicProperties,
         usageConfig: UsageConfigProperties = UsageConfigProperties(),
         requestyPromptCache: RequestyPromptCacheProperties = RequestyPromptCacheProperties(),
-    ) : this(observationRegistry, anthropicProperties, usageConfig, requestyPromptCache, RequestyPromptCache::isRequesty)
+        aiProviderProperties: AiProviderProperties = AiProviderProperties(),
+    ) : this(
+        observationRegistry,
+        anthropicProperties,
+        usageConfig,
+        requestyPromptCache,
+        aiProviderProperties,
+        RequestyPromptCache::isRequesty,
+    )
 
     fun createChatModel(
         apiType: AiApiType,
@@ -159,31 +170,43 @@ class ChatModelFactory internal constructor(
         promptCacheTtl: PromptCacheTtl,
         providerCost: ProviderReportedCost? = null,
     ): ChatModel {
-        // Same defaults as OpenAiApi.Builder; request/response hooks are added only when needed.
-        val restClientBuilder = RestClient.builder()
-        val webClientBuilder = WebClient.builder()
-        if (providerCost != null) {
-            // Reads the cost the provider reports in the response.
-            restClientBuilder.requestInterceptor(ProviderCostCapture.interceptor(providerCost))
-            webClientBuilder.filter(ProviderCostCapture.filter(providerCost))
-        }
-        if (isRequestyBaseUrl(baseUrl) && requestyPromptCache.matchesModel(model)) {
-            // Rewrites the outgoing request body; independent of the response-side cost hooks above.
-            restClientBuilder.requestInterceptor(RequestyPromptCache.interceptor(promptCacheTtl))
-            webClientBuilder.filter(RequestyPromptCache.filter(promptCacheTtl))
-        }
-        val api =
-            OpenAiApi
-                .Builder()
-                .baseUrl(baseUrl)
-                .apiKey(apiKey)
-                .restClientBuilder(restClientBuilder)
-                .webClientBuilder(webClientBuilder)
-                .build()
+        // Spring AI 2 talks to the provider through the OpenAI SDK over OkHttp: the hooks are OkHttp interceptors,
+        // added only when needed, so that otherwise the client is exactly the one Spring AI builds.
+        val oneHourRequestyCache = isRequestyBaseUrl(baseUrl) && requestyPromptCache.matchesModel(model)
+        val httpCustomizers =
+            buildList {
+                if (oneHourRequestyCache) {
+                    // Rewrites the outgoing request body.
+                    add(
+                        OpenAiHttpClientBuilderCustomizer {
+                            it.interceptor(
+                                RequestyPromptCache.okHttpInterceptor(
+                                    promptCacheTtl,
+                                ),
+                            )
+                        },
+                    )
+                }
+                if (providerCost != null) {
+                    // Reads the cost the provider reports in the response.
+                    add(
+                        OpenAiHttpClientBuilderCustomizer {
+                            it.interceptor(
+                                ProviderCostCapture.okHttpInterceptor(
+                                    providerCost,
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
 
         val optionsBuilder =
             OpenAiChatOptions
                 .builder()
+                .baseUrl(toOpenAiSdkBaseUrl(baseUrl))
+                .apiKey(apiKey)
+                .timeout(aiProviderProperties.requestTimeout)
                 .temperature(temp)
                 .model(model)
         if (usageConfig.enabled) {
@@ -194,14 +217,12 @@ class ChatModelFactory internal constructor(
         }
         val options = optionsBuilder.applyReasoningEffort(reasoningEffort).build()
 
-        return OpenAiChatModel(
-            api,
-            options,
-            agentToolCallingManager(),
-            RetryUtils.DEFAULT_RETRY_TEMPLATE,
-            observationRegistry,
-            DefaultToolExecutionEligibilityPredicate(),
-        )
+        return OpenAiChatModel
+            .builder()
+            .options(options)
+            .observationRegistry(observationRegistry)
+            .httpClientBuilderCustomizers(httpCustomizers)
+            .build()
     }
 
     private fun createVllmModel(
@@ -213,21 +234,17 @@ class ChatModelFactory internal constructor(
         headers: Map<String, String>,
         reasoningEffort: ReasoningEffort?,
     ): ChatModel {
-        var builder = OpenAiApi.Builder().baseUrl(baseUrl).apiKey(apiKey)
-        if (headers.isNotEmpty()) {
-            val multiValueHeaders =
-                LinkedMultiValueMap<String, String>(
-                    headers.mapValues { (_, value) -> listOf(value) },
-                )
-            builder = builder.headers(multiValueHeaders)
-        }
-        val api = builder.build()
-
         val optionsBuilder =
             OpenAiChatOptions
                 .builder()
+                .baseUrl(toOpenAiSdkBaseUrl(baseUrl))
+                .apiKey(apiKey)
+                .timeout(aiProviderProperties.requestTimeout)
                 .temperature(temp)
                 .model(model)
+        if (headers.isNotEmpty()) {
+            optionsBuilder.customHeaders(headers)
+        }
         if (usageConfig.enabled) {
             optionsBuilder.streamUsage(true)
         }
@@ -236,14 +253,11 @@ class ChatModelFactory internal constructor(
         }
         val options = optionsBuilder.applyVllmReasoningEffort(reasoningEffort).build()
 
-        return OpenAiChatModel(
-            api,
-            options,
-            agentToolCallingManager(),
-            RetryUtils.DEFAULT_RETRY_TEMPLATE,
-            observationRegistry,
-            DefaultToolExecutionEligibilityPredicate(),
-        )
+        return OpenAiChatModel
+            .builder()
+            .options(options)
+            .observationRegistry(observationRegistry)
+            .build()
     }
 
     private fun createAnthropicModel(
@@ -253,12 +267,12 @@ class ChatModelFactory internal constructor(
         temp: Double,
         maxCompletionTokens: Int?,
     ): ChatModel {
-        val builder = AnthropicApi.Builder().baseUrl(baseUrl).apiKey(apiKey)
-        val api = builder.build()
-
         val options =
             AnthropicChatOptions
                 .builder()
+                .baseUrl(baseUrl)
+                .apiKey(apiKey)
+                .timeout(aiProviderProperties.requestTimeout)
                 .temperature(temp)
                 .model(model)
 
@@ -275,13 +289,11 @@ class ChatModelFactory internal constructor(
             )
         }
 
-        return AnthropicChatModel(
-            api,
-            options.build(),
-            agentToolCallingManager(),
-            RetryUtils.DEFAULT_RETRY_TEMPLATE,
-            observationRegistry,
-        )
+        return AnthropicChatModel
+            .builder()
+            .options(options.build())
+            .observationRegistry(observationRegistry)
+            .build()
     }
 
     private fun createGeminiModel(
@@ -305,7 +317,7 @@ class ChatModelFactory internal constructor(
         return GoogleGenAiChatModel(
             api,
             options,
-            agentToolCallingManager(),
+            DEFINITIONS_ONLY,
             RetryUtils.DEFAULT_RETRY_TEMPLATE,
             observationRegistry,
         )
@@ -333,7 +345,7 @@ class ChatModelFactory internal constructor(
         return OllamaChatModel(
             api,
             options,
-            agentToolCallingManager(),
+            DEFINITIONS_ONLY,
             observationRegistry,
             ModelManagementOptions
                 .builder()
@@ -343,7 +355,21 @@ class ChatModelFactory internal constructor(
     }
 
     companion object {
+        /**
+         * Spring AI 1.x appended `/v1/chat/completions` to the configured base URL; the official
+         * OpenAI SDK used by Spring AI 2.x expects the base URL to already end with `/v1`.
+         * Normalizing here keeps existing provider configurations (`https://api.openai.com`,
+         * `http://vllm-host:8000`) working unchanged.
+         */
+        internal fun toOpenAiSdkBaseUrl(baseUrl: String): String {
+            val trimmed = baseUrl.trimEnd('/')
+            return if (trimmed.endsWith("/v1")) trimmed else "$trimmed/v1"
+        }
+
         private const val DEFAULT_TEMPERATURE = 1.0
+
+        /** Only used by Gemini and Ollama to read the tool definitions of a request: they never execute tools. */
+        private val DEFINITIONS_ONLY: ToolCallingManager = ToolCallingManager.builder().build()
         private const val OPENAI_DEFAULT_BASE_URL = "https://api.openai.com"
         private const val ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com"
         private const val OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434"

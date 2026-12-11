@@ -1510,6 +1510,10 @@ class CapabilityExecutionService(
             val facts = evidence.lastOrNull {
                 it.stepId == dependency && it.kind == AGENT_RESULT_EVIDENCE_KIND && it.outcome == "pass"
             }?.facts ?: return@mapNotNull null
+            val attemptId = (facts["attemptId"] as? String)?.takeIf { it.isNotBlank() }
+            val caseId = attemptId?.let {
+                durableAgentAttemptService.find(scope, namespaceId, workflowId, dependency, it)?.caseId
+            }
             val outputs = facts["outputs"] as? Map<*, *> ?: facts
             val summary = (outputs["summary"] as? String ?: facts["summary"] as? String)?.takeIf { it.isNotBlank() }
             val artifacts = (outputs["artifacts"] as? List<*>).orEmpty().mapNotNull { raw ->
@@ -1520,6 +1524,11 @@ class CapabilityExecutionService(
             }
             if (summary == null && artifacts.isEmpty()) return@mapNotNull null
             linkedMapOf<String, Any?>("stepId" to dependency, "summary" to summary?.let(::bounded), "artifacts" to artifacts)
+                .apply {
+                    // Lets the reviewer open the agent conversation that produced this work.
+                    attemptId?.let { put("attemptId", it) }
+                    caseId?.let { put("caseId", it) }
+                }
         }
         val instructions = step.contract?.mission?.takeIf { it.isNotBlank() }
         return buildMap {

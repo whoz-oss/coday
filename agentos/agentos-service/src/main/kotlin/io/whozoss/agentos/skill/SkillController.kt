@@ -1,6 +1,5 @@
 package io.whozoss.agentos.skill
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.swagger.v3.oas.annotations.Operation
 import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
@@ -32,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import tools.jackson.databind.ObjectMapper
 import java.util.UUID
 import io.whozoss.agentos.sdk.api.common.GetByIdsRequest as SdkGetByIdsRequest
 
@@ -101,15 +101,21 @@ class SkillController(
     @PreAuthorize("isAuthenticated()")
     override fun getByIds(
         @RequestBody request: SdkGetByIdsRequest,
-    ): List<SkillDto> = crud.getByIds(
-        GetByIdsRequest(request.ids, request.withRemoved),
-        extraVisibility = { entity, callerId ->
-            val skill = entity as Skill
-            val namespaceId = skill.namespaceId
-            namespaceId == null ||
-                permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.READ)
-        },
-    )
+    ): List<SkillDto> =
+        crud.getByIds(
+            GetByIdsRequest(request.ids, request.withRemoved),
+            extraVisibility = { entity, callerId ->
+                val skill = entity as Skill
+                val namespaceId = skill.namespaceId
+                namespaceId == null ||
+                    permissionService.hasPermission(
+                        callerId.toString(),
+                        EntityType.NAMESPACE,
+                        namespaceId.toString(),
+                        Action.READ,
+                    )
+            },
+        )
 
     @GetMapping("/by-parentId/{parentId}")
     @PreAuthorize("hasPermission(#parentId, 'Namespace', 'READ')")
@@ -137,10 +143,11 @@ class SkillController(
      */
     @Operation(
         summary = "Effective skills for a namespace",
-        description = "Returns the skill catalogue a '*' selector resolves in this namespace: " +
-            "persisted and filesystem namespace skills merged with platform skills, namespace skills " +
-            "shadowing platform skills of the same name (case-insensitive). Summary projection — no " +
-            "body, no resources.",
+        description =
+            "Returns the skill catalogue a '*' selector resolves in this namespace: " +
+                "persisted and filesystem namespace skills merged with platform skills, namespace skills " +
+                "shadowing platform skills of the same name (case-insensitive). Summary projection — no " +
+                "body, no resources.",
     )
     @GetMapping("/effective")
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
@@ -198,8 +205,9 @@ class SkillController(
 
     @Operation(
         summary = "Export a Skill as a YAML file",
-        description = "Returns the skill (persisted or filesystem-backed) as a downloadable YAML file with its name, " +
-            "description, body and resources. Requires READ on the skill.",
+        description =
+            "Returns the skill (persisted or filesystem-backed) as a downloadable YAML file with its name, " +
+                "description, body and resources. Requires READ on the skill.",
     )
     @GetMapping("/{id}/export", produces = [MediaType.APPLICATION_YAML_VALUE])
     @PreAuthorize("hasPermission(#id, 'Skill', 'READ') or @skillAuthorizationService.canRead(authentication.name, #id)")
@@ -211,7 +219,11 @@ class SkillController(
             skillService.findById(id)
                 ?: throw ResourceNotFoundException("Skill not found: $id")
         val yaml = yamlExportMapper.writeValueAsString(toExportModel(entity))
-        val slug = entity.name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+        val slug =
+            entity.name
+                .lowercase()
+                .replace(Regex("[^a-z0-9]+"), "-")
+                .trim('-')
         val filename = (slug.ifEmpty { "skill" }) + ".yaml"
         return ResponseEntity
             .ok()

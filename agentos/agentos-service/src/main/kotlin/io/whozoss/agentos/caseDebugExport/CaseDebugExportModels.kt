@@ -1,8 +1,8 @@
 package io.whozoss.agentos.caseDebugExport
 
-import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
+import tools.jackson.databind.JsonNode
 import java.io.OutputStream
 import java.time.Instant
 import java.util.UUID

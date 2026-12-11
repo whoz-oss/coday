@@ -2,10 +2,10 @@ package io.whozoss.agentos.integrationConfig
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.JsonNode
 import io.whozoss.agentos.sdk.api.integrationConfig.IntegrationConfigSource
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.entity.ScopedEntity
+import tools.jackson.databind.JsonNode
 import java.util.UUID
 
 /**
@@ -73,5 +73,5 @@ data class IntegrationConfig(
     override fun toString(): String =
         "IntegrationConfig(id=$id, namespaceId=$namespaceId, userId=$userId, name=$name, integrationType=$integrationType, " +
             "authSettingName=$authSettingName, source=$source, autoGrant=$autoGrant, " +
-            "parameters=${parameters?.fieldNames()?.asSequence()?.toList() ?: "null"})"
+            "parameters=${parameters?.propertyNames()?.toList() ?: "null"})"
 }

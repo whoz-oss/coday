@@ -233,7 +233,17 @@ function extractSubmission(value: unknown): CheckpointSubmission | undefined {
       const kind = getString(artifact, 'kind')
       return [{ ...(kind ? { kind } : {}), content }]
     })
-    return [{ stepId, ...(summary ? { summary } : {}), artifacts }]
+    const attemptId = getString(item, 'attemptId')
+    const caseId = getString(item, 'caseId')
+    return [
+      {
+        stepId,
+        ...(attemptId ? { attemptId } : {}),
+        ...(caseId ? { caseId } : {}),
+        ...(summary ? { summary } : {}),
+        artifacts,
+      },
+    ]
   })
   const instructions = getString(obj, 'instructions')
   if (items.length === 0 && !instructions) return undefined
@@ -276,7 +286,7 @@ export function extractInteractions(payload: unknown): HumanInteraction[] {
     if (executionId) interaction.executionId = executionId
     const createdAt = getString(obj, 'createdAt') ?? getString(payloadObj, 'createdAt')
     if (createdAt) interaction.createdAt = createdAt
-    const submission = extractSubmission(payloadObj['submission'])
+    const submission = extractSubmission(obj['submission'] ?? payloadObj['submission'])
     if (submission) interaction.submission = submission
     return interaction
   })
