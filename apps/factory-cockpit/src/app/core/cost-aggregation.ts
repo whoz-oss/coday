@@ -12,9 +12,18 @@ export interface RunCostFigures {
 
 export const UNAVAILABLE_FIGURES: RunCostFigures = { cost: null, unknownCostCount: null, tokens: null }
 
-export function figuresFromSummary(run: FactoryRun, displayed: ReadonlyMap<string, ReadonlyMap<string, FrozenUsage>>): RunCostFigures {
+/**
+ * The figures of a run from the per-run usage the cockpit displays. A run the loaded summaries do not cover, or one
+ * the summary marks unavailable, is unavailable (never zero), so the totals count it as one lower-bound unit.
+ */
+export function figuresFromSummary(
+  run: FactoryRun,
+  displayed: ReadonlyMap<string, ReadonlyMap<string, FrozenUsage>>
+): RunCostFigures {
   const state = run.namespaceId ? displayed.get(run.namespaceId)?.get(run.id) : undefined
-  return state?.kind === 'entry' ? { cost: state.usage.cost, unknownCostCount: state.usage.unknownCostCount, tokens: state.usage.totalTokens } : UNAVAILABLE_FIGURES
+  return state?.kind === 'entry'
+    ? { cost: state.usage.cost, unknownCostCount: state.usage.unknownCostCount, tokens: state.usage.totalTokens }
+    : UNAVAILABLE_FIGURES
 }
 
 /** Completeness-aware totals of a set of runs, shared by every cost surface of the cockpit. */

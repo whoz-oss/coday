@@ -149,9 +149,42 @@ describe('SseService', () => {
     service.invalidations$.subscribe(invalidations)
     service.connect(['b', 'a'])
     expect(FakeEventSource.instances[0].url).toBe('/api/factory/workflows/stream?namespaceId=a&namespaceId=b')
-    FakeEventSource.instances[0].emit('workflow-run-finished', JSON.stringify({ workflowId: 'wf', namespaceId: 'a', status: 'completed' }))
-    expect(finished).toHaveBeenCalledWith(expect.objectContaining({ workflowId: 'wf', namespaceId: 'a', status: 'completed' }))
+    FakeEventSource.instances[0].emit(
+      'workflow-run-finished',
+      JSON.stringify({ workflowId: 'wf', namespaceId: 'a', status: 'completed' })
+    )
+    expect(finished).toHaveBeenCalledWith(
+      expect.objectContaining({ workflowId: 'wf', namespaceId: 'a', status: 'completed' })
+    )
     expect(invalidations).not.toHaveBeenCalled()
+  })
+
+  it('ignores a finish event without workflow or namespace id', () => {
+    const finished = jest.fn()
+    service.runFinished$.subscribe(finished)
+    service.connect('a')
+    FakeEventSource.instances[0].emit('workflow-run-finished', JSON.stringify({ workflowId: 'wf' }))
+    FakeEventSource.instances[0].emit('workflow-run-finished', 'not-json')
+    expect(finished).not.toHaveBeenCalled()
+  })
+
+  it('does nothing when the requested set equals the connected one', () => {
+    service.connect(['b', 'a'])
+    service.connect(['a', 'b', ' a '])
+    expect(FakeEventSource.instances).toHaveLength(1)
+    expect(FakeEventSource.instances[0].closed).toBe(false)
+  })
+
+  it('opens a fresh connection for a changed set without emitting reconnected$', () => {
+    const reconnects = jest.fn()
+    service.reconnected$.subscribe(reconnects)
+    service.connect(['a'])
+    FakeEventSource.instances[0].open()
+    service.connect(['a', 'b'])
+    expect(FakeEventSource.instances).toHaveLength(2)
+    expect(FakeEventSource.instances[0].closed).toBe(true)
+    FakeEventSource.instances[1].open()
+    expect(reconnects).not.toHaveBeenCalled()
   })
 
   it('cancels any pending reconnect on close', () => {

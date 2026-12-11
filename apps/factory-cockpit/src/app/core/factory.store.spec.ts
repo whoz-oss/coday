@@ -881,10 +881,15 @@ describe('FactoryStore', () => {
       respond([wait])
       flushOtherReads()
       expect(store.session('wf-1')?.status).toBe('succeeded')
-      FakeEventSource.instances.at(-1)?.emit('workflow-projection-updated', JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1' }))
+      FakeEventSource.instances.at(-1)?.emit(
+        'workflow-projection-updated',
+        JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1' })
+      )
       http.expectOne(isWaits).flush({}, { status: 503, statusText: 'Unavailable' })
       flushOtherReads()
-      http.match((r) => r.url === '/api/factory/workflows').forEach((req) => req.flush({ data: { items: [terminal] } }))
+      http
+        .match((r) => r.url === '/api/factory/workflows')
+        .forEach((req) => req.flush({ data: { items: [terminal] } }))
       for (let i = 1; i < (recovers ? 2 : 15); i += 1) {
         jest.advanceTimersByTime(Math.min(2000 * 2 ** (i - 1), 60_000))
         http.expectOne(isWaits).flush({}, { status: 503, statusText: 'Unavailable' })
@@ -1359,11 +1364,29 @@ describe('FactoryStore', () => {
 
   it('keeps a lower-bound dashboard total when a run is absent from the summary', () => {
     flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')])
-    http.expectOne((r) => r.url === '/api/factory/usage/summary').flush({ data: {
-      namespaceId: 'ns-1', observedAt: '', total: { cost: 2.5, unknownCostCount: 0, totalTokens: 400, inputTokens: 0, outputTokens: 0 },
-      byWorkflow: { 'wf-1': { cost: 2.5, unknownCostCount: 0, totalTokens: 400, inputTokens: 0, outputTokens: 0, status: 'running', removed: false } },
-      unavailableWorkflowIds: ['wf-2'], workflowStates: { 'wf-1': { status: 'running', lifecycle: 'active' }, 'wf-2': { status: 'running', lifecycle: 'active' } },
-    } })
+    http.expectOne((r) => r.url === '/api/factory/usage/summary').flush({
+      data: {
+        namespaceId: 'ns-1',
+        observedAt: '',
+        total: { cost: 2.5, unknownCostCount: 0, totalTokens: 400, inputTokens: 0, outputTokens: 0 },
+        byWorkflow: {
+          'wf-1': {
+            cost: 2.5,
+            unknownCostCount: 0,
+            totalTokens: 400,
+            inputTokens: 0,
+            outputTokens: 0,
+            status: 'running',
+            removed: false,
+          },
+        },
+        unavailableWorkflowIds: ['wf-2'],
+        workflowStates: {
+          'wf-1': { status: 'running', lifecycle: 'active' },
+          'wf-2': { status: 'running', lifecycle: 'active' },
+        },
+      },
+    })
     flushRunEnrichment('wf-1', false)
     flushRunEnrichment('wf-2', false)
     expect(store.costs()).toMatchObject({ costUsd: 2.5, unknownCostCount: 1, totalTokens: 400, unknownTokenCount: 1 })
@@ -1427,10 +1450,23 @@ describe('FactoryStore', () => {
     try {
       flushInitialWorkflows([snapshot])
       flushRunEnrichment('wf-1', false)
-      http.match((r) => r.url === '/api/factory/usage/summary').forEach((r) => r.flush({ data: { namespaceId: 'ns-1', byWorkflow: {}, workflowStates: {}, unavailableWorkflowIds: [], total: {}, observedAt: '' } }))
+      http.match((r) => r.url === '/api/factory/usage/summary').forEach((r) =>
+        r.flush({
+          data: {
+            namespaceId: 'ns-1',
+            byWorkflow: {},
+            workflowStates: {},
+            unavailableWorkflowIds: [],
+            total: {},
+            observedAt: '',
+          },
+        })
+      )
       jest.advanceTimersByTime(300_000)
       http.expectNone((r) => r.url.startsWith('/api/factory/'))
-    } finally { jest.useRealTimers() }
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('aggregates the real workflow costs and uncertainty into CostSummary', () => {
@@ -2589,33 +2625,73 @@ describe('FactoryStore', () => {
     jest.useFakeTimers()
     try {
       flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')])
-      const entry = (cost: number, status: string) => ({ cost, unknownCostCount: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0, removed: false, status })
+      const entry = (cost: number, status: string) => ({
+        cost,
+        unknownCostCount: 0,
+        totalTokens: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        removed: false,
+        status,
+      })
       const payload = (a: number, b: number, aStatus: string) => ({
-        namespaceId: 'ns-1', observedAt: '', total: { cost: a + b, unknownCostCount: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0 },
-        byWorkflow: { 'wf-1': entry(a, aStatus), 'wf-2': entry(b, 'running') }, unavailableWorkflowIds: [],
-        workflowStates: { 'wf-1': { status: aStatus, lifecycle: 'active' }, 'wf-2': { status: 'running', lifecycle: 'active' } },
+        namespaceId: 'ns-1',
+        observedAt: '',
+        total: { cost: a + b, unknownCostCount: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0 },
+        byWorkflow: { 'wf-1': entry(a, aStatus), 'wf-2': entry(b, 'running') },
+        unavailableWorkflowIds: [],
+        workflowStates: {
+          'wf-1': { status: aStatus, lifecycle: 'active' },
+          'wf-2': { status: 'running', lifecycle: 'active' },
+        },
       })
       http.expectOne((r) => r.url === '/api/factory/usage/summary').flush({ data: payload(1, 2, 'running') })
       flushRunEnrichment('wf-1', false)
       flushRunEnrichment('wf-2', false)
       const source = FakeEventSource.instances.at(-1)!
-      for (let i = 0; i < 3; i++) source.emit('workflow-run-finished', JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1', status: 'completed' }))
+      for (let i = 0; i < 3; i++) {
+        source.emit(
+          'workflow-run-finished',
+          JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1', status: 'completed' })
+        )
+      }
       jest.advanceTimersByTime(2000)
       http.expectOne((r) => r.url === '/api/factory/usage/summary').flush({ data: payload(4, 8, 'completed') })
       expect(store.costs().costUsd).toBe(6)
       expect(store.runs().find((run) => run.id === 'wf-2')?.costUsd).toBe(2)
       http.expectNone((r) => r.url === '/api/factory/usage/summary')
-    } finally { jest.useRealTimers() }
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('overlays removed runs from the namespace summary even when hidden', () => {
-    const removed = { ...snapshot, workflowId: 'wf-removed', projection: { ...snapshot.projection, status: 'completed' } }
+    const removed = {
+      ...snapshot,
+      workflowId: 'wf-removed',
+      projection: { ...snapshot.projection, status: 'completed' },
+    }
     flushInitialWorkflows([], [removed])
-    http.expectOne((r) => r.url === '/api/factory/usage/summary').flush({ data: {
-      namespaceId: 'ns-1', observedAt: '', total: { cost: 3.5, unknownCostCount: 0, totalTokens: 90, inputTokens: 0, outputTokens: 0 },
-      byWorkflow: { 'wf-removed': { cost: 3.5, unknownCostCount: 0, totalTokens: 90, inputTokens: 0, outputTokens: 0, removed: true, status: 'completed' } },
-      unavailableWorkflowIds: [], workflowStates: { 'wf-removed': { status: 'completed', lifecycle: 'removed' } },
-    } })
+    http.expectOne((r) => r.url === '/api/factory/usage/summary').flush({
+      data: {
+        namespaceId: 'ns-1',
+        observedAt: '',
+        total: { cost: 3.5, unknownCostCount: 0, totalTokens: 90, inputTokens: 0, outputTokens: 0 },
+        byWorkflow: {
+          'wf-removed': {
+            cost: 3.5,
+            unknownCostCount: 0,
+            totalTokens: 90,
+            inputTokens: 0,
+            outputTokens: 0,
+            removed: true,
+            status: 'completed',
+          },
+        },
+        unavailableWorkflowIds: [],
+        workflowStates: { 'wf-removed': { status: 'completed', lifecycle: 'removed' } },
+      },
+    })
     expect(store.destroyedRuns()[0]?.costUsd).toBe(3.5)
     expect(store.costs().costUsd).toBe(3.5)
     expect(store.visibleRuns()).toHaveLength(0)
@@ -2743,5 +2819,347 @@ describe('FactoryStore', () => {
       .flush({ error: { code: 'BOOM' } }, { status: 500, statusText: 'Server Error' })
 
     http.expectNone((r) => r.url === '/api/factory/workflows')
+  })
+
+  // ---------------------------------------------------------------------------
+  // WZ-36699: event-driven refresh. Nothing is polled; the only periodic read left is the 20 s actions fallback.
+  // ---------------------------------------------------------------------------
+
+  describe('event-driven refresh without polling (WZ-36699)', () => {
+    interface Seen {
+      url: string
+      namespaceId: string | null
+      state: string | null
+      caseCosts: boolean
+    }
+    interface Answers {
+      items?: unknown[]
+      attempts?: unknown[]
+    }
+
+    const SUMMARY_URL = '/api/factory/usage/summary'
+    const LIST_URL = '/api/factory/workflows'
+    const NO_FIGURES = { cost: 0, unknownCostCount: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0 }
+    const RUN_READS: Array<[suffix: string, body: unknown]> = [
+      ['/human-waits', { waits: [], unreadableCaseIds: [] }],
+      ['/actions', { allowedActions: [], blockers: [] }],
+      ['/timing', { startedAt }],
+      ['/metrics', { workflowId: 'wf' }],
+      ['/evidence', { items: [] }],
+      ['/interactions', { items: [] }],
+      ['/agent-questions', []],
+    ]
+    const runningAttempt = {
+      attemptId: 'a-9',
+      stepId: 'build',
+      attemptNumber: 1,
+      agentName: 'builder',
+      status: 'running',
+      caseId: 'case-9',
+      revision: 3,
+    }
+
+    let visibility: { mockReturnValue(value: DocumentVisibilityState): unknown; mockRestore(): void }
+
+    /**
+     * Builds the store under fake timers: its timers are created in the constructor, so they must be created after
+     * `useFakeTimers`. The tab is visible unless a test says otherwise.
+     */
+    function withFakeTimers(body: () => void): () => void {
+      return () => {
+        http.match(() => true)
+        TestBed.resetTestingModule()
+        jest.useFakeTimers()
+        visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+        try {
+          setupStore()
+          body()
+        } finally {
+          store.ngOnDestroy()
+          visibility.mockRestore()
+          jest.useRealTimers()
+        }
+      }
+    }
+
+    function bodyFor(seen: Seen, answers: Answers): unknown {
+      if (seen.url === SUMMARY_URL) {
+        return {
+          namespaceId: seen.namespaceId,
+          observedAt: '',
+          total: NO_FIGURES,
+          byWorkflow: {},
+          unavailableWorkflowIds: [],
+          workflowStates: {},
+        }
+      }
+      if (seen.url === LIST_URL) {
+        const items = (answers.items ?? [snapshot]).filter(
+          (item) => (item as { namespaceId?: string }).namespaceId === seen.namespaceId
+        )
+        return { items: seen.state === 'active' ? items : [] }
+      }
+      if (seen.url.endsWith('/attempts')) return answers.attempts ?? []
+      return RUN_READS.find(([suffix]) => seen.url.endsWith(suffix))?.[1] ?? {}
+    }
+
+    /** Answers every open request, round after round, until the store is idle, and returns what was requested. */
+    function answerUntilIdle(answers: Answers = {}): Seen[] {
+      const seen: Seen[] = []
+      for (let round = 0; round < 8; round += 1) {
+        const open = http.match(() => true)
+        if (open.length === 0) break
+        for (const request of open) {
+          const { url, params } = request.request
+          const entry: Seen = {
+            url,
+            namespaceId: params.get('namespaceId'),
+            state: params.get('state'),
+            caseCosts: params.has('includeCaseCosts'),
+          }
+          seen.push(entry)
+          request.flush({ data: bodyFor(entry, answers) })
+        }
+      }
+      return seen
+    }
+
+    /** Workstream mode on ns-1 with wf-1 loaded, enriched and its summary answered. */
+    function startWorkstreamMode(): void {
+      flushInitialWorkflows([snapshot])
+      answerUntilIdle()
+    }
+
+    const allModeItems = [snapshotFor('wf-a', 'ns-a', 'Run A'), snapshotFor('wf-b', 'ns-b', 'Run B')]
+
+    /** All workstreams mode on two mapped namespaces, each with one running run, everything answered. */
+    function startAllMode(): void {
+      http.expectOne((r) => r.url === '/api/agentos/api/namespaces').flush({
+        data: [
+          { namespaceId: 'ns-a', name: 'Alpha' },
+          { namespaceId: 'ns-b', name: 'Beta' },
+        ],
+      })
+      answerUntilIdle({ items: allModeItems })
+    }
+
+    function lastSource(): FakeEventSource {
+      return FakeEventSource.instances.at(-1)!
+    }
+
+    /** The stream drops after having been open, then comes back: SseService emits `reconnected$`. */
+    function reconnectStream(): void {
+      const dropped = lastSource()
+      dropped.onopen?.(new Event('open'))
+      dropped.onerror?.(new Event('error'))
+      jest.advanceTimersByTime(2000)
+      lastSource().onopen?.(new Event('open'))
+    }
+
+    const summaryNamespaces = (seen: Seen[]): Array<string | null> =>
+      seen
+        .filter((entry) => entry.url === SUMMARY_URL)
+        .map((entry) => entry.namespaceId)
+        .sort()
+    const listStates = (seen: Seen[]): Array<string | null> =>
+      seen
+        .filter((entry) => entry.url === LIST_URL)
+        .map((entry) => `${entry.namespaceId}:${entry.state}`)
+        .sort()
+
+    // -- AC1: no periodic HTTP --------------------------------------------------
+
+    it(
+      'issues no HTTP call for 5 minutes in All workstreams mode while the stream stays open',
+      withFakeTimers(() => {
+        startAllMode()
+        expect(store.selectedNamespaceId()).toBeNull()
+        expect(FakeEventSource.instances).toHaveLength(1)
+        expect(lastSource().url).toBe('/api/factory/workflows/stream?namespaceId=ns-a&namespaceId=ns-b')
+
+        jest.advanceTimersByTime(5 * 60_000)
+
+        expect(answerUntilIdle({ items: allModeItems })).toEqual([])
+        expect(FakeEventSource.instances).toHaveLength(1)
+        expect(lastSource().closed).toBe(false)
+      })
+    )
+
+    it(
+      'issues no HTTP call for 5 minutes in workstream mode with a running run selected',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle()
+        expect(store.session('wf-1')?.status).toBe('running')
+
+        jest.advanceTimersByTime(5 * 60_000)
+
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    // -- AC8: 20 s actions-only fallback ------------------------------------------
+
+    it(
+      're-reads only the allowed actions every 20 s while an agent attempt runs and the tab is visible',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle({ attempts: [runningAttempt] })
+        expect(store.session('wf-1')?.attempts?.some((attempt) => attempt.status === 'running')).toBe(true)
+
+        jest.advanceTimersByTime(19_999)
+        expect(answerUntilIdle()).toEqual([])
+        jest.advanceTimersByTime(1)
+        expect(answerUntilIdle()).toEqual([
+          expect.objectContaining({ url: '/api/factory/workflows/wf-1/actions', namespaceId: 'ns-1' }),
+        ])
+
+        jest.advanceTimersByTime(20_000)
+        const second = answerUntilIdle()
+        expect(second.map((entry) => entry.url)).toEqual(['/api/factory/workflows/wf-1/actions'])
+        expect(second.some((entry) => /\/(metrics|timing)$/.test(entry.url) || entry.url === SUMMARY_URL)).toBe(false)
+
+        visibility.mockReturnValue('hidden')
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    it(
+      'does not read the actions when no agent attempt is running',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle({ attempts: [{ ...runningAttempt, status: 'completed' }] })
+
+        jest.advanceTimersByTime(60_000)
+
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    it(
+      'stops the actions fallback once the run is no longer selected',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle({ attempts: [runningAttempt] })
+        store.clearSessionSelection('wf-1')
+
+        jest.advanceTimersByTime(60_000)
+
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    // -- AC8: the detail follows invalidations, not a timer --------------------------
+
+    it(
+      'reloads the viewed run on its invalidation and never on a timer',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle()
+
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle()).toEqual([])
+
+        lastSource().emit('workflow-projection-updated', JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1' }))
+        const seen = answerUntilIdle()
+        expect(seen.filter((entry) => entry.url.endsWith('/wf-1/metrics') && entry.caseCosts)).toHaveLength(1)
+        expect(seen.filter((entry) => entry.url.endsWith('/wf-1/timing'))).toHaveLength(1)
+        expect(listStates(seen)).toEqual(['ns-1:active', 'ns-1:removed'])
+        expect(summaryNamespaces(seen)).toEqual([])
+
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    // -- AC9: reconnect ------------------------------------------------------------
+
+    it(
+      'reloads the summary, the overview and the viewed run once when the stream reconnects (workstream mode)',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle()
+
+        reconnectStream()
+
+        const seen = answerUntilIdle()
+        expect(summaryNamespaces(seen)).toEqual(['ns-1'])
+        expect(listStates(seen)).toEqual(['ns-1:active', 'ns-1:removed'])
+        expect(seen.filter((entry) => entry.url.endsWith('/wf-1/metrics') && entry.caseCosts)).toHaveLength(1)
+        expect(FakeEventSource.instances).toHaveLength(2)
+
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    it(
+      'reloads one summary per namespace, the overview and the viewed run once when the stream reconnects (All mode)',
+      withFakeTimers(() => {
+        startAllMode()
+        store.selectSession('wf-a', 'ns-a')
+        answerUntilIdle({ items: allModeItems })
+
+        reconnectStream()
+
+        const seen = answerUntilIdle({ items: allModeItems })
+        expect(summaryNamespaces(seen)).toEqual(['ns-a', 'ns-b'])
+        expect(listStates(seen)).toEqual(['ns-a:active', 'ns-a:removed', 'ns-b:active', 'ns-b:removed'])
+        expect(seen.filter((entry) => entry.url.endsWith('/wf-a/metrics') && entry.caseCosts)).toHaveLength(1)
+        expect(seen.filter((entry) => entry.url.endsWith('/wf-b/metrics'))).toHaveLength(1)
+        // The unchanged namespace set neither reopens the stream nor loops back through reconnected$.
+        expect(FakeEventSource.instances).toHaveLength(2)
+
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle({ items: allModeItems })).toEqual([])
+      })
+    )
+
+    // -- AC4: a finish event reloads only its namespace -------------------------------
+
+    it(
+      'reloads only the summary of the namespace whose run finished, once per burst',
+      withFakeTimers(() => {
+        startAllMode()
+        const finished = (namespaceId: string): void =>
+          lastSource().emit(
+            'workflow-run-finished',
+            JSON.stringify({ workflowId: 'wf-x', namespaceId, status: 'completed' })
+          )
+
+        finished('ns-a')
+        finished('ns-a')
+        finished('ns-a')
+        finished('ns-elsewhere')
+        jest.advanceTimersByTime(1999)
+        expect(answerUntilIdle({ items: allModeItems })).toEqual([])
+        jest.advanceTimersByTime(1)
+        expect(summaryNamespaces(answerUntilIdle({ items: allModeItems }))).toEqual(['ns-a'])
+
+        finished('ns-b')
+        jest.advanceTimersByTime(2000)
+        expect(summaryNamespaces(answerUntilIdle({ items: allModeItems }))).toEqual(['ns-b'])
+
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle({ items: allModeItems })).toEqual([])
+      })
+    )
+
+    it('flags the cost pill when the summary of a namespace cannot be loaded', () => {
+      flushInitialWorkflows([snapshot])
+      expect(store.usageUnavailable()).toBe(false)
+
+      http.expectOne((r) => r.url === SUMMARY_URL).flush({}, { status: 500, statusText: 'Server Error' })
+
+      expect(store.usageUnavailable()).toBe(true)
+      http.match(() => true)
+    })
   })
 })

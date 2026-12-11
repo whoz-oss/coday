@@ -32,11 +32,17 @@
 
     <mat-form-field appearance="outline" class="project" subscriptSizing="dynamic">
       <mat-label>Workstream</mat-label>
-      <mat-select [value]="store.selectedNamespaceId() ?? ''" (selectionChange)="store.selectNamespace($event.value || null, { remember: true })">
+      <mat-select
+        [value]="store.selectedNamespaceId() ?? ''"
+        (selectionChange)="store.selectNamespace($event.value || null, { remember: true })"
+        data-history-namespace="true"
+      >
         <mat-option value="">All workstreams</mat-option>
         @for (namespace of store.namespaceOptions(); track namespace.namespaceId ?? namespace.id) {
           @let id = namespace.namespaceId ?? namespace.id ?? '';
-          @if (id) { <mat-option [value]="id">{{ namespace.name ?? id }}</mat-option> }
+          @if (id) {
+            <mat-option [value]="id">{{ namespace.name ?? id }}</mat-option>
+          }
         }
       </mat-select>
       @if (store.namespaceOptionsLoading()) {

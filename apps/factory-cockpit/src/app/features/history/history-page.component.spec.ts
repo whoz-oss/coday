@@ -1,10 +1,11 @@
-import { WritableSignal, signal } from '@angular/core'
+import { WritableSignal, computed, signal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
+import { MatSelect } from '@angular/material/select'
 import { MatTableDataSource } from '@angular/material/table'
+import { By } from '@angular/platform-browser'
 import { provideNoopAnimations } from '@angular/platform-browser/animations'
 import { provideRouter } from '@angular/router'
-import { of } from 'rxjs'
-import { FactoryApiService, NamespaceOption } from '../../core/factory-api.service'
+import { NamespaceOption } from '../../core/factory-api.service'
 import { FactoryStore } from '../../core/factory.store'
 import { FactoryRun } from '../../core/models'
 import { HistoryPageComponent } from './history-page.component'
@@ -33,10 +34,6 @@ interface StoreStub {
   namespaceOptionsLoading: WritableSignal<boolean>
   namespaceOptionsError: WritableSignal<unknown>
   selectNamespace: jest.Mock
-}
-
-interface ApiStub {
-  getNamespaces: jest.Mock
 }
 
 const activeRun: FactoryRun = {
@@ -131,11 +128,14 @@ const defaultNamespaces: NamespaceOption[] = [
 ]
 
 function createStore(runs: FactoryRun[] = [activeRun, destroyedWithRun, destroyedWithoutRun]): StoreStub {
-  return { runs: signal<FactoryRun[]>([...runs]), selectedNamespaceId: signal<string | null>(null), namespaceOptions: signal(defaultNamespaces), namespaceOptionsLoading: signal(false), namespaceOptionsError: signal(null), selectNamespace: jest.fn() }
-}
-
-function createApi(namespaces: NamespaceOption[] = defaultNamespaces): ApiStub {
-  return { getNamespaces: jest.fn().mockReturnValue(of(namespaces)) }
+  return {
+    runs: signal<FactoryRun[]>([...runs]),
+    selectedNamespaceId: signal<string | null>(null),
+    namespaceOptions: signal(defaultNamespaces),
+    namespaceOptionsLoading: signal(false),
+    namespaceOptionsError: signal(null),
+    selectNamespace: jest.fn(),
+  }
 }
 
 function internals(fixture: ComponentFixture<HistoryPageComponent>): HistoryInternals {
@@ -148,19 +148,12 @@ function tableNames(host: HTMLElement): string[] {
 
 describe('HistoryPageComponent', () => {
   async function setup(
-    runs: FactoryRun[] = [activeRun, destroyedWithRun, destroyedWithoutRun],
-    apiOverrides: Partial<ApiStub> = {}
+    runs: FactoryRun[] = [activeRun, destroyedWithRun, destroyedWithoutRun]
   ): Promise<{ host: HTMLElement; fixture: ComponentFixture<HistoryPageComponent>; c: HistoryInternals }> {
     const store = createStore(runs)
-    const apiStub = { ...createApi(), ...apiOverrides }
     await TestBed.configureTestingModule({
       imports: [HistoryPageComponent],
-      providers: [
-        provideRouter([]),
-        provideNoopAnimations(),
-        { provide: FactoryStore, useValue: store },
-        { provide: FactoryApiService, useValue: apiStub },
-      ],
+      providers: [provideRouter([]), provideNoopAnimations(), { provide: FactoryStore, useValue: store }],
     }).compileComponents()
     const fixture = TestBed.createComponent(HistoryPageComponent)
     fixture.detectChanges()
@@ -199,6 +192,42 @@ describe('HistoryPageComponent', () => {
   it('uses the globally scoped rows without a local namespace filter', async () => {
     const { c } = await setup([activeRun, otherNamespaceRun])
     expect(c.filtered().map((r) => r.title)).toEqual(['wf-active', 'wf-other'])
+  })
+
+  it('drives the global workstream selector: choosing a namespace scopes the rows and the footer total', async () => {
+    // A store double whose selection really scopes `runs`, as the real FactoryStore does.
+    const selected = signal<string | null>(null)
+    const all = [activeRun, otherNamespaceRun]
+    const store = {
+      runs: computed(() => all.filter((run) => !selected() || run.namespaceId === selected())),
+      selectedNamespaceId: selected,
+      namespaceOptions: signal(defaultNamespaces),
+      namespaceOptionsLoading: signal(false),
+      namespaceOptionsError: signal(null),
+      selectNamespace: jest.fn((id: string | null) => selected.set(id)),
+    }
+    await TestBed.configureTestingModule({
+      imports: [HistoryPageComponent],
+      providers: [provideRouter([]), provideNoopAnimations(), { provide: FactoryStore, useValue: store }],
+    }).compileComponents()
+    const fixture = TestBed.createComponent(HistoryPageComponent)
+    fixture.detectChanges()
+    const c = internals(fixture)
+    expect(c.filtered().map((r) => r.title)).toEqual(['wf-active', 'wf-other'])
+    expect(c.totalCost()).toBe(4)
+
+    const select = fixture.debugElement.query(By.directive(MatSelect))
+    select.triggerEventHandler('selectionChange', { value: 'other-ns' })
+    fixture.detectChanges()
+
+    expect(store.selectNamespace).toHaveBeenCalledWith('other-ns', { remember: true })
+    expect(c.filtered().map((r) => r.title)).toEqual(['wf-other'])
+    expect(c.totalCost()).toBe(1)
+
+    select.triggerEventHandler('selectionChange', { value: '' })
+    fixture.detectChanges()
+    expect(store.selectNamespace).toHaveBeenLastCalledWith(null, { remember: true })
+    expect(c.filtered()).toHaveLength(2)
   })
 
   // -- Status filter -----------------------------------------------------------

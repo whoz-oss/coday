@@ -407,6 +407,10 @@ export function isWorkflowConflict(error: FactoryApiError | null | undefined): b
 export class FactoryApiService {
   private readonly http = inject(HttpClient)
 
+  /**
+   * GET `/api/factory/usage/summary?namespaceId=…` → per-workflow lifetime usage of the namespace (active and removed
+   * runs), the single cost source of the cockpit.
+   */
   getUsageSummary(namespaceId: string): Observable<UsageSummary> {
     return this.request<UsageSummary>('/api/factory/usage/summary', {}, requireNamespaceId(namespaceId))
   }

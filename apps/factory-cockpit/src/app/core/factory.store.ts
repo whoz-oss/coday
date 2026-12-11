@@ -55,8 +55,27 @@ import {
 import { SESSION_872641A8 } from './mock-data'
 import { SseService } from './sse.service'
 import { StepFeedback, stepCommandFeedback } from './step-command-feedback'
-import { figuresFromSummary, summarizeRuns } from './cost-aggregation'
+import { RunCostFigures, figuresFromSummary, summarizeRuns } from './cost-aggregation'
 import { UsageSummaryState } from './usage-summary-state.service'
+
+/** Only periodic read of the cockpit: the allowed actions of the viewed run, to surface cost-pause buttons. */
+const COST_PAUSE_FALLBACK_MS = 20_000
+/** Quiet period that merges the run-finished events of one namespace into a single summary reload. */
+const RUN_FINISHED_DEBOUNCE_MS = 2000
+const HUMAN_WAIT_RETRY_BASE_MS = 2000
+const HUMAN_WAIT_RETRY_MAX_MS = 60_000
+
+interface OverlayEntry {
+  base: FactoryRun
+  figures: RunCostFigures
+  result: FactoryRun
+}
+
+/** The run with its card and run-summary cost figures replaced by the ones of the usage summary. */
+function overlayFigures(base: FactoryRun, figures: RunCostFigures): FactoryRun {
+  const overlaid = { costUsd: figures.cost, unknownCostCount: figures.unknownCostCount, tokens: figures.tokens }
+  return { ...base, ...overlaid, ...(base.run ? { run: { ...base.run, ...overlaid } } : {}) }
+}
 
 /**
  * Build a relative AgentOS deep-link URL (`/agentos/home?ns=…&case=…`) for a case.
@@ -128,20 +147,36 @@ export class FactoryStore implements OnDestroy {
 
   /** Factory runs derived from the real active/removed workflows (empty until loaded). */
   private readonly baseRuns = signal<FactoryRun[]>([])
-  private readonly overlayCache = new Map<string, { base: FactoryRun; figures: ReturnType<typeof figuresFromSummary>; result: FactoryRun }>()
-  readonly runs = computed<FactoryRun[]>(() => {
-    const displayed = this.usage.displayed()
-    return this.baseRuns().map((base) => {
-      const key = JSON.stringify([base.namespaceId, base.id])
-      const figures = figuresFromSummary(base, displayed)
-      const cached = this.overlayCache.get(key)
-      if (cached && sameCardData(cached.base, base) && sameCardData(cached.figures, figures)) return cached.result
-      const result = { ...base, costUsd: figures.cost, unknownCostCount: figures.unknownCostCount, tokens: figures.tokens,
-        ...(base.run ? { run: { ...base.run, costUsd: figures.cost, unknownCostCount: figures.unknownCostCount, tokens: figures.tokens } } : {}) }
-      this.overlayCache.set(key, { base, figures, result })
+  /** Last overlaid run per `[namespaceId, id]`, so an unchanged run keeps its reference across evaluations. */
+  private overlayCache = new Map<string, OverlayEntry>()
+  /**
+   * Every run with its cost figures overlaid from the per-run usage summary: the single cost source of cards,
+   * workstream headers, KPIs, history and the top-bar pill. The cache is rebuilt per evaluation, so runs that
+   * vanished are pruned; the only mutation is the final reference swap of the private cache field.
+   */
+  readonly runs = computed<FactoryRun[]>(
+    () => {
+      const displayed = this.usage.displayed()
+      const previous = this.overlayCache
+      const next = new Map<string, OverlayEntry>()
+      const result = this.baseRuns().map((base) => {
+        const key = JSON.stringify([base.namespaceId, base.id])
+        const figures = figuresFromSummary(base, displayed)
+        const cached = previous.get(key)
+        const entry =
+          cached && sameCardData(cached.base, base) && sameCardData(cached.figures, figures)
+            ? cached
+            : { base, figures, result: overlayFigures(base, figures) }
+        next.set(key, entry)
+        return entry.result
+      })
+      this.overlayCache = next
       return result
-    })
-  }, { equal: sameReferences })
+    },
+    { equal: sameReferences }
+  )
+  /** True when the cost summary of at least one namespace in scope could not be loaded (totals are lower bounds). */
+  readonly usageUnavailable = computed(() => this.usage.failedNamespaceIds().size > 0)
   /** Loaded parent Runs (`Run` entity with fragment chain, findings and activeEscalation, Lot 5) keyed by `runId`. */
   readonly parentRuns = signal<Map<string, ParentRunDetail>>(new Map())
   /** No real recent-teardown API exists yet; kept empty for backwards-compat. */
@@ -265,12 +300,24 @@ export class FactoryStore implements OnDestroy {
 
   constructor() {
     this.loadNamespaceOptions()
-    // TEMPORARY (WZ-36699): AgentOS emits no event on a cost-threshold pause. Until it does,
-    // re-read only the viewed run's actions while an agent is running and the tab is visible.
-    // This is the cockpit's only periodic HTTP read.
-    this.subscriptions.add(timer(20_000, 20_000).subscribe(() => this.refreshSelectedActions()))
-    this.subscriptions.add(this.sse.runFinished$.pipe(groupBy((event) => event.namespaceId), mergeMap((group) => group.pipe(debounceTime(2000))))
-      .subscribe((event) => { if (this.usage.inScope(event.namespaceId)) this.usage.reload(event.namespaceId) }))
+    // TEMPORARY (WZ-36699): AgentOS publishes no event when a run hits its cost threshold (RunCostService only
+    // parks a future; Factory sees it via run-cost -> REAL_COST_PAUSED in /actions). Until AgentOS emits
+    // cost-pause events, re-read ONLY the allowed actions of the viewed run while one of its agent steps runs
+    // and the tab is visible. This is the only periodic read of the cockpit.
+    this.subscriptions.add(
+      timer(COST_PAUSE_FALLBACK_MS, COST_PAUSE_FALLBACK_MS).subscribe(() => this.refreshSelectedActions())
+    )
+    // The total cost is refreshed only when a run finishes: one summary reload per namespace, debounced.
+    this.subscriptions.add(
+      this.sse.runFinished$
+        .pipe(
+          groupBy((event) => event.namespaceId),
+          mergeMap((group) => group.pipe(debounceTime(RUN_FINISHED_DEBOUNCE_MS)))
+        )
+        .subscribe((event) => {
+          if (this.usage.inScope(event.namespaceId)) this.usage.reload(event.namespaceId)
+        })
+    )
     // SSE carries invalidations only. Refresh the overview, and only refresh
     // expensive detail data when the invalidation targets the visible run.
     this.subscriptions.add(
@@ -510,7 +557,10 @@ export class FactoryStore implements OnDestroy {
         this.workstreamMappingMissing.set(mappingMissing)
         this.overviewError.set(mappingMissing ? null : error)
         this.clearScopedState()
-        if (mappingMissing) { this.sse.close(); this.usage.setScope([]) }
+        if (mappingMissing) {
+          this.sse.close()
+          this.usage.setScope([])
+        }
         return of(undefined)
       }),
       switchMap(() => of(undefined))
@@ -700,19 +750,23 @@ export class FactoryStore implements OnDestroy {
     this.humanWaitRetry = null
     const failures = this.enrichment.get(id)?.humanWaitsFailures ?? 0
     if (id === this.selectedWorkflowId && failures >= 1 && this.needsHumanWaitRetry(id)) {
-      this.humanWaitRetry = timer(Math.min(2000 * 2 ** (failures - 1), 60_000)).subscribe(() => this.queueDetailRefresh(id))
+      const delay = Math.min(HUMAN_WAIT_RETRY_BASE_MS * 2 ** (failures - 1), HUMAN_WAIT_RETRY_MAX_MS)
+      this.humanWaitRetry = timer(delay).subscribe(() => this.queueDetailRefresh(id))
     }
   }
 
+  /** Temporary cost-pause fallback: re-reads only the allowed actions of the viewed run (see the constructor). */
   private refreshSelectedActions(): void {
     const id = this.selectedWorkflowId
-    if (!id || typeof document === 'undefined' || document.visibilityState !== 'visible' || this.detailRequest ||
-      (this.actionsFallback && !this.actionsFallback.closed) || !this.session(id)?.attempts?.some((a) => a.status === 'running')) return
+    if (!id || typeof document === 'undefined' || document.visibilityState !== 'visible') return
+    if (this.detailRequest || (this.actionsFallback && !this.actionsFallback.closed)) return
+    if (!this.session(id)?.attempts?.some((attempt) => attempt.status === 'running')) return
     const namespace = this.namespaceFor(id)
     if (!namespace) return
     const generation = this.namespaceGeneration
     this.actionsFallback = this.api.getActions(id, namespace).subscribe({
-      next: (actions) => this.applyEnrichment(id, namespace, generation, undefined, { actions }), error: () => undefined,
+      next: (actions) => this.applyEnrichment(id, namespace, generation, undefined, { actions }),
+      error: () => undefined,
     })
   }
 

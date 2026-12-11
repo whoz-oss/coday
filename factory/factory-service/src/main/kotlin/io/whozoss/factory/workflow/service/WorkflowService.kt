@@ -2603,6 +2603,29 @@ class WorkflowService(
         data object Unavailable : UsageCases
     }
 
+    /**
+     * Case ids whose AgentOS trees make up the lifetime usage of THIS workflow only, shared by [metrics] and
+     * [usageSummary].
+     *
+     * Unlike [resolveWorkflowCaseIds] (cost controls, which may legitimately act on the shared
+     * controller case), analytics must not include a case the workflow does not own: AgentOS aggregates
+     * the whole descendant tree of every id it receives and drops ids that have an ancestor in the set.
+     * The controller case is therefore unsafe here:
+     *  - a fragment of a parent Run has the Run's shared root case as controller case, and every fragment's
+     *    step case is a child of that root, so including it would count every sibling fragment;
+     *  - a caller-supplied controller case (create-run `caseId`) is not workflow-owned either.
+     *
+     * Family semantics (see CapabilityExecutionService.resolveCaseFamily): the entry step of a standalone
+     * workflow runs in the root case (which parents the other step cases), and a Run fragment's steps each
+     * run in their own case. The durable attempts' own case ids are thus exactly the workflow-owned roots;
+     * retries share their predecessor's case and are deduplicated, except sub-case recovery, whose new case is
+     * a child of the root and is aggregated through it. The controller case is used only when no
+     * durable attempt exists yet (legacy/polling path) and the workflow is not a Run fragment.
+     *
+     * Results: [UsageCases.Cases] with the case ids and their family keys (the attempts' `rootCaseId`, else the
+     * case id itself, used by [usageSummary] to keep overlapping case trees in one AgentOS request);
+     * [UsageCases.Unavailable] for a Run fragment without attempts; [UsageCases.NoCase] for a true zero.
+     */
     private fun resolveUsageCases(scope: TenantScope, namespaceId: String, workflowId: String): UsageCases {
         val attempts = durableAgentAttemptService?.findByWorkflow(scope, namespaceId, workflowId).orEmpty()
         val ids = attempts.map { it.caseId }.filter { it.isNotBlank() }.distinct()
@@ -2664,7 +2687,10 @@ class WorkflowService(
         val byId = workflows.associate { it.first.workflowId to it }
         for (chunk in chunks) {
             val ids = chunk.flatMap { cases.getValue(it).ids }.distinct()
-            val result = runCatching { agentOsProxyClient?.getCumulativeUsage(ids, actorId, includeBreakdown = true) }.getOrNull()
+            val result = runCatching { agentOsProxyClient?.getCumulativeUsage(ids, actorId, includeBreakdown = true) }
+                .onFailure { logger.warn(it) { "Usage summary: AgentOS cumulative usage failed for ${ids.size} case ids of namespace $namespaceId" } }
+                .getOrNull()
+            if (result == null) logger.warn { "Usage summary: AgentOS cumulative usage unavailable for ${ids.size} case ids of namespace $namespaceId" }
             val breakdown = result?.byCaseId
             for (id in chunk) {
                 val pieces = cases.getValue(id).ids.mapNotNull { breakdown?.get(it) }
@@ -2703,24 +2729,6 @@ class WorkflowService(
         )
     }
 
-    /**
-     * Case ids whose AgentOS trees make up the lifetime usage of THIS workflow only.
-     *
-     * Unlike [resolveWorkflowCaseIds] (cost controls, which may legitimately act on the shared
-     * controller case), analytics must not include a case the workflow does not own: AgentOS aggregates
-     * the whole descendant tree of every id it receives and drops ids that have an ancestor in the set.
-     * The controller case is therefore unsafe here:
-     *  - a fragment of a parent Run has the Run's shared root case as controller case, and every fragment's
-     *    step case is a child of that root, so including it would count every sibling fragment;
-     *  - a caller-supplied controller case (create-run `caseId`) is not workflow-owned either.
-     *
-     * Family semantics (see CapabilityExecutionService.resolveCaseFamily): the entry step of a standalone
-     * workflow runs in the root case (which parents the other step cases), and a Run fragment's steps each
-     * run in their own case. The durable attempts' own case ids are thus exactly the workflow-owned roots;
-     * retries share their predecessor's case and are deduplicated, except sub-case recovery, whose new case is
-     * a child of the root and is aggregated through it. The controller case is used only when no
-     * durable attempt exists yet (legacy/polling path) and the workflow is not a Run fragment.
-     */
     /**
      * Whether the persisted workflow is a fragment of a parent Run (its instance carries a non-blank `runId`,
      * directly or through its relations). Its controller case is the Run's shared root, so it never owns usage.

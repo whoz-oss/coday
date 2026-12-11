@@ -4,34 +4,58 @@ import { FactoryApiService } from './factory-api.service'
 import { FrozenUsage, UsageSummary } from './models'
 
 const TERMINAL_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled'])
+const MAX_PARALLEL_SUMMARIES = 4
 
-export function mergeFrozen(previous: ReadonlyMap<string, FrozenUsage> | undefined, summary: UsageSummary): Map<string, FrozenUsage> {
+/**
+ * Merges a fresh summary of one namespace into the per-run state already displayed (per-run freeze).
+ *
+ * A previously shown state is kept only while the run is still running AND active now AND was active when it was
+ * observed. A finished, removed, restored, new or previously unloaded run takes the fresh value, so a running run's
+ * cost only moves when that run finishes. The lifecycle always comes from `workflowStates`, which also covers the
+ * unavailable workflows; a workflow absent from it (purged) is dropped.
+ */
+export function mergeFrozen(
+  previous: ReadonlyMap<string, FrozenUsage> | undefined,
+  summary: UsageSummary
+): Map<string, FrozenUsage> {
   const next = new Map<string, FrozenUsage>()
-  for (const [id, { status, lifecycle }] of Object.entries(summary.workflowStates)) {
-    const prev = previous?.get(id)
-    const usage = summary.byWorkflow[id]
+  for (const [workflowId, { status, lifecycle }] of Object.entries(summary.workflowStates)) {
+    const usage = summary.byWorkflow[workflowId]
     const fresh: FrozenUsage = usage ? { kind: 'entry', usage, lifecycle } : { kind: 'unavailable', lifecycle }
-    next.set(id, prev && !TERMINAL_RUN_STATUSES.has(status) && lifecycle === 'active' && prev.lifecycle === 'active' ? prev : fresh)
+    const prev = previous?.get(workflowId)
+    const keep = prev && !TERMINAL_RUN_STATUSES.has(status) && lifecycle === 'active' && prev.lifecycle === 'active'
+    next.set(workflowId, keep ? prev : fresh)
   }
   return next
 }
 
+/**
+ * Per-workflow lifetime usage of the namespaces in scope, the single source of every cost surface.
+ *
+ * A summary is loaded when the scope changes and reloaded only on demand ({@link reload}, {@link reloadAll}), driven by
+ * the run-finished and reconnect events of the store. It never polls and never retries by itself.
+ */
 @Injectable({ providedIn: 'root' })
 export class UsageSummaryState implements OnDestroy {
   private readonly api = inject(FactoryApiService)
+
+  /** Last raw response per namespace, for diagnostics and tests. */
   readonly summaries = signal<ReadonlyMap<string, UsageSummary>>(new Map())
+  /** Per namespace, per workflow: the state the UI shows (see {@link mergeFrozen}). */
   readonly displayed = signal<ReadonlyMap<string, ReadonlyMap<string, FrozenUsage>>>(new Map())
+  /** Namespaces whose first load failed (no previous value to keep). */
   readonly failedNamespaceIds = signal<ReadonlySet<string>>(new Set())
+
   private scope: string[] = []
   private readonly pending = new Map<string, Subscription>()
   private queue: string[] = []
 
+  /** Sets the namespaces to cover. The same set is a no-op; a different one is a fresh first load. */
   setScope(ids: readonly string[]): void {
     const next = [...new Set(ids.map((id) => id.trim()).filter(Boolean))].sort()
-    if (next.length === this.scope.length && next.every((id, i) => id === this.scope[i])) return
+    if (next.length === this.scope.length && next.every((id, index) => id === this.scope[index])) return
     this.scope = next
-    for (const request of this.pending.values()) request.unsubscribe()
-    this.pending.clear()
+    this.cancelAll()
     this.queue = [...next]
     this.summaries.set(new Map())
     this.displayed.set(new Map())
@@ -39,46 +63,76 @@ export class UsageSummaryState implements OnDestroy {
     this.drain()
   }
 
-  inScope(id: string): boolean { return this.scope.includes(id) }
-  reload(id: string): void {
-    if (!this.inScope(id)) return
-    this.pending.get(id)?.unsubscribe()
-    this.pending.delete(id)
-    this.queue = this.queue.filter((value) => value !== id)
-    this.queue.push(id)
+  inScope(namespaceId: string): boolean {
+    return this.scope.includes(namespaceId)
+  }
+
+  /** Reloads one namespace of the scope; an out-of-scope id is ignored. */
+  reload(namespaceId: string): void {
+    if (!this.inScope(namespaceId)) return
+    this.pending.get(namespaceId)?.unsubscribe()
+    this.pending.delete(namespaceId)
+    this.queue = this.queue.filter((id) => id !== namespaceId)
+    this.queue.push(namespaceId)
     this.drain()
   }
+
+  /** Reloads every namespace of the scope (SSE reconnect). Running runs stay frozen. */
   reloadAll(): void {
-    for (const request of this.pending.values()) request.unsubscribe()
-    this.pending.clear()
+    this.cancelAll()
     this.queue = [...this.scope]
     this.drain()
   }
+
   ngOnDestroy(): void {
     this.scope = []
+    this.cancelAll()
+  }
+
+  private cancelAll(): void {
     for (const request of this.pending.values()) request.unsubscribe()
     this.pending.clear()
     this.queue = []
   }
 
   private drain(): void {
-    while (this.pending.size < 4 && this.queue.length) {
-      const id = this.queue.shift()!
-      const holder = new Subscription()
-      this.pending.set(id, holder)
-      holder.add(this.api.getUsageSummary(id).subscribe({
-        next: (summary) => {
-          if (!this.inScope(id)) return
-          this.summaries.update((m) => new Map(m).set(id, summary))
-          this.displayed.update((m) => new Map(m).set(id, mergeFrozen(m.get(id), summary)))
-          this.failedNamespaceIds.update((s) => { const next = new Set(s); next.delete(id); return next })
-        },
-        error: () => {
-          if (this.inScope(id) && !this.summaries().has(id)) this.failedNamespaceIds.update((s) => new Set(s).add(id))
-          this.pending.delete(id); this.drain()
-        },
-        complete: () => { this.pending.delete(id); this.drain() },
-      }))
+    while (this.pending.size < MAX_PARALLEL_SUMMARIES && this.queue.length > 0) {
+      const namespaceId = this.queue.shift() as string
+      const request = new Subscription()
+      this.pending.set(namespaceId, request)
+      request.add(
+        this.api.getUsageSummary(namespaceId).subscribe({
+          next: (summary) => this.apply(namespaceId, summary),
+          error: () => {
+            this.markFailed(namespaceId)
+            this.release(namespaceId, request)
+          },
+          complete: () => this.release(namespaceId, request),
+        })
+      )
     }
+  }
+
+  private release(namespaceId: string, request: Subscription): void {
+    if (this.pending.get(namespaceId) === request) this.pending.delete(namespaceId)
+    this.drain()
+  }
+
+  /** One atomic update per response; a response for a namespace no longer in scope is dropped. */
+  private apply(namespaceId: string, summary: UsageSummary): void {
+    if (!this.inScope(namespaceId)) return
+    this.summaries.update((map) => new Map(map).set(namespaceId, summary))
+    this.displayed.update((map) => new Map(map).set(namespaceId, mergeFrozen(map.get(namespaceId), summary)))
+    this.failedNamespaceIds.update((ids) => {
+      const next = new Set(ids)
+      next.delete(namespaceId)
+      return next
+    })
+  }
+
+  /** A failure keeps the previous value when there is one; otherwise the namespace is flagged as failed. */
+  private markFailed(namespaceId: string): void {
+    if (!this.inScope(namespaceId) || this.summaries().has(namespaceId)) return
+    this.failedNamespaceIds.update((ids) => new Set(ids).add(namespaceId))
   }
 }
