@@ -148,6 +148,7 @@ jackson-module-kotlin = { module = "com.fasterxml.jackson.module:jackson-module-
 
 # Caffeine — in-memory caches. Version managed by the Spring Boot BOM.
 caffeine = { module = "com.github.ben-manes.caffeine:caffeine" }
+spring-boot-starter-cache = { module = "org.springframework.boot:spring-boot-starter-cache" }
 
 # Neo4j
 spring-boot-starter-data-neo4j = { module = "org.springframework.boot:spring-boot-starter-data-neo4j" }

@@ -51,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.springframework.cache.caffeine.CaffeineCache
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder
 import java.time.Clock
 import java.time.Duration
@@ -206,7 +207,7 @@ class ChatBridgeEventProcessorUnitSpec :
                     runCostService = runCostService,
                     answerClient = client,
                     properties = properties,
-                    clock = clock,
+                    cacheManager = ChatBridgeCacheConfiguration.cacheManagerOf(properties, clock),
                     scope = CoroutineScope(UnconfinedTestDispatcher()),
                 )
 
@@ -602,9 +603,10 @@ class ChatBridgeEventProcessorUnitSpec :
             val f = Fixture(properties = Fixture().properties.copy(dedupMaxEntries = 3))
             val ids = (1..10).map { "e$it" }
             ids.forEach { f.processor.accept(event(eventId = it)) shouldBe true }
-            f.processor.seen.cleanUp()
+            val native = (f.processor.seen as CaffeineCache).nativeCache
+            native.cleanUp()
 
-            val held = f.processor.seen.asMap().keys.toList()
+            val held = native.asMap().keys.map { it.toString() }
             held.size.toLong() shouldBeLessThanOrEqual 3L
             held.isNotEmpty() shouldBe true
             held.forEach { f.processor.accept(event(eventId = it)) shouldBe false }

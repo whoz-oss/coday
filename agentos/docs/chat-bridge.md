@@ -157,8 +157,8 @@ console output to file" in the Logs tab of the IntelliJ run configuration.
 
 ## Known limits
 
-- **Deduplication is in memory and keyed by `eventId` only**, never by conversation or case. It is a Caffeine cache bounded by
-  `agentos.chat-bridge.dedup-max-entries` (default 10,000) whose entries expire after `agentos.chat-bridge.dedup-ttl-minutes`
+- **Deduplication is in memory and keyed by `eventId` only**, never by conversation or case. It is the Caffeine cache `chatBridgeEventIds` of the Spring
+  `CacheManager` (`ChatBridgeCacheConfiguration`), bounded by `agentos.chat-bridge.dedup-max-entries` (default 10,000) whose entries expire after `agentos.chat-bridge.dedup-ttl-minutes`
   (default 60). An event id that has expired, has been evicted or is lost by a restart is processed again: a second case and a
   second answer. Size eviction is not strictly oldest-first, so under heavy load an id can be evicted before its time to live
   ends. A replay of an event inside the bridge's 5-minute window after a restart runs again and starts another case. With several

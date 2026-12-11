@@ -1,7 +1,5 @@
 package io.whozoss.agentos.chatbridge
 
-import com.github.benmanes.caffeine.cache.Cache
-import com.github.benmanes.caffeine.cache.Caffeine
 import io.whozoss.agentos.agent.AgentConfigProperties
 import io.whozoss.agentos.agent.AgentService
 import io.whozoss.agentos.caseEvent.CaseEventService
@@ -35,11 +33,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.cache.Cache
+import org.springframework.cache.CacheManager
 import org.springframework.stereotype.Service
-import java.time.Clock
 import java.time.Duration
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 /**
  * Turns a chat bridge event into a new case as the user found by email, in the namespace whose external id is the signed
@@ -66,19 +64,19 @@ class ChatBridgeEventProcessor(
     private val runCostService: RunCostService,
     private val answerClient: ChatBridgeAnswerClient,
     private val properties: ChatBridgeProperties,
-    private val clock: Clock,
+    cacheManager: CacheManager,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private val texts = ChatBridgeTexts(properties.productName, properties.assistantName)
 
-    /** Event ids already accepted. Time comes from [clock] so that tests can move it; `internal` for their `cleanUp()`. */
-    internal val seen: Cache<String, Boolean> =
-        Caffeine
-            .newBuilder()
-            .maximumSize(properties.dedupMaxEntries.toLong())
-            .expireAfterWrite(Duration.ofMinutes(properties.dedupTtlMinutes))
-            .ticker { TimeUnit.MILLISECONDS.toNanos(clock.millis()) }
-            .build()
+    /**
+     * Event ids already accepted, in the cache [ChatBridgeCacheConfiguration.DEDUP_CACHE] of the cache manager: bounded and
+     * expiring there, and emptied with `clear()`. `internal` for the tests.
+     */
+    internal val seen: Cache =
+        requireNotNull(cacheManager.getCache(ChatBridgeCacheConfiguration.DEDUP_CACHE)) {
+            "cache ${ChatBridgeCacheConfiguration.DEDUP_CACHE} is not defined by the cache manager"
+        }
 
     /** Fails the startup, naming what is missing, when the bridge is enabled without its configuration. */
     @PostConstruct
@@ -99,7 +97,7 @@ class ChatBridgeEventProcessor(
      */
     fun accept(event: ChatBridgeEvent): Boolean {
         val eventId = event.eventId?.takeIf { it.isNotBlank() } ?: return false
-        val isNew = seen.asMap().putIfAbsent(eventId, true) == null
+        val isNew = seen.putIfAbsent(eventId, true) == null
         if (isNew) {
             scope.launch { process(event) }
         } else {
