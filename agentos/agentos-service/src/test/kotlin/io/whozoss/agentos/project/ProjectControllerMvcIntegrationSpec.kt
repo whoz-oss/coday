@@ -456,7 +456,9 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(jsonPath("$.runningCaseCount").value(0))
                 .andExpect(jsonPath("$.memberCount").value(1))
                 .andExpect(jsonPath("$.guestCount").value(0))
-                .andExpect(jsonPath("$.fileCount").value(0))
+                // The empty MEMORY.md every project is created with: it goes with the project, so it is counted.
+                .andExpect(jsonPath("$.fileCount").value(1))
+                .andExpect(jsonPath("$.folderCount").value(0))
 
             mockMvc.perform(get("/api/cases/by-project/$id")).andExpect(jsonPath("$.length()").value(2))
             mockMvc.perform(get("/api/projects/$id")).andExpect(status().isOk)
