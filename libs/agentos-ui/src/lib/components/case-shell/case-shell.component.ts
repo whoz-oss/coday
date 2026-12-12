@@ -22,6 +22,7 @@ import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
 import { NewProjectDialogComponent } from '../new-project-dialog/new-project-dialog.component'
+import { DeleteProjectDialogComponent } from '../delete-project-dialog/delete-project-dialog.component'
 import { MoveCaseDialogComponent } from '../move-case-dialog/move-case-dialog.component'
 import type { ProjectMenuKey } from '../project-menu/project-menu'
 import { copyText } from '../../services/clipboard.utils'
@@ -89,6 +90,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     CaseHomeComponent,
     ContinueCaseDialogComponent,
     NewProjectDialogComponent,
+    DeleteProjectDialogComponent,
     MoveCaseDialogComponent,
     ShellSidebarComponent,
     ShellTopbarMobileComponent,
@@ -665,6 +667,31 @@ export class CaseShellComponent {
     this.newProjectOpen.set(false)
     const ns = this.namespaceId()
     if (ns) this.router.navigate(['/agentos/home'], { queryParams: { ns, project: project.id } })
+  }
+
+  /** Name of the project the delete dialog is open for: the list, else the project in view, else the caller's own. */
+  protected readonly deleteProjectName = computed(() => {
+    const id = this.deleteProjectId()
+    if (!id) return ''
+    return (
+      this.projectState.projects().find((project) => project.id === id)?.name ??
+      (this.projectState.selectedProject()?.id === id ? this.projectState.selectedProject()?.name : undefined) ??
+      this.projectState.myProjects().find((project) => project.id === id)?.name ??
+      ''
+    )
+  })
+
+  /**
+   * The project was deleted: close the dialog, stop holding its list of cases (they are gone), and when it was the one in
+   * view (its page, one of its cases) go back to the namespace level, where nothing of it is left to show.
+   */
+  protected onProjectDeleted(projectId: string): void {
+    this.deleteProjectId.set(null)
+    const ns = this.namespaceId()
+    if (ns) this.projectCasesState.release(placeKey({ namespaceId: ns, projectId }))
+    if (ns && this.projectId() === projectId) {
+      void this.router.navigate(['/agentos/home'], { queryParams: { ns }, replaceUrl: true })
+    }
   }
 
   // ---------------------------------------------------------------------------

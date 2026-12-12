@@ -2306,6 +2306,45 @@ describe('CaseShellComponent', () => {
         expect(routerMock.navigate).not.toHaveBeenCalled()
       })
 
+      it('names the project the delete dialog is open for, from the list, whichever list holds it', () => {
+        const component = makeComponent({ ns: NS_ID }, [], {
+          beforeInit: () =>
+            projectStateMock.projects.set([{ id: P_ID, namespaceId: NS_ID, name: 'Alpha', accessible: true }]),
+        })
+        expect(component['deleteProjectName']()).toBe('')
+
+        component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'delete' })
+
+        expect(component['deleteProjectName']()).toBe('Alpha')
+      })
+
+      it('leaves the project page when the project in view was deleted, and stops holding its cases', () => {
+        const component = makeComponent({ ns: NS_ID, project: P_ID })
+        component['deleteProjectId'].set(P_ID)
+        routerMock.navigate.mockClear()
+
+        component['onProjectDeleted'](P_ID)
+
+        expect(component['deleteProjectId']()).toBeNull()
+        expect(projectCasesMock.release).toHaveBeenCalledWith(`project:${P_ID}`)
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID },
+          replaceUrl: true,
+        })
+      })
+
+      it('stays where it is when another project than the one in view was deleted', () => {
+        const component = makeComponent({ ns: NS_ID, project: P_ID })
+        component['deleteProjectId'].set('p-2')
+        routerMock.navigate.mockClear()
+
+        component['onProjectDeleted']('p-2')
+
+        expect(component['deleteProjectId']()).toBeNull()
+        expect(projectCasesMock.release).toHaveBeenCalledWith('project:p-2')
+        expect(routerMock.navigate).not.toHaveBeenCalled()
+      })
+
       it('copies the link of the project', async () => {
         const writeText = jest.fn().mockResolvedValue(undefined)
         Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })

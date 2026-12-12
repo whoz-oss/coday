@@ -257,6 +257,14 @@
     (cancelled)="newProjectOpen.set(false)"
   />
 
+  <agentos-delete-project-dialog
+    [open]="deleteProjectId() !== null"
+    [projectId]="deleteProjectId()"
+    [projectName]="deleteProjectName()"
+    (deleted)="onProjectDeleted($event)"
+    (cancelled)="deleteProjectId.set(null)"
+  />
+
   <agentos-continue-case-dialog
     [open]="continueSourceId() !== null"
     [caseId]="continueSourceId()"

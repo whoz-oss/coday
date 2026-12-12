@@ -1,0 +1,109 @@
+@if (open()) {
+  <div
+    class="delete-project-dialog__backdrop"
+    (click)="onBackdropClick($event)"
+    (keydown.escape)="onCancel()"
+    tabindex="-1"
+  >
+    <div
+      class="delete-project-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="delete-project-title"
+      aria-describedby="delete-project-warning"
+      tabindex="-1"
+    >
+      <h2 id="delete-project-title" class="delete-project-dialog__title">
+        Delete “{{ projectName() || 'this project' }}”?
+      </h2>
+
+      @if (loading()) {
+        <p class="delete-project-dialog__status" role="status">Checking what the deletion removes…</p>
+      }
+
+      @if (preview() && blocked()) {
+        <!-- Nothing to confirm while a case runs: the deletion would stop runs other members started. -->
+        <div class="delete-project-dialog__blocked" id="delete-project-warning" role="alert">
+          <p class="delete-project-dialog__blocked-lead">
+            This project cannot be deleted while cases are running. Stop them first:
+          </p>
+          <ul class="delete-project-dialog__list">
+            @for (running of running(); track running.id) {
+              <li>{{ running.title }}</li>
+            }
+          </ul>
+          @if (unnamedRunning() > 0) {
+            <p class="delete-project-dialog__more">and {{ unnamedRunning() }} more.</p>
+          }
+        </div>
+      } @else if (preview()) {
+        <div class="delete-project-dialog__warning" id="delete-project-warning">
+          <p class="delete-project-dialog__lead">
+            <strong>This cannot be undone.</strong> Deleting the project removes:
+          </p>
+          <ul class="delete-project-dialog__consequences">
+            @for (line of consequences(); track line.what) {
+              <li>
+                <strong>{{ line.what }}</strong> {{ line.detail }}
+              </li>
+            }
+          </ul>
+          <p class="delete-project-dialog__unaffected">{{ unaffected }}</p>
+        </div>
+
+        <label class="delete-project-dialog__confirm" for="delete-project-name">
+          Type the name of the project to confirm:
+          <strong class="delete-project-dialog__name">{{ projectName() }}</strong>
+        </label>
+        <input
+          #nameField
+          id="delete-project-name"
+          class="delete-project-dialog__input"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          [value]="typed()"
+          [disabled]="deleting()"
+          (input)="onTyped($event)"
+        />
+      }
+
+      @if (deleting()) {
+        <p class="delete-project-dialog__status" role="status">Deleting the project…</p>
+      }
+      @if (error(); as message) {
+        <p class="delete-project-dialog__error" role="alert">{{ message }}</p>
+      }
+
+      <div class="delete-project-dialog__actions">
+        <button
+          type="button"
+          class="delete-project-dialog__button delete-project-dialog__button--cancel"
+          [disabled]="deleting()"
+          (click)="onCancel()"
+        >
+          Cancel
+        </button>
+        @if (blocked()) {
+          <button
+            type="button"
+            class="delete-project-dialog__button delete-project-dialog__button--check"
+            [disabled]="loading()"
+            (click)="load()"
+          >
+            Check again
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="delete-project-dialog__button delete-project-dialog__button--danger"
+            [disabled]="!canDelete()"
+            (click)="onDelete()"
+          >
+            Delete project
+          </button>
+        }
+      </div>
+    </div>
+  </div>
+}

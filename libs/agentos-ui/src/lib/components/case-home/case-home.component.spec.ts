@@ -799,6 +799,74 @@ describe('CaseHomeComponent — first message with attachments', () => {
         expect(ref.instance['drawerPanel']()).toBe('files')
       })
 
+      it('gives the bar the rights of the caller on the project in view, and none while it loads', () => {
+        const ref = inProject()
+        expect(ref.instance['projectMenuTarget']()).toBeNull()
+
+        projectState.selectedProject.set({ id: 'p-other', canContribute: true, canAdminister: true } as never)
+        expect(ref.instance['projectMenuTarget']()).toBeNull()
+
+        projectState.selectedProject.set({
+          id: 'p-1',
+          canContribute: true,
+          canAdminister: true,
+          canDelete: true,
+          favorite: true,
+          archived: true,
+        } as never)
+        expect(ref.instance['projectMenuTarget']()).toEqual({
+          accessible: true,
+          favorite: true,
+          archived: true,
+          canAdminister: true,
+          canDelete: true,
+        })
+      })
+
+      it('opens Members and Files itself, from the menu of the bar', () => {
+        const ref = inProject()
+        const asked: unknown[] = []
+        ref.instance.projectActionRequested.subscribe((request) => asked.push(request))
+
+        ref.instance['onProjectMenu']('members')
+        expect(ref.instance['drawerPanel']()).toBe('members')
+        expect(ref.instance['filesOpen']()).toBe(true)
+
+        ref.instance['onProjectMenu']('files')
+        expect(ref.instance['drawerPanel']()).toBe('files')
+
+        expect(asked).toEqual([])
+      })
+
+      it('hands every other entry of the menu, and the star, to the shell with the project', () => {
+        const ref = inProject()
+        const asked: unknown[] = []
+        ref.instance.projectActionRequested.subscribe((request) => asked.push(request))
+        const keys = ['favorite', 'settings', 'copyLink', 'archive', 'unarchive', 'delete'] as const
+
+        for (const key of keys) ref.instance['onProjectMenu'](key)
+
+        expect(asked).toEqual(keys.map((key) => ({ projectId: 'p-1', key })))
+      })
+
+      it('hands the bar the star and the menu once the project is loaded, and not before', () => {
+        const ref = inProject()
+        let host = render(ref)
+        expect(host.querySelector('agentos-project-toolbar ds-kebab-menu')).toBeNull()
+
+        projectState.selectedProject.set({
+          id: 'p-1',
+          canContribute: true,
+          canAdminister: true,
+          canDelete: true,
+        } as never)
+        ref.changeDetectorRef.detectChanges()
+        host = ref.location.nativeElement as HTMLElement
+
+        expect(host.querySelector('agentos-project-toolbar ds-kebab-menu')).not.toBeNull()
+        expect(host.querySelector('agentos-project-toolbar ds-icon-button[icon="star_border"]')).not.toBeNull()
+      })
+
       it('renders the read-only members panel when Members is open', () => {
         const ref = inProject()
         projectState.selectedProject.set({ id: 'p-1', canContribute: true })
