@@ -1,6 +1,7 @@
 import { computed, inject, Injectable, Injector, signal } from '@angular/core'
 import {
   ProjectApiService,
+  type MemberItem,
   type MyProjectItem,
   type CaseWithProject,
   type Project,
@@ -51,6 +52,12 @@ export class ProjectStateService {
   /** Id of the selected project as asked for, even while it loads or when it cannot be read. */
   readonly selectedProjectId = signal<string | null>(null)
 
+  /**
+   * The members of the selected project, guests included (the avatars and the read-only panel of its landing page).
+   * Empty until they arrive, and when none is selected or the caller cannot read them.
+   */
+  readonly selectedMembers = signal<MemberItem[]>([])
+
   /** Set when the selected project could not be loaded; null otherwise. */
   readonly selectionError = signal<ProjectSelectionError | null>(null)
 
@@ -81,6 +88,7 @@ export class ProjectStateService {
   private listRequest = 0
   private mineRequest = 0
   private selectRequest = 0
+  private membersRequest = 0
 
   /**
    * Load (or reload) the projects of a namespace. On a namespace switch the previous list is cleared first, so a
@@ -131,15 +139,38 @@ export class ProjectStateService {
     if (projectId === this.selectedProjectId()) return
     this.selectedProjectId.set(projectId)
     this.selectedProject.set(null)
+    this.selectedMembers.set([])
     this.selectionError.set(null)
     this.selectRequest++
-    if (projectId) this.loadSelected(projectId)
+    this.membersRequest++
+    if (projectId) {
+      this.loadSelected(projectId)
+      this.loadSelectedMembers(projectId)
+    }
   }
 
   /** Reload the selected project (after a rename or a member change), keeping the previous value while it loads. */
   refreshSelected(): void {
     const id = this.selectedProjectId()
-    if (id) this.loadSelected(id)
+    if (id) {
+      this.loadSelected(id)
+      this.loadSelectedMembers(id)
+    }
+  }
+
+  private loadSelectedMembers(projectId: string): void {
+    const request = ++this.membersRequest
+    this.api.getMembers(projectId).subscribe({
+      next: (members) => {
+        if (request === this.membersRequest) this.selectedMembers.set(members)
+      },
+      // A caller who cannot read the members (or a failure) simply sees none: the bar still works without them.
+      error: (err) => {
+        if (request !== this.membersRequest) return
+        this.selectedMembers.set([])
+        console.error(`[ProjectState] Failed to load the members of project ${projectId}:`, err)
+      },
+    })
   }
 
   private loadSelected(projectId: string): void {

@@ -1,5 +1,6 @@
 package io.whozoss.agentos.project
 
+import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.membership.findGuests
 import io.whozoss.agentos.namespace.NamespaceService
@@ -51,6 +52,7 @@ class ProjectController(
     private val namespaceService: NamespaceService,
     private val userService: UserService,
     private val permissionService: PermissionService,
+    private val caseService: CaseService,
 ) {
     @GetMapping
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
@@ -61,9 +63,14 @@ class ProjectController(
         val administersNamespace =
             permissionService.hasPermission(caller.id.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
         val direct = projectService.findWithDirectRelation(caller.id)
-        return projectService
-            .findByNamespace(namespaceId)
-            .filter { projectAccessPolicy.canSeeExistence(it, administersNamespace, direct[it.id]) }
+        val visible =
+            projectService
+                .findByNamespace(namespaceId)
+                .filter { projectAccessPolicy.canSeeExistence(it, administersNamespace, direct[it.id]) }
+        // Activity only for the projects whose content the caller reads: a locked public project reveals nothing of it.
+        val accessibleIds = visible.filter { administersNamespace || direct[it.id] != null }.map { it.id }
+        val lastActivity = caseService.lastModifiedByProject(accessibleIds)
+        return visible
             .map { project ->
                 val relation = direct[project.id]
                 ProjectListItem(
@@ -74,6 +81,7 @@ class ProjectController(
                     visibility = project.visibility,
                     role = effectiveRole(administersNamespace, relation),
                     accessible = administersNamespace || relation != null,
+                    lastActivityAt = lastActivity[project.id],
                 )
             }
     }

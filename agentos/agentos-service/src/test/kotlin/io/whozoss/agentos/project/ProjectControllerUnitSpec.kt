@@ -6,6 +6,7 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
@@ -19,6 +20,7 @@ import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -39,6 +41,14 @@ class ProjectControllerUnitSpec :
                 }
             val projects = ProjectServiceImpl(repository, namespaces)
             val users = mockk<UserService> { every { getCurrentUser() } returns caller }
+            val activity = mutableMapOf<UUID, Instant>()
+            val cases =
+                mockk<CaseService> {
+                    every { lastModifiedByProject(any()) } answers {
+                        val asked = firstArg<Collection<UUID>>()
+                        activity.filterKeys { it in asked }
+                    }
+                }
             val granted = mutableListOf<Triple<EntityType, String, PermissionRelation>>()
             var administersNamespace = false
             val permissions =
@@ -58,7 +68,7 @@ class ProjectControllerUnitSpec :
                         ProjectAccessPolicy(mockk(), mockk(), mockk()).canSeeExistence(firstArg(), secondArg(), thirdArg())
                     }
                 }
-            val controller = ProjectController(projects, policy, namespaces, users, permissions)
+            val controller = ProjectController(projects, policy, namespaces, users, permissions, cases)
         }
 
         "creating a project makes the creator its ADMIN" {
@@ -217,6 +227,24 @@ class ProjectControllerUnitSpec :
                 it.id shouldBe secret.id
                 it.visibility shouldBe ProjectVisibility.PRIVATE
             }
+        }
+
+        "the listing gives the last activity of a project the caller reads, and none for a locked one" {
+            val f = Fixture()
+            val mine = f.projects.create(Project(namespaceId = namespace.id, name = "Mine"))
+            val empty = f.projects.create(Project(namespaceId = namespace.id, name = "Empty"))
+            val theirs = f.projects.create(Project(namespaceId = namespace.id, name = "Theirs"))
+            f.repository.relations[caller.id] = mutableMapOf(mine.id to PermissionRelation.MEMBER, empty.id to PermissionRelation.MEMBER)
+            val last = Instant.parse("2026-12-10T10:00:00Z")
+            f.activity[mine.id] = last
+            f.activity[theirs.id] = Instant.parse("2026-12-11T10:00:00Z")
+
+            val items = f.controller.listByNamespace(namespace.id).associateBy { it.id }
+
+            items.getValue(mine.id).lastActivityAt shouldBe last
+            items.getValue(empty.id).lastActivityAt shouldBe null
+            // The caller is not a member of this one: the date of its cases says something about its content.
+            items.getValue(theirs.id).lastActivityAt shouldBe null
         }
 
         "an update changes the name and the description" {

@@ -1,0 +1,44 @@
+<header class="project-toolbar">
+  <div class="project-toolbar__title-group">
+    <span class="project-toolbar__icon material-icons" aria-hidden="true">folder_special</span>
+    <span class="project-toolbar__title">{{ projectName() ?? 'Project' }}</span>
+  </div>
+
+  @if (hasMembers()) {
+    <!-- The people of the project, always shown: a click on them opens the Members panel. -->
+    <button
+      type="button"
+      class="project-toolbar__members"
+      [attr.aria-label]="membersTitle()"
+      [title]="membersTitle()"
+      data-track="ProjectToolbar-avatars"
+      (click)="membersRequested.emit()"
+    >
+      @for (member of shown(); track member.id) {
+        <span class="project-toolbar__person" [style.--presence-hue]="member.hue" [title]="member.label">
+          <ds-avatar [src]="member.avatarUrl" [initials]="member.initials" />
+        </span>
+      }
+      @if (hiddenCount() > 0) {
+        <span class="project-toolbar__more" aria-hidden="true">+{{ hiddenCount() }}</span>
+      }
+    </button>
+  }
+
+  @if (canOpenFiles()) {
+    <ds-icon-button
+      icon="folder"
+      variant="default"
+      inputTrack="ProjectToolbar-openFiles"
+      [title]="filesTitle"
+      (action)="filesRequested.emit()"
+    />
+  }
+  <ds-icon-button
+    icon="group"
+    variant="default"
+    inputTrack="ProjectToolbar-openMembers"
+    [title]="membersButtonTitle"
+    (action)="membersRequested.emit()"
+  />
+</header>

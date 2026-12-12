@@ -8,6 +8,7 @@ describe('ProjectStateService', () => {
     listByNamespace: jest.Mock
     listMine: jest.Mock
     getById: jest.Mock
+    getMembers: jest.Mock
     create: jest.Mock
   }
 
@@ -27,6 +28,7 @@ describe('ProjectStateService', () => {
       listByNamespace: jest.fn().mockReturnValue(of([])),
       listMine: jest.fn().mockReturnValue(of([])),
       getById: jest.fn().mockReturnValue(of(project('p-1'))),
+      getMembers: jest.fn().mockReturnValue(of([])),
       create: jest.fn().mockReturnValue(of(project('p-new'))),
     }
     TestBed.configureTestingModule({
@@ -153,6 +155,79 @@ describe('ProjectStateService', () => {
     pending[1](project('p-2'))
 
     expect(svc.selectedProject()?.id).toBe('p-2')
+  })
+
+  describe('members of the selected project', () => {
+    const member = (id: string, guest = false) => ({
+      id,
+      email: `${id}@acme.test`,
+      externalId: id,
+      role: 'MEMBER',
+      guest,
+    })
+
+    it('loads them when the project is selected, guests included', () => {
+      const svc = makeService()
+      api.getMembers.mockReturnValue(of([member('a'), member('g', true)]))
+
+      svc.select('p-1')
+
+      expect(api.getMembers).toHaveBeenCalledWith('p-1')
+      expect(svc.selectedMembers().map((m) => m.id)).toEqual(['a', 'g'])
+    })
+
+    it('clears them when the project is deselected or another one is selected', () => {
+      const svc = makeService()
+      api.getMembers.mockReturnValue(of([member('a')]))
+      svc.select('p-1')
+
+      api.getMembers.mockReturnValue(of([]))
+      svc.select('p-2')
+      expect(svc.selectedMembers()).toEqual([])
+
+      api.getMembers.mockReturnValue(of([member('a')]))
+      svc.select('p-3')
+      svc.select(null)
+      expect(svc.selectedMembers()).toEqual([])
+    })
+
+    it('reloads them with the project, after a member change', () => {
+      const svc = makeService()
+      svc.select('p-1')
+      api.getMembers.mockReturnValue(of([member('a'), member('b')]))
+
+      svc.refreshSelected()
+
+      expect(svc.selectedMembers()).toHaveLength(2)
+    })
+
+    it('ignores the answer of a project that is no longer selected', () => {
+      const svc = makeService()
+      const pending: Array<(members: unknown) => void> = []
+      api.getMembers.mockImplementation(
+        () =>
+          new Observable((subscriber) => {
+            pending.push((members) => subscriber.next(members))
+          })
+      )
+
+      svc.select('p-1')
+      svc.select('p-2')
+      pending[0]([member('stale')])
+      pending[1]([member('fresh')])
+
+      expect(svc.selectedMembers().map((m) => m.id)).toEqual(['fresh'])
+    })
+
+    it('shows none when they cannot be read', () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const svc = makeService()
+      api.getMembers.mockReturnValue(throwError(() => ({ status: 404 })))
+
+      svc.select('p-1')
+
+      expect(svc.selectedMembers()).toEqual([])
+    })
   })
 
   it('creates a project, then reloads the namespace list and mine', () => {

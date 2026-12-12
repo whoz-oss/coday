@@ -2,6 +2,7 @@ package io.whozoss.agentos.sdk.api.project
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import io.swagger.v3.oas.annotations.media.Schema
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -25,4 +26,10 @@ data class ProjectListItem(
     val role: String? = null,
     @field:Schema(description = "True when the caller can read the content of the project (cases, files).")
     val accessible: Boolean,
+    @field:Schema(
+        description =
+            "Last modification of a case of the project, null when it has none or when the caller cannot read the project.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val lastActivityAt: Instant? = null,
 )

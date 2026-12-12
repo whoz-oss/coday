@@ -75,6 +75,18 @@ open class Neo4jCaseRepository(
             .findActiveByProjectId(projectId.toString())
             .map { it.toDomain() }
 
+    override fun lastModifiedByProject(projectIds: Collection<UUID>): Map<UUID, Instant> =
+        if (projectIds.isEmpty()) {
+            emptyMap()
+        } else {
+            caseNodeNeo4jRepository
+                .findLastModifiedByProjectIds(projectIds.map { it.toString() })
+                .associate { row ->
+                    // Raw Map projection: the driver gives a ZonedDateTime, no entity converter runs.
+                    UUID.fromString(row["projectId"] as String) to (row["lastModified"] as java.time.ZonedDateTime).toInstant()
+                }
+        }
+
     override fun delete(id: UUID): Boolean =
         findByIds(listOf(id))
             .firstOrNull()

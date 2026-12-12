@@ -18,6 +18,7 @@ import { NotificationInboxStateService } from '../../services/notification-inbox
 import { THEME_PORT } from '../../services/theme.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
+import { ProjectCasesStateService } from '../../services/project-cases-state.service'
 import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
 import { ProjectStateService } from '../../services/project-state.service'
 import { ExchangeStateService } from '../../services/exchange-state.service'
@@ -40,6 +41,22 @@ function makeProjectStateStub() {
     select: jest.fn(),
     refresh: jest.fn(),
     create: jest.fn(),
+  }
+}
+
+/** A stand-in for the projects-cases service: the shell only drives it, the service has its own spec. */
+function makeProjectCasesStub() {
+  return {
+    casesOf: jest.fn().mockReturnValue(null),
+    locate: jest.fn().mockReturnValue(null),
+    hold: jest.fn(),
+    release: jest.fn(),
+    seed: jest.fn(),
+    refresh: jest.fn(),
+    setStarred: jest.fn().mockReturnValue(of(undefined)),
+    rename: jest.fn().mockReturnValue(of(undefined)),
+    delete: jest.fn().mockReturnValue(of(undefined)),
+    kill: jest.fn().mockReturnValue(of(undefined)),
   }
 }
 
@@ -136,6 +153,7 @@ describe('CaseShellComponent', () => {
   /** The unread count of the notification bell, which the shell reads for the dot of the case bar. */
   let unreadCount: ReturnType<typeof signal<number>>
   let sectionsMock: ReturnType<typeof makeSectionsStateStub>
+  let projectCasesMock: ReturnType<typeof makeProjectCasesStub>
   let unreadMock: ReturnType<typeof makeUnreadStub>
   let projectStateMock: ReturnType<typeof makeProjectStateStub>
   let exchangeStateMock: { selectProject: jest.Mock }
@@ -222,6 +240,7 @@ describe('CaseShellComponent', () => {
     }
     unreadCount = signal(0)
     sectionsMock = makeSectionsStateStub()
+    projectCasesMock = makeProjectCasesStub()
     unreadMock = makeUnreadStub()
     projectStateMock = makeProjectStateStub()
     exchangeStateMock = { selectProject: jest.fn() }
@@ -249,6 +268,7 @@ describe('CaseShellComponent', () => {
         { provide: THEME_PORT, useValue: themeMock },
         { provide: USER_PREFERENCES_PORT, useValue: { allNamespacesInSidebar: allNamespacesPref } },
         { provide: NamespaceSectionsStateService, useValue: sectionsMock },
+        { provide: ProjectCasesStateService, useValue: projectCasesMock },
         { provide: UnreadCasesStateService, useValue: unreadMock },
         { provide: ProjectStateService, useValue: projectStateMock },
         { provide: ExchangeStateService, useValue: exchangeStateMock },
@@ -785,7 +805,10 @@ describe('CaseShellComponent', () => {
         set: {
           imports: [StubCaseChatComponent],
           schemas: [NO_ERRORS_SCHEMA],
-          providers: [{ provide: NamespaceSectionsStateService, useValue: makeSectionsStateStub() }],
+          providers: [
+            { provide: NamespaceSectionsStateService, useValue: makeSectionsStateStub() },
+            { provide: ProjectCasesStateService, useValue: makeProjectCasesStub() },
+          ],
         },
       })
       const fixture = TestBed.createComponent(CaseShellComponent)
@@ -2115,29 +2138,37 @@ describe('CaseShellComponent', () => {
       })
     })
 
-    describe('the Projects group of the sidebar', () => {
-      it('opens a project in the namespace, keeping nothing of the case', () => {
+    describe('the Projects tree of the sidebar', () => {
+      beforeEach(() => localStorage.removeItem('agentos.sidebar.projectNodes'))
+      afterEach(() => localStorage.removeItem('agentos.sidebar.projectNodes'))
+
+      it('opens a project in the namespace, keeping nothing of the case, and unfolds its node', () => {
         const component = makeComponent({ ns: NS_ID, case: 'c-1' })
 
-        component['onProjectAction']({ kind: 'select', projectId: P_ID })
+        component['onProjectAction']({ kind: 'open-project', projectId: P_ID })
 
         expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
           queryParams: { ns: NS_ID, project: P_ID },
         })
+        expect(component['projectNodeOverrides']()).toEqual({ [P_ID]: true })
       })
 
-      it('goes back to the namespace level', () => {
-        const component = makeComponent({ ns: NS_ID, project: P_ID })
+      it('folds and unfolds a node without leaving the page, and remembers it in the browser', () => {
+        const component = makeComponent({ ns: NS_ID })
 
-        component['onProjectAction']({ kind: 'namespace' })
+        component['onProjectAction']({ kind: 'toggle', projectId: P_ID })
+        expect(component['projectNodeOverrides']()).toEqual({ [P_ID]: true })
+        component['onProjectAction']({ kind: 'toggle', projectId: P_ID })
+        expect(component['projectNodeOverrides']()).toEqual({ [P_ID]: false })
 
-        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], { queryParams: { ns: NS_ID } })
+        expect(routerMock.navigate).not.toHaveBeenCalled()
+        expect(JSON.parse(localStorage.getItem('agentos.sidebar.projectNodes')!)).toEqual({ [P_ID]: false })
       })
 
       it('opens the New project dialog, and closes it once the project is created and opened', () => {
         const component = makeComponent({ ns: NS_ID })
 
-        component['onProjectAction']({ kind: 'create' })
+        component['onProjectAction']({ kind: 'create-project' })
         expect(component['newProjectOpen']()).toBe(true)
 
         component['onProjectCreated']({ id: 'p-new' })
@@ -2148,41 +2179,64 @@ describe('CaseShellComponent', () => {
         })
       })
 
-      it('serves the projects group of the "All at once" active section, and none of another namespace', () => {
+      it('serves the projects tree of the "All at once" active section, and none of another namespace', () => {
         const component = makeComponent({ ns: NS_ID })
 
         component['onSectionAction']({
           kind: 'project',
           namespaceId: 'ns-other',
-          action: { kind: 'select', projectId: P_ID },
+          action: { kind: 'open-project', projectId: P_ID },
         })
         expect(routerMock.navigate).not.toHaveBeenCalled()
 
         component['onSectionAction']({
           kind: 'project',
           namespaceId: NS_ID,
-          action: { kind: 'select', projectId: P_ID },
+          action: { kind: 'open-project', projectId: P_ID },
         })
         expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
           queryParams: { ns: NS_ID, project: P_ID },
         })
 
-        component['onSectionAction']({ kind: 'project', namespaceId: NS_ID, action: { kind: 'create' } })
+        component['onSectionAction']({ kind: 'project', namespaceId: NS_ID, action: { kind: 'create-project' } })
         expect(component['newProjectOpen']()).toBe(true)
       })
 
-      it('closes the mobile drawer when a project of its sections is picked', () => {
+      it('closes the mobile drawer when a project of its tree is opened, not when a node is folded', () => {
+        const component = makeComponent({ ns: NS_ID })
+        component['mobileDrawerOpen'].set(true)
+
+        component['onMobileProjectAction']({ kind: 'toggle', projectId: P_ID })
+        expect(component['mobileDrawerOpen']()).toBe(true)
+
+        component['onMobileProjectAction']({ kind: 'open-project', projectId: P_ID })
+        expect(component['mobileDrawerOpen']()).toBe(false)
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, project: P_ID },
+        })
+      })
+
+      it('closes the mobile drawer when a project of its "All at once" sections is opened, not when a node is folded', () => {
         const component = makeComponent({ ns: NS_ID })
         component['mobileDrawerOpen'].set(true)
 
         component['onMobileSectionAction']({
           kind: 'project',
           namespaceId: NS_ID,
-          action: { kind: 'namespace' },
+          action: { kind: 'toggle', projectId: P_ID },
+        })
+        expect(component['mobileDrawerOpen']()).toBe(true)
+
+        component['onMobileSectionAction']({
+          kind: 'project',
+          namespaceId: NS_ID,
+          action: { kind: 'open-project', projectId: P_ID },
         })
 
         expect(component['mobileDrawerOpen']()).toBe(false)
-        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], { queryParams: { ns: NS_ID } })
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, project: P_ID },
+        })
       })
 
       it('opens the settings page of the project', () => {
@@ -2191,6 +2245,136 @@ describe('CaseShellComponent', () => {
         component['onProjectAction']({ kind: 'configure', projectId: P_ID })
 
         expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/projects', P_ID])
+      })
+
+      it('opens a case of a project node in its project, whatever place is in view', () => {
+        const component = makeComponent({ ns: NS_ID })
+
+        component['onProjectAction']({ kind: 'select-case', projectId: P_ID, caseId: 'c-9' })
+
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, project: P_ID, case: 'c-9' },
+        })
+      })
+
+      it('starts a namespace-level case from Recent, whatever project is in view', () => {
+        const component = makeComponent({ ns: NS_ID, project: P_ID })
+
+        component['onRecentCreateRequested']()
+
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], { queryParams: { ns: NS_ID } })
+      })
+    })
+
+    describe('the places the sidebar lists (#2121)', () => {
+      const projectItem = (id: string, accessible = true) => ({ id, namespaceId: NS_ID, name: id, accessible })
+
+      it('holds no list for a folded project, and the namespace level while a project is in view', () => {
+        makeComponent({ ns: NS_ID, project: P_ID }, [], {
+          beforeInit: () => projectStateMock.projects.set([projectItem(P_ID), projectItem('p-2')]),
+        })
+
+        expect(projectCasesMock.hold).toHaveBeenCalledTimes(1)
+        expect(projectCasesMock.hold).toHaveBeenCalledWith(
+          expect.objectContaining({ namespaceId: NS_ID, projectId: null })
+        )
+      })
+
+      it('holds an unfolded project that is not the one in view', () => {
+        localStorage.setItem('agentos.sidebar.projectNodes', JSON.stringify({ 'p-2': true }))
+        makeComponent({ ns: NS_ID, project: P_ID }, [], {
+          beforeInit: () => projectStateMock.projects.set([projectItem(P_ID), projectItem('p-2')]),
+        })
+
+        expect(projectCasesMock.hold).toHaveBeenCalledWith({ namespaceId: NS_ID, projectId: 'p-2' })
+        localStorage.removeItem('agentos.sidebar.projectNodes')
+      })
+
+      it('never holds a locked project', () => {
+        localStorage.setItem('agentos.sidebar.projectNodes', JSON.stringify({ 'p-2': true }))
+        makeComponent({ ns: NS_ID }, [], {
+          beforeInit: () => projectStateMock.projects.set([projectItem('p-2', false)]),
+        })
+
+        expect(projectCasesMock.hold).not.toHaveBeenCalled()
+        localStorage.removeItem('agentos.sidebar.projectNodes')
+      })
+
+      it('holds nothing at namespace level when no project is unfolded: the place in view is the live one', () => {
+        makeComponent({ ns: NS_ID }, [], { beforeInit: () => projectStateMock.projects.set([projectItem('p-2')]) })
+
+        expect(projectCasesMock.hold).not.toHaveBeenCalled()
+      })
+
+      it('lists the live cases as Recent when no project is in view', () => {
+        const component = makeComponent({ ns: NS_ID }, [caseWith('c-1')])
+
+        expect(component['recentCases']()?.map((item) => item.id)).toEqual(['c-1'])
+      })
+
+      it('lists the held namespace-level cases as Recent while a project is in view', () => {
+        const component = makeComponent({ ns: NS_ID, project: P_ID }, [caseWith('in-project')])
+        projectCasesMock.casesOf.mockImplementation((key: string) =>
+          key === `namespace:${NS_ID}` ? [caseWith('held')] : null
+        )
+
+        expect(component['recentCases']()?.map((item) => item.id)).toEqual(['held'])
+      })
+
+      it('hands the list of the place just left over to the service, so its node does not blank', () => {
+        const component = makeComponent({ ns: NS_ID }, [caseWith('c-1')], {
+          beforeInit: () => projectStateMock.projects.set([projectItem(P_ID)]),
+        })
+        projectCasesMock.seed.mockClear()
+
+        queryParams$.next({ ns: NS_ID, project: P_ID })
+        TestBed.flushEffects()
+
+        expect(projectCasesMock.seed).toHaveBeenCalledWith(`namespace:${NS_ID}`, [
+          expect.objectContaining({ id: 'c-1' }),
+        ])
+        expect(component['projectId']()).toBe(P_ID)
+      })
+
+      it('routes a row action on a case of a held list through the service that owns it', () => {
+        const component = makeComponent({ ns: NS_ID }, [caseWith('mine')])
+        projectCasesMock.locate.mockReturnValue({ key: `project:p-2`, case: caseWith('held') })
+
+        component['onProjectAction']({ kind: 'star-case', projectId: 'p-2', caseId: 'held', starred: true })
+        component['onProjectAction']({ kind: 'rename-case', projectId: 'p-2', caseId: 'held', title: 'new' })
+        component['onProjectAction']({ kind: 'kill-case', projectId: 'p-2', caseId: 'held' })
+        component['onProjectAction']({ kind: 'delete-case', projectId: 'p-2', caseId: 'held' })
+
+        expect(projectCasesMock.setStarred).toHaveBeenCalledWith('project:p-2', 'held', true)
+        expect(projectCasesMock.rename).toHaveBeenCalledWith('project:p-2', 'held', 'new')
+        expect(projectCasesMock.kill).toHaveBeenCalledWith('project:p-2', 'held')
+        expect(projectCasesMock.delete).toHaveBeenCalledWith('project:p-2', 'held')
+        expect(caseStateMock.setStarred).not.toHaveBeenCalled()
+        expect(caseStateMock.renameCase).not.toHaveBeenCalled()
+        expect(caseStateMock.deleteCase).not.toHaveBeenCalled()
+      })
+
+      it('routes a row action on a case of the place in view through CaseStateService', () => {
+        const component = makeComponent({ ns: NS_ID }, [caseWith('mine')])
+
+        component['onProjectAction']({ kind: 'star-case', projectId: null, caseId: 'mine', starred: true })
+
+        expect(caseStateMock.setStarred).toHaveBeenCalledWith('mine', true)
+        expect(projectCasesMock.setStarred).not.toHaveBeenCalled()
+      })
+
+      it('opens a case in its own project: the one of its list, not the one in view', () => {
+        const component = makeComponent({ ns: NS_ID, project: P_ID })
+        projectCasesMock.locate.mockReturnValue({
+          key: 'project:p-2',
+          case: { ...caseWith('held'), projectId: 'p-2' } as never,
+        })
+
+        component['onCaseSelected']('held')
+
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID, project: 'p-2', case: 'held' },
+        })
       })
     })
 

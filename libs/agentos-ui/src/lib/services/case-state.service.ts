@@ -122,9 +122,11 @@ export class CaseStateService {
       return
     }
 
+    // The Mine / All choice belongs to the namespace level, which stays on screen ("Recent") while a project is in
+    // view: only a namespace switch puts it back on `mine`.
+    if (namespaceId !== this.currentNamespaceId) this._listMode.set('mine')
     this.currentNamespaceId = namespaceId
     this.currentProjectId = projectId
-    this._listMode.set('mine')
     this.cases.set([])
     this._listNamespaceId.set(null)
     this._listProjectId.set(null)

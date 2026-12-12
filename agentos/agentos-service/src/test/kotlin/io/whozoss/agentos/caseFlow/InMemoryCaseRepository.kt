@@ -42,6 +42,13 @@ class InMemoryCaseRepository : CaseRepository {
 
     override fun findByProject(projectId: UUID): List<Case> = delegate.findAll().filter { it.projectId == projectId }
 
+    override fun lastModifiedByProject(projectIds: Collection<UUID>): Map<UUID, java.time.Instant> =
+        delegate
+            .findAll()
+            .filter { it.projectId in projectIds && !it.metadata.removed }
+            .groupBy { it.projectId!! }
+            .mapValues { (_, cases) -> cases.maxOf { it.metadata.modified } }
+
     override fun findActiveByParentCaseId(parentCaseId: UUID): List<Case> =
         delegate.findAll().filter {
             it.parentCaseId == parentCaseId &&

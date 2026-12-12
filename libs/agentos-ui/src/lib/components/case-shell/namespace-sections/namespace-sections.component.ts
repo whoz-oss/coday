@@ -17,7 +17,7 @@ import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { recencyWindowStart } from '../../case-drawer/case-visibility'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
-import { ProjectListAction, ProjectListComponent } from '../project-list/project-list.component'
+import { ProjectTreeAction, ProjectTreeComponent } from '../project-tree/project-tree.component'
 import { namespaceInitials } from './namespace-order'
 import { searchQueryOf, sectionMatches } from './namespace-sections'
 
@@ -54,7 +54,7 @@ export type NamespaceSectionAction =
   | { kind: 'delete-case'; namespaceId: string; caseId: string }
   | { kind: 'kill-case'; namespaceId: string; caseId: string }
   | { kind: 'move-case'; namespaceId: string; caseId: string }
-  | { kind: 'project'; namespaceId: string; action: ProjectListAction }
+  | { kind: 'project'; namespaceId: string; action: ProjectTreeAction }
 
 /**
  * NamespaceSectionsComponent — every namespace at once, as collapsible sections each listing its cases (the "All at
@@ -73,7 +73,7 @@ export type NamespaceSectionAction =
  */
 @Component({
   selector: 'agentos-namespace-sections',
-  imports: [CaseDrawerComponent, ProjectListComponent, SegmentedComponent],
+  imports: [CaseDrawerComponent, ProjectTreeComponent, SegmentedComponent],
   templateUrl: './namespace-sections.component.html',
   styleUrl: './namespace-sections.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -89,6 +89,10 @@ export class NamespaceSectionsComponent {
   // Projects (#2121): only the active namespace has its projects loaded, so its section alone draws the group.
   /** The projects of the active namespace. */
   readonly projects = input<ProjectListItem[]>([])
+  /** The cases of each unfolded project, by project id (null while they load). */
+  readonly projectCases = input<Readonly<Record<string, Case[] | null>>>({})
+  /** The explicit fold / unfold choices of the user on the project nodes, by project id. */
+  readonly projectNodeOverrides = input<Readonly<Record<string, boolean>>>({})
   /** The project in view, null at namespace level. */
   readonly selectedProjectId = input<string | null>(null)
   /** Whether the caller can open the settings of the project in view. */
