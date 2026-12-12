@@ -9166,6 +9166,12 @@ components:
           format: double
         costBreakdown:
           $ref: "#/components/schemas/CostBreakdownDto"
+        liveContextTokens:
+          type: integer
+          format: int64
+        liveContextWindow:
+          type: integer
+          format: int64
         liveTokens:
           type: integer
           format: int64

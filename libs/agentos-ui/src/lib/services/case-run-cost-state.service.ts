@@ -105,10 +105,12 @@ export class CaseRunCostStateService {
     this.running.set(running)
   }
 
-  private loadUsage(caseId: string): Observable<{ run: RunCostDto; total: CumulativeUsageDto }> {
+  private loadUsage(caseId: string): Observable<{ run: RunCostDto; total: CumulativeUsageDto | null }> {
     return forkJoin({
       run: this.costs.getRunCost(caseId),
-      total: this.cumulative.cumulativeUsage([caseId]),
+      // The total is the secondary figure: its failure (the service answers 503 when a run finishes during the read)
+      // must not drop the run cost, which drives the pause decision.
+      total: this.cumulative.cumulativeUsage([caseId]).pipe(catchError(() => of(null))),
     }).pipe(
       catchError(() => {
         this.error.set('Usage could not be refreshed. Displayed values may be out of date.')
@@ -117,11 +119,12 @@ export class CaseRunCostStateService {
     )
   }
 
-  private applyUsage(caseId: string, usage: { run: RunCostDto; total: CumulativeUsageDto }): void {
+  private applyUsage(caseId: string, usage: { run: RunCostDto; total: CumulativeUsageDto | null }): void {
     if (this.caseId() !== caseId || this.saving()) return
     this.run.set(usage.run)
-    this.total.set(usage.total)
-    this.error.set(null)
+    // A failed total keeps the previous one and says so, until a poll gets both.
+    if (usage.total) this.total.set(usage.total)
+    this.error.set(usage.total ? null : 'Usage could not be refreshed. Displayed values may be out of date.')
   }
 
   continue(limit: PausedCostDto): void {

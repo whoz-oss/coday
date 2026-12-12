@@ -599,6 +599,34 @@ describe('CaseUsageComponent', () => {
     expect(costs.getRunCost).toHaveBeenCalledTimes(calls)
   }))
 
+  it('keeps the run cost, the last total and a warning when only the total fails, then recovers', fakeAsync(() => {
+    const idle = { ...state(), paused: false, pausedCases: [], cost: 3 }
+    costs.getRunCost.mockReturnValue(of(idle))
+    const fixture = render()
+    rebind(fixture, 'case-a', true)
+    tick(0)
+    fixture.detectChanges()
+    expect(runCostState().paused()).toBe(false)
+    expect(metric(fixture, 'tokens').textContent).toContain('150')
+
+    // The run reaches its threshold while the cumulative endpoint answers 503.
+    costs.getRunCost.mockReturnValue(of(state()))
+    usage.cumulativeUsage.mockReturnValueOnce(throwError(() => new Error('503')))
+    tick(2000)
+    fixture.detectChanges()
+    expect(runCostState().run()?.paused).toBe(true)
+    expect(runCostState().paused()).toBe(true)
+    expect(metric(fixture, 'tokens').textContent).toContain('150')
+    expect(fixture.nativeElement.textContent).toContain('could not be refreshed')
+
+    usage.cumulativeUsage.mockReturnValue(of({ ...totals, totalTokens: 900 }))
+    tick(2000)
+    fixture.detectChanges()
+    expect(metric(fixture, 'tokens').textContent).toContain('900')
+    expect(fixture.nativeElement.textContent).not.toContain('could not be refreshed')
+    fixture.destroy()
+  }))
+
   it('keeps an API failure visible instead of showing zero consumption', fakeAsync(() => {
     costs.getRunCost.mockReturnValue(throwError(() => new Error('offline')))
     const fixture = render()
