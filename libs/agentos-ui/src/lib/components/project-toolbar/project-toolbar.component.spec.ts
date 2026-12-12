@@ -1,10 +1,19 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import type { MemberItem } from '@whoz-oss/agentos-api-client'
+import type { ProjectMenuKey, ProjectMenuTarget } from '../project-menu/project-menu'
 import { MAX_TOOLBAR_AVATARS, ProjectToolbarComponent } from './project-toolbar.component'
 
 describe('ProjectToolbarComponent', () => {
   const member = (id: string, over: Partial<MemberItem> = {}): MemberItem =>
     ({ id, email: '', externalId: id, firstname: id, role: 'MEMBER', guest: false, ...over }) as MemberItem
+  const target = (over: Partial<ProjectMenuTarget> = {}): ProjectMenuTarget => ({
+    accessible: true,
+    favorite: false,
+    archived: false,
+    canAdminister: true,
+    canDelete: true,
+    ...over,
+  })
 
   let fixture: ComponentFixture<ProjectToolbarComponent>
 
@@ -17,66 +26,209 @@ describe('ProjectToolbarComponent', () => {
 
   const host = () => fixture.nativeElement as HTMLElement
   const persons = () => Array.from(host().querySelectorAll('.project-toolbar__person'))
+  const icon = (name: string) => host().querySelector(`ds-icon-button[icon="${name}"]`)
+  const press = (el: Element | null) => (el?.querySelector('button') as HTMLButtonElement).click()
+  /** The entries of the 3-dot menu, as the bar gives them to it. */
+  const menuKeys = () =>
+    (fixture.componentInstance['menuItems']() as { key: string; variant?: string }[]).map((item) =>
+      item.variant === 'separator' ? '|' : item.key
+    )
 
   afterEach(() => TestBed.resetTestingModule())
 
-  it('names the project', () => {
-    render({ projectName: 'Alpha' })
+  describe('the project and its people', () => {
+    it('names the project', () => {
+      render({ projectName: 'Alpha' })
 
-    expect(host().querySelector('.project-toolbar__title')?.textContent?.trim()).toBe('Alpha')
+      expect(host().querySelector('.project-toolbar__title')?.textContent?.trim()).toBe('Alpha')
+    })
+
+    it('draws an avatar for each member, guests included', () => {
+      render({ members: [member('a'), member('b'), member('g', { guest: true })] })
+
+      expect(persons()).toHaveLength(3)
+    })
+
+    it('shows the initials of a member who has no Gravatar', () => {
+      render({ members: [member('ada', { firstname: 'Ada', lastname: 'Lovelace' })] })
+
+      expect(persons()[0].textContent).toContain('AL')
+    })
+
+    it('caps the avatars and counts the others', () => {
+      const many = Array.from({ length: MAX_TOOLBAR_AVATARS + 3 }, (_, i) => member(`u${i}`))
+      render({ members: many })
+
+      expect(persons()).toHaveLength(MAX_TOOLBAR_AVATARS)
+      expect(host().querySelector('.project-toolbar__more')?.textContent?.trim()).toBe('+3')
+    })
+
+    it('names everybody in the tooltip of the avatars, the hidden ones included', () => {
+      const many = Array.from({ length: MAX_TOOLBAR_AVATARS + 1 }, (_, i) => member(`u${i}`))
+      render({ members: many })
+
+      const title = host().querySelector('.project-toolbar__members')?.getAttribute('title') ?? ''
+      expect(title).toContain(`u${MAX_TOOLBAR_AVATARS}`)
+    })
+
+    it('shows no avatar row without members', () => {
+      render({ members: [] })
+
+      expect(host().querySelector('.project-toolbar__members')).toBeNull()
+    })
+
+    it('says the project is archived, and says nothing otherwise', () => {
+      render({ archived: true })
+      expect(host().querySelector('.project-toolbar__archived')?.textContent).toContain('Archived')
+
+      fixture.componentRef.setInput('archived', false)
+      fixture.detectChanges()
+      expect(host().querySelector('.project-toolbar__archived')).toBeNull()
+    })
   })
 
-  it('draws an avatar for each member, guests included', () => {
-    render({ members: [member('a'), member('b'), member('g', { guest: true })] })
+  describe('the order of the icons: the one of the header of a case', () => {
+    it('puts the avatars, then Members, then Files, then a separator, then the star, then the menu', () => {
+      render({ members: [member('a'), member('b')], target: target() })
+      const order = Array.from(host().querySelectorAll('.project-toolbar > *')).map((el) => {
+        if (el.classList.contains('project-toolbar__members')) return 'avatars'
+        if (el.classList.contains('project-toolbar__sep')) return 'separator'
+        if (el.tagName === 'DS-KEBAB-MENU') return 'menu'
+        if (el.tagName === 'DS-ICON-BUTTON') return 'star'
+        if (el.querySelector('ds-icon-button[icon="group_add"]')) return 'members'
+        if (el.querySelector('ds-icon-button[icon="folder"]')) return 'files'
+        return 'title'
+      })
 
-    expect(persons()).toHaveLength(3)
+      expect(order).toEqual(['title', 'avatars', 'members', 'files', 'separator', 'star', 'menu'])
+    })
+
+    it('counts the members on the Members icon once the project is shared', () => {
+      render({ members: [member('a')] })
+      expect(host().querySelector('.project-toolbar__badge')).toBeNull()
+
+      fixture.componentRef.setInput('members', [member('a'), member('b'), member('c')])
+      fixture.detectChanges()
+      expect(host().querySelector('.project-toolbar__badge')?.textContent?.trim()).toBe('3')
+    })
   })
 
-  it('shows the initials of a member who has no Gravatar', () => {
-    render({ members: [member('ada', { firstname: 'Ada', lastname: 'Lovelace' })] })
+  describe('Files and Members', () => {
+    it('asks for the files and for the members', () => {
+      render({ members: [member('a')] })
+      const emitted: string[] = []
+      fixture.componentInstance.filesRequested.subscribe(() => emitted.push('files'))
+      fixture.componentInstance.membersRequested.subscribe(() => emitted.push('members'))
 
-    expect(persons()[0].textContent).toContain('AL')
+      press(icon('folder'))
+      press(icon('group_add'))
+      ;(host().querySelector('.project-toolbar__members') as HTMLButtonElement).click()
+
+      expect(emitted).toEqual(['files', 'members', 'members'])
+    })
+
+    it('hides the Files button when it is not offered', () => {
+      render({ canOpenFiles: false })
+
+      expect(icon('folder')).toBeNull()
+      expect(icon('group_add')).not.toBeNull()
+    })
   })
 
-  it('caps the avatars and counts the others', () => {
-    const many = Array.from({ length: MAX_TOOLBAR_AVATARS + 3 }, (_, i) => member(`u${i}`))
-    render({ members: many })
+  describe('the favorite star', () => {
+    it('is an icon of the bar, empty for a project that is not a favorite', () => {
+      render({ target: target({ favorite: false }) })
 
-    expect(persons()).toHaveLength(MAX_TOOLBAR_AVATARS)
-    expect(host().querySelector('.project-toolbar__more')?.textContent?.trim()).toBe('+3')
+      expect(icon('star_border')).not.toBeNull()
+      expect(icon('star')).toBeNull()
+    })
+
+    it('is filled and marked active for a favorite', () => {
+      render({ target: target({ favorite: true }) })
+
+      expect(icon('star')).not.toBeNull()
+      expect(host().querySelector('.project-toolbar__star--active')).not.toBeNull()
+    })
+
+    it('asks to flip the favorite on a click', () => {
+      render({ target: target() })
+      let toggled = 0
+      fixture.componentInstance.favoriteToggled.subscribe(() => toggled++)
+
+      press(icon('star_border'))
+
+      expect(toggled).toBe(1)
+    })
+
+    it('is absent until the rights of the caller are known', () => {
+      render({ target: null })
+
+      expect(icon('star')).toBeNull()
+      expect(icon('star_border')).toBeNull()
+    })
   })
 
-  it('names everybody in the tooltip of the avatars, the hidden ones included', () => {
-    const many = Array.from({ length: MAX_TOOLBAR_AVATARS + 1 }, (_, i) => member(`u${i}`))
-    render({ members: many })
+  describe('the 3-dot menu', () => {
+    it('holds only what the bar has no icon for: settings, link, archive, delete', () => {
+      render({ target: target() })
 
-    const title = host().querySelector('.project-toolbar__members')?.getAttribute('title') ?? ''
-    expect(title).toContain(`u${MAX_TOOLBAR_AVATARS}`)
+      expect(menuKeys()).toEqual(['settings', 'copyLink', '|', 'archive', '|', 'delete'])
+    })
+
+    it('holds fewer entries for a caller who cannot administer, and never archive or delete', () => {
+      render({ target: target({ canAdminister: false, canDelete: false }) })
+
+      expect(menuKeys()).toEqual(['settings', 'copyLink'])
+    })
+
+    it('offers unarchive for an archived project', () => {
+      render({ target: target({ archived: true }) })
+
+      expect(menuKeys()).toContain('unarchive')
+      expect(menuKeys()).not.toContain('archive')
+    })
+
+    it('is absent until the rights are known', () => {
+      render({ target: null })
+
+      expect(host().querySelector('ds-kebab-menu')).toBeNull()
+    })
+
+    it('reports the entry picked, and ignores a separator', () => {
+      render({ target: target() })
+      const picked: ProjectMenuKey[] = []
+      fixture.componentInstance.menuSelected.subscribe((key) => picked.push(key))
+      const bar = fixture.componentInstance as unknown as { onMenu(key: string): void }
+
+      bar.onMenu('archive')
+      bar.onMenu('sep-1')
+      bar.onMenu('delete')
+
+      expect(picked).toEqual(['archive', 'delete'])
+    })
+
+    it('has the same entries as the menu of the project tree for the rights they share', () => {
+      render({ target: target() })
+
+      // Both come from projectMenuItems: the bar only leaves out what it shows as icons.
+      expect(menuKeys().filter((key) => ['favorite', 'members', 'files'].includes(key))).toEqual([])
+    })
   })
 
-  it('shows no avatar row without members', () => {
-    render({ members: [] })
+  describe('on a phone', () => {
+    it('has no avatar, no Members, no Files and no star in the bar: only the title and the menu', () => {
+      render({ phone: true, members: [member('a'), member('b')], target: target() })
 
-    expect(host().querySelector('.project-toolbar__members')).toBeNull()
-  })
+      expect(persons()).toHaveLength(0)
+      expect(host().querySelector('.project-toolbar__members')).toBeNull()
+      expect(host().querySelectorAll('ds-icon-button')).toHaveLength(0)
+      expect(host().querySelector('ds-kebab-menu')).not.toBeNull()
+    })
 
-  it('asks for the files and for the members', () => {
-    render({ members: [member('a')] })
-    const emitted: string[] = []
-    fixture.componentInstance.filesRequested.subscribe(() => emitted.push('files'))
-    fixture.componentInstance.membersRequested.subscribe(() => emitted.push('members'))
+    it('holds favorite, members and files in the menu, as the menu of a case does', () => {
+      render({ phone: true, members: [member('a'), member('b')], target: target() })
 
-    const buttons = host().querySelectorAll('ds-icon-button')
-    ;(buttons[0].querySelector('button') as HTMLButtonElement).click()
-    ;(buttons[1].querySelector('button') as HTMLButtonElement).click()
-    ;(host().querySelector('.project-toolbar__members') as HTMLButtonElement).click()
-
-    expect(emitted).toEqual(['files', 'members', 'members'])
-  })
-
-  it('hides the Files button when it is not offered', () => {
-    render({ canOpenFiles: false })
-
-    expect(host().querySelectorAll('ds-icon-button')).toHaveLength(1)
+      expect(menuKeys().slice(0, 3)).toEqual(['favorite', 'members', 'files'])
+    })
   })
 })

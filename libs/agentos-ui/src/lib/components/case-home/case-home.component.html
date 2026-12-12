@@ -33,8 +33,13 @@
       <agentos-project-toolbar
         [projectName]="projectName() ?? selectedProjectName()"
         [members]="projectMembers()"
+        [target]="projectMenuTarget()"
+        [archived]="projectMenuTarget()?.archived ?? false"
+        [phone]="isPhone()"
         (filesRequested)="openProjectFiles()"
         (membersRequested)="openProjectMembers()"
+        (favoriteToggled)="onProjectMenu('favorite')"
+        (menuSelected)="onProjectMenu($event)"
       />
     }
     <div

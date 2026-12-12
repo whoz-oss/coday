@@ -199,7 +199,10 @@
         />
       }
     } @else {
-      <agentos-case-home [namespaceName]="selectedNamespace()?.name ?? null" />
+      <agentos-case-home
+        [namespaceName]="selectedNamespace()?.name ?? null"
+        (projectActionRequested)="onProjectMenu($event.projectId, $event.key)"
+      />
     }
   </main>
 

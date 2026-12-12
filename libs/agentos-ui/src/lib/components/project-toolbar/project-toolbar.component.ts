@@ -1,11 +1,17 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
 import { toObservable, toSignal } from '@angular/core/rxjs-interop'
 import type { MemberItem } from '@whoz-oss/agentos-api-client'
-import { AvatarComponent, IconButtonComponent } from '@whoz-oss/design-system'
+import { AvatarComponent, IconButtonComponent, KebabMenuComponent, type KebabMenuItem } from '@whoz-oss/design-system'
 import { from, switchMap } from 'rxjs'
 import { gravatarUrl } from '../../services/gravatar.utils'
 import { avatarUrlsOf, hueOf, initialsOf } from '../case-chat/case-presence'
 import { memberLabel } from '../namespace-members/namespace-members.util'
+import {
+  isProjectMenuKey,
+  projectMenuItems,
+  type ProjectMenuKey,
+  type ProjectMenuTarget,
+} from '../project-menu/project-menu'
 
 /** Most avatars drawn in the bar: the others are counted ("+N") and named in the tooltip and the Members panel. */
 export const MAX_TOOLBAR_AVATARS = 5
@@ -23,18 +29,23 @@ export interface ToolbarMember {
 }
 
 /**
- * ProjectToolbarComponent — the bar of the landing page of a project (#2121): the same look and place as the header of
- * a case. It names the project, shows the avatars of **all its members** (guests included: a case started here is
- * shared with them, so they are shown before it starts) and holds the two tools of a case, Files and Members.
+ * ProjectToolbarComponent — the bar of the landing page of a project (#2121): the same look, place and order of icons as
+ * the header of a case. From left to right: the project, the avatars of **all its members** (guests included: a case
+ * started here is shared with them, so they are shown before it starts), Members, Files, a separator, the favorite star,
+ * and the 3-dot menu.
+ *
+ * The menu holds only what the bar does not show: settings, copy link, archive, delete, each according to the rights of the
+ * caller. On a phone the bar shows no icon but the title, so the menu holds Members, Files and the favorite as well, as the
+ * menu of a case does. Its entries come from [projectMenuItems], the function the project tree uses too.
  *
  * Not the presence of the case header, which shows who is looking at a case right now: these are the people who belong
- * to the project, shown at all times. Presentational: the host opens the panels.
+ * to the project, shown at all times. Presentational: the host opens the panels and does what the menu asks.
  *
  * A project is not related to the Coday local project / worktree.
  */
 @Component({
   selector: 'agentos-project-toolbar',
-  imports: [AvatarComponent, IconButtonComponent],
+  imports: [AvatarComponent, IconButtonComponent, KebabMenuComponent],
   templateUrl: './project-toolbar.component.html',
   styleUrl: './project-toolbar.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -49,8 +60,22 @@ export class ProjectToolbarComponent {
   /** Whether the Files button is offered. */
   readonly canOpenFiles = input(true)
 
+  /**
+   * The rights of the caller on the project, as the server computed them. Null while the project loads: the bar then shows
+   * no star and no menu rather than guessing.
+   */
+  readonly target = input<ProjectMenuTarget | null>(null)
+
+  /** A phone: no icons in the bar but the title, and a menu that holds them. */
+  readonly phone = input(false)
+
+  /** The project is archived: the bar says so. */
+  readonly archived = input(false)
+
   readonly filesRequested = output<void>()
   readonly membersRequested = output<void>()
+  readonly favoriteToggled = output<void>()
+  readonly menuSelected = output<ProjectMenuKey>()
 
   private readonly memberList = computed<ToolbarMember[]>(() =>
     this.members().map((member) => {
@@ -93,6 +118,24 @@ export class ProjectToolbarComponent {
   protected readonly filesTitle = 'Project and namespace files'
   protected readonly membersButtonTitle = 'Members of the project'
 
+  /** The number of members, on the badge of the Members icon once the project is shared. */
+  protected readonly memberCount = computed(() => this.memberList().length)
+
+  /** Whether the bar has the star: the caller reads the project, and it is not a phone (where the menu holds it). */
+  protected readonly showStar = computed(() => this.target() !== null && !this.phone())
+
+  protected readonly favorite = computed(() => this.target()?.favorite === true)
+
+  /** Entries of the 3-dot menu: exactly what the bar does not show. Empty (no menu) until the rights are known. */
+  protected readonly menuItems = computed<KebabMenuItem[]>(() => {
+    const target = this.target()
+    return target ? projectMenuItems(target, { inToolbar: true, phone: this.phone(), memberCount: this.memberCount() }) : []
+  })
+
   /** Kept as a signal so a host can read whether the bar shows anybody. */
   readonly hasMembers = computed(() => this.memberList().length > 0)
+
+  protected onMenu(key: string): void {
+    if (isProjectMenuKey(key)) this.menuSelected.emit(key)
+  }
 }

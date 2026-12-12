@@ -3623,6 +3623,44 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
+    it('orders the icons of the bar like the project bar: avatars, participants, files, separator, star, menu', () => {
+      phone$.next({ matches: false })
+      const { ref, host } = render()
+      try {
+        const header = host.querySelector('.case-chat__header') as HTMLElement
+        const position = (selector: string): number => {
+          const element = header.querySelector(selector)
+          return element ? Array.from(header.querySelectorAll('*')).indexOf(element) : -1
+        }
+        const share = position('.case-chat__header-share')
+        const files = position('.case-chat__header-exchange')
+        const separator = position('.case-chat__header-sep')
+        const star = position('.case-chat__header-star')
+        const menu = position('ds-kebab-menu')
+
+        expect(share).toBeGreaterThan(-1)
+        expect(share).toBeLessThan(files)
+        expect(files).toBeLessThan(separator)
+        expect(separator).toBeLessThan(star)
+        expect(star).toBeLessThan(menu)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('puts Participants before Files in the phone menu, then the favorite: the order of the bar', () => {
+      const { ref } = render()
+      try {
+        const keys = ref.instance['caseMenuItems']()
+          .map((i: { key: string }) => i.key)
+          .filter((key: string) => ['share', 'files', 'favorite'].includes(key))
+
+        expect(keys).toEqual(['share', 'files', 'favorite'])
+      } finally {
+        ref.destroy()
+      }
+    })
+
     it('says the status in words on the glyph, and follows it', () => {
       phone$.next({ matches: false })
       const { ref, host } = render()
