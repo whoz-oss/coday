@@ -32,6 +32,7 @@ import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.metrics.ToolMetricsService
 import io.whozoss.agentos.namespace.NamespaceService
+import io.whozoss.agentos.memory.AgentMemoryContext
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.project.ProjectAccessPolicy
@@ -115,6 +116,11 @@ class AgentServiceImpl(
      * hand without it never grants the project scope, which is what a run without a project gets anyway.
      */
     private val projectAccessPolicy: ProjectAccessPolicy? = null,
+    /**
+     * The namespace and project memories put in the system prompt of a run. Optional: a service built by hand without it
+     * adds no memory, which is what a run with no memory gets anyway.
+     */
+    private val agentMemoryContext: AgentMemoryContext? = null,
 ) : AgentService {
     /**
      * Resolves an agent by name for a given [context].
@@ -788,11 +794,15 @@ class AgentServiceImpl(
                     }.mapNotNull { it.await() }
                     .filter { it.isNotBlank() }
             }
-        return buildString {
+        val namespaceContext = buildString {
             appendLine("## Context: ${namespace?.name ?: namespaceId}")
             namespace?.description?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
             integrationDescriptions.forEach { appendLine(it) }
         }.trimEnd()
+        // The memories come last: an edit of one only invalidates what follows it in the cached prompt. A run with no
+        // memory (none written, none readable, or no memory component) gets exactly the context it had before.
+        val memories = agentMemoryContext?.sectionsFor(context)
+        return if (memories == null) namespaceContext else "$namespaceContext\n\n$memories"
     }
 
     /**

@@ -82,6 +82,14 @@ object ExchangeScopeGuidance {
     const val MEMORY_FILE: String = "MEMORY.md"
 
     /**
+     * Added to the `## File scopes` block of a run that can write the namespace scope, when there is no project scope. The
+     * namespace memory is already in the context of the run when it has content (see `AgentMemoryContext`).
+     */
+    private const val NAMESPACE_MEMORY_SENTENCE: String =
+        "The namespace memory, `MEMORY.md` at the root of the namespace scope, is in your context when it has content: " +
+            "update it when the user asks you to remember something for the whole namespace."
+
+    /**
      * The `## File scopes` block for a run that was granted [case] and [namespace], or null when
      * there is nothing to arbitrate.
      *
@@ -134,6 +142,13 @@ object ExchangeScopeGuidance {
                     append(" ")
                     append(namespaceStance(namespace))
                     append(" Follow your own instructions where they say otherwise.")
+                    // Said only to an agent that can write the namespace scope: for a read-only one the block stays what
+                    // it always was (the memory is still in its context, there is just nothing to say about writing it).
+                    if (namespace == Access.READ_WRITE) {
+                        appendLine()
+                        appendLine()
+                        append(NAMESPACE_MEMORY_SENTENCE)
+                    }
                 }.trimEnd()
         }
 
@@ -188,23 +203,23 @@ object ExchangeScopeGuidance {
         }.trimEnd()
 
     /**
-     * The memory convention: the project memory is `MEMORY.md` at the root of the project scope, the namespace
-     * memory is `MEMORY.md` at the root of the namespace scope when that scope is granted.
+     * The memory convention: the namespace and project memories are already in the context of the run when they have
+     * content (`AgentMemoryContext`); they are `MEMORY.md` at the root of the project scope and of the namespace scope
+     * (when that scope is granted). The project memory is updated when the user asks to remember something about the
+     * project, the namespace memory only when the user asks for it.
      */
     private fun memoryParagraph(withNamespace: Boolean): String =
-        "Memory: the project memory is `$MEMORY_FILE` at the root of the " +
-            "`${ExchangeIntegrationTypes.PROJECT_CONFIG_NAME}` scope" +
-            (
-                if (withNamespace) {
-                    ", the namespace memory is `$MEMORY_FILE` at the root of the " +
-                        "`${ExchangeIntegrationTypes.NAMESPACE_CONFIG_NAME}` scope"
-                } else {
-                    ""
-                }
-            ) +
-            ". Read them at the start of a task. When the user asks you to remember something about this project, " +
-            "update the project memory" +
-            (if (withNamespace) "; only change the namespace memory when the user asks for it." else ".")
+        when {
+            withNamespace ->
+                "Memory: the namespace memory and the project memory are in your context when they have content. " +
+                    "They are `$MEMORY_FILE` at the root of the `${ExchangeIntegrationTypes.NAMESPACE_CONFIG_NAME}` and " +
+                    "`${ExchangeIntegrationTypes.PROJECT_CONFIG_NAME}` scopes. When the user asks you to remember something " +
+                    "about this project, update the project memory; only change the namespace memory when the user asks for it."
+            else ->
+                "Memory: the project memory is in your context when it has content. It is `$MEMORY_FILE` at the root of the " +
+                    "`${ExchangeIntegrationTypes.PROJECT_CONFIG_NAME}` scope. When the user asks you to remember something " +
+                    "about this project, update the project memory."
+        }
 
     private fun projectStance(project: Access): String =
         when (project) {

@@ -21,7 +21,6 @@
 }
 
 .project-tree__new,
-.project-tree__gear,
 .project-tree__chevron {
   display: inline-flex;
   align-items: center;
@@ -127,6 +126,72 @@
   color: var(--color-text-secondary, #6e6e73);
 }
 
+// A starred project: a small filled star after its name.
+.project-tree__star {
+  flex: 0 0 auto;
+  font-size: 14px;
+  color: var(--color-accent);
+}
+
+// The 3-dot menu of a project: out of the way until the row is hovered, focused, the project in view, or its menu is open.
+.project-tree__menu {
+  flex: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+
+.project-tree__row:hover .project-tree__menu,
+.project-tree__row:focus-within .project-tree__menu,
+.project-tree__row:has(.project-tree__item--active) .project-tree__menu,
+.project-tree__row:has(.project-tree__menu [aria-expanded='true']) .project-tree__menu {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+// The Archives folder: a folded row at the bottom of the group, with the number of projects it holds.
+.project-tree__archives {
+  margin-top: 4px;
+  padding: 0 8px;
+}
+
+.project-tree__archives-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-secondary, #6e6e73);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
+    color: var(--color-text, #1d1d1f);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+.project-tree__count {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+// Archived projects sit one level in, under their folder.
+.project-tree__nodes--archived {
+  padding: 0 0 0 8px;
+}
+
 // The cases of an unfolded node, indented under its name.
 .project-tree__cases {
   padding-left: 18px;
@@ -158,9 +223,20 @@
   }
 
   .project-tree__new,
-  .project-tree__gear,
   .project-tree__chevron {
     width: 44px;
     height: 44px;
+  }
+
+  .project-tree__menu {
+    --ds-kebab-size: 44px;
+    --ds-kebab-icon-size: 22px;
+    // No hover on a phone: the menu is always there.
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .project-tree__archives-toggle {
+    min-height: 44px;
   }
 }

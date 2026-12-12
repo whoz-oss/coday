@@ -1,5 +1,6 @@
 @use 'libs/design-system/src/styles' as ds;
 @use '../../layout/breakpoints' as bp;
+@use '../../../styles/header-bar' as bar;
 
 :host {
   display: flex;
@@ -32,30 +33,7 @@
 // ── Case header ──────────────────────────────────────────────
 
 .case-chat__header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 54px;
-  flex: none;
-  padding: 0 12px;
-  // "All at once": the user avatar of the shell sits over the top right corner, where the actions are.
-  padding-right: max(12px, var(--shell-avatar-gutter, 0px));
-  border-bottom: 1px solid var(--color-divider);
-  background: var(--color-bg);
-  min-width: 0;
-  overflow: hidden;
-
-  @media (min-width: 600px) {
-    padding: 0 20px;
-    padding-right: max(20px, var(--shell-avatar-gutter, 0px));
-  }
-
-  // Phone: this bar is the only one over the conversation (the shell drops its own top bar while a case is open).
-  @media #{bp.$mobile-shell-query} {
-    height: 52px;
-    gap: 8px;
-    padding: 0 10px;
-  }
+  @include bar.header-bar;
 }
 
 // ☰ of the phone bar, with the dot of the unread notifications.
@@ -93,20 +71,14 @@
   border: 0;
 }
 
-// Star active state — ds-icon-button doesn't have a built-in active variant.
-// We override the color token consumed by variant-default directly on the host tag.
+// Star active state — see the shared header bar.
 .case-chat__header-star--active {
-  --color-text-secondary: var(--color-accent);
+  @include bar.header-star-active;
 }
 
 // Title + badge wrapper — flex:1 pushes actions to the right
 .case-chat__header-title-group {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow: hidden;
+  @include bar.header-title-group;
 }
 
 .case-chat__header-project {
@@ -472,44 +444,16 @@
 // Exchange toggle and Participants — inline in header, each carrying its badge
 .case-chat__header-exchange,
 .case-chat__header-share {
-  position: relative;
-  flex: none;
+  @include bar.header-tool;
 }
 
-// The people of a shared case who have it open: a row of overlapping avatars, like a document editor's. Each person
-// has a colour of their own (--presence-hue, set per person), on the border and, behind the initials, the background.
+// The people of a shared case who have it open: a row of overlapping avatars, like a document editor's.
 .case-chat__presence {
-  display: flex;
-  align-items: center;
-  flex: none;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  @include bar.header-avatars;
 }
 
 .case-chat__presence-person {
-  --presence-hue: 210;
-
-  display: grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 32px;
-  height: 32px;
-  margin-left: -8px;
-  border: 2px solid hsl(var(--presence-hue) 60% 45%);
-  border-radius: var(--radius-pill, 50%);
-  background: hsl(var(--presence-hue) 60% 88%);
-  color: hsl(var(--presence-hue) 60% 25%);
-  // A ring of the page colour keeps two overlapping avatars apart.
-  box-shadow: 0 0 0 2px var(--color-bg);
-  font-family: var(--font-heading);
-  font-size: 12px;
-  font-weight: 600;
-  overflow: hidden;
-
-  &:first-child {
-    margin-left: 0;
-  }
+  @include bar.header-avatar;
 
   @media (max-width: 600px) {
     // Room is short in the header: the first person stays, the others are in the tooltip.
@@ -519,29 +463,14 @@
   }
 }
 
-// Vertical separator between exchange toggle and case actions
+// Vertical separator between the tools and the case actions
 .case-chat__header-sep {
-  width: 1px;
-  height: 18px;
-  background: var(--color-divider);
-  flex: none;
+  @include bar.header-separator;
 }
 
 .case-chat__exchange-badge,
 .case-chat__share-badge {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  background: var(--color-accent);
-  color: var(--color-text-inverse);
-  font-size: 0.625rem;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
-  pointer-events: none;
+  @include bar.header-badge;
 }
 
 .case-chat {

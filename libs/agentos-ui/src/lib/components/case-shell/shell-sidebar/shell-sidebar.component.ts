@@ -249,8 +249,6 @@ export class ShellSidebarComponent {
   readonly recentCases = input<Case[] | null | undefined>(undefined)
   /** The project in view, null at namespace level. */
   readonly selectedProjectId = input<string | null>(null)
-  /** Whether the caller can open the settings of the project in view. */
-  readonly canAdministerProject = input(false)
   /** Whether the group is shown (a namespace member: a guest has no namespace and no list). */
   readonly showProjects = input(false)
   /**

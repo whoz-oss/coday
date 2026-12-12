@@ -40,6 +40,12 @@ export interface Project {
   canContribute: boolean
   /** True when the caller can edit the project and manage its members. */
   canAdminister: boolean
+  /** True when the caller can delete the project (a project admin, a namespace admin or a super-admin). */
+  canDelete?: boolean
+  /** True when the caller starred the project. Their own flag: another member sees theirs. Absent reads as false. */
+  favorite?: boolean
+  /** True when the project is archived: listed under Archives, and it keeps working. Absent reads as false. */
+  archived?: boolean
 }
 
 /** What a namespace member sees of a project they can see (a private one is listed only to those who can see it). */
@@ -53,6 +59,10 @@ export interface ProjectListItem {
   role?: ProjectRole | null
   /** True when the caller can read the content of the project. */
   accessible: boolean
+  /** True when the caller starred the project. Absent reads as false. */
+  favorite?: boolean
+  /** True when the project is archived. Absent reads as false. */
+  archived?: boolean
   /** Last modification of a case of the project; null or absent when it has none, or when the caller cannot read it. */
   lastActivityAt?: string | null
 }
@@ -68,6 +78,10 @@ export interface MyProjectItem {
   visibility?: ProjectVisibility
   role: ProjectRole
   guest: boolean
+  /** True when the caller starred the project. Absent reads as false. */
+  favorite?: boolean
+  /** True when the project is archived. Absent reads as false. */
+  archived?: boolean
 }
 
 export interface ProjectCreateRequest {
@@ -132,4 +146,25 @@ export interface ExchangeFileMovePreview {
   referencingCaseCount: number
   /** True when more cases reference the file than the ones listed. */
   truncated: boolean
+}
+
+/**
+ * What deleting a project would remove, shown before the caller confirms. A project with a running or pending case
+ * cannot be deleted: `runningCases` names (at most 20) the ones to stop first.
+ */
+export interface ProjectDeletionPreview {
+  /** Cases of the project, sub-cases included. */
+  caseCount: number
+  /** Cases that are running or waiting to run. */
+  runningCaseCount: number
+  /** The running or pending cases, at most 20. */
+  runningCases: ReferencingCase[]
+  /** Members who hold a role on the namespace. */
+  memberCount: number
+  /** Guests (no role on the namespace): the project is their only access. */
+  guestCount: number
+  /** Files of the project files, permanently deleted. */
+  fileCount: number
+  /** Folders of the project files, permanently deleted. */
+  folderCount: number
 }

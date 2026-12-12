@@ -3,6 +3,7 @@ package io.whozoss.agentos.agent
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -203,6 +204,41 @@ class AgentServiceImplUnitSpec : StringSpec() {
             limitsConfig = LimitsConfigProperties(),
             exchangeRootResolver = exchangeRootResolver,
             loopWorkflowRunnerService = mockk(relaxed = true),
+        )
+
+    /** An [AgentServiceImpl] wired like [agentService] but with the given [memories] component. */
+    private fun memoryAgentService(memories: io.whozoss.agentos.memory.AgentMemoryContext): AgentServiceImpl =
+        AgentServiceImpl(
+            chatClientProvider = chatClientProvider,
+            toolResolverService = toolResolverService,
+            aiModelService = aiModelService,
+            aiProviderService = aiProviderService,
+            namespaceService = namespaceService,
+            integrationConfigService = integrationConfigService,
+            userService = userService,
+            agentConfigService = agentConfigService,
+            intentionGenerator = intentionGenerator,
+            confirmationManager = confirmationManager,
+            objectMapper = testObjectMapper,
+            toolRegistryService = toolRegistryService,
+            toolMetricsService = toolMetricsService,
+            caseEventService = caseEventService,
+            authServiceFactory = authServiceFactory,
+            oAuthFlowService = oAuthFlowService,
+            staticCredentialFactory = staticCredentialFactory,
+            exchangeStorageService = exchangeStorageService,
+            exchangeCapabilityService = exchangeCapabilityService,
+            exchangeToolGrantService = exchangeToolGrantService,
+            agentDocumentResolver = agentDocumentResolver,
+            skillService = skillService,
+            skillToolGrantService = skillToolGrantService,
+            configToolGrantService = configToolGrantService,
+            idCompressorService = IdCompressorService(),
+            agentConfigProperties = AgentConfigProperties(),
+            limitsConfig = LimitsConfigProperties(),
+            exchangeRootResolver = exchangeRootResolver,
+            loopWorkflowRunnerService = mockk(relaxed = true),
+            agentMemoryContext = memories,
         )
 
     private val aiProviderId: UUID = UUID.randomUUID()
@@ -923,7 +959,11 @@ class AgentServiceImplUnitSpec : StringSpec() {
 
             instructions shouldContain "## File scopes"
             instructions shouldContain "`project-exchange__`"
-            instructions shouldContain "the project memory is `MEMORY.md` at the root of the `project-exchange` scope"
+            // The exact wording of the memory paragraph, with and without the namespace scope, belongs to
+            // ExchangeScopeGuidanceSpec: here, only what both wordings say.
+            instructions shouldContain "in your context when"
+            instructions shouldContain "`MEMORY.md` at the root of the"
+            instructions shouldContain "`project-exchange` scope"
             verify(exactly = 1) {
                 exchangeToolGrantService.grantTools(
                     root = Path.of("/tmp/proj-root"),
@@ -1686,6 +1726,54 @@ class AgentServiceImplUnitSpec : StringSpec() {
 
             // restore default stub
             every { namespaceService.findById(namespaceId) } returns namespace
+        }
+
+        // -------------------------------------------------------------------------
+        // Namespace and project memories in the system prompt
+        // -------------------------------------------------------------------------
+
+        fun stubMemoryAgent() {
+            val config = agentConfig(name = "memory-agent", modelName = "sonnet")
+            val model = modelConfig(alias = "sonnet")
+            val provider = providerConfig()
+            every { agentConfigService.findByName(namespaceId, "memory-agent") } returns config
+            every { aiModelService.findAiModel(namespaceId, "sonnet") } returns model
+            every { aiProviderService.getById(aiProviderId) } returns provider
+            every { chatClientProvider.getChatClient(model, provider, any(), promptCacheTtl = any()) } returns mockk<ChatClient>(relaxed = true)
+        }
+
+        "the memories are appended to the system prompt, after the namespace context" {
+            stubMemoryAgent()
+            val memories = mockk<io.whozoss.agentos.memory.AgentMemoryContext>()
+            every { memories.sectionsFor(any()) } returns "## Namespace memory\n\nrelease on Friday"
+
+            val prompt = (memoryAgentService(memories).findAgentByName("memory-agent", context) as AgentSimple).systemPrompt ?: ""
+
+            prompt shouldContain namespace.name
+            prompt shouldContain "Engineering namespace for backend services"
+            prompt shouldContain "## Namespace memory\n\nrelease on Friday"
+            prompt.indexOf("## Namespace memory") shouldBeGreaterThan prompt.indexOf("Engineering namespace for backend services")
+        }
+
+        "a run with no memory has exactly the system prompt it had before memories existed" {
+            stubMemoryAgent()
+            val memories = mockk<io.whozoss.agentos.memory.AgentMemoryContext>()
+            every { memories.sectionsFor(any()) } returns null
+
+            val withMemories = (memoryAgentService(memories).findAgentByName("memory-agent", context) as AgentSimple).systemPrompt
+            val without = (agentService.findAgentByName("memory-agent", context) as AgentSimple).systemPrompt
+
+            withMemories shouldBe without
+        }
+
+        "the memories are asked for the context of the run" {
+            stubMemoryAgent()
+            val memories = mockk<io.whozoss.agentos.memory.AgentMemoryContext>()
+            every { memories.sectionsFor(any()) } returns null
+
+            memoryAgentService(memories).findAgentByName("memory-agent", context)
+
+            verify(exactly = 1) { memories.sectionsFor(match { it.namespaceId == namespaceId }) }
         }
 
         // -------------------------------------------------------------------------

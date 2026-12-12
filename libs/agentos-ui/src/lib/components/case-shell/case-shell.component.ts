@@ -22,7 +22,10 @@ import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
 import { NewProjectDialogComponent } from '../new-project-dialog/new-project-dialog.component'
+import { DeleteProjectDialogComponent } from '../delete-project-dialog/delete-project-dialog.component'
 import { MoveCaseDialogComponent } from '../move-case-dialog/move-case-dialog.component'
+import type { ProjectMenuKey } from '../project-menu/project-menu'
+import { copyText } from '../../services/clipboard.utils'
 import type { PlaceCaseAction, ProjectTreeAction } from './project-tree/project-tree.component'
 import { isProjectExpanded, readStoredProjectNodes, storeProjectNodes } from './project-tree/project-order'
 import { continueTargets } from '../continue-case-dialog/continue-case-targets'
@@ -87,6 +90,7 @@ import { ShellCaseSwitcherMobileComponent } from './shell-case-switcher-mobile/s
     CaseHomeComponent,
     ContinueCaseDialogComponent,
     NewProjectDialogComponent,
+    DeleteProjectDialogComponent,
     MoveCaseDialogComponent,
     ShellSidebarComponent,
     ShellTopbarMobileComponent,
@@ -551,12 +555,68 @@ export class CaseShellComponent {
       case 'create-project':
         this.newProjectOpen.set(true)
         return
-      case 'configure':
-        void this.router.navigate(['/agentos/projects', action.projectId])
+      case 'project-menu':
+        this.onProjectMenu(action.projectId, action.key)
         return
       default:
         this.onProjectCaseAction(action, ns)
     }
+  }
+
+  /** The project the "Delete project…" dialog is open for, null when it is closed. */
+  protected readonly deleteProjectId = signal<string | null>(null)
+
+  /**
+   * An entry of the 3-dot menu of a project of the tree. Settings navigates; favorite and archive go to the state, which
+   * shows them at once and takes them back when the server refuses; copying the link needs nothing from the server; delete
+   * opens the confirmation. Members and files only exist in the menu of the toolbar, handled by the project page.
+   */
+  protected onProjectMenu(projectId: string, key: ProjectMenuKey): void {
+    switch (key) {
+      case 'settings':
+        void this.router.navigate(['/agentos/projects', projectId])
+        return
+      case 'favorite':
+        this.toggleProjectFavorite(projectId)
+        return
+      case 'archive':
+      case 'unarchive':
+        this.projectState
+          .setArchived(projectId, key === 'archive')
+          .pipe(takeUntilDestroyed(this.destroyRef))
+          .subscribe({
+            next: () => this.projectState.refresh(),
+            error: () => alert(`Could not ${key} the project. Please try again.`),
+          })
+        return
+      case 'copyLink':
+        void copyText(this.projectLink(projectId))
+        return
+      case 'delete':
+        this.deleteProjectId.set(projectId)
+        return
+      case 'members':
+      case 'files':
+        return
+    }
+  }
+
+  /** Flips the star of a project, from whichever list holds it. */
+  protected toggleProjectFavorite(projectId: string): void {
+    const current =
+      this.projectState.projects().find((project) => project.id === projectId)?.favorite ??
+      this.projectState.selectedProject()?.favorite ??
+      false
+    this.projectState
+      .setFavorite(projectId, !current)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({ error: () => alert('Could not change the favorite. Please try again.') })
+  }
+
+  /** The address of a project: the shell, on the project. */
+  private projectLink(projectId: string): string {
+    const ns = this.namespaceId() ?? ''
+    return `${window.location.origin}/agentos/home?ns=${encodeURIComponent(ns)}&project=${encodeURIComponent(projectId)}`
   }
 
   /** A row action of a case of a project node, or of "Recent" (project id null): the shared handlers route it by place. */
@@ -607,6 +667,31 @@ export class CaseShellComponent {
     this.newProjectOpen.set(false)
     const ns = this.namespaceId()
     if (ns) this.router.navigate(['/agentos/home'], { queryParams: { ns, project: project.id } })
+  }
+
+  /** Name of the project the delete dialog is open for: the list, else the project in view, else the caller's own. */
+  protected readonly deleteProjectName = computed(() => {
+    const id = this.deleteProjectId()
+    if (!id) return ''
+    return (
+      this.projectState.projects().find((project) => project.id === id)?.name ??
+      (this.projectState.selectedProject()?.id === id ? this.projectState.selectedProject()?.name : undefined) ??
+      this.projectState.myProjects().find((project) => project.id === id)?.name ??
+      ''
+    )
+  })
+
+  /**
+   * The project was deleted: close the dialog, stop holding its list of cases (they are gone), and when it was the one in
+   * view (its page, one of its cases) go back to the namespace level, where nothing of it is left to show.
+   */
+  protected onProjectDeleted(projectId: string): void {
+    this.deleteProjectId.set(null)
+    const ns = this.namespaceId()
+    if (ns) this.projectCasesState.release(placeKey({ namespaceId: ns, projectId }))
+    if (ns && this.projectId() === projectId) {
+      void this.router.navigate(['/agentos/home'], { queryParams: { ns }, replaceUrl: true })
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1481,9 +1566,15 @@ export class CaseShellComponent {
     this.onCreateRequested()
   }
 
-  /** The tree of the mobile drawer: what navigates closes the drawer, folding a node does not. */
+  /**
+   * The tree of the mobile drawer: what navigates closes the drawer, folding a node does not, and neither do the entries of
+   * a project menu that change it in place (favorite, archive, copying the link).
+   */
   protected onMobileProjectAction(action: ProjectTreeAction): void {
-    if (action.kind !== 'toggle') this.mobileDrawerOpen.set(false)
+    const inPlace =
+      action.kind === 'toggle' ||
+      (action.kind === 'project-menu' && ['favorite', 'archive', 'unarchive', 'copyLink'].includes(action.key))
+    if (!inPlace) this.mobileDrawerOpen.set(false)
     this.onProjectAction(action)
   }
 

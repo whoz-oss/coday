@@ -112,4 +112,64 @@ class ProjectServiceImplUnitSpec :
 
             service.findByNamespace(namespace.id).map { it.name } shouldBe listOf("alpha", "Bravo", "Charlie")
         }
+
+        "a new project is not archived" {
+            service().create(project("Alpha")).also {
+                it.archived shouldBe false
+                it.archivedAt shouldBe null
+            }
+        }
+
+        "archiving records who and when, and unarchiving clears both" {
+            val service = service()
+            val caller = UUID.randomUUID()
+            val created = service.create(project("Alpha"))
+
+            val archived = service.setArchived(created.id, archived = true, callerId = caller)
+
+            archived.archived shouldBe true
+            archived.archivedBy shouldBe caller.toString()
+            service.findById(created.id)!!.archived shouldBe true
+
+            val restored = service.setArchived(created.id, archived = false, callerId = caller)
+
+            restored.archived shouldBe false
+            restored.archivedAt shouldBe null
+            restored.archivedBy shouldBe null
+            service.findById(created.id)!!.archived shouldBe false
+        }
+
+        "archiving an archived project keeps its first date and author" {
+            val service = service()
+            val first = UUID.randomUUID()
+            val created = service.create(project("Alpha"))
+            val archived = service.setArchived(created.id, archived = true, callerId = first)
+
+            val again = service.setArchived(created.id, archived = true, callerId = UUID.randomUUID())
+
+            again.archivedAt shouldBe archived.archivedAt
+            again.archivedBy shouldBe first.toString()
+        }
+
+        "unarchiving a project that is not archived changes nothing" {
+            val service = service()
+            val created = service.create(project("Alpha"))
+
+            service.setArchived(created.id, archived = false, callerId = UUID.randomUUID()) shouldBe created
+        }
+
+        "an archived project keeps its name taken, and an update keeps it archived" {
+            val service = service()
+            val created = service.create(project("Alpha"))
+            val archived = service.setArchived(created.id, archived = true, callerId = UUID.randomUUID())
+
+            shouldThrow<ConflictException> { service.create(project("alpha")) }
+            service.update(archived.copy(description = "renamed")).archived shouldBe true
+        }
+
+        "archiving a project that does not exist is a 404" {
+            shouldThrow<ResourceNotFoundException> {
+                service().setArchived(UUID.randomUUID(), archived = true, callerId = UUID.randomUUID())
+            }
+        }
     })

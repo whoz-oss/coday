@@ -1,35 +1,17 @@
-// Same frame as the header of a case (case-chat), so that the two pages read as one.
+@use '../../../styles/header-bar' as bar;
+
+// Same frame as the header of a case (case-chat), through the shared mixins, so that the two pages read as one.
 :host {
   display: block;
   flex: none;
 }
 
 .project-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 54px;
-  padding: 0 12px;
-  // "All at once": the user avatar of the shell sits over the top right corner, where the actions are.
-  padding-right: max(12px, var(--shell-avatar-gutter, 0px));
-  border-bottom: 1px solid var(--color-divider);
-  background: var(--color-bg);
-  min-width: 0;
-  overflow: hidden;
-
-  @media (min-width: 600px) {
-    padding: 0 20px;
-    padding-right: max(20px, var(--shell-avatar-gutter, 0px));
-  }
+  @include bar.header-bar;
 }
 
 .project-toolbar__title-group {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow: hidden;
+  @include bar.header-title-group;
 }
 
 .project-toolbar__icon {
@@ -49,12 +31,29 @@
   color: var(--color-text);
 }
 
+// The project is archived: a small chip after its name, like the project marker of a case header.
+.project-toolbar__archived {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+
+  .material-icons {
+    font-size: 14px;
+  }
+
+  @media (max-width: 600px) {
+    display: none;
+  }
+}
+
 // The people of the project: a row of overlapping avatars, like the presence of a case, each with a colour of its own.
 .project-toolbar__members {
-  display: flex;
-  align-items: center;
-  flex: none;
-  padding: 0;
+  @include bar.header-avatars;
+
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -66,28 +65,7 @@
 }
 
 .project-toolbar__person {
-  --presence-hue: 210;
-
-  display: grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 32px;
-  height: 32px;
-  margin-left: -8px;
-  border: 2px solid hsl(var(--presence-hue) 60% 45%);
-  border-radius: var(--radius-pill, 50%);
-  background: hsl(var(--presence-hue) 60% 88%);
-  color: hsl(var(--presence-hue) 60% 25%);
-  // A ring of the page colour keeps two overlapping avatars apart.
-  box-shadow: 0 0 0 2px var(--color-bg);
-  font-family: var(--font-heading);
-  font-size: 12px;
-  font-weight: 600;
-  overflow: hidden;
-
-  &:first-child {
-    margin-left: 0;
-  }
+  @include bar.header-avatar;
 
   @media (max-width: 600px) {
     // Room is short: the first person stays, the others are in the tooltip and the Members panel.
@@ -106,4 +84,21 @@
   @media (max-width: 600px) {
     display: none;
   }
+}
+
+// Members and Files, each able to carry a badge.
+.project-toolbar__tool {
+  @include bar.header-tool;
+}
+
+.project-toolbar__badge {
+  @include bar.header-badge;
+}
+
+.project-toolbar__sep {
+  @include bar.header-separator;
+}
+
+.project-toolbar__star--active {
+  @include bar.header-star-active;
 }

@@ -22,4 +22,14 @@ data class MyProjectItem(
     val role: String,
     @field:Schema(description = "True when the caller holds no role on the namespace of the project.")
     val guest: Boolean = false,
+    @field:Schema(
+        description = "True when the caller starred the project. Per user: another member sees their own flag.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val favorite: Boolean = false,
+    @field:Schema(
+        description = "True when the project is archived: it is listed under Archives and keeps working.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val archived: Boolean = false,
 )

@@ -31,16 +31,18 @@ export interface MoveDestinationOption {
 
 /**
  * The places offered by the move dialog: the namespace level first, then the projects the caller can read. The place
- * the case already is in is listed but disabled, so the dialog says where the case is.
+ * the case already is in is listed but disabled, so the dialog says where the case is. An archived project is not offered
+ * as a destination: it is out of the way, and a case is not sent there by accident (the server would still accept it). A
+ * case that is in an archived project still sees it as its current place.
  */
 export function moveDestinations(
-  projects: ReadonlyArray<Pick<ProjectListItem, 'id' | 'name' | 'accessible'>>,
+  projects: ReadonlyArray<Pick<ProjectListItem, 'id' | 'name' | 'accessible' | 'archived'>>,
   currentProjectId: string | null
 ): MoveDestinationOption[] {
   return [
     { id: null, label: 'Namespace level', current: currentProjectId === null },
     ...projects
-      .filter((project) => project.accessible)
+      .filter((project) => project.accessible && (project.archived !== true || project.id === currentProjectId))
       .map((project) => ({ id: project.id, label: project.name, current: project.id === currentProjectId })),
   ]
 }

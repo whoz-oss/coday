@@ -15,6 +15,7 @@ import type {
   MyProjectItem,
   Project,
   ProjectCreateRequest,
+  ProjectDeletionPreview,
   ProjectGuestInviteRequest,
   ProjectListItem,
   ProjectUpdateRequest,
@@ -60,6 +61,37 @@ export class ProjectApiService {
 
   update(id: string, body: ProjectUpdateRequest): Observable<Project> {
     return this.http.put<Project>(this.url(`/api/projects/${ProjectApiService.id(id)}`), body)
+  }
+
+  // ── Favorite, archive, delete ──
+  /** Stars the project for the caller (Project READ). Idempotent. */
+  star(id: string): Observable<void> {
+    return this.http.put<void>(this.url(`/api/projects/${ProjectApiService.id(id)}/star`), null)
+  }
+
+  /** Removes the project from the caller's starred ones. Idempotent. */
+  unstar(id: string): Observable<void> {
+    return this.http.delete<void>(this.url(`/api/projects/${ProjectApiService.id(id)}/star`))
+  }
+
+  /** Moves the project to the Archives (Project WRITE). Idempotent. */
+  archive(id: string): Observable<Project> {
+    return this.http.post<Project>(this.url(`/api/projects/${ProjectApiService.id(id)}/archive`), null)
+  }
+
+  /** Brings the project back to the main list (Project WRITE). Idempotent. */
+  unarchive(id: string): Observable<Project> {
+    return this.http.post<Project>(this.url(`/api/projects/${ProjectApiService.id(id)}/unarchive`), null)
+  }
+
+  /** What deleting the project would remove (Project DELETE). Changes nothing. */
+  deletionPreview(id: string): Observable<ProjectDeletionPreview> {
+    return this.http.get<ProjectDeletionPreview>(this.url(`/api/projects/${ProjectApiService.id(id)}/deletion-preview`))
+  }
+
+  /** Deletes the project with its cases, members and files (Project DELETE). 409 while a case of it runs. */
+  delete(id: string): Observable<void> {
+    return this.http.delete<void>(this.url(`/api/projects/${ProjectApiService.id(id)}`))
   }
 
   // ── Members and guests ──

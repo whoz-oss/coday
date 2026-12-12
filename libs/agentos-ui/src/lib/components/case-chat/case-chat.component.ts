@@ -761,8 +761,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * Overflow menu of the case header, in sections joined by separators (never a leading, trailing or doubled one):
-   * - phones only: Files, Participants (with the member count once shared) and favorite, which the compact header no
-   *   longer shows as buttons;
+   * - phones only: Participants (with the member count once shared), Files and favorite, which the compact header no
+   *   longer shows as buttons, in the order of the bar: participants, files, then favorite;
    * - every size: Show/Hide usage, then "Continue in a new case…" when the shell offers it (see [canContinue]);
    * - Stop and Delete, the destructive actions, kept out of the always-visible icons. Both ask for a confirmation
    *   dialog rather than acting directly; Continue opens its own dialog, in the shell. Stop is disabled once the case
@@ -777,9 +777,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       const changed = this.changedFileCount() ?? 0
       const favorite = !!this.activeCase()?.favorite
       const members = this.memberCount()
-      const phone: KebabMenuItem[] = [
-        { key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'folder' },
-      ]
+      const phone: KebabMenuItem[] = []
       if (!guest) {
         phone.push({
           key: 'share',
@@ -787,6 +785,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           icon: 'group_add',
         })
       }
+      phone.push({ key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'folder' })
       phone.push({
         key: 'favorite',
         label: favorite ? 'Remove from favorites' : 'Add to favorites',

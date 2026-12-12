@@ -122,7 +122,6 @@ export class ShellCaseSwitcherMobileComponent {
   /** The namespace-level cases ("Recent"): a list, null while it loads, undefined for the cases of the place in view. */
   readonly recentCases = input<Case[] | null | undefined>(undefined)
   readonly selectedProjectId = input<string | null>(null)
-  readonly canAdministerProject = input(false)
   readonly showProjects = input(false)
   readonly projectOnly = input(false)
   readonly projectAction = output<ProjectTreeAction>()

@@ -8,13 +8,17 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.exception.ConflictException
+import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.permissions.FavoriteService
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.project.ProjectCreateRequest
+import io.whozoss.agentos.sdk.api.project.ProjectDeletionPreview
 import io.whozoss.agentos.sdk.api.project.ProjectUpdateRequest
 import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -61,6 +65,19 @@ class ProjectControllerUnitSpec :
                     }
                     every { listRelationsForUsers(EntityType.NAMESPACE, namespace.id.toString(), any()) } returns emptyMap()
                 }
+            val starred = mutableSetOf<String>()
+            var starKnowsProject = true
+            val favorites =
+                mockk<FavoriteService> {
+                    every { listFavoriteIds(caller.id.toString(), EntityType.PROJECT) } answers { starred.toSet() }
+                    every { setFavorite(caller.id.toString(), EntityType.PROJECT, any(), any()) } answers {
+                        when {
+                            !starKnowsProject -> false
+                            arg<Boolean>(3) -> starred.add(thirdArg<String>()).let { true }
+                            else -> starred.remove(thirdArg<String>()).let { true }
+                        }
+                    }
+                }
             val policy =
                 mockk<ProjectAccessPolicy>(relaxed = true) {
                     // The visibility rule is pure: the real one decides, the rest of the policy stays relaxed.
@@ -68,7 +85,9 @@ class ProjectControllerUnitSpec :
                         ProjectAccessPolicy(mockk(), mockk(), mockk()).canSeeExistence(firstArg(), secondArg(), thirdArg())
                     }
                 }
-            val controller = ProjectController(projects, policy, namespaces, users, permissions, cases)
+            val deletion = mockk<ProjectDeletionService>(relaxed = true)
+            val memories = mockk<MemoryFileProvisioner>(relaxed = true)
+            val controller = ProjectController(projects, policy, namespaces, users, permissions, favorites, deletion, cases, memories)
         }
 
         "creating a project makes the creator its ADMIN" {
@@ -256,5 +275,140 @@ class ProjectControllerUnitSpec :
             updated.name shouldBe "Alpha 2"
             updated.description shouldBe "new"
             verify(exactly = 0) { f.permissions.grantPermission(any(), any(), any(), any()) }
+        }
+
+        "starring a project flags it in the listing, in mine and on the project itself" {
+            val f = Fixture()
+            val mine = f.projects.create(Project(namespaceId = namespace.id, name = "Mine"))
+            val other = f.projects.create(Project(namespaceId = namespace.id, name = "Other"))
+            f.repository.relations[caller.id] = mutableMapOf(mine.id to PermissionRelation.MEMBER, other.id to PermissionRelation.MEMBER)
+
+            f.controller.star(mine.id)
+
+            f.controller.listByNamespace(namespace.id).associate { it.id to it.favorite } shouldBe mapOf(mine.id to true, other.id to false)
+            f.controller.listMine().associate { it.id to it.favorite } shouldBe mapOf(mine.id to true, other.id to false)
+            f.controller.getById(mine.id).favorite shouldBe true
+            f.controller.getById(other.id).favorite shouldBe false
+        }
+
+        "unstarring a project clears the flag, and unstarring one never starred is accepted" {
+            val f = Fixture()
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Alpha"))
+            f.repository.relations[caller.id] = mutableMapOf(project.id to PermissionRelation.MEMBER)
+            f.controller.star(project.id)
+
+            f.controller.unstar(project.id)
+            f.controller.unstar(project.id)
+
+            f.controller.getById(project.id).favorite shouldBe false
+            verify(exactly = 1) { f.favorites.setFavorite(caller.id.toString(), EntityType.PROJECT, project.id.toString(), true) }
+            verify(exactly = 2) { f.favorites.setFavorite(caller.id.toString(), EntityType.PROJECT, project.id.toString(), false) }
+        }
+
+        "starring a project that no longer exists is a 404" {
+            val f = Fixture()
+            f.starKnowsProject = false
+
+            val failure = runCatching { f.controller.star(UUID.randomUUID()) }.exceptionOrNull()
+
+            (failure is ResourceNotFoundException) shouldBe true
+        }
+
+        "a project that has just been created is not starred" {
+            val f = Fixture()
+
+            f.controller.create(ProjectCreateRequest(namespace.id, "Fresh")).favorite shouldBe false
+        }
+
+        "archiving a project flags it in the listing, in mine and on the project itself, and unarchiving clears it" {
+            val f = Fixture()
+            val old = f.projects.create(Project(namespaceId = namespace.id, name = "Old"))
+            val current = f.projects.create(Project(namespaceId = namespace.id, name = "Current"))
+            f.repository.relations[caller.id] = mutableMapOf(old.id to PermissionRelation.ADMIN, current.id to PermissionRelation.ADMIN)
+
+            f.controller.archive(old.id).archived shouldBe true
+
+            f.controller.listByNamespace(namespace.id).associate { it.id to it.archived } shouldBe mapOf(old.id to true, current.id to false)
+            f.controller.listMine().associate { it.id to it.archived } shouldBe mapOf(old.id to true, current.id to false)
+            f.controller.getById(old.id).archived shouldBe true
+
+            f.controller.unarchive(old.id).archived shouldBe false
+            f.controller.getById(old.id).archived shouldBe false
+        }
+
+        "an archived project stays in the listing: the client groups it" {
+            val f = Fixture()
+            f.administersNamespace = true
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Old"))
+            f.controller.archive(project.id)
+
+            f.controller.listByNamespace(namespace.id).map { it.id } shouldBe listOf(project.id)
+        }
+
+        "archiving twice, or unarchiving an active project, is accepted" {
+            val f = Fixture()
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Alpha"))
+
+            f.controller.unarchive(project.id).archived shouldBe false
+            f.controller.archive(project.id).archived shouldBe true
+            f.controller.archive(project.id).archived shouldBe true
+        }
+
+        "archiving a project that does not exist is a 404" {
+            val f = Fixture()
+
+            val failure = runCatching { f.controller.archive(UUID.randomUUID()) }.exceptionOrNull()
+
+            (failure is ResourceNotFoundException) shouldBe true
+        }
+
+        "creating a project creates its memory file, after the creator is made its ADMIN" {
+            val f = Fixture()
+
+            val created = f.controller.create(ProjectCreateRequest(namespace.id, "Alpha"))
+
+            verify(exactly = 1) { f.memories.ensureProjectMemory(namespace.id, created.id) }
+        }
+
+        "a project whose creator could not be made ADMIN has no memory file created" {
+            val f = Fixture()
+            every { f.permissions.grantPermission(any(), any(), any(), any()) } throws IllegalStateException("Neo4j unavailable")
+
+            runCatching { f.controller.create(ProjectCreateRequest(namespace.id, "Alpha")) }
+
+            verify(exactly = 0) { f.memories.ensureProjectMemory(any(), any()) }
+        }
+
+        "a project that has just been created is not archived" {
+            val f = Fixture()
+
+            f.controller.create(ProjectCreateRequest(namespace.id, "Fresh")).archived shouldBe false
+        }
+
+        "the project tells whether the caller can delete it" {
+            val f = Fixture()
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Alpha"))
+            every { f.policy.canDelete(caller.id, project.id) } returns true andThen false
+
+            f.controller.getById(project.id).canDelete shouldBe true
+            f.controller.getById(project.id).canDelete shouldBe false
+        }
+
+        "deleting hands the project and the caller to the deletion service" {
+            val f = Fixture()
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Alpha"))
+
+            f.controller.delete(project.id)
+
+            verify(exactly = 1) { f.deletion.delete(project.id, caller.id) }
+        }
+
+        "the deletion preview is the one of the deletion service" {
+            val f = Fixture()
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Alpha"))
+            val expected = ProjectDeletionPreview(caseCount = 3, memberCount = 2, guestCount = 1, fileCount = 4, folderCount = 1)
+            every { f.deletion.preview(project.id) } returns expected
+
+            f.controller.deletionPreview(project.id) shouldBe expected
         }
     })

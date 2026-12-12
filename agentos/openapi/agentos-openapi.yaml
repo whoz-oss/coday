@@ -4554,6 +4554,20 @@ paths:
       tags:
       - project-membership-controller
   /api/projects/{id}:
+    delete:
+      operationId: deleteProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - project-controller
     get:
       operationId: getByIdProject
       parameters:
@@ -4587,6 +4601,92 @@ paths:
             schema:
               $ref: "#/components/schemas/ProjectUpdateRequest"
         required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{id}/archive:
+    post:
+      operationId: archiveProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{id}/deletion-preview:
+    get:
+      operationId: deletionPreviewProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectDeletionPreview"
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{id}/star:
+    delete:
+      operationId: unstarProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      tags:
+      - project-controller
+    put:
+      operationId: starProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+      tags:
+      - project-controller
+  /api/projects/{id}/unarchive:
+    post:
+      operationId: unarchiveProject
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
       responses:
         "200":
           content:
@@ -8696,8 +8796,16 @@ components:
     MyProjectItem:
       type: object
       properties:
+        archived:
+          type: boolean
+          description: "True when the project is archived: it is listed under Archives\
+            \ and keeps working."
         description:
           type: string
+        favorite:
+          type: boolean
+          description: "True when the caller starred the project. Per user: another\
+            \ member sees their own flag."
         guest:
           type: boolean
           description: True when the caller holds no role on the namespace of the
@@ -9631,6 +9739,10 @@ components:
     Project:
       type: object
       properties:
+        archived:
+          type: boolean
+          description: "True when the project is archived: it is listed under Archives\
+            \ and keeps working."
         canAdminister:
           type: boolean
           description: True when the caller can edit the project and manage its members.
@@ -9638,11 +9750,19 @@ components:
           type: boolean
           description: True when the caller can create cases and write files in the
             project (a member who is not a guest).
+        canDelete:
+          type: boolean
+          description: "True when the caller can delete the project: a project admin,\
+            \ a namespace admin or a super-admin."
         created:
           type: string
           format: date-time
         description:
           type: string
+        favorite:
+          type: boolean
+          description: "True when the caller starred the project. Per user: another\
+            \ member sees their own flag."
         guest:
           type: boolean
           description: "True when the caller is a guest of the project: a member with\
@@ -9698,6 +9818,49 @@ components:
       required:
       - name
       - namespaceId
+    ProjectDeletionPreview:
+      type: object
+      properties:
+        caseCount:
+          type: integer
+          format: int32
+          description: "Cases of the project that would be deleted, sub-cases included."
+        fileCount:
+          type: integer
+          format: int32
+          description: "Files of the project files, which would be permanently deleted."
+        folderCount:
+          type: integer
+          format: int32
+          description: "Folders of the project files, which would be permanently deleted."
+        guestCount:
+          type: integer
+          format: int32
+          description: Guests of the project (no role on its namespace); they lose
+            their only access.
+        memberCount:
+          type: integer
+          format: int32
+          description: Members of the project who hold a role on its namespace; they
+            lose their role on the project.
+        runningCaseCount:
+          type: integer
+          format: int32
+          description: "Cases of the project that are running or waiting to run: the\
+            \ project cannot be deleted while any exists."
+        runningCases:
+          type: array
+          description: "The running or pending cases, at most 20."
+          items:
+            $ref: "#/components/schemas/ReferencingCase"
+      required:
+      - caseCount
+      - fileCount
+      - folderCount
+      - guestCount
+      - memberCount
+      - runningCaseCount
+      - runningCases
     ProjectGuestInviteRequest:
       type: object
       properties:
@@ -9720,8 +9883,16 @@ components:
           type: boolean
           description: "True when the caller can read the content of the project (cases,\
             \ files)."
+        archived:
+          type: boolean
+          description: "True when the project is archived: it is listed under Archives\
+            \ and keeps working."
         description:
           type: string
+        favorite:
+          type: boolean
+          description: "True when the caller starred the project. Per user: another\
+            \ member sees their own flag."
         id:
           type: string
           format: uuid

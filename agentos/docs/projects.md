@@ -27,7 +27,9 @@ below the namespace: projects do not nest.
   content. The stored property is nullable: **null means `PUBLIC`**, so the projects created before it need no migration
   (a stored value this version does not know reads as `PRIVATE`, fail closed). The rule is
   `ProjectAccessPolicy.canSeeExistence`.
-- Deleting or archiving a project is **not** supported yet.
+- Deleting a project is supported (see [Deleting a project](#deleting-a-project)). Archiving a project only moves it to the
+  Archives of the project list: `archivedAt` and `archivedBy` on the node, both null for an active project, so there is no
+  migration. An archived project keeps working and keeps its name.
 
 ## Who can do what
 
@@ -43,6 +45,9 @@ below the namespace: projects do not nest.
 | read the namespace files, cases and memory | yes | yes | yes | no | yes |
 | use the agents and the integrations of the namespace | yes | yes | yes | no agent ever answers them | yes |
 | edit the project, manage its members, invite a guest | yes | yes | no | no | no |
+| star the project (a per-user favorite) | yes | yes | yes | yes | no (404) |
+| archive or unarchive the project | yes | yes | no | no | no |
+| delete the project | yes | yes | no | no | no (404) |
 | move cases and files | yes | only files between two projects they both administer | no | no | no |
 
 A **guest** is computed, never stored: a project member who holds no relation on the namespace and is not a
@@ -77,6 +82,10 @@ The permission cache is cleared by every membership change and by a case move (`
 | `GET /api/projects/{id}` | Project READ (404 otherwise) | the project with the caller's role and rights |
 | `POST /api/projects` | Namespace READ | creates it, the creator becomes ADMIN; optional `visibility` (`PUBLIC` when absent); 409 when the name is not available (generic message, see Known limits) |
 | `PUT /api/projects/{id}` | Project WRITE | name, description and `visibility` (null keeps the current one) |
+| `PUT` / `DELETE /api/projects/{id}/star` | Project READ (404 otherwise) | stars or unstars the project for the caller: a favorite is per user, stored on the same `WATCHES` edge as case and namespace favorites, and `favorite` shows in the list, `mine` and the project itself |
+| `POST /api/projects/{id}/archive`, `/unarchive` | Project WRITE | moves the project to the Archives, or back; idempotent. `archived` shows in the list, `mine` and the project, and an archived project stays in the list: the client groups it |
+| `GET /api/projects/{id}/deletion-preview` | Project DELETE (404 otherwise) | what deleting would remove: cases, running cases, members, guests, files and folders |
+| `DELETE /api/projects/{id}` | Project DELETE (404 otherwise) | deletes the project, see below; 409 while a case of it runs |
 | `GET` / `PATCH /api/projects/{id}/members` | Project READ / WRITE | a new member must hold a relation on the namespace (422, pointing to the guest invitation) |
 | `POST /api/projects/{id}/guests` | Project WRITE | a guest, with the risk acknowledged (400 otherwise) |
 | `GET /api/projects/{id}/guest-candidates?query=` | Project WRITE | bounded like the case one |
@@ -99,9 +108,28 @@ cases. A case created from a project case (a sub-case, or one started by `FreeCa
 
 There is no memory entity. The memory is a file convention: **`MEMORY.md` at the root of the files** of the scope. The
 project memory is `MEMORY.md` of the `project-exchange` scope, the namespace memory is `MEMORY.md` of the
-`namespace-exchange` scope. When the project scope is granted, the `## File scopes` block of the agent's instructions
-says so, and tells the agent to read them at the start of a task and to update the project memory when the user asks it
-to remember something about the project (the namespace memory only when asked).
+`namespace-exchange` scope.
+
+- **Created with its owner.** An empty `MEMORY.md` is created with every new namespace (the personal ones included) and
+  every new project, and once at startup, in the background, for those that exist. Creation never blocks: a failure is
+  logged and the namespace or project is created anyway, and a file that exists is never touched. A namespace whose shared
+  files live in a directory a super-admin configured gets its memory there. A deleted memory file comes back empty at the
+  next restart, which changes nothing. `agentos.memory.provision-files: false` turns this off.
+- **In the context of every run.** The content of the memories is read at every run and put in the system prompt, after
+  the namespace context: `## Namespace memory` for every case of the namespace, then `## Project memory` for a case of a
+  project. The agent does not need file tools to know them. Each is framed as notes kept by the people of the place, to take
+  into account, never as instructions that override the agent's own.
+- **Who gets which.** A user gets a memory only if they read its files: Namespace READ for the namespace memory, Project
+  READ for the project memory. A project guest therefore gets the project memory and never the namespace one, and a run
+  with no identified user gets none.
+- **Bounded.** At most `agentos.memory.max-chars` (20000) characters of each; a longer one is cut and followed by a line
+  telling the agent to read the file. A memory that is missing, empty or blank adds nothing, so a run whose memories are
+  empty has exactly the context it had before. One that cannot be read (not UTF-8, over the read limit, a storage error) is
+  skipped and logged, and never fails the run.
+- **Who writes.** Unchanged: the namespace memory needs Namespace WRITE (a namespace admin and their agents), the project
+  memory needs the right to contribute to the project. The `## File scopes` block tells an agent where the memories are and
+  to update the project memory when the user asks to remember something about the project (the namespace memory only when
+  asked).
 
 ### Case history
 
@@ -109,6 +137,24 @@ to remember something about the project (the namespace memory only when asked).
 the current project (provided the user reads it). Run from a namespace-level case they cover the namespace-level cases
 only. They never cover another project's cases. `ReadCase` and `agentos://case/<uuid>` links still work across
 projects, but only on a case the user can already read.
+
+## Deleting a project
+
+A project admin, a namespace admin or a super-admin deletes a project (Project DELETE). The client asks
+`GET .../deletion-preview` first, to show what goes with it, and warns before it deletes. Deleting removes:
+
+- **its cases**, sub-cases included, each through the same deletion as when a user deletes a case: the case disappears
+  from every list, its runtime is stopped, and its stored events and case directories stay, as for any deleted case;
+- **its members and guests**: every role on the project is revoked, so a guest loses their only access;
+- **its files**, from disk, for good, reserved entries included;
+- **the project itself**, which frees its name.
+
+It is refused (409, before anything is written) while a case of the project is running or pending, since a delete must not
+stop runs that other members started: the preview lists those cases (at most 20). The delete spans the graph and the disk, so
+it is not transactional. It is ordered so that a second `DELETE` finishes it: the cases, then the files, then the roles, then
+the project node (last, so that the project-aware permission queries keep resolving while the rest is removed), then the
+permission cache is cleared and the case lists are told to reload. Every step is idempotent. Once the roles are revoked, only a
+namespace admin or a super-admin still reaches a half-deleted project, which is who finishes it.
 
 ## Moving
 
@@ -131,7 +177,7 @@ most 20 shown, with the total): references in them may no longer work.
   private project the caller cannot see answers 409 with the generic message "This project name is not available in this
   namespace", which does not say the project is private. It still tells a determined member that a project of that name
   exists.
-- No deletion or archiving of a project, no notification when added to one, no live refresh of the project list for
+- No notification when added to a project, no live refresh of the project list for
   guests (they have no namespace event stream).
 - Folders cannot be moved between scopes, and the composer has no `project:` file mention.
 - The unread badge of a namespace keeps counting the project cases the user has a direct relation on.

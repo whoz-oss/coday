@@ -205,6 +205,16 @@ agentos:
     # A single table cell longer than this is truncated by readDocument.
     # Override with env var: AGENTOS_EXCHANGE_TOOLS_DOCUMENT_MAX_CELL_CHARS
     # document-max-cell-chars: 5000
+  memory:
+    # The memories of a namespace and of a project: MEMORY.md at the root of their files, created empty with them and
+    # put in the context of every agent run in them (the project memory only in a case of the project). An empty or
+    # missing memory adds nothing. A user needs Namespace READ for the namespace memory, Project READ for the project one.
+    # Most characters of one memory given to a run; a longer one is cut and the agent is told to read the file.
+    # Override with env var: AGENTOS_MEMORY_MAX_CHARS
+    max-chars: ${AGENTOS_MEMORY_MAX_CHARS:20000}
+    # Create an empty MEMORY.md with every new namespace and project, and for the existing ones at startup. Off writes
+    # nothing; a memory that exists is still read. Override with env var: AGENTOS_MEMORY_PROVISION_FILES
+    provision-files: ${AGENTOS_MEMORY_PROVISION_FILES:true}
   integrations:
   # Comma-separated integration types that cannot be created or updated in a user scope
   # (user-global or user x namespace), because a user overlay of a network-reaching type could

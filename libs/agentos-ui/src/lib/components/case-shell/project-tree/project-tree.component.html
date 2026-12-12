@@ -16,106 +16,140 @@
   </div>
 
   <ul class="project-tree__nodes" role="list">
-    @for (project of visibleProjects(); track project.id) {
-      @let expanded = isOpen(project);
-      <li class="project-tree__node">
-        <div class="project-tree__row">
-          <!-- Folds or unfolds the node, without leaving the page. -->
-          <button
-            type="button"
-            class="project-tree__chevron"
-            [disabled]="!project.accessible"
-            [attr.aria-expanded]="project.accessible ? expanded : null"
-            [attr.aria-label]="(expanded ? 'Collapse ' : 'Expand ') + project.name"
-            [title]="expanded ? 'Collapse' : 'Expand'"
-            data-track="ProjectTree-toggle"
-            (click)="emit({ kind: 'toggle', projectId: project.id })"
-          >
-            <span class="material-icons" aria-hidden="true">{{ expanded ? 'expand_more' : 'chevron_right' }}</span>
-          </button>
-
-          <!-- The name opens the landing page of the project (and unfolds the node). -->
-          <button
-            type="button"
-            class="project-tree__item"
-            [class.project-tree__item--active]="project.id === selectedProjectId()"
-            [class.project-tree__item--locked]="!project.accessible"
-            [disabled]="!project.accessible"
-            [attr.aria-current]="project.id === selectedProjectId() ? 'true' : null"
-            [attr.title]="project.accessible ? (project.description ?? project.name) : lockedHint"
-            data-track="ProjectTree-project"
-            (click)="open(project)"
-          >
-            <span class="project-tree__icon material-icons" aria-hidden="true">{{
-              project.accessible ? 'folder_special' : 'lock'
-            }}</span>
-            <span class="project-tree__name">{{ project.name }}</span>
-            @if (project.visibility === 'PRIVATE') {
-              <span class="project-tree__private material-icons" [attr.title]="privateHint" aria-hidden="true"
-                >visibility_off</span
-              >
-              <span class="project-tree__sr-only">, private project</span>
-            }
-            @if (!project.accessible) {
-              <span class="project-tree__sr-only">, {{ lockedHint }}</span>
-            }
-          </button>
-
-          @if (project.id === selectedProjectId() && canAdministerSelected()) {
-            <button
-              type="button"
-              class="project-tree__gear"
-              [attr.aria-label]="'Settings of ' + project.name"
-              [title]="'Settings of ' + project.name"
-              data-track="ProjectTree-settings"
-              (click)="emit({ kind: 'configure', projectId: project.id })"
-            >
-              <span class="material-icons" aria-hidden="true">settings</span>
-            </button>
-          }
-        </div>
-
-        @if (expanded) {
-          <div class="project-tree__cases" role="group" [attr.aria-label]="'Cases of ' + project.name">
-            @if (casesOf(project); as cases) {
-              @if (cases.length === 0) {
-                <p class="project-tree__empty">No cases yet.</p>
-              } @else {
-                <agentos-case-drawer
-                  [cases]="cases"
-                  [workspaces]="workspaces()"
-                  [activeCaseId]="activeCaseId()"
-                  [compact]="false"
-                  [mobile]="compact()"
-                  [grouped]="false"
-                  [filterQuery]="drawerQuery(project)"
-                  [unreadCaseIds]="unreadCaseIds()"
-                  [canMoveCases]="canMoveCases()"
-                  (caseSelected)="emit({ kind: 'select-case', projectId: project.id, caseId: $event })"
-                  (subCaseCreateRequested)="
-                    emit({ kind: 'create-sub-case', projectId: project.id, parentCaseId: $event })
-                  "
-                  (starToggled)="
-                    emit({ kind: 'star-case', projectId: project.id, caseId: $event.id, starred: $event.starred })
-                  "
-                  (renameRequested)="
-                    emit({ kind: 'rename-case', projectId: project.id, caseId: $event.id, title: $event.title })
-                  "
-                  (deleteRequested)="emit({ kind: 'delete-case', projectId: project.id, caseId: $event })"
-                  (killRequested)="emit({ kind: 'kill-case', projectId: project.id, caseId: $event })"
-                  (moveRequested)="emit({ kind: 'move-case', projectId: project.id, caseId: $event })"
-                />
-              }
-            } @else {
-              <p class="project-tree__empty">Loading…</p>
-            }
-          </div>
-        }
-      </li>
+    <!-- Starred projects first (by name), then the others: the order of the groups is the one of the data. -->
+    @for (project of activeProjects(); track project.id) {
+      <ng-container [ngTemplateOutlet]="node" [ngTemplateOutletContext]="{ $implicit: project }" />
     }
   </ul>
 
   @if (!hasProjects()) {
     <p class="project-tree__empty project-tree__empty--none">No project yet.</p>
   }
+
+  @if (archivedProjects().length > 0) {
+    <!-- The projects that left the tree: folded by default, opened by itself when the one in view is archived. -->
+    <div class="project-tree__archives">
+      <button
+        type="button"
+        class="project-tree__archives-toggle"
+        [attr.aria-expanded]="archivesOpen()"
+        [attr.aria-controls]="archivesId"
+        data-track="ProjectTree-archives"
+        (click)="toggleArchives()"
+      >
+        <span class="project-tree__icon material-icons" aria-hidden="true">{{
+          archivesOpen() ? 'expand_more' : 'chevron_right'
+        }}</span>
+        <span class="project-tree__icon material-icons" aria-hidden="true">inventory_2</span>
+        <span class="project-tree__name">Archives</span>
+        <span class="project-tree__count" aria-label="{{ archivedProjects().length }} archived projects">{{
+          archivedProjects().length
+        }}</span>
+      </button>
+      @if (archivesOpen()) {
+        <ul class="project-tree__nodes project-tree__nodes--archived" role="list" [id]="archivesId">
+          @for (project of archivedProjects(); track project.id) {
+            <ng-container [ngTemplateOutlet]="node" [ngTemplateOutletContext]="{ $implicit: project }" />
+          }
+        </ul>
+      }
+    </div>
+  }
 </nav>
+
+<ng-template #node let-project>
+  @let expanded = isOpen(project);
+  <li class="project-tree__node">
+    <div class="project-tree__row">
+      <!-- Folds or unfolds the node, without leaving the page. -->
+      <button
+        type="button"
+        class="project-tree__chevron"
+        [disabled]="!project.accessible"
+        [attr.aria-expanded]="project.accessible ? expanded : null"
+        [attr.aria-label]="(expanded ? 'Collapse ' : 'Expand ') + project.name"
+        [title]="expanded ? 'Collapse' : 'Expand'"
+        data-track="ProjectTree-toggle"
+        (click)="emit({ kind: 'toggle', projectId: project.id })"
+      >
+        <span class="material-icons" aria-hidden="true">{{ expanded ? 'expand_more' : 'chevron_right' }}</span>
+      </button>
+
+      <!-- The name opens the landing page of the project (and unfolds the node). -->
+      <button
+        type="button"
+        class="project-tree__item"
+        [class.project-tree__item--active]="project.id === selectedProjectId()"
+        [class.project-tree__item--locked]="!project.accessible"
+        [disabled]="!project.accessible"
+        [attr.aria-current]="project.id === selectedProjectId() ? 'true' : null"
+        [attr.title]="project.accessible ? (project.description ?? project.name) : lockedHint"
+        data-track="ProjectTree-project"
+        (click)="open(project)"
+      >
+        <span class="project-tree__icon material-icons" aria-hidden="true">{{
+          project.accessible ? 'folder_special' : 'lock'
+        }}</span>
+        <span class="project-tree__name">{{ project.name }}</span>
+        @if (project.favorite) {
+          <span class="project-tree__star material-icons" title="Favorite" aria-hidden="true">star</span>
+          <span class="project-tree__sr-only">, favorite</span>
+        }
+        @if (project.visibility === 'PRIVATE') {
+          <span class="project-tree__private material-icons" [attr.title]="privateHint" aria-hidden="true"
+            >visibility_off</span
+          >
+          <span class="project-tree__sr-only">, private project</span>
+        }
+        @if (!project.accessible) {
+          <span class="project-tree__sr-only">, {{ lockedHint }}</span>
+        }
+      </button>
+
+      <!-- One 3-dot menu per project the caller can open: its entries follow the caller's rights (see project-menu.ts). -->
+      @if (menuItemsOf(project); as items) {
+        @if (items.length > 0) {
+          <ds-kebab-menu
+            class="project-tree__menu"
+            appearance="inline"
+            [items]="items"
+            [label]="'Actions for ' + project.name"
+            [trackId]="'ProjectTree-menu_' + project.id"
+            (itemSelected)="onMenu(project, $event)"
+          />
+        }
+      }
+    </div>
+
+    @if (expanded) {
+      <div class="project-tree__cases" role="group" [attr.aria-label]="'Cases of ' + project.name">
+        @if (casesOf(project); as cases) {
+          @if (cases.length === 0) {
+            <p class="project-tree__empty">No cases yet.</p>
+          } @else {
+            <agentos-case-drawer
+              [cases]="cases"
+              [workspaces]="workspaces()"
+              [activeCaseId]="activeCaseId()"
+              [compact]="false"
+              [mobile]="compact()"
+              [grouped]="false"
+              [filterQuery]="drawerQuery(project)"
+              [unreadCaseIds]="unreadCaseIds()"
+              [canMoveCases]="canMoveCases()"
+              (caseSelected)="emit({ kind: 'select-case', projectId: project.id, caseId: $event })"
+              (subCaseCreateRequested)="emit({ kind: 'create-sub-case', projectId: project.id, parentCaseId: $event })"
+              (starToggled)="emit({ kind: 'star-case', projectId: project.id, caseId: $event.id, starred: $event.starred })"
+              (renameRequested)="emit({ kind: 'rename-case', projectId: project.id, caseId: $event.id, title: $event.title })"
+              (deleteRequested)="emit({ kind: 'delete-case', projectId: project.id, caseId: $event })"
+              (killRequested)="emit({ kind: 'kill-case', projectId: project.id, caseId: $event })"
+              (moveRequested)="emit({ kind: 'move-case', projectId: project.id, caseId: $event })"
+            />
+          }
+        } @else {
+          <p class="project-tree__empty">Loading…</p>
+        }
+      </div>
+    }
+  </li>
+</ng-template>

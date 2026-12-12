@@ -2,43 +2,84 @@
   <div class="project-toolbar__title-group">
     <span class="project-toolbar__icon material-icons" aria-hidden="true">folder_special</span>
     <span class="project-toolbar__title">{{ projectName() ?? 'Project' }}</span>
+    @if (archived()) {
+      <span class="project-toolbar__archived" title="This project is archived: it keeps working">
+        <span class="material-icons" aria-hidden="true">inventory_2</span>
+        Archived
+      </span>
+    }
   </div>
 
-  @if (hasMembers()) {
-    <!-- The people of the project, always shown: a click on them opens the Members panel. -->
-    <button
-      type="button"
-      class="project-toolbar__members"
-      [attr.aria-label]="membersTitle()"
-      [title]="membersTitle()"
-      data-track="ProjectToolbar-avatars"
-      (click)="membersRequested.emit()"
-    >
-      @for (member of shown(); track member.id) {
-        <span class="project-toolbar__person" [style.--presence-hue]="member.hue" [title]="member.label">
-          <ds-avatar [src]="member.avatarUrl" [initials]="member.initials" />
-        </span>
+  @if (!phone()) {
+    @if (hasMembers()) {
+      <!-- The people of the project, always shown: a click on them opens the Members panel. -->
+      <button
+        type="button"
+        class="project-toolbar__members"
+        [attr.aria-label]="membersTitle()"
+        [title]="membersTitle()"
+        data-track="ProjectToolbar-avatars"
+        (click)="membersRequested.emit()"
+      >
+        @for (member of shown(); track member.id) {
+          <span class="project-toolbar__person" [style.--presence-hue]="member.hue" [title]="member.label">
+            <ds-avatar [src]="member.avatarUrl" [initials]="member.initials" />
+          </span>
+        }
+        @if (hiddenCount() > 0) {
+          <span class="project-toolbar__more" aria-hidden="true">+{{ hiddenCount() }}</span>
+        }
+      </button>
+    }
+
+    <!-- Members, then Files: the order of the header of a case. -->
+    <div class="project-toolbar__tool">
+      <ds-icon-button
+        icon="group_add"
+        variant="default"
+        inputTrack="ProjectToolbar-openMembers"
+        [title]="membersButtonTitle"
+        (action)="membersRequested.emit()"
+      />
+      @if (memberCount() > 1) {
+        <span class="project-toolbar__badge" aria-hidden="true">{{ memberCount() }}</span>
       }
-      @if (hiddenCount() > 0) {
-        <span class="project-toolbar__more" aria-hidden="true">+{{ hiddenCount() }}</span>
-      }
-    </button>
+    </div>
+
+    @if (canOpenFiles()) {
+      <div class="project-toolbar__tool">
+        <ds-icon-button
+          icon="folder"
+          variant="default"
+          inputTrack="ProjectToolbar-openFiles"
+          [title]="filesTitle"
+          (action)="filesRequested.emit()"
+        />
+      </div>
+    }
+
+    <span class="project-toolbar__sep"></span>
+
+    @if (showStar()) {
+      <ds-icon-button
+        [icon]="favorite() ? 'star' : 'star_border'"
+        variant="default"
+        [title]="favorite() ? 'Remove from favorites' : 'Add to favorites'"
+        class="project-toolbar__star"
+        [class.project-toolbar__star--active]="favorite()"
+        inputTrack="ProjectToolbar-favorite"
+        (action)="favoriteToggled.emit()"
+      />
+    }
   }
 
-  @if (canOpenFiles()) {
-    <ds-icon-button
-      icon="folder"
-      variant="default"
-      inputTrack="ProjectToolbar-openFiles"
-      [title]="filesTitle"
-      (action)="filesRequested.emit()"
+  <!-- Settings, link, archive, delete: what the bar has no icon for. On a phone it holds the rest as well. -->
+  @if (menuItems().length > 0) {
+    <ds-kebab-menu
+      [items]="menuItems()"
+      label="Project actions"
+      trackId="ProjectToolbar-menu"
+      (itemSelected)="onMenu($event)"
     />
   }
-  <ds-icon-button
-    icon="group"
-    variant="default"
-    inputTrack="ProjectToolbar-openMembers"
-    [title]="membersButtonTitle"
-    (action)="membersRequested.emit()"
-  />
 </header>

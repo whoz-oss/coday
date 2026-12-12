@@ -53,6 +53,52 @@ describe('ProjectApiService (hand-written client)', () => {
     expect(update.request.body).toEqual({ name: 'Beta', description: 'd' })
   })
 
+  it('stars and unstars a project, with no body', () => {
+    api.star('p-1').subscribe()
+    const star = http.expectOne(`${BASE}/api/projects/p-1/star`)
+    expect(star.request.method).toBe('PUT')
+    expect(star.request.body).toBeNull()
+    star.flush(null)
+
+    api.unstar('p-1').subscribe()
+    const unstar = http.expectOne(`${BASE}/api/projects/p-1/star`)
+    expect(unstar.request.method).toBe('DELETE')
+    unstar.flush(null)
+  })
+
+  it('archives and unarchives a project and gets the project back', () => {
+    api.archive('p-1').subscribe((project) => expect(project.archived).toBe(true))
+    const archive = http.expectOne(`${BASE}/api/projects/p-1/archive`)
+    expect(archive.request.method).toBe('POST')
+    expect(archive.request.body).toBeNull()
+    archive.flush({ id: 'p-1', archived: true })
+
+    api.unarchive('p-1').subscribe((project) => expect(project.archived).toBe(false))
+    const unarchive = http.expectOne(`${BASE}/api/projects/p-1/unarchive`)
+    expect(unarchive.request.method).toBe('POST')
+    unarchive.flush({ id: 'p-1', archived: false })
+  })
+
+  it('asks what deleting a project would remove, then deletes it', () => {
+    api.deletionPreview('p-1').subscribe((preview) => expect(preview.caseCount).toBe(3))
+    const preview = http.expectOne(`${BASE}/api/projects/p-1/deletion-preview`)
+    expect(preview.request.method).toBe('GET')
+    preview.flush({
+      caseCount: 3,
+      runningCaseCount: 0,
+      runningCases: [],
+      memberCount: 1,
+      guestCount: 0,
+      fileCount: 2,
+      folderCount: 1,
+    })
+
+    api.delete('p-1').subscribe()
+    const del = http.expectOne(`${BASE}/api/projects/p-1`)
+    expect(del.request.method).toBe('DELETE')
+    del.flush(null)
+  })
+
   it('sends the visibility on create and update when there is one', () => {
     api.create({ namespaceId: 'ns-1', name: 'Secret', visibility: 'PRIVATE' }).subscribe()
     expect(http.expectOne(`${BASE}/api/projects`).request.body).toEqual({

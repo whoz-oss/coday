@@ -44,4 +44,19 @@ data class ProjectDto(
         requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
     val canAdminister: Boolean = false,
+    @field:Schema(
+        description = "True when the caller can delete the project: a project admin, a namespace admin or a super-admin.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val canDelete: Boolean = false,
+    @field:Schema(
+        description = "True when the caller starred the project. Per user: another member sees their own flag.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val favorite: Boolean = false,
+    @field:Schema(
+        description = "True when the project is archived: it is listed under Archives and keeps working.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val archived: Boolean = false,
 )

@@ -137,6 +137,21 @@ Case, project and namespace exchange are exposed as **built-in integration types
 | `PROJECT_FILE_EXCHANGE` | files of the project of the current case, tool prefix `project-exchange__` | only in a project case; requires the invoking user to read the project; read / write when they can contribute to it (not a guest). Platform default `agentos.exchange.tools.project-enabled-by-default` (`AGENTOS_EXCHANGE_TOOLS_PROJECT_ENABLED_BY_DEFAULT`, `true`) |
 | `NAMESPACE_FILE_EXCHANGE` | namespace shared | requires the invoking user to hold Namespace `READ`; read / write when they hold Namespace `WRITE` (admin) |
 
+### Memory files
+
+`MEMORY.md` at the root of the namespace files and of the project files is the **memory** of the namespace and of the
+project. An empty one is created with every namespace and project (and for the existing ones at startup, by a background
+job that only creates what is missing), and its content is put in the system prompt of every agent run, whether or not the
+agent holds a file integration: the namespace memory for every case of the namespace, the project memory for a case of a
+project. A user reads each memory only if they read its files (Namespace `READ`, Project `READ`), so a project guest gets the
+project memory and never the namespace one. It is read at every run, cut at `agentos.memory.max-chars`, and an empty,
+missing or unreadable one adds nothing. See [projects.md](projects.md#memory).
+
+| Property | Env variable | Default | |
+|---|---|---|---|
+| `agentos.memory.max-chars` | `AGENTOS_MEMORY_MAX_CHARS` | `20000` | most characters of one memory given to a run |
+| `agentos.memory.provision-files` | `AGENTOS_MEMORY_PROVISION_FILES` | `true` | create the empty files (new and, at startup, existing); off writes nothing |
+
 They appear in `GET /api/integration-types` with `builtIn = true`, but only when the `FILE_ACCESS`
 plugin is loaded. Enablement is per agent, through the agent's `integrations` map (no persisted
 boolean flags), with a platform-level fallback for an agent that says nothing:

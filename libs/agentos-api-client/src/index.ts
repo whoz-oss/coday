@@ -40,6 +40,7 @@ export type {
   MyProjectItem,
   Project,
   ProjectCreateRequest,
+  ProjectDeletionPreview,
   ProjectGuestInviteRequest,
   ProjectListItem,
   ProjectRole,

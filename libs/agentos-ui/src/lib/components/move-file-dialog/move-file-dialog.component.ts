@@ -41,12 +41,12 @@ export interface FileToMove {
  * The places a file can be moved to, from where it is. The rule is the server's, which enforces it: a namespace admin
  * moves a file anywhere in the namespace; anyone else only between two projects, and only when they administer both.
  * A file of the namespace files is therefore only ever moved by a namespace admin. A project the caller cannot open is
- * never listed, nor the place the file is in.
+ * never listed, nor is an archived one (out of the way, so nothing is sent there by accident), nor the place the file is in.
  */
 export function filePlaces(options: {
   namespaceId: string
   namespaceName: string
-  projects: ReadonlyArray<Pick<ProjectListItem, 'id' | 'name' | 'accessible'>>
+  projects: ReadonlyArray<Pick<ProjectListItem, 'id' | 'name' | 'accessible' | 'archived'>>
   from: Pick<FilePlace, 'scope' | 'ownerId'>
   isNamespaceAdmin: boolean
   /** Ids of the projects the caller administers (a namespace admin administers every one). */
@@ -60,7 +60,7 @@ export function filePlaces(options: {
   const administersSource = isNamespaceAdmin || (from.scope === 'PROJECT' && administeredProjectIds.has(from.ownerId))
   if (!administersSource) return places
   for (const project of projects) {
-    if (!project.accessible) continue
+    if (!project.accessible || project.archived === true) continue
     if (from.scope === 'PROJECT' && project.id === from.ownerId) continue
     if (isNamespaceAdmin || administeredProjectIds.has(project.id)) {
       places.push({ scope: 'PROJECT', ownerId: project.id, label: `Project files · ${project.name}` })

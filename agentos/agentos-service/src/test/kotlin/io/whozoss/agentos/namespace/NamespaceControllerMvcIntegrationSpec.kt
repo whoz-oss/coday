@@ -10,6 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
@@ -33,6 +34,7 @@ import java.util.UUID
 @AutoConfigureMockMvc
 @ActiveProfiles("test", "embedded-neo4j")
 @Import(EmbeddedNeo4jTestConfiguration::class)
+@TestPropertySource(properties = ["agentos.exchange.mount-root=build/test-exchange-namespaces"])
 class NamespaceControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
 
     @Autowired lateinit var mockMvc: MockMvc
@@ -58,6 +60,21 @@ class NamespaceControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("""{ "name": "engineering" }""")
             ).andExpect(status().isCreated)
+        }
+
+        "POST /api/namespaces creates an empty MEMORY.md at the root of the namespace files" {
+            val response =
+                mockMvc.perform(
+                    post("/api/namespaces")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""{ "name": "remembering-${UUID.randomUUID()}" }""")
+                ).andExpect(status().isCreated).andReturn().response.contentAsString
+            val id = Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(response)!!.groupValues[1]
+
+            mockMvc.perform(get("/api/namespaces/$id/files/content").param("path", "MEMORY.md"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.content").value(""))
+                .andExpect(jsonPath("$.size").value(0))
         }
 
         "POST /api/namespaces with valid configPath returns 201" {

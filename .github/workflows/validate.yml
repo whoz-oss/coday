@@ -91,16 +91,28 @@ jobs:
       # Instead, we resolve the affected JVM project names first via nx show projects (merging both
       # platform tags), then pass the explicit names to nx run-many (which does not forward them to
       # executors).
+      # --parallel=1: one Gradle build at a time, to keep the Gradle and Kotlin daemons within the runner memory.
+      # --outputStyle=stream: Gradle output is printed live, so a build killed mid-task still shows its last lines
+      # (PR #2149: silent stop in compileTestKotlin, exit code 130, no compiler error).
       - name: Build and test JVM projects
         run: |
           AFFECTED_AGENTOS=$(npx nx show projects --affected --base=origin/${GITHUB_BASE_REF} --head=HEAD --projects="tag:platform:jvm-agentos" --json --quiet | jq -r '.[]' || true)
           AFFECTED_FACTORY=$(npx nx show projects --affected --base=origin/${GITHUB_BASE_REF} --head=HEAD --projects="tag:platform:jvm-factory" --json --quiet | jq -r '.[]' || true)
           AFFECTED_JVM=$(echo "$AFFECTED_AGENTOS $AFFECTED_FACTORY" | tr ' ' '\n' | sed '/^$/d' | sort -u | paste -sd ',' -)
           if [ -n "$AFFECTED_JVM" ]; then
-            npx nx run-many --targets=test --projects="$AFFECTED_JVM" --parallel=$NX_MAX_WORKERS --verbose
+            npx nx run-many --targets=test --projects="$AFFECTED_JVM" --parallel=1 --outputStyle=stream --verbose
           else
             echo "No affected JVM projects"
           fi
+
+      # TEMPORARY diagnostic (PR #2149): memory state and kernel OOM-killer messages when the JVM build fails.
+      # Remove once the cause of the silent stop is confirmed.
+      - name: Diagnose JVM build failure (memory, OOM killer)
+        if: failure()
+        run: |
+          free -m
+          sudo dmesg -T | grep -iE "killed process|out of memory|oom" || echo "No OOM-killer message in dmesg"
+          ps aux --sort=-rss | head -n 15
 
       - name: Check OpenAPI spec is up to date
         run: npx nx affected --base=origin/${GITHUB_BASE_REF} --head=HEAD --target="check-openapi-spec" --verbose

@@ -9,6 +9,7 @@ import {
   Injector,
   input,
   OnInit,
+  output,
   signal,
   viewChild,
   ChangeDetectionStrategy,
@@ -64,7 +65,7 @@ import {
   withoutFileReferences,
 } from '../composer-autocomplete/file-mention'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
-import { COARSE_POINTER_QUERY } from '../../layout/layout-breakpoints'
+import { COARSE_POINTER_QUERY, MOBILE_SHELL_QUERY } from '../../layout/layout-breakpoints'
 import { ComposerStatusComponent } from '../composer-status/composer-status.component'
 import { resolveComposerStatus } from '../composer-status/composer-status.utils'
 import { ComposerMicControl, ComposerToolbarComponent } from '../composer-toolbar/composer-toolbar.component'
@@ -76,6 +77,7 @@ import { ExchangeReferenceToggle } from '../exchange-drawer/exchange-drawer.comp
 import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.component'
 import { ProjectMembersPanelComponent } from '../project-members-panel/project-members-panel.component'
 import { ProjectToolbarComponent } from '../project-toolbar/project-toolbar.component'
+import { menuTargetOfProject, type ProjectMenuKey } from '../project-menu/project-menu'
 import { ComposerAttachmentsComponent } from '../composer-attachments/composer-attachments.component'
 import { ComposerAttachmentsService } from '../composer-attachments/composer-attachments.service'
 import {
@@ -228,6 +230,33 @@ export class CaseHomeComponent implements OnInit {
 
   /** Whether the caller administers the project: the members panel then leads to the page that edits them. */
   protected readonly canManageProject = computed(() => this.loadedProject()?.canAdminister === true)
+
+  /** What the caller may do with the project in view, for the star and the menu of its bar; null until it is loaded. */
+  protected readonly projectMenuTarget = computed(() => {
+    const project = this.loadedProject()
+    return project ? menuTargetOfProject(project) : null
+  })
+
+  /** Whether the shell is in its phone layout: the bar then shows its title and its menu only. */
+  protected readonly isPhone = toSignal(
+    inject(BreakpointObserver)
+      .observe(MOBILE_SHELL_QUERY)
+      .pipe(map((state) => state.matches)),
+    { initialValue: false }
+  )
+
+  /**
+   * An entry of the menu of the project bar, or its star, for the shell to carry out: it owns the project state, the link
+   * and the delete confirmation. Members and Files open here, in the drawer of this page.
+   */
+  readonly projectActionRequested = output<{ projectId: string; key: ProjectMenuKey }>()
+
+  protected onProjectMenu(key: ProjectMenuKey): void {
+    const id = this.projectId()
+    if (key === 'members') this.openProjectMembers()
+    else if (key === 'files') this.openProjectFiles()
+    else if (id) this.projectActionRequested.emit({ projectId: id, key })
+  }
 
   protected openProjectFiles(): void {
     this.drawerPanel.set('files')
