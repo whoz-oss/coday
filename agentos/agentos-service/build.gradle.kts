@@ -217,24 +217,6 @@ tasks.withType<Test> {
     // than Gradle's default 512m. 2g gives comfortable headroom for the embedded engine,
     // cached Spring contexts, and parallel coroutine execution (Dispatchers.IO).
     maxHeapSize = "2g"
-    // Parallelism across JVMs, not inside one: each fork is its own JVM, with its own Neo4j harness
-    // (EmbeddedNeo4jHarness, one store per JVM) and its own Spring contexts, and still runs its specs one
-    // at a time (ProjectConfig.parallelism = 1). So Neo4jContainerSupport.clearDatabase stays safe: a wipe
-    // can only hit the database of its own fork. Each fork costs its own heap (maxHeapSize above) plus the
-    // Neo4j page cache and its own Spring contexts: keep the count low on CI runners.
-    // Override with env var: AGENTOS_TEST_FORKS
-    maxParallelForks =
-        providers
-            .environmentVariable("AGENTOS_TEST_FORKS")
-            .map(String::toInt)
-            .getOrElse(4)
-            .coerceAtLeast(1)
-    // The forks must not share files on disk either. org.gradle.test.worker is the id Gradle gives each
-    // test JVM; Spring resolves the placeholder at runtime. System properties win over
-    // application-test.yml and application-embedded-neo4j.yml, so both profiles get the per-fork paths.
-    // The exchange root is also moved out of ~/.coday, which the tests otherwise write into.
-    systemProperty("agentos.persistence.data-dir", "build/test-neo4j-data/\${org.gradle.test.worker}/")
-    systemProperty("agentos.exchange.mount-root", "build/test-exchange/\${org.gradle.test.worker}/")
     // Disable JVM fast-throw optimisation so MockK can read the ClassCastException
     // message and auto-hint the correct type for mocked calls.
     jvmArgs("-XX:-OmitStackTraceInFastThrow")

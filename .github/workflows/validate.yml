@@ -10,7 +10,6 @@ on:
 
 env:
   NX_MAX_WORKERS: 4
-  AGENTOS_TEST_FORKS: 4
 
 defaults:
   run:
