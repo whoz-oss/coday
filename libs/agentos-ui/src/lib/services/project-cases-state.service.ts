@@ -131,7 +131,7 @@ export class ProjectCasesStateService {
   }
 
   private source(place: CasePlace): Observable<Case[]> {
-    if (place.projectId) return this.projectApi.listCases(place.projectId)
+    if (place.projectId !== null) return this.projectApi.listCases(place.projectId)
     return place.mode === 'all'
       ? this.caseController.listByParentCase(place.namespaceId)
       : this.caseController.listMineByParentCase(place.namespaceId)
