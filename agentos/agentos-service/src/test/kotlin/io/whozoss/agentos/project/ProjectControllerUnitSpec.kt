@@ -8,6 +8,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.Action
@@ -75,7 +76,8 @@ class ProjectControllerUnitSpec :
                     }
                 }
             val deletion = mockk<ProjectDeletionService>(relaxed = true)
-            val controller = ProjectController(projects, policy, namespaces, users, permissions, favorites, deletion)
+            val memories = mockk<MemoryFileProvisioner>(relaxed = true)
+            val controller = ProjectController(projects, policy, namespaces, users, permissions, favorites, deletion, memories)
         }
 
         "creating a project makes the creator its ADMIN" {
@@ -330,6 +332,23 @@ class ProjectControllerUnitSpec :
             val failure = runCatching { f.controller.archive(UUID.randomUUID()) }.exceptionOrNull()
 
             (failure is ResourceNotFoundException) shouldBe true
+        }
+
+        "creating a project creates its memory file, after the creator is made its ADMIN" {
+            val f = Fixture()
+
+            val created = f.controller.create(ProjectCreateRequest(namespace.id, "Alpha"))
+
+            verify(exactly = 1) { f.memories.ensureProjectMemory(namespace.id, created.id) }
+        }
+
+        "a project whose creator could not be made ADMIN has no memory file created" {
+            val f = Fixture()
+            every { f.permissions.grantPermission(any(), any(), any(), any()) } throws IllegalStateException("Neo4j unavailable")
+
+            runCatching { f.controller.create(ProjectCreateRequest(namespace.id, "Alpha")) }
+
+            verify(exactly = 0) { f.memories.ensureProjectMemory(any(), any()) }
         }
 
         "a project that has just been created is not archived" {

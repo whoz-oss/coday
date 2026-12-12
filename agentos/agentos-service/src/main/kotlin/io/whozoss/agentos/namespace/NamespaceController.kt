@@ -4,6 +4,7 @@ import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
 import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.FavoriteService
@@ -54,6 +55,8 @@ class NamespaceController(
     private val userService: UserService,
     private val permissionService: PermissionService,
     private val favoriteService: FavoriteService,
+    /** Creates the empty memory file of a new namespace. Optional: a controller built without it creates none. */
+    private val memoryFileProvisioner: MemoryFileProvisioner? = null,
 ) : NamespaceApi {
     private val crud =
         EntityCrudDelegate<NamespaceDto>(
@@ -177,6 +180,8 @@ class NamespaceController(
         }.onFailure { e ->
             logger.warn(e) { "Auto-ADMIN grant failed for namespace $namespaceId — super-admin bypass still applies" }
         }
+        // Best effort, never blocks: a namespace without its memory file is a normal state.
+        memoryFileProvisioner?.ensureNamespaceMemory(namespaceId)
         return created
     }
 

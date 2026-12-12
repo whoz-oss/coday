@@ -13,6 +13,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
@@ -36,6 +37,7 @@ import java.util.UUID
 @AutoConfigureMockMvc
 @ActiveProfiles("test", "embedded-neo4j")
 @Import(EmbeddedNeo4jTestConfiguration::class)
+@TestPropertySource(properties = ["agentos.exchange.mount-root=build/test-exchange-projects"])
 class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
     @Autowired lateinit var mockMvc: MockMvc
 
@@ -60,6 +62,27 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(jsonPath("$.role").value("ADMIN"))
                 .andExpect(jsonPath("$.canAdminister").value(true))
                 .andExpect(jsonPath("$.canContribute").value(true))
+        }
+
+        "POST /api/projects creates an empty MEMORY.md at the root of the project files" {
+            val ns = newNamespace("project-memory-ns")
+            val id = createProject(ns, "Remembering")
+
+            mockMvc.perform(get("/api/projects/$id/files/content").param("path", "MEMORY.md"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.content").value(""))
+                .andExpect(jsonPath("$.size").value(0))
+        }
+
+        "POST /api/projects gives each project its own memory file" {
+            val ns = newNamespace("project-memory-own-ns")
+            val first = createProject(ns, "First")
+            val second = createProject(ns, "Second")
+
+            mockMvc.perform(get("/api/projects/$first/files/content").param("path", "MEMORY.md")).andExpect(status().isOk)
+            mockMvc.perform(get("/api/projects/$second/files/content").param("path", "MEMORY.md")).andExpect(status().isOk)
+            // Not in the namespace files: the project memory is the project's.
+            mockMvc.perform(get("/api/namespaces/$ns/files/content").param("path", "MEMORY.md")).andExpect(status().isNotFound)
         }
 
         "POST /api/projects trims the name and drops a blank description" {

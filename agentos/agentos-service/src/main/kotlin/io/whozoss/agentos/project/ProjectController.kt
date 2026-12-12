@@ -2,6 +2,7 @@ package io.whozoss.agentos.project
 
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.membership.findGuests
+import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
@@ -60,6 +61,8 @@ class ProjectController(
     private val permissionService: PermissionService,
     private val favoriteService: FavoriteService,
     private val projectDeletionService: ProjectDeletionService,
+    /** Creates the empty memory file of a new project. Optional: a controller built without it creates none. */
+    private val memoryFileProvisioner: MemoryFileProvisioner? = null,
 ) {
     @GetMapping
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
@@ -243,6 +246,8 @@ class ProjectController(
             throw e
         }
         logger.info { "User ${caller.id} created project ${project.id} in namespace ${project.namespaceId}" }
+        // Best effort, never blocks: a project without its memory file is a normal state.
+        memoryFileProvisioner?.ensureProjectMemory(project.namespaceId, project.id)
         return toDto(project, caller.id, favorite = false)
     }
 
