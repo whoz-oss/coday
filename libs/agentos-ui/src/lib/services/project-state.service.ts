@@ -6,6 +6,7 @@ import {
   type CaseWithProject,
   type Project,
   type ProjectCreateRequest,
+  type ProjectDeletionPreview,
   type ProjectListItem,
   type ProjectVisibility,
 } from '@whoz-oss/agentos-api-client'
@@ -220,5 +221,89 @@ export class ProjectStateService {
   refresh(): void {
     if (this.currentNamespaceId) this.loadProjects(this.currentNamespaceId)
     this.refreshSelected()
+  }
+
+  /**
+   * Stars or unstars a project for the caller. Optimistic: the star shows at once in the tree, the bar and the project in
+   * view, and every one of them is put back when the server refuses. Returns the request so that a caller can follow it.
+   */
+  setFavorite(projectId: string, favorite: boolean): Observable<unknown> {
+    const previous = this.flagOf(projectId, 'favorite')
+    this.patch(projectId, { favorite })
+    return (favorite ? this.api.star(projectId) : this.api.unstar(projectId)).pipe(
+      tap({
+        error: (err) => {
+          console.error(`[ProjectState] Failed to ${favorite ? 'star' : 'unstar'} project ${projectId}:`, err)
+          this.patch(projectId, { favorite: previous })
+        },
+      })
+    )
+  }
+
+  /**
+   * Archives or unarchives a project. Optimistic like [setFavorite]: the project moves to the Archives (or back) at once,
+   * and returns to where it was when the server refuses. The project the server sends back replaces the local one, which
+   * is how the rights the caller has on it stay the server's.
+   */
+  setArchived(projectId: string, archived: boolean): Observable<Project> {
+    const previous = this.flagOf(projectId, 'archived')
+    this.patch(projectId, { archived })
+    return (archived ? this.api.archive(projectId) : this.api.unarchive(projectId)).pipe(
+      tap({
+        next: (updated) => {
+          if (this.selectedProjectId() === projectId) this.selectedProject.set(updated)
+        },
+        error: (err) => {
+          console.error(`[ProjectState] Failed to ${archived ? 'archive' : 'unarchive'} project ${projectId}:`, err)
+          this.patch(projectId, { archived: previous })
+        },
+      })
+    )
+  }
+
+  /** What deleting a project would remove, to show before the caller confirms. Changes nothing. */
+  deletionPreview(projectId: string): Observable<ProjectDeletionPreview> {
+    return this.api.deletionPreview(projectId)
+  }
+
+  /**
+   * Deletes a project. On success it is gone from the lists of the namespace and of the caller, and when it was the one in
+   * view the selection is cleared (the host then leaves its page). Refused with 409 while a case of it runs: the error is
+   * for the caller to show, nothing local changes.
+   */
+  delete(projectId: string): Observable<void> {
+    return this.api.delete(projectId).pipe(
+      tap(() => {
+        this.projects.update((list) => list.filter((project) => project.id !== projectId))
+        this.myProjects.update((list) => list.filter((project) => project.id !== projectId))
+        if (this.selectedProjectId() === projectId) {
+          this.selectedProjectId.set(null)
+          this.selectedProject.set(null)
+          this.selectedMembers.set([])
+          this.selectRequest++
+          this.membersRequest++
+        }
+        // The server list is the truth: an activity order or a count may have moved with the cases that went.
+        if (this.currentNamespaceId) this.loadProjects(this.currentNamespaceId)
+        this.loadMine()
+      })
+    )
+  }
+
+  private flagOf(projectId: string, flag: 'favorite' | 'archived'): boolean {
+    return (
+      this.projects().find((project) => project.id === projectId)?.[flag] ??
+      this.myProjects().find((project) => project.id === projectId)?.[flag] ??
+      (this.selectedProjectId() === projectId ? this.selectedProject()?.[flag] : undefined) ??
+      false
+    )
+  }
+
+  /** Sets a flag of a project everywhere the state holds it: the namespace list, the caller's own list, the one in view. */
+  private patch(projectId: string, change: { favorite?: boolean; archived?: boolean }): void {
+    this.projects.update((list) => list.map((project) => (project.id === projectId ? { ...project, ...change } : project)))
+    this.myProjects.update((list) => list.map((project) => (project.id === projectId ? { ...project, ...change } : project)))
+    const selected = this.selectedProject()
+    if (selected?.id === projectId) this.selectedProject.set({ ...selected, ...change })
   }
 }
