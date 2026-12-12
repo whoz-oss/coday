@@ -19,6 +19,16 @@ interface ProjectService : EntityService<Project, UUID> {
     /** The non-removed projects [userId] holds a direct relation on, whatever their namespace. */
     fun findWithDirectRelation(userId: UUID): Map<UUID, PermissionRelation>
 
+    /**
+     * Archives ([archived] true) or unarchives the project, on behalf of [callerId]. Idempotent: a project already in the
+     * requested state is returned untouched, so its original archive date and author are kept. 404 when it does not exist.
+     */
+    fun setArchived(
+        id: UUID,
+        archived: Boolean,
+        callerId: UUID,
+    ): Project
+
     companion object {
         const val MAX_NAME_LENGTH = 100
         const val MAX_DESCRIPTION_LENGTH = 1000

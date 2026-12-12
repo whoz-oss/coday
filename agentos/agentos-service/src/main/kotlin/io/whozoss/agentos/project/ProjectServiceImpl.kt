@@ -7,6 +7,7 @@ import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.PermissionRelation
 import mu.KLogging
 import org.springframework.stereotype.Service
+import java.time.Instant
 import java.util.UUID
 
 @Service
@@ -43,6 +44,25 @@ class ProjectServiceImpl(
         projectRepository.findWithDirectRelation(userId)
 
     override fun delete(id: UUID): Boolean = projectRepository.delete(id)
+
+    override fun setArchived(
+        id: UUID,
+        archived: Boolean,
+        callerId: UUID,
+    ): Project {
+        val project = findById(id) ?: throw ResourceNotFoundException("Project not found: $id")
+        return when {
+            project.archived == archived -> project
+            archived ->
+                projectRepository
+                    .save(project.copy(archivedAt = Instant.now(), archivedBy = callerId.toString()))
+                    .also { logger.info { "User $callerId archived project ${it.id}" } }
+            else ->
+                projectRepository
+                    .save(project.copy(archivedAt = null, archivedBy = null))
+                    .also { logger.info { "User $callerId unarchived project ${it.id}" } }
+        }
+    }
 
     override fun deleteByParent(parentId: UUID): Int = projectRepository.deleteByParent(parentId)
 

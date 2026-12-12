@@ -341,6 +341,77 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // POST /api/projects/{id}/archive and /unarchive
+        // -------------------------------------------------------------------------
+
+        "a new project is not archived" {
+            val id = createProject(newNamespace("project-archive-default-ns"), "Active")
+
+            mockMvc.perform(get("/api/projects/$id")).andExpect(jsonPath("$.archived").value(false))
+        }
+
+        "POST /api/projects/{id}/archive archives the project, and it stays in the listing flagged as archived" {
+            val ns = newNamespace("project-archive-ns")
+            val old = createProject(ns, "Old")
+            createProject(ns, "Current")
+
+            mockMvc.perform(post("/api/projects/$old/archive"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.archived").value(true))
+
+            mockMvc.perform(get("/api/projects/$old")).andExpect(jsonPath("$.archived").value(true))
+            mockMvc.perform(get("/api/projects").param("namespaceId", ns.toString()))
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[?(@.name == 'Old')].archived").value(true))
+                .andExpect(jsonPath("$[?(@.name == 'Current')].archived").value(false))
+            val mine = mockMvc.perform(get("/api/projects/mine")).andReturn().response.contentAsString
+            Regex("\"id\"\\s*:\\s*\"$old\"[^}]*\"archived\"\\s*:\\s*true").containsMatchIn(mine) shouldBe true
+        }
+
+        "POST /api/projects/{id}/unarchive brings the project back" {
+            val id = createProject(newNamespace("project-unarchive-ns"), "Back")
+            mockMvc.perform(post("/api/projects/$id/archive")).andExpect(status().isOk)
+
+            mockMvc.perform(post("/api/projects/$id/unarchive"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.archived").value(false))
+
+            mockMvc.perform(get("/api/projects/$id")).andExpect(jsonPath("$.archived").value(false))
+        }
+
+        "archive and unarchive are idempotent" {
+            val id = createProject(newNamespace("project-archive-twice-ns"), "Twice")
+
+            mockMvc.perform(post("/api/projects/$id/unarchive")).andExpect(status().isOk)
+            mockMvc.perform(post("/api/projects/$id/archive")).andExpect(status().isOk)
+            mockMvc.perform(post("/api/projects/$id/archive"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.archived").value(true))
+        }
+
+        "an archived project keeps its name taken, and still accepts an update" {
+            val ns = newNamespace("project-archive-name-ns")
+            val id = createProject(ns, "Kept")
+            mockMvc.perform(post("/api/projects/$id/archive")).andExpect(status().isOk)
+
+            mockMvc.perform(postProject(ns, "kept", null)).andExpect(status().isConflict)
+            mockMvc.perform(
+                put("/api/projects/$id")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"name":"Kept","description":"still editable"}"""),
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.archived").value(true))
+        }
+
+        "archive and unarchive return 404 for an unknown project" {
+            val unknown = UUID.randomUUID()
+
+            mockMvc.perform(post("/api/projects/$unknown/archive")).andExpect(status().isNotFound)
+            mockMvc.perform(post("/api/projects/$unknown/unarchive")).andExpect(status().isNotFound)
+        }
+
+        // -------------------------------------------------------------------------
         // /api/projects/{id}/members
         // -------------------------------------------------------------------------
 

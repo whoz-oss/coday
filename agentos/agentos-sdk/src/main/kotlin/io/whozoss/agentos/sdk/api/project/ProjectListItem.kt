@@ -30,4 +30,9 @@ data class ProjectListItem(
         requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
     val favorite: Boolean = false,
+    @field:Schema(
+        description = "True when the project is archived: it is listed under Archives and keeps working.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val archived: Boolean = false,
 )

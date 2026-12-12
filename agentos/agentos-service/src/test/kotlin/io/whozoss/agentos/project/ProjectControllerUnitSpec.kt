@@ -287,4 +287,52 @@ class ProjectControllerUnitSpec :
 
             f.controller.create(ProjectCreateRequest(namespace.id, "Fresh")).favorite shouldBe false
         }
+
+        "archiving a project flags it in the listing, in mine and on the project itself, and unarchiving clears it" {
+            val f = Fixture()
+            val old = f.projects.create(Project(namespaceId = namespace.id, name = "Old"))
+            val current = f.projects.create(Project(namespaceId = namespace.id, name = "Current"))
+            f.repository.relations[caller.id] = mutableMapOf(old.id to PermissionRelation.ADMIN, current.id to PermissionRelation.ADMIN)
+
+            f.controller.archive(old.id).archived shouldBe true
+
+            f.controller.listByNamespace(namespace.id).associate { it.id to it.archived } shouldBe mapOf(old.id to true, current.id to false)
+            f.controller.listMine().associate { it.id to it.archived } shouldBe mapOf(old.id to true, current.id to false)
+            f.controller.getById(old.id).archived shouldBe true
+
+            f.controller.unarchive(old.id).archived shouldBe false
+            f.controller.getById(old.id).archived shouldBe false
+        }
+
+        "an archived project stays in the listing: the client groups it" {
+            val f = Fixture()
+            f.administersNamespace = true
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Old"))
+            f.controller.archive(project.id)
+
+            f.controller.listByNamespace(namespace.id).map { it.id } shouldBe listOf(project.id)
+        }
+
+        "archiving twice, or unarchiving an active project, is accepted" {
+            val f = Fixture()
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Alpha"))
+
+            f.controller.unarchive(project.id).archived shouldBe false
+            f.controller.archive(project.id).archived shouldBe true
+            f.controller.archive(project.id).archived shouldBe true
+        }
+
+        "archiving a project that does not exist is a 404" {
+            val f = Fixture()
+
+            val failure = runCatching { f.controller.archive(UUID.randomUUID()) }.exceptionOrNull()
+
+            (failure is ResourceNotFoundException) shouldBe true
+        }
+
+        "a project that has just been created is not archived" {
+            val f = Fixture()
+
+            f.controller.create(ProjectCreateRequest(namespace.id, "Fresh")).archived shouldBe false
+        }
     })

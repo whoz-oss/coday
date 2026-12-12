@@ -42,6 +42,8 @@ import java.util.UUID
  * - one project, update: Project READ / WRITE; READ answers 404 (`@HideOnAccessDenied`) to a user with no relation.
  * - create: Namespace READ. The creator becomes ADMIN of the project.
  * - star, unstar: Project READ. A favorite is the caller's own flag, never shared.
+ * - archive, unarchive: Project WRITE (project admin, namespace admin, super-admin). It only changes where the project
+ *   is listed.
  *
  * Not an implementation of any SDK `*Api` interface: external consumers implement those as Feign clients, and a new
  * abstract method would break them.
@@ -80,6 +82,7 @@ class ProjectController(
                     role = effectiveRole(administersNamespace, relation),
                     accessible = administersNamespace || relation != null,
                     favorite = project.id.toString() in favorites,
+                    archived = project.archived,
                 )
             }
     }
@@ -112,6 +115,7 @@ class ProjectController(
                     role = direct.getValue(project.id).name,
                     guest = project.namespaceId in guestNamespaceIds,
                     favorite = project.id.toString() in favorites,
+                    archived = project.archived,
                 )
             }
     }
@@ -140,6 +144,33 @@ class ProjectController(
     fun unstar(
         @PathVariable id: UUID,
     ) = setFavorite(id, favorite = false)
+
+    /**
+     * POST /api/projects/{id}/archive: moves the project to the Archives. Project WRITE, like editing it. The project keeps
+     * working (cases, files, members, agents) and its name stays taken. Idempotent.
+     */
+    @PostMapping("/{id}/archive")
+    @PreAuthorize("hasPermission(#id, 'Project', 'WRITE')")
+    @HideOnAccessDenied
+    fun archive(
+        @PathVariable id: UUID,
+    ): ProjectDto = setArchived(id, archived = true)
+
+    /** POST /api/projects/{id}/unarchive: brings the project back to the main list. Project WRITE. Idempotent. */
+    @PostMapping("/{id}/unarchive")
+    @PreAuthorize("hasPermission(#id, 'Project', 'WRITE')")
+    @HideOnAccessDenied
+    fun unarchive(
+        @PathVariable id: UUID,
+    ): ProjectDto = setArchived(id, archived = false)
+
+    private fun setArchived(
+        id: UUID,
+        archived: Boolean,
+    ): ProjectDto {
+        val caller = userService.getCurrentUser()
+        return toDto(projectService.setArchived(id, archived, caller.id), caller.id)
+    }
 
     /**
      * The right to star a project is the right to read it (`@PreAuthorize` above), so the favorite store only needs both
@@ -236,6 +267,7 @@ class ProjectController(
             canContribute = canRead && !guest,
             canAdminister = canAdminister,
             favorite = favorite,
+            archived = project.archived,
         )
     }
 
