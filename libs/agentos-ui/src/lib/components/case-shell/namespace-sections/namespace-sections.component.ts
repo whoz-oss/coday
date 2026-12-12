@@ -95,8 +95,6 @@ export class NamespaceSectionsComponent {
   readonly projectNodeOverrides = input<Readonly<Record<string, boolean>>>({})
   /** The project in view, null at namespace level. */
   readonly selectedProjectId = input<string | null>(null)
-  /** Whether the caller can open the settings of the project in view. */
-  readonly canAdministerProject = input(false)
   /** Whether the active section shows the projects group (the caller reads the active namespace). */
   readonly showProjects = input(false)
   /** The caller reads projects but not the namespace (a guest): no "Namespace" row, no "New project". */

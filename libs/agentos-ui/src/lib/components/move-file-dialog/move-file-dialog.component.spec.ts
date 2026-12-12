@@ -37,6 +37,35 @@ describe('filePlaces', () => {
     expect(places.map((p) => `${p.scope}:${p.ownerId}`)).toEqual([`NAMESPACE:${NS}`, 'PROJECT:p2'])
   })
 
+  it('never offers an archived project as a destination, from the namespace files or from another project', () => {
+    const withArchived = [...projects, { id: 'p4', name: 'Old', accessible: true, archived: true }]
+    const ids = (from: FilePlace) =>
+      filePlaces({
+        namespaceId: NS,
+        namespaceName: 'Acme',
+        projects: withArchived,
+        from,
+        isNamespaceAdmin: true,
+        administeredProjectIds: new Set(),
+      }).map((p) => p.ownerId)
+
+    expect(ids(place('NAMESPACE', NS))).toEqual(['p1', 'p2'])
+    expect(ids(place('PROJECT', 'p1'))).toEqual([NS, 'p2'])
+  })
+
+  it('still moves a file out of an archived project, which is only left out as a destination', () => {
+    const places = filePlaces({
+      namespaceId: NS,
+      namespaceName: 'Acme',
+      projects: [{ id: 'p4', name: 'Old', accessible: true, archived: true }, ...projects],
+      from: place('PROJECT', 'p4'),
+      isNamespaceAdmin: true,
+      administeredProjectIds: new Set(),
+    })
+
+    expect(places.map((p) => p.ownerId)).toEqual([NS, 'p1', 'p2'])
+  })
+
   it('offers a namespace admin every open project from the namespace files, never the place it is in', () => {
     const places = filePlaces({
       ...base,

@@ -17,13 +17,13 @@ interface FavoriteService {
      *
      * Requires the user to hold a direct `[:ADMIN]` or `[:MEMBER]` relation on the
      * entity for a case — favoriting is not allowed via transitive (namespace-level) access only.
-     * A namespace only needs to exist: its caller is authorized by `@PreAuthorize` (READ), which also
-     * covers a super-admin who holds no direct edge.
+     * A namespace or a project only needs to exist: its caller is authorized by `@PreAuthorize` (READ), which
+     * also covers a super-admin or a namespace admin who holds no direct edge.
      *
      * @return for a case, true if the user has a direct `[:ADMIN]` or `[:MEMBER]` edge on the entity
      *   (the favorite flag was set or cleared as requested); false if they have no direct
-     *   permission edge (no-op). For a namespace, true if the user and the active namespace exist,
-     *   false otherwise (no-op). Callers may reject the request on false.
+     *   permission edge (no-op). For a namespace or a project, true if the user and the active
+     *   namespace or project exist, false otherwise (no-op). Callers may reject the request on false.
      *   Note: for `favorite=false`, returns true even when the entity was not previously
      *   favorited — the guard only checks for the permission edge (or the nodes).
      */
@@ -39,8 +39,8 @@ interface FavoriteService {
 
     /**
      * Ids of the entities of [entityType] the user starred. Empty when there is none or when the type is
-     * unsupported. For cases it is the favorited subset of [listDirectRelations]; for namespaces it is read
-     * from the user's `[:WATCHES]` edges, with no direct permission relation required.
+     * unsupported. For cases it is the favorited subset of [listDirectRelations]; for namespaces and projects it
+     * is read from the user's `[:WATCHES]` edges, with no direct permission relation required.
      */
     fun listFavoriteIds(userId: String, entityType: EntityType): Set<String>
 }

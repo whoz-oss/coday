@@ -14,6 +14,7 @@ import java.util.UUID
  * case-insensitively. [version] carries optimistic locking, as on [io.whozoss.agentos.caseFlow.CaseNode].
  * [visibility] holds the name of a [ProjectVisibility]: null (a project stored before the field existed) is read as
  * PUBLIC, so no migration is needed.
+ * [archivedAt] and [archivedBy] are null for an active project, which every project stored before they existed is.
  */
 @Node("Project")
 data class ProjectNode(
@@ -24,6 +25,8 @@ data class ProjectNode(
     val nameKey: String,
     val description: String? = null,
     val visibility: String? = null,
+    val archivedAt: Instant? = null,
+    val archivedBy: String? = null,
     val created: Instant = now(),
     val createdBy: String? = null,
     val modified: Instant = now(),
@@ -47,6 +50,8 @@ data class ProjectNode(
             name = name,
             description = description,
             visibility = visibilityOf(visibility),
+            archivedAt = archivedAt,
+            archivedBy = archivedBy,
         )
 
     companion object {
@@ -65,6 +70,8 @@ data class ProjectNode(
                 nameKey = project.nameKey,
                 description = project.description,
                 visibility = project.visibility.name,
+                archivedAt = project.archivedAt,
+                archivedBy = project.archivedBy,
                 created = project.metadata.created,
                 createdBy = project.metadata.createdBy,
                 modified = project.metadata.modified,

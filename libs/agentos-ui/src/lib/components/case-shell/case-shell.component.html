@@ -59,7 +59,6 @@
     [projectNodeOverrides]="projectNodeOverrides()"
     [recentCases]="recentCases()"
     [selectedProjectId]="projectId()"
-    [canAdministerProject]="projectState.canAdminister()"
     [showProjects]="showProjects()"
     [projectOnly]="projectOnly()"
     [sharedProjects]="sharedProjects()"
@@ -129,7 +128,6 @@
     [projectNodeOverrides]="projectNodeOverrides()"
     [recentCases]="recentCases()"
     [selectedProjectId]="projectId()"
-    [canAdministerProject]="projectState.canAdminister()"
     [showProjects]="showProjects()"
     [projectOnly]="projectOnly()"
     [sharedProjects]="sharedProjects()"
@@ -201,7 +199,10 @@
         />
       }
     } @else {
-      <agentos-case-home [namespaceName]="selectedNamespace()?.name ?? null" />
+      <agentos-case-home
+        [namespaceName]="selectedNamespace()?.name ?? null"
+        (projectActionRequested)="onProjectMenu($event.projectId, $event.key)"
+      />
     }
   </main>
 
@@ -254,6 +255,14 @@
     [namespaceId]="namespaceId()"
     (created)="onProjectCreated($event)"
     (cancelled)="newProjectOpen.set(false)"
+  />
+
+  <agentos-delete-project-dialog
+    [open]="deleteProjectId() !== null"
+    [projectId]="deleteProjectId()"
+    [projectName]="deleteProjectName()"
+    (deleted)="onProjectDeleted($event)"
+    (cancelled)="deleteProjectId.set(null)"
   />
 
   <agentos-continue-case-dialog

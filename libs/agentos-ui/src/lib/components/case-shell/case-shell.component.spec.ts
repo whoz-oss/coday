@@ -41,6 +41,8 @@ function makeProjectStateStub() {
     select: jest.fn(),
     refresh: jest.fn(),
     create: jest.fn(),
+    setFavorite: jest.fn().mockReturnValue(of(undefined)),
+    setArchived: jest.fn().mockReturnValue(of({})),
   }
 }
 
@@ -2239,12 +2241,131 @@ describe('CaseShellComponent', () => {
         })
       })
 
-      it('opens the settings page of the project', () => {
+      it('opens the settings page of the project from its menu', () => {
         const component = makeComponent({ ns: NS_ID, project: P_ID })
 
-        component['onProjectAction']({ kind: 'configure', projectId: P_ID })
+        component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'settings' })
 
         expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/projects', P_ID])
+      })
+
+      it('stars a project that is not, and unstars one that is, from its menu', () => {
+        const component = makeComponent({ ns: NS_ID }, [], {
+          beforeInit: () =>
+            projectStateMock.projects.set([
+              { id: P_ID, namespaceId: NS_ID, name: 'a', accessible: true },
+              { id: 'p-2', namespaceId: NS_ID, name: 'b', accessible: true, favorite: true },
+            ]),
+        })
+
+        component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'favorite' })
+        component['onProjectAction']({ kind: 'project-menu', projectId: 'p-2', key: 'favorite' })
+
+        expect(projectStateMock.setFavorite).toHaveBeenCalledWith(P_ID, true)
+        expect(projectStateMock.setFavorite).toHaveBeenCalledWith('p-2', false)
+      })
+
+      it('archives and unarchives a project from its menu, then reloads the lists', () => {
+        const component = makeComponent({ ns: NS_ID })
+
+        component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'archive' })
+        component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'unarchive' })
+
+        expect(projectStateMock.setArchived).toHaveBeenCalledWith(P_ID, true)
+        expect(projectStateMock.setArchived).toHaveBeenCalledWith(P_ID, false)
+        expect(projectStateMock.refresh).toHaveBeenCalledTimes(2)
+      })
+
+      it('alerts the user when the archive request is refused', () => {
+        const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => undefined)
+        const component = makeComponent({ ns: NS_ID })
+        projectStateMock.setArchived.mockReturnValue(throwError(() => ({ status: 403 })))
+
+        component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'archive' })
+
+        expect(alertSpy).toHaveBeenCalled()
+      })
+
+      it('alerts the user when the star request is refused', () => {
+        const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => undefined)
+        const component = makeComponent({ ns: NS_ID })
+        projectStateMock.setFavorite.mockReturnValue(throwError(() => ({ status: 404 })))
+
+        component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'favorite' })
+
+        expect(alertSpy).toHaveBeenCalled()
+      })
+
+      it('opens the delete confirmation for the project, and navigates nowhere', () => {
+        const component = makeComponent({ ns: NS_ID })
+        routerMock.navigate.mockClear()
+
+        component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'delete' })
+
+        expect(component['deleteProjectId']()).toBe(P_ID)
+        expect(routerMock.navigate).not.toHaveBeenCalled()
+      })
+
+      it('names the project the delete dialog is open for, from the list, whichever list holds it', () => {
+        const component = makeComponent({ ns: NS_ID }, [], {
+          beforeInit: () =>
+            projectStateMock.projects.set([{ id: P_ID, namespaceId: NS_ID, name: 'Alpha', accessible: true }]),
+        })
+        expect(component['deleteProjectName']()).toBe('')
+
+        component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'delete' })
+
+        expect(component['deleteProjectName']()).toBe('Alpha')
+      })
+
+      it('leaves the project page when the project in view was deleted, and stops holding its cases', () => {
+        const component = makeComponent({ ns: NS_ID, project: P_ID })
+        component['deleteProjectId'].set(P_ID)
+        routerMock.navigate.mockClear()
+
+        component['onProjectDeleted'](P_ID)
+
+        expect(component['deleteProjectId']()).toBeNull()
+        expect(projectCasesMock.release).toHaveBeenCalledWith(`project:${P_ID}`)
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: NS_ID },
+          replaceUrl: true,
+        })
+      })
+
+      it('stays where it is when another project than the one in view was deleted', () => {
+        const component = makeComponent({ ns: NS_ID, project: P_ID })
+        component['deleteProjectId'].set('p-2')
+        routerMock.navigate.mockClear()
+
+        component['onProjectDeleted']('p-2')
+
+        expect(component['deleteProjectId']()).toBeNull()
+        expect(projectCasesMock.release).toHaveBeenCalledWith('project:p-2')
+        expect(routerMock.navigate).not.toHaveBeenCalled()
+      })
+
+      it('copies the link of the project', async () => {
+        const writeText = jest.fn().mockResolvedValue(undefined)
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+        const component = makeComponent({ ns: NS_ID })
+
+        component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'copyLink' })
+        await Promise.resolve()
+
+        expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`/agentos/home?ns=${NS_ID}&project=${P_ID}`))
+      })
+
+      it('keeps the mobile drawer open for the entries that change a project in place, and closes it for the others', () => {
+        const component = makeComponent({ ns: NS_ID })
+
+        for (const key of ['favorite', 'archive', 'unarchive', 'copyLink'] as const) {
+          component['mobileDrawerOpen'].set(true)
+          component['onMobileProjectAction']({ kind: 'project-menu', projectId: P_ID, key })
+          expect(component['mobileDrawerOpen']()).toBe(true)
+        }
+        component['onMobileProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'settings' })
+        expect(component['mobileDrawerOpen']()).toBe(false)
       })
 
       it('opens a case of a project node in its project, whatever place is in view', () => {

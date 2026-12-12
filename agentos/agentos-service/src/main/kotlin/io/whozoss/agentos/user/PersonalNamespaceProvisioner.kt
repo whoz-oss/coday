@@ -3,6 +3,7 @@ package io.whozoss.agentos.user
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.codayAgent.CodayAgentSeeder
 import io.whozoss.agentos.exception.ConflictException
+import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.EntityType
@@ -110,6 +111,8 @@ class PersonalNamespaceProvisioner(
     private val searcherAgentSeeder: SearcherAgentSeeder,
     private val userService: UserService,
     transactionManager: PlatformTransactionManager,
+    /** Creates the empty memory file of a new personal namespace. Optional: built without it, none is created. */
+    private val memoryFileProvisioner: MemoryFileProvisioner? = null,
 ) {
     private val transaction =
         TransactionTemplate(transactionManager).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }
@@ -232,16 +235,19 @@ class PersonalNamespaceProvisioner(
         val key = namespaceExternalId(externalId)
         return namespaceService.findByExternalId(key)
             ?: try {
-                creation.execute {
-                    namespaceService.create(
-                        Namespace(
-                            metadata = EntityMetadata(id = UUID.randomUUID()),
-                            name = namespaceName(externalId),
-                            description = "Personal space of $externalId",
-                            externalId = key,
-                        ),
-                    )
-                }!!
+                creation
+                    .execute {
+                        namespaceService.create(
+                            Namespace(
+                                metadata = EntityMetadata(id = UUID.randomUUID()),
+                                name = namespaceName(externalId),
+                                description = "Personal space of $externalId",
+                                externalId = key,
+                            ),
+                        )
+                    }!!
+                    // Only the creator writes it: the namespace that was found, or won a race, has its own.
+                    .also { memoryFileProvisioner?.ensureNamespaceMemory(it.id) }
             } catch (e: ConflictException) {
                 // Created concurrently by another instance: the unique externalId did its job. The creation
                 // transaction is rolled back by now and unusable, so the winner's namespace is read here, outside it.

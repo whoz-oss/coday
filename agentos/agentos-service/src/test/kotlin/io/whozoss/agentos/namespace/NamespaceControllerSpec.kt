@@ -12,6 +12,7 @@ import io.mockk.verify
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.permissions.FavoriteService
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
@@ -354,6 +355,31 @@ class NamespaceControllerSpec : StringSpec({
 
         controller.create(r).id shouldBe savedEntity.id
         verify(exactly = 1) { namespaceService.create(any()) }
+    }
+
+    "create creates the empty memory file of the new namespace" {
+        val memories = mockk<MemoryFileProvisioner>(relaxed = true)
+        val withMemories = NamespaceController(namespaceService, userService, permissionService, favoriteService, memories)
+        val savedEntity = ns(name = "new-namespace")
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.create(any()) } returns savedEntity
+        every { permissionService.grantPermission(any(), any(), any(), any()) } just Runs
+
+        withMemories.create(resource(id = null, name = "new-namespace")).id shouldBe savedEntity.id
+
+        verify(exactly = 1) { memories.ensureNamespaceMemory(savedEntity.id) }
+    }
+
+    "create still succeeds when the memory file cannot be created" {
+        val memories = mockk<MemoryFileProvisioner>()
+        every { memories.ensureNamespaceMemory(any()) } returns false
+        val withMemories = NamespaceController(namespaceService, userService, permissionService, favoriteService, memories)
+        val savedEntity = ns(name = "new-namespace")
+        every { userService.getCurrentUser() } returns superAdmin
+        every { namespaceService.create(any()) } returns savedEntity
+        every { permissionService.grantPermission(any(), any(), any(), any()) } just Runs
+
+        withMemories.create(resource(id = null, name = "new-namespace")).id shouldBe savedEntity.id
     }
 
     // -------------------------------------------------------------------------

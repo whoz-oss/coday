@@ -244,9 +244,10 @@ class Neo4jPersistenceConfiguration {
     fun neo4jFavoriteRepository(
         caseNodeNeo4jRepository: CaseNodeNeo4jRepository,
         namespaceNodeNeo4jRepository: NamespaceNodeNeo4jRepository,
+        projectNodeNeo4jRepository: ProjectNodeNeo4jRepository,
     ): FavoriteRepository {
         logger.info { "[Persistence] Neo4jFavoriteRepository active" }
-        return Neo4jFavoriteRepository(caseNodeNeo4jRepository, namespaceNodeNeo4jRepository)
+        return Neo4jFavoriteRepository(caseNodeNeo4jRepository, namespaceNodeNeo4jRepository, projectNodeNeo4jRepository)
     }
 
     /**

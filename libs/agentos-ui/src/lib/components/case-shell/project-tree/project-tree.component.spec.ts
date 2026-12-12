@@ -194,15 +194,10 @@ describe('ProjectTreeComponent', () => {
       expect(rows()[1].getAttribute('aria-current')).toBe('true')
     })
 
-    it('offers the settings gear on the project in view, for an admin only', () => {
-      render({ projects: [item('a')], selectedProjectId: 'a', canAdministerSelected: false })
+    it('has no settings gear any more: the settings are an entry of the menu of the project', () => {
+      render({ projects: [item('a', true, { role: 'ADMIN' })], selectedProjectId: 'a' })
+
       expect(host().querySelector('.project-tree__gear')).toBeNull()
-
-      fixture.componentRef.setInput('canAdministerSelected', true)
-      fixture.detectChanges()
-      ;(host().querySelector('.project-tree__gear') as HTMLButtonElement).click()
-
-      expect(actions).toEqual([{ kind: 'configure', projectId: 'a' }])
     })
 
     it('offers New project to a namespace member, and hides it otherwise', () => {
@@ -224,6 +219,177 @@ describe('ProjectTreeComponent', () => {
       ;(host().querySelector('.case-tree-node__select') as HTMLButtonElement).click()
 
       expect(actions).toEqual([{ kind: 'select-case', projectId: 'p-1', caseId: 'c-1' }])
+    })
+  })
+
+  describe('favorites', () => {
+    it('pins the starred projects at the top, sorted by name, ahead of the more active ones', () => {
+      render({
+        projects: [
+          item('busy', true, { lastActivityAt: '2026-12-10T10:00:00Z' }),
+          item('zulu', true, { favorite: true }),
+          item('alpha', true, { favorite: true }),
+          item('quiet'),
+        ],
+      })
+
+      expect(names()).toEqual(['alpha', 'zulu', 'busy', 'quiet'])
+    })
+
+    it('marks a starred project with a star, and says so to screen readers', () => {
+      render({ projects: [item('a', true, { favorite: true }), item('b')] })
+
+      expect(rows()[0].querySelector('.project-tree__star')).not.toBeNull()
+      expect(rows()[0].textContent).toContain('favorite')
+      expect(rows()[1].querySelector('.project-tree__star')).toBeNull()
+    })
+  })
+
+  describe('archives', () => {
+    const archivesToggle = () => host().querySelector<HTMLButtonElement>('.project-tree__archives-toggle')
+    const archivedRows = () =>
+      Array.from(host().querySelectorAll('.project-tree__nodes--archived .project-tree__name')).map((node) =>
+        node.textContent?.trim()
+      )
+
+    it('has no Archives folder when nothing is archived', () => {
+      render({ projects: [item('a')] })
+
+      expect(archivesToggle()).toBeNull()
+    })
+
+    it('takes an archived project out of the tree and puts it under a folded Archives folder with its count', () => {
+      render({ projects: [item('a'), item('old', true, { archived: true }), item('older', true, { archived: true })] })
+
+      expect(names()).toEqual(['a'])
+      expect(archivesToggle()?.textContent).toContain('Archives')
+      expect(archivesToggle()?.querySelector('.project-tree__count')?.textContent?.trim()).toBe('2')
+      expect(archivesToggle()?.getAttribute('aria-expanded')).toBe('false')
+      expect(archivedRows()).toEqual([])
+    })
+
+    it('opens on a click, lists the archived projects by name, and folds on another', () => {
+      render({ projects: [item('b', true, { archived: true }), item('a', true, { archived: true })] })
+
+      archivesToggle()?.click()
+      fixture.detectChanges()
+      expect(archivesToggle()?.getAttribute('aria-expanded')).toBe('true')
+      expect(archivedRows()).toEqual(['a', 'b'])
+
+      archivesToggle()?.click()
+      fixture.detectChanges()
+      expect(archivedRows()).toEqual([])
+    })
+
+    it('opens by itself when the project in view is archived', () => {
+      render({ projects: [item('a'), item('old', true, { archived: true })], selectedProjectId: 'old' })
+
+      expect(archivesToggle()?.getAttribute('aria-expanded')).toBe('true')
+      expect(archivedRows()).toEqual(['old'])
+    })
+
+    it('stays folded when the project in view is not archived', () => {
+      render({ projects: [item('a'), item('old', true, { archived: true })], selectedProjectId: 'a' })
+
+      expect(archivesToggle()?.getAttribute('aria-expanded')).toBe('false')
+    })
+
+    it('lets the user fold it even though the project in view is archived', () => {
+      render({ projects: [item('old', true, { archived: true })], selectedProjectId: 'old' })
+
+      archivesToggle()?.click()
+      fixture.detectChanges()
+
+      expect(archivedRows()).toEqual([])
+    })
+
+    it('shows a project that is both starred and archived under Archives only', () => {
+      render({ projects: [item('both', true, { favorite: true, archived: true })], selectedProjectId: 'both' })
+
+      // The project in view is archived, so Archives is open: the rows of the main list are the ones outside of it.
+      const mainList = Array.from(
+        host().querySelectorAll('.project-tree__nodes:not(.project-tree__nodes--archived) .project-tree__name')
+      )
+      expect(mainList).toEqual([])
+      expect(archivedRows()).toEqual(['both'])
+    })
+
+    it('does not say there is no project when every project is archived', () => {
+      render({ projects: [item('old', true, { archived: true })] })
+
+      expect(host().textContent).not.toContain('No project yet.')
+    })
+
+    it('opens under a search, to find what it matches', () => {
+      render({
+        projects: [item('a'), item('old billing', true, { archived: true })],
+        filterQuery: 'billing',
+      })
+
+      expect(archivedRows()).toEqual(['old billing'])
+    })
+  })
+
+  describe('the menu of a project', () => {
+    const menuOf = (index: number) => host().querySelectorAll<HTMLElement>('ds-kebab-menu')[index]
+    const menuCount = () => host().querySelectorAll('ds-kebab-menu').length
+
+    it('is offered on every project the caller can open, and on none they cannot', () => {
+      render({ projects: [item('a'), item('b'), item('secret', false)] })
+
+      expect(menuCount()).toBe(2)
+    })
+
+    it('is offered on an archived project too, which is how it is unarchived', () => {
+      render({ projects: [item('old', true, { archived: true })], selectedProjectId: 'old' })
+
+      expect(menuCount()).toBe(1)
+    })
+
+    it('names the project it acts on', () => {
+      render({ projects: [item('Roadmap')] })
+
+      expect(menuOf(0).querySelector('button')?.getAttribute('aria-label')).toBe('Actions for Roadmap')
+    })
+
+    it('reports the entry picked, with the project it belongs to', () => {
+      render({ projects: [item('a', true, { role: 'ADMIN' })] })
+      const tree = fixture.componentInstance as unknown as { onMenu(project: ProjectListItem, key: string): void }
+
+      tree.onMenu(item('a', true, { role: 'ADMIN' }), 'archive')
+      tree.onMenu(item('a', true, { role: 'ADMIN' }), 'settings')
+
+      expect(actions).toEqual([
+        { kind: 'project-menu', projectId: 'a', key: 'archive' },
+        { kind: 'project-menu', projectId: 'a', key: 'settings' },
+      ])
+    })
+
+    it('ignores a separator or any key that is not an entry', () => {
+      render({ projects: [item('a')] })
+      const tree = fixture.componentInstance as unknown as { onMenu(project: ProjectListItem, key: string): void }
+
+      tree.onMenu(item('a'), 'sep-1')
+      tree.onMenu(item('a'), 'nonsense')
+
+      expect(actions).toEqual([])
+    })
+
+    it('builds its entries from the rights of the project: an admin gets archive and delete, a member does not', () => {
+      render({ projects: [item('admin', true, { role: 'ADMIN' }), item('member', true, { role: 'MEMBER' })] })
+      const tree = fixture.componentInstance as unknown as {
+        menuItemsOf(project: ProjectListItem): { key: string }[]
+      }
+      const keysOf = (project: ProjectListItem) => tree.menuItemsOf(project).map((entry) => entry.key)
+
+      expect(keysOf(item('admin', true, { role: 'ADMIN' }))).toEqual(
+        expect.arrayContaining(['favorite', 'settings', 'copyLink', 'archive', 'delete'])
+      )
+      expect(keysOf(item('member', true, { role: 'MEMBER' }))).toEqual(
+        expect.arrayContaining(['favorite', 'settings', 'copyLink'])
+      )
+      expect(keysOf(item('member', true, { role: 'MEMBER' }))).not.toContain('archive')
+      expect(keysOf(item('member', true, { role: 'MEMBER' }))).not.toContain('delete')
     })
   })
 
