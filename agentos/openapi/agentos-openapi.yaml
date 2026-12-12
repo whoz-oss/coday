@@ -9725,6 +9725,11 @@ components:
         id:
           type: string
           format: uuid
+        lastActivityAt:
+          type: string
+          format: date-time
+          description: "Last modification of a case of the project, null when it has\
+            \ none or when the caller cannot read the project."
         name:
           type: string
         namespaceId:
