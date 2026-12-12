@@ -2,11 +2,11 @@ import { signal } from '@angular/core'
 import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testing'
 import {
   Case,
+  CumulativeUsageControllerService,
   MessageEvent,
   RunCostControllerService,
   RunCostDto,
   UsageConfigurationControllerService,
-  UsageRecordControllerService,
 } from '@whoz-oss/agentos-api-client'
 import { of, Subject, throwError } from 'rxjs'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
@@ -33,12 +33,12 @@ const parentPause = (canContinue = true): RunCostDto => ({
 })
 const ZERO_SPLIT = { input: 0, output: 0, cache: 0 }
 const totals = {
-  recordCount: 1,
   inputTokens: 100,
   outputTokens: 50,
   cacheReadTokens: 0,
   cacheWriteTokens: 0,
   totalTokens: 150,
+  liveTokens: 0,
   cost: 12,
   unknownCostCount: 0,
 }
@@ -49,7 +49,7 @@ const totals = {
  */
 describe('CaseUsageComponent', () => {
   let costs: { getRunCost: jest.Mock; continueCostRunRunCost: jest.Mock; stopCostRunRunCost: jest.Mock }
-  let usage: { aggregateByCaseTreeUsageRecord: jest.Mock }
+  let usage: { cumulativeUsage: jest.Mock }
   let agentMessageEvents: Subject<MessageEvent>
   let configuration: { getUsageConfiguration: jest.Mock }
   beforeEach(() => {
@@ -59,7 +59,7 @@ describe('CaseUsageComponent', () => {
       continueCostRunRunCost: jest.fn(),
       stopCostRunRunCost: jest.fn().mockReturnValue(of(undefined)),
     }
-    usage = { aggregateByCaseTreeUsageRecord: jest.fn().mockReturnValue(of(totals)) }
+    usage = { cumulativeUsage: jest.fn().mockReturnValue(of(totals)) }
     agentMessageEvents = new Subject<MessageEvent>()
     TestBed.configureTestingModule({
       imports: [CaseUsageComponent],
@@ -67,7 +67,7 @@ describe('CaseUsageComponent', () => {
         CaseRunCostStateService,
         { provide: UsageConfigurationControllerService, useValue: configuration },
         { provide: RunCostControllerService, useValue: costs },
-        { provide: UsageRecordControllerService, useValue: usage },
+        { provide: CumulativeUsageControllerService, useValue: usage },
         {
           provide: CaseStateService,
           useValue: {
@@ -106,7 +106,7 @@ describe('CaseUsageComponent', () => {
     tick(10000)
     expect(fixture.nativeElement.textContent).toContain('Loading usage settings')
     expect(costs.getRunCost).not.toHaveBeenCalled()
-    expect(usage.aggregateByCaseTreeUsageRecord).not.toHaveBeenCalled()
+    expect(usage.cumulativeUsage).not.toHaveBeenCalled()
     runCostState().continue(state().pausedCases[0])
     runCostState().stop()
     expect(costs.continueCostRunRunCost).not.toHaveBeenCalled()
@@ -116,10 +116,11 @@ describe('CaseUsageComponent', () => {
     settings.complete()
     fixture.detectChanges()
     expect(costs.getRunCost).toHaveBeenCalledTimes(1)
-    expect(usage.aggregateByCaseTreeUsageRecord).toHaveBeenCalledTimes(1)
+    expect(usage.cumulativeUsage).toHaveBeenCalledTimes(1)
     expect(fixture.nativeElement.textContent).toContain('12.00')
     tick(2000)
     expect(costs.getRunCost).toHaveBeenCalledTimes(2)
+    expect(usage.cumulativeUsage).toHaveBeenCalledTimes(2)
     fixture.destroy()
   }))
 
@@ -134,7 +135,7 @@ describe('CaseUsageComponent', () => {
     expect(fixture.nativeElement.textContent.trim()).toBe('')
     expect(fixture.nativeElement.querySelector('button')).toBeNull()
     expect(costs.getRunCost).not.toHaveBeenCalled()
-    expect(usage.aggregateByCaseTreeUsageRecord).not.toHaveBeenCalled()
+    expect(usage.cumulativeUsage).not.toHaveBeenCalled()
     expect(costs.continueCostRunRunCost).not.toHaveBeenCalled()
     expect(costs.stopCostRunRunCost).not.toHaveBeenCalled()
     expect(runCostState().paused()).toBe(false)
@@ -147,7 +148,7 @@ describe('CaseUsageComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Could not load usage settings')
     expect(fixture.nativeElement.textContent).not.toContain('0.00')
     expect(costs.getRunCost).not.toHaveBeenCalled()
-    expect(usage.aggregateByCaseTreeUsageRecord).not.toHaveBeenCalled()
+    expect(usage.cumulativeUsage).not.toHaveBeenCalled()
     tick(10000)
     expect(configuration.getUsageConfiguration).toHaveBeenCalledTimes(1)
     fixture.nativeElement.querySelector('button').click()
@@ -239,8 +240,53 @@ describe('CaseUsageComponent', () => {
     expect(labelsOf(fixture)).toEqual(['Cost', 'Tokens', 'Context'])
     expect(fixture.nativeElement.querySelector('details, summary')).toBeNull()
     expect(metric(fixture, 'tokens').textContent).toContain('150')
-    expect(metric(fixture, 'context').textContent?.replace(/\s+/g, ' ')).toContain('42k / 200k')
+    // The strip carries the ring only: the figures are in the tooltip, the accessible name and the popover.
+    expect(metric(fixture, 'context').textContent).not.toContain('42k / 200k')
+    expect(metric(fixture, 'context').textContent?.replace(/\s+/g, ' ').trim()).toBe('Context')
+    expect(metric(fixture, 'context').getAttribute('title')).toBe('Context used: 42,000 of 200,000 tokens (21%)')
     expect(popover(fixture)).toBeNull()
+    fixture.destroy()
+  }))
+
+  it('grows Tokens while the case runs, from the polled conversation total, with no answer event', fakeAsync(() => {
+    const fixture = render()
+    rebind(fixture, 'case-a', true)
+    tick(0)
+    fixture.detectChanges()
+    expect(metric(fixture, 'tokens').textContent).toContain('150')
+
+    usage.cumulativeUsage.mockReturnValue(of({ ...totals, totalTokens: 4_200, liveTokens: 4_050 }))
+    tick(2000)
+    fixture.detectChanges()
+    expect(metric(fixture, 'tokens').textContent).toContain('4.2k')
+    expect(metric(fixture, 'tokens').getAttribute('title')).toBe('4,200 tokens')
+    fixture.destroy()
+  }))
+
+  it('exposes the live context of an active run, and none once the run is not active', fakeAsync(() => {
+    costs.getRunCost.mockReturnValue(of({ ...state(), liveContextTokens: 50_000, liveContextWindow: 200_000 }))
+    const fixture = render()
+    expect(runCostState().liveContext()).toEqual({ usedTokens: 50_000, windowTokens: 200_000, ratio: 0.25 })
+
+    rebind(fixture, 'case-a', true)
+    costs.getRunCost.mockReturnValue(
+      of({ ...state(), liveContextTokens: 150_000, liveContextWindow: 200_000, active: true })
+    )
+    tick(2000)
+    expect(runCostState().liveContext()?.ratio).toBe(0.75)
+
+    costs.getRunCost.mockReturnValue(
+      of({ ...state(), liveContextTokens: 150_000, liveContextWindow: 200_000, active: false })
+    )
+    tick(2000)
+    expect(runCostState().liveContext()).toBeNull()
+    fixture.destroy()
+  }))
+
+  it('has no live context while the run has no figures yet', fakeAsync(() => {
+    const fixture = render()
+    expect(runCostState().run()?.active).toBe(true)
+    expect(runCostState().liveContext()).toBeNull()
     fixture.destroy()
   }))
 
@@ -351,7 +397,7 @@ describe('CaseUsageComponent', () => {
   }))
 
   it('adds the tokens read from and written to the cache into Cache', fakeAsync(() => {
-    usage.aggregateByCaseTreeUsageRecord.mockReturnValue(
+    usage.cumulativeUsage.mockReturnValue(
       of({ ...totals, cacheReadTokens: 300, cacheWriteTokens: 200, totalTokens: 650 })
     )
     const fixture = render()
@@ -429,6 +475,8 @@ describe('CaseUsageComponent', () => {
     const circumference = 2 * Math.PI * 7
 
     expect(gauge).not.toBeNull()
+    expect(gauge.getAttribute('width')).toBe('18')
+    expect(gauge.getAttribute('height')).toBe('18')
     expect(gauge.getAttribute('aria-hidden')).toBe('true')
     expect(gauge.querySelectorAll('circle').length).toBe(2)
     const fill = gauge.querySelector('.usage__gauge-fill') as SVGCircleElement
@@ -504,7 +552,7 @@ describe('CaseUsageComponent', () => {
 
   it('reads a hidden linked pause as paused without inventing parent details', fakeAsync(() => {
     costs.getRunCost.mockReturnValue(of({ ...parentPause(), cost: 2, pausedCases: [] }))
-    usage.aggregateByCaseTreeUsageRecord.mockReturnValue(of({ ...totals, cost: 2 }))
+    usage.cumulativeUsage.mockReturnValue(of({ ...totals, cost: 2 }))
     const fixture = render()
     const text = fixture.nativeElement.textContent.replace(/\s+/g, ' ')
 
@@ -519,7 +567,7 @@ describe('CaseUsageComponent', () => {
   it('refreshes once per distinct agent answer for the active case only', fakeAsync(() => {
     const fixture = render()
     costs.getRunCost.mockClear()
-    usage.aggregateByCaseTreeUsageRecord.mockClear()
+    usage.cumulativeUsage.mockClear()
 
     agentMessageEvents.next({ id: 'answer-other', caseId: 'other-case' } as MessageEvent)
     expect(costs.getRunCost).not.toHaveBeenCalled()
@@ -529,8 +577,8 @@ describe('CaseUsageComponent', () => {
     agentMessageEvents.next(answer)
     expect(costs.getRunCost).toHaveBeenCalledTimes(1)
     expect(costs.getRunCost).toHaveBeenCalledWith('case-a')
-    expect(usage.aggregateByCaseTreeUsageRecord).toHaveBeenCalledTimes(1)
-    expect(usage.aggregateByCaseTreeUsageRecord).toHaveBeenCalledWith('case-a')
+    expect(usage.cumulativeUsage).toHaveBeenCalledTimes(1)
+    expect(usage.cumulativeUsage).toHaveBeenCalledWith(['case-a'])
     fixture.destroy()
   }))
 
@@ -549,6 +597,34 @@ describe('CaseUsageComponent', () => {
     const calls = costs.getRunCost.mock.calls.length
     agentMessageEvents.next({ id: 'answer-after-destroy', caseId: 'case-b' } as MessageEvent)
     expect(costs.getRunCost).toHaveBeenCalledTimes(calls)
+  }))
+
+  it('keeps the run cost, the last total and a warning when only the total fails, then recovers', fakeAsync(() => {
+    const idle = { ...state(), paused: false, pausedCases: [], cost: 3 }
+    costs.getRunCost.mockReturnValue(of(idle))
+    const fixture = render()
+    rebind(fixture, 'case-a', true)
+    tick(0)
+    fixture.detectChanges()
+    expect(runCostState().paused()).toBe(false)
+    expect(metric(fixture, 'tokens').textContent).toContain('150')
+
+    // The run reaches its threshold while the cumulative endpoint answers 503.
+    costs.getRunCost.mockReturnValue(of(state()))
+    usage.cumulativeUsage.mockReturnValueOnce(throwError(() => new Error('503')))
+    tick(2000)
+    fixture.detectChanges()
+    expect(runCostState().run()?.paused).toBe(true)
+    expect(runCostState().paused()).toBe(true)
+    expect(metric(fixture, 'tokens').textContent).toContain('150')
+    expect(fixture.nativeElement.textContent).toContain('could not be refreshed')
+
+    usage.cumulativeUsage.mockReturnValue(of({ ...totals, totalTokens: 900 }))
+    tick(2000)
+    fixture.detectChanges()
+    expect(metric(fixture, 'tokens').textContent).toContain('900')
+    expect(fixture.nativeElement.textContent).not.toContain('could not be refreshed')
+    fixture.destroy()
   }))
 
   it('keeps an API failure visible instead of showing zero consumption', fakeAsync(() => {
@@ -571,7 +647,7 @@ describe('CaseUsageComponent', () => {
     rebind(fixture, 'case-a', true)
     tick(0)
     expect(runCostState().run()?.active).toBe(false)
-    const aggregateCalls = usage.aggregateByCaseTreeUsageRecord.mock.calls.length
+    const aggregateCalls = usage.cumulativeUsage.mock.calls.length
     costs.getRunCost.mockReturnValue(of(state()))
     // No final AGENT message is emitted while the cost gate waits for a decision.
     tick(2000)
@@ -580,7 +656,9 @@ describe('CaseUsageComponent', () => {
     expect(runCostState().paused()).toBe(true)
     expect(fixture.nativeElement.textContent).toContain('Paused · cost threshold reached')
     expect(popover(fixture)).toBeNull()
-    expect(usage.aggregateByCaseTreeUsageRecord).toHaveBeenCalledTimes(aggregateCalls)
+    // The conversation total is polled with the run cost while the case runs, so it follows the live usage.
+    expect(usage.cumulativeUsage.mock.calls.length).toBeGreaterThan(aggregateCalls)
+    expect(usage.cumulativeUsage).toHaveBeenLastCalledWith(['case-a'])
     fixture.destroy()
   }))
 
@@ -616,7 +694,7 @@ describe('CaseUsageComponent', () => {
     tick(2000)
     const finished = { ...state(), active: false, paused: false, pausedCases: [], cost: 20 }
     costs.getRunCost.mockReturnValue(of(finished))
-    usage.aggregateByCaseTreeUsageRecord.mockReturnValue(of({ ...totals, cost: 20 }))
+    usage.cumulativeUsage.mockReturnValue(of({ ...totals, cost: 20 }))
     rebind(fixture, 'case-a', false)
     tick(0)
     fixture.detectChanges()

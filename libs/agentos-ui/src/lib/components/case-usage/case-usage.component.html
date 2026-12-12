@@ -62,7 +62,7 @@
             data-track="CaseUsage-tokens"
             aria-controls="usage-popover"
             [attr.aria-expanded]="open() === 'tokens'"
-            [title]="all.totalTokens.toLocaleString('en-US') + ' recorded tokens'"
+            [title]="all.totalTokens.toLocaleString('en-US') + ' tokens'"
             (click)="toggle('tokens')"
           >
             <span class="usage__metric-label">Tokens</span>
@@ -71,13 +71,14 @@
         }
 
         <!--
-          Context: the latest turn, left out when the figures are unknown. The ring is the gauge of #1819: it is
-          decorative, the popover holds the meter.
+          Context: the gauge only; the figures are in the tooltip and the popover. Live while the case runs, else the
+          latest turn; left out when the figures are unknown. The ring is the gauge of #1819: it is decorative, the
+          popover holds the meter.
         -->
-        @if (context(); as ctx) {
+        @if (context()) {
           <button
             type="button"
-            class="usage__metric"
+            class="usage__metric usage__metric--gauge"
             [class.usage__metric--open]="open() === 'context'"
             data-track="CaseUsage-context"
             aria-controls="usage-popover"
@@ -92,8 +93,8 @@
               [class.usage__gauge--warning]="contextLevel() === 'warning'"
               [class.usage__gauge--critical]="contextLevel() === 'critical'"
               viewBox="0 0 18 18"
-              width="14"
-              height="14"
+              width="18"
+              height="18"
               aria-hidden="true"
               focusable="false"
             >
@@ -107,9 +108,6 @@
                 [attr.stroke-dashoffset]="contextDashOffset()"
               />
             </svg>
-            <span class="usage__metric-value">
-              {{ ctx.usedTokens | agentosTokens }} / {{ ctx.windowTokens | agentosTokens }}
-            </span>
           </button>
         }
       </div>
@@ -159,10 +157,7 @@
               @if (total(); as all) {
                 <div class="usage__popover-head">
                   <span class="usage__popover-title">Tokens</span>
-                  <span
-                    class="usage__popover-value"
-                    [title]="all.totalTokens.toLocaleString('en-US') + ' recorded tokens'"
-                  >
+                  <span class="usage__popover-value" [title]="all.totalTokens.toLocaleString('en-US') + ' tokens'">
                     {{ all.totalTokens | agentosTokens }}
                   </span>
                 </div>

@@ -7,11 +7,11 @@ import {
   ActorRoleEnum,
   Case,
   Configuration,
+  CumulativeUsageControllerService,
   MemberItem,
   MessageEvent as CaseMessageEvent,
   RunCostControllerService,
   UsageConfigurationControllerService,
-  UsageRecordControllerService,
   User,
   VoiceMessageControllerService,
 } from '@whoz-oss/agentos-api-client'
@@ -34,12 +34,12 @@ const CASE_ID = 'c-1'
 const ME = 'u-0'
 
 const totals = {
-  recordCount: 1,
   inputTokens: 100,
   outputTokens: 50,
   cacheReadTokens: 0,
   cacheWriteTokens: 0,
   totalTokens: 150,
+  liveTokens: 0,
   cost: 12,
   unknownCostCount: 0,
 }
@@ -163,8 +163,8 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
         },
         { provide: RunCostControllerService, useValue: { getRunCost: jest.fn(() => of()) } },
         {
-          provide: UsageRecordControllerService,
-          useValue: { aggregateByCaseTreeUsageRecord: jest.fn().mockReturnValue(of(totals)) },
+          provide: CumulativeUsageControllerService,
+          useValue: { cumulativeUsage: jest.fn().mockReturnValue(of(totals)) },
         },
       ],
     })

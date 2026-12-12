@@ -18,6 +18,10 @@ data class RunCostDto(
     val pausedCases: List<PausedCostDto> = emptyList(),
     /** Known cost attributed per category, same scope as [cost]. */
     val costBreakdown: CostBreakdownDto = CostBreakdownDto.ZERO,
+    /** Context size of the latest LLM call of a live invocation of this case itself (never its sub-cases); null when none. */
+    val liveContextTokens: Long? = null,
+    /** Context window of the model that served that call; null when unknown. */
+    val liveContextWindow: Long? = null,
 )
 
 /**
