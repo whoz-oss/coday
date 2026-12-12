@@ -1,10 +1,10 @@
 import { computed, inject, Injectable, effect, signal } from '@angular/core'
 import {
+  CumulativeUsageControllerService,
+  CumulativeUsageDto,
   PausedCostDto,
   RunCostControllerService,
   RunCostDto,
-  UsageAggregate,
-  UsageRecordControllerService,
 } from '@whoz-oss/agentos-api-client'
 import {
   catchError,
@@ -21,6 +21,7 @@ import {
   switchMap,
   timer,
 } from 'rxjs'
+import { liveContextUsage } from '../components/case-chat/turn-metrics'
 import { CaseStateService } from './case-state.service'
 import { UsageConfigurationService } from './usage-configuration.service'
 
@@ -36,7 +37,7 @@ import { UsageConfigurationService } from './usage-configuration.service'
 export class CaseRunCostStateService {
   readonly configuration = inject(UsageConfigurationService)
   private readonly costs = inject(RunCostControllerService)
-  private readonly usage = inject(UsageRecordControllerService)
+  private readonly cumulative = inject(CumulativeUsageControllerService)
   private readonly caseState = inject(CaseStateService)
 
   /** The case on display; null until the host binds one, and nothing is loaded meanwhile. */
@@ -47,7 +48,10 @@ export class CaseRunCostStateService {
   readonly running = signal(false)
 
   readonly run = signal<RunCostDto | null>(null)
-  readonly total = signal<UsageAggregate | null>(null)
+  /** The conversation total, persisted history and live usage of the case tree, so it grows while the agent works. */
+  readonly total = signal<CumulativeUsageDto | null>(null)
+  /** The context of the latest LLM call of the running case itself, or null while unknown (never a sub-case's). */
+  readonly liveContext = computed(() => liveContextUsage(this.run()))
   readonly error = signal<string | null>(null)
   readonly saving = signal(false)
 
@@ -85,9 +89,10 @@ export class CaseRunCostStateService {
         distinct(),
         map(() => true)
       )
-      // Only run-cost is polled. Aggregate history refreshes on mount, activity changes and answers.
-      const refresh = merge(of(true), answers, running ? timer(2000, 2000).pipe(map(() => false)) : EMPTY)
-        .pipe(exhaustMap((includeTotal) => this.loadUsage(caseId, includeTotal)))
+      // Run cost and conversation total are loaded together: on mount, on activity changes, on answers, and polled
+      // while the case runs. The total already holds the live usage, so it is never completed by hand.
+      const refresh = merge(of(true), answers, running ? timer(2000, 2000).pipe(map(() => true)) : EMPTY)
+        .pipe(exhaustMap(() => this.loadUsage(caseId)))
         .subscribe((usage) => this.applyUsage(caseId, usage))
       cleanup(() => refresh.unsubscribe())
     })
@@ -100,13 +105,10 @@ export class CaseRunCostStateService {
     this.running.set(running)
   }
 
-  private loadUsage(
-    caseId: string,
-    includeTotal: boolean
-  ): Observable<{ run: RunCostDto; total: UsageAggregate | undefined }> {
+  private loadUsage(caseId: string): Observable<{ run: RunCostDto; total: CumulativeUsageDto }> {
     return forkJoin({
       run: this.costs.getRunCost(caseId),
-      total: includeTotal ? this.usage.aggregateByCaseTreeUsageRecord(caseId) : of(undefined),
+      total: this.cumulative.cumulativeUsage([caseId]),
     }).pipe(
       catchError(() => {
         this.error.set('Usage could not be refreshed. Displayed values may be out of date.')
@@ -115,10 +117,10 @@ export class CaseRunCostStateService {
     )
   }
 
-  private applyUsage(caseId: string, usage: { run: RunCostDto; total: UsageAggregate | undefined }): void {
+  private applyUsage(caseId: string, usage: { run: RunCostDto; total: CumulativeUsageDto }): void {
     if (this.caseId() !== caseId || this.saving()) return
     this.run.set(usage.run)
-    if (usage.total) this.total.set(usage.total)
+    this.total.set(usage.total)
     this.error.set(null)
   }
 

@@ -152,6 +152,14 @@
 .usage__gauge--critical .usage__gauge-fill {
   stroke: var(--color-error);
 }
+// The gauge alone carries the Context metric: larger, but its overflow is absorbed so the strip keeps its height.
+.usage__metric--gauge {
+  align-items: center;
+
+  .usage__gauge {
+    margin-block: -0.125rem;
+  }
+}
 
 // The popover: right under the strip, over the messages.
 .usage__popover {

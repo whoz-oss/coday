@@ -153,6 +153,28 @@ class UsageAccumulatorUnitSpec :
             acc.lastContextWindow shouldBe null
         }
 
+        "snapshot context figures are null on a fresh accumulator" {
+            val snapshot = UsageAccumulator().snapshot()
+
+            snapshot.contextTokens shouldBe null
+            snapshot.contextWindow shouldBe null
+        }
+
+        "snapshot context figures are those of the last record, as one coherent pair" {
+            val acc = UsageAccumulator()
+            acc.record(LlmUsage(inputTokens = 100, outputTokens = 50, totalTokens = 150), contextWindow = 100_000)
+            acc.record(
+                LlmUsage(inputTokens = 200, cacheReadTokens = 3_000, cacheWriteTokens = 400, outputTokens = 80, totalTokens = 3_680),
+                contextWindow = 200_000,
+            )
+
+            val snapshot = acc.snapshot()
+            snapshot.contextTokens shouldBe 3_680L
+            snapshot.contextWindow shouldBe 200_000L
+            snapshot.contextTokens shouldBe acc.lastContextTokens
+            snapshot.contextWindow shouldBe acc.lastContextWindow
+        }
+
         "cost split only sums the given splits of priced calls" {
             val acc = UsageAccumulator()
             acc.record(LlmUsage(inputTokens = 100, totalTokens = 100, estimatedCostUsd = 1.0), split = CostSplit(0.5, 0.25, 0.125))

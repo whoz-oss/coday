@@ -2,11 +2,11 @@ import { signal } from '@angular/core'
 import { fakeAsync, TestBed, tick } from '@angular/core/testing'
 import {
   Case,
+  CumulativeUsageControllerService,
   MessageEvent,
   RunCostControllerService,
   RunCostDto,
   UsageConfigurationControllerService,
-  UsageRecordControllerService,
 } from '@whoz-oss/agentos-api-client'
 import { of, Subject, throwError } from 'rxjs'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
@@ -31,12 +31,12 @@ const parentPause = (canContinue = true): RunCostDto => ({
   pausedCases: [{ caseId: 'parent-case', cost: 12, threshold: 10, ancestor: true, canContinue }],
 })
 const totals = {
-  recordCount: 1,
   inputTokens: 100,
   outputTokens: 50,
   cacheReadTokens: 0,
   cacheWriteTokens: 0,
   totalTokens: 150,
+  liveTokens: 0,
   cost: 12,
   unknownCostCount: 0,
 }
@@ -61,8 +61,8 @@ describe('CostPauseCardComponent', () => {
         { provide: UsageConfigurationControllerService, useValue: configuration },
         { provide: RunCostControllerService, useValue: costs },
         {
-          provide: UsageRecordControllerService,
-          useValue: { aggregateByCaseTreeUsageRecord: jest.fn().mockReturnValue(of(totals)) },
+          provide: CumulativeUsageControllerService,
+          useValue: { cumulativeUsage: jest.fn().mockReturnValue(of(totals)) },
         },
         {
           provide: CaseStateService,

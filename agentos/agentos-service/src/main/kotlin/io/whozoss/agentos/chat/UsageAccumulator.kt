@@ -75,7 +75,7 @@ class UsageAccumulator {
     fun pricedCostSplit(): CostSplit = pricedSplit
 
     @Synchronized
-    fun snapshot() = Snapshot(accumulated, calls, knownCost, unknownCalls, pricedSplit)
+    fun snapshot() = Snapshot(accumulated, calls, knownCost, unknownCalls, pricedSplit, contextTokens, contextWindow)
 
     data class Snapshot(
         val usage: LlmUsage,
@@ -83,5 +83,8 @@ class UsageAccumulator {
         val knownCost: Double,
         val unknownCalls: Long,
         val costSplit: CostSplit = CostSplit.ZERO,
+        /** Context figures of the last recorded call, read in the same synchronized step as the totals. */
+        val contextTokens: Long? = null,
+        val contextWindow: Long? = null,
     )
 }

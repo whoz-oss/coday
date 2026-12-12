@@ -15,6 +15,8 @@ export interface RunCostDto {
   caseId: string
   cost: number
   costBreakdown: CostBreakdownDto
+  liveContextTokens?: number
+  liveContextWindow?: number
   liveTokens: number
   paused: boolean
   pausedCases: Array<PausedCostDto>

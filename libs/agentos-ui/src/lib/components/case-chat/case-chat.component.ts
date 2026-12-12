@@ -1384,8 +1384,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    */
   private readonly turnMetrics = computed(() => buildTurnMetrics(this.events()))
 
-  /** How full the model's context window is after the latest turn that reported it, for the usage strip. */
-  protected readonly contextUsage = computed(() => latestContextUsage(this.events()))
+  /** How full the model's context window is: the live figure of the running case, else the latest turn that reported it. */
+  protected readonly contextUsage = computed(() => this.runCost.liveContext() ?? latestContextUsage(this.events()))
 
   /**
    * What the agent is doing right now — shown in place of a spinner while the turn runs.

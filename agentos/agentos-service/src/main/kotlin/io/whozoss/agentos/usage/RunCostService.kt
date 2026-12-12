@@ -58,6 +58,8 @@ class RunCostService(
         var split: CostSplit,
         var threshold: Double?,
         val live: MutableSet<UsageAccumulator> = mutableSetOf(),
+        /** Live accumulators of invocations of this very case: a subset of [live], which also holds its sub-cases'. */
+        val own: MutableSet<UsageAccumulator> = mutableSetOf(),
         var confirmation: CompletableFuture<Void>? = null,
         var stopped: Boolean = false,
         val cancellation: CompletableFuture<Void> = CompletableFuture(),
@@ -103,6 +105,7 @@ class RunCostService(
                     val usage = accumulator.snapshot()
                     caseIds.forEach { id ->
                         sessions[id]?.let { session ->
+                            session.own.remove(accumulator)
                             if (session.live.remove(accumulator)) {
                                 session.cost += usage.knownCost
                                 session.unknown += usage.unknownCalls
@@ -139,6 +142,8 @@ class RunCostService(
             sessions[session.caseId] = session
             session.live.add(accumulator)
         }
+        // The lineage starts with the case itself: only its own session tracks the invocation as "own".
+        sessions.getValue(caseId).own.add(accumulator)
         return Registration(accumulator, lineage.map { it.id }).also { accumulator.beforeCall = it::beforeCall }
     }
 
@@ -310,6 +315,8 @@ class RunCostService(
         requireHistory(session)
         val live = session.live.map { it.snapshot() }
         val split = live.fold(session.split) { sum, it -> sum + it.costSplit }
+        // The newest own invocation that made an LLM call wins; sub-case accumulators are never used.
+        val context = session.own.map { it.snapshot() }.lastOrNull { it.contextTokens != null }
         return RunCostDto(
             caseId = session.caseId,
             since = session.since,
@@ -320,6 +327,8 @@ class RunCostService(
             active = session.live.isNotEmpty(),
             liveTokens = live.sumOf { it.usage.totalTokens },
             costBreakdown = CostBreakdownDto(split.input, split.output, split.cache),
+            liveContextTokens = context?.contextTokens,
+            liveContextWindow = context?.contextWindow,
         )
     }
 
