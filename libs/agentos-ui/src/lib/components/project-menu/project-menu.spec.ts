@@ -1,0 +1,331 @@
+import type { MyProjectItem, Project, ProjectListItem } from '@whoz-oss/agentos-api-client'
+import {
+  buildProjectGroups,
+  isProjectMenuKey,
+  menuTargetOf,
+  menuTargetOfMine,
+  menuTargetOfProject,
+  projectMenuItems,
+  type ProjectMenuTarget,
+} from './project-menu'
+
+describe('project menu entries', () => {
+  const target = (over: Partial<ProjectMenuTarget> = {}): ProjectMenuTarget => ({
+    accessible: true,
+    favorite: false,
+    archived: false,
+    canAdminister: false,
+    canDelete: false,
+    ...over,
+  })
+  const tree = { inToolbar: false, phone: false }
+  const bar = { inToolbar: true, phone: false }
+  const phoneBar = { inToolbar: true, phone: true }
+
+  /** The keys of the entries, separators shown as '|'. */
+  const keys = (items: { key: string; variant?: string }[]) =>
+    items.map((item) => (item.variant === 'separator' ? '|' : item.key))
+
+  describe('rights of the tree menu', () => {
+    it('gives a plain member favorite, members, files, details and the link, and nothing that changes the project', () => {
+      expect(keys(projectMenuItems(target(), tree))).toEqual([
+        'favorite',
+        'members',
+        'files',
+        '|',
+        'settings',
+        'copyLink',
+      ])
+    })
+
+    it('adds archive for who administers the project', () => {
+      expect(keys(projectMenuItems(target({ canAdminister: true }), tree))).toEqual([
+        'favorite',
+        'members',
+        'files',
+        '|',
+        'settings',
+        'copyLink',
+        '|',
+        'archive',
+      ])
+    })
+
+    it('adds delete last, after a separator, for who can delete', () => {
+      expect(keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), tree))).toEqual([
+        'favorite',
+        'members',
+        'files',
+        '|',
+        'settings',
+        'copyLink',
+        '|',
+        'archive',
+        '|',
+        'delete',
+      ])
+    })
+
+    it('offers unarchive instead of archive for an archived project', () => {
+      const items = projectMenuItems(target({ canAdminister: true, archived: true }), tree)
+
+      expect(keys(items)).toContain('unarchive')
+      expect(keys(items)).not.toContain('archive')
+    })
+
+    it('never offers archive or unarchive to somebody who cannot administer', () => {
+      for (const archived of [true, false]) {
+        const found = keys(projectMenuItems(target({ archived }), tree))
+        expect(found).not.toContain('archive')
+        expect(found).not.toContain('unarchive')
+      }
+    })
+
+    it('never offers delete to somebody who cannot delete, whatever else they can do', () => {
+      expect(keys(projectMenuItems(target({ canAdminister: true, canDelete: false }), tree))).not.toContain('delete')
+    })
+
+    it('a locked project has no menu at all', () => {
+      expect(projectMenuItems(target({ accessible: false, canAdminister: true, canDelete: true }), tree)).toEqual([])
+      expect(projectMenuItems(target({ accessible: false }), phoneBar)).toEqual([])
+    })
+
+    it('labels the favorite entry after the current state', () => {
+      const add = projectMenuItems(target(), tree).find((item) => item.key === 'favorite')
+      const remove = projectMenuItems(target({ favorite: true }), tree).find((item) => item.key === 'favorite')
+
+      expect(add).toMatchObject({ label: 'Add to favorites', icon: 'star_border' })
+      expect(remove).toMatchObject({ label: 'Remove from favorites', icon: 'star' })
+    })
+
+    it('calls the settings entry Details for a caller who cannot change them, Settings for one who can', () => {
+      const label = (canAdminister: boolean) =>
+        projectMenuItems(target({ canAdminister }), tree).find((item) => item.key === 'settings')?.label
+
+      expect(label(false)).toBe('Details')
+      expect(label(true)).toBe('Settings')
+    })
+
+    it('counts the members in the label once there are several', () => {
+      const label = (memberCount: number) =>
+        projectMenuItems(target(), { ...tree, memberCount }).find((item) => item.key === 'members')?.label
+
+      expect(label(0)).toBe('Members')
+      expect(label(1)).toBe('Members')
+      expect(label(4)).toBe('Members (4)')
+    })
+
+    it('marks delete as dangerous', () => {
+      const del = projectMenuItems(target({ canAdminister: true, canDelete: true }), tree).find((i) => i.key === 'delete')
+
+      expect(del).toMatchObject({ variant: 'danger', label: 'Delete project…' })
+    })
+  })
+
+  describe('the toolbar menu holds only what the bar does not show', () => {
+    it('leaves out favorite, members and files, which are icons of the bar', () => {
+      expect(keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), bar))).toEqual([
+        'settings',
+        'copyLink',
+        '|',
+        'archive',
+        '|',
+        'delete',
+      ])
+    })
+
+    it('is a short menu for a plain member', () => {
+      expect(keys(projectMenuItems(target(), bar))).toEqual(['settings', 'copyLink'])
+    })
+
+    it('on a phone, where the bar has none of those icons, holds them again, as the menu of the tree does', () => {
+      expect(keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), phoneBar))).toEqual(
+        keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), tree))
+      )
+    })
+
+    it('has the same rights as the tree menu for every entry they share', () => {
+      const shared = (items: { key: string }[]) => items.map((item) => item.key).filter((k) => !['favorite', 'members', 'files'].includes(k))
+
+      for (const canAdminister of [true, false]) {
+        for (const canDelete of [true, false]) {
+          for (const archived of [true, false]) {
+            const t = target({ canAdminister, canDelete, archived })
+            expect(shared(projectMenuItems(t, bar))).toEqual(shared(projectMenuItems(t, tree)))
+          }
+        }
+      }
+    })
+  })
+
+  describe('no separator is ever leading, trailing or doubled', () => {
+    it('whatever the rights and the place', () => {
+      for (const options of [tree, bar, phoneBar]) {
+        for (const canAdminister of [true, false]) {
+          for (const canDelete of [true, false]) {
+            for (const archived of [true, false]) {
+              const found = keys(projectMenuItems(target({ canAdminister, canDelete, archived }), options))
+              expect(found[0]).not.toBe('|')
+              expect(found[found.length - 1]).not.toBe('|')
+              expect(found.join(',')).not.toContain('|,|')
+            }
+          }
+        }
+      }
+    })
+  })
+
+  describe('the keys', () => {
+    it('tells the entries from the separators', () => {
+      expect(isProjectMenuKey('delete')).toBe(true)
+      expect(isProjectMenuKey('favorite')).toBe(true)
+      expect(isProjectMenuKey('sep-1')).toBe(false)
+      expect(isProjectMenuKey('')).toBe(false)
+    })
+
+    it('every key a menu can emit is a known one', () => {
+      const found = projectMenuItems(target({ canAdminister: true, canDelete: true }), tree).filter(
+        (item) => item.variant !== 'separator'
+      )
+
+      expect(found.every((item) => isProjectMenuKey(item.key))).toBe(true)
+    })
+  })
+})
+
+describe('menu targets', () => {
+  const item = (over: Partial<ProjectListItem> = {}): ProjectListItem => ({
+    id: 'p-1',
+    namespaceId: 'ns-1',
+    name: 'Alpha',
+    accessible: true,
+    ...over,
+  })
+
+  it('reads an absent favorite or archived flag as false', () => {
+    expect(menuTargetOf(item())).toMatchObject({ favorite: false, archived: false })
+  })
+
+  it('takes the rights of a list item from its role: ADMIN administers and deletes, MEMBER and none do not', () => {
+    expect(menuTargetOf(item({ role: 'ADMIN' }))).toMatchObject({ canAdminister: true, canDelete: true })
+    expect(menuTargetOf(item({ role: 'MEMBER' }))).toMatchObject({ canAdminister: false, canDelete: false })
+    expect(menuTargetOf(item({ role: null, accessible: false }))).toMatchObject({
+      accessible: false,
+      canAdminister: false,
+      canDelete: false,
+    })
+  })
+
+  it('takes the rights of the project in view from what the server computed', () => {
+    const project = {
+      id: 'p-1',
+      namespaceId: 'ns-1',
+      name: 'Alpha',
+      guest: false,
+      canContribute: true,
+      canAdminister: true,
+      canDelete: false,
+      favorite: true,
+      archived: true,
+    } satisfies Project
+
+    expect(menuTargetOfProject(project)).toEqual({
+      accessible: true,
+      favorite: true,
+      archived: true,
+      canAdminister: true,
+      canDelete: false,
+    })
+  })
+
+  it('does not let a project without canDelete be deleted', () => {
+    const project: Project = { id: 'p-1', namespaceId: 'ns-1', name: 'A', guest: false, canContribute: true, canAdminister: true }
+
+    expect(menuTargetOfProject(project).canDelete).toBe(false)
+  })
+
+  it('never lets a guest administer or delete, even with an ADMIN role', () => {
+    const mine = (over: Partial<MyProjectItem>): MyProjectItem => ({
+      id: 'p-1',
+      namespaceId: 'ns-1',
+      namespaceName: 'Acme',
+      name: 'Alpha',
+      role: 'MEMBER',
+      guest: false,
+      ...over,
+    })
+
+    expect(menuTargetOfMine(mine({ role: 'ADMIN' }))).toMatchObject({ canAdminister: true, canDelete: true })
+    expect(menuTargetOfMine(mine({ role: 'ADMIN', guest: true }))).toMatchObject({ canAdminister: false, canDelete: false })
+    expect(menuTargetOfMine(mine({ role: 'MEMBER', guest: true }))).toMatchObject({ canAdminister: false, canDelete: false })
+  })
+})
+
+describe('buildProjectGroups', () => {
+  const item = (name: string, over: Partial<ProjectListItem> = {}): ProjectListItem => ({
+    id: name.toLowerCase(),
+    namespaceId: 'ns-1',
+    name,
+    accessible: true,
+    ...over,
+  })
+  const names = (projects: ProjectListItem[]) => projects.map((project) => project.name)
+
+  it('pins the starred projects at the top, sorted by name, and keeps the others in the order given', () => {
+    const groups = buildProjectGroups([
+      item('Zulu', { favorite: true }),
+      item('Mike'),
+      item('alpha', { favorite: true }),
+      item('Bravo'),
+    ])
+
+    expect(names(groups.favorites)).toEqual(['alpha', 'Zulu'])
+    expect(names(groups.others)).toEqual(['Mike', 'Bravo'])
+    expect(groups.archived).toEqual([])
+  })
+
+  it('sorts the favorites ignoring case and accents, with numbers in numeric order', () => {
+    const groups = buildProjectGroups([
+      item('Projet 10', { favorite: true }),
+      item('Étoile', { favorite: true }),
+      item('Projet 2', { favorite: true }),
+    ])
+
+    expect(names(groups.favorites)).toEqual(['Étoile', 'Projet 2', 'Projet 10'])
+  })
+
+  it('moves an archived project out of the tree, to the Archives, sorted by name', () => {
+    const groups = buildProjectGroups([item('Old b', { archived: true }), item('Current'), item('Old a', { archived: true })])
+
+    expect(names(groups.archived)).toEqual(['Old a', 'Old b'])
+    expect(names(groups.others)).toEqual(['Current'])
+    expect(groups.favorites).toEqual([])
+  })
+
+  it('puts a project that is both starred and archived under Archives only: archiving wins', () => {
+    const groups = buildProjectGroups([item('Both', { favorite: true, archived: true })])
+
+    expect(names(groups.archived)).toEqual(['Both'])
+    expect(groups.favorites).toEqual([])
+    expect(groups.others).toEqual([])
+  })
+
+  it('puts every project in exactly one group, and mutates nothing', () => {
+    const input = [
+      item('A', { favorite: true }),
+      item('B', { archived: true }),
+      item('C'),
+      item('D', { favorite: true, archived: true }),
+    ]
+    const copy = [...input]
+
+    const groups = buildProjectGroups(input)
+
+    expect([...groups.favorites, ...groups.others, ...groups.archived].map((p) => p.id).sort()).toEqual(['a', 'b', 'c', 'd'])
+    expect(input).toEqual(copy)
+  })
+
+  it('gives empty groups for no project', () => {
+    expect(buildProjectGroups([])).toEqual({ favorites: [], others: [], archived: [] })
+  })
+})
