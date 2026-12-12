@@ -959,7 +959,11 @@ class AgentServiceImplUnitSpec : StringSpec() {
 
             instructions shouldContain "## File scopes"
             instructions shouldContain "`project-exchange__`"
-            instructions shouldContain "the project memory is `MEMORY.md` at the root of the `project-exchange` scope"
+            // The exact wording of the memory paragraph, with and without the namespace scope, belongs to
+            // ExchangeScopeGuidanceSpec: here, only what both wordings say.
+            instructions shouldContain "in your context when"
+            instructions shouldContain "`MEMORY.md` at the root of the"
+            instructions shouldContain "`project-exchange` scope"
             verify(exactly = 1) {
                 exchangeToolGrantService.grantTools(
                     root = Path.of("/tmp/proj-root"),
