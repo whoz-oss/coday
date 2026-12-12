@@ -150,6 +150,9 @@ jackson-databind = { module = "tools.jackson.core:jackson-databind", version.ref
 jackson-dataformat-yaml = { module = "tools.jackson.dataformat:jackson-dataformat-yaml", version.ref = "jackson" }
 jackson-module-kotlin = { module = "tools.jackson.module:jackson-module-kotlin", version.ref = "jackson" }
 
+# Caffeine — in-memory caches. Version managed by the Spring Boot BOM.
+caffeine = { module = "com.github.ben-manes.caffeine:caffeine" }
+
 # Neo4j
 spring-boot-starter-data-neo4j = { module = "org.springframework.boot:spring-boot-starter-data-neo4j" }
 # Neo4j embedded engine (Community Edition) — for zero-Docker local deployment

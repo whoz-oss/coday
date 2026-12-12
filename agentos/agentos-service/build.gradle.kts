@@ -146,6 +146,9 @@ dependencies {
     // Spring AI
     implementation(libs.bundles.spring.ai)
 
+    // Caffeine — in-memory caches (version managed by the Spring Boot BOM)
+    implementation(libs.caffeine)
+
     // Neo4j persistence (Bolt-based, for server/container deployments)
     implementation(libs.spring.boot.starter.data.neo4j)
 

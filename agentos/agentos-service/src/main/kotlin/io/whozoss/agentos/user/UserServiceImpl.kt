@@ -55,6 +55,8 @@ class UserServiceImpl(
         limit: Int,
     ): List<User> = userRepository.search(query, limit)
 
+    override fun findActiveByEmail(email: String): List<User> = userRepository.findActiveByEmail(email)
+
     override fun resolveOrCreateByExternalId(externalId: String): User =
         findByExternalId(externalId) ?: bootstrapLock.withLock {
             // Double-check after acquiring lock to prevent TOCTOU race condition

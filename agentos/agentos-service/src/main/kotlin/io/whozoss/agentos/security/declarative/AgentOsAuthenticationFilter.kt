@@ -1,5 +1,6 @@
 package io.whozoss.agentos.security.declarative
 
+import io.whozoss.agentos.chatbridge.ChatBridgePaths
 import io.whozoss.agentos.user.PersonalNamespaceProvisioner
 import io.whozoss.agentos.user.UserService
 import jakarta.servlet.FilterChain
@@ -9,6 +10,7 @@ import mu.KLogging
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import org.springframework.web.util.UrlPathHelper
 
 /**
  * Servlet filter that bridges the existing AgentOS identity resolution
@@ -74,9 +76,18 @@ class AgentOsAuthenticationFilter(
      * These are infrastructure probes (health, metrics, info) that do not
      * carry an [io.whozoss.agentos.security.AuthSecurityService.X_EXTERNAL_USER_ID_HEADER]
      * header and do not need a Spring Security principal.
+     *
+     * Also skip the chat bridge endpoint ([ChatBridgePaths]): it authenticates the bridge itself and carries no user, and
+     * resolving one there would auto-create it from an `X-External-User-Id` header (or the OS user) before the bridge is
+     * checked. The path is the decoded one, as Spring MVC maps it: the raw `requestURI` stays percent-encoded, so
+     * `/api/integrations/%63hat-bridge/events` would miss the exemption yet still reach the controller.
      */
-    override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-        request.requestURI.startsWith("/management/")
+    override fun shouldNotFilter(request: HttpServletRequest): Boolean {
+        val path = UrlPathHelper.defaultInstance.getPathWithinApplication(request)
+        return path.startsWith("/management/") ||
+            path == ChatBridgePaths.BASE_PATH ||
+            path.startsWith(ChatBridgePaths.BASE_PATH_PREFIX)
+    }
 
     companion object : KLogging()
 }
