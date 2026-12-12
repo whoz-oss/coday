@@ -72,7 +72,7 @@ abstract class AbstractCasePersistenceSpec : StringSpec() {
         }
 
         "lastModifiedByProject of no project is empty" {
-            repo.lastModifiedByProject(emptyList()).shouldBeEmpty()
+            repo.lastModifiedByProject(emptyList()).size shouldBe 0
         }
 
         "save and findByIds returns the same case" {
