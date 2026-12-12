@@ -4,8 +4,8 @@ import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
-import io.whozoss.agentos.security.SuperAdminCallerSpec
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.security.SuperAdminCallerSpec
 import io.whozoss.agentos.user.UserService
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -15,8 +15,8 @@ import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.servlet.MockMvc
-import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
@@ -444,22 +444,27 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
             mockMvc.perform(get("/api/projects/$id")).andExpect(jsonPath("$.canDelete").value(true))
         }
 
-        "GET /api/projects/{id}/deletion-preview counts the cases and the members, and changes nothing" {
+        "GET /api/projects/{id}/deletion-preview counts cases, members and project memory without deleting them" {
             val ns = newNamespace("project-preview-ns")
             val id = createProject(ns, "Counted")
             createCaseIn(ns, id)
             createCaseIn(ns, id)
 
-            mockMvc.perform(get("/api/projects/$id/deletion-preview"))
+            mockMvc
+                .perform(get("/api/projects/$id/deletion-preview"))
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.caseCount").value(2))
                 .andExpect(jsonPath("$.runningCaseCount").value(0))
                 .andExpect(jsonPath("$.memberCount").value(1))
                 .andExpect(jsonPath("$.guestCount").value(0))
-                // The empty MEMORY.md every project is created with: it goes with the project, so it is counted.
+                // Project creation provisions MEMORY.md, and the preview counts every file deletion would remove.
                 .andExpect(jsonPath("$.fileCount").value(1))
                 .andExpect(jsonPath("$.folderCount").value(0))
 
+            mockMvc
+                .perform(get("/api/projects/$id/files/content").param("path", "MEMORY.md"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.size").value(0))
             mockMvc.perform(get("/api/cases/by-project/$id")).andExpect(jsonPath("$.length()").value(2))
             mockMvc.perform(get("/api/projects/$id")).andExpect(status().isOk)
         }
