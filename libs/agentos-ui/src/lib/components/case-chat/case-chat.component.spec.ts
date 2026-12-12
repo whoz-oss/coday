@@ -3711,7 +3711,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('lists on a phone Files, Share, favorites, then usage, Continue, then Stop and Delete', () => {
+    it('lists on a phone Share, Files, favorites, then usage, Continue, then Stop and Delete', () => {
       const { ref } = render()
       try {
         ref.setInput('canContinue', true)
@@ -3720,8 +3720,8 @@ describe('CaseChatComponent — submit with attachments', () => {
         gitChanges.count.set(3)
 
         expect(keysOf(ref)).toEqual([
-          'files',
           'share',
+          'files',
           'favorite',
           'sep',
           'usage',

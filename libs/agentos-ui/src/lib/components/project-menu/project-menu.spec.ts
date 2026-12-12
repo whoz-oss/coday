@@ -158,8 +158,12 @@ describe('project menu entries', () => {
     })
 
     it('has the same rights as the tree menu for every entry they share', () => {
-      const shared = (items: { key: string }[]) =>
-        items.map((item) => item.key).filter((k) => !['favorite', 'members', 'files'].includes(k))
+      // Separators are numbered by their position, which differs with what is above them: only the entries are compared.
+      const shared = (items: { key: string; variant?: string }[]) =>
+        items
+          .filter((item) => item.variant !== 'separator')
+          .map((item) => item.key)
+          .filter((k) => !['favorite', 'members', 'files'].includes(k))
 
       for (const canAdminister of [true, false]) {
         for (const canDelete of [true, false]) {

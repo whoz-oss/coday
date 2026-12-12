@@ -306,7 +306,11 @@ describe('ProjectTreeComponent', () => {
     it('shows a project that is both starred and archived under Archives only', () => {
       render({ projects: [item('both', true, { favorite: true, archived: true })], selectedProjectId: 'both' })
 
-      expect(names()).toEqual([])
+      // The project in view is archived, so Archives is open: the rows of the main list are the ones outside of it.
+      const mainList = Array.from(
+        host().querySelectorAll('.project-tree__nodes:not(.project-tree__nodes--archived) .project-tree__name')
+      )
+      expect(mainList).toEqual([])
       expect(archivedRows()).toEqual(['both'])
     })
 

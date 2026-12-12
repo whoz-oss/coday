@@ -226,7 +226,9 @@ describe('ProjectToolbarComponent', () => {
 
       expect(persons()).toHaveLength(0)
       expect(host().querySelector('.project-toolbar__members')).toBeNull()
-      expect(host().querySelectorAll('ds-icon-button')).toHaveLength(0)
+      // The trigger of the menu is itself an icon button: only the ones outside the menu are icons of the bar.
+      const barIcons = Array.from(host().querySelectorAll('ds-icon-button')).filter((el) => !el.closest('ds-kebab-menu'))
+      expect(barIcons).toHaveLength(0)
       expect(host().querySelector('ds-kebab-menu')).not.toBeNull()
     })
 
