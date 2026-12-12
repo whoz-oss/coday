@@ -21,11 +21,12 @@ export interface ProjectMenuTarget {
 /** Where the menu is drawn, which decides what it holds. */
 export interface ProjectMenuOptions {
   /**
-   * The menu belongs to the toolbar of the project, where favorite, members and files are icons of their own, so they
-   * are left out of it (a menu holds only what the bar does not show). The tree row has no such icons.
+   * The menu belongs to the toolbar of the project (true) or to a row of the tree (false). The toolbar has icons of its own
+   * for favorite, members and files; a row of the tree has none, but its menu does not hold members and files either,
+   * which are only ever opened from the project page.
    */
   inToolbar: boolean
-  /** A phone: the toolbar shows no such icons, so its menu holds them again. */
+  /** A phone: the toolbar shows none of its icons, so its menu holds favorite, members and files, as a case's does. */
   phone: boolean
   /** The number of members, shown in the label of the Members entry. */
   memberCount?: number
@@ -88,29 +89,38 @@ export function menuTargetOfMine(project: MyProjectItem): ProjectMenuTarget {
  * The entries of the menu of a project, in sections joined by separators (never a leading, trailing or doubled one).
  * An entry the caller cannot use is absent, never disabled. The one place the rights of the menu are written:
  *
- * - **favorite**, **members**, **files**, **settings**, **copy link**: anyone who reads the project, a guest included (the
- *   settings page and the members are read-only for a caller who cannot administer);
+ * - **favorite**: anyone who reads the project, a guest included. In the menu of a tree row, and of the toolbar on a phone;
+ *   not in the toolbar menu on a larger screen, where the star is an icon of the bar;
+ * - **members** and **files**: only in the toolbar menu on a phone, where the bar shows no icons. They are icons of the bar
+ *   everywhere else, and a row of the tree has no such entry;
+ * - **settings** (called Details for a caller who cannot change them) and **copy link**: anyone who reads the project;
  * - **archive** or **unarchive**: who administers the project;
  * - **delete**: who can delete it, last, in red, after a separator.
  *
- * A project the caller cannot read has no menu at all. In the toolbar, favorite, members and files are icons of the bar and
- * are left out, except on a phone where the bar shows none of them.
+ * A project the caller cannot read has no menu at all. So the menu of the toolbar holds exactly what the bar does not show.
  */
 export function projectMenuItems(target: ProjectMenuTarget, options: ProjectMenuOptions): KebabMenuItem[] {
   if (!target.accessible) return []
   const barHasTheIcons = options.inToolbar && !options.phone
+  const onPhoneBar = options.inToolbar && options.phone
   const sections: KebabMenuItem[][] = []
 
+  const place: KebabMenuItem[] = []
   if (!barHasTheIcons) {
-    const members = options.memberCount ?? 0
-    sections.push([
+    place.push(
       target.favorite
         ? { key: 'favorite', label: 'Remove from favorites', icon: 'star' }
-        : { key: 'favorite', label: 'Add to favorites', icon: 'star_border' },
-      { key: 'members', label: members > 1 ? `Members (${members})` : 'Members', icon: 'group' },
-      { key: 'files', label: 'Files', icon: 'folder' },
-    ])
+        : { key: 'favorite', label: 'Add to favorites', icon: 'star_border' }
+    )
   }
+  if (onPhoneBar) {
+    const members = options.memberCount ?? 0
+    place.push(
+      { key: 'members', label: members > 1 ? `Members (${members})` : 'Members', icon: 'group' },
+      { key: 'files', label: 'Files', icon: 'folder' }
+    )
+  }
+  if (place.length > 0) sections.push(place)
 
   sections.push([
     { key: 'settings', label: target.canAdminister ? 'Settings' : 'Details', icon: 'settings' },

@@ -1,8 +1,17 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
+import { NgTemplateOutlet } from '@angular/common'
+import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core'
 import type { Case, ProjectListItem } from '@whoz-oss/agentos-api-client'
+import { KebabMenuComponent, type KebabMenuItem } from '@whoz-oss/design-system'
 import { WorkspaceView } from '../../../services/case-workspace.service'
 import { CaseDrawerComponent, caseMatchesQuery } from '../../case-drawer/case-drawer.component'
 import { CaseItemComponent } from '../../case-item/case-item.component'
+import {
+  buildProjectGroups,
+  isProjectMenuKey,
+  menuTargetOf,
+  projectMenuItems,
+  type ProjectMenuKey,
+} from '../../project-menu/project-menu'
 import { searchQueryOf } from '../namespace-sections/namespace-sections'
 import { isProjectExpanded, sortProjectsByActivity } from './project-order'
 
@@ -21,7 +30,7 @@ export type ProjectTreeAction =
   | { kind: 'toggle'; projectId: string }
   | { kind: 'open-project'; projectId: string }
   | { kind: 'create-project' }
-  | { kind: 'configure'; projectId: string }
+  | { kind: 'project-menu'; projectId: string; key: ProjectMenuKey }
   | PlaceCaseAction
 
 /**
@@ -29,6 +38,13 @@ export type ProjectTreeAction =
  * its cases sit under it, in the case list the rest of the sidebar uses (sub-cases nested, status glyphs, row actions),
  * newest first and without the Favorites / recency groups (a project is a group already). There is no "Namespace" row:
  * the cases that belong to no project are the "Recent" section below.
+ *
+ * Starred projects are pinned at the top, by name, with a small star. The others follow in the order of
+ * [sortProjectsByActivity]. An archived project leaves the tree for an "Archives" folder at the bottom: folded by default,
+ * it opens by itself when the project in view is archived, and a click on it is the user's explicit choice from then on.
+ *
+ * Every project the caller can open has a 3-dot menu (never the locked ones). Its entries are those of [projectMenuItems],
+ * the same function as the toolbar of the project, so the two cannot disagree; the tree only reports the key picked.
  *
  * Projects are folded by default. The project in view is unfolded (unless the user folded it), and an explicit choice of
  * the user always wins. The name of a node opens the landing page of the project and unfolds it; the chevron only folds
@@ -44,7 +60,7 @@ export type ProjectTreeAction =
  */
 @Component({
   selector: 'agentos-project-tree',
-  imports: [CaseDrawerComponent],
+  imports: [CaseDrawerComponent, KebabMenuComponent, NgTemplateOutlet],
   templateUrl: './project-tree.component.html',
   styleUrl: './project-tree.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -64,9 +80,6 @@ export class ProjectTreeComponent {
 
   /** Id of the open case. */
   readonly activeCaseId = input<string | null>(null)
-
-  /** Whether the caller can open the settings of the project in view: its row shows the gear. */
-  readonly canAdministerSelected = input(false)
 
   /** Whether the caller can create a project here (a namespace member, not a guest). */
   readonly canCreate = input(true)
@@ -107,7 +120,7 @@ export class ProjectTreeComponent {
   }
 
   /** The projects in the order of the tree. Under a search: those whose name or whose cases match. */
-  protected readonly visibleProjects = computed<ProjectListItem[]>(() => {
+  private readonly visibleProjects = computed<ProjectListItem[]>(() => {
     const sorted = sortProjectsByActivity(this.projects())
     const needle = this.query().toLowerCase()
     if (!needle) return sorted
@@ -116,7 +129,49 @@ export class ProjectTreeComponent {
     )
   })
 
+  private readonly groups = computed(() => buildProjectGroups(this.visibleProjects()))
+
+  /** The starred projects, then the others: what the tree draws. Archived ones are not part of it. */
+  protected readonly activeProjects = computed<ProjectListItem[]>(() => [
+    ...this.groups().favorites,
+    ...this.groups().others,
+  ])
+
+  /** The archived projects, listed under the Archives folder. */
+  protected readonly archivedProjects = computed<ProjectListItem[]>(() => this.groups().archived)
+
+  /** Whether the tree has a project to show or to find in its Archives: no "No project yet" line over an archived one. */
   protected readonly hasProjects = computed(() => this.projects().length > 0)
+
+  /** Id of the list of archived projects, for the folder button it controls. */
+  protected readonly archivesId = `project-tree-archives-${Math.random().toString(36).slice(2, 8)}`
+
+  /** The user's own choice for the Archives folder, until they navigate: null follows the rule below. */
+  private readonly archivesChoice = signal<boolean | null>(null)
+
+  /**
+   * Whether the Archives folder is open: the user's choice, else open when the project in view is archived (or a search is
+   * under way, to find what it matches), else folded.
+   */
+  protected readonly archivesOpen = computed(() => {
+    const choice = this.archivesChoice()
+    if (choice !== null) return choice
+    const inView = this.selectedProjectId()
+    return this.query() !== '' || (inView !== null && this.archivedProjects().some((project) => project.id === inView))
+  })
+
+  protected toggleArchives(): void {
+    this.archivesChoice.set(!this.archivesOpen())
+  }
+
+  /** The entries of the menu of a project: none for a project the caller cannot open. */
+  protected menuItemsOf(project: ProjectListItem): KebabMenuItem[] {
+    return projectMenuItems(menuTargetOf(project), { inToolbar: false, phone: false })
+  }
+
+  protected onMenu(project: ProjectListItem, key: string): void {
+    if (isProjectMenuKey(key)) this.emit({ kind: 'project-menu', projectId: project.id, key })
+  }
 
   /** Whether a node is unfolded: a search opens the accessible ones, else the fold rule of [isProjectExpanded]. */
   protected isOpen(project: ProjectListItem): boolean {

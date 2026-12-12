@@ -27,22 +27,20 @@ describe('project menu entries', () => {
     items.map((item) => (item.variant === 'separator' ? '|' : item.key))
 
   describe('rights of the tree menu', () => {
-    it('gives a plain member favorite, members, files, details and the link, and nothing that changes the project', () => {
-      expect(keys(projectMenuItems(target(), tree))).toEqual([
-        'favorite',
-        'members',
-        'files',
-        '|',
-        'settings',
-        'copyLink',
-      ])
+    it('gives a plain member favorite, details and the link, and nothing that changes the project', () => {
+      expect(keys(projectMenuItems(target(), tree))).toEqual(['favorite', '|', 'settings', 'copyLink'])
+    })
+
+    it('has no members or files entry: those open from the page of the project, not from a row of the tree', () => {
+      const found = keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), tree))
+
+      expect(found).not.toContain('members')
+      expect(found).not.toContain('files')
     })
 
     it('adds archive for who administers the project', () => {
       expect(keys(projectMenuItems(target({ canAdminister: true }), tree))).toEqual([
         'favorite',
-        'members',
-        'files',
         '|',
         'settings',
         'copyLink',
@@ -54,8 +52,6 @@ describe('project menu entries', () => {
     it('adds delete last, after a separator, for who can delete', () => {
       expect(keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), tree))).toEqual([
         'favorite',
-        'members',
-        'files',
         '|',
         'settings',
         'copyLink',
@@ -106,9 +102,9 @@ describe('project menu entries', () => {
       expect(label(true)).toBe('Settings')
     })
 
-    it('counts the members in the label once there are several', () => {
+    it('counts the members in the label once there are several, on the menu of a phone toolbar', () => {
       const label = (memberCount: number) =>
-        projectMenuItems(target(), { ...tree, memberCount }).find((item) => item.key === 'members')?.label
+        projectMenuItems(target(), { ...phoneBar, memberCount }).find((item) => item.key === 'members')?.label
 
       expect(label(0)).toBe('Members')
       expect(label(1)).toBe('Members')
@@ -138,14 +134,32 @@ describe('project menu entries', () => {
       expect(keys(projectMenuItems(target(), bar))).toEqual(['settings', 'copyLink'])
     })
 
-    it('on a phone, where the bar has none of those icons, holds them again, as the menu of the tree does', () => {
-      expect(keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), phoneBar))).toEqual(
-        keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), tree))
-      )
+    it('on a phone, where the bar has none of those icons, holds favorite, members and files again', () => {
+      expect(keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), phoneBar))).toEqual([
+        'favorite',
+        'members',
+        'files',
+        '|',
+        'settings',
+        'copyLink',
+        '|',
+        'archive',
+        '|',
+        'delete',
+      ])
+    })
+
+    it('holds, on a larger screen, exactly what the bar has no icon for', () => {
+      const onBar = keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), bar))
+      const onPhone = keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), phoneBar))
+
+      // What the phone menu adds is the three icons of the bar: nothing else differs.
+      expect(onPhone.filter((key) => !onBar.includes(key))).toEqual(['favorite', 'members', 'files'])
     })
 
     it('has the same rights as the tree menu for every entry they share', () => {
-      const shared = (items: { key: string }[]) => items.map((item) => item.key).filter((k) => !['favorite', 'members', 'files'].includes(k))
+      const shared = (items: { key: string }[]) =>
+        items.map((item) => item.key).filter((k) => !['favorite', 'members', 'files'].includes(k))
 
       for (const canAdminister of [true, false]) {
         for (const canDelete of [true, false]) {
