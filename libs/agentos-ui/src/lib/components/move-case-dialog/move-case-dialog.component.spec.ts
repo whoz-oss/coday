@@ -15,6 +15,24 @@ describe('moveDestinations', () => {
     expect(moveDestinations(projects, null).map((option) => option.label)).toEqual(['Namespace level', 'Alpha', 'Beta'])
   })
 
+  it('never offers an archived project as a destination', () => {
+    const withArchived = [...projects, { id: 'p4', name: 'Old', accessible: true, archived: true }]
+
+    expect(moveDestinations(withArchived, null).map((option) => option.label)).toEqual([
+      'Namespace level',
+      'Alpha',
+      'Beta',
+    ])
+  })
+
+  it('still names the archived project a case is in, as its current place, so the dialog says where it is', () => {
+    const withArchived = [...projects, { id: 'p4', name: 'Old', accessible: true, archived: true }]
+    const options = moveDestinations(withArchived, 'p4')
+
+    expect(options.map((option) => option.label)).toEqual(['Namespace level', 'Alpha', 'Beta', 'Old'])
+    expect(options.find((option) => option.id === 'p4')?.current).toBe(true)
+  })
+
   it('marks the current place, whichever it is', () => {
     expect(
       moveDestinations(projects, null)
