@@ -754,16 +754,17 @@ export class CaseShellComponent {
   })
 
   /**
-   * The list the active section shows. `cases` is cleared on a namespace switch, so it only counts once
-   * CaseStateService says it holds the list of the active namespace; until then the section keeps the last list known for
-   * it (cached while it was a non-active section), or null ("Loading…") when there is none. Never `[]` for a namespace
-   * whose list has simply not arrived: that would blank the section ("No cases yet…") on every switch.
+   * The list the active section shows: the namespace-level cases, the same as "Recent" in menu mode (see [recentCases]).
+   * With a project in view, CaseStateService holds the project's list, which the projects tree shows: it is never used
+   * here. `cases` is also cleared on a namespace switch, so the live list only counts once CaseStateService says it
+   * holds the namespace level of the active namespace; until then the section keeps the last list known for it (cached
+   * while it was a non-active section), or null ("Loading…") when there is none. Never `[]` for a namespace whose list
+   * has simply not arrived: that would blank the section ("No cases yet…") on every switch.
    */
   private readonly activeCases = computed<Case[] | null>(() => {
     const namespaceId = this.namespaceId()
     if (!namespaceId) return null
-    if (this.caseState.listedNamespaceId() === namespaceId) return this.cases()
-    return this.sectionsState.casesOf(namespaceId)
+    return this.recentCases() ?? this.sectionsState.casesOf(namespaceId)
   })
 
   /**
@@ -1104,13 +1105,19 @@ export class CaseShellComponent {
       this.shellContext.rememberCase(this.namespaceId(), this.activeCaseId())
     })
 
-    // Follow the list of the active namespace (live patches included), for the hand-over below. A list marked as
-    // listed is always of the mode in force: a change of mode resets it until the new list arrives.
+    // Follow the namespace-level list of the active namespace (live patches included), for the hand-over below. With
+    // a project in view CaseStateService holds the project's list: the namespace level is the one the projects-cases
+    // service holds. A list marked as listed is always of the mode in force: a change of mode resets it until the new
+    // list arrives.
     effect(() => {
       const listed = this.caseState.listedNamespaceId()
-      const cases = this.caseState.cases()
+      if (listed === null || listed !== this.namespaceId()) return
       const mode = this.caseState.listMode()
-      if (listed !== null && listed === this.namespaceId()) this.lastActiveList = { namespaceId: listed, cases, mode }
+      const cases =
+        this.caseState.listedProjectId() === null
+          ? this.caseState.cases()
+          : this.projectCasesState.casesOf(placeKey({ namespaceId: listed, projectId: null }))
+      if (cases !== null) this.lastActiveList = { namespaceId: listed, cases, mode }
     })
 
     // "All at once": keep fresh exactly the expanded namespaces that are not the active one (the active one is

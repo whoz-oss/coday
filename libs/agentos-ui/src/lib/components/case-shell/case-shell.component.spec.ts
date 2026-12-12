@@ -1094,6 +1094,81 @@ describe('CaseShellComponent', () => {
       })
     })
 
+    describe('with a project in view (#2156)', () => {
+      const starred = [
+        { id: 'ns-a', name: 'Alpha', role: R.MEMBER, favorite: true },
+        { id: 'ns-b', name: 'Bravo', role: R.MEMBER, favorite: true },
+      ]
+      /** The namespace-level list the projects-cases service holds while a project is in view. */
+      const holdNamespaceLevel = (): void =>
+        projectCasesMock.casesOf.mockImplementation((key: string) =>
+          key === 'namespace:ns-a' ? [caseWith('ns-level')] : null
+        )
+      const idsOfCases = (cases: Case[] | null): string[] | undefined => cases?.map((item) => item.id)
+
+      it('keeps the namespace-level cases in the active section, never the project ones', () => {
+        const component = makeComponent({ ns: 'ns-a', project: 'p-1' }, [caseWith('in-project')], {
+          namespaces: three,
+          allNamespaces: true,
+          beforeInit: holdNamespaceLevel,
+        })
+
+        expect(idsOfCases(section(component, 'ns-a').cases)).toEqual(['ns-level'])
+      })
+
+      it('shows no project cases while the namespace-level list is not known yet: loading', () => {
+        const component = makeComponent({ ns: 'ns-a', project: 'p-1' }, [caseWith('in-project')], {
+          namespaces: three,
+          allNamespaces: true,
+        })
+
+        expect(section(component, 'ns-a').cases).toBeNull()
+      })
+
+      it('falls back on the list cached for the namespace while the namespace-level list is not known yet', () => {
+        const cached = caseWith('cached')
+        const component = makeComponent({ ns: 'ns-a', project: 'p-1' }, [caseWith('in-project')], {
+          namespaces: three,
+          allNamespaces: true,
+          beforeInit: () => sectionsMock.casesOf.mockImplementation((id: string) => (id === 'ns-a' ? [cached] : null)),
+        })
+
+        expect(section(component, 'ns-a').cases).toEqual([cached])
+      })
+
+      it('returns to the live namespace-level list once the project is deselected', () => {
+        const component = makeComponent({ ns: 'ns-a', project: 'p-1' }, [caseWith('in-project')], {
+          namespaces: three,
+          allNamespaces: true,
+          beforeInit: holdNamespaceLevel,
+        })
+
+        caseStateMock.listedProjectId.set(null)
+        casesMock.set([caseWith('live')])
+        queryParams$.next({ ns: 'ns-a' })
+        TestBed.flushEffects()
+
+        expect(idsOfCases(section(component, 'ns-a').cases)).toEqual(['live'])
+      })
+
+      it('hands the namespace-level list, not the project cases, to the section of the namespace it leaves', () => {
+        makeComponent({ ns: 'ns-a', project: 'p-1' }, [caseWith('in-project')], {
+          namespaces: starred,
+          allNamespaces: true,
+          beforeInit: holdNamespaceLevel,
+        })
+        sectionsMock.seed.mockClear()
+
+        caseStateMock.listedNamespaceId.set(null)
+        casesMock.set([])
+        queryParams$.next({ ns: 'ns-b' })
+        TestBed.flushEffects()
+
+        expect(sectionsMock.seed).toHaveBeenCalledTimes(1)
+        expect(sectionsMock.seed).toHaveBeenCalledWith('ns-a', [expect.objectContaining({ id: 'ns-level' })], 'mine')
+      })
+    })
+
     describe('across a namespace switch', () => {
       const starred = [
         { id: 'ns-a', name: 'Alpha', role: R.MEMBER, favorite: true },
