@@ -2,14 +2,15 @@ package io.whozoss.agentos.permissions
 
 import io.whozoss.agentos.caseFlow.CaseNodeNeo4jRepository
 import io.whozoss.agentos.namespace.NamespaceNodeNeo4jRepository
+import io.whozoss.agentos.project.ProjectNodeNeo4jRepository
 import mu.KLogging
 import java.time.ZonedDateTime
 
 /**
  * Neo4j implementation of [FavoriteRepository].
  *
- * Delegates to [CaseNodeNeo4jRepository] and [NamespaceNodeNeo4jRepository], which own all Cypher queries
- * for the `[:WATCHES]` relationship on Case and Namespace nodes.
+ * Delegates to [CaseNodeNeo4jRepository], [NamespaceNodeNeo4jRepository] and [ProjectNodeNeo4jRepository], which own
+ * all Cypher queries for the `[:WATCHES]` relationship on Case, Namespace and Project nodes.
  *
  * The legacy `[:STARRED]` plain edge has been replaced by the
  * `[:WATCHES]` relationship-with-properties, which consolidates
@@ -19,6 +20,7 @@ import java.time.ZonedDateTime
 class Neo4jFavoriteRepository(
     private val caseNodeNeo4jRepository: CaseNodeNeo4jRepository,
     private val namespaceNodeNeo4jRepository: NamespaceNodeNeo4jRepository,
+    private val projectNodeNeo4jRepository: ProjectNodeNeo4jRepository,
 ) : FavoriteRepository {
     companion object : KLogging()
 
@@ -52,6 +54,13 @@ class Neo4jFavoriteRepository(
                     when (favorite) {
                         true -> namespaceNodeNeo4jRepository.mergeFavorite(userId = userId, namespaceId = entityId) > 0
                         false -> namespaceNodeNeo4jRepository.clearFavorite(userId = userId, namespaceId = entityId) > 0
+                    }
+                }
+
+                EntityType.PROJECT -> {
+                    when (favorite) {
+                        true -> projectNodeNeo4jRepository.mergeFavorite(userId = userId, projectId = entityId) > 0
+                        false -> projectNodeNeo4jRepository.clearFavorite(userId = userId, projectId = entityId) > 0
                     }
                 }
 
@@ -107,6 +116,8 @@ class Neo4jFavoriteRepository(
         try {
             when (entityType) {
                 EntityType.NAMESPACE -> namespaceNodeNeo4jRepository.findFavoriteIds(userId).toSet()
+
+                EntityType.PROJECT -> projectNodeNeo4jRepository.findFavoriteIds(userId).toSet()
 
                 EntityType.CASE -> listDirectRelations(userId, entityType).filterValues { it.favorite }.keys
 

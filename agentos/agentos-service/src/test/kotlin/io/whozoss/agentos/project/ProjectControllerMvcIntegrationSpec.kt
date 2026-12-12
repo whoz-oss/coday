@@ -15,6 +15,7 @@ import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
@@ -286,6 +287,57 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("""{"name":"taken"}"""),
             ).andExpect(status().isConflict)
+        }
+
+        // -------------------------------------------------------------------------
+        // PUT and DELETE /api/projects/{id}/star
+        // -------------------------------------------------------------------------
+
+        "a new project is not starred" {
+            val id = createProject(newNamespace("project-star-default-ns"), "Plain")
+
+            mockMvc.perform(get("/api/projects/$id")).andExpect(jsonPath("$.favorite").value(false))
+        }
+
+        "PUT /api/projects/{id}/star flags the project in the project, the listing and mine" {
+            val ns = newNamespace("project-star-ns")
+            val starred = createProject(ns, "Starred")
+            createProject(ns, "Plain")
+
+            mockMvc.perform(put("/api/projects/$starred/star")).andExpect(status().isOk)
+
+            mockMvc.perform(get("/api/projects/$starred")).andExpect(jsonPath("$.favorite").value(true))
+            mockMvc.perform(get("/api/projects").param("namespaceId", ns.toString()))
+                .andExpect(jsonPath("$[?(@.name == 'Starred')].favorite").value(true))
+                .andExpect(jsonPath("$[?(@.name == 'Plain')].favorite").value(false))
+            val mine = mockMvc.perform(get("/api/projects/mine")).andReturn().response.contentAsString
+            Regex("\"id\"\\s*:\\s*\"$starred\"[^}]*\"favorite\"\\s*:\\s*true").containsMatchIn(mine) shouldBe true
+        }
+
+        "PUT /api/projects/{id}/star is idempotent" {
+            val id = createProject(newNamespace("project-star-twice-ns"), "Twice")
+
+            mockMvc.perform(put("/api/projects/$id/star")).andExpect(status().isOk)
+            mockMvc.perform(put("/api/projects/$id/star")).andExpect(status().isOk)
+
+            mockMvc.perform(get("/api/projects/$id")).andExpect(jsonPath("$.favorite").value(true))
+        }
+
+        "DELETE /api/projects/{id}/star removes the flag, and is accepted when the project was never starred" {
+            val id = createProject(newNamespace("project-unstar-ns"), "Unstar")
+            mockMvc.perform(delete("/api/projects/$id/star")).andExpect(status().isNoContent)
+            mockMvc.perform(put("/api/projects/$id/star")).andExpect(status().isOk)
+
+            mockMvc.perform(delete("/api/projects/$id/star")).andExpect(status().isNoContent)
+
+            mockMvc.perform(get("/api/projects/$id")).andExpect(jsonPath("$.favorite").value(false))
+        }
+
+        "PUT and DELETE /api/projects/{id}/star return 404 for an unknown project" {
+            val unknown = UUID.randomUUID()
+
+            mockMvc.perform(put("/api/projects/$unknown/star")).andExpect(status().isNotFound)
+            mockMvc.perform(delete("/api/projects/$unknown/star")).andExpect(status().isNotFound)
         }
 
         // -------------------------------------------------------------------------

@@ -25,4 +25,9 @@ data class ProjectListItem(
     val role: String? = null,
     @field:Schema(description = "True when the caller can read the content of the project (cases, files).")
     val accessible: Boolean,
+    @field:Schema(
+        description = "True when the caller starred the project. Per user: another member sees their own flag.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val favorite: Boolean = false,
 )

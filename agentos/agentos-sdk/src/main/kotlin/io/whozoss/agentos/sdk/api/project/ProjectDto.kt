@@ -44,4 +44,9 @@ data class ProjectDto(
         requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
     val canAdminister: Boolean = false,
+    @field:Schema(
+        description = "True when the caller starred the project. Per user: another member sees their own flag.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val favorite: Boolean = false,
 )
