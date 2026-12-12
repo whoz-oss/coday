@@ -109,6 +109,8 @@
             [canShowLess]="canShowLess()"
             [canMoveCases]="canMoveCases()"
             [projects]="projects()"
+            [projectCases]="projectCases()"
+            [projectNodeOverrides]="projectNodeOverrides()"
             [selectedProjectId]="selectedProjectId()"
             [canAdministerProject]="canAdministerProject()"
             [showProjects]="showProjects()"
@@ -216,6 +218,40 @@
         </div>
 
         <!-- Case list -->
+        @if (showProjects()) {
+          <div class="mobile-drawer__list mobile-drawer__list--tree">
+            <agentos-project-tree
+              [compact]="true"
+              [projects]="projects()"
+              [projectCases]="projectCases()"
+              [expandedOverrides]="projectNodeOverrides()"
+              [selectedProjectId]="selectedProjectId()"
+              [activeCaseId]="activeCaseId()"
+              [canAdministerSelected]="canAdministerProject()"
+              [canCreate]="!projectOnly()"
+              [canMoveCases]="canMoveCases()"
+              [filterQuery]="filterQuery()"
+              [unreadCaseIds]="unreadCaseIds()"
+              [workspaces]="workspaces()"
+              (action)="projectAction.emit($event)"
+            />
+          </div>
+        }
+        @if (showProjects() && !projectOnly()) {
+          <div class="mobile-drawer__recent-header">
+            <span class="mobile-drawer__recent-title">Recent</span>
+            <button
+              type="button"
+              class="mobile-drawer__recent-new"
+              title="New case in the namespace"
+              aria-label="New case in the namespace"
+              data-track="MobileDrawer-recentNew"
+              (click)="recentCreateRequested.emit()"
+            >
+              <span class="material-icons" aria-hidden="true">add</span>
+            </button>
+          </div>
+        }
         @if (canSwitchListMode()) {
           <div class="mobile-drawer__list-mode" [attr.title]="listModeHint">
             <ds-segmented
@@ -228,23 +264,29 @@
         }
         <div class="mobile-drawer__list">
           <!-- Same list component as the fixed sidebar: same order, groups and nested sub-cases. -->
-          <agentos-case-drawer
-            [cases]="cases()"
-            [workspaces]="workspaces()"
-            [activeCaseId]="activeCaseId()"
-            [compact]="false"
-            [mobile]="true"
-            [filterQuery]="filterQuery()"
-            [unreadCaseIds]="unreadCaseIds()"
-            [canMoveCases]="canMoveCases()"
-            (caseSelected)="caseSelected.emit($event)"
-            (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
-            (deleteRequested)="deleteRequested.emit($event)"
-            (killRequested)="killRequested.emit($event)"
-            (moveRequested)="moveRequested.emit($event)"
-            (starToggled)="starToggled.emit($event)"
-            (renameRequested)="renameRequested.emit($event)"
-          />
+          @if (projectOnly()) {
+            <!-- A guest reads projects, not the namespace level: nothing to list below the tree. -->
+          } @else if (recentList(); as recent) {
+            <agentos-case-drawer
+              [cases]="recent"
+              [workspaces]="workspaces()"
+              [activeCaseId]="activeCaseId()"
+              [compact]="false"
+              [mobile]="true"
+              [filterQuery]="filterQuery()"
+              [unreadCaseIds]="unreadCaseIds()"
+              [canMoveCases]="canMoveCases()"
+              (caseSelected)="caseSelected.emit($event)"
+              (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
+              (deleteRequested)="deleteRequested.emit($event)"
+              (killRequested)="killRequested.emit($event)"
+              (moveRequested)="moveRequested.emit($event)"
+              (starToggled)="starToggled.emit($event)"
+              (renameRequested)="renameRequested.emit($event)"
+            />
+          } @else {
+            <p class="mobile-drawer__recent-loading">Loading…</p>
+          }
         </div>
 
         <!-- User menu footer -->

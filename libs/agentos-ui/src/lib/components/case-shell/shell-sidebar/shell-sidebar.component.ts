@@ -13,7 +13,7 @@ import {
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import type { MyProjectItem, ProjectListItem } from '@whoz-oss/agentos-api-client'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
-import { ProjectListAction, ProjectListComponent } from '../project-list/project-list.component'
+import { ProjectTreeAction, ProjectTreeComponent } from '../project-tree/project-tree.component'
 import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.component'
 import { AvatarComponent, BlueprintDirective, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
@@ -51,7 +51,7 @@ let nextSearchInputId = 0
   selector: 'agentos-shell-sidebar',
   imports: [
     CaseDrawerComponent,
-    ProjectListComponent,
+    ProjectTreeComponent,
     ShellUserMenuComponent,
     BlueprintDirective,
     AvatarComponent,
@@ -235,9 +235,18 @@ export class ShellSidebarComponent {
   /** Disables the New case buttons: the shell already shows the new case composer. */
   readonly newCaseDisabled = input(false)
 
-  // Projects (#2121): the group sits above the case list in the one-namespace sidebar.
+  // Projects (#2121): a tree of the projects and their cases above the "Recent" section, in the one-namespace sidebar.
   /** The projects of the active namespace; empty for a guest, who sees no namespace. */
   readonly projects = input<ProjectListItem[]>([])
+  /** The cases of each unfolded project, by project id (null while they load). */
+  readonly projectCases = input<Readonly<Record<string, Case[] | null>>>({})
+  /** The explicit fold / unfold choices of the user on the project nodes, by project id. */
+  readonly projectNodeOverrides = input<Readonly<Record<string, boolean>>>({})
+  /**
+   * The namespace-level cases, listed in the "Recent" section: a list, null while it loads, undefined (the default)
+   * for the cases of the place in view, which are the namespace-level ones when no project is in view.
+   */
+  readonly recentCases = input<Case[] | null | undefined>(undefined)
   /** The project in view, null at namespace level. */
   readonly selectedProjectId = input<string | null>(null)
   /** Whether the caller can open the settings of the project in view. */
@@ -252,7 +261,15 @@ export class ShellSidebarComponent {
   /** Projects of the caller in namespaces they do not belong to: the "Shared projects" entries of the namespace menu. */
   readonly sharedProjects = input<MyProjectItem[]>([])
   readonly sharedProjectSelected = output<MyProjectItem>()
-  readonly projectAction = output<ProjectListAction>()
+  readonly projectAction = output<ProjectTreeAction>()
+  /** The + of the "Recent" section: a new case at namespace level, whatever project is in view. */
+  readonly recentCreateRequested = output<void>()
+
+  /** The cases the "Recent" list draws: the namespace-level ones, or those of the place in view when not given. */
+  protected readonly recentList = computed(() => {
+    const given = this.recentCases()
+    return given === undefined ? this.cases() : given
+  })
 
   /** Tooltip of the New case buttons. In "All at once" mode it says which namespace the case is created in. */
   protected readonly newCaseTitle = computed(() => {

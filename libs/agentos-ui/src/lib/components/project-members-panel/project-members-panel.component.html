@@ -1,0 +1,57 @@
+<ds-side-panel icon="group" heading="Members" closeLabel="Close members panel" (closed)="closeRequested.emit()">
+  <div class="project-members__sections">
+    <ds-panel-section class="project-members__section" heading="Members" hint="ADMIN or MEMBER">
+      @if (people().length === 0) {
+        <p class="project-members__empty">No members yet.</p>
+      } @else {
+        <ul class="project-members__list">
+          @for (member of people(); track member.id) {
+            <li class="project-members__row">
+              <span class="project-members__avatar" [style.--participant-hue]="member.hue" aria-hidden="true">
+                <ds-avatar [src]="avatarOf(member.id)" [initials]="member.initials" />
+              </span>
+              <div class="project-members__info">
+                <span class="project-members__name">{{ member.label }}</span>
+                @if (member.email) {
+                  <span class="project-members__email">{{ member.email }}</span>
+                }
+              </div>
+              <span class="project-members__role">{{ member.role | lowercase }}</span>
+            </li>
+          }
+        </ul>
+      }
+    </ds-panel-section>
+
+    <ds-panel-section class="project-members__section" heading="Guests" hint="outside the namespace">
+      @if (guests().length === 0) {
+        <p class="project-members__empty">No guests.</p>
+      } @else {
+        <ul class="project-members__list">
+          @for (guest of guests(); track guest.id) {
+            <li class="project-members__row">
+              <span class="project-members__avatar" [style.--participant-hue]="guest.hue" aria-hidden="true">
+                <ds-avatar [src]="avatarOf(guest.id)" [initials]="guest.initials" />
+              </span>
+              <div class="project-members__info">
+                <span class="project-members__name">{{ guest.label }}</span>
+                @if (guest.email) {
+                  <span class="project-members__email">{{ guest.email }}</span>
+                }
+              </div>
+              <span class="project-members__role">guest</span>
+            </li>
+          }
+        </ul>
+      }
+    </ds-panel-section>
+  </div>
+
+  @if (canManage()) {
+    <div panelFooter class="project-members__actions">
+      <button dsButton type="button" data-track="ProjectMembers-manage" (click)="manageRequested.emit()">
+        Manage members
+      </button>
+    </div>
+  }
+</ds-side-panel>

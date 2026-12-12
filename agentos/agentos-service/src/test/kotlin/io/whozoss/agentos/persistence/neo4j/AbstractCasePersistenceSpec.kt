@@ -52,6 +52,29 @@ abstract class AbstractCasePersistenceSpec : StringSpec() {
     init {
         beforeEach { Neo4jContainerSupport.clearDatabase(driver) }
 
+        "lastModifiedByProject gives the latest modification of the non-removed cases of each project" {
+            val ns = namespaceRepo.save(namespace())
+            val busy = UUID.randomUUID()
+            val quiet = UUID.randomUUID()
+            val empty = UUID.randomUUID()
+            val first = repo.save(case(ns.id).copy(projectId = busy))
+            val second = repo.save(case(ns.id).copy(projectId = busy))
+            repo.save(case(ns.id).copy(projectId = quiet))
+            // A removed case of the project no longer counts.
+            val removed = repo.save(case(ns.id).copy(projectId = quiet))
+            repo.delete(removed.id)
+            repo.save(case(ns.id))
+
+            val result = repo.lastModifiedByProject(listOf(busy, quiet, empty))
+
+            result.keys shouldBe setOf(busy, quiet)
+            result.getValue(busy) shouldBe listOf(first, second).maxOf { it.metadata.modified }
+        }
+
+        "lastModifiedByProject of no project is empty" {
+            repo.lastModifiedByProject(emptyList()).shouldBeEmpty()
+        }
+
         "save and findByIds returns the same case" {
             val ns = namespaceRepo.save(namespace())
             val saved = repo.save(case(ns.id))

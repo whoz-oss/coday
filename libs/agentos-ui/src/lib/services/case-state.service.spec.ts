@@ -920,6 +920,18 @@ describe('CaseStateService', () => {
       expect(listMine).not.toHaveBeenCalled()
     })
 
+    it('keeps the mine/all choice when the project changes inside the same namespace', () => {
+      const svc = makeProjectService()
+      svc.loadCases('ns-1')
+      svc.setListMode('all')
+
+      svc.loadCases('ns-1', 'p-1')
+      svc.loadCases('ns-1')
+
+      expect(svc.listMode()).toBe('all')
+      expect(listAll).toHaveBeenCalled()
+    })
+
     it('ignores the mine/all mode inside a project', () => {
       const svc = makeProjectService()
       svc.loadCases('ns-1', 'p-1')

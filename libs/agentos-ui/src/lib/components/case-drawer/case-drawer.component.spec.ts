@@ -234,6 +234,41 @@ describe('CaseDrawerComponent', () => {
     expect(roots[1].groupKey).toBe('older')
   })
 
+  describe('ungrouped list (a project node of the sidebar)', () => {
+    const today = new Date().toISOString()
+    const cases = [
+      { id: 'fav', namespaceId: 'ns', favorite: true, modified: '2026-01-01T00:00:00Z' } as unknown as Case,
+      { id: 'recent', namespaceId: 'ns', favorite: false, modified: today } as unknown as Case,
+      { id: 'older', namespaceId: 'ns', favorite: false, modified: '2026-02-01T00:00:00Z' } as unknown as Case,
+    ]
+
+    it('gives no group label and no Favorites promotion: the plain tree, newest first', () => {
+      const ref = makeComponentRef(cases)
+      ref.setInput('grouped', false)
+      ref.changeDetectorRef.detectChanges()
+
+      const roots = ref.instance['rootItems']()
+
+      expect(roots.map((item) => item.id)).toEqual(['recent', 'older', 'fav'])
+      expect(roots.every((item) => !item.groupKey && !item.groupLabel)).toBe(true)
+      expect(host(ref).querySelector('.case-drawer-list__group-label')).toBeNull()
+    })
+
+    it('still shows a starred case as starred', () => {
+      const ref = makeComponentRef(cases)
+      ref.setInput('grouped', false)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(ref.instance['rootItems']().find((item) => item.id === 'fav')?.favorite).toBe(true)
+    })
+
+    it('is grouped by default, as before', () => {
+      const ref = makeComponentRef(cases)
+
+      expect(ref.instance['rootItems']()[0].groupKey).toBe('favorites')
+    })
+  })
+
   it('keeps a favorited sub-case nested under its favorited parent (not flattened)', () => {
     const cases: Case[] = [
       { id: 'parent', namespaceId: 'ns', title: 'Parent', favorite: true } as unknown as Case,

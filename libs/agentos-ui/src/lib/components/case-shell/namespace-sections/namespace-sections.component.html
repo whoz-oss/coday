@@ -161,18 +161,24 @@
           [attr.aria-label]="section.namespace.name"
         >
           @if (section.active && showProjects()) {
-            <agentos-project-list
+            <agentos-project-tree
               [projects]="projects()"
+              [projectCases]="projectCases()"
+              [expandedOverrides]="projectNodeOverrides()"
               [selectedProjectId]="selectedProjectId()"
+              [activeCaseId]="activeCaseId()"
               [canAdministerSelected]="canAdministerProject()"
               [canCreate]="!projectOnly()"
-              [namespaceRow]="!projectOnly()"
+              [canMoveCases]="canMoveCases()"
+              [filterQuery]="filterQuery()"
+              [unreadCaseIds]="unreadCaseIds()"
+              [workspaces]="section.workspaces"
               [compact]="mobile()"
               (action)="emit({ kind: 'project', namespaceId: section.namespace.id, action: $event })"
             />
           }
-          <!-- A project lists all its cases: the Mine / All switch only applies at namespace level. -->
-          @if (section.canSwitchListMode && !(section.active && selectedProjectId())) {
+          <!-- The Mine / All switch is the one of the namespace level, which this list is (the projects are above). -->
+          @if (section.canSwitchListMode) {
             <div class="namespace-section__list-mode" [attr.title]="listModeHint">
               <ds-segmented
                 [label]="listModeHint"

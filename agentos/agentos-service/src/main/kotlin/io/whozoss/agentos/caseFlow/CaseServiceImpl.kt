@@ -386,6 +386,9 @@ class CaseServiceImpl(
 
     override fun findByProject(projectId: UUID): List<Case> = caseRepository.findByProject(projectId)
 
+    override fun lastModifiedByProject(projectIds: Collection<UUID>): Map<UUID, java.time.Instant> =
+        caseRepository.lastModifiedByProject(projectIds)
+
     override fun findAccessibleByUserInNamespace(
         userId: UUID,
         namespaceId: UUID,

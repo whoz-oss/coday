@@ -191,17 +191,7 @@
     </div>
 
     <!-- Case list -->
-    @if (showProjects() && !allNamespaces()) {
-      <agentos-project-list
-        [projects]="projects()"
-        [selectedProjectId]="selectedProjectId()"
-        [canAdministerSelected]="canAdministerProject()"
-        [canCreate]="!projectOnly()"
-        [namespaceRow]="!projectOnly()"
-        (action)="projectAction.emit($event)"
-      />
-    }
-    @if (canSwitchListMode() && !allNamespaces() && !selectedProjectId()) {
+    @if (canSwitchListMode() && !allNamespaces() && !showProjects()) {
       <div class="shell-sidebar__list-mode" [attr.title]="listModeHint">
         <ds-segmented
           [label]="listModeHint"
@@ -224,6 +214,8 @@
           [canShowLess]="canShowLessNamespaces()"
           [canMoveCases]="canMoveCases()"
           [projects]="projects()"
+          [projectCases]="projectCases()"
+          [projectNodeOverrides]="projectNodeOverrides()"
           [selectedProjectId]="selectedProjectId()"
           [canAdministerProject]="canAdministerProject()"
           [showProjects]="showProjects()"
@@ -232,23 +224,71 @@
           (showAllToggled)="namespaceListToggled.emit()"
         />
       } @else {
-        <agentos-case-drawer
-          [cases]="cases()"
-          [workspaces]="workspaces()"
-          [activeCaseId]="activeCaseId()"
-          [compact]="false"
-          [filterQuery]="caseFilter()"
-          [unreadCaseIds]="unreadCaseIds()"
-          [canMoveCases]="canMoveCases()"
-          (caseSelected)="caseSelected.emit($event)"
-          (createRequested)="createRequested.emit()"
-          (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
-          (deleteRequested)="deleteRequested.emit($event)"
-          (killRequested)="killRequested.emit($event)"
-          (moveRequested)="moveRequested.emit($event)"
-          (starToggled)="starToggled.emit($event)"
-          (renameRequested)="renameRequested.emit($event)"
-        />
+        <!-- Menu mode: the projects as a tree, then "Recent", the cases that belong to no project. -->
+        @if (showProjects()) {
+          <agentos-project-tree
+            [projects]="projects()"
+            [projectCases]="projectCases()"
+            [expandedOverrides]="projectNodeOverrides()"
+            [selectedProjectId]="selectedProjectId()"
+            [activeCaseId]="activeCaseId()"
+            [canAdministerSelected]="canAdministerProject()"
+            [canCreate]="!projectOnly()"
+            [canMoveCases]="canMoveCases()"
+            [filterQuery]="caseFilter()"
+            [unreadCaseIds]="unreadCaseIds()"
+            [workspaces]="workspaces()"
+            (action)="projectAction.emit($event)"
+          />
+        }
+        @if (showProjects() && !projectOnly()) {
+          <div class="shell-sidebar__recent-header">
+            <span class="shell-sidebar__recent-title">Recent</span>
+            <button
+              type="button"
+              class="shell-sidebar__recent-new"
+              title="New case in the namespace"
+              aria-label="New case in the namespace"
+              data-track="Sidebar-recentNew"
+              (click)="recentCreateRequested.emit()"
+            >
+              <span class="material-icons" aria-hidden="true">add</span>
+            </button>
+          </div>
+        }
+        @if (canSwitchListMode() && showProjects() && !projectOnly()) {
+          <div class="shell-sidebar__list-mode shell-sidebar__list-mode--recent" [attr.title]="listModeHint">
+            <ds-segmented
+              [label]="listModeHint"
+              [options]="listModeOptions"
+              [value]="listMode()"
+              (valueChange)="listModeChanged.emit($event)"
+            />
+          </div>
+        }
+        @if (projectOnly()) {
+          <!-- A guest reads projects, not the namespace level: nothing to list below the tree. -->
+        } @else if (recentList(); as recent) {
+          <agentos-case-drawer
+            [cases]="recent"
+            [workspaces]="workspaces()"
+            [activeCaseId]="activeCaseId()"
+            [compact]="false"
+            [filterQuery]="caseFilter()"
+            [unreadCaseIds]="unreadCaseIds()"
+            [canMoveCases]="canMoveCases()"
+            (caseSelected)="caseSelected.emit($event)"
+            (createRequested)="createRequested.emit()"
+            (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
+            (deleteRequested)="deleteRequested.emit($event)"
+            (killRequested)="killRequested.emit($event)"
+            (moveRequested)="moveRequested.emit($event)"
+            (starToggled)="starToggled.emit($event)"
+            (renameRequested)="renameRequested.emit($event)"
+          />
+        } @else {
+          <p class="shell-sidebar__recent-loading">Loading…</p>
+        }
       }
     </div>
 

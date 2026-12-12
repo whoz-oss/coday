@@ -343,6 +343,62 @@
     flex-shrink: 0;
   }
 
+  // The Mine / All switch of the "Recent" section sits in the scrolling area, under its header.
+  &__list-mode--recent {
+    padding-top: 0;
+  }
+
+  // ── "Recent": the cases that belong to no project, under the tree of the projects ────────────
+  &__recent-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px 2px;
+    border-top: 1px solid var(--color-divider);
+  }
+
+  &__recent-title {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--color-neutral-500);
+  }
+
+  &__recent-new {
+    @include ds.button-reset;
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-sm, 0);
+    color: var(--color-neutral-500);
+    cursor: pointer;
+
+    .material-icons {
+      font-size: 16px;
+    }
+
+    &:hover {
+      color: var(--color-accent);
+      background: var(--color-bg-hover);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+
+  &__recent-loading {
+    margin: 0;
+    padding: 4px 12px;
+    font-size: 12px;
+    color: var(--color-neutral-500);
+  }
+
   // ── Case list scroll area ──────────────────────────────────────────────────────────────
   &__cases-scroll {
     flex: 1;

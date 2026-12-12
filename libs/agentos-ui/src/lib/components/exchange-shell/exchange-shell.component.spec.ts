@@ -2366,6 +2366,22 @@ describe('ExchangeShellComponent editing', () => {
       fixture.destroy()
     })
 
+    it('lists the sections in the order case, project, namespace', () => {
+      const { fixture, state } = setupWithProject()
+      state.selectProject('p-1')
+      fixture.detectChanges()
+      const tracks = Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('[data-track$="Section"]')
+      ).map((section) => section.getAttribute('data-track'))
+
+      expect(tracks).toEqual([
+        'ExchangeDrawer-caseSection',
+        'ExchangeDrawer-projectSection',
+        'ExchangeDrawer-namespaceSection',
+      ])
+      fixture.destroy()
+    })
+
     describe('move a file to another place', () => {
       const open = () => {
         const ctx = setupWithProject()

@@ -253,6 +253,160 @@
           </ds-panel-section>
         }
 
+        @if (projectSectionVisible() && !pageMode()) {
+          <ds-panel-section
+            [heading]="projectName() ? 'Project files · ' + projectName() : 'Project files'"
+            data-track="ExchangeDrawer-projectSection"
+          >
+            <div panelSectionActions class="exchange-drawer__section-actions">
+              @if (projectFiles().length > 0 || projectFolders().length > 0 || projectBreadcrumb().length > 0) {
+                <ds-icon-button
+                  [icon]="sortIcon(projectSort())"
+                  variant="default"
+                  [title]="sortTitle(projectSort())"
+                  inputTrack="ExchangeDrawer-projectSort"
+                  (action)="toggleSort(PROJECT, projectSort())"
+                />
+              }
+              @if (canWriteProject()) {
+                <ds-icon-button
+                  icon="upload_file"
+                  variant="primary"
+                  title="Upload a file"
+                  [disabled]="projectUploading()"
+                  (action)="triggerUpload(PROJECT)"
+                />
+              } @else if (projectStatus() === 'ready') {
+                <span class="exchange-drawer__readonly-badge">read-only</span>
+              }
+              @if (projectMenuItems().length > 0) {
+                <ds-kebab-menu
+                  [items]="projectMenuItems()"
+                  label="Project files actions"
+                  trackId="ExchangeDrawer-projectMenu"
+                  (itemSelected)="onSectionMenuAction(PROJECT, $event)"
+                />
+              }
+            </div>
+
+            <div
+              class="exchange-drawer__section-body"
+              [agentosExchangeDropTarget]="projectBodyTarget()"
+              [canWrite]="canWriteProject()"
+              (moveDropped)="onMoveDropped($event)"
+              (filesDropped)="onFilesDropped($event)"
+            >
+              @switch (projectStatus()) {
+                @case ('loading') {
+                  <div class="exchange-drawer__center"><ds-spinner size="md" label="Loading project files" /></div>
+                }
+                @case ('error') {
+                  <div class="exchange-drawer__error" role="alert">
+                    <span>Couldn't load project files.</span>
+                    <button type="button" class="exchange-drawer__retry" (click)="retryRequested.emit()">Retry</button>
+                  </div>
+                }
+                @default {
+                  @if (nameForm()?.scope === PROJECT) {
+                    <ng-container [ngTemplateOutlet]="nameFormTpl" />
+                  }
+                  @if (projectBreadcrumb().length > 0 || projectFolders().length > 0) {
+                    <agentos-exchange-folder-nav
+                      [breadcrumb]="projectBreadcrumb()"
+                      [scope]="PROJECT"
+                      [canWrite]="canWriteProject()"
+                      (navigated)="onFolderOpen(PROJECT, $event)"
+                      (moveDropped)="onMoveDropped($event)"
+                      (filesDropped)="onFilesDropped($event)"
+                    />
+                  }
+
+                  @if (projectFolders().length > 0) {
+                    <ul class="exchange-drawer__folders" role="list">
+                      @for (folder of projectFolders(); track folder.path) {
+                        <li
+                          role="listitem"
+                          class="exchange-drawer__folder-row"
+                          [agentosExchangeDraggable]="folderSource(PROJECT, folder.path)"
+                          [agentosExchangeDropTarget]="folderTarget(PROJECT, folder.path)"
+                          [canWrite]="canWriteProject()"
+                          (dragRefused)="dragRefused.emit($event)"
+                          (moveDropped)="onMoveDropped($event)"
+                          (filesDropped)="onFilesDropped($event)"
+                        >
+                          <button
+                            type="button"
+                            class="exchange-drawer__folder"
+                            [attr.data-track]="'ExchangeDrawer-folder_PROJECT:' + folder.path"
+                            (click)="onFolderOpen(PROJECT, folder.path)"
+                          >
+                            <span class="exchange-drawer__folder-icon material-icons" aria-hidden="true"
+                              >folder_open</span
+                            >
+                            <span class="exchange-drawer__folder-name">{{ folder.name }}</span>
+                            <span class="exchange-drawer__folder-chevron material-icons" aria-hidden="true"
+                              >chevron_right</span
+                            >
+                          </button>
+                          @if (canWriteProject()) {
+                            <ds-kebab-menu
+                              class="exchange-drawer__folder-menu"
+                              [items]="folderMenuItems(PROJECT, folder.path)"
+                              [label]="'Actions for folder ' + folder.name"
+                              [trackId]="'ExchangeDrawer-folderMenu_PROJECT:' + folder.path"
+                              (itemSelected)="onFolderMenuAction(PROJECT, folder.path, $event)"
+                            />
+                          }
+                        </li>
+                      }
+                    </ul>
+                  }
+
+                  @if (projectFiles().length === 0 && projectFolders().length === 0) {
+                    <ds-empty-state
+                      icon="folder_special"
+                      title="No project files"
+                      [hint]="
+                        canWriteProject()
+                          ? 'Upload a file or create a folder to share with the members of this project. MEMORY.md here is the project memory.'
+                          : undefined
+                      "
+                    />
+                  } @else {
+                    <agentos-exchange-file-list
+                      [rows]="projectRows()"
+                      [scope]="PROJECT"
+                      [canWrite]="canWriteProject()"
+                      [activeFile]="activeFile()"
+                      [selectable]="selectable()"
+                      [selectedPaths]="referencedProjectPaths()"
+                      [transferable]="canTransferProjectFiles()"
+                      (selectionToggled)="toggleReference($event)"
+                      (fileSelected)="onFileSelected($event)"
+                      (downloadRequested)="downloadRequested.emit($event)"
+                      (deleteRequested)="deleteRequested.emit($event)"
+                      (renameRequested)="openRenameForm($event)"
+                      (moveRequested)="openMoveForm($event, false)"
+                      (transferRequested)="transferRequested.emit($event)"
+                      (dragRefused)="dragRefused.emit($event)"
+                    />
+                    @if (projectHasMore()) {
+                      <button
+                        type="button"
+                        class="exchange-drawer__retry"
+                        [disabled]="projectLoadingMore()"
+                        (click)="loadMoreRequested.emit(PROJECT)"
+                      >
+                        {{ projectLoadingMore() ? 'Loading…' : 'Load more files' }}
+                      </button>
+                    }
+                  }
+                }
+              }
+            </div>
+          </ds-panel-section>
+        }
+
         @if (namespaceSectionVisible()) {
           <ds-panel-section heading="Namespace files" data-track="ExchangeDrawer-namespaceSection">
             <div panelSectionActions class="exchange-drawer__section-actions">
@@ -420,160 +574,6 @@
                           {{ namespaceLoadingMore() ? 'Loading…' : 'Load more files' }}
                         </button>
                       }
-                    }
-                  }
-                }
-              }
-            </div>
-          </ds-panel-section>
-        }
-
-        @if (projectSectionVisible() && !pageMode()) {
-          <ds-panel-section
-            [heading]="projectName() ? 'Project files · ' + projectName() : 'Project files'"
-            data-track="ExchangeDrawer-projectSection"
-          >
-            <div panelSectionActions class="exchange-drawer__section-actions">
-              @if (projectFiles().length > 0 || projectFolders().length > 0 || projectBreadcrumb().length > 0) {
-                <ds-icon-button
-                  [icon]="sortIcon(projectSort())"
-                  variant="default"
-                  [title]="sortTitle(projectSort())"
-                  inputTrack="ExchangeDrawer-projectSort"
-                  (action)="toggleSort(PROJECT, projectSort())"
-                />
-              }
-              @if (canWriteProject()) {
-                <ds-icon-button
-                  icon="upload_file"
-                  variant="primary"
-                  title="Upload a file"
-                  [disabled]="projectUploading()"
-                  (action)="triggerUpload(PROJECT)"
-                />
-              } @else if (projectStatus() === 'ready') {
-                <span class="exchange-drawer__readonly-badge">read-only</span>
-              }
-              @if (projectMenuItems().length > 0) {
-                <ds-kebab-menu
-                  [items]="projectMenuItems()"
-                  label="Project files actions"
-                  trackId="ExchangeDrawer-projectMenu"
-                  (itemSelected)="onSectionMenuAction(PROJECT, $event)"
-                />
-              }
-            </div>
-
-            <div
-              class="exchange-drawer__section-body"
-              [agentosExchangeDropTarget]="projectBodyTarget()"
-              [canWrite]="canWriteProject()"
-              (moveDropped)="onMoveDropped($event)"
-              (filesDropped)="onFilesDropped($event)"
-            >
-              @switch (projectStatus()) {
-                @case ('loading') {
-                  <div class="exchange-drawer__center"><ds-spinner size="md" label="Loading project files" /></div>
-                }
-                @case ('error') {
-                  <div class="exchange-drawer__error" role="alert">
-                    <span>Couldn't load project files.</span>
-                    <button type="button" class="exchange-drawer__retry" (click)="retryRequested.emit()">Retry</button>
-                  </div>
-                }
-                @default {
-                  @if (nameForm()?.scope === PROJECT) {
-                    <ng-container [ngTemplateOutlet]="nameFormTpl" />
-                  }
-                  @if (projectBreadcrumb().length > 0 || projectFolders().length > 0) {
-                    <agentos-exchange-folder-nav
-                      [breadcrumb]="projectBreadcrumb()"
-                      [scope]="PROJECT"
-                      [canWrite]="canWriteProject()"
-                      (navigated)="onFolderOpen(PROJECT, $event)"
-                      (moveDropped)="onMoveDropped($event)"
-                      (filesDropped)="onFilesDropped($event)"
-                    />
-                  }
-
-                  @if (projectFolders().length > 0) {
-                    <ul class="exchange-drawer__folders" role="list">
-                      @for (folder of projectFolders(); track folder.path) {
-                        <li
-                          role="listitem"
-                          class="exchange-drawer__folder-row"
-                          [agentosExchangeDraggable]="folderSource(PROJECT, folder.path)"
-                          [agentosExchangeDropTarget]="folderTarget(PROJECT, folder.path)"
-                          [canWrite]="canWriteProject()"
-                          (dragRefused)="dragRefused.emit($event)"
-                          (moveDropped)="onMoveDropped($event)"
-                          (filesDropped)="onFilesDropped($event)"
-                        >
-                          <button
-                            type="button"
-                            class="exchange-drawer__folder"
-                            [attr.data-track]="'ExchangeDrawer-folder_PROJECT:' + folder.path"
-                            (click)="onFolderOpen(PROJECT, folder.path)"
-                          >
-                            <span class="exchange-drawer__folder-icon material-icons" aria-hidden="true"
-                              >folder_open</span
-                            >
-                            <span class="exchange-drawer__folder-name">{{ folder.name }}</span>
-                            <span class="exchange-drawer__folder-chevron material-icons" aria-hidden="true"
-                              >chevron_right</span
-                            >
-                          </button>
-                          @if (canWriteProject()) {
-                            <ds-kebab-menu
-                              class="exchange-drawer__folder-menu"
-                              [items]="folderMenuItems(PROJECT, folder.path)"
-                              [label]="'Actions for folder ' + folder.name"
-                              [trackId]="'ExchangeDrawer-folderMenu_PROJECT:' + folder.path"
-                              (itemSelected)="onFolderMenuAction(PROJECT, folder.path, $event)"
-                            />
-                          }
-                        </li>
-                      }
-                    </ul>
-                  }
-
-                  @if (projectFiles().length === 0 && projectFolders().length === 0) {
-                    <ds-empty-state
-                      icon="folder_special"
-                      title="No project files"
-                      [hint]="
-                        canWriteProject()
-                          ? 'Upload a file or create a folder to share with the members of this project. MEMORY.md here is the project memory.'
-                          : undefined
-                      "
-                    />
-                  } @else {
-                    <agentos-exchange-file-list
-                      [rows]="projectRows()"
-                      [scope]="PROJECT"
-                      [canWrite]="canWriteProject()"
-                      [activeFile]="activeFile()"
-                      [selectable]="selectable()"
-                      [selectedPaths]="referencedProjectPaths()"
-                      [transferable]="canTransferProjectFiles()"
-                      (selectionToggled)="toggleReference($event)"
-                      (fileSelected)="onFileSelected($event)"
-                      (downloadRequested)="downloadRequested.emit($event)"
-                      (deleteRequested)="deleteRequested.emit($event)"
-                      (renameRequested)="openRenameForm($event)"
-                      (moveRequested)="openMoveForm($event, false)"
-                      (transferRequested)="transferRequested.emit($event)"
-                      (dragRefused)="dragRefused.emit($event)"
-                    />
-                    @if (projectHasMore()) {
-                      <button
-                        type="button"
-                        class="exchange-drawer__retry"
-                        [disabled]="projectLoadingMore()"
-                        (click)="loadMoreRequested.emit(PROJECT)"
-                      >
-                        {{ projectLoadingMore() ? 'Loading…' : 'Load more files' }}
-                      </button>
                     }
                   }
                 }

@@ -1,5 +1,6 @@
 package io.whozoss.agentos.project
 
+import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.membership.findGuests
 import io.whozoss.agentos.memory.MemoryFileProvisioner
@@ -61,6 +62,7 @@ class ProjectController(
     private val permissionService: PermissionService,
     private val favoriteService: FavoriteService,
     private val projectDeletionService: ProjectDeletionService,
+    private val caseService: CaseService,
     /** Creates the empty memory file of a new project. Optional: a controller built without it creates none. */
     private val memoryFileProvisioner: MemoryFileProvisioner? = null,
 ) {
@@ -74,9 +76,14 @@ class ProjectController(
             permissionService.hasPermission(caller.id.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
         val direct = projectService.findWithDirectRelation(caller.id)
         val favorites = favoriteService.listFavoriteIds(caller.id.toString(), EntityType.PROJECT)
-        return projectService
-            .findByNamespace(namespaceId)
-            .filter { projectAccessPolicy.canSeeExistence(it, administersNamespace, direct[it.id]) }
+        val visible =
+            projectService
+                .findByNamespace(namespaceId)
+                .filter { projectAccessPolicy.canSeeExistence(it, administersNamespace, direct[it.id]) }
+        // Activity only for the projects whose content the caller reads: a locked public project reveals nothing of it.
+        val accessibleIds = visible.filter { administersNamespace || direct[it.id] != null }.map { it.id }
+        val lastActivity = caseService.lastModifiedByProject(accessibleIds)
+        return visible
             .map { project ->
                 val relation = direct[project.id]
                 ProjectListItem(
@@ -89,6 +96,7 @@ class ProjectController(
                     accessible = administersNamespace || relation != null,
                     favorite = project.id.toString() in favorites,
                     archived = project.archived,
+                    lastActivityAt = lastActivity[project.id],
                 )
             }
     }
