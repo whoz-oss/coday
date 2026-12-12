@@ -2,6 +2,7 @@ package io.whozoss.agentos.namespace
 
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
 import io.whozoss.agentos.security.SuperAdminCallerSpec
+import org.hamcrest.Matchers.containsInAnyOrder
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
@@ -90,7 +91,8 @@ class NamespaceSharedExchangePathMvcIntegrationSpec : SuperAdminCallerSpec() {
             mockMvc
                 .perform(get("/api/namespaces/$id/files/manifest"))
                 .andExpect(status().isOk)
-                .andExpect(jsonPath("$.files[0].path").value("welcome.md"))
+                // The empty MEMORY.md every namespace is created with sits next to the user's own file.
+                .andExpect(jsonPath("$.files[*].path", containsInAnyOrder("MEMORY.md", "welcome.md")))
             mockMvc
                 .perform(get("/api/namespaces/$id/files/content").param("path", "welcome.md"))
                 .andExpect(status().isOk)
