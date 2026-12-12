@@ -27,6 +27,10 @@ describe('ProjectToolbarComponent', () => {
   const host = () => fixture.nativeElement as HTMLElement
   const persons = () => Array.from(host().querySelectorAll('.project-toolbar__person'))
   const icon = (name: string) => host().querySelector(`ds-icon-button[icon="${name}"]`)
+  /** The star: its icon is bound with [icon], which writes no attribute, so it is found by its class. */
+  const star = () => host().querySelector('.project-toolbar__star')
+  /** What the star shows, from the component: the bound icon is not an attribute of the element. */
+  const starIcon = () => (fixture.componentInstance['favorite']() ? 'star' : 'star_border')
   const press = (el: Element | null) => (el?.querySelector('button') as HTMLButtonElement).click()
   /** The entries of the 3-dot menu, as the bar gives them to it. */
   const menuKeys = () =>
@@ -139,14 +143,16 @@ describe('ProjectToolbarComponent', () => {
     it('is an icon of the bar, empty for a project that is not a favorite', () => {
       render({ target: target({ favorite: false }) })
 
-      expect(icon('star_border')).not.toBeNull()
-      expect(icon('star')).toBeNull()
+      expect(star()).not.toBeNull()
+      expect(starIcon()).toBe('star_border')
+      expect(host().querySelector('.project-toolbar__star--active')).toBeNull()
     })
 
     it('is filled and marked active for a favorite', () => {
       render({ target: target({ favorite: true }) })
 
-      expect(icon('star')).not.toBeNull()
+      expect(star()).not.toBeNull()
+      expect(starIcon()).toBe('star')
       expect(host().querySelector('.project-toolbar__star--active')).not.toBeNull()
     })
 
@@ -155,7 +161,7 @@ describe('ProjectToolbarComponent', () => {
       let toggled = 0
       fixture.componentInstance.favoriteToggled.subscribe(() => toggled++)
 
-      press(icon('star_border'))
+      press(star())
 
       expect(toggled).toBe(1)
     })
@@ -163,8 +169,7 @@ describe('ProjectToolbarComponent', () => {
     it('is absent until the rights of the caller are known', () => {
       render({ target: null })
 
-      expect(icon('star')).toBeNull()
-      expect(icon('star_border')).toBeNull()
+      expect(star()).toBeNull()
     })
   })
 

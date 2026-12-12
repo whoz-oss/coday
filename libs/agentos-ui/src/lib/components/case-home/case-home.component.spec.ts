@@ -864,7 +864,8 @@ describe('CaseHomeComponent — first message with attachments', () => {
         host = ref.location.nativeElement as HTMLElement
 
         expect(host.querySelector('agentos-project-toolbar ds-kebab-menu')).not.toBeNull()
-        expect(host.querySelector('agentos-project-toolbar ds-icon-button[icon="star_border"]')).not.toBeNull()
+        // The star is bound with [icon], which writes no attribute: it is found by its class.
+        expect(host.querySelector('agentos-project-toolbar .project-toolbar__star')).not.toBeNull()
       })
 
       it('renders the read-only members panel when Members is open', () => {
