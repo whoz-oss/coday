@@ -412,6 +412,73 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // GET /api/projects/{id}/deletion-preview and DELETE /api/projects/{id}
+        // -------------------------------------------------------------------------
+
+        "GET /api/projects/{id} tells the caller whether the project can be deleted" {
+            val id = createProject(newNamespace("project-can-delete-ns"), "Deletable")
+
+            mockMvc.perform(get("/api/projects/$id")).andExpect(jsonPath("$.canDelete").value(true))
+        }
+
+        "GET /api/projects/{id}/deletion-preview counts the cases and the members, and changes nothing" {
+            val ns = newNamespace("project-preview-ns")
+            val id = createProject(ns, "Counted")
+            createCaseIn(ns, id)
+            createCaseIn(ns, id)
+
+            mockMvc.perform(get("/api/projects/$id/deletion-preview"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.caseCount").value(2))
+                .andExpect(jsonPath("$.runningCaseCount").value(0))
+                .andExpect(jsonPath("$.memberCount").value(1))
+                .andExpect(jsonPath("$.guestCount").value(0))
+                .andExpect(jsonPath("$.fileCount").value(0))
+
+            mockMvc.perform(get("/api/cases/by-project/$id")).andExpect(jsonPath("$.length()").value(2))
+            mockMvc.perform(get("/api/projects/$id")).andExpect(status().isOk)
+        }
+
+        "DELETE /api/projects/{id} deletes the project and its cases" {
+            val ns = newNamespace("project-delete-ns")
+            val id = createProject(ns, "Doomed")
+            createCaseIn(ns, id)
+            val kept = createProject(ns, "Kept")
+            createCaseIn(ns, kept)
+
+            mockMvc.perform(delete("/api/projects/$id")).andExpect(status().isNoContent)
+
+            mockMvc.perform(get("/api/projects/$id")).andExpect(status().isNotFound)
+            mockMvc.perform(get("/api/cases/by-project/$id")).andExpect(jsonPath("$.length()").value(0))
+            mockMvc.perform(get("/api/projects").param("namespaceId", ns.toString()))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("Kept"))
+            mockMvc.perform(get("/api/cases/by-project/$kept")).andExpect(jsonPath("$.length()").value(1))
+        }
+
+        "DELETE /api/projects/{id} removes the roles on the project and frees its name" {
+            val ns = newNamespace("project-delete-name-ns")
+            val id = createProject(ns, "Reusable")
+            mockMvc.perform(postProject(ns, "reusable", null)).andExpect(status().isConflict)
+
+            mockMvc.perform(delete("/api/projects/$id")).andExpect(status().isNoContent)
+
+            mockMvc.perform(postProject(ns, "Reusable", null)).andExpect(status().isCreated)
+            val mine = mockMvc.perform(get("/api/projects/mine")).andReturn().response.contentAsString
+            mine.contains(id.toString()) shouldBe false
+        }
+
+        "DELETE /api/projects/{id} returns 404 for an unknown project and for one already deleted" {
+            val id = createProject(newNamespace("project-delete-twice-ns"), "Once")
+            mockMvc.perform(delete("/api/projects/${UUID.randomUUID()}")).andExpect(status().isNotFound)
+
+            mockMvc.perform(delete("/api/projects/$id")).andExpect(status().isNoContent)
+
+            mockMvc.perform(delete("/api/projects/$id")).andExpect(status().isNotFound)
+            mockMvc.perform(get("/api/projects/$id/deletion-preview")).andExpect(status().isNotFound)
+        }
+
+        // -------------------------------------------------------------------------
         // /api/projects/{id}/members
         // -------------------------------------------------------------------------
 
@@ -541,6 +608,22 @@ class ProjectControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
 
     private fun newNamespace(name: String): UUID =
         namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = name)).id
+
+    /** Creates a case in the project and returns its id. */
+    private fun createCaseIn(
+        namespaceId: UUID,
+        projectId: UUID,
+    ): UUID {
+        val response =
+            mockMvc.perform(
+                post("/api/cases")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"namespaceId":"$namespaceId","title":"A case","projectId":"$projectId"}"""),
+            )
+                .andExpect(status().isCreated)
+                .andReturn().response.contentAsString
+        return UUID.fromString(Regex("\"id\"\\s*:\\s*\"([0-9a-f-]+)\"").find(response)!!.groupValues[1])
+    }
 
     private fun postProject(
         namespaceId: UUID,

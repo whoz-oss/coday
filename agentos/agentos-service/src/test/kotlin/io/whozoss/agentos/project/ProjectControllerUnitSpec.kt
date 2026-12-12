@@ -16,6 +16,7 @@ import io.whozoss.agentos.permissions.FavoriteService
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.project.ProjectCreateRequest
+import io.whozoss.agentos.sdk.api.project.ProjectDeletionPreview
 import io.whozoss.agentos.sdk.api.project.ProjectUpdateRequest
 import io.whozoss.agentos.sdk.api.project.ProjectVisibility
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -73,7 +74,8 @@ class ProjectControllerUnitSpec :
                         ProjectAccessPolicy(mockk(), mockk(), mockk()).canSeeExistence(firstArg(), secondArg(), thirdArg())
                     }
                 }
-            val controller = ProjectController(projects, policy, namespaces, users, permissions, favorites)
+            val deletion = mockk<ProjectDeletionService>(relaxed = true)
+            val controller = ProjectController(projects, policy, namespaces, users, permissions, favorites, deletion)
         }
 
         "creating a project makes the creator its ADMIN" {
@@ -334,5 +336,32 @@ class ProjectControllerUnitSpec :
             val f = Fixture()
 
             f.controller.create(ProjectCreateRequest(namespace.id, "Fresh")).archived shouldBe false
+        }
+
+        "the project tells whether the caller can delete it" {
+            val f = Fixture()
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Alpha"))
+            every { f.policy.canDelete(caller.id, project.id) } returns true andThen false
+
+            f.controller.getById(project.id).canDelete shouldBe true
+            f.controller.getById(project.id).canDelete shouldBe false
+        }
+
+        "deleting hands the project and the caller to the deletion service" {
+            val f = Fixture()
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Alpha"))
+
+            f.controller.delete(project.id)
+
+            verify(exactly = 1) { f.deletion.delete(project.id, caller.id) }
+        }
+
+        "the deletion preview is the one of the deletion service" {
+            val f = Fixture()
+            val project = f.projects.create(Project(namespaceId = namespace.id, name = "Alpha"))
+            val expected = ProjectDeletionPreview(caseCount = 3, memberCount = 2, guestCount = 1, fileCount = 4, folderCount = 1)
+            every { f.deletion.preview(project.id) } returns expected
+
+            f.controller.deletionPreview(project.id) shouldBe expected
         }
     })

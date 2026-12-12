@@ -10,6 +10,7 @@ import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.project.MyProjectItem
 import io.whozoss.agentos.sdk.api.project.ProjectCreateRequest
+import io.whozoss.agentos.sdk.api.project.ProjectDeletionPreview
 import io.whozoss.agentos.sdk.api.project.ProjectDto
 import io.whozoss.agentos.sdk.api.project.ProjectListItem
 import io.whozoss.agentos.sdk.api.project.ProjectUpdateRequest
@@ -44,6 +45,7 @@ import java.util.UUID
  * - star, unstar: Project READ. A favorite is the caller's own flag, never shared.
  * - archive, unarchive: Project WRITE (project admin, namespace admin, super-admin). It only changes where the project
  *   is listed.
+ * - deletion preview, delete: Project DELETE (project admin, namespace admin, super-admin), see [ProjectDeletionService].
  *
  * Not an implementation of any SDK `*Api` interface: external consumers implement those as Feign clients, and a new
  * abstract method would break them.
@@ -57,6 +59,7 @@ class ProjectController(
     private val userService: UserService,
     private val permissionService: PermissionService,
     private val favoriteService: FavoriteService,
+    private val projectDeletionService: ProjectDeletionService,
 ) {
     @GetMapping
     @PreAuthorize("hasPermission(#namespaceId, 'Namespace', 'READ')")
@@ -126,6 +129,30 @@ class ProjectController(
     fun getById(
         @PathVariable id: UUID,
     ): ProjectDto = toDto(requireProject(id), userService.getCurrentUser().id)
+
+    /**
+     * GET /api/projects/{id}/deletion-preview: what deleting the project would remove, to show before asking. Changes
+     * nothing. Project DELETE, hidden (404) from anyone who cannot delete it.
+     */
+    @GetMapping("/{id}/deletion-preview")
+    @PreAuthorize("hasPermission(#id, 'Project', 'DELETE')")
+    @HideOnAccessDenied
+    fun deletionPreview(
+        @PathVariable id: UUID,
+    ): ProjectDeletionPreview = projectDeletionService.preview(id)
+
+    /**
+     * DELETE /api/projects/{id}: deletes the project with its cases, its members and guests and its files. Project DELETE,
+     * hidden (404) from anyone who cannot delete it. 409 while a case of the project is running or pending, before
+     * anything is written. A second call finishes a delete that failed half-way.
+     */
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasPermission(#id, 'Project', 'DELETE')")
+    @HideOnAccessDenied
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun delete(
+        @PathVariable id: UUID,
+    ) = projectDeletionService.delete(id, userService.getCurrentUser().id)
 
     /** PUT /api/projects/{id}/star: stars the project for the caller. Reading it is enough, and the flag is the caller's own. */
     @PutMapping("/{id}/star")
@@ -266,6 +293,7 @@ class ProjectController(
             guest = guest,
             canContribute = canRead && !guest,
             canAdminister = canAdminister,
+            canDelete = projectAccessPolicy.canDelete(callerId, project.id),
             favorite = favorite,
             archived = project.archived,
         )

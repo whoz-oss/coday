@@ -54,6 +54,15 @@ class ProjectAccessPolicy(
         projectId: UUID,
     ): Boolean = permissionService.hasPermission(userId.toString(), EntityType.PROJECT, projectId.toString(), Action.WRITE)
 
+    /**
+     * Deletes the project: project ADMIN, namespace ADMIN, super-admin. Action DELETE needs ADMIN, like WRITE, so today the
+     * two answers agree; the policy keeps them apart so that the day they differ, the delete button follows the server.
+     */
+    fun canDelete(
+        userId: UUID,
+        projectId: UUID,
+    ): Boolean = permissionService.hasPermission(userId.toString(), EntityType.PROJECT, projectId.toString(), Action.DELETE)
+
     /** Whether [userId] is a guest of the project: it can be read by them, and they hold no role on its namespace. */
     fun isGuest(
         userId: UUID,
