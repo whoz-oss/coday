@@ -365,7 +365,9 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
   })
 
   it('feeds the usage strip with the live context of the running case, else with the latest finished turn', async () => {
-    await openChat(true)
+    // Not a running chat: the live figures come with the run-cost response, and a polling interval on real timers
+    // would keep the fixture from ever being stable.
+    await openChat()
     const contextUsage = () => (fixture.componentInstance as any).contextUsage()
 
     // No AgentFinishedEvent yet: the live figures of the run are the gauge.
