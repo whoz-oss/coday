@@ -38,6 +38,11 @@ export interface NamespaceSectionView {
   /** Whether the Mine / All switch is offered (an administrator of a namespace set to SWITCH). */
   canSwitchListMode: boolean
   listMode: CaseListMode
+  /**
+   * The projects this section lists, already narrowed by the shell to those the caller can open: null while they are not
+   * loaded (the section then draws none and counts none). An archived one is listed under Archives and not counted.
+   */
+  projects: ProjectListItem[] | null
 }
 
 /** Everything a click in a section can ask the shell for, in one typed event. */
@@ -86,9 +91,8 @@ export class NamespaceSectionsComponent {
   /** The caller can move cases of the active namespace (a namespace admin): their rows offer "Move to…" (#2121). */
   readonly canMoveCases = input(false)
 
-  // Projects (#2121): only the active namespace has its projects loaded, so its section alone draws the group.
-  /** The projects of the active namespace. */
-  readonly projects = input<ProjectListItem[]>([])
+  // Projects (#2121, #2158): each section carries its own projects. The active one is the full tree; another expanded
+  // namespace lists its projects to browse (the name opens the project), its cases being not loaded there.
   /** The cases of each unfolded project, by project id (null while they load). */
   readonly projectCases = input<Readonly<Record<string, Case[] | null>>>({})
   /** The explicit fold / unfold choices of the user on the project nodes, by project id. */
@@ -178,9 +182,29 @@ export class NamespaceSectionsComponent {
     return `namespace-section-${section.namespace.id}`
   }
 
-  /** Root cases of the section, once loaded. */
+  /**
+   * What the counter of a section says (#2158): its root cases, and the projects it lists that are not archived (an
+   * archived one is not counted, it sits under Archives). Null while the cases are not loaded. The projects not loaded yet
+   * count nothing, so that a server that cannot list them never hides the count of the cases.
+   */
   protected count(section: NamespaceSectionView): number | null {
-    return section.cases ? section.cases.filter((item) => !item.parentCaseId).length : null
+    if (!section.cases) return null
+    const projects = (section.projects ?? []).filter((project) => !project.archived).length
+    return section.cases.filter((item) => !item.parentCaseId).length + projects
+  }
+
+  /**
+   * Whether the section draws the projects group: the active section for a caller who reads the namespace (even with no
+   * project yet, it carries the "New project" action), another one only when it has a project to browse.
+   */
+  protected showsProjects(section: NamespaceSectionView): boolean {
+    if (!section.projects) return false
+    return section.active ? this.showProjects() : section.projects.length > 0
+  }
+
+  /** The "Recent" title that sits under the projects group: the namespace-level cases, in the same level as "Projects". */
+  protected showsRecentTitle(section: NamespaceSectionView): boolean {
+    return this.showsProjects(section) && !(section.active && this.projectOnly())
   }
 
   protected hasRunningCase(section: NamespaceSectionView): boolean {

@@ -39,6 +39,8 @@ export class ShellTopbarMobileComponent {
   // ── Cases ────────────────────────────────────────────────
   /** Disables the New case button: the shell already shows the new case composer. */
   readonly newCaseDisabled = input(false)
+  /** Whether the New case button is offered: not to a caller who reads projects but not the namespace (a guest). */
+  readonly canCreateCase = input(true)
 
   // ── Outputs ──────────────────────────────────────────────
   /** Ouvre/ferme le drawer mobile (liste des cases) */

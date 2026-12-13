@@ -12,6 +12,7 @@
   gap: 20px;
 }
 
+// The section is a flex column (ds-panel-section): this only spaces what it holds.
 .project-members__section {
   gap: 0.5rem;
 }
@@ -25,7 +26,7 @@
   gap: 0.125rem;
 }
 
-// A flat row, like the ones of the Participants panel of a case.
+// A flat row, like the ones of the Participants panel of a case: a background on hover only.
 .project-members__row {
   display: flex;
   align-items: center;
@@ -33,6 +34,11 @@
   min-width: 0;
   padding: 0.25rem 0.25rem 0.25rem 0.375rem;
   border-radius: var(--radius-md, 0);
+  transition: background 0.15s ease;
+
+  &:hover {
+    background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
+  }
 }
 
 // The avatar of a person: the colour of their avatar in the conversation, from the same id.
@@ -71,6 +77,13 @@
   white-space: nowrap;
 }
 
+.project-members__you {
+  margin-left: 0.25rem;
+  font-size: 0.6875rem;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+
 .project-members__email {
   display: block;
   font-size: 0.6875rem;
@@ -78,6 +91,22 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.project-members__role-select {
+  flex-shrink: 0;
+  padding: 0.2rem 2.25rem 0.2rem 0.4rem; // right padding clears the arrow of select.ds-control
+  border: 1px solid var(--color-divider);
+  background-color: transparent; // not the shorthand: it would reset the arrow image
+  color: var(--color-text);
+  font-size: 0.75rem;
+  font-family: inherit;
+  cursor: pointer;
+
+  &:focus {
+    outline: none;
+    border-color: var(--color-accent);
+  }
 }
 
 .project-members__role {
@@ -93,6 +122,16 @@
   border-radius: var(--radius-pill, 0);
 }
 
+.project-members__remove {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+
+  .material-icons {
+    font-size: 16px;
+  }
+}
+
 .project-members__empty {
   margin: 0;
   font-size: 0.75rem;
@@ -100,6 +139,31 @@
   line-height: 1.4;
 }
 
+.project-members__hint {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+
+.project-members__warning {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--color-warning);
+}
+
+.project-members__error {
+  margin: 0;
+  padding: 0 12px 12px;
+  font-size: 0.8125rem;
+  color: var(--color-error);
+}
+
+// Save and Cancel, projected in the footer of the panel.
 .project-members__actions {
   display: flex;
   gap: 0.5rem;

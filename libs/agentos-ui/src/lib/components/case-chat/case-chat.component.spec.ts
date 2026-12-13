@@ -770,10 +770,10 @@ describe('CaseChatComponent — submit with attachments', () => {
           try {
             expect(host.querySelector('.case-chat__messages agentos-agent-activity')).toBeNull()
             expect(host.querySelectorAll('agentos-composer-status agentos-agent-activity')).toHaveLength(1)
-            expect(host.querySelector('agentos-composer-toolbar ds-icon-button[icon="folder"]')).toBeNull()
+            expect(host.querySelector('agentos-composer-toolbar ds-icon-button[icon="file_copy"]')).toBeNull()
             expect(host.querySelector('agentos-composer-toolbar button[title^="Files"]')).toBeNull()
             // The case header keeps the Files entry: it is the only one in the chat.
-            expect(host.querySelector('.case-chat__header-exchange ds-icon-button[icon="folder"]')).not.toBeNull()
+            expect(host.querySelector('.case-chat__header-exchange ds-icon-button[icon="file_copy"]')).not.toBeNull()
           } finally {
             ref.destroy()
           }

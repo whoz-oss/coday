@@ -328,6 +328,23 @@
     padding: 4px 12px 0;
   }
 
+  // "Recent": the title of the namespace-level cases, styled as the "Projects" title of the tree above it so that the two
+  // sit at the same level.
+  &__recent-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    padding: 2px 12px;
+  }
+
+  &__recent-title {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--color-text-secondary, #6e6e73);
+  }
+
   &__loading {
     flex: none;
     margin: 0;

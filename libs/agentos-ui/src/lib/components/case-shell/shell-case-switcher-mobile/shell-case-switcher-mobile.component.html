@@ -108,7 +108,6 @@
             [hiddenNamespaces]="hiddenNamespaces()"
             [canShowLess]="canShowLess()"
             [canMoveCases]="canMoveCases()"
-            [projects]="projects()"
             [projectCases]="projectCases()"
             [projectNodeOverrides]="projectNodeOverrides()"
             [selectedProjectId]="selectedProjectId()"
@@ -238,16 +237,6 @@
         @if (showProjects() && !projectOnly()) {
           <div class="mobile-drawer__recent-header">
             <span class="mobile-drawer__recent-title">Recent</span>
-            <button
-              type="button"
-              class="mobile-drawer__recent-new"
-              title="New case in the namespace"
-              aria-label="New case in the namespace"
-              data-track="MobileDrawer-recentNew"
-              (click)="recentCreateRequested.emit()"
-            >
-              <span class="material-icons" aria-hidden="true">add</span>
-            </button>
           </div>
         }
         @if (canSwitchListMode()) {

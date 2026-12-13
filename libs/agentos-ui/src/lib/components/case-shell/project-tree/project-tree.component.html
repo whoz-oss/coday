@@ -61,19 +61,23 @@
   @let expanded = isOpen(project);
   <li class="project-tree__node">
     <div class="project-tree__row">
-      <!-- Folds or unfolds the node, without leaving the page. -->
-      <button
-        type="button"
-        class="project-tree__chevron"
-        [disabled]="!project.accessible"
-        [attr.aria-expanded]="project.accessible ? expanded : null"
-        [attr.aria-label]="(expanded ? 'Collapse ' : 'Expand ') + project.name"
-        [title]="expanded ? 'Collapse' : 'Expand'"
-        data-track="ProjectTree-toggle"
-        (click)="emit({ kind: 'toggle', projectId: project.id })"
-      >
-        <span class="material-icons" aria-hidden="true">{{ expanded ? 'expand_more' : 'chevron_right' }}</span>
-      </button>
+      <!-- Folds or unfolds the node, without leaving the page. Browsing only: nothing to unfold, a spacer keeps the row aligned. -->
+      @if (browseOnly()) {
+        <span class="project-tree__chevron-spacer" aria-hidden="true"></span>
+      } @else {
+        <button
+          type="button"
+          class="project-tree__chevron"
+          [disabled]="!project.accessible"
+          [attr.aria-expanded]="project.accessible ? expanded : null"
+          [attr.aria-label]="(expanded ? 'Collapse ' : 'Expand ') + project.name"
+          [title]="expanded ? 'Collapse' : 'Expand'"
+          data-track="ProjectTree-toggle"
+          (click)="emit({ kind: 'toggle', projectId: project.id })"
+        >
+          <span class="material-icons" aria-hidden="true">{{ expanded ? 'expand_more' : 'chevron_right' }}</span>
+        </button>
+      }
 
       <!-- The name opens the landing page of the project (and unfolds the node). -->
       <button
@@ -88,7 +92,7 @@
         (click)="open(project)"
       >
         <span class="project-tree__icon material-icons" aria-hidden="true">{{
-          project.accessible ? 'folder_special' : 'lock'
+          project.accessible ? 'folder' : 'lock'
         }}</span>
         <span class="project-tree__name">{{ project.name }}</span>
         @if (project.favorite) {
@@ -139,8 +143,12 @@
               [canMoveCases]="canMoveCases()"
               (caseSelected)="emit({ kind: 'select-case', projectId: project.id, caseId: $event })"
               (subCaseCreateRequested)="emit({ kind: 'create-sub-case', projectId: project.id, parentCaseId: $event })"
-              (starToggled)="emit({ kind: 'star-case', projectId: project.id, caseId: $event.id, starred: $event.starred })"
-              (renameRequested)="emit({ kind: 'rename-case', projectId: project.id, caseId: $event.id, title: $event.title })"
+              (starToggled)="
+                emit({ kind: 'star-case', projectId: project.id, caseId: $event.id, starred: $event.starred })
+              "
+              (renameRequested)="
+                emit({ kind: 'rename-case', projectId: project.id, caseId: $event.id, title: $event.title })
+              "
               (deleteRequested)="emit({ kind: 'delete-case', projectId: project.id, caseId: $event })"
               (killRequested)="emit({ kind: 'kill-case', projectId: project.id, caseId: $event })"
               (moveRequested)="emit({ kind: 'move-case', projectId: project.id, caseId: $event })"

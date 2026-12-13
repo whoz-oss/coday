@@ -99,6 +99,13 @@ export class ProjectTreeComponent {
   /** Touch-sized rows, for the mobile drawer. */
   readonly compact = input(false)
 
+  /**
+   * Browse only (#2158), for the projects of a namespace that is not the active one: the name of a project opens it, and
+   * that is all. No fold chevron (its width is kept for the alignment), no 3-dot menu, and no node is unfolded, since the
+   * cases of the project are not loaded there. The Archives folder still works.
+   */
+  readonly browseOnly = input(false)
+
   readonly action = output<ProjectTreeAction>()
 
   protected readonly lockedHint = 'You are not a member of this project'
@@ -164,8 +171,9 @@ export class ProjectTreeComponent {
     this.archivesChoice.set(!this.archivesOpen())
   }
 
-  /** The entries of the menu of a project: none for a project the caller cannot open. */
+  /** The entries of the menu of a project: none for a project the caller cannot open, nor when browsing only. */
   protected menuItemsOf(project: ProjectListItem): KebabMenuItem[] {
+    if (this.browseOnly()) return []
     return projectMenuItems(menuTargetOf(project), { inToolbar: false, phone: false })
   }
 
@@ -175,7 +183,7 @@ export class ProjectTreeComponent {
 
   /** Whether a node is unfolded: a search opens the accessible ones, else the fold rule of [isProjectExpanded]. */
   protected isOpen(project: ProjectListItem): boolean {
-    if (!project.accessible) return false
+    if (!project.accessible || this.browseOnly()) return false
     return this.query() !== '' || isProjectExpanded(project.id, this.selectedProjectId(), this.expandedOverrides())
   }
 

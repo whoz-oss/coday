@@ -125,8 +125,6 @@ export class ShellCaseSwitcherMobileComponent {
   readonly showProjects = input(false)
   readonly projectOnly = input(false)
   readonly projectAction = output<ProjectTreeAction>()
-  /** The + of the "Recent" section: a new case at namespace level. */
-  readonly recentCreateRequested = output<void>()
 
   /** The cases the "Recent" list draws. */
   protected readonly recentList = computed(() => {

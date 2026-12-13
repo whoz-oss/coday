@@ -365,33 +365,6 @@
     color: var(--color-neutral-500);
   }
 
-  &__recent-new {
-    @include ds.button-reset;
-
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: var(--radius-sm, 0);
-    color: var(--color-neutral-500);
-    cursor: pointer;
-
-    .material-icons {
-      font-size: 16px;
-    }
-
-    &:hover {
-      color: var(--color-accent);
-      background: var(--color-bg-hover);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 1px;
-    }
-  }
-
   &__recent-loading {
     margin: 0;
     padding: 4px 12px;

@@ -10,9 +10,11 @@
     @if (filesOpen()) {
       @if (drawerPanel() === 'members') {
         <agentos-project-members-panel
+          [projectId]="projectId()!"
+          [namespaceId]="namespaceIdSignal()"
           [members]="projectMembers()"
           [canManage]="canManageProject()"
-          (manageRequested)="onManageProject()"
+          (saved)="onProjectMembersSaved()"
           (closeRequested)="filesOpen.set(false)"
         />
       } @else {
@@ -164,12 +166,21 @@
                 (action)="attachmentsUi.openPicker()"
               />
               <ds-icon-button
-                icon="folder"
+                icon="file_copy"
                 variant="neutral"
                 title="Browse namespace files"
                 [disabled]="voice.isBusy()"
                 (action)="openProjectFiles()"
               />
+              @if (showProjectPicker()) {
+                <agentos-composer-project-picker
+                  [options]="projectOptions()"
+                  [selectedId]="targetProjectId()"
+                  [selectedName]="targetProjectName()"
+                  [disabled]="!canChangeSettings()"
+                  (selectedChange)="onTargetProjectChange($event)"
+                />
+              }
               @if (worktreeOffered() && !parentCaseId()) {
                 <label
                   class="case-home__worktree"

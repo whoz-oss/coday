@@ -48,7 +48,22 @@ import { CaseWorkspaceService } from '../../services/case-workspace.service'
 import { UnsentDraftService } from '../../services/unsent-draft.service'
 import { ExchangeReferenceToggle } from '../exchange-drawer/exchange-drawer.component'
 import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.component'
+import { ProjectMembersPanelComponent } from '../project-members-panel/project-members-panel.component'
 
+@Component({ selector: 'agentos-project-members-panel', standalone: true, template: '' })
+class StubProjectMembersPanelComponent {
+  static last: StubProjectMembersPanelComponent | undefined
+  readonly projectId = input<string>('')
+  readonly namespaceId = input<string>('')
+  readonly members = input<readonly unknown[]>([])
+  readonly canManage = input(false)
+  readonly closeRequested = output<void>()
+  readonly saved = output<void>()
+
+  constructor() {
+    StubProjectMembersPanelComponent.last = this
+  }
+}
 @Component({ selector: 'agentos-exchange-shell', standalone: true, template: '' })
 class StubExchangeShellComponent {
   static last: StubExchangeShellComponent | undefined
@@ -83,10 +98,14 @@ describe('CaseHomeComponent — first message with attachments', () => {
   let queryParams$: Subject<Record<string, string>>
   /** The project state the composer reads: a project in view, and what the caller may do in it. */
   let projectState: {
-    projects: ReturnType<typeof signal<Array<{ id: string; name: string }>>>
+    projects: ReturnType<
+      typeof signal<Array<{ id: string; name: string; accessible?: boolean; archived?: boolean; role?: string | null }>>
+    >
+    listedNamespaceId: ReturnType<typeof signal<string | null>>
     selectedProject: ReturnType<typeof signal<{ id: string; canContribute: boolean } | null>>
     selectedMembers: ReturnType<typeof signal<Array<Record<string, unknown>>>>
     createCaseInProject: jest.Mock
+    refreshSelected: jest.Mock
   }
   let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
   let defaultAgents: { resolve: jest.Mock }
@@ -126,8 +145,10 @@ describe('CaseHomeComponent — first message with attachments', () => {
     router = { navigate: jest.fn() }
     projectState = {
       projects: signal([]),
+      listedNamespaceId: signal<string | null>(null),
       selectedProject: signal(null),
       selectedMembers: signal([]),
+      refreshSelected: jest.fn(),
       createCaseInProject: jest.fn().mockImplementation(() => {
         calls.push('create-project-case')
         return of({ id: 'case-p' })
@@ -329,7 +350,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
       return { ref, host: ref.location.nativeElement as HTMLElement }
     }
 
-    it('lays the toolbar out as attach, folder, then the model chip', () => {
+    it('lays the toolbar out as attach, files, then the model chip', () => {
       const { ref, host } = render()
       const toolbar = host.querySelector('agentos-composer-toolbar')!
       const start = toolbar.querySelector('.composer-toolbar__start')!
@@ -339,6 +360,21 @@ describe('CaseHomeComponent — first message with attachments', () => {
       expect(order[order.length - 1]).toBe('agentos-case-settings')
       expect(start.querySelector('button[title="Attach files"]')).not.toBeNull()
       expect(start.querySelectorAll('ds-icon-button')[1]!.querySelector('button')!.title).toBe('Browse namespace files')
+      ref.destroy()
+    })
+
+    it('puts the project picker after the files button and before the model chip', () => {
+      projectState.listedNamespaceId.set('ns-1')
+      projectState.projects.set([{ id: 'p-1', name: 'Alpha', accessible: true, role: 'MEMBER' }])
+      const { ref, host } = render()
+      const start = host.querySelector('agentos-composer-toolbar .composer-toolbar__start')!
+      const order = Array.from(start.children).map((child) => child.tagName.toLowerCase())
+
+      expect(order[0]).toBe('ds-icon-button')
+      expect(order[1]).toBe('ds-icon-button')
+      expect(order[2]).toBe('agentos-composer-project-picker')
+      expect(order[order.length - 1]).toBe('agentos-case-settings')
+      expect((start.children[1] as HTMLElement).querySelector('mat-icon')?.textContent?.trim()).toBe('file_copy')
       ref.destroy()
     })
 
@@ -752,6 +788,222 @@ describe('CaseHomeComponent — first message with attachments', () => {
       expect(ref.instance['pendingCaseId']()).toBeNull()
     })
 
+    describe('project choice in the footer (#2158)', () => {
+      const listed = (...projects: Array<Record<string, unknown>>): void => {
+        projectState.listedNamespaceId.set('ns-1')
+        projectState.projects.set(projects as never)
+      }
+      const alpha = { id: 'p-1', name: 'Alpha', accessible: true, role: 'MEMBER' }
+      const beta = { id: 'p-2', name: 'Beta', accessible: true, role: 'ADMIN' }
+      const render = (ref: ReturnType<typeof makeComponent>): HTMLElement => {
+        TestBed.inject(ApplicationRef).attachView(ref.hostView)
+        ref.changeDetectorRef.detectChanges()
+        return ref.location.nativeElement as HTMLElement
+      }
+
+      it('preselects the project of the page, and shows it in the picker', () => {
+        listed(alpha, beta)
+        const ref = inProject()
+        const host = render(ref)
+
+        expect(ref.instance['targetProjectId']()).toBe('p-1')
+        expect(host.querySelector('agentos-composer-project-picker .project-picker__chip')?.textContent).toContain(
+          'Alpha'
+        )
+      })
+
+      it('preselects nothing from the namespace composer, and offers the chip to add a project', () => {
+        listed(alpha, beta)
+        const ref = makeComponent()
+        const host = render(ref)
+
+        expect(ref.instance['targetProjectId']()).toBeNull()
+        expect(host.querySelector('agentos-composer-project-picker .project-picker__chip')?.textContent).toContain(
+          'Project'
+        )
+      })
+
+      it('removes the project, then creates the case in the namespace', async () => {
+        listed(alpha)
+        const ref = inProject()
+        ref.instance['onTargetProjectChange'](null)
+        ref.instance['inputValue'].set('hello')
+
+        await ref.instance['submit']()
+
+        expect(api.createCase).toHaveBeenCalledTimes(1)
+        expect(api.createCase.mock.calls[0][0]).not.toHaveProperty('projectId')
+        expect(projectState.createCaseInProject).not.toHaveBeenCalled()
+        expect(router.navigate).toHaveBeenCalledWith(['/agentos/home'], { queryParams: { ns: 'ns-1', case: 'case-9' } })
+      })
+
+      it('creates the case in the project chosen from the namespace composer, and opens it there', async () => {
+        listed(alpha, beta)
+        const ref = makeComponent()
+        ref.instance['onTargetProjectChange']('p-2')
+        ref.instance['inputValue'].set('hello')
+
+        await ref.instance['submit']()
+
+        expect(projectState.createCaseInProject).toHaveBeenCalledWith(
+          expect.objectContaining({ namespaceId: 'ns-1', projectId: 'p-2' })
+        )
+        expect(api.createCase).not.toHaveBeenCalled()
+        expect(router.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: 'ns-1', project: 'p-2', case: 'case-p' },
+        })
+      })
+
+      it('changes the project of the page for another one, in the case created and in the URL it opens', async () => {
+        listed(alpha, beta)
+        const ref = inProject()
+        ref.instance['onTargetProjectChange']('p-2')
+        ref.instance['inputValue'].set('hello')
+
+        await ref.instance['submit']()
+
+        expect(projectState.createCaseInProject).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p-2' }))
+        expect(router.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: 'ns-1', project: 'p-2', case: 'case-p' },
+        })
+      })
+
+      it('adds the case to the list on screen only when it is created in the place in view', async () => {
+        listed(alpha, beta)
+        const caseState = TestBed.inject(CaseStateService) as unknown as { addCase: jest.Mock }
+        const elsewhere = makeComponent()
+        elsewhere.instance['onTargetProjectChange']('p-2')
+        elsewhere.instance['inputValue'].set('hello')
+
+        await elsewhere.instance['submit']()
+        expect(caseState.addCase).not.toHaveBeenCalled()
+
+        const here = inProject()
+        here.instance['inputValue'].set('hello')
+        await here.instance['submit']()
+        expect(caseState.addCase).toHaveBeenCalledTimes(1)
+      })
+
+      it('offers the projects the caller can create in: readable, active, member or admin, of the listed namespace', () => {
+        listed(
+          alpha,
+          beta,
+          { id: 'p-locked', name: 'Locked', accessible: false, role: null },
+          { id: 'p-old', name: 'Old', accessible: true, role: 'MEMBER', archived: true },
+          { id: 'p-none', name: 'None', accessible: true, role: null }
+        )
+        const ref = makeComponent()
+
+        expect(ref.instance['projectOptions']().map((option: { id: string }) => option.id)).toEqual(['p-1', 'p-2'])
+
+        projectState.listedNamespaceId.set('ns-other')
+        expect(ref.instance['projectOptions']()).toEqual([])
+      })
+
+      it('offers nothing to a caller with no listed project (a guest reads no namespace), and no picker', () => {
+        const ref = makeComponent()
+        const host = render(ref)
+
+        expect(ref.instance['projectOptions']()).toEqual([])
+        expect(host.querySelector('agentos-composer-project-picker .project-picker__chip')).toBeNull()
+      })
+
+      it('renders no composer, so no picker, for a guest of the project in view', () => {
+        listed(alpha)
+        projectState.selectedProject.set({ id: 'p-1', canContribute: false })
+        const host = render(inProject())
+
+        expect(host.querySelector('agentos-composer-project-picker')).toBeNull()
+        expect(host.querySelector('.case-home__readonly')).not.toBeNull()
+      })
+
+      it('shows the name of an archived project page in the picker, though it is not offered', () => {
+        listed(alpha, { id: 'p-1', name: 'Alpha', accessible: true, role: 'MEMBER', archived: true })
+        const ref = inProject()
+
+        expect(ref.instance['projectOptions']()).toEqual([])
+        expect(ref.instance['targetProjectName']()).toBe('Alpha')
+        expect(ref.instance['showProjectPicker']()).toBe(true)
+      })
+
+      it('has no picker for a sub-case: it takes the project of its parent', () => {
+        listed(alpha, beta)
+        TestBed.inject(ActivatedRoute).snapshot.queryParams['parentCase'] = 'root'
+        const ref = inProject()
+        const host = render(ref)
+
+        expect(ref.instance['showProjectPicker']()).toBe(false)
+        expect(host.querySelector('agentos-composer-project-picker')).toBeNull()
+      })
+
+      it('freezes the project once a case exists (a failed send), and disables the picker', async () => {
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+        listed(alpha, beta)
+        api.addMessageCase.mockReturnValueOnce(throwError(() => new Error('Message not accepted')))
+        const ref = inProject()
+        const host = render(ref)
+        ref.instance['inputValue'].set('hello')
+        await ref.instance['submit']()
+        ref.changeDetectorRef.detectChanges()
+
+        expect(ref.instance['pendingCaseId']()).toBe('case-p')
+        expect(host.querySelector<HTMLButtonElement>('.project-picker__chip')!.disabled).toBe(true)
+        ref.instance['onTargetProjectChange']('p-2')
+        expect(ref.instance['targetProjectId']()).toBe('p-1')
+        errorSpy.mockRestore()
+      })
+
+      it('keeps the project it started with when the choice changes while the case is being created', async () => {
+        listed(alpha, beta)
+        const creating = new Subject<{ id: string }>()
+        projectState.createCaseInProject.mockReturnValue(creating)
+        const ref = inProject()
+        ref.instance['inputValue'].set('hello')
+
+        const sent = ref.instance['submit']()
+        // Not allowed while creating: the choice stays the one captured at submit.
+        ref.instance['onTargetProjectChange']('p-2')
+        creating.next({ id: 'case-p' })
+        creating.complete()
+        await sent
+
+        expect(projectState.createCaseInProject).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p-1' }))
+        expect(router.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: 'ns-1', project: 'p-1', case: 'case-p' },
+        })
+      })
+
+      it('resets the project to the one of the URL on a project switch', () => {
+        listed(alpha, beta)
+        const ref = inProject()
+        ref.instance.ngOnInit()
+        ref.instance['onTargetProjectChange'](null)
+
+        queryParams$.next({ ns: 'ns-1', project: 'p-2' })
+        expect(ref.instance['targetProjectId']()).toBe('p-2')
+
+        queryParams$.next({ ns: 'ns-1' })
+        expect(ref.instance['targetProjectId']()).toBeNull()
+      })
+
+      it('creates a voice message case in the project chosen, and opens it there', async () => {
+        listed(alpha, beta)
+        const ref = makeComponent()
+        ref.instance['onTargetProjectChange']('p-2')
+
+        ref.instance['startRecording']()
+        for (let i = 0; i < 20; i++) await Promise.resolve()
+        ref.instance['sendRecording']()
+        for (let i = 0; i < 20; i++) await Promise.resolve()
+
+        expect(projectState.createCaseInProject).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'p-2' }))
+        expect(router.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: 'ns-1', project: 'p-2', case: 'case-p' },
+        })
+        ref.destroy()
+      })
+    })
+
     describe('toolbar of the landing page', () => {
       const render = (ref: ReturnType<typeof makeComponent>): HTMLElement => {
         TestBed.inject(ApplicationRef).attachView(ref.hostView)
@@ -868,26 +1120,69 @@ describe('CaseHomeComponent — first message with attachments', () => {
         expect(host.querySelector('agentos-project-toolbar .project-toolbar__star')).not.toBeNull()
       })
 
-      it('renders the read-only members panel when Members is open', () => {
-        const ref = inProject()
-        projectState.selectedProject.set({ id: 'p-1', canContribute: true })
-        ref.instance['openProjectMembers']()
-        const host = render(ref)
+      describe('members panel', () => {
+        // The real panel injects HTTP-backed services: a stub keeps this about the host.
+        beforeEach(() =>
+          TestBed.overrideComponent(CaseHomeComponent, {
+            remove: { imports: [ProjectMembersPanelComponent] },
+            add: { imports: [StubProjectMembersPanelComponent] },
+          })
+        )
 
-        expect(host.querySelector('agentos-project-members-panel')).not.toBeNull()
-        expect(host.querySelector('agentos-exchange-shell')).toBeNull()
-      })
+        it('renders the members panel when Members is open, and not the files', () => {
+          const ref = inProject()
+          projectState.selectedProject.set({ id: 'p-1', canContribute: true })
+          ref.instance['openProjectMembers']()
+          const host = render(ref)
 
-      it('offers "Manage members" to an administrator only, and goes to the settings page', () => {
-        const ref = inProject()
-        projectState.selectedProject.set({ id: 'p-1', canContribute: true })
-        expect(ref.instance['canManageProject']()).toBe(false)
+          expect(host.querySelector('agentos-project-members-panel')).not.toBeNull()
+          expect(host.querySelector('agentos-exchange-shell')).toBeNull()
+        })
 
-        projectState.selectedProject.set({ id: 'p-1', canContribute: true, canAdminister: true } as never)
-        expect(ref.instance['canManageProject']()).toBe(true)
+        it('hands it the project, the namespace, the roster and the right to manage', () => {
+          const ref = inProject()
+          projectState.selectedProject.set({ id: 'p-1', canContribute: true, canAdminister: true } as never)
+          projectState.selectedMembers.set([{ id: 'u-1', email: 'a@acme.test', role: 'MEMBER' }])
+          ref.instance['openProjectMembers']()
+          render(ref)
 
-        ref.instance['onManageProject']()
-        expect(router.navigate).toHaveBeenCalledWith(['/agentos/projects', 'p-1'])
+          const panel = StubProjectMembersPanelComponent.last!
+          expect(panel.projectId()).toBe('p-1')
+          expect(panel.namespaceId()).toBe('ns-1')
+          expect(panel.canManage()).toBe(true)
+          expect(panel.members()).toHaveLength(1)
+        })
+
+        it('is read-only for a caller who cannot administer the project', () => {
+          const ref = inProject()
+          projectState.selectedProject.set({ id: 'p-1', canContribute: true })
+          ref.instance['openProjectMembers']()
+          render(ref)
+
+          expect(StubProjectMembersPanelComponent.last!.canManage()).toBe(false)
+        })
+
+        it('refreshes the project state when the roster was saved, and navigates nowhere', () => {
+          const ref = inProject()
+          projectState.selectedProject.set({ id: 'p-1', canContribute: true, canAdminister: true } as never)
+          ref.instance['openProjectMembers']()
+          render(ref)
+
+          StubProjectMembersPanelComponent.last!.saved.emit()
+
+          expect(projectState.refreshSelected).toHaveBeenCalledTimes(1)
+          expect(router.navigate).not.toHaveBeenCalled()
+        })
+
+        it('closes the drawer when the panel asks to', () => {
+          const ref = inProject()
+          ref.instance['openProjectMembers']()
+          render(ref)
+
+          StubProjectMembersPanelComponent.last!.closeRequested.emit()
+
+          expect(ref.instance['filesOpen']()).toBe(false)
+        })
       })
     })
   })

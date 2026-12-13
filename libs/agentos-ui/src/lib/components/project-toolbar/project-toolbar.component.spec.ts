@@ -100,7 +100,7 @@ describe('ProjectToolbarComponent', () => {
         if (el.tagName === 'DS-KEBAB-MENU') return 'menu'
         if (el.tagName === 'DS-ICON-BUTTON') return 'star'
         if (el.querySelector('ds-icon-button[icon="group_add"]')) return 'members'
-        if (el.querySelector('ds-icon-button[icon="folder"]')) return 'files'
+        if (el.querySelector('ds-icon-button[icon="file_copy"]')) return 'files'
         return 'title'
       })
 
@@ -124,7 +124,7 @@ describe('ProjectToolbarComponent', () => {
       fixture.componentInstance.filesRequested.subscribe(() => emitted.push('files'))
       fixture.componentInstance.membersRequested.subscribe(() => emitted.push('members'))
 
-      press(icon('folder'))
+      press(icon('file_copy'))
       press(icon('group_add'))
       ;(host().querySelector('.project-toolbar__members') as HTMLButtonElement).click()
 
@@ -134,7 +134,7 @@ describe('ProjectToolbarComponent', () => {
     it('hides the Files button when it is not offered', () => {
       render({ canOpenFiles: false })
 
-      expect(icon('folder')).toBeNull()
+      expect(icon('file_copy')).toBeNull()
       expect(icon('group_add')).not.toBeNull()
     })
   })
@@ -227,7 +227,9 @@ describe('ProjectToolbarComponent', () => {
       expect(persons()).toHaveLength(0)
       expect(host().querySelector('.project-toolbar__members')).toBeNull()
       // The trigger of the menu is itself an icon button: only the ones outside the menu are icons of the bar.
-      const barIcons = Array.from(host().querySelectorAll('ds-icon-button')).filter((el) => !el.closest('ds-kebab-menu'))
+      const barIcons = Array.from(host().querySelectorAll('ds-icon-button')).filter(
+        (el) => !el.closest('ds-kebab-menu')
+      )
       expect(barIcons).toHaveLength(0)
       expect(host().querySelector('ds-kebab-menu')).not.toBeNull()
     })

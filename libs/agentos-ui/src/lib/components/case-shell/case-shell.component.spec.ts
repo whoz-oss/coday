@@ -27,6 +27,7 @@ import { ExchangeStateService } from '../../services/exchange-state.service'
 function makeProjectStateStub() {
   return {
     projects: signal<unknown[]>([]),
+    listedNamespaceId: signal<string | null>(null),
     myProjects: signal<unknown[]>([]),
     selectedProject: signal<unknown | null>(null),
     selectedProjectId: signal<string | null>(null),
@@ -81,6 +82,7 @@ function makeSectionsStateStub() {
       overrides.update((current) => ({ ...current, [id]: expanded }))
     ),
     casesOf: jest.fn().mockReturnValue(null),
+    projectsOf: jest.fn().mockReturnValue(null),
     listModeOf: jest.fn().mockReturnValue('mine'),
     hold: jest.fn(),
     seed: jest.fn(),
@@ -1044,6 +1046,99 @@ describe('CaseShellComponent', () => {
         sectionsMock.overrides.set({ ...sectionsMock.overrides() })
 
         expect(section(component, 'ns-c').cases).toBeNull()
+      })
+
+      describe('projects of a section (#2158)', () => {
+        const projectOf = (id: string, ns: string, accessible = true) => ({ id, namespaceId: ns, name: id, accessible })
+
+        it('gives the active section its accessible projects once they are listed for it, and null before', () => {
+          const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+          projectStateMock.projects.set([projectOf('p-1', 'ns-a'), projectOf('p-locked', 'ns-a', false)])
+
+          // Not listed for the namespace of the URL yet: the section waits.
+          expect(section(component, 'ns-a').projects).toBeNull()
+
+          projectStateMock.listedNamespaceId.set('ns-a')
+          expect(section(component, 'ns-a').projects?.map((p) => p.id)).toEqual(['p-1'])
+        })
+
+        it('does not give the active section the projects listed for another namespace', () => {
+          const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+          projectStateMock.projects.set([projectOf('p-x', 'ns-z')])
+          projectStateMock.listedNamespaceId.set('ns-z')
+
+          expect(section(component, 'ns-a').projects).toBeNull()
+        })
+
+        it('gives an expanded section that is not active the accessible projects its service holds', () => {
+          const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+          sectionsMock.projectsOf.mockImplementation((id: string) =>
+            id === 'ns-b' ? [projectOf('p-b', 'ns-b'), projectOf('p-hidden', 'ns-b', false)] : null
+          )
+          sectionsMock.overrides.set({ ...sectionsMock.overrides() })
+
+          expect(section(component, 'ns-b').projects?.map((p) => p.id)).toEqual(['p-b'])
+          expect(sectionsMock.projectsOf).toHaveBeenCalledWith('ns-b')
+        })
+
+        it('gives a section whose projects are not held yet null', () => {
+          const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+
+          expect(section(component, 'ns-b').projects).toBeNull()
+        })
+
+        it('gives a collapsed section no projects, held or not', () => {
+          const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+          sectionsMock.projectsOf.mockReturnValue([projectOf('p-c', 'ns-c')])
+          sectionsMock.overrides.set({ ...sectionsMock.overrides() })
+
+          expect(section(component, 'ns-c').projects).toBeNull()
+        })
+
+        it('opens a project of another namespace in that namespace', () => {
+          const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+          routerMock.navigate.mockClear()
+
+          component['onSectionAction']({
+            kind: 'project',
+            namespaceId: 'ns-b',
+            action: { kind: 'open-project', projectId: 'p-b' },
+          })
+
+          expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+            queryParams: { ns: 'ns-b', project: 'p-b' },
+          })
+        })
+
+        it('ignores any other action on the projects of another namespace: nothing folds or opens a menu there', () => {
+          const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+          routerMock.navigate.mockClear()
+
+          component['onSectionAction']({
+            kind: 'project',
+            namespaceId: 'ns-b',
+            action: { kind: 'toggle', projectId: 'p-b' },
+          })
+          component['onSectionAction']({ kind: 'project', namespaceId: 'ns-b', action: { kind: 'create-project' } })
+
+          expect(routerMock.navigate).not.toHaveBeenCalled()
+          expect(projectStateMock.setFavorite).not.toHaveBeenCalled()
+        })
+
+        it('keeps the actions of the active section going through the tree handlers', () => {
+          const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+          routerMock.navigate.mockClear()
+
+          component['onSectionAction']({
+            kind: 'project',
+            namespaceId: 'ns-a',
+            action: { kind: 'open-project', projectId: 'p-1' },
+          })
+
+          expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+            queryParams: { ns: 'ns-a', project: 'p-1' },
+          })
+        })
       })
 
       it('offers settings on the namespaces the caller administers, and on all of them to a platform admin', () => {
@@ -2453,12 +2548,72 @@ describe('CaseShellComponent', () => {
         })
       })
 
-      it('starts a namespace-level case from Recent, whatever project is in view', () => {
-        const component = makeComponent({ ns: NS_ID, project: P_ID })
+      describe('New case (#2158)', () => {
+        it('keeps the project in view when the caller may contribute to it', () => {
+          const component = makeComponent({ ns: NS_ID, project: P_ID })
+          projectStateMock.selectedProject.set({ id: P_ID, canContribute: true })
+          projectStateMock.canContribute.set(true)
 
-        component['onRecentCreateRequested']()
+          component['onCreateRequested']()
 
-        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], { queryParams: { ns: NS_ID } })
+          expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+            queryParams: { ns: NS_ID, project: P_ID },
+          })
+        })
+
+        it('drops the project in view when the caller cannot contribute to it (a guest of the project)', () => {
+          const component = makeComponent({ ns: NS_ID, project: P_ID })
+          projectStateMock.selectedProject.set({ id: P_ID, canContribute: false })
+          projectStateMock.canContribute.set(false)
+
+          component['onCreateRequested']()
+
+          expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], { queryParams: { ns: NS_ID } })
+        })
+
+        it('keeps the project while its rights are not loaded yet', () => {
+          const component = makeComponent({ ns: NS_ID, project: P_ID })
+          projectStateMock.selectedProject.set(null)
+
+          component['onCreateRequested']()
+
+          expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+            queryParams: { ns: NS_ID, project: P_ID },
+          })
+        })
+
+        it('preselects no project at namespace level', () => {
+          const component = makeComponent({ ns: NS_ID })
+
+          component['onCreateRequested']()
+
+          expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], { queryParams: { ns: NS_ID } })
+        })
+
+        it('is not offered, and navigates nowhere, in project-only mode (a guest without the namespace)', () => {
+          const guestNs = 'ns-guest'
+          const component = makeComponent({ ns: guestNs, project: P_ID }, [], {
+            namespaces: [{ id: NS_ID, name: 'Mine', role: NamespaceListItemRoleEnum.MEMBER }],
+            beforeInit: () =>
+              projectStateMock.myProjects.set([
+                { id: P_ID, namespaceId: guestNs, namespaceName: 'Acme', name: 'Roadmap', role: 'MEMBER', guest: true },
+              ]),
+          })
+          TestBed.flushEffects()
+          routerMock.navigate.mockClear()
+
+          expect(component['projectOnly']()).toBe(true)
+          expect(component['canCreateCase']()).toBe(false)
+          component['onCreateRequested']()
+
+          expect(routerMock.navigate).not.toHaveBeenCalled()
+        })
+
+        it('is offered when the caller reads the namespace', () => {
+          const component = makeComponent({ ns: NS_ID })
+
+          expect(component['canCreateCase']()).toBe(true)
+        })
       })
     })
 

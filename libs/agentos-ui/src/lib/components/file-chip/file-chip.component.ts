@@ -51,7 +51,7 @@ export class FileChipComponent {
   /** Label of the open button, as the agent reads the file. */
   protected readonly openTitle = computed(() => `Open ${this.fullPath()} in the files panel`)
   protected readonly icon = computed(() =>
-    this.scopeWord() === 'case' ? 'description' : this.scopeWord() === 'namespace' ? 'folder_shared' : 'folder_special'
+    this.scopeWord() === 'case' ? 'description' : this.scopeWord() === 'namespace' ? 'folder_shared' : 'folder'
   )
   protected readonly shownName = computed(() => middleTruncate(this.name()))
   protected readonly kind = computed(() => kindLabel(this.name()))

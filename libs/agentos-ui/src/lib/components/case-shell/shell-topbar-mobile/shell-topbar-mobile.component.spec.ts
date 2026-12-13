@@ -205,6 +205,26 @@ describe('ShellTopbarMobileComponent', () => {
     })
   })
 
+  describe('New case button', () => {
+    it('is offered by default', () => {
+      const ref = makeComponentRef()
+
+      expect(query(ref, '.shell-topbar-mobile__new-btn')).not.toBeNull()
+    })
+
+    it('is not rendered when canCreateCase is false, in both modes', () => {
+      const menu = makeComponentRef()
+      menu.setInput('canCreateCase', false)
+      menu.changeDetectorRef.detectChanges()
+      expect(query(menu, '.shell-topbar-mobile__new-btn')).toBeNull()
+
+      const all = makeComponentRef({ allNamespaces: true })
+      all.setInput('canCreateCase', false)
+      all.changeDetectorRef.detectChanges()
+      expect(query(all, '.shell-topbar-mobile__new-btn')).toBeNull()
+    })
+  })
+
   describe('Menu mode', () => {
     it('keeps the picker, the gear and the logo, and never shows the unread dot or the label', () => {
       const ref = makeComponentRef({ canConfigureNamespace: true, navUnread: true })

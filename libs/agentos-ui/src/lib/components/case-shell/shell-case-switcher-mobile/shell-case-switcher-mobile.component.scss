@@ -281,23 +281,6 @@
   color: var(--color-neutral-500);
 }
 
-.mobile-drawer__recent-new {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-neutral-500);
-  cursor: pointer;
-
-  .material-icons {
-    font-size: 20px;
-  }
-}
-
 .mobile-drawer__recent-loading {
   margin: 0;
   padding: 4px 12px;

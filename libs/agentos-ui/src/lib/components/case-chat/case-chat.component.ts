@@ -785,7 +785,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           icon: 'group_add',
         })
       }
-      phone.push({ key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'folder' })
+      phone.push({ key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'file_copy' })
       phone.push({
         key: 'favorite',
         label: favorite ? 'Remove from favorites' : 'Add to favorites',
