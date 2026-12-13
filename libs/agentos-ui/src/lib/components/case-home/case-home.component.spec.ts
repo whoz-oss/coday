@@ -1122,6 +1122,14 @@ describe('CaseHomeComponent — first message with attachments', () => {
       })
 
       describe('panel asked from the tree menu (#2160)', () => {
+        // These tests render the drawer: the real panels inject HTTP-backed services, so stubs keep this about the host.
+        beforeEach(() =>
+          TestBed.overrideComponent(CaseHomeComponent, {
+            remove: { imports: [ProjectMembersPanelComponent, ExchangeShellComponent] },
+            add: { imports: [StubProjectMembersPanelComponent, StubExchangeShellComponent] },
+          })
+        )
+
         it('opens the Members panel for a request on this project, then clears the request', () => {
           const request = TestBed.inject(ProjectPanelRequestService)
           const ref = inProject()
