@@ -143,12 +143,8 @@
               [canMoveCases]="canMoveCases()"
               (caseSelected)="emit({ kind: 'select-case', projectId: project.id, caseId: $event })"
               (subCaseCreateRequested)="emit({ kind: 'create-sub-case', projectId: project.id, parentCaseId: $event })"
-              (starToggled)="
-                emit({ kind: 'star-case', projectId: project.id, caseId: $event.id, starred: $event.starred })
-              "
-              (renameRequested)="
-                emit({ kind: 'rename-case', projectId: project.id, caseId: $event.id, title: $event.title })
-              "
+              (starToggled)="emit({ kind: 'star-case', projectId: project.id, caseId: $event.id, starred: $event.starred })"
+              (renameRequested)="emit({ kind: 'rename-case', projectId: project.id, caseId: $event.id, title: $event.title })"
               (deleteRequested)="emit({ kind: 'delete-case', projectId: project.id, caseId: $event })"
               (killRequested)="emit({ kind: 'kill-case', projectId: project.id, caseId: $event })"
               (moveRequested)="emit({ kind: 'move-case', projectId: project.id, caseId: $event })"
