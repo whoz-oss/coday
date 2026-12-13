@@ -49,28 +49,14 @@
 
       <fieldset class="new-project-dialog__options">
         <legend class="new-project-dialog__label">Visibility</legend>
-        <label class="new-project-dialog__option">
-          <input
-            type="radio"
-            name="new-project-visibility"
-            value="PUBLIC"
-            [checked]="visibility() === 'PUBLIC'"
-            [disabled]="submitting()"
-            (change)="onVisibilityChange('PUBLIC')"
-          />
-          <span>Public: every member of the namespace sees that this project exists</span>
-        </label>
-        <label class="new-project-dialog__option">
-          <input
-            type="radio"
-            name="new-project-visibility"
-            value="PRIVATE"
-            [checked]="visibility() === 'PRIVATE'"
-            [disabled]="submitting()"
-            (change)="onVisibilityChange('PRIVATE')"
-          />
-          <span>Private: only members of the project and namespace admins see that it exists</span>
-        </label>
+        <agentos-project-visibility-toggle
+          controlId="new-project-visibility"
+          [visibility]="visibility()"
+          [namespaceName]="namespaceName()"
+          [personal]="namespacePersonal()"
+          [disabled]="submitting()"
+          (visibilityChange)="onVisibilityChange($event)"
+        />
       </fieldset>
 
       @if (error(); as message) {

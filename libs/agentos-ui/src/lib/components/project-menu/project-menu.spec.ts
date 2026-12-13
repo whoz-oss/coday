@@ -27,21 +27,37 @@ describe('project menu entries', () => {
     items.map((item) => (item.variant === 'separator' ? '|' : item.key))
 
   describe('rights of the tree menu', () => {
-    it('gives a plain member favorite, details and the link, and nothing that changes the project', () => {
-      expect(keys(projectMenuItems(target(), tree))).toEqual(['favorite', '|', 'settings', 'copyLink'])
+    it('gives a plain member members, files, favorite, details and the link, and nothing that changes the project', () => {
+      expect(keys(projectMenuItems(target(), tree))).toEqual([
+        'members',
+        'files',
+        '|',
+        'favorite',
+        'settings',
+        'copyLink',
+      ])
     })
 
-    it('has no members or files entry: those open from the page of the project, not from a row of the tree', () => {
-      const found = keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), tree))
+    it('lists Members and Files first, then a separator, for every caller who can open the project', () => {
+      for (const canAdminister of [true, false]) {
+        const found = keys(projectMenuItems(target({ canAdminister, canDelete: canAdminister }), tree))
 
-      expect(found).not.toContain('members')
-      expect(found).not.toContain('files')
+        expect(found.slice(0, 3)).toEqual(['members', 'files', '|'])
+      }
+    })
+
+    it('labels Members plainly in the tree, where the member count is not known', () => {
+      const members = projectMenuItems(target(), tree).find((item) => item.key === 'members')
+
+      expect(members).toMatchObject({ label: 'Members', icon: 'group' })
     })
 
     it('adds archive for who administers the project', () => {
       expect(keys(projectMenuItems(target({ canAdminister: true }), tree))).toEqual([
-        'favorite',
+        'members',
+        'files',
         '|',
+        'favorite',
         'settings',
         'copyLink',
         '|',
@@ -51,8 +67,10 @@ describe('project menu entries', () => {
 
     it('adds delete last, after a separator, for who can delete', () => {
       expect(keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), tree))).toEqual([
-        'favorite',
+        'members',
+        'files',
         '|',
+        'favorite',
         'settings',
         'copyLink',
         '|',
@@ -112,7 +130,9 @@ describe('project menu entries', () => {
     })
 
     it('marks delete as dangerous', () => {
-      const del = projectMenuItems(target({ canAdminister: true, canDelete: true }), tree).find((i) => i.key === 'delete')
+      const del = projectMenuItems(target({ canAdminister: true, canDelete: true }), tree).find(
+        (i) => i.key === 'delete'
+      )
 
       expect(del).toMatchObject({ variant: 'danger', label: 'Delete project…' })
     })
@@ -257,7 +277,14 @@ describe('menu targets', () => {
   })
 
   it('does not let a project without canDelete be deleted', () => {
-    const project: Project = { id: 'p-1', namespaceId: 'ns-1', name: 'A', guest: false, canContribute: true, canAdminister: true }
+    const project: Project = {
+      id: 'p-1',
+      namespaceId: 'ns-1',
+      name: 'A',
+      guest: false,
+      canContribute: true,
+      canAdminister: true,
+    }
 
     expect(menuTargetOfProject(project).canDelete).toBe(false)
   })
@@ -274,8 +301,14 @@ describe('menu targets', () => {
     })
 
     expect(menuTargetOfMine(mine({ role: 'ADMIN' }))).toMatchObject({ canAdminister: true, canDelete: true })
-    expect(menuTargetOfMine(mine({ role: 'ADMIN', guest: true }))).toMatchObject({ canAdminister: false, canDelete: false })
-    expect(menuTargetOfMine(mine({ role: 'MEMBER', guest: true }))).toMatchObject({ canAdminister: false, canDelete: false })
+    expect(menuTargetOfMine(mine({ role: 'ADMIN', guest: true }))).toMatchObject({
+      canAdminister: false,
+      canDelete: false,
+    })
+    expect(menuTargetOfMine(mine({ role: 'MEMBER', guest: true }))).toMatchObject({
+      canAdminister: false,
+      canDelete: false,
+    })
   })
 })
 
@@ -313,7 +346,11 @@ describe('buildProjectGroups', () => {
   })
 
   it('moves an archived project out of the tree, to the Archives, sorted by name', () => {
-    const groups = buildProjectGroups([item('Old b', { archived: true }), item('Current'), item('Old a', { archived: true })])
+    const groups = buildProjectGroups([
+      item('Old b', { archived: true }),
+      item('Current'),
+      item('Old a', { archived: true }),
+    ])
 
     expect(names(groups.archived)).toEqual(['Old a', 'Old b'])
     expect(names(groups.others)).toEqual(['Current'])
@@ -339,7 +376,12 @@ describe('buildProjectGroups', () => {
 
     const groups = buildProjectGroups(input)
 
-    expect([...groups.favorites, ...groups.others, ...groups.archived].map((p) => p.id).sort()).toEqual(['a', 'b', 'c', 'd'])
+    expect([...groups.favorites, ...groups.others, ...groups.archived].map((p) => p.id).sort()).toEqual([
+      'a',
+      'b',
+      'c',
+      'd',
+    ])
     expect(input).toEqual(copy)
   })
 

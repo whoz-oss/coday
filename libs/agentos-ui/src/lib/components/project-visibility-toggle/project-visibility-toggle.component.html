@@ -1,0 +1,28 @@
+<label dsCheck>
+  <input
+    type="checkbox"
+    role="switch"
+    [id]="controlId()"
+    [checked]="visibility() === 'PRIVATE'"
+    [disabled]="disabled()"
+    [attr.aria-describedby]="controlId() + '-hint'"
+    (change)="onChange($event)"
+  />
+  Private
+</label>
+<p class="ds-hint" [id]="controlId() + '-hint'">
+  @if (visibility() === 'PRIVATE') {
+    Only members can see that this project exists. People join it by invitation.
+  } @else if (namespaceName(); as name) {
+    @if (personal()) {
+      Visible to everyone in your personal namespace <strong>{{ name }}</strong
+      >.
+    } @else {
+      Visible to everyone in <strong>{{ name }}</strong
+      >.
+    }
+    Only members can open its content.
+  } @else {
+    Visible to everyone in this namespace. Only members can open its content.
+  }
+</p>

@@ -253,6 +253,8 @@
   <agentos-new-project-dialog
     [open]="newProjectOpen()"
     [namespaceId]="namespaceId()"
+    [namespaceName]="selectedNamespace()?.name ?? null"
+    [namespacePersonal]="selectedNamespace()?.personal === true"
     (created)="onProjectCreated($event)"
     (cancelled)="newProjectOpen.set(false)"
   />

@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnIni
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
+  NamespaceControllerService,
   ProjectApiService,
   type Project,
   type ProjectUpdateRequest,
@@ -10,6 +11,7 @@ import {
 } from '@whoz-oss/agentos-api-client'
 import { DS_PAGE_KIT } from '@whoz-oss/design-system'
 import { ProjectStateService } from '../../services/project-state.service'
+import { ProjectVisibilityToggleComponent } from '../project-visibility-toggle/project-visibility-toggle.component'
 import {
   PROJECT_DESCRIPTION_MAX,
   PROJECT_NAME_MAX,
@@ -18,7 +20,7 @@ import {
 
 /**
  * ProjectSettingsComponent — the page of a project at `/agentos/projects/:projectId` (#2121): its name, description and
- * visibility.
+ * visibility (a "Private" toggle that names the namespace, #2160).
  *
  * A project admin (and a namespace admin, who is one of every project of the namespace) edits; any other member reads.
  * The members and the guests are not managed here any more (#2158): they are edited in the Participants panel of the
@@ -28,7 +30,7 @@ import {
  */
 @Component({
   selector: 'agentos-project-settings',
-  imports: [DS_PAGE_KIT],
+  imports: [DS_PAGE_KIT, ProjectVisibilityToggleComponent],
   templateUrl: './project-settings.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -38,6 +40,7 @@ export class ProjectSettingsComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef)
   private readonly api = inject(ProjectApiService)
   private readonly projects = inject(ProjectStateService)
+  private readonly namespaces = inject(NamespaceControllerService)
 
   protected readonly projectId = this.route.snapshot.params['projectId'] as string
 
@@ -54,6 +57,8 @@ export class ProjectSettingsComponent implements OnInit {
   protected readonly visibility = signal<ProjectVisibility>('PUBLIC')
   protected readonly detailsError = signal<string | null>(null)
   protected readonly detailsSaving = signal(false)
+  /** Namespace of the project, for the visibility hint. Null while unknown, or when the caller cannot list it. */
+  protected readonly visibilityNamespace = signal<{ name: string; personal: boolean } | null>(null)
   protected readonly maxName = PROJECT_NAME_MAX
   protected readonly maxDescription = PROJECT_DESCRIPTION_MAX
   /** The visibility stored on the project: a project that does not say reads as PUBLIC. */
@@ -82,6 +87,7 @@ export class ProjectSettingsComponent implements OnInit {
         next: (project) => {
           this.applyProject(project)
           this.isLoading.set(false)
+          this.loadNamespaceName(project.namespaceId)
         },
         error: (err: HttpErrorResponse) => {
           this.isLoading.set(false)
@@ -91,6 +97,20 @@ export class ProjectSettingsComponent implements OnInit {
               : 'The project could not be loaded.'
           )
         },
+      })
+  }
+
+  /** Best effort: without the name (error, or a guest who cannot list the namespace) the hint says "this namespace". */
+  private loadNamespaceName(namespaceId: string): void {
+    this.namespaces
+      .listAllNamespace()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (list) => {
+          const found = list.find((namespace) => namespace.id === namespaceId)
+          this.visibilityNamespace.set(found ? { name: found.name, personal: found.personal === true } : null)
+        },
+        error: () => this.visibilityNamespace.set(null),
       })
   }
 
@@ -111,8 +131,8 @@ export class ProjectSettingsComponent implements OnInit {
     this.detailsError.set(null)
   }
 
-  protected onVisibilityChange(event: Event): void {
-    this.visibility.set((event.target as HTMLSelectElement).value === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC')
+  protected onVisibilityChange(visibility: ProjectVisibility): void {
+    this.visibility.set(visibility)
     this.detailsError.set(null)
   }
 

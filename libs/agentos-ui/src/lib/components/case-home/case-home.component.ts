@@ -11,6 +11,7 @@ import {
   OnInit,
   output,
   signal,
+  untracked,
   viewChild,
   ChangeDetectionStrategy,
 } from '@angular/core'
@@ -50,6 +51,7 @@ import {
 } from '@whoz-oss/agentos-api-client'
 import { CaseStateService } from '../../services/case-state.service'
 import { ProjectStateService } from '../../services/project-state.service'
+import { ProjectPanelRequestService } from '../../services/project-panel-request.service'
 import { BlueprintDirective, DrawerComponent, IconButtonComponent } from '@whoz-oss/design-system'
 import { PromptAutocompleteComponent } from '../prompt-autocomplete/prompt-autocomplete.component'
 import { AgentAutocompleteComponent } from '../agent-autocomplete/agent-autocomplete.component'
@@ -173,6 +175,7 @@ export class CaseHomeComponent implements OnInit {
   private readonly route = inject(ActivatedRoute)
   private readonly caseState = inject(CaseStateService)
   private readonly projectState = inject(ProjectStateService)
+  private readonly projectPanelRequest = inject(ProjectPanelRequestService)
   private readonly destroyRef = inject(DestroyRef)
   private readonly injector = inject(Injector)
   protected readonly preferences = inject(USER_PREFERENCES_PORT)
@@ -463,6 +466,18 @@ export class CaseHomeComponent implements OnInit {
 
   constructor() {
     this.destroyRef.onDestroy(() => (this.destroyed = true))
+    // Members or Files picked in the menu of a project of the tree (#2160): the panel opens once this page shows that
+    // project. A request for another project waits for the navigation to land; one this page cannot show (no project
+    // bar, e.g. a sub-case composer) is left alone.
+    effect(() => {
+      const request = this.projectPanelRequest.pending()
+      if (!request || request.projectId !== this.projectId() || !this.showProjectToolbar()) return
+      untracked(() => {
+        if (request.panel === 'members') this.openProjectMembers()
+        else this.openProjectFiles()
+        this.projectPanelRequest.clear()
+      })
+    })
     // A typed prompt that was not sent is asked about before leaving (submit clears it before navigating).
     inject(UnsentDraftService).register(
       computed(() => !!this.inputValue().trim()),

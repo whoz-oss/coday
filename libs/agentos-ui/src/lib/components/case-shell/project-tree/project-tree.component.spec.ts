@@ -423,10 +423,10 @@ describe('ProjectTreeComponent', () => {
       const keysOf = (project: ProjectListItem) => tree.menuItemsOf(project).map((entry) => entry.key)
 
       expect(keysOf(item('admin', true, { role: 'ADMIN' }))).toEqual(
-        expect.arrayContaining(['favorite', 'settings', 'copyLink', 'archive', 'delete'])
+        expect.arrayContaining(['members', 'files', 'favorite', 'settings', 'copyLink', 'archive', 'delete'])
       )
       expect(keysOf(item('member', true, { role: 'MEMBER' }))).toEqual(
-        expect.arrayContaining(['favorite', 'settings', 'copyLink'])
+        expect.arrayContaining(['members', 'files', 'favorite', 'settings', 'copyLink'])
       )
       expect(keysOf(item('member', true, { role: 'MEMBER' }))).not.toContain('archive')
       expect(keysOf(item('member', true, { role: 'MEMBER' }))).not.toContain('delete')

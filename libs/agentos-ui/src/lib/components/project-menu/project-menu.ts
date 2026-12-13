@@ -22,8 +22,8 @@ export interface ProjectMenuTarget {
 export interface ProjectMenuOptions {
   /**
    * The menu belongs to the toolbar of the project (true) or to a row of the tree (false). The toolbar has icons of its own
-   * for favorite, members and files; a row of the tree has none, but its menu does not hold members and files either,
-   * which are only ever opened from the project page.
+   * for favorite, members and files; a row of the tree has none, so its menu holds all three (members and files first,
+   * #2160) and opens the panel on the project page.
    */
   inToolbar: boolean
   /** A phone: the toolbar shows none of its icons, so its menu holds favorite, members and files, as a case's does. */
@@ -99,8 +99,8 @@ export function menuTargetOfMine(project: MyProjectItem): ProjectMenuTarget {
  *
  * - **favorite**: anyone who reads the project, a guest included. In the menu of a tree row, and of the toolbar on a phone;
  *   not in the toolbar menu on a larger screen, where the star is an icon of the bar;
- * - **members** and **files**: only in the toolbar menu on a phone, where the bar shows no icons. They are icons of the bar
- *   everywhere else, and a row of the tree has no such entry;
+ * - **members** and **files**: in the menu of a tree row (first, #2160) and in the toolbar menu on a phone, where the bar
+ *   shows no icons. Never in the toolbar menu on a larger screen, where they are icons of the bar;
  * - **settings** (called Details for a caller who cannot change them) and **copy link**: anyone who reads the project;
  * - **archive** or **unarchive**: who administers the project;
  * - **delete**: who can delete it, last, in red, after a separator.
@@ -109,31 +109,37 @@ export function menuTargetOfMine(project: MyProjectItem): ProjectMenuTarget {
  */
 export function projectMenuItems(target: ProjectMenuTarget, options: ProjectMenuOptions): KebabMenuItem[] {
   if (!target.accessible) return []
-  const barHasTheIcons = options.inToolbar && !options.phone
+  const inTree = !options.inToolbar
   const onPhoneBar = options.inToolbar && options.phone
   const sections: KebabMenuItem[][] = []
 
-  const place: KebabMenuItem[] = []
-  if (!barHasTheIcons) {
-    place.push(
-      target.favorite
-        ? { key: 'favorite', label: 'Remove from favorites', icon: 'star' }
-        : { key: 'favorite', label: 'Add to favorites', icon: 'star_border' }
-    )
-  }
-  if (onPhoneBar) {
+  // One definition of the two entries, so that the tree and the phone bar cannot drift. `memberCount` is unknown in the
+  // tree: the label is then plain.
+  const membersAndFiles = (): KebabMenuItem[] => {
     const members = options.memberCount ?? 0
-    place.push(
+    return [
       { key: 'members', label: members > 1 ? `Members (${members})` : 'Members', icon: 'group' },
-      { key: 'files', label: 'Files', icon: 'file_copy' }
-    )
+      { key: 'files', label: 'Files', icon: 'file_copy' },
+    ]
   }
-  if (place.length > 0) sections.push(place)
+  const favoriteEntry = (): KebabMenuItem =>
+    target.favorite
+      ? { key: 'favorite', label: 'Remove from favorites', icon: 'star' }
+      : { key: 'favorite', label: 'Add to favorites', icon: 'star_border' }
 
-  sections.push([
+  const settingsAndLink = (): KebabMenuItem[] => [
     { key: 'settings', label: target.canAdminister ? 'Settings' : 'Details', icon: 'settings' },
     { key: 'copyLink', label: 'Copy project link', icon: 'link' },
-  ])
+  ]
+
+  if (inTree) {
+    // The tree: what opens the panels first, then the project's own entries.
+    sections.push(membersAndFiles())
+    sections.push([favoriteEntry(), ...settingsAndLink()])
+  } else {
+    if (onPhoneBar) sections.push([favoriteEntry(), ...membersAndFiles()])
+    sections.push(settingsAndLink())
+  }
 
   if (target.canAdminister) {
     sections.push([
