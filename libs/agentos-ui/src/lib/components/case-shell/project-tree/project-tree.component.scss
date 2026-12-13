@@ -55,6 +55,13 @@
   }
 }
 
+// The width of the fold chevron, kept when the tree is browse only so that the names stay aligned.
+.project-tree__chevron-spacer {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
 .project-tree__nodes {
   display: flex;
   flex-direction: column;

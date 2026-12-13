@@ -1,6 +1,6 @@
 <header class="project-toolbar">
   <div class="project-toolbar__title-group">
-    <span class="project-toolbar__icon material-icons" aria-hidden="true">folder_special</span>
+    <span class="project-toolbar__icon material-icons" aria-hidden="true">folder</span>
     <span class="project-toolbar__title">{{ projectName() ?? 'Project' }}</span>
     @if (archived()) {
       <span class="project-toolbar__archived" title="This project is archived: it keeps working">
@@ -49,7 +49,7 @@
     @if (canOpenFiles()) {
       <div class="project-toolbar__tool">
         <ds-icon-button
-          icon="folder"
+          icon="file_copy"
           variant="default"
           inputTrack="ProjectToolbar-openFiles"
           [title]="filesTitle"

@@ -1,0 +1,48 @@
+@if (visible()) {
+  @if (popoverOpen()) {
+    <!-- Mobile only (hidden on desktop): dims the page behind the bottom sheet; a tap on it closes the popover. -->
+    <div class="project-picker__backdrop" aria-hidden="true" (click)="close()"></div>
+  }
+  <!-- The anchor of the popover: it opens just above the chip, left-aligned with it. -->
+  <span class="project-picker__anchor">
+    @if (popoverOpen()) {
+      <div class="project-picker__popover" [id]="popoverId">
+        <ds-option-list
+          label="Project of the new case"
+          [idPrefix]="listIdPrefix"
+          [options]="items()"
+          [selected]="selectedId()"
+          (optionSelected)="pick($event)"
+        />
+      </div>
+    }
+    <button
+      #chip
+      type="button"
+      class="project-picker__chip"
+      [class.project-picker__chip--chosen]="selectedId() !== null"
+      [attr.title]="chipTitle()"
+      [attr.aria-label]="chipLabel()"
+      aria-haspopup="dialog"
+      [attr.aria-expanded]="popoverOpen()"
+      [attr.aria-controls]="popoverOpen() ? popoverId : null"
+      [disabled]="disabled()"
+      (click)="toggle()"
+    >
+      <span class="material-icons project-picker__icon" aria-hidden="true">folder</span>
+      <span class="project-picker__text">{{ chipText() }}</span>
+    </button>
+    @if (selectedId() !== null) {
+      <button
+        type="button"
+        class="project-picker__remove"
+        title="Remove the project: the case is created in the namespace"
+        aria-label="Remove the project: the case is created in the namespace"
+        [disabled]="disabled()"
+        (click)="remove()"
+      >
+        <span class="material-icons" aria-hidden="true">close</span>
+      </button>
+    }
+  </span>
+}

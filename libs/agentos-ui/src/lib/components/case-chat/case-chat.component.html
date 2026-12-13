@@ -88,7 +88,7 @@
           </button>
           @if (projectName(); as project) {
             <span class="case-chat__header-project" [title]="'Project: ' + project">
-              <span class="material-icons" aria-hidden="true">folder_special</span>
+              <span class="material-icons" aria-hidden="true">folder</span>
               {{ project }}
             </span>
           }
@@ -138,7 +138,7 @@
           <!-- Exchange toggle -->
           <div class="case-chat__header-exchange">
             <ds-icon-button
-              icon="folder"
+              icon="file_copy"
               variant="default"
               inputTrack="CaseChat-openFiles"
               [title]="filesButtonTitle()"

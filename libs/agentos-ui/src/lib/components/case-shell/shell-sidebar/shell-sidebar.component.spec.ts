@@ -504,11 +504,33 @@ describe('ShellSidebarComponent', () => {
       expect(query(ref, '.namespace-sections__more')?.textContent).toContain('Show less')
     })
 
-    it('has no New case button in the header: each section has its own +', () => {
+    it('has the New case button in the header, titled with the namespace, next to the + of each section', () => {
       const ref = makeRef(true)
 
-      expect(query(ref, 'button.shell-sidebar__new-case-btn')).toBeNull()
+      expect(newCaseButton(ref).title).toBe('New case in whoz-sprint')
+      expect(query(ref, 'button.shell-sidebar__new-case-btn')).not.toBeNull()
       expect(host(ref).querySelector('button[aria-label="New case in whoz-sprint"]')).not.toBeNull()
+    })
+
+    it('hides the New case button, expanded and compact, when canCreateCase is false', () => {
+      const ref = makeRef(true)
+      ref.setInput('canCreateCase', false)
+      ref.changeDetectorRef.detectChanges()
+      expect(query(ref, 'button.shell-sidebar__new-case-btn')).toBeNull()
+
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+      expect(query(ref, 'button.btn-primary')).toBeNull()
+    })
+
+    it('hides the New case button in menu mode too, and keeps the filter row', () => {
+      const ref = makeRef(false)
+      ref.setInput('canCreateCase', false)
+      ref.instance['searchOpen'].set(true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, 'button.shell-sidebar__new-case-btn')).toBeNull()
+      expect(query(ref, 'input.shell-sidebar__search')).not.toBeNull()
     })
 
     it('keeps the New case button in menu mode, titled New case', () => {
@@ -534,12 +556,13 @@ describe('ShellSidebarComponent', () => {
       expect(newCaseButton(ref).title).toBe('Already on a new case')
     })
 
-    it('shows the search input at all times, with no toggle and no second row', () => {
+    it('shows the search input at all times, with no toggle and no filter row', () => {
       const ref = makeRef(true)
 
       expect(query(ref, 'input.shell-sidebar__search')).not.toBeNull()
       expect(query(ref, 'button.shell-sidebar__search-toggle')).toBeNull()
-      expect(query(ref, '.shell-sidebar__bottom-row')).toBeNull()
+      // The row holds the New case button only: the search is in the first row.
+      expect(query(ref, '.shell-sidebar__bottom-row .shell-sidebar__search-row')).toBeNull()
       expect(query<HTMLInputElement>(ref, 'input.shell-sidebar__search')!.getAttribute('aria-label')).toBe(
         'Search cases in every namespace'
       )
@@ -709,16 +732,13 @@ describe('ShellSidebarComponent', () => {
       expect(host(ref).querySelector('.shell-sidebar__recent-header')).not.toBeNull()
     })
 
-    it('has a Recent + that starts a case at namespace level', () => {
+    it('has a Recent title and no + any more', () => {
       const ref = makeComponentRef()
       ref.setInput('showProjects', true)
       ref.changeDetectorRef.detectChanges()
-      let created = 0
-      ref.instance.recentCreateRequested.subscribe(() => created++)
 
-      host(ref).querySelector<HTMLButtonElement>('.shell-sidebar__recent-new')!.click()
-
-      expect(created).toBe(1)
+      expect(host(ref).querySelector('.shell-sidebar__recent-title')?.textContent?.trim()).toBe('Recent')
+      expect(host(ref).querySelector('.shell-sidebar__recent-header button')).toBeNull()
     })
 
     it('lists the namespace-level cases it is given in Recent, not the cases of the place in view', () => {
@@ -770,7 +790,6 @@ describe('ShellSidebarComponent', () => {
       const ref = makeComponentRef()
       ref.setInput('allNamespaces', true)
       ref.setInput('showProjects', true)
-      ref.setInput('projects', projects)
       ref.setInput(
         'sections',
         namespaces.map((namespace, index) => ({
@@ -783,6 +802,8 @@ describe('ShellSidebarComponent', () => {
           canConfigure: false,
           canSwitchListMode: false,
           listMode: 'mine',
+          // Only the active section has projects here: the other namespace's are not loaded.
+          projects: index === 0 ? projects.filter((project) => project.accessible) : null,
         }))
       )
       ref.changeDetectorRef.detectChanges()

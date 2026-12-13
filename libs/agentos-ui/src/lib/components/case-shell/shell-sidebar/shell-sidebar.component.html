@@ -140,25 +140,27 @@
         }
       </div>
 
-      <!-- Row 2 (menu mode only): New case. Row 3: filter, only when open or active. "All at once" has neither: the
-           search is in the first row and each section has its own +. -->
-      @if (!allNamespaces()) {
+      <!-- Row 2: New case, in both modes (hidden for a caller who cannot create a case). Row 3 (menu mode only): the
+           filter, when open or active. "All at once" has the search in the first row, and keeps the + of each section. -->
+      @if (canCreateCase() || (!allNamespaces() && searchVisible())) {
         <div class="shell-sidebar__bottom-row">
-          <button
-            type="button"
-            class="btn btn-primary shell-sidebar__new-case-btn"
-            [title]="newCaseTitle()"
-            [disabled]="newCaseDisabled()"
-            dsBlueprint
-            (click)="createRequested.emit()"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M5 12h14M12 5v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-            </svg>
-            New case
-          </button>
+          @if (canCreateCase()) {
+            <button
+              type="button"
+              class="btn btn-primary shell-sidebar__new-case-btn"
+              [title]="newCaseTitle()"
+              [disabled]="newCaseDisabled()"
+              dsBlueprint
+              (click)="createRequested.emit()"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M5 12h14M12 5v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              New case
+            </button>
+          }
 
-          @if (searchVisible()) {
+          @if (!allNamespaces() && searchVisible()) {
             <div class="shell-sidebar__search-row">
               <input
                 #searchInput
@@ -213,7 +215,6 @@
           [hiddenNamespaces]="hiddenNamespaces()"
           [canShowLess]="canShowLessNamespaces()"
           [canMoveCases]="canMoveCases()"
-          [projects]="projects()"
           [projectCases]="projectCases()"
           [projectNodeOverrides]="projectNodeOverrides()"
           [selectedProjectId]="selectedProjectId()"
@@ -242,16 +243,6 @@
         @if (showProjects() && !projectOnly()) {
           <div class="shell-sidebar__recent-header">
             <span class="shell-sidebar__recent-title">Recent</span>
-            <button
-              type="button"
-              class="shell-sidebar__recent-new"
-              title="New case in the namespace"
-              aria-label="New case in the namespace"
-              data-track="Sidebar-recentNew"
-              (click)="recentCreateRequested.emit()"
-            >
-              <span class="material-icons" aria-hidden="true">add</span>
-            </button>
           </div>
         }
         @if (canSwitchListMode() && showProjects() && !projectOnly()) {
@@ -408,19 +399,21 @@
       }
     }
 
-    <!-- New case button -->
-    <button
-      type="button"
-      class="btn btn-primary btn-icon"
-      [title]="newCaseTitle()"
-      [disabled]="newCaseDisabled()"
-      dsBlueprint
-      (click)="createRequested.emit()"
-    >
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M5 12h14M12 5v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-      </svg>
-    </button>
+    <!-- New case button (not for a caller who cannot create a case: a guest of projects only) -->
+    @if (canCreateCase()) {
+      <button
+        type="button"
+        class="btn btn-primary btn-icon"
+        [title]="newCaseTitle()"
+        [disabled]="newCaseDisabled()"
+        dsBlueprint
+        (click)="createRequested.emit()"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M5 12h14M12 5v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+      </button>
+    }
 
     <!-- Search button (compact) — actif si panel ouvert OU filtre non vide -->
     <button

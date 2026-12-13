@@ -95,6 +95,46 @@ describe('ProjectTreeComponent', () => {
 
       expect(names()).toEqual(['a', 'secret'])
     })
+
+    it('shows an accessible project with a folder icon, and a locked one with a lock', () => {
+      render({ projects: [item('a'), item('b', false)] })
+
+      const icon = (row: HTMLElement) => row.querySelector('.project-tree__icon')?.textContent?.trim()
+      expect(rows().map(icon).sort()).toEqual(['folder', 'lock'])
+    })
+  })
+
+  describe('browse only (#2158)', () => {
+    const projectCases = { a: [caseOf('c-1', 'First case')] }
+
+    it('has no fold chevron and no 3-dot menu, and keeps the names', () => {
+      render({ projects: [item('a', true, { role: 'ADMIN' }), item('b')], browseOnly: true })
+
+      expect(chevrons()).toHaveLength(0)
+      expect(host().querySelector('ds-kebab-menu')).toBeNull()
+      expect(host().querySelectorAll('.project-tree__chevron-spacer')).toHaveLength(2)
+      expect(names()).toEqual(['a', 'b'])
+    })
+
+    it('opens a project from its name, and unfolds nothing, not even the project in view', () => {
+      render({ projects: [item('a')], projectCases, selectedProjectId: 'a', browseOnly: true })
+
+      rows()[0].click()
+
+      expect(actions).toEqual([{ kind: 'open-project', projectId: 'a' }])
+      expect(caseTitles()).toEqual([])
+      expect(host().textContent).not.toContain('Loading')
+    })
+
+    it('still lists the archived projects under the Archives folder', () => {
+      render({ projects: [item('a'), item('old', true, { archived: true })], browseOnly: true })
+
+      expect(names()).toEqual(['a'])
+      host().querySelector<HTMLButtonElement>('.project-tree__archives-toggle')!.click()
+      fixture.detectChanges()
+
+      expect(names()).toEqual(['a', 'old'])
+    })
   })
 
   describe('folding', () => {

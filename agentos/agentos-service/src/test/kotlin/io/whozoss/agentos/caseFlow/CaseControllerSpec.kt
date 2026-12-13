@@ -326,6 +326,43 @@ class CaseControllerSpec :
             seen shouldBe listOf("BIG", null, null)
         }
 
+        "create in a project refuses a caller who cannot contribute to it (a guest), and creates nothing" {
+            val projectId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { projectService.findById(projectId) } returns
+                io.whozoss.agentos.project.Project(
+                    metadata = EntityMetadata(id = projectId),
+                    namespaceId = namespaceId,
+                    name = "Open",
+                )
+            every { projectAccessPolicy.canContribute(callerId, projectId) } returns false
+
+            shouldThrow<AccessDeniedException> { controller.create(caseResource(id = null).copy(projectId = projectId)) }
+
+            verify(exactly = 0) { caseService.create(any(), any()) }
+        }
+
+        "create in a project passes the project to the service for a contributor" {
+            val projectId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { projectService.findById(projectId) } returns
+                io.whozoss.agentos.project.Project(
+                    metadata = EntityMetadata(id = projectId),
+                    namespaceId = namespaceId,
+                    name = "Open",
+                )
+            every { projectAccessPolicy.canContribute(callerId, projectId) } returns true
+            every { caseService.create(any(), any()) } answers {
+                firstArg<Case>().projectId shouldBe projectId
+                caseEntity()
+            }
+            every { permissionService.grantPermission(any(), any(), any(), any()) } just Runs
+
+            controller.create(caseResource(id = null).copy(projectId = projectId))
+
+            verify(exactly = 1) { caseService.create(any(), any()) }
+        }
+
         "setModel delegates to the service and returns the updated case" {
             val id = UUID.randomUUID()
             every { userService.getCurrentUser() } returns caller

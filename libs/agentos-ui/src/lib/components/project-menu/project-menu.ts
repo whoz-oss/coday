@@ -33,7 +33,15 @@ export interface ProjectMenuOptions {
 }
 
 /** Keys of the entries, emitted on selection. */
-export type ProjectMenuKey = 'favorite' | 'members' | 'files' | 'settings' | 'copyLink' | 'archive' | 'unarchive' | 'delete'
+export type ProjectMenuKey =
+  | 'favorite'
+  | 'members'
+  | 'files'
+  | 'settings'
+  | 'copyLink'
+  | 'archive'
+  | 'unarchive'
+  | 'delete'
 
 /** The keys a menu emits are exactly these: anything else is a separator. */
 export const PROJECT_MENU_KEYS: readonly ProjectMenuKey[] = [
@@ -117,7 +125,7 @@ export function projectMenuItems(target: ProjectMenuTarget, options: ProjectMenu
     const members = options.memberCount ?? 0
     place.push(
       { key: 'members', label: members > 1 ? `Members (${members})` : 'Members', icon: 'group' },
-      { key: 'files', label: 'Files', icon: 'folder' }
+      { key: 'files', label: 'Files', icon: 'file_copy' }
     )
   }
   if (place.length > 0) sections.push(place)

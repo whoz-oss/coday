@@ -76,6 +76,10 @@ import { ExchangeDrawerWidthService } from '../../services/exchange-drawer-width
 import { ExchangeReferenceToggle } from '../exchange-drawer/exchange-drawer.component'
 import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.component'
 import { ProjectMembersPanelComponent } from '../project-members-panel/project-members-panel.component'
+import {
+  ComposerProjectOption,
+  ComposerProjectPickerComponent,
+} from '../composer-project-picker/composer-project-picker.component'
 import { ProjectToolbarComponent } from '../project-toolbar/project-toolbar.component'
 import { menuTargetOfProject, type ProjectMenuKey } from '../project-menu/project-menu'
 import { ComposerAttachmentsComponent } from '../composer-attachments/composer-attachments.component'
@@ -121,7 +125,7 @@ const GENERIC_PLACEHOLDER = 'Describe your task or ask a question…'
  * When this instance has Git workspaces and the GIT plugin, and the namespace creates a worktree
  * for every top-level case, the composer offers it unchecked: checking it creates the case with a worktree.
  *
- * The folder button opens the file drawer on the namespace files (no case yet). The files checked there are kept as
+ * The files button opens the file drawer on the namespace files (no case yet). The files checked there are kept as
  * chips ([referencedFiles], like the staged uploads) and go with the first message as a `[Files referenced: ...]`
  * line of `namespace:<path>` references, the same text as the `#` mention.
  *
@@ -147,6 +151,7 @@ const GENERIC_PLACEHOLDER = 'Describe your task or ask a question…'
     PromptAutocompleteComponent,
     AgentAutocompleteComponent,
     CaseSettingsComponent,
+    ComposerProjectPickerComponent,
     FileAutocompleteComponent,
     ComposerAttachmentsComponent,
     VoiceRecorderComponent,
@@ -193,7 +198,7 @@ export class CaseHomeComponent implements OnInit {
 
   protected namespaceId = this.route.snapshot.queryParams['ns'] as string
   /** [namespaceId] as a signal, for what follows it (the effective settings of the chip). */
-  private readonly namespaceIdSignal = signal(this.namespaceId)
+  protected readonly namespaceIdSignal = signal(this.namespaceId)
   protected readonly parentCaseId = signal<string | null>(this.route.snapshot.queryParams['parentCase'] ?? null)
   /** The project the new case is created in (`?project=`), null for a namespace-level case. */
   protected readonly projectId = signal<string | null>(this.route.snapshot.queryParams['project'] ?? null)
@@ -201,6 +206,47 @@ export class CaseHomeComponent implements OnInit {
     const id = this.projectId()
     return id ? (this.projectState.projects().find((project) => project.id === id)?.name ?? null) : null
   })
+  /**
+   * The project the new case is created in, chosen in the footer of the composer (#2158): the one of the URL to begin
+   * with, then whatever the user picks, null for the namespace. Local to the composer: changing it never navigates, the
+   * page header still describes the project of the URL. Read once when the case is created, like the namespace.
+   */
+  protected readonly targetProjectId = signal<string | null>(this.projectId())
+  /**
+   * The projects the caller may create a case in: those of the namespace listed, that they can read, not archived, and
+   * where they are a member or an admin (a namespace admin is ADMIN on every one). A guest reads no namespace, so no
+   * list is loaded for them and none is offered.
+   */
+  protected readonly projectOptions = computed<ComposerProjectOption[]>(() => {
+    if (this.projectState.listedNamespaceId() !== this.namespaceIdSignal()) return []
+    return this.projectState
+      .projects()
+      .filter(
+        (project) =>
+          project.accessible === true &&
+          project.archived !== true &&
+          (project.role === 'ADMIN' || project.role === 'MEMBER')
+      )
+      .map((project) => ({ id: project.id, name: project.name }))
+  })
+  /** Name of the target project when it is not among the options (the page of an archived project). */
+  protected readonly targetProjectName = computed(() => {
+    const target = this.targetProjectId()
+    if (target === null) return null
+    const option = this.projectOptions().find((candidate) => candidate.id === target)
+    if (option) return option.name
+    return target === this.projectId() ? (this.projectName() ?? this.selectedProjectName()) : null
+  })
+  /** A sub-case takes the project of its parent: nothing to choose then. */
+  protected readonly showProjectPicker = computed(
+    () => this.parentCaseId() === null && (this.projectOptions().length > 0 || this.targetProjectId() !== null)
+  )
+
+  /** The project picked in the footer (null: none, the case is created in the namespace). Frozen once a case exists. */
+  protected onTargetProjectChange(id: string | null): void {
+    if (!this.canChangeSettings()) return
+    this.targetProjectId.set(id)
+  }
   /**
    * True when the project in view is loaded and the caller cannot contribute to it: a guest reads and posts in the
    * cases of the project, never starts one. Unknown (not loaded, hidden) is not read-only: the server decides.
@@ -228,7 +274,7 @@ export class CaseHomeComponent implements OnInit {
   /** The members of the project in view, those of the URL only (never the ones of the previous project). */
   protected readonly projectMembers = computed(() => (this.loadedProject() ? this.projectState.selectedMembers() : []))
 
-  /** Whether the caller administers the project: the members panel then leads to the page that edits them. */
+  /** Whether the caller administers the project: the members panel then lets them edit the roster. */
   protected readonly canManageProject = computed(() => this.loadedProject()?.canAdminister === true)
 
   /** What the caller may do with the project in view, for the star and the menu of its bar; null until it is loaded. */
@@ -268,10 +314,9 @@ export class CaseHomeComponent implements OnInit {
     this.filesOpen.set(true)
   }
 
-  /** "Manage members": the settings page of the project, where the roster is edited. */
-  protected onManageProject(): void {
-    const id = this.projectId()
-    if (id) void this.router.navigate(['/agentos/projects', id])
+  /** The roster of the project was changed in the panel: reload the project and its members (avatars, rights). */
+  protected onProjectMembersSaved(): void {
+    this.projectState.refreshSelected()
   }
   protected readonly parentCaseTitle = computed(() => {
     const parentId = this.parentCaseId()
@@ -283,7 +328,7 @@ export class CaseHomeComponent implements OnInit {
   protected readonly inputValue = signal('')
   /** Right-side file drawer (namespace files only: there is no case yet). */
   protected readonly filesOpen = signal(false)
-  /** What the right drawer shows: the files, or (landing page of a project) the read-only members. */
+  /** What the right drawer shows: the files, or (landing page of a project) the members of the project. */
   protected readonly drawerPanel = signal<'files' | 'members'>('files')
   /** Width of the right drawer, resizable and shared with the case chat. */
   protected readonly drawerWidth = inject(ExchangeDrawerWidthService)
@@ -390,6 +435,7 @@ export class CaseHomeComponent implements OnInit {
         this.namespaceIdSignal.set(newNs)
         this.parentCaseId.set(newParent)
         this.projectId.set(newProject)
+        this.targetProjectId.set(newProject)
         this.autocomplete.init(newNs)
         this.autocomplete.reset()
         this.inputValue.set('')
@@ -537,6 +583,7 @@ export class CaseHomeComponent implements OnInit {
     // Switching namespace or parent abandons this recording, like a submit.
     const namespaceId = this.namespaceId
     const parentCaseId = this.parentCaseId()
+    const projectId = this.targetProjectId()
     const creationContext = this.creationContext
     let caseId = ''
     this.submitError.set('')
@@ -544,7 +591,7 @@ export class CaseHomeComponent implements OnInit {
       async () => {
         let created: string | null
         try {
-          created = await firstValueFrom(this.ensureCase$(namespaceId, parentCaseId, creationContext))
+          created = await firstValueFrom(this.ensureCase$(namespaceId, parentCaseId, projectId, creationContext))
         } catch (err) {
           console.error('[CaseHome] Failed to create case for the voice message', err)
           // Shown in the recording bar, with the message the text flow would show.
@@ -563,7 +610,9 @@ export class CaseHomeComponent implements OnInit {
         onSent: () => {
           if (this.abandoned(creationContext)) return
           this.pendingCaseId.set(null)
-          this.router.navigate(['/agentos/home'], { queryParams: this.caseQueryParams(namespaceId, caseId) })
+          this.router.navigate(['/agentos/home'], {
+            queryParams: this.caseQueryParams(namespaceId, caseId, projectId),
+          })
           this.isCreating.set(false)
         },
       }
@@ -762,9 +811,12 @@ export class CaseHomeComponent implements OnInit {
     })
   }
 
-  /** Query params that open a case, keeping the project the composer is in. */
-  private caseQueryParams(namespaceId: string, caseId: string): Record<string, string> {
-    const project = this.projectId()
+  /** Query params that open a case, in the project it was created in (by default the one the composer is in). */
+  private caseQueryParams(
+    namespaceId: string,
+    caseId: string,
+    project: string | null = this.projectId()
+  ): Record<string, string> {
     return { ns: namespaceId, ...(project ? { project } : {}), case: caseId }
   }
 
@@ -800,13 +852,15 @@ export class CaseHomeComponent implements OnInit {
     // Switching namespace or parent abandons this submit, even if the user switches back.
     const namespaceId = this.namespaceId
     const parentCaseId = this.parentCaseId()
+    // The project chosen in the footer, captured like the namespace: a later change cannot move a retry elsewhere.
+    const projectId = this.targetProjectId()
     const creationContext = this.creationContext
     this.submitError.set('')
     this.isCreating.set(true)
 
     try {
       // Step 1: create the case — once (see ensureCase$).
-      const caseId = await firstValueFrom(this.ensureCase$(namespaceId, parentCaseId, creationContext))
+      const caseId = await firstValueFrom(this.ensureCase$(namespaceId, parentCaseId, projectId, creationContext))
       if (caseId === null) return
 
       // Keep the same case and local attachments on retry; never fill the worktree before Git does.
@@ -876,7 +930,7 @@ export class CaseHomeComponent implements OnInit {
       this.referencedFiles.update((current) => withoutFileReferences(current, references))
       this.inputValue.set('')
       this.pendingCaseId.set(null)
-      this.router.navigate(['/agentos/home'], { queryParams: this.caseQueryParams(namespaceId, caseId) })
+      this.router.navigate(['/agentos/home'], { queryParams: this.caseQueryParams(namespaceId, caseId, projectId) })
     } catch (err) {
       if (this.abandoned(creationContext)) return
       console.error('[CaseHome] Failed to create case or send first message', err)
@@ -897,12 +951,12 @@ export class CaseHomeComponent implements OnInit {
   private ensureCase$(
     namespaceId: string,
     parentCaseId: string | null,
+    projectId: string | null,
     creationContext: number
   ): Observable<string | null> {
     return defer(() => {
       const pending = this.pendingCaseId()
       if (pending) return of(pending)
-      const projectId = this.projectId()
       const body: CaseWithProject = {
         namespaceId,
         ...(parentCaseId ? { parentCaseId } : {}),
@@ -924,7 +978,9 @@ export class CaseHomeComponent implements OnInit {
       return created$.pipe(
         map((createdCase) => {
           if (this.abandoned(creationContext)) return null
-          this.caseState.addCase(createdCase)
+          // The list on screen is the place of the URL: a case created elsewhere would flash in the wrong list until
+          // the navigation reloads it.
+          if (projectId === this.projectId()) this.caseState.addCase(createdCase)
           const caseId = createdCase.id ?? ''
           this.pendingCaseId.set(caseId)
           return caseId

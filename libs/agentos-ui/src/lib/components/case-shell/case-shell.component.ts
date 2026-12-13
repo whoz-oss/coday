@@ -432,6 +432,9 @@ export class CaseShellComponent {
   })
   protected readonly projectOnly = computed(() => this.projectOnlyNamespace() !== null)
 
+  /** Whether the New case buttons are offered: not to a guest of projects, who has no namespace to create a case in. */
+  protected readonly canCreateCase = computed(() => !this.projectOnly())
+
   /** The projects of the sidebar: the namespace's, or in project-only mode the caller's own in that namespace. */
   protected readonly sidebarProjects = computed<ProjectListItem[]>(() => {
     if (!this.projectOnly()) return this.projectState.projects()
@@ -656,12 +659,6 @@ export class CaseShellComponent {
     }
   }
 
-  /** The + of "Recent": a new case at namespace level, whatever project is in view. */
-  protected onRecentCreateRequested(): void {
-    const ns = this.namespaceId()
-    if (ns) this.router.navigate(['/agentos/home'], { queryParams: { ns } })
-  }
-
   /** The project was created: close the dialog and open it, its creator being its admin. */
   protected onProjectCreated(project: { id: string }): void {
     this.newProjectOpen.set(false)
@@ -768,8 +765,19 @@ export class CaseShellComponent {
   })
 
   /**
+   * The projects the active section lists and counts (#2158): those of the namespace the caller can open, once they are
+   * listed for it. A locked one (a public project the caller is not a member of) is neither listed nor counted here; the
+   * menu mode keeps its locked rows. Null while they load. A guest has the projects of their own (project-only mode).
+   */
+  private readonly activeSectionProjects = computed<ProjectListItem[] | null>(() => {
+    if (!this.projectOnly() && this.projectState.listedNamespaceId() !== this.namespaceId()) return null
+    return this.sidebarProjects().filter((project) => project.accessible)
+  })
+
+  /**
    * What the sidebar draws in "All at once" mode. The active section reads the lists of CaseStateService, which the
-   * open chat keeps live; the others read NamespaceSectionsStateService, and only once expanded.
+   * open chat keeps live; the others read NamespaceSectionsStateService, and only once expanded. Each section carries its
+   * projects the same way: the active one those of ProjectStateService, an expanded other the ones its service holds.
    */
   protected readonly sections = computed<NamespaceSectionView[]>(() => {
     // A search opens every section, without changing what the user chose: the lists of the closed ones are loaded.
@@ -789,6 +797,11 @@ export class CaseShellComponent {
         listMode: active
           ? this.effectiveListMode()
           : (forcedListModeFor(listing) ?? this.sectionsState.listModeOf(namespace.id)),
+        projects: active
+          ? this.activeSectionProjects()
+          : open
+            ? (this.sectionsState.projectsOf(namespace.id)?.filter((project) => project.accessible) ?? null)
+            : null,
       }
     })
   })
@@ -1323,8 +1336,14 @@ export class CaseShellComponent {
         if (isActive) this.onMoveRequested(action.caseId)
         return
       case 'project':
-        // Only the active section draws the group: the projects loaded are those of the namespace of the URL.
+        // The active section draws the full tree. Another namespace lists its projects to browse only: the name opens the
+        // project there, and nothing else exists (no fold, no menu, no creation).
         if (isActive) this.onProjectAction(action.action)
+        else if (action.action.kind === 'open-project') {
+          this.router.navigate(['/agentos/home'], {
+            queryParams: { ns: namespaceId, project: action.action.projectId },
+          })
+        }
         return
     }
   }
@@ -1349,9 +1368,24 @@ export class CaseShellComponent {
   }
 
   protected onCreateRequested(): void {
+    // A caller who reads projects but not the namespace (a guest) creates no case: the button is not offered to them.
+    if (this.projectOnly()) return
     this.router.navigate(['/agentos/home'], {
-      queryParams: this.placeParams(),
+      queryParams: this.newCaseParams(),
     })
+  }
+
+  /**
+   * Where "New case" opens: the namespace, and the project in view only when the caller may contribute to it. A caller who
+   * cannot (a guest of the project) gets a namespace case: the server refuses a case in a project they cannot contribute to.
+   * While the project is not loaded yet its rights are unknown: it is kept, the composer shows the read-only notice if it
+   * turns out the caller cannot contribute, and the server refuses anyway.
+   */
+  private newCaseParams(): { ns: string | null; project?: string } {
+    const project = this.projectId()
+    const loaded = this.projectState.selectedProject()
+    const cannotContribute = project !== null && loaded?.id === project && !this.projectState.canContribute()
+    return { ns: this.namespaceId(), ...(project && !cannotContribute ? { project } : {}) }
   }
 
   protected onSubCaseCreateRequested(parentCaseId: string): void {
@@ -1583,11 +1617,6 @@ export class CaseShellComponent {
       (action.kind === 'project-menu' && ['favorite', 'archive', 'unarchive', 'copyLink'].includes(action.key))
     if (!inPlace) this.mobileDrawerOpen.set(false)
     this.onProjectAction(action)
-  }
-
-  protected onMobileRecentCreate(): void {
-    this.mobileDrawerOpen.set(false)
-    this.onRecentCreateRequested()
   }
 
   /** Actions of the namespace sections of the mobile drawer ('All at once'): the ones that navigate close the drawer. */

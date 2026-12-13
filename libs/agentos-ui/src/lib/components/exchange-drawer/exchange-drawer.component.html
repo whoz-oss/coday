@@ -50,7 +50,7 @@
   <ng-template #listsTpl>
     <ds-side-panel
       [header]="!pageMode()"
-      icon="folder_open"
+      icon="file_copy"
       heading="Files"
       closeLabel="Close files panel"
       (closed)="closeRequested.emit()"
@@ -364,7 +364,7 @@
 
                   @if (projectFiles().length === 0 && projectFolders().length === 0) {
                     <ds-empty-state
-                      icon="folder_special"
+                      icon="folder"
                       title="No project files"
                       [hint]="
                         canWriteProject()

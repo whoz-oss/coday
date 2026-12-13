@@ -234,6 +234,8 @@ export class ShellSidebarComponent {
   readonly listMode = input<CaseListMode>('mine')
   /** Disables the New case buttons: the shell already shows the new case composer. */
   readonly newCaseDisabled = input(false)
+  /** Whether the New case buttons are offered: not to a caller who reads projects but not the namespace (a guest). */
+  readonly canCreateCase = input(true)
 
   // Projects (#2121): a tree of the projects and their cases above the "Recent" section, in the one-namespace sidebar.
   /** The projects of the active namespace; empty for a guest, who sees no namespace. */
@@ -260,8 +262,6 @@ export class ShellSidebarComponent {
   readonly sharedProjects = input<MyProjectItem[]>([])
   readonly sharedProjectSelected = output<MyProjectItem>()
   readonly projectAction = output<ProjectTreeAction>()
-  /** The + of the "Recent" section: a new case at namespace level, whatever project is in view. */
-  readonly recentCreateRequested = output<void>()
 
   /** The cases the "Recent" list draws: the namespace-level ones, or those of the place in view when not given. */
   protected readonly recentList = computed(() => {
