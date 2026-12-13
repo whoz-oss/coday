@@ -1828,6 +1828,14 @@ describe('CaseDrawerComponent', () => {
       expect(more(ref)).toHaveLength(0)
     })
 
+    it('says only that there is no case, without pointing at a button (#2165)', () => {
+      const ref = limited([])
+      const empty = host(ref).querySelector('.case-drawer-list__empty')
+
+      expect(empty?.textContent?.trim()).toBe('No cases yet.')
+      expect(empty?.textContent).not.toContain('button')
+    })
+
     it('lists at least the floor in the active namespace', () => {
       const ref = limited(
         Array.from({ length: 7 }, (_, i) => stale(`s${i}`)),
