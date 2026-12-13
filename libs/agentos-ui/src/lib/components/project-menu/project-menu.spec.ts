@@ -154,12 +154,12 @@ describe('project menu entries', () => {
       expect(keys(projectMenuItems(target(), bar))).toEqual(['settings', 'copyLink'])
     })
 
-    it('on a phone, where the bar has none of those icons, holds favorite, members and files again', () => {
+    it('on a phone, where the bar has none of those icons, holds members, files and favorite again, in the order of the tree', () => {
       expect(keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), phoneBar))).toEqual([
-        'favorite',
         'members',
         'files',
         '|',
+        'favorite',
         'settings',
         'copyLink',
         '|',
@@ -174,7 +174,40 @@ describe('project menu entries', () => {
       const onPhone = keys(projectMenuItems(target({ canAdminister: true, canDelete: true }), phoneBar))
 
       // What the phone menu adds is the three icons of the bar: nothing else differs.
-      expect(onPhone.filter((key) => !onBar.includes(key))).toEqual(['favorite', 'members', 'files'])
+      expect(onPhone.filter((key) => !onBar.includes(key))).toEqual(['members', 'files', 'favorite'])
+    })
+
+    it('gives the phone toolbar exactly the entries and order of the tree menu', () => {
+      for (const canAdminister of [true, false]) {
+        for (const canDelete of [true, false]) {
+          for (const archived of [true, false]) {
+            for (const favorite of [true, false]) {
+              const t = target({ canAdminister, canDelete, archived, favorite })
+
+              expect(keys(projectMenuItems(t, phoneBar))).toEqual(keys(projectMenuItems(t, tree)))
+            }
+          }
+        }
+      }
+    })
+
+    it('the desktop toolbar menu is the tree menu minus its icons, in the same order', () => {
+      const entries = (items: { key: string; variant?: string }[]) =>
+        items.filter((item) => item.variant !== 'separator').map((item) => item.key)
+
+      for (const canAdminister of [true, false]) {
+        for (const canDelete of [true, false]) {
+          for (const archived of [true, false]) {
+            for (const favorite of [true, false]) {
+              const t = target({ canAdminister, canDelete, archived, favorite })
+
+              expect(entries(projectMenuItems(t, bar))).toEqual(
+                entries(projectMenuItems(t, tree)).filter((key) => !['members', 'files', 'favorite'].includes(key))
+              )
+            }
+          }
+        }
+      }
     })
 
     it('has the same rights as the tree menu for every entry they share', () => {

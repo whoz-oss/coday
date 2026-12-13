@@ -234,10 +234,10 @@ describe('ProjectToolbarComponent', () => {
       expect(host().querySelector('ds-kebab-menu')).not.toBeNull()
     })
 
-    it('holds favorite, members and files in the menu, as the menu of a case does', () => {
+    it('holds members, files and favorite in the menu, in the order of the tree menu', () => {
       render({ phone: true, members: [member('a'), member('b')], target: target() })
 
-      expect(menuKeys().slice(0, 3)).toEqual(['favorite', 'members', 'files'])
+      expect(menuKeys().slice(0, 4)).toEqual(['members', 'files', '|', 'favorite'])
     })
   })
 })

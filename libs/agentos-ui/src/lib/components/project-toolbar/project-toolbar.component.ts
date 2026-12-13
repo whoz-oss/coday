@@ -35,8 +35,8 @@ export interface ToolbarMember {
  * and the 3-dot menu.
  *
  * The menu holds only what the bar does not show: settings, copy link, archive, delete, each according to the rights of the
- * caller. On a phone the bar shows no icon but the title, so the menu holds Members, Files and the favorite as well, as the
- * menu of a case does. Its entries come from [projectMenuItems], the function the project tree uses too.
+ * caller. On a phone the bar shows no icon but the title, so the menu holds Members, Files and the favorite as well, in the
+ * order of the tree menu. Its entries come from [projectMenuItems], the function the project tree uses too.
  *
  * Not the presence of the case header, which shows who is looking at a case right now: these are the people who belong
  * to the project, shown at all times. Presentational: the host opens the panels and does what the menu asks.
@@ -129,7 +129,9 @@ export class ProjectToolbarComponent {
   /** Entries of the 3-dot menu: exactly what the bar does not show. Empty (no menu) until the rights are known. */
   protected readonly menuItems = computed<KebabMenuItem[]>(() => {
     const target = this.target()
-    return target ? projectMenuItems(target, { inToolbar: true, phone: this.phone(), memberCount: this.memberCount() }) : []
+    return target
+      ? projectMenuItems(target, { inToolbar: true, phone: this.phone(), memberCount: this.memberCount() })
+      : []
   })
 
   /** Kept as a signal so a host can read whether the bar shows anybody. */
