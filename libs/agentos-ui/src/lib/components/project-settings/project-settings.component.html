@@ -40,18 +40,14 @@
           ></textarea>
         </ds-form-field>
         <ds-form-field label="Visibility" controlId="project-visibility">
-          <select
-            dsControl
-            id="project-visibility"
+          <agentos-project-visibility-toggle
+            controlId="project-visibility"
+            [visibility]="visibility()"
+            [namespaceName]="visibilityNamespace()?.name ?? null"
+            [personal]="visibilityNamespace()?.personal === true"
             [disabled]="!canAdminister() || detailsSaving()"
-            [value]="visibility()"
-            (change)="onVisibilityChange($event)"
-          >
-            <option value="PUBLIC">Public: every member of the namespace sees that this project exists</option>
-            <option value="PRIVATE">
-              Private: only members of the project and namespace admins see that it exists
-            </option>
-          </select>
+            (visibilityChange)="onVisibilityChange($event)"
+          />
         </ds-form-field>
         @if (switchingToPrivate()) {
           <ds-notice tone="warning" id="project-visibility-note">

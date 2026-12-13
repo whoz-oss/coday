@@ -15,6 +15,7 @@ import { HttpErrorResponse } from '@angular/common/http'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import type { Project, ProjectVisibility } from '@whoz-oss/agentos-api-client'
 import { ProjectStateService } from '../../services/project-state.service'
+import { ProjectVisibilityToggleComponent } from '../project-visibility-toggle/project-visibility-toggle.component'
 
 /** The limits the server enforces: the dialog only spares a round trip for the obvious. */
 export const PROJECT_NAME_MAX = 100
@@ -43,14 +44,15 @@ export function projectCreateErrorMessage(err: unknown): string {
 }
 
 /**
- * NewProjectDialogComponent — asks for the name (required), the description (optional) and the visibility (public by
- * default) of a project of the namespace (#2121). The creator becomes its admin. A name not available (409) is shown
+ * NewProjectDialogComponent — asks for the name (required), the description (optional) and the visibility (a "Private"
+ * toggle, off, so public, by default; #2160) of a project of the namespace (#2121). The creator becomes its admin. A name not available (409) is shown
  * inline and the dialog stays open.
  *
  * Visibility is controlled by the host through [open]; it closes the dialog on [created] and on [cancelled].
  */
 @Component({
   selector: 'agentos-new-project-dialog',
+  imports: [ProjectVisibilityToggleComponent],
   templateUrl: './new-project-dialog.component.html',
   styleUrl: './new-project-dialog.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -62,6 +64,10 @@ export class NewProjectDialogComponent {
   readonly open = input(false)
   /** The namespace the project is created in. */
   readonly namespaceId = input<string | null>(null)
+  /** Name of that namespace, to say who sees a public project. Null when not known. */
+  readonly namespaceName = input<string | null>(null)
+  /** That namespace is the personal one of the caller. */
+  readonly namespacePersonal = input(false)
 
   readonly created = output<Project>()
   readonly cancelled = output<void>()

@@ -101,23 +101,23 @@ describe('NewProjectDialogComponent', () => {
     expect(created).toHaveLength(1)
   })
 
-  it('is public by default: the public choice is checked and PUBLIC is sent', () => {
+  const visibilitySwitch = () => host().querySelector('#new-project-visibility') as HTMLInputElement
+
+  it('is public by default: the Private toggle is off and PUBLIC is sent', () => {
     render()
-    const radio = (value: string) => host().querySelector(`input[type="radio"][value="${value}"]`) as HTMLInputElement
     type('input[type="text"]', 'Alpha')
 
-    expect(radio('PUBLIC').checked).toBe(true)
-    expect(radio('PRIVATE').checked).toBe(false)
+    expect(visibilitySwitch().getAttribute('role')).toBe('switch')
+    expect(visibilitySwitch().checked).toBe(false)
     submit()
 
     expect(create.mock.calls[0][3]).toBe('PUBLIC')
   })
 
-  it('sends PRIVATE when the private choice is picked', () => {
+  it('sends PRIVATE when the Private toggle is switched on', () => {
     render()
     type('input[type="text"]', 'Secret')
-    const priv = host().querySelector('input[type="radio"][value="PRIVATE"]') as HTMLInputElement
-    priv.click()
+    visibilitySwitch().click()
     fixture.detectChanges()
 
     submit()
@@ -125,9 +125,24 @@ describe('NewProjectDialogComponent', () => {
     expect(create).toHaveBeenCalledWith('ns-1', 'Secret', '', 'PRIVATE')
   })
 
+  it('renders a toggle, with no radio button and no select, for the visibility', () => {
+    render()
+
+    expect(host().querySelector('input[type="radio"]')).toBeNull()
+    expect(host().querySelector('select')).toBeNull()
+  })
+
+  it('names the namespace in the visibility hint', () => {
+    render()
+    fixture.componentRef.setInput('namespaceName', 'Acme')
+    fixture.detectChanges()
+
+    expect(host().querySelector('#new-project-visibility-hint')?.textContent).toContain('Acme')
+  })
+
   it('goes back to public at each opening', () => {
     render()
-    ;(host().querySelector('input[type="radio"][value="PRIVATE"]') as HTMLInputElement).click()
+    visibilitySwitch().click()
     fixture.detectChanges()
 
     fixture.componentRef.setInput('open', false)
@@ -135,7 +150,7 @@ describe('NewProjectDialogComponent', () => {
     fixture.componentRef.setInput('open', true)
     fixture.detectChanges()
 
-    expect((host().querySelector('input[type="radio"][value="PUBLIC"]') as HTMLInputElement).checked).toBe(true)
+    expect(visibilitySwitch().checked).toBe(false)
   })
 
   it('shows a name already used inline, and stays open', () => {

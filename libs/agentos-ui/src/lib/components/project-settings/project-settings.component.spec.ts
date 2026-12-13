@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { ActivatedRoute, Router } from '@angular/router'
-import { ProjectApiService } from '@whoz-oss/agentos-api-client'
+import { NamespaceControllerService, ProjectApiService } from '@whoz-oss/agentos-api-client'
 import { of, throwError } from 'rxjs'
 import { ProjectStateService } from '../../services/project-state.service'
 import { ProjectSettingsComponent } from './project-settings.component'
@@ -21,7 +21,10 @@ describe('ProjectSettingsComponent', () => {
   let router: { navigate: jest.Mock }
   let projectState: { refresh: jest.Mock }
 
-  function render(projectOver: Record<string, unknown> = {}): ComponentFixture<ProjectSettingsComponent> {
+  function render(
+    projectOver: Record<string, unknown> = {},
+    namespaces: unknown = of([{ id: 'ns-1', name: 'Acme', personal: false, favorite: false, role: 'MEMBER' }])
+  ): ComponentFixture<ProjectSettingsComponent> {
     api = {
       getById: jest.fn().mockReturnValue(of(project(projectOver))),
       update: jest.fn().mockImplementation((_id: string, body: { name: string }) => of(project({ name: body.name }))),
@@ -36,6 +39,7 @@ describe('ProjectSettingsComponent', () => {
         { provide: Router, useValue: router },
         { provide: ActivatedRoute, useValue: { snapshot: { params: { projectId: 'p-1' } } } },
         { provide: ProjectStateService, useValue: projectState },
+        { provide: NamespaceControllerService, useValue: { listAllNamespace: () => namespaces } },
       ],
     })
     const fixture = TestBed.createComponent(ProjectSettingsComponent)
@@ -80,6 +84,7 @@ describe('ProjectSettingsComponent', () => {
         { provide: Router, useValue: { navigate: jest.fn() } },
         { provide: ActivatedRoute, useValue: { snapshot: { params: { projectId: 'p-x' } } } },
         { provide: ProjectStateService, useValue: { refresh: jest.fn() } },
+        { provide: NamespaceControllerService, useValue: { listAllNamespace: () => of([]) } },
       ],
     })
     const fixture = TestBed.createComponent(ProjectSettingsComponent)
@@ -94,7 +99,7 @@ describe('ProjectSettingsComponent', () => {
       const fixture = render({ canAdminister: false })
 
       expect((host(fixture).querySelector('#project-name') as HTMLInputElement).disabled).toBe(true)
-      expect((host(fixture).querySelector('#project-visibility') as HTMLSelectElement).disabled).toBe(true)
+      expect((host(fixture).querySelector('#project-visibility') as HTMLInputElement).disabled).toBe(true)
       expect(host(fixture).textContent).toContain('Only an admin of this project can change it.')
     })
 
@@ -138,28 +143,44 @@ describe('ProjectSettingsComponent', () => {
       expect(component(fixture)['detailsError']()).toBe('This project name is not available in this namespace.')
     })
 
-    it('shows a project that does not say its visibility as public', () => {
+    it('shows a project that does not say its visibility as public: the Private toggle is off', () => {
       const fixture = render()
-      const select = host(fixture).querySelector('#project-visibility') as HTMLSelectElement
+      const toggle = host(fixture).querySelector('#project-visibility') as HTMLInputElement
 
-      expect(select.value).toBe('PUBLIC')
+      expect(toggle.getAttribute('role')).toBe('switch')
+      expect(toggle.checked).toBe(false)
+      expect(host(fixture).querySelector('select')).toBeNull()
     })
 
-    it('shows a private project as private', () => {
+    it('shows a private project as private: the Private toggle is on', () => {
       const fixture = render({ visibility: 'PRIVATE' })
-      const select = host(fixture).querySelector('#project-visibility') as HTMLSelectElement
+      const toggle = host(fixture).querySelector('#project-visibility') as HTMLInputElement
 
-      expect(select.value).toBe('PRIVATE')
+      expect(toggle.checked).toBe(true)
+    })
+
+    it('names the namespace in the visibility hint', () => {
+      const fixture = render()
+
+      expect(host(fixture).querySelector('#project-visibility-hint')?.textContent).toContain('Acme')
+    })
+
+    it('says "this namespace" when the namespaces cannot be listed', () => {
+      const fixture = render(
+        {},
+        throwError(() => ({ status: 403 }))
+      )
+
+      expect(host(fixture).querySelector('#project-visibility-hint')?.textContent).toContain('this namespace')
     })
 
     it('lets an admin switch to private, warns who will stop seeing it, and sends only that change', () => {
       const fixture = render({ visibility: 'PUBLIC' })
-      const select = host(fixture).querySelector('#project-visibility') as HTMLSelectElement
-      expect(select.disabled).toBe(false)
+      const toggle = host(fixture).querySelector('#project-visibility') as HTMLInputElement
+      expect(toggle.disabled).toBe(false)
       expect(host(fixture).querySelector('#project-visibility-note')).toBeNull()
 
-      select.value = 'PRIVATE'
-      select.dispatchEvent(new Event('change'))
+      toggle.click()
       fixture.detectChanges()
 
       expect(host(fixture).querySelector('#project-visibility-note')?.textContent).toContain(
@@ -180,10 +201,9 @@ describe('ProjectSettingsComponent', () => {
 
     it('shows no warning when a private project is switched back to public', () => {
       const fixture = render({ visibility: 'PRIVATE' })
-      const select = host(fixture).querySelector('#project-visibility') as HTMLSelectElement
+      const toggle = host(fixture).querySelector('#project-visibility') as HTMLInputElement
 
-      select.value = 'PUBLIC'
-      select.dispatchEvent(new Event('change'))
+      toggle.click()
       fixture.detectChanges()
 
       expect(host(fixture).querySelector('#project-visibility-note')).toBeNull()

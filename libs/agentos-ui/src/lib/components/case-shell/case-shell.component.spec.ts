@@ -21,6 +21,7 @@ import { NamespaceSectionsStateService } from '../../services/namespace-sections
 import { ProjectCasesStateService } from '../../services/project-cases-state.service'
 import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
 import { ProjectStateService } from '../../services/project-state.service'
+import { ProjectPanelRequestService } from '../../services/project-panel-request.service'
 import { ExchangeStateService } from '../../services/exchange-state.service'
 
 /** A stand-in for the project state: the shell only selects and lists, the service has its own spec. */
@@ -2432,6 +2433,20 @@ describe('CaseShellComponent', () => {
         component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key: 'settings' })
 
         expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/projects', P_ID])
+      })
+
+      it('asks the project page to open Members or Files, and goes to the project page, from the menu of a project', () => {
+        const component = makeComponent({ ns: NS_ID })
+        const request = TestBed.inject(ProjectPanelRequestService)
+
+        for (const key of ['members', 'files'] as const) {
+          component['onProjectAction']({ kind: 'project-menu', projectId: P_ID, key })
+
+          expect(request.pending()).toEqual({ projectId: P_ID, panel: key })
+          expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+            queryParams: { ns: NS_ID, project: P_ID },
+          })
+        }
       })
 
       it('stars a project that is not, and unstars one that is, from its menu', () => {

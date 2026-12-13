@@ -26,6 +26,7 @@ import {
 import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
 import { ProjectStateService } from '../../services/project-state.service'
+import { ProjectPanelRequestService } from '../../services/project-panel-request.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { RECENT_MODELS_KEY } from '../../services/recent-models.service'
 import { DefaultAgentStateService } from '../../services/default-agent-state.service'
@@ -1118,6 +1119,55 @@ describe('CaseHomeComponent — first message with attachments', () => {
         expect(host.querySelector('agentos-project-toolbar ds-kebab-menu')).not.toBeNull()
         // The star is bound with [icon], which writes no attribute: it is found by its class.
         expect(host.querySelector('agentos-project-toolbar .project-toolbar__star')).not.toBeNull()
+      })
+
+      describe('panel asked from the tree menu (#2160)', () => {
+        it('opens the Members panel for a request on this project, then clears the request', () => {
+          const request = TestBed.inject(ProjectPanelRequestService)
+          const ref = inProject()
+          request.request('p-1', 'members')
+
+          render(ref)
+
+          expect(ref.instance['drawerPanel']()).toBe('members')
+          expect(ref.instance['filesOpen']()).toBe(true)
+          expect(request.pending()).toBeNull()
+        })
+
+        it('opens the Files panel for a files request', () => {
+          const request = TestBed.inject(ProjectPanelRequestService)
+          const ref = inProject()
+          request.request('p-1', 'files')
+
+          render(ref)
+
+          expect(ref.instance['drawerPanel']()).toBe('files')
+          expect(ref.instance['filesOpen']()).toBe(true)
+          expect(request.pending()).toBeNull()
+        })
+
+        it('leaves a request for another project pending, and opens nothing', () => {
+          const request = TestBed.inject(ProjectPanelRequestService)
+          const ref = inProject()
+          request.request('p-other', 'members')
+
+          render(ref)
+
+          expect(ref.instance['filesOpen']()).toBe(false)
+          expect(request.pending()).toEqual({ projectId: 'p-other', panel: 'members' })
+        })
+
+        it('opens nothing on the composer of a sub-case, which has no project bar', () => {
+          TestBed.inject(ActivatedRoute).snapshot.queryParams['parentCase'] = 'root'
+          const request = TestBed.inject(ProjectPanelRequestService)
+          const ref = inProject()
+          request.request('p-1', 'members')
+
+          render(ref)
+
+          expect(ref.instance['filesOpen']()).toBe(false)
+          expect(request.pending()).toEqual({ projectId: 'p-1', panel: 'members' })
+        })
       })
 
       describe('members panel', () => {

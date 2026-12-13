@@ -50,6 +50,7 @@ import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
 import { AvatarComponent } from '@whoz-oss/design-system'
 import { NamespaceSectionsStateService } from '../../services/namespace-sections-state.service'
 import { CasePlace, placeKey, ProjectCasesStateService } from '../../services/project-cases-state.service'
+import { ProjectPanelRequestService } from '../../services/project-panel-request.service'
 import { NamespaceVisibilityStateService } from '../../services/namespace-visibility-state.service'
 import { UnreadCasesStateService } from '../../services/unread-cases-state.service'
 import { NamespaceSectionAction, NamespaceSectionView } from './namespace-sections/namespace-sections.component'
@@ -120,6 +121,7 @@ export class CaseShellComponent {
   private readonly notificationInbox = inject(NotificationInboxStateService)
   private readonly sectionsState = inject(NamespaceSectionsStateService)
   private readonly projectCasesState = inject(ProjectCasesStateService)
+  private readonly projectPanelRequest = inject(ProjectPanelRequestService)
   private readonly unreadCases = inject(UnreadCasesStateService)
   private readonly namespaceVisibility = inject(NamespaceVisibilityStateService)
   private readonly destroyRef = inject(DestroyRef)
@@ -572,7 +574,8 @@ export class CaseShellComponent {
   /**
    * An entry of the 3-dot menu of a project of the tree. Settings navigates; favorite and archive go to the state, which
    * shows them at once and takes them back when the server refuses; copying the link needs nothing from the server; delete
-   * opens the confirmation. Members and files only exist in the menu of the toolbar, handled by the project page.
+   * opens the confirmation. Members and files open the project page with that panel (the page does it, from the request
+   * recorded here).
    */
   protected onProjectMenu(projectId: string, key: ProjectMenuKey): void {
     switch (key) {
@@ -599,8 +602,13 @@ export class CaseShellComponent {
         this.deleteProjectId.set(projectId)
         return
       case 'members':
-      case 'files':
+      case 'files': {
+        const ns = this.namespaceId()
+        if (!ns) return
+        this.projectPanelRequest.request(projectId, key)
+        void this.router.navigate(['/agentos/home'], { queryParams: { ns, project: projectId } })
         return
+      }
     }
   }
 
