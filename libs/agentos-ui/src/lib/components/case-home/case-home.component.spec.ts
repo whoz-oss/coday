@@ -918,7 +918,7 @@ describe('CaseHomeComponent — first message with attachments', () => {
       })
 
       it('shows the name of an archived project page in the picker, though it is not offered', () => {
-        listed(alpha, { id: 'p-1', name: 'Alpha', accessible: true, role: 'MEMBER', archived: true })
+        listed({ id: 'p-1', name: 'Alpha', accessible: true, role: 'MEMBER', archived: true })
         const ref = inProject()
 
         expect(ref.instance['projectOptions']()).toEqual([])

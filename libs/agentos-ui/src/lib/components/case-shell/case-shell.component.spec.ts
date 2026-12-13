@@ -2351,15 +2351,30 @@ describe('CaseShellComponent', () => {
         })
       })
 
-      it('serves the projects tree of the "All at once" active section, and none of another namespace', () => {
+      it('serves the full projects tree of the "All at once" active section, and only the opening of a project of another namespace', () => {
         const component = makeComponent({ ns: NS_ID })
 
+        // Another namespace lists its projects to browse: the name opens the project there...
         component['onSectionAction']({
           kind: 'project',
           namespaceId: 'ns-other',
           action: { kind: 'open-project', projectId: P_ID },
         })
+        expect(routerMock.navigate).toHaveBeenLastCalledWith(['/agentos/home'], {
+          queryParams: { ns: 'ns-other', project: P_ID },
+        })
+
+        // ...and nothing else exists there: no fold, no menu, no creation.
+        routerMock.navigate.mockClear()
+        component['onSectionAction']({
+          kind: 'project',
+          namespaceId: 'ns-other',
+          action: { kind: 'toggle', projectId: P_ID },
+        })
+        component['onSectionAction']({ kind: 'project', namespaceId: 'ns-other', action: { kind: 'create-project' } })
         expect(routerMock.navigate).not.toHaveBeenCalled()
+        expect(component['newProjectOpen']()).toBe(false)
+        expect(component['projectNodeOverrides']()).toEqual({})
 
         component['onSectionAction']({
           kind: 'project',
