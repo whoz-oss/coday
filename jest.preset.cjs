@@ -1,7 +1,12 @@
+const path = require('node:path')
 const nxPreset = require('@nx/jest/preset').default
 
 module.exports = {
   ...nxPreset,
+  // CI only (validate.yml sets CI_TEST_REPORT_DIR): also write the failing tests to a file the workflow reports.
+  ...(process.env.CI_TEST_REPORT_DIR
+    ? { reporters: ['default', path.join(__dirname, 'tools/ci/jest-failure-reporter.cjs')] }
+    : {}),
   testMatch: ['**/+(*.)+(spec|test).+(ts|js)?(x)'],
   transform: {
     '^.+\\.(ts|js|html)$': 'ts-jest',

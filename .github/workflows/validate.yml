@@ -19,6 +19,14 @@ jobs:
   validate-ts:
     runs-on: ubuntu-latest
     if: ${{ !github.event.pull_request.draft }}
+    # pull-requests: write is for the comment that lists the failing tests (report-test-failures.sh). A fork's token stays
+    # read-only whatever is asked here: POST_COMMENT is false for a fork, and the annotations and the step summary remain.
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      # Turns on tools/ci/jest-failure-reporter.cjs (see jest.preset.cjs): the failing tests are written here as JSON.
+      CI_TEST_REPORT_DIR: ${{ github.workspace }}/.ci-test-report
     steps:
       - uses: actions/checkout@v5
         with:
@@ -39,6 +47,19 @@ jobs:
 
       - name: Lint and test TypeScript projects
         run: npx nx affected --base=origin/${GITHUB_BASE_REF} --head=HEAD --target="lint,test" --exclude="tag:platform:jvm-agentos,tag:platform:jvm-factory" --parallel=$NX_MAX_WORKERS --verbose
+
+      # The Nx log of a failing run is tens of thousands of lines long and is cut by the log API: it never reaches the
+      # failing test. The reporter wrote them to a file instead; they become annotations, the step summary and one comment
+      # on the PR (updated by each run, rewritten as "no failing test" once green). Never fails the job.
+      - name: Report the failing tests
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          POST_COMMENT: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: bash .github/scripts/report-test-failures.sh "TypeScript tests" jest "$CI_TEST_REPORT_DIR"
 
       # Build the affected npm packages (tag platform:npm: client, factory-cockpit, server, desktop; web has no build
       # target and is skipped by run-many) with the same `build` target the workstream build and the release run.
@@ -61,6 +82,9 @@ jobs:
   validate-jvm:
     runs-on: ubuntu-latest
     if: ${{ !github.event.pull_request.draft }}
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -104,6 +128,18 @@ jobs:
           else
             echo "No affected JVM projects"
           fi
+
+      # Same as for the TypeScript job: the failing tests are read from the JUnit XML that Gradle writes (Kotest runs on
+      # the JUnit platform), not from the console log, which is huge and was cut before the failure in PR #2159.
+      - name: Report the failing tests
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          POST_COMMENT: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: bash .github/scripts/report-test-failures.sh "JVM tests" junit "$GITHUB_WORKSPACE"
 
       # TEMPORARY diagnostic (PR #2149): memory state and kernel OOM-killer messages when the JVM build fails.
       # Remove once the cause of the silent stop is confirmed.
