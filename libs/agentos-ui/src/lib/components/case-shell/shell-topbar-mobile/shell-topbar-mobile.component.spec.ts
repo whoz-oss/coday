@@ -212,16 +212,21 @@ describe('ShellTopbarMobileComponent', () => {
       expect(query(ref, '.shell-topbar-mobile__new-btn')).not.toBeNull()
     })
 
-    it('is not rendered when canCreateCase is false, in both modes', () => {
-      const menu = makeComponentRef()
-      menu.setInput('canCreateCase', false)
-      menu.changeDetectorRef.detectChanges()
-      expect(query(menu, '.shell-topbar-mobile__new-btn')).toBeNull()
+    // One component per test: makeComponentRef configures the testing module, which cannot be done twice in a test.
+    it('is not rendered when canCreateCase is false, in menu mode', () => {
+      const ref = makeComponentRef()
+      ref.setInput('canCreateCase', false)
+      ref.changeDetectorRef.detectChanges()
 
-      const all = makeComponentRef({ allNamespaces: true })
-      all.setInput('canCreateCase', false)
-      all.changeDetectorRef.detectChanges()
-      expect(query(all, '.shell-topbar-mobile__new-btn')).toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__new-btn')).toBeNull()
+    })
+
+    it('is not rendered when canCreateCase is false, in "All at once"', () => {
+      const ref = makeComponentRef({ allNamespaces: true })
+      ref.setInput('canCreateCase', false)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-topbar-mobile__new-btn')).toBeNull()
     })
   })
 
