@@ -22,11 +22,14 @@ export interface ProjectMenuTarget {
 export interface ProjectMenuOptions {
   /**
    * The menu belongs to the toolbar of the project (true) or to a row of the tree (false). The toolbar has icons of its own
-   * for favorite, members and files; a row of the tree has none, so its menu holds all three (members and files first,
-   * #2160) and opens the panel on the project page.
+   * for favorite, members and files; a row of the tree has none, so its menu holds all three and opens the panel on the
+   * project page.
    */
   inToolbar: boolean
-  /** A phone: the toolbar shows none of its icons, so its menu holds favorite, members and files, as a case's does. */
+  /**
+   * A phone: the toolbar shows none of its icons, so its menu holds the same entries, in the same order, as a tree row
+   * (#2163).
+   */
   phone: boolean
   /** The number of members, shown in the label of the Members entry. */
   memberCount?: number
@@ -54,6 +57,9 @@ export const PROJECT_MENU_KEYS: readonly ProjectMenuKey[] = [
   'unarchive',
   'delete',
 ]
+
+/** The entries the toolbar of a larger screen shows as icons of its bar, so its menu leaves them out. */
+const BAR_ICON_KEYS: readonly ProjectMenuKey[] = ['members', 'files', 'favorite']
 
 export function isProjectMenuKey(key: string): key is ProjectMenuKey {
   return (PROJECT_MENU_KEYS as readonly string[]).includes(key)
@@ -97,21 +103,23 @@ export function menuTargetOfMine(project: MyProjectItem): ProjectMenuTarget {
  * The entries of the menu of a project, in sections joined by separators (never a leading, trailing or doubled one).
  * An entry the caller cannot use is absent, never disabled. The one place the rights of the menu are written:
  *
+ * - **members** and **files**: first (#2160). In the menu of a tree row and in the toolbar menu on a phone, where the bar
+ *   shows no icons. Never in the toolbar menu on a larger screen, where they are icons of the bar;
  * - **favorite**: anyone who reads the project, a guest included. In the menu of a tree row, and of the toolbar on a phone;
  *   not in the toolbar menu on a larger screen, where the star is an icon of the bar;
- * - **members** and **files**: in the menu of a tree row (first, #2160) and in the toolbar menu on a phone, where the bar
- *   shows no icons. Never in the toolbar menu on a larger screen, where they are icons of the bar;
  * - **settings** (called Details for a caller who cannot change them) and **copy link**: anyone who reads the project;
  * - **archive** or **unarchive**: who administers the project;
  * - **delete**: who can delete it, last, in red, after a separator.
  *
- * A project the caller cannot read has no menu at all. So the menu of the toolbar holds exactly what the bar does not show.
+ * A project the caller cannot read has no menu at all.
+ *
+ * One order for every project menu: Members, Files | Favorite, Settings, Copy link | Archive | Delete. The toolbar of a
+ * larger screen leaves out Members, Files and Favorite, which are icons of its bar, so its menu holds exactly what the
+ * bar does not show (#2163).
  */
 export function projectMenuItems(target: ProjectMenuTarget, options: ProjectMenuOptions): KebabMenuItem[] {
   if (!target.accessible) return []
-  const inTree = !options.inToolbar
-  const onPhoneBar = options.inToolbar && options.phone
-  const sections: KebabMenuItem[][] = []
+  const onDesktopBar = options.inToolbar && !options.phone
 
   // One definition of the two entries, so that the tree and the phone bar cannot drift. `memberCount` is unknown in the
   // tree: the label is then plain.
@@ -132,14 +140,8 @@ export function projectMenuItems(target: ProjectMenuTarget, options: ProjectMenu
     { key: 'copyLink', label: 'Copy project link', icon: 'link' },
   ]
 
-  if (inTree) {
-    // The tree: what opens the panels first, then the project's own entries.
-    sections.push(membersAndFiles())
-    sections.push([favoriteEntry(), ...settingsAndLink()])
-  } else {
-    if (onPhoneBar) sections.push([favoriteEntry(), ...membersAndFiles()])
-    sections.push(settingsAndLink())
-  }
+  // The one order of every place: what opens the panels first, then the project's own entries.
+  const sections: KebabMenuItem[][] = [membersAndFiles(), [favoriteEntry(), ...settingsAndLink()]]
 
   if (target.canAdminister) {
     sections.push([
@@ -153,7 +155,15 @@ export function projectMenuItems(target: ProjectMenuTarget, options: ProjectMenu
     sections.push([{ key: 'delete', label: 'Delete project…', icon: 'delete', variant: 'danger' }])
   }
 
-  return sections.flatMap((section, index) =>
+  // The bar of a larger screen shows some entries as icons: leave them out, then the sections left empty, so that the
+  // separators below are counted on what remains.
+  const shown = onDesktopBar
+    ? sections
+        .map((section) => section.filter((item) => !(BAR_ICON_KEYS as readonly string[]).includes(item.key)))
+        .filter((section) => section.length > 0)
+    : sections
+
+  return shown.flatMap((section, index) =>
     index === 0
       ? section
       : [{ key: `sep-${index}`, label: '', variant: 'separator' } satisfies KebabMenuItem, ...section]
