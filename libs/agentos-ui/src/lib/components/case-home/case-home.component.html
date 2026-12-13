@@ -8,9 +8,9 @@
 >
   <div dsDrawerSide class="case-home__drawer-side">
     @if (filesOpen()) {
-      @if (drawerPanel() === 'members') {
+      @if (drawerPanel() === 'members' && projectId(); as membersProjectId) {
         <agentos-project-members-panel
-          [projectId]="projectId()!"
+          [projectId]="membersProjectId"
           [namespaceId]="namespaceIdSignal()"
           [members]="projectMembers()"
           [canManage]="canManageProject()"

@@ -50,7 +50,7 @@ import { ExchangeReferenceToggle } from '../exchange-drawer/exchange-drawer.comp
 import { ExchangeShellComponent } from '../exchange-shell/exchange-shell.component'
 import { ProjectMembersPanelComponent } from '../project-members-panel/project-members-panel.component'
 
-@Component({ selector: 'agentos-project-members-panel', standalone: true, template: '' })
+@Component({ selector: 'agentos-project-members-panel', template: '' })
 class StubProjectMembersPanelComponent {
   static last: StubProjectMembersPanelComponent | undefined
   readonly projectId = input<string>('')

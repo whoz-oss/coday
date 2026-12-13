@@ -119,7 +119,7 @@ export class NamespaceSectionsStateService {
     this.lists.update((current) => ({ ...current, [namespaceId]: cases }))
   }
 
-  /** The listing of a namespace, or null while it is not loaded. Reactive. */
+  /** The projects of a namespace the caller can list, or null while they are not loaded. Reactive. */
   projectsOf(namespaceId: string): ProjectListItem[] | null {
     return this.projectLists()[namespaceId] ?? null
   }
