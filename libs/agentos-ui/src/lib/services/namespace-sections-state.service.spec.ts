@@ -156,8 +156,8 @@ describe('NamespaceSectionsStateService', () => {
     })
 
     it('loads the projects of a namespace once when it is held, however many times', () => {
-      projectApiMock.listByNamespace.mockReturnValue(of([projectWith('p-1')]))
       const service = makeService()
+      projectApiMock.listByNamespace.mockReturnValue(of([projectWith('p-1')]))
 
       service.hold('a', null)
       service.hold('a', null)
@@ -176,8 +176,8 @@ describe('NamespaceSectionsStateService', () => {
     })
 
     it('keeps the projects of the namespaces apart', () => {
-      projectApiMock.listByNamespace.mockImplementation((id: string) => of([projectWith(`p-${id}`)]))
       const service = makeService()
+      projectApiMock.listByNamespace.mockImplementation((id: string) => of([projectWith(`p-${id}`)]))
 
       service.hold('a', null)
       service.hold('b', null)
@@ -212,8 +212,8 @@ describe('NamespaceSectionsStateService', () => {
 
     it('coalesces the signals that come while a request is in flight into one trailing reload', () => {
       const first = new Subject<unknown[]>()
-      projectApiMock.listByNamespace.mockReturnValueOnce(first).mockReturnValue(of([projectWith('p-2')]))
       const service = makeService()
+      projectApiMock.listByNamespace.mockReturnValueOnce(first).mockReturnValue(of([projectWith('p-2')]))
       service.hold('a', null)
 
       invalidations$.next('a')
@@ -228,8 +228,8 @@ describe('NamespaceSectionsStateService', () => {
 
     it('drops an answer that arrives after the release, and keeps what was cached', () => {
       const late = new Subject<unknown[]>()
-      projectApiMock.listByNamespace.mockReturnValue(late)
       const service = makeService()
+      projectApiMock.listByNamespace.mockReturnValue(late)
       service.hold('a', null)
 
       service.release('a')
@@ -239,8 +239,8 @@ describe('NamespaceSectionsStateService', () => {
     })
 
     it('keeps the cached projects after the release', () => {
-      projectApiMock.listByNamespace.mockReturnValue(of([projectWith('p-1')]))
       const service = makeService()
+      projectApiMock.listByNamespace.mockReturnValue(of([projectWith('p-1')]))
       service.hold('a', null)
 
       service.release('a')
@@ -262,8 +262,8 @@ describe('NamespaceSectionsStateService', () => {
 
     it('gives an empty list when the first request fails, so that the section is not left waiting', () => {
       const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-      projectApiMock.listByNamespace.mockReturnValue(throwError(() => new Error('404')))
       const service = makeService()
+      projectApiMock.listByNamespace.mockReturnValue(throwError(() => new Error('404')))
 
       service.hold('a', null)
 
@@ -273,10 +273,10 @@ describe('NamespaceSectionsStateService', () => {
 
     it('keeps the cached list when a later request fails', () => {
       const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      const service = makeService()
       projectApiMock.listByNamespace
         .mockReturnValueOnce(of([projectWith('p-1')]))
         .mockReturnValueOnce(throwError(() => new Error('boom')))
-      const service = makeService()
       service.hold('a', null)
 
       invalidations$.next('a')
