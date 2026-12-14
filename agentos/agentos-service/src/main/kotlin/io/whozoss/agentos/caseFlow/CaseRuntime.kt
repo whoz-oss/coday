@@ -1,5 +1,6 @@
 package io.whozoss.agentos.caseFlow
 
+import io.whozoss.agentos.agent.SteeringInbox
 import io.whozoss.agentos.caseEvent.DefaultCaseEventEmitter
 import io.whozoss.agentos.caseEvent.InMemoryCaseEventList
 import io.whozoss.agentos.caseEvent.effectiveConversation
@@ -20,6 +21,7 @@ import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
+import io.whozoss.agentos.sdk.entity.EntityMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -44,6 +46,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Holds a pending command to be executed sequentially after the current agent turn. */
 private data class PendingCommand(
     val content: List<MessageContent>,
+    val messageId: UUID,
 )
 
 /**
@@ -213,6 +216,10 @@ class CaseRuntime(
      */
     private val pendingQuestionResumptions = ArrayDeque<QuestionEvent>()
 
+    /** Where the user leaves messages for the agent that runs now; null between two runs. */
+    @Volatile
+    var steeringInbox: SteeringInbox? = null
+
     private val _statusFlow = MutableStateFlow(initialStatus)
 
     // -------------------------------------------------------------------------
@@ -310,10 +317,14 @@ class CaseRuntime(
 
     /**
      * Enqueue a command for sequential execution after the current agent turn.
-     * Used when a prompt resolves to multiple commands.
+     * Used when a prompt resolves to multiple commands, and for what the user sent to an agent that reads nothing
+     * while it runs. [messageId] is the id of the message it becomes.
      */
-    fun enqueueCommand(content: List<MessageContent>) {
-        commandQueue.add(PendingCommand(content))
+    fun enqueueCommand(
+        content: List<MessageContent>,
+        messageId: UUID = UUID.randomUUID(),
+    ) {
+        commandQueue.add(PendingCommand(content, messageId))
     }
 
     /** Process-local ownership of an explicit turn, including blocking message persistence. */
@@ -503,6 +514,7 @@ class CaseRuntime(
         answerToEventId: UUID? = null,
         sessionContext: Map<String, Any?>? = null,
         rerunOf: UUID? = null,
+        messageId: UUID = UUID.randomUUID(),
     ) {
         if (logger.isDebugEnabled) {
             userTurnStartedAtNanos.set(System.nanoTime())
@@ -542,6 +554,7 @@ class CaseRuntime(
 
         storeAndEmitEvent(
             MessageEvent(
+                metadata = EntityMetadata(id = messageId),
                 caseId = id,
                 namespaceId = namespaceId,
                 actor = actor,
@@ -778,7 +791,7 @@ class CaseRuntime(
                     val actor =
                         resolveLastUserActor(conversation())
                             ?: return CaseStatus.ERROR
-                    addUserMessage(actor, nextCommand.content)
+                    addUserMessage(actor, nextCommand.content, messageId = nextCommand.messageId)
                     iterationCount = 0
                 }
             }
