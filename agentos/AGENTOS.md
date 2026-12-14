@@ -242,7 +242,7 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
 
 ## Detailed Documentation
 
-- **Full architecture**: [docs/ARCHITECTURE.md](docs/to-rework/ARCHITECTURE.md)
+- **Full architecture**: [docs/architecture.md](docs/architecture.md)
 - **File exchange** (storage layout, configuration, REST API, agent tools): [docs/file-exchange.md](docs/file-exchange.md)
 
 ---

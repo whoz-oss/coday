@@ -3,9 +3,6 @@ description: Nx workspace specialist for the Coday monorepo — build configurat
 aiProvider: anthropic
 modelSize: BIG
 
-mandatoryDocs:
-  - ./docs/nxpert/01-coday-nx-knowledge.md
-
 docs:
   - ../docs/nxpert/01-coday-nx-knowledge.md
 

@@ -116,11 +116,6 @@ instructions: |
   - Do not run interactive commands (they will hang).
   - Do not kill sessions unless explicitly asked.
 
-mandatoryDocs:
-  - ./agentos/docs/running.md
-  - ./agentos/docs/nx-tasks.md
-  - ./apps/client/docs/nx-tasks.md
-
 docs:
   - ../agentos/docs/running.md
   - ../agentos/docs/nx-tasks.md

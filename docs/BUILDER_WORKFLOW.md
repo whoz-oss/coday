@@ -45,7 +45,7 @@ work/<slug>/issue-XXXX-description           # Any change type inside the <slug>
 
 To find the workstream branch of a `work/<slug>/...` branch, keep the slug and look for
 `workstream/<slug>/*` (usually `workstream/<slug>/master`). The workstream branch has a `<base>` suffix,
-the work branch does not. See [WORKSTREAM_WORKFLOW.md](../WORKSTREAM_WORKFLOW.md).
+the work branch does not. See [WORKSTREAM_WORKFLOW.md](WORKSTREAM_WORKFLOW.md).
 
 ## Commit Messages
 
@@ -64,7 +64,7 @@ build: #XXXX short description     # For build system changes
 ## Implementation Workflow
 
 1. Enter the branch named in the brief (or choose the base branch and create the branch following the convention above).
-2. Consider architectural impact before implementation. Follow SOLID principles and existing patterns. KISS: Keep It Stupid Simple.
+2. Consider architectural impact before implementation, against `strategy/` (STRATEGY.md and the axis documents).
 3. Implement the minimal change and write the automated unit/integration tests matching the surrounding test patterns.
 4. Do not run any local build, lint, or test command: CI is responsible for compiling, linting, and running the test suite.
 5. Commit your changes using the conventional commit format and push the branch.
@@ -80,7 +80,7 @@ Each work branch PR that passes CI is automatically promoted to the integration 
 publishes a coherent prerelease artifact set (npm packages + AgentOS JARs) that reviewers and
 external systems can consume before the merge happens.
 
-See [WORKSTREAM_WORKFLOW.md](../WORKSTREAM_WORKFLOW.md) for the full architecture.
+See [WORKSTREAM_WORKFLOW.md](WORKSTREAM_WORKFLOW.md) for the full architecture.
 
 ## Pull Request Requirements
 
@@ -89,6 +89,6 @@ See [WORKSTREAM_WORKFLOW.md](../WORKSTREAM_WORKFLOW.md) for the full architectur
 3. All commits in a PR must be squashed when merging (squash and merge is mandatory)
    - **Exception**: `workstream/* → master` PRs MUST use a merge commit, not a squash.
      Squashing would collapse a multi-issue initiative into a single changelog entry and a
-     single version bump. See [WORKSTREAM_WORKFLOW.md](../WORKSTREAM_WORKFLOW.md#merge-policy).
+     single version bump. See [WORKSTREAM_WORKFLOW.md](WORKSTREAM_WORKFLOW.md#merge-policy).
 4. Address all review comments before merging.
 5. Wait for CI checks to pass before merging.
