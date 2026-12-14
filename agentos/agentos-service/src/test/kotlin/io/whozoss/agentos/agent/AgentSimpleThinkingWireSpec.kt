@@ -21,10 +21,12 @@ import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
+import io.whozoss.agentos.sdk.caseEvent.TextChunkEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
@@ -44,6 +46,8 @@ class AgentSimpleThinkingWireSpec :
         val path = ProviderStubServer.ANTHROPIC_PATH
         val mapper = ObjectMapper()
 
+        var duringTool = {}
+
         // One for a whole case, like the one of the service.
         lateinit var factory: ChatModelFactory
 
@@ -58,11 +62,28 @@ class AgentSimpleThinkingWireSpec :
                     isRequestyBaseUrl = { true },
                 )
             stub.thinkingGuard = ThinkingGuard()
+            duringTool = {}
         }
 
         val namespaceId = UUID.randomUUID()
         val caseId = UUID.randomUUID()
         val agentId = UUID.randomUUID()
+
+        // The inbox of the last agent made: a run closes its own.
+        lateinit var inbox: SteeringInbox
+
+        fun message(
+            text: String,
+            context: Map<String, Any?>? = null,
+            startsAgentTurn: Boolean = true,
+        ) = MessageEvent(
+            namespaceId = namespaceId,
+            caseId = caseId,
+            actor = Actor("user", "User", ActorRole.USER),
+            content = listOf(MessageContent.Text(text)),
+            sessionContext = context,
+            startsAgentTurn = startsAgentTurn,
+        )
 
         fun tool(
             toolName: String,
@@ -77,7 +98,7 @@ class AgentSimpleThinkingWireSpec :
             override suspend fun execute(
                 input: Nothing?,
                 context: ToolContext,
-            ) = ToolExecutionResult.success("done", metadata)
+            ) = ToolExecutionResult.success("done", metadata).also { duringTool() }
         }
 
         val tools = listOf(tool("FILES__read"), tool("CASE__reset", mapOf(CONTEXT_RESET_METADATA_KEY to ContextResetKind.CLEAR.name)))
@@ -87,6 +108,7 @@ class AgentSimpleThinkingWireSpec :
             usageTracking: Boolean = true,
             apiType: AiApiType = AiApiType.OpenAI,
         ): AgentSimple {
+            inbox = SteeringInbox(UUID.randomUUID())
             val providerId = UUID.randomUUID()
             val chatClient =
                 ChatClientProvider(factory, usageConfig = UsageConfigProperties(enabled = usageTracking)).getChatClient(
@@ -115,6 +137,7 @@ class AgentSimpleThinkingWireSpec :
                 systemPrompt = systemPrompt,
                 llmProvider = "stub",
                 llmModel = "policy/claude-haiku",
+                steeringInbox = inbox,
             )
         }
 
@@ -151,17 +174,12 @@ class AgentSimpleThinkingWireSpec :
             text: String,
             agent: AgentSimple = agent(),
             context: Map<String, Any?>? = null,
+            onEvent: (CaseEvent) -> Unit = {},
         ) {
-            add(
-                MessageEvent(
-                    namespaceId = namespaceId,
-                    caseId = caseId,
-                    actor = Actor("user", "User", ActorRole.USER),
-                    content = listOf(MessageContent.Text(text)),
-                    sessionContext = context,
-                ),
-            )
-            addAll(agent.run(toList()) { true }.toList())
+            add(message(text, context))
+            addAll(agent.run(toList()) { true }.onEach(onEvent).toList())
+            // A case is read again in this order.
+            sortBy { it.timestamp }
         }
 
         fun requests(): List<JsonNode> = stub.requestBodies(path).map(mapper::readTree)
@@ -202,6 +220,52 @@ class AgentSimpleThinkingWireSpec :
             }
         }
 
+        listOf(true, false).forEach { usageTracking ->
+            val loop = if (usageTracking) "the AgentOS tool loop" else "the Spring AI tool loop"
+            "$loop: messages sent during a round and during the answer follow them, and the next turn repeats what Claude saw" {
+                val case = mutableListOf<CaseEvent>()
+                var calls = 0
+                // During the first of the two calls of the second round.
+                duringTool = { if (++calls == 2) inbox.offer(message("Also b", startsAgentTurn = false)) }
+                answer(thinking("sig-1"), text("One."), call("toolu_1"))
+                answer(thinking("sig-2"), text("Two."), call("toolu_2"), call("toolu_3"))
+                answer(thinking("sig-3"), text("Three."), call("toolu_4"))
+                answer(thinking("sig-4"), text("Answer."))
+                answer(thinking("sig-5"), call("toolu_5"))
+                answer(thinking("sig-6"), text("Answer again."))
+                case.turn("Question 1", agent(usageTracking = usageTracking)) {
+                    if ((it as? TextChunkEvent)?.chunk == "Answer.") inbox.offer(message("Also c", startsAgentTurn = false))
+                }
+                answer(text("Bye."))
+                case.turn("Question 2", agent(usageTracking = usageTracking))
+
+                val requests = requests().map { it.messages() }
+                requests.size shouldBe 7
+                requests.zipWithNext().forEach { (previous, next) -> next.take(previous.size) shouldBe previous }
+                requests.last().joinToString("\n") { message ->
+                    message.path("content").values().joinToString(" ", "${message.path("role").asString()}: ") { block ->
+                        listOf("signature", "id", "tool_use_id", "text").firstNotNullOf { block.get(it)?.asString() }
+                    }
+                } shouldBe
+                    """
+                    user: <user name="User">Question 1</user>
+                    assistant: sig-1 One. toolu_1
+                    user: toolu_1
+                    assistant: sig-2 Two. toolu_2 toolu_3
+                    user: toolu_2 toolu_3
+                    user: <user name="User">Also b</user>
+                    assistant: sig-3 Three. toolu_4
+                    user: toolu_4
+                    assistant: Answer.
+                    user: <user name="User">Also c</user>
+                    assistant: sig-5 toolu_5
+                    user: toolu_5
+                    assistant: Answer again.
+                    user: <user name="User">Question 2</user>
+                    """.trimIndent()
+            }
+        }
+
         "the thinking of the turns that a context reset cut, its own turn included, is not sent back" {
             val case = mutableListOf<CaseEvent>()
             answer(thinking("sig-1"), call("toolu_1"))
@@ -220,6 +284,32 @@ class AgentSimpleThinkingWireSpec :
             requests().size shouldBe 9
             requests().last().replayed() shouldBe
                 listOf("toolu_2", "toolu_3", "Answer 2.", "sig-4", "toolu_4", "Answer.", "sig-5", "toolu_5")
+        }
+
+        mapOf(
+            "a context reset" to arrayOf(thinking("sig-1"), call("toolu_1", "CASE__reset")),
+            "thinking between two calls" to arrayOf(thinking("sig-1"), call("toolu_1"), thinking("sig-2"), call("toolu_2")),
+        ).forEach { (name, round) ->
+            "no thinking is refused when a message follows the answer of a run with $name" {
+                val case = mutableListOf<CaseEvent>()
+                answer(thinking("sig-0"), call("toolu_0"))
+                answer(text("Answer 0."))
+                case.turn("Question 0")
+                answer(*round)
+                answer(text("Answer."))
+                answer(thinking("sig-3"), call("toolu_3"))
+                answer(thinking("sig-4"), call("toolu_4"))
+                answer(text("Answer again."))
+                case.turn("Question 1") {
+                    if ((it as? TextChunkEvent)?.chunk == "Answer.") inbox.offer(message("Also b", startsAgentTurn = false))
+                }
+                answer(thinking("sig-5"), call("toolu_5"))
+                answer(text("Bye."))
+                case.turn("Question 2")
+
+                // A refused request would be one more.
+                requests().size shouldBe 2 + 5 + 2
+            }
         }
 
         "thinking between two calls goes back in its order within the run, and is left out of the next turns with all that precedes it" {

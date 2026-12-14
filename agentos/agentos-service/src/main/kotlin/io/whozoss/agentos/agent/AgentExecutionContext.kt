@@ -37,6 +37,7 @@ import java.util.UUID
  * @param modelName The case-level override of the AI model ([io.whozoss.agentos.caseFlow.Case.modelName], an alias or
  *   an API model name), read at the start of the run. Null means each agent uses its own model. Replaces the model
  *   of the agent; when it no longer resolves, the agent's own model is used instead.
+ * @param steeringInbox The messages the user sends to the agent while it works. Null outside a live run.
  */
 data class AgentExecutionContext(
     val namespaceId: UUID,
@@ -48,6 +49,7 @@ data class AgentExecutionContext(
     val usageAccumulator: UsageAccumulator? = null,
     val reasoningEffort: ReasoningEffort? = null,
     val modelName: String? = null,
+    val steeringInbox: SteeringInbox? = null,
 ) {
     fun toToolContext(
         userExternalId: String?,

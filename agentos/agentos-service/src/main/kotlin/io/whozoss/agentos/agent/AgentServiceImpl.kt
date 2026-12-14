@@ -706,6 +706,7 @@ class AgentServiceImpl(
                     requestedReasoningEffort = modelConfig.reasoningEffort,
                     toolMetricsService = toolMetricsService,
                     exposeProviderResponseBody = aiProviderErrorProperties.exposeResponseBody,
+                    steeringInbox = context.steeringInbox,
                 )
             }
 
@@ -736,6 +737,7 @@ class AgentServiceImpl(
                     toolMetricsService = toolMetricsService,
                     maxAttachedImages = agentConfigProperties.maxAttachedImages,
                     exposeProviderResponseBody = aiProviderErrorProperties.exposeResponseBody,
+                    steeringInbox = context.steeringInbox,
                 )
             }
         }

@@ -585,6 +585,9 @@ class AgentAdvancedSpec :
         suspend fun runWithIterationLimit(
             vararg intentions: String,
             maxIterations: Int = 2,
+            steeringInbox: SteeringInbox? = null,
+            /** Called with the events each step is planned on. */
+            onStep: (List<CaseEvent>) -> Unit = {},
         ): List<CaseEvent> {
             val namespaceId = UUID.randomUUID()
             val caseId = UUID.randomUUID()
@@ -600,16 +603,17 @@ class AgentAdvancedSpec :
             every { listTool.paramType } returns String::class.java
             coEvery { listTool.executeWithJson(any(), any()) } returns ToolExecutionResult.success("listing")
             val mockGenerator = mockk<AgentIntentionGenerator>()
-            every { mockGenerator.generate(any(), any(), any(), any(), any(), any()) } returnsMany
-                intentions.map { toolName ->
-                    IntentionGeneratedEvent(
-                        namespaceId = namespaceId,
-                        caseId = caseId,
-                        agentId = UUID.randomUUID(),
-                        intention = "Next step.",
-                        toolName = toolName,
-                    )
-                }
+            val toolNames = intentions.iterator()
+            every { mockGenerator.generate(any(), any(), any(), any(), any(), any()) } answers {
+                onStep(thirdArg())
+                IntentionGeneratedEvent(
+                    namespaceId = namespaceId,
+                    caseId = caseId,
+                    agentId = UUID.randomUUID(),
+                    intention = "Next step.",
+                    toolName = toolNames.next(),
+                )
+            }
             val agentId = UUID.randomUUID()
             val agent =
                 AgentAdvanced(
@@ -628,8 +632,29 @@ class AgentAdvancedSpec :
                     maxIterations = maxIterations,
                     llmProvider = "test-provider",
                     llmModel = "test-model",
+                    steeringInbox = steeringInbox,
                 )
             return agent.run(makeInitialEvents(namespaceId, caseId)).toList()
+        }
+
+        "messages of the user are read at the next step, or after the answer, which then does not end the run" {
+            val inbox = SteeringInbox(UUID.randomUUID())
+            val steps = mutableListOf<List<String>>()
+            val events =
+                runWithIterationLimit("FILES__List", "Answer", "FILES__List", "Answer", steeringInbox = inbox) { seen ->
+                    steps += seen.filterIsInstance<MessageEvent>().map { (it.content.single() as MessageContent.Text).content }
+                    if (steps.size <= 2) {
+                        val text = listOf(MessageContent.Text("Message ${steps.size}"))
+                        inbox.offer((seen.first() as MessageEvent).copy(metadata = EntityMetadata(), content = text, startsAgentTurn = false))
+                    }
+                }
+
+            steps.map { it.drop(1) } shouldBe
+                listOf(emptyList(), listOf("Message 1")) + List(2) { listOf("Message 1", "Final answer.", "Message 2") }
+            events.filterIsInstance<MessageEvent>().map { (it.content.single() as MessageContent.Text).content } shouldBe
+                listOf("Message 1", "Final answer.", "Message 2", "Final answer.")
+            events.filterIsInstance<AgentFinishedEvent>().single() shouldBe events.last()
+            inbox.offer(events.filterIsInstance<MessageEvent>().last()) shouldBe false
         }
 
         "at the iteration limit the agent still answers and reports the limit it reached" {

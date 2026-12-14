@@ -39,6 +39,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.reactive.asFlow
@@ -73,6 +74,7 @@ class AgentAdvanced(
      * (`agentos.ai-provider-errors.expose-response-body`, see [io.whozoss.agentos.chat.AiProviderErrorProperties]).
      */
     private val exposeProviderResponseBody: Boolean = true,
+    private val steeringInbox: SteeringInbox? = null,
 ) : Agent {
     override fun run(
         events: List<CaseEvent>,
@@ -137,6 +139,10 @@ class AgentAdvanced(
             try {
                 while (continueLoop && iteration < maxIterations && shouldContinue()) {
                     iteration++
+                    steeringInbox?.take()?.forEach {
+                        emit(it)
+                        accumulatedEvents.add(it)
+                    }
 
                     emit(ThinkingEvent(namespaceId = namespaceId, caseId = caseId))
 
@@ -228,8 +234,17 @@ class AgentAdvanced(
                             namespaceId = namespaceId,
                             caseId = caseId,
                             shouldContinue = shouldContinue,
-                            emitEvent = { event -> emit(event) },
+                            emitEvent = { event ->
+                                emit(event)
+                                if (event is MessageEvent) accumulatedEvents.add(event)
+                            },
                         )
+                    }
+                    val steering = if (shouldContinue()) steeringInbox?.take(closeIfNone = true).orEmpty() else emptyList()
+                    if (steering.isNotEmpty()) {
+                        steering.forEach { emit(it) }
+                        emitAll(run(accumulatedEvents + steering, shouldContinue))
+                        return@flow
                     }
                     emit(
                         AgentFinishedEvent(
@@ -245,6 +260,7 @@ class AgentAdvanced(
                 }
             } catch (e: AgentInterrupt) {
                 // Not an error: a tool requested a structured interruption of this agent run.
+                if (e is AgentInterrupt.Redirect) steeringInbox?.close()?.forEach { emit(it) }
                 emitInterruptAndFinishEvents(this@AgentAdvanced, e, namespaceId, caseId, logger)
             } catch (e: NonTransientAiException) {
                 emitProviderErrorAndFinishEvents(this@AgentAdvanced, e, namespaceId, caseId, logger)

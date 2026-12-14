@@ -98,6 +98,11 @@ internal class ToolImagesProduced : RuntimeException("A tool produced images", n
  * turn and of the question or redirect that follows, and the replay leaves it out of the assistant message of the
  * tool calls, which already carries it ([ToolRequestEvent.roundText]).
  *
+ * The user can send messages to the agent while it works ([steeringInbox]). They follow the tool results of the round in
+ * progress ([AfterToolRound]), or the answer, which then does not end the run. The text so far is stored as a message
+ * of the agent before them, so that the log has the order the model saw and the next turns repeat it. On a redirect
+ * they are only stored: the next agent reads them in the log.
+ *
  * A malformed tool call fails the call, not the run, so that the model can correct it. A call to a tool the request
  * does not declare runs as an [UnknownTool] (see [io.whozoss.agentos.chat.UnknownToolCallback]): recorded and
  * replayed like any other call, it fails with a message naming the close declared tools. An array or an object sent
@@ -141,6 +146,7 @@ class AgentSimple(
      * (`agentos.ai-provider-errors.expose-response-body`, see [io.whozoss.agentos.chat.AiProviderErrorProperties]).
      */
     private val exposeProviderResponseBody: Boolean = true,
+    private val steeringInbox: SteeringInbox? = null,
 ) : Agent {
     override fun run(
         events: List<CaseEvent>,
@@ -259,7 +265,7 @@ class AgentSimple(
                 // Durable events (tool requests and responses, intermediate agent messages) emitted so far
                 // in this run: the case does not hold them yet, but the next call must see them.
                 val runEvents = mutableListOf<CaseEvent>()
-                var content = ""
+                var answer: MessageEvent? = null
                 // Set from the last response when the tool round limit cut the run short.
                 var maxIterationsReached: Int? = null
 
@@ -297,41 +303,36 @@ class AgentSimple(
                         for (toolEvent in toolEventChannel) {
                             emit(toolEvent)
                         }
-                        val interruptedText = outcome.content.stripConversationTags()
-                        if (interruptedText.isNotEmpty()) {
-                            emit(agentMessage(namespaceId, caseId, interruptedText))
-                        }
+                        agentMessage(namespaceId, caseId, outcome.content)?.let { emit(it) }
+                        if (interrupt is AgentInterrupt.Redirect) steeringInbox?.close()?.forEach { emit(it) }
                         emitInterruptAndFinishEvents(this@AgentSimple, interrupt, namespaceId, caseId, logger)
                         return@flow
                     }
 
-                    if (!outcome.imagesProduced) {
-                        // Strip any conversation tags the LLM may have hallucinated in its response.
-                        // TextChunkEvents are left as-is (tags split across chunks are harmless noise
-                        // in the stream and render invisibly in markdown). Only the stored MessageEvent
-                        // needs to be clean.
-                        content = outcome.content.stripConversationTags()
+                    val partialMessage = agentMessage(namespaceId, caseId, outcome.content)
+                    val steering = takeSteering(shouldContinue, finishing = !outcome.imagesProduced)
+                    if (!outcome.imagesProduced && steering.isEmpty()) {
+                        answer = partialMessage
                         maxIterationsReached = outcome.maxIterationsReached
                         break
                     }
 
-                    // A tool produced images: the call was cut short so that the next one is built with them.
-                    // What the model said before calling the tool becomes a message of its own. When the tool
+                    // A tool produced images, or the user sent messages: the next call is built with them.
+                    // What the model said before becomes a message of its own. When the tool
                     // requests carry exactly that text ([ToolCallRounds]), the message follows the tool exchange, as
                     // in the case log, and the replay leaves it out (see convertEventsToMessages). Otherwise it is
-                    // placed before the exchange, so that the rebuilt history does not end on an assistant message.
-                    val partialText = outcome.content.stripConversationTags()
-                    val partialMessage =
-                        partialText.takeIf { it.isNotEmpty() }?.let { agentMessage(namespaceId, caseId, it) }
+                    // placed before the exchange, so that the rebuilt history does not end on an assistant message,
+                    // unless messages of the user follow it.
                     partialMessage?.let { emit(it) }
-                    val requests = iterationEvents.filterIsInstance<ToolRequestEvent>()
+                    steering.forEach { emit(it) }
+                    val requests = iterationEvents.takeLastWhile { it !is MessageEvent }.filterIsInstance<ToolRequestEvent>()
                     val replayLeavesPartialOut =
                         requests.isNotEmpty() &&
                             requests.all { it.roundId != null } &&
-                            requests.mapNotNull { it.roundText }.joinToString("") == partialText
+                            requests.mapNotNull { it.roundText }.joinToString("") == outcome.content
                     runEvents +=
-                        if (replayLeavesPartialOut) {
-                            iterationEvents + listOfNotNull(partialMessage)
+                        if (replayLeavesPartialOut || steering.isNotEmpty()) {
+                            iterationEvents + listOfNotNull(partialMessage) + steering
                         } else {
                             listOfNotNull(partialMessage) + iterationEvents
                         }
@@ -349,9 +350,7 @@ class AgentSimple(
                 maxIterationsReached?.let { emitMaxIterationsWarning(namespaceId, caseId, it) }
 
                 // Emit the final assistant message
-                if (content.isNotEmpty()) {
-                    emit(agentMessage(namespaceId, caseId, content))
-                }
+                answer?.let { emit(it) }
 
                 emit(
                     AgentFinishedEvent(
@@ -399,7 +398,7 @@ class AgentSimple(
 
     /** What one streamed call (with the Spring AI tool rounds it ran) produced. */
     private class StreamOutcome(
-        /** Text streamed by the model, raw. */
+        /** Text streamed by the model, raw, without what [AgentSimple] already stored before a message of the user. */
         val content: String,
         val maxIterationsReached: Int?,
         /** True when the call was cut short because a tool produced images ([ToolImagesProduced]). */
@@ -411,22 +410,35 @@ class AgentSimple(
         val interrupt: AgentInterrupt? = null,
     )
 
+    /**
+     * The message that stores [raw], a text the model streamed, or null without any. The conversation tags the model may
+     * have made up are left out of it; in the [TextChunkEvent]s they are harmless.
+     */
     private fun agentMessage(
         namespaceId: UUID,
         caseId: UUID,
-        text: String,
-    ) = MessageEvent(
-        namespaceId = namespaceId,
-        caseId = caseId,
-        actor = Actor(id.toString(), name, ActorRole.AGENT),
-        content = listOf(MessageContent.Text(text)),
-        llmProvider = llmProvider,
-        llmModel = llmModel,
-        reasoningEffort = reasoningEffort,
-        requestedReasoningEffort = requestedReasoningEffort,
-    )
+        raw: String,
+    ): MessageEvent? =
+        raw.stripConversationTags().takeIf { it.isNotEmpty() }?.let { text ->
+            MessageEvent(
+                namespaceId = namespaceId,
+                caseId = caseId,
+                actor = Actor(id.toString(), name, ActorRole.AGENT),
+                content = listOf(MessageContent.Text(text)),
+                llmProvider = llmProvider,
+                llmModel = llmModel,
+                reasoningEffort = reasoningEffort,
+                requestedReasoningEffort = requestedReasoningEffort,
+            )
+        }
 
-    /** Emits what the tool callbacks queued, and records the durable ones in [durableEvents]. */
+    /** What the user sent, unless the run is stopped. [finishing]: the run ends when there is nothing. */
+    private fun takeSteering(
+        shouldContinue: () -> Boolean,
+        finishing: Boolean = false,
+    ): List<MessageEvent> = if (shouldContinue()) steeringInbox?.take(closeIfNone = finishing).orEmpty() else emptyList()
+
+    /** Emits what the tool rounds queued, and records it in [durableEvents]. */
     private suspend fun FlowCollector<CaseEvent>.drainToolEvents(
         channel: Channel<CaseEvent>,
         durableEvents: MutableList<CaseEvent>,
@@ -434,7 +446,7 @@ class AgentSimple(
         while (true) {
             val toolEvent = channel.tryReceive().getOrNull() ?: break
             emit(toolEvent)
-            if (toolEvent is ToolRequestEvent || toolEvent is ToolResponseEvent) durableEvents.add(toolEvent)
+            durableEvents.add(toolEvent)
         }
     }
 
@@ -471,12 +483,31 @@ class AgentSimple(
         var currentTurnLogged = false
         val latencyLoggingEnabled = logger.isDebugEnabled
         var maxIterationsReached: Int? = null
+
+        // The texts of the tool rounds: those no message of the agent holds yet, and those one does. Taken from the
+        // responses, because the last chunks of a round can be received after its tools have run.
+        val roundTexts = StringBuilder()
+        val storedText = StringBuilder()
+        val afterToolRound =
+            AfterToolRound { response ->
+                roundTexts.append(response.text.orEmpty())
+                // Created before the messages are taken, for the order of the timestamps.
+                val said = agentMessage(namespaceId, caseId, roundTexts.toString())
+                val steering = takeSteering(shouldContinue)
+                if (steering.isNotEmpty()) {
+                    (listOfNotNull(said) + steering).forEach { toolEventChannel.trySend(it) }
+                    storedText.append(roundTexts)
+                    roundTexts.clear()
+                }
+                steering.map { it.toSpringAiMessage(id.toString()) }
+            }
+
         try {
             val prompt = chatClient.prompt(Prompt(messages))
 
             // Add tool callbacks if available. The tool context makes Spring AI hand each callback the model
             // response that requested it (see ToolCallRounds), and carries the handler of the calls to a tool the
-            // request does not declare; no tool reads it.
+            // request does not declare and what follows each round; no tool reads it.
             val promptWithTools =
                 if (toolCallbacks.isNotEmpty()) {
                     prompt
@@ -485,6 +516,7 @@ class AgentSimple(
                             mapOf(
                                 ToolCallRounds.TOOL_CONTEXT_KEY to name,
                                 UnknownToolCallback.HANDLER_KEY to unknownToolHandler,
+                                AfterToolRound.KEY to afterToolRound,
                             ),
                         )
                 } else {
@@ -558,9 +590,8 @@ class AgentSimple(
                             received.exceptionOrNull()?.let { throw it }
                             received.getOrNull()?.let { toolEvent ->
                                 emit(toolEvent)
-                                if (toolEvent is ToolRequestEvent) durableEvents.add(toolEvent)
+                                durableEvents.add(toolEvent)
                                 if (toolEvent is ToolResponseEvent) {
-                                    durableEvents.add(toolEvent)
                                     currentTurnLogged = false
                                     // The tool response has been handed back to Spring AI.
                                     // Tell live consumers that the next LLM turn is underway.
@@ -579,13 +610,13 @@ class AgentSimple(
             // The tool response was queued just before the signal: it may not have been received yet.
             drainToolEvents(toolEventChannel, durableEvents)
             return StreamOutcome(
-                contentBuilder.toString(),
+                contentBuilder.removePrefix(storedText).toString(),
                 maxIterationsReached,
                 imagesProduced = interrupt == null,
                 interrupt = interrupt,
             )
         }
-        return StreamOutcome(contentBuilder.toString(), maxIterationsReached, imagesProduced = false)
+        return StreamOutcome(contentBuilder.removePrefix(storedText).toString(), maxIterationsReached, imagesProduced = false)
     }
 
     /**
@@ -732,15 +763,15 @@ class AgentSimple(
     /**
      * The agent's own [message] as replayed: without the texts of the model responses replayed before it
      * ([roundTexts]), which it repeats at its start, and not at all when it is made only of them (the message
-     * stored when a tool with images cut a call short). A message that does not start with them (a conversation
-     * tag stripped from the stored message) is replayed whole.
+     * stored when a tool with images cut a call short, or before a message of the user). Like the stored message, the
+     * texts are compared without the conversation tags the model made up.
      */
     private fun ownMessage(
         message: AssistantMessage,
         roundTexts: CharSequence,
     ): AssistantMessage? {
         val text = message.text.orEmpty()
-        val repeated = roundTexts.toString()
+        val repeated = roundTexts.toString().stripConversationTags()
         if (repeated.isEmpty() || !text.startsWith(repeated)) return message
         return text.substring(repeated.length).takeIf { it.isNotEmpty() }?.let { AssistantMessage(it) }
     }
