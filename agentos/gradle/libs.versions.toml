@@ -69,8 +69,8 @@ pdfbox = "3.0.8"
 poi = "5.5.1"
 
 # AgentOS modules versions
-agentosSdk = "3.51.0"
-agentosService = "3.51.0"
+agentosSdk = "3.53.0"
+agentosService = "3.53.0"
 
 [libraries]
 # Jakarta Validation API — annotation-only, for compileOnly use in agentos-sdk
@@ -146,6 +146,10 @@ jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", ver
 jackson-dataformat-yaml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml", version.ref = "jackson" }
 jackson-module-kotlin = { module = "com.fasterxml.jackson.module:jackson-module-kotlin", version.ref = "jackson" }
 
+# Caffeine — in-memory caches. Version managed by the Spring Boot BOM.
+caffeine = { module = "com.github.ben-manes.caffeine:caffeine" }
+spring-boot-starter-cache = { module = "org.springframework.boot:spring-boot-starter-cache" }
+
 # Neo4j
 spring-boot-starter-data-neo4j = { module = "org.springframework.boot:spring-boot-starter-data-neo4j" }
 neo4j-java-driver = { module = "org.neo4j.driver:neo4j-java-driver" }
@@ -176,6 +180,7 @@ mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 mockk-spring = { module = "com.ninja-squad:springmockk", version.ref = "mockk-spring" }
 kotest-runner-junit5 = { module = "io.kotest:kotest-runner-junit5", version.ref = "kotest" }
 kotest-assertions-core = { module = "io.kotest:kotest-assertions-core", version.ref = "kotest" }
+kotest-framework-datatest = { module = "io.kotest:kotest-framework-datatest", version.ref = "kotest" }
 kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest" }
 kotest-extensions-spring = { module = "io.kotest.extensions:kotest-extensions-spring", version.ref = "kotest-spring" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
@@ -197,4 +202,4 @@ kotlin-coroutines = ["kotlinx-coroutines-core", "kotlinx-coroutines-reactive", "
 spring-ai = ["spring-ai-anthropic", "spring-ai-gemini", "spring-ai-ollama", "spring-ai-openai"]
 okhttp = ["okhttp", "okhttp-logging-interceptor"]
 testing-common = ["kotest-runner-junit5", "kotest-assertions-core", "kotest-property", "mockk"]
-testing-spring = ["kotest-runner-junit5", "kotest-assertions-core", "kotest-extensions-spring", "mockk"]
+testing-spring = ["kotest-runner-junit5", "kotest-assertions-core", "kotest-framework-datatest", "kotest-extensions-spring", "mockk"]
