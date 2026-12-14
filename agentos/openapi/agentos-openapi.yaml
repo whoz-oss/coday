@@ -452,33 +452,6 @@ paths:
       summary: Compare an agent that overrides a file with that file
       tags:
       - config-file-controller
-  /api/agent-configs/{id}/write-to-file:
-    post:
-      operationId: agentConfigWriteToFileConfigFile
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema:
-          type: string
-          format: uuid
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ConfigFileWriteRequest"
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ConfigFileWriteResult"
-          description: OK
-      summary: "Write an agent that overrides a file to that file, then delete the\
-        \ database copy"
-      tags:
-      - config-file-controller
   /api/agent-configs/{id}/loop-config/generate:
     post:
       description: "Uses the agent's configured LLM to translate a plain-English description\
@@ -515,6 +488,33 @@ paths:
       summary: Generate the loop-config search block from a natural-language description
       tags:
       - agent-config-controller
+  /api/agent-configs/{id}/write-to-file:
+    post:
+      operationId: agentConfigWriteToFileConfigFile
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfigFileWriteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigFileWriteResult"
+          description: OK
+      summary: "Write an agent that overrides a file to that file, then delete the\
+        \ database copy"
+      tags:
+      - config-file-controller
   /api/ai-models:
     post:
       operationId: createAiModel
@@ -7264,6 +7264,14 @@ components:
       - cache
       - input
       - output
+    CountResponse:
+      type: object
+      properties:
+        totalCount:
+          type: integer
+          format: int64
+      required:
+      - totalCount
     CumulativeUsageDto:
       type: object
       properties:
@@ -7304,6 +7312,20 @@ components:
       - outputTokens
       - totalTokens
       - unknownCostCount
+    CursorPageRequest:
+      type: object
+      properties:
+        limit:
+          type: integer
+          format: int32
+          description: "Page size, 100 when omitted"
+          maximum: 500
+          minimum: 1
+        next:
+          type: string
+          description: "Opaque cursor: the `metadata.next` of the previous response;\
+            \ omit for the first page. Use it only with the filters it was issued\
+            \ for, otherwise rows are silently skipped."
     EffectiveSettings:
       type: object
       description: The settings the next message runs with; every field is null when
@@ -7331,28 +7353,6 @@ components:
             \ provider default."
       required:
       - effortApplies
-    CountResponse:
-      type: object
-      properties:
-        totalCount:
-          type: integer
-          format: int64
-      required:
-      - totalCount
-    CursorPageRequest:
-      type: object
-      properties:
-        limit:
-          type: integer
-          format: int32
-          description: "Page size, 100 when omitted"
-          maximum: 500
-          minimum: 1
-        next:
-          type: string
-          description: "Opaque cursor: the `metadata.next` of the previous response;\
-            \ omit for the first page. Use it only with the filters it was issued\
-            \ for, otherwise rows are silently skipped."
     EnrichmentPhaseTrace:
       type: object
       properties:
@@ -9537,28 +9537,6 @@ components:
           - string
           - "null"
           format: uuid
-    ScheduledPromptRun:
-      type: object
-      properties:
-        id:
-          type: string
-          format: uuid
-        scheduledFor:
-          type: string
-          format: date-time
-        scheduledPromptId:
-          type: string
-          format: uuid
-        status:
-          type: string
-        trigger:
-          type: string
-      required:
-      - id
-      - scheduledFor
-      - scheduledPromptId
-      - status
-      - trigger
     ScheduledPromptGenerationRequest:
       type: object
       properties:
@@ -9669,6 +9647,28 @@ components:
       required:
       - decisions
       - warnings
+    ScheduledPromptRun:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        scheduledFor:
+          type: string
+          format: date-time
+        scheduledPromptId:
+          type: string
+          format: uuid
+        status:
+          type: string
+        trigger:
+          type: string
+      required:
+      - id
+      - scheduledFor
+      - scheduledPromptId
+      - status
+      - trigger
     ScheduledPromptSearchRequest:
       type: object
       properties:
@@ -10433,23 +10433,6 @@ components:
           description: Internal user id.
       required:
       - userId
-    VoiceMessageCapabilityResponse:
-      type: object
-      properties:
-        available:
-          type: boolean
-      required:
-      - available
-    VoiceMessageResponse:
-      type: object
-      properties:
-        path:
-          type: string
-        transcript:
-          type: string
-      required:
-      - path
-      - transcript
     UsersListFilters:
       type: object
       description: "Filters of the users list, and body of the users count."
@@ -10492,6 +10475,23 @@ components:
       required:
       - data
       - metadata
+    VoiceMessageCapabilityResponse:
+      type: object
+      properties:
+        available:
+          type: boolean
+      required:
+      - available
+    VoiceMessageResponse:
+      type: object
+      properties:
+        path:
+          type: string
+        transcript:
+          type: string
+      required:
+      - path
+      - transcript
     WarnEvent:
       allOf:
       - $ref: "#/components/schemas/CaseEvent"

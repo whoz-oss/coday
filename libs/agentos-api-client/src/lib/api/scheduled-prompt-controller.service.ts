@@ -20,11 +20,11 @@ import { ScheduledPrompt } from '../model/scheduled-prompt'
 // @ts-ignore
 import { ScheduledPromptEffectiveRequest } from '../model/scheduled-prompt-effective-request'
 // @ts-ignore
-import { ScheduledPromptRun } from '../model/scheduled-prompt-run'
-// @ts-ignore
 import { ScheduledPromptGenerationRequest } from '../model/scheduled-prompt-generation-request'
 // @ts-ignore
 import { ScheduledPromptGenerationResult } from '../model/scheduled-prompt-generation-result'
+// @ts-ignore
+import { ScheduledPromptRun } from '../model/scheduled-prompt-run'
 // @ts-ignore
 import { ScheduledPromptSearchRequest } from '../model/scheduled-prompt-search-request'
 
