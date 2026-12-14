@@ -1216,7 +1216,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     }
   })
 
-  it('keeps the composer closed while the launch gate holds the turn', () => {
+  it('never posts a plain message while the launch gate holds the turn', () => {
     const original = globalThis.EventSource
     const source = Object.assign(new EventTarget(), { close: jest.fn() })
     globalThis.EventSource = jest.fn(() => source) as unknown as typeof EventSource
@@ -1226,21 +1226,22 @@ describe('CaseChatComponent — submit with attachments', () => {
       ref.instance['connectSse']()
       const emit = (type: string, id: string, fields: object = {}) =>
         source.dispatchEvent(new MessageEvent(type, { data: JSON.stringify({ type, id, ...fields }) }))
-      // Submitting locks the composer optimistically; on a gated case the first frame back is
-      // PENDING, for as long as the workspace takes to prepare. It must not cancel that lock:
-      // a second message would be folded into the queued turn and run as two consecutive user
+      // Submitting marks the case running optimistically; on a gated case the first frame back is
+      // PENDING, for as long as the workspace takes to prepare. It must not cancel that:
+      // a second plain message would be folded into the queued turn and run as two consecutive user
       // messages.
       ref.instance['isRunning'].set(true)
       emit('CaseStatusEvent', 'pending-1', { status: 'PENDING' })
 
       expect(ref.instance['isRunning']()).toBe(true)
       ref.instance['inputValue'].set('a second message')
-      expect(ref.instance['canSend']).toBe(false)
+      expect(ref.instance['canSteer']()).toBe(true)
 
       emit('CaseStatusEvent', 'running-1', { status: 'RUNNING' })
       expect(ref.instance['isRunning']()).toBe(true)
       emit('CaseStatusEvent', 'idle-1', { status: 'IDLE' })
       expect(ref.instance['isRunning']()).toBe(false)
+      expect(ref.instance['canSteer']()).toBe(false)
       expect(ref.instance['canSend']).toBe(true)
     } finally {
       ref.destroy()
@@ -1249,7 +1250,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     }
   })
 
-  it('keeps the case running, and the composer closed, in the gap between two agents', () => {
+  it('keeps the case running, and posts no plain message, in the gap between two agents', () => {
     const original = globalThis.EventSource
     const source = Object.assign(new EventTarget(), { close: jest.fn() })
     globalThis.EventSource = jest.fn(() => source) as unknown as typeof EventSource
@@ -1268,14 +1269,15 @@ describe('CaseChatComponent — submit with attachments', () => {
       emit('AgentSelectedEvent', 'frontend-selected', { agentName: 'Frontend' })
 
       expect(ref.instance['isRunning']()).toBe(true)
-      // The user-visible stake: a message posted here would be persisted mid-turn and dropped.
+      // The user-visible stake: a plain message posted here would be persisted mid-turn and dropped.
       ref.instance['inputValue'].set('a second message')
-      expect(ref.instance['canSend']).toBe(false)
+      expect(ref.instance['canSteer']()).toBe(true)
 
-      // And the composer opens again once the turn really ends, so the check above is not vacuous.
+      // And a plain message can be posted once the turn really ends, so the check above is not vacuous.
       emit('AgentRunningEvent', 'frontend-running', { agentName: 'Frontend' })
       emit('AgentFinishedEvent', 'frontend-finished', { agentName: 'Frontend' })
       expect(ref.instance['isRunning']()).toBe(false)
+      expect(ref.instance['canSteer']()).toBe(false)
       expect(ref.instance['canSend']).toBe(true)
     } finally {
       ref.destroy()
@@ -2034,16 +2036,16 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.instance['inputValue']()).toBe('')
     })
 
-    it('while the agent runs, any other text is not sent and stays in the composer', async () => {
+    it('while the agent runs, any other /command is not sent and stays in the composer', async () => {
       const ref = makeComponent()
       ref.instance['isRunning'].set(true)
-      ref.instance['inputValue'].set('please also fix the tests')
+      ref.instance['inputValue'].set('/fix the tests')
 
       await ref.instance['submit']()
 
       expect(http.post).not.toHaveBeenCalled()
       expect(sideApi.ask).not.toHaveBeenCalled()
-      expect(ref.instance['inputValue']()).toBe('please also fix the tests')
+      expect(ref.instance['inputValue']()).toBe('/fix the tests')
     })
 
     it('while the agent runs, a typed /effort command is not applied and nothing is sent', async () => {
@@ -8525,10 +8527,10 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(guest.instance['placeholder']()).toBe('Message the people of this case…')
       })
 
-      it('no longer carries the working hint while the agent runs', () => {
+      it('says the agent can be written to while it works', () => {
         const ref = makeComponent()
         ref.instance['isRunning'].set(true)
-        expect(ref.instance['placeholder']()).toBe('Reply…')
+        expect(ref.instance['placeholder']()).toBe('Message the agent…')
       })
     })
 
@@ -8539,17 +8541,21 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(ref.instance['primaryTitle']()).toBe('Send')
       })
 
-      it('is Stop, titled Interrupt, while the agent runs outside a room', () => {
+      it('is Send, with Stop next to it, while the agent runs outside a room', () => {
         const ref = makeComponent()
+        expect(ref.instance['stoppable']()).toBe(false)
+
         ref.instance['isRunning'].set(true)
-        ref.instance['inputValue'].set('typed')
-        expect(ref.instance['primaryAction']()).toBe('stop')
-        expect(ref.instance['primaryTitle']()).toBe('Interrupt')
+
+        expect(ref.instance['primaryAction']()).toBe('send')
+        expect(ref.instance['stoppable']()).toBe(true)
       })
 
-      it('interrupts the case when it is Stop', () => {
+      it('interrupts the case when it is Stop, titled Interrupt', () => {
         const ref = makeComponent()
+        invite(ref, 'Architect')
         ref.instance['isRunning'].set(true)
+        expect(ref.instance['primaryTitle']()).toBe('Interrupt')
 
         ref.instance['onPrimaryAction']()
 
@@ -8561,9 +8567,11 @@ describe('CaseChatComponent — submit with attachments', () => {
         invite(ref, 'Architect')
         ref.instance['isRunning'].set(true)
         expect(ref.instance['primaryAction']()).toBe('stop')
+        expect(ref.instance['stoppable']()).toBe(false)
 
         ref.instance['inputValue'].set('hello room')
         expect(ref.instance['primaryAction']()).toBe('send')
+        expect(ref.instance['stoppable']()).toBe(true)
 
         ref.instance['inputValue'].set('  ')
         expect(ref.instance['primaryAction']()).toBe('stop')

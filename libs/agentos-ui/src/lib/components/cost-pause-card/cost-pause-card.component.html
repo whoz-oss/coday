@@ -48,7 +48,7 @@
         <button
           type="button"
           class="cost-pause__btn cost-pause__btn--secondary"
-          (click)="state.stop()"
+          (click)="stopRequested.emit(); state.stop()"
           [disabled]="state.saving()"
         >
           Stop

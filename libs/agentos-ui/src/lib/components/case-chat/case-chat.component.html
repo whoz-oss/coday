@@ -221,12 +221,12 @@
                   [class.case-chat__turn--agent]="item.event.actor.role === 'AGENT' || isTeammate(item.event.actor)"
                   [class.case-chat__turn--teammate]="isTeammate(item.event.actor)"
                   [class.case-chat__turn--ai]="item.event.actor.role === 'AGENT'"
-                  [class.case-chat__turn--team]="isTeamMessage(item.event)"
+                  [class.case-chat__turn--team]="hasTeamLook(item.event)"
                   [style.--teammate-hue]="authorHue(item.event.actor)"
                   [class.case-chat__turn--pending]="item.pending"
                 >
                   @if (item.isFirstInGroup) {
-                    @if (isTeammate(item.event.actor) || isTeamMessage(item.event)) {
+                    @if (isTeammate(item.event.actor) || hasTeamLook(item.event)) {
                       <ng-container
                         *ngTemplateOutlet="
                           teammateAuthor;
@@ -612,6 +612,31 @@
               }
             }
           }
+          <!-- Written to the agent while it works, and not read yet: below what it is saying. -->
+          @for (message of steering.messages(); track message.id; let last = $last) {
+            <div class="case-chat__turn case-chat__turn--user case-chat__steering">
+              <div class="case-chat__bubble-wrapper case-chat__turn--pending">
+                <div class="case-chat__bubble case-chat__bubble--plain" dsBlueprint>{{ message.text }}</div>
+              </div>
+              <div class="case-chat__steering-actions">
+                <span>Waiting for the agent</span>
+                <ds-icon-button
+                  icon="edit"
+                  title="Take back and edit"
+                  [disabled]="sending()"
+                  (action)="takeBack(message)"
+                />
+                @if (last && isRunning() && !runCostPaused()) {
+                  <ds-icon-button
+                    icon="send"
+                    title="Interrupt and send now"
+                    [disabled]="sending()"
+                    (action)="sendNow()"
+                  />
+                }
+              </div>
+            </div>
+          }
         </div>
 
         <!-- Comments on passages of the answers: the button and the field under a selection, the highlights. -->
@@ -722,7 +747,7 @@
         </section>
       }
 
-      @if (!runCostPaused()) {
+      @if (!runCostPaused() || sendError()) {
         @if (composerStatus(); as status) {
           <!-- The one state and the one hint of the composer (see resolveComposerStatus). -->
           <agentos-composer-status [status]="status" (retry)="onSendClick()" />
@@ -731,10 +756,11 @@
 
       <div class="case-chat__composer" dsBlueprint [class.case-chat__composer--paused]="runCostPaused()">
         @if (runCostPaused()) {
-          <!-- A run stopped at its cost threshold asks its decision in place of the composer, like a question to the
-               user: nothing else can be posted until it is taken. The draft and the staged files are kept. -->
-          <agentos-cost-pause-card />
-        } @else {
+          <!-- A run stopped at its cost threshold asks its decision here, like a question to the user. A message can
+               still be written to the agent meanwhile: it does not make the run go on. -->
+          <agentos-cost-pause-card (stopRequested)="steering.atRunEnd(false)" />
+        }
+        @if (!runCostPaused() || isRunning()) {
           @if (autocomplete.atSuggestions().length > 0 || autocomplete.memberSuggestions().length > 0) {
             <div class="case-chat__autocomplete">
               <agentos-agent-autocomplete
@@ -819,8 +845,10 @@
             [primaryDisabled]="!canSendNow"
             [mic]="micControl()"
             [micDisabled]="micControl() === 'record' && !canRecord"
+            [stoppable]="stoppable()"
             (primaryAction)="onPrimaryAction()"
             (micAction)="onMicAction()"
+            (stopAction)="interrupt()"
           >
             @if (canAttach()) {
               <ds-icon-button

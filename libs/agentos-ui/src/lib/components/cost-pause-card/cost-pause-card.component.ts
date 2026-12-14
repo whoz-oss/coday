@@ -1,5 +1,5 @@
 import { DecimalPipe } from '@angular/common'
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
+import { ChangeDetectionStrategy, Component, inject, output } from '@angular/core'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CostPipe } from '../../pipes/cost.pipe'
 
@@ -19,6 +19,7 @@ import { CostPipe } from '../../pipes/cost.pipe'
 })
 export class CostPauseCardComponent {
   protected readonly state = inject(CaseRunCostStateService)
+  readonly stopRequested = output<void>()
 
   /** Who the paused conversation is, relative to the one on display. */
   protected subject(limit: { ancestor: boolean; caseId: string }): string {
