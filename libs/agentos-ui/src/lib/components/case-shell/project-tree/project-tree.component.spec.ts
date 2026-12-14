@@ -204,6 +204,31 @@ describe('ProjectTreeComponent', () => {
     })
   })
 
+  describe('row layout (#2165)', () => {
+    const rowsBox = () => Array.from(host().querySelectorAll<HTMLElement>('.project-tree__row'))
+
+    it('puts the selected fill on the whole row of the project in view, menu included', () => {
+      render({
+        projects: [item('a', true, { role: 'ADMIN' }), item('b', true, { role: 'ADMIN' })],
+        selectedProjectId: 'b',
+      })
+
+      const [rowA, rowB] = rowsBox()
+      expect(rowA.classList).not.toContain('project-tree__row--active')
+      expect(rowB.classList).toContain('project-tree__row--active')
+      expect(rowB.querySelector('.project-tree__item--active')).not.toBeNull()
+      expect(rowB.querySelector('ds-kebab-menu')).not.toBeNull()
+    })
+
+    it('marks the row of a locked project, so that it takes no hover fill', () => {
+      render({ projects: [item('a'), item('l', false)] })
+
+      const [rowA, rowL] = rowsBox()
+      expect(rowA.classList).not.toContain('project-tree__row--locked')
+      expect(rowL.classList).toContain('project-tree__row--locked')
+    })
+  })
+
   describe('clicks', () => {
     it('the name opens the project; the chevron only folds', () => {
       render({ projects: [item('a')] })
