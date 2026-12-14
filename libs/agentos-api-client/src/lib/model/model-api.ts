@@ -12,4 +12,6 @@ export enum ModelApi {
   CHAT_COMPLETIONS = 'CHAT_COMPLETIONS',
 
   RESPONSES = 'RESPONSES',
+
+  MESSAGES = 'MESSAGES',
 }

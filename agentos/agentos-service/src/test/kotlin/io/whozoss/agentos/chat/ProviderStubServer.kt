@@ -31,6 +31,10 @@ internal class ProviderStubServer {
     @Volatile
     var streaming = false
 
+    /** Refuses on `/v1/messages` the thinking that Anthropic would refuse. */
+    @Volatile
+    var thinkingGuard: ThinkingGuard? = null
+
     /** The plain JSON answer of `/v1/messages`, for a test that needs other usage counts. */
     @Volatile
     var anthropicJson = ANTHROPIC_JSON
@@ -63,6 +67,7 @@ internal class ProviderStubServer {
         anthropicJson = ANTHROPIC_JSON
         openAiJson = OPENAI_JSON
         responseDelayMs = 0L
+        thinkingGuard = null
     }
 
     /** Queues [sse], a whole server-sent event stream, as the answer to the next POST on [path]. */
@@ -102,11 +107,15 @@ internal class ProviderStubServer {
         exchange.use {
             headers.computeIfAbsent(it.requestURI.path) { CopyOnWriteArrayList() } +=
                 it.requestHeaders.entries.associate { (name, values) -> name.lowercase() to values.first() }
-            bodies.computeIfAbsent(it.requestURI.path) { CopyOnWriteArrayList() } += String(it.requestBody.readBytes(), Charsets.UTF_8)
+            val request = String(it.requestBody.readBytes(), Charsets.UTF_8)
+            bodies.computeIfAbsent(it.requestURI.path) { CopyOnWriteArrayList() } += request
             if (responseDelayMs > 0) Thread.sleep(responseDelayMs)
+            val guard = thinkingGuard?.takeIf { _ -> it.requestURI.path == ANTHROPIC_PATH }
             val answer =
-                scripted[it.requestURI.path]?.poll()
+                guard?.refusal(request)?.let { refusal -> Answer(400, "application/json", refusal) }
+                    ?: scripted[it.requestURI.path]?.poll()
                     ?: if (streaming) Answer(200, "text/event-stream", sse) else Answer(200, "application/json", json())
+            if (answer.status == 200) guard?.answered(request, answer.body)
             val bytes = answer.body.toByteArray(Charsets.UTF_8)
             it.responseHeaders.add("Content-Type", answer.contentType)
             it.responseHeaders.add("X-Should-Retry", "false")

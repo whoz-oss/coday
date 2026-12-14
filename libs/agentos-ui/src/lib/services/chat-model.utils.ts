@@ -12,6 +12,7 @@ export const NO_REASONING_EFFORT_API_TYPES: readonly AiProviderApiTypeEnum[] = [
 export const MODEL_API_LABELS: Readonly<Record<ModelApi, string>> = {
   [ModelApi.CHAT_COMPLETIONS]: 'Chat completions',
   [ModelApi.RESPONSES]: 'Responses',
+  [ModelApi.MESSAGES]: 'Messages',
 }
 
 /**

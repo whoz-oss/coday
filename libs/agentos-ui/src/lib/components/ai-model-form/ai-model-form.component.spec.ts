@@ -78,9 +78,10 @@ describe('AiModelFormComponent, API of the model', () => {
       'Auto',
       'Chat completions',
       'Responses',
+      'Messages',
     ])
     expect(selected(apiSelect())).toBe('Auto')
-    expect(root.textContent).toContain('Auto uses Responses for Requesty and OpenAI')
+    expect(root.textContent).toContain('Auto uses Messages for Claude models via Requesty')
     expect(warning()).toBeUndefined()
 
     submit()

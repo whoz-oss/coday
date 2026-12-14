@@ -1,7 +1,10 @@
 package io.whozoss.agentos.chat
 
+import com.anthropic.models.messages.OutputConfig
+import com.anthropic.models.messages.ThinkingConfigAdaptive
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
+import org.springframework.ai.anthropic.AnthropicChatOptions
 import org.springframework.ai.ollama.api.OllamaChatOptions
 import org.springframework.ai.openai.OpenAiChatOptions
 
@@ -10,7 +13,7 @@ import org.springframework.ai.openai.OpenAiChatOptions
  * [ChatModelFactory] on the default options of the chat model. A null effort always keeps the
  * behaviour the factory had before the setting existed.
  *
- * Anthropic and Gemini have no entry: they do not have
+ * Providers of type Anthropic and Gemini have no entry: they do not have
  * [io.whozoss.agentos.sdk.aiProvider.AiApiType.supportsReasoningEffort], and
  * [io.whozoss.agentos.aiModel.AiModelServiceImpl] rejects an effort on their models.
  */
@@ -54,6 +57,17 @@ internal fun OpenAiChatOptions.Builder.applyVllmReasoningEffort(effort: Reasonin
     level?.let { reasoningEffort(it.wireValue()) }
     return extraBody(mapOf("chat_template_kwargs" to mapOf("enable_thinking" to (level != null))))
 }
+
+/**
+ * Anthropic's Messages API, for a provider of type OpenAI: no effort sends nothing, which is the model's default. The
+ * thinking is never shown, and its signature is enough to send it back, so its text is not asked for.
+ */
+internal fun AnthropicChatOptions.Builder.applyReasoningEffort(effort: ReasoningEffort?): AnthropicChatOptions.Builder =
+    when (effort) {
+        null -> this
+        ReasoningEffort.NONE -> thinkingDisabled()
+        else -> thinkingAdaptive(ThinkingConfigAdaptive.Display.OMITTED).effort(OutputConfig.Effort.of(effort.wireValue()))
+    }
 
 /** Ollama knows three levels; thinking stays off for a null or [ReasoningEffort.NONE] effort, as before. */
 internal fun OllamaChatOptions.Builder.applyReasoningEffort(effort: ReasoningEffort?): OllamaChatOptions.Builder =

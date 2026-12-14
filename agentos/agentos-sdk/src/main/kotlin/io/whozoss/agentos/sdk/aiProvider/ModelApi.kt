@@ -12,4 +12,5 @@ import io.swagger.v3.oas.annotations.media.Schema
 enum class ModelApi {
     CHAT_COMPLETIONS,
     RESPONSES,
+    MESSAGES,
 }

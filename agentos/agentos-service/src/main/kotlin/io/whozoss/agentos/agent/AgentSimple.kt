@@ -1,6 +1,7 @@
 package io.whozoss.agentos.agent
 
 import io.whozoss.agentos.caseEvent.sinceContextReset
+import io.whozoss.agentos.caseEvent.turnAfterContextReset
 import io.whozoss.agentos.chat.RecordedReasoning
 import io.whozoss.agentos.chat.UnknownToolCallback
 import io.whozoss.agentos.chat.UnknownToolHandler
@@ -592,10 +593,9 @@ class AgentSimple(
      * Includes tool calls and responses for proper conversation history.
      * Converts other agents to "user" role for LLM compatibility.
      *
-     * When the last user [MessageEvent] carries a non-null [MessageEvent.sessionContext],
-     * it is injected as an extra [UserMessage] immediately before that message.
-     * Session context on earlier messages is ignored — only the current turn's context
-     * is relevant to the LLM.
+     * The [MessageEvent.sessionContext] of a user message that starts a turn is injected as an extra [UserMessage]
+     * immediately before that message, on this turn and on all the next ones: a turn must repeat what the previous one
+     * sent, for the prompt cache and for the thinking of Claude, which refuses to have it back after a changed prefix.
      *
      * Image handling: tool responses that include images are replayed with a follow-up
      * [UserMessage] carrying [org.springframework.ai.content.Media] attachments, mirroring
@@ -614,6 +614,10 @@ class AgentSimple(
      * end of the run repeats those texts at its start (the stream is stored whole), so that start is left out of it,
      * see [ownMessage]. Calls recorded without their response (older events) are grouped up to the next message or
      * the end of the run.
+     *
+     * The reasoning of a response goes back with its calls, except when what it was produced after can no longer be sent
+     * as it was: in or before the turn of a context reset, or of a response that [RecordedReasoning] could not keep whole.
+     * Only the oldest reasoning can be left out, because Claude also binds its thinking to the thinking before it.
      */
     internal fun convertEventsToMessages(allEvents: List<CaseEvent>): List<Message> {
         val events = allEvents.sinceContextReset()
@@ -658,20 +662,20 @@ class AgentSimple(
         fun flush() =
             flushPendingToolCalls(messages, pendingRequests, toolResponses, plan, roundTexts) { it.replayCallId() }
 
-        val lastUserMessageIndex =
+        val lostReasoning =
             events.indexOfLast {
-                it is MessageEvent && it.actor.role == ActorRole.USER && it.startsAgentTurn
+                it is ToolRequestEvent && it.agentId == id && RecordedReasoning.isLost(llmModel, it.roundReasoning)
             }
+        val firstWithReasoning = maxOf(events.turnAfterContextReset(), lostReasoning + 1)
 
         // Second pass: build messages with tool calls
         events.forEachIndexed { index, event ->
             when (event) {
                 is MessageEvent -> {
-                    // Inject session context as a UserMessage immediately before the last user message.
-                    if (index == lastUserMessageIndex) {
+                    flush()
+                    if (event.actor.role == ActorRole.USER && event.startsAgentTurn) {
                         event.sessionContextPromptText()?.let { messages.add(UserMessage(it)) }
                     }
-                    flush()
                     when (val message = event.toSpringAiMessage(id.toString())) {
                         is AssistantMessage -> ownMessage(message, roundTexts)?.let { messages.add(it) }
                         else -> messages.add(message)
@@ -682,7 +686,7 @@ class AgentSimple(
                 is ToolRequestEvent -> {
                     // The calls of one model response are replayed together, in one assistant message.
                     if (pendingRequests.isNotEmpty() && pendingRequests.first().roundId != event.roundId) flush()
-                    pendingRequests.add(event)
+                    pendingRequests.add(if (index < firstWithReasoning) event.copy(roundReasoning = null) else event)
                 }
 
                 // QuestionEvent: the agent asked the user a question and terminated its run.

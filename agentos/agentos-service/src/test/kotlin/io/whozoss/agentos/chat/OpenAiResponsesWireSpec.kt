@@ -287,7 +287,12 @@ class OpenAiResponsesWireSpec :
         ).forEach { (status, body, wrongApi) ->
             "$status $body: the message names the URL${if (wrongApi) ", the API and where to change it" else " only"}" {
                 ModelApi.entries.forEach { api ->
-                    val target = if (api == ModelApi.RESPONSES) path else ProviderStubServer.OPENAI_PATH
+                    val target =
+                        when (api) {
+                            ModelApi.RESPONSES -> path
+                            ModelApi.MESSAGES -> ProviderStubServer.ANTHROPIC_PATH
+                            ModelApi.CHAT_COMPLETIONS -> ProviderStubServer.OPENAI_PATH
+                        }
                     stub.enqueueJson(target, body, status)
 
                     val error = errorOf(api)
