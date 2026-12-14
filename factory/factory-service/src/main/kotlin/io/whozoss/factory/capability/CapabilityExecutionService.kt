@@ -484,7 +484,7 @@ class CapabilityExecutionService(
             modifiedFiles = modifiedFiles,
             trustedTicket = trustedWorkflowTicket(scope, namespaceId, workflowId),
             tenantScope = scope,
-            ciContext = if (readOnlyCiCheck) io.whozoss.factory.ci.PullRequestChecksContext(namespaceId, instance?.rootCaseId, resolveExternalUserId(scope, instance)) else null,
+            ciContext = if (readOnlyCiCheck) io.whozoss.factory.ci.PullRequestChecksContext(namespaceId, instance?.rootCaseId, resolveExternalUserId(scope, instance), scope.organizationId, scope.workstreamId) else null,
         )
         val execution = when (outcome) {
             is CapabilityOutcome.CodeExecuted -> newTransaction { recordCode(scope, namespaceId, workflowId, step, outcome) }

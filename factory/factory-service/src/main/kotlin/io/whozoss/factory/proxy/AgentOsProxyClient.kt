@@ -106,6 +106,15 @@ interface AgentOsProxyClient {
     fun resolveRepoRoot(namespaceId: String, externalUserId: String?): String?
 
     /**
+     * The namespace `configPath` exactly as AgentOS stores it (the directory that holds `agents/`, `skills/`, ...,
+     * or the `coday.yaml` file of that directory), without taking its parent as [resolveRepoRoot] does. Returns null
+     * when the namespace is unknown, inaccessible to [externalUserId] or has no configPath.
+     *
+     * Defaulted to `null` so existing implementations/doubles stay source-compatible.
+     */
+    fun resolveConfigPath(namespaceId: String, externalUserId: String?): String? = null
+
+    /**
      * Resolve the Forge run store root from the namespace configPath
      * (`dirname(configPath)/forge/factory-runs`). Returns null when the namespace
      * is not found or has no configPath.

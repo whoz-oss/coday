@@ -1,8 +1,10 @@
+import { signal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { provideNoopAnimations } from '@angular/platform-browser/animations'
 import { provideRouter } from '@angular/router'
 import { of, throwError } from 'rxjs'
 import { FactoryApiError, FactoryApiService, WorkflowDefinition } from '../../core/factory-api.service'
+import { FactoryStore } from '../../core/factory.store'
 import { ShellState } from '../../core/shell-state'
 import { extractWorkflowDefinitions } from '../../core/workflow-definitions-state.service'
 import { WorkflowsPageComponent } from './workflows-page.component'
@@ -33,12 +35,21 @@ const definitions: WorkflowDefinition[] = [
 ]
 
 describe('WorkflowsPageComponent', () => {
+  let selectedNamespaceId: ReturnType<typeof signal<string | null>>
+
   async function setup(
-    api: ApiStub
+    api: ApiStub,
+    selected: string | null = null
   ): Promise<{ host: HTMLElement; fixture: ComponentFixture<WorkflowsPageComponent> }> {
+    selectedNamespaceId = signal<string | null>(selected)
     await TestBed.configureTestingModule({
       imports: [WorkflowsPageComponent],
-      providers: [provideNoopAnimations(), provideRouter([]), { provide: FactoryApiService, useValue: api }],
+      providers: [
+        provideNoopAnimations(),
+        provideRouter([]),
+        { provide: FactoryApiService, useValue: api },
+        { provide: FactoryStore, useValue: { selectedNamespaceId } },
+      ],
     }).compileComponents()
     const fixture = TestBed.createComponent(WorkflowsPageComponent)
     fixture.detectChanges()
@@ -140,6 +151,111 @@ describe('WorkflowsPageComponent', () => {
     const banner = query<HTMLElement>(host, '[data-workflow-error]')
     expect(banner.textContent).toContain('registre indisponible')
     expect(host.querySelector('[data-workflow-card]')).toBeNull()
+  })
+
+  describe('catalog of registry and repository files', () => {
+    const NS = '0d4bd471-df37-43d8-a8f7-c989f95e71d7'
+    const catalog = {
+      items: [
+        { workflowType: 'registry-only', version: '1.0.0', definitionHash: 'a'.repeat(64), sources: ['REGISTRY'] },
+        {
+          workflowType: 'coday-ticket-delivery',
+          version: '1.0.0',
+          definitionHash: 'b'.repeat(64),
+          sources: ['REPO'],
+          namespaceIds: [NS],
+          repoPath: 'factory/workflows/coday-ticket-delivery/1.0.0.json',
+        },
+        { workflowType: 'both', version: '1.0.0', definitionHash: 'c'.repeat(64), sources: ['REGISTRY', 'REPO'], namespaceIds: [NS] },
+        {
+          workflowType: 'clash',
+          version: '1.0.0',
+          definitionHash: 'd'.repeat(64),
+          repoDefinitionHash: 'e'.repeat(64),
+          sources: ['REGISTRY', 'REPO'],
+          conflict: true,
+          launchable: false,
+        },
+        { workflowType: 'legacy', version: '1.0.0', definitionHash: 'f'.repeat(64) },
+      ],
+      diagnostics: [
+        {
+          namespaceId: NS,
+          path: 'factory/workflows/broken/1.0.0.json',
+          code: 'WORKFLOW_FILE_INVALID_JSON',
+          message: 'Unexpected end of input',
+        },
+      ],
+    }
+
+    function chip(host: HTMLElement, key: string): string {
+      return query<HTMLElement>(host, `[data-workflow-card="${key}"] [data-workflow-provenance]`).textContent?.trim() ?? ''
+    }
+
+    it('labels each card with its provenance, the registry when the backend sends none', async () => {
+      const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(catalog)) })
+      const { host } = await setup(api)
+      expect(chip(host, 'registry-only@1.0.0')).toBe('Registry')
+      expect(chip(host, 'coday-ticket-delivery@1.0.0')).toBe('Repo')
+      expect(chip(host, 'both@1.0.0')).toBe('Registry + Repo')
+      expect(chip(host, 'legacy@1.0.0')).toBe('Registry')
+    })
+
+    it('marks only a conflicting card and quotes both hashes in its tooltip', async () => {
+      const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(catalog)) })
+      const { host } = await setup(api)
+      expect(host.querySelectorAll('[data-workflow-conflict]')).toHaveLength(1)
+      const marker = query<HTMLElement>(host, '[data-workflow-card="clash@1.0.0"] [data-workflow-conflict]')
+      expect(marker.textContent).toContain('Conflict')
+      expect(marker.getAttribute('title')).toContain('dddddddddddd')
+      expect(marker.getAttribute('title')).toContain('eeeeeeeeeeee')
+    })
+
+    it('lists the diagnostics of unusable repository files in a warning panel', async () => {
+      const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(catalog)) })
+      const { host } = await setup(api)
+      const panel = query<HTMLElement>(host, '[data-workflow-diagnostics]')
+      expect(panel.getAttribute('role')).toBe('alert')
+      const rows = panel.querySelectorAll('[data-workflow-diagnostic]')
+      expect(rows).toHaveLength(1)
+      expect(rows[0].textContent).toContain('factory/workflows/broken/1.0.0.json')
+      expect(rows[0].textContent).toContain('WORKFLOW_FILE_INVALID_JSON')
+      expect(rows[0].textContent).toContain('Unexpected end of input')
+    })
+
+    it('shows no diagnostics panel and no conflict marker without such data (older backend)', async () => {
+      const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(definitions)) })
+      const { host } = await setup(api)
+      expect(host.querySelector('[data-workflow-diagnostics]')).toBeNull()
+      expect(host.querySelector('[data-workflow-conflict]')).toBeNull()
+    })
+
+    it('opens a repository-only definition through the destination that holds its file', async () => {
+      const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(catalog)) })
+      const { host } = await setup(api)
+      const href = (key: string): string =>
+        query<HTMLAnchorElement>(host, `[data-workflow-card-link="${key}"]`).getAttribute('href') ?? ''
+      expect(href('coday-ticket-delivery@1.0.0')).toContain(`namespaceId=${NS}`)
+      expect(href('both@1.0.0')).not.toContain('namespaceId')
+      expect(href('registry-only@1.0.0')).not.toContain('namespaceId')
+    })
+
+    it('loads the global view, then the catalog of the selected workstream', async () => {
+      const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(catalog)) })
+      const { fixture } = await setup(api)
+      expect(api.getWorkflowDefinitions).toHaveBeenLastCalledWith(undefined, false)
+      selectedNamespaceId.set(NS)
+      fixture.detectChanges()
+      expect(api.getWorkflowDefinitions).toHaveBeenLastCalledWith(NS, false)
+      expect(api.getWorkflowDefinitions).toHaveBeenCalledTimes(2)
+    })
+
+    it('loads the catalog of the selected workstream from the start', async () => {
+      const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(catalog)) })
+      await setup(api, NS)
+      expect(api.getWorkflowDefinitions).toHaveBeenCalledTimes(1)
+      expect(api.getWorkflowDefinitions).toHaveBeenCalledWith(NS, false)
+    })
   })
 })
 

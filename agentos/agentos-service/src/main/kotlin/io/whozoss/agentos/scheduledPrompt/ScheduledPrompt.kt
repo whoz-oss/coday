@@ -4,6 +4,7 @@ import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerEndType
 import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerUnit
 import io.whozoss.agentos.sdk.entity.Entity
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import tools.jackson.databind.JsonNode
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -112,4 +113,9 @@ data class ScheduledPrompt(
      * AgentOS persists this field as-is without interpreting its content.
      */
     val externalMetadata: Map<String, Any?>? = null,
+    /**
+     * Loop payload a LOOP agent runs for this scheduled prompt, as an opaque JSON object (refused on any other
+     * agent). See [io.whozoss.agentos.agent.AgentLoop].
+     */
+    val flowConfiguration: JsonNode? = null,
 ) : Entity

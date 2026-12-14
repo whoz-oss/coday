@@ -119,7 +119,9 @@ describe('formatRelativeAge', () => {
 describe('RelativeTimePipe', () => {
   it('formats against the current time and tolerates an absent date', () => {
     const pipe = TestBed.runInInjectionContext(() => new RelativeTimePipe())
-    expect(pipe.transform(new Date(Date.now() - 5 * 60_000).toISOString())).toBe('5 min')
+    // The pipe reads the shared clock signal: build the date from that same instant, not from a fresh Date.now().
+    const clock = TestBed.inject(ClockService)
+    expect(pipe.transform(new Date(clock.now() - 5 * 60_000).toISOString())).toBe('5 min')
     expect(pipe.transform(undefined)).toBe('')
     expect(pipe.transform(null)).toBe('')
   })

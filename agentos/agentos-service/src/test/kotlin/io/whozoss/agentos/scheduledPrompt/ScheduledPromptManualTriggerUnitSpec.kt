@@ -16,6 +16,7 @@ import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerUnit
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -94,6 +95,7 @@ class ScheduledPromptManualTriggerUnitSpec : StringSpec() {
             promptService = mockk(relaxed = true),
             agentConfigService = mockk(relaxed = true),
             caseService = mockk(relaxed = true),
+            objectMapper = jacksonObjectMapper(),
             permissionService = mockk(relaxed = true),
             userService = mockk(relaxed = true),
             userSessionContextResolver = UserSessionContextResolver(),
@@ -103,7 +105,7 @@ class ScheduledPromptManualTriggerUnitSpec : StringSpec() {
         )
         val executor = when {
             failingMaterialize -> mockk<ScheduledPromptExecutor>().also {
-                every { it.materialize(any(), any()) } throws IllegalStateException("boom")
+                every { it.materialize(any(), any(), any()) } throws IllegalStateException("boom")
             }
             else -> realExecutor
         }

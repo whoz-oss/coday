@@ -388,11 +388,13 @@ class DefaultAgentOsExecutionAdapter(
     }
 
     override fun persistedTurnEvents(turn: TurnToken): List<CaseEventView>? {
+        // An explicitly captured empty baseline (fresh case) means every durable event of the case belongs to the
+        // turn, as in VerdictDeriver.deriveWithProof. An unbaselined token is never taken as proof of an empty case:
+        // only the store and the persisted attempt can attest it, otherwise the turn cannot be scoped (null).
         val baseline = checkpointStore.baseline(turn.caseId, turn.attemptId)
             ?: modelBaseline(turn)
             ?: turn.baseline.takeIf { it.isPositioned() }
             ?: return null
-        if (!baseline.isPositioned()) return null
         val record = executions[turn.attemptId] ?: executions.values.firstOrNull { it.caseId == turn.caseId }
         return listEvents(turn.caseId, record?.externalUserId)
             .filter { it.caseId == turn.caseId && !it.isTransient() && !EventCheckpoint.covers(baseline, it) }

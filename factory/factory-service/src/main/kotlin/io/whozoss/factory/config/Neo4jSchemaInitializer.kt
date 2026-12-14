@@ -2,6 +2,7 @@ package io.whozoss.factory.config
 
 import mu.KLogging
 import io.whozoss.factory.workflow.persistence.WorkflowDefinitionPinMigration
+import io.whozoss.factory.settings.GitHubKeyMigration
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Component
 class Neo4jSchemaInitializer(
     private val neo4jClient: Neo4jClient,
     private val definitionPinMigration: WorkflowDefinitionPinMigration,
+    private val gitHubKeyMigration: GitHubKeyMigration,
 ) : ApplicationRunner {
 
     override fun run(args: ApplicationArguments) {
@@ -464,10 +466,41 @@ class Neo4jSchemaInitializer(
             ).run()
         logger.debug { "[Neo4jSchemaInitializer] Index plan_change_decision_proposal ensured" }
 
+        // ── GitHub keys (named, assigned to workstreams) ───────────────────
+        neo4jClient
+            .query(
+                "CREATE CONSTRAINT github_key_id_unique IF NOT EXISTS " +
+                    "FOR (k:GitHubKey) REQUIRE k.id IS UNIQUE",
+            ).run()
+        logger.debug { "[Neo4jSchemaInitializer] Constraint github_key_id_unique ensured" }
+
+        neo4jClient
+            .query(
+                "CREATE CONSTRAINT github_key_name_unique IF NOT EXISTS " +
+                    "FOR (k:GitHubKey) REQUIRE (k.organizationId, k.nameKey) IS UNIQUE",
+            ).run()
+        logger.debug { "[Neo4jSchemaInitializer] Constraint github_key_name_unique ensured" }
+
+        // One assignment node per workstream: this unique id is what makes two active keys impossible.
+        neo4jClient
+            .query(
+                "CREATE CONSTRAINT github_key_assignment_id_unique IF NOT EXISTS " +
+                    "FOR (a:GitHubKeyAssignment) REQUIRE a.id IS UNIQUE",
+            ).run()
+        logger.debug { "[Neo4jSchemaInitializer] Constraint github_key_assignment_id_unique ensured" }
+
+        neo4jClient
+            .query(
+                "CREATE INDEX github_key_assignment_key IF NOT EXISTS " +
+                    "FOR (a:GitHubKeyAssignment) ON (a.organizationId, a.keyId)",
+            ).run()
+        logger.debug { "[Neo4jSchemaInitializer] Index github_key_assignment_key ensured" }
+
         for (label in listOf("WorkflowInstance", "WorkflowProjection")) {
             neo4jClient.query("CREATE INDEX ${label.lowercase()}_definition_pin IF NOT EXISTS FOR (n:$label) ON (n.organizationId, n.pinnedDefinition)").run()
         }
         definitionPinMigration.migrate()
+        gitHubKeyMigration.run()
         logger.info { "[Neo4jSchemaInitializer] Neo4j schema ensured" }
     }
 
