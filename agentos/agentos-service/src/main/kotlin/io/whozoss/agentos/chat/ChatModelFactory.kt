@@ -172,18 +172,14 @@ class ChatModelFactory internal constructor(
     ): ChatModel {
         // Spring AI 2 talks to the provider through the OpenAI SDK over OkHttp: the hooks are OkHttp interceptors,
         // added only when needed, so that otherwise the client is exactly the one Spring AI builds.
-        val oneHourRequestyCache = isRequestyBaseUrl(baseUrl) && requestyPromptCache.matchesModel(model)
+        val requestySteps = requestyBodySteps(baseUrl = baseUrl, model = model, promptCacheTtl = promptCacheTtl)
         val httpCustomizers =
             buildList {
-                if (oneHourRequestyCache) {
-                    // Rewrites the outgoing request body.
+                if (requestySteps.isNotEmpty()) {
+                    // Rewrites the outgoing request body, parsing it once for all the steps.
                     add(
                         OpenAiHttpClientBuilderCustomizer {
-                            it.interceptor(
-                                RequestyPromptCache.okHttpInterceptor(
-                                    promptCacheTtl,
-                                ),
-                            )
+                            it.interceptor(RequestyRequestRewriter.okHttpInterceptor(requestySteps))
                         },
                     )
                 }
@@ -224,6 +220,30 @@ class ChatModelFactory internal constructor(
             .httpClientBuilderCustomizers(httpCustomizers)
             .build()
     }
+
+    /**
+     * The edits of the request body for [baseUrl] and [model]: none outside Requesty; through Requesty the tool tags
+     * always, then the explicit cache markers when the model matches [RequestyPromptCacheProperties.modelPattern].
+     * The cache step runs first, so the tags are merged into the `requesty` object it prepared.
+     */
+    private fun requestyBodySteps(
+        baseUrl: String,
+        model: String,
+        promptCacheTtl: PromptCacheTtl,
+    ): List<RequestyBodyStep> =
+        when {
+            !isRequestyBaseUrl(baseUrl) -> {
+                emptyList()
+            }
+
+            requestyPromptCache.matchesModel(model) -> {
+                listOf(RequestyPromptCache.step(ttl = promptCacheTtl), RequestyToolTags)
+            }
+
+            else -> {
+                listOf(RequestyToolTags)
+            }
+        }
 
     private fun createVllmModel(
         baseUrl: String,

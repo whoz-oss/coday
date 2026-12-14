@@ -23,6 +23,7 @@ import org.springframework.ai.tool.ToolCallback
 import org.springframework.ai.tool.definition.ToolDefinition
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
 import java.util.UUID
 
@@ -204,8 +205,7 @@ class RequestyPromptCacheWireSpec :
 
         fun JsonNode.message(role: String): JsonNode = get("messages").single { it.get("role").asString() == role }
 
-        fun JsonNode.cacheControlCount(): Int =
-            (if (has("cache_control")) 1 else 0) + values().sumOf { it.cacheControlCount() }
+        fun JsonNode.cacheControlCount(): Int = (if (has("cache_control")) 1 else 0) + values().sumOf { it.cacheControlCount() }
 
         fun assertMarkers(
             body: String,
@@ -310,7 +310,7 @@ class RequestyPromptCacheWireSpec :
                 assertOneHourMarkers(sent.body, model = policy)
             }
 
-            "$mode, a non-Claude model on Requesty with 1h: the body is byte-for-byte the one sent before the setting existed" {
+            "$mode, a non-Claude model on Requesty with 1h: no cache marker, only the tool tag is added to the body" {
                 val gpt = "openai/gpt-5"
                 val baseline = send(originalChatClient(gpt), streaming)
                 val otherModel =
@@ -319,9 +319,55 @@ class RequestyPromptCacheWireSpec :
                         streaming,
                     )
 
+                otherModel.body.contains("cache_control") shouldBe false
+                otherModel.body.contains("auto_cache") shouldBe false
+                // Same request as before the setting, plus the tags of the tool round it follows.
+                val expected = mapper.readTree(baseline.body) as ObjectNode
+                expected.putObject("requesty").putArray("tags").add("tool:get_weather")
+                (mapper.readTree(otherModel.body) == expected) shouldBe true
+            }
+
+            "$mode, a non-Claude model on Requesty, first request of a run: the body is byte-for-byte the one sent before" {
+                val gpt = "openai/gpt-5"
+                val firstRequest = Prompt(listOf(SystemMessage("System"), UserMessage("What is the weather in Paris?")))
+                val baseline = send(originalChatClient(gpt), streaming, firstRequest)
+                val otherModel =
+                    send(
+                        chatClient(PromptCacheTtl.EXTENDED, requesty = true, usageTracking = false, modelName = gpt),
+                        streaming,
+                        firstRequest,
+                    )
+
                 otherModel.body shouldBe baseline.body
                 otherModel.framing shouldBe baseline.framing
-                otherModel.body.contains("cache_control") shouldBe false
+                otherModel.body.contains("requesty") shouldBe false
+            }
+
+            "$mode, Requesty with 1h after a tool call: the body carries the tool tag next to the cache options" {
+                val sent = send(chatClient(PromptCacheTtl.EXTENDED, requesty = true), streaming)
+
+                assertOneHourMarkers(sent.body)
+                (
+                    mapper
+                        .readTree(
+                            sent.body,
+                        ).get("requesty") == mapper.readTree("""{"auto_cache":false,"tags":["tool:get_weather"]}""")
+                ) shouldBe
+                    true
+            }
+
+            "$mode, Requesty, first request of a run: the cache markers are there but no tag" {
+                val firstRequest = Prompt(listOf(SystemMessage("System"), UserMessage("What is the weather in Paris?")))
+                val sent = send(chatClient(PromptCacheTtl.EXTENDED, requesty = true), streaming, firstRequest)
+
+                (mapper.readTree(sent.body).get("requesty") == mapper.readTree("""{"auto_cache":false}""")) shouldBe true
+            }
+
+            "$mode, another provider after a tool call: no requesty tags" {
+                val sent = send(chatClient(PromptCacheTtl.EXTENDED, requesty = false, usageTracking = false), streaming)
+
+                sent.body.contains("requesty") shouldBe false
+                sent.body.contains("tool:get_weather") shouldBe false
             }
 
             "$mode, Requesty with 1h and a body above the rewrite cap: the body is byte-for-byte the one sent before" {
@@ -329,7 +375,7 @@ class RequestyPromptCacheWireSpec :
                     Prompt(
                         listOf(
                             SystemMessage("System"),
-                            UserMessage("a".repeat(RequestyPromptCache.MAX_REWRITE_BYTES.toInt())),
+                            UserMessage("a".repeat(RequestyRequestRewriter.MAX_REWRITE_BYTES.toInt())),
                         ),
                     )
                 val baseline = send(originalChatClient(), streaming, huge)
