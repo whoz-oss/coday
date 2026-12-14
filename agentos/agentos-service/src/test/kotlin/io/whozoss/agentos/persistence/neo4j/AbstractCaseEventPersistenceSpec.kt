@@ -367,6 +367,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                 id: String,
                 round: String,
                 text: String? = null,
+                reasoning: String? = null,
             ) = ToolRequestEvent(
                 namespaceId = ns.id,
                 caseId = case.id,
@@ -378,6 +379,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                 roundText = text,
                 providerCallId = "toolu_$id",
                 agentId = agentId,
+                roundReasoning = reasoning,
             )
 
             fun response(id: String) =
@@ -405,7 +407,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             val recorded =
                 listOf(
                     message(user, "Read a, b and c"),
-                    request("a", "round-1", "Let me look."),
+                    request("a", "round-1", "Let me look.", reasoning = """{"model":"test","parts":[]}"""),
                     response("a"),
                     request("b", "round-1"),
                     response("b"),
@@ -421,7 +423,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             readBack.map { it.id } shouldBe recorded.map { it.id }
             fun rounds(events: List<CaseEvent>) =
                 events.filterIsInstance<ToolRequestEvent>().map {
-                    listOf(it.roundId, it.roundText, it.providerCallId, it.agentId)
+                    listOf(it.roundId, it.roundText, it.providerCallId, it.agentId, it.roundReasoning)
                 }
             rounds(readBack) shouldBe rounds(recorded)
             val agent =

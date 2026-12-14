@@ -126,6 +126,7 @@ class CaseEventNodeMapperToolSpec :
                     roundText = "Let me look.",
                     providerCallId = "toolu_01",
                     agentId = agentId,
+                    roundReasoning = """{"model":"m","parts":[]}""",
                 )
 
             val node = nodeMapper.fromDomain(original)
@@ -137,6 +138,7 @@ class CaseEventNodeMapperToolSpec :
                 event.roundText shouldBe "Let me look."
                 event.providerCallId shouldBe "toolu_01"
                 event.agentId shouldBe agentId
+                event.roundReasoning shouldBe original.roundReasoning
             }
             removed.metadata.removed shouldBe true
         }
@@ -157,6 +159,7 @@ class CaseEventNodeMapperToolSpec :
             roundTripped.roundText shouldBe null
             roundTripped.providerCallId shouldBe null
             roundTripped.agentId shouldBe null
+            roundTripped.roundReasoning shouldBe null
         }
 
         // ─── ToolResponseEvent ───────────────────────────────────────────────────────
