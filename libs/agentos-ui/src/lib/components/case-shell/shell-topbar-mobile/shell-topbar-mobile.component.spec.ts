@@ -205,6 +205,31 @@ describe('ShellTopbarMobileComponent', () => {
     })
   })
 
+  describe('New case button', () => {
+    it('is offered by default', () => {
+      const ref = makeComponentRef()
+
+      expect(query(ref, '.shell-topbar-mobile__new-btn')).not.toBeNull()
+    })
+
+    // One component per test: makeComponentRef configures the testing module, which cannot be done twice in a test.
+    it('is not rendered when canCreateCase is false, in menu mode', () => {
+      const ref = makeComponentRef()
+      ref.setInput('canCreateCase', false)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-topbar-mobile__new-btn')).toBeNull()
+    })
+
+    it('is not rendered when canCreateCase is false, in "All at once"', () => {
+      const ref = makeComponentRef({ allNamespaces: true })
+      ref.setInput('canCreateCase', false)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, '.shell-topbar-mobile__new-btn')).toBeNull()
+    })
+  })
+
   describe('Menu mode', () => {
     it('keeps the picker, the gear and the logo, and never shows the unread dot or the label', () => {
       const ref = makeComponentRef({ canConfigureNamespace: true, navUnread: true })

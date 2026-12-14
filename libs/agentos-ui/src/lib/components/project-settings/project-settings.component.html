@@ -1,0 +1,71 @@
+<!-- Rendered outside a settings shell: `framed` gives it the same 1180px frame and gutter as the namespace settings. -->
+<ds-page framed>
+  <ds-section-header [title]="project()?.name ?? 'Project'">
+    <button headerMeta dsButton variant="secondary" type="button" (click)="backToProject()">Back to the project</button>
+  </ds-section-header>
+
+  @if (isLoading()) {
+    <p class="ds-hint">Loading&hellip;</p>
+  } @else if (loadError(); as message) {
+    <ds-notice>{{ message }}</ds-notice>
+  } @else {
+    @if (!canAdminister()) {
+      <p class="ds-hint">Only an admin of this project can change it.</p>
+    }
+
+    <ds-fieldset legend="Details">
+      <form class="ds-form" (submit)="$event.preventDefault(); saveDetails()">
+        <ds-form-field label="Name" controlId="project-name" required>
+          <input
+            dsControl
+            id="project-name"
+            type="text"
+            autocomplete="off"
+            [attr.maxlength]="maxName"
+            [disabled]="!canAdminister() || detailsSaving()"
+            [value]="name()"
+            (input)="onNameInput($event)"
+          />
+        </ds-form-field>
+        <ds-form-field label="Description" controlId="project-description">
+          <textarea
+            dsControl
+            id="project-description"
+            rows="3"
+            [attr.maxlength]="maxDescription"
+            placeholder="Optional description"
+            [disabled]="!canAdminister() || detailsSaving()"
+            [value]="description()"
+            (input)="onDescriptionInput($event)"
+          ></textarea>
+        </ds-form-field>
+        <ds-form-field label="Visibility" controlId="project-visibility">
+          <agentos-project-visibility-toggle
+            controlId="project-visibility"
+            [visibility]="visibility()"
+            [namespaceName]="visibilityNamespace()?.name ?? null"
+            [personal]="visibilityNamespace()?.personal === true"
+            [disabled]="!canAdminister() || detailsSaving()"
+            (visibilityChange)="onVisibilityChange($event)"
+          />
+        </ds-form-field>
+        @if (switchingToPrivate()) {
+          <ds-notice tone="warning" id="project-visibility-note">
+            Namespace members who are not in this project will no longer see it.
+          </ds-notice>
+        }
+        @if (detailsError(); as message) {
+          <ds-notice>{{ message }}</ds-notice>
+        }
+        @if (canAdminister()) {
+          <ds-form-actions>
+            <button dsButton variant="primary" type="submit" [disabled]="detailsSaving() || !detailsDirty()">
+              Save details
+            </button>
+          </ds-form-actions>
+        }
+      </form>
+      <p class="ds-hint">Members are managed from the project page (Participants).</p>
+    </ds-fieldset>
+  }
+</ds-page>

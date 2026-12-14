@@ -1,0 +1,169 @@
+.delete-project-dialog__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: var(--color-overlay, rgba(0, 0, 0, 0.4));
+}
+
+.delete-project-dialog {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 32rem;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.5rem;
+
+  background: var(--color-modal-bg, #ffffff);
+  border: 1px solid var(--color-modal-border, rgba(0, 0, 0, 0.12));
+  border-radius: 14px;
+  box-shadow: var(--color-modal-shadow, 0 12px 40px rgba(0, 0, 0, 0.18));
+
+  &:focus {
+    outline: none;
+  }
+}
+
+.delete-project-dialog__title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  color: var(--color-text, #1d1d1f);
+  overflow-wrap: anywhere;
+}
+
+.delete-project-dialog__lead,
+.delete-project-dialog__status,
+.delete-project-dialog__unaffected,
+.delete-project-dialog__more {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--color-text-secondary, #6e6e73);
+}
+
+.delete-project-dialog__lead {
+  color: var(--color-text, #1d1d1f);
+}
+
+// What goes with the project: the loud part of the dialog, so that nobody confirms without reading it.
+.delete-project-dialog__warning,
+.delete-project-dialog__blocked {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--color-error, #d70015) 40%, transparent);
+  background: color-mix(in srgb, var(--color-error, #d70015) 6%, transparent);
+}
+
+.delete-project-dialog__blocked-lead {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--color-text, #1d1d1f);
+}
+
+.delete-project-dialog__consequences,
+.delete-project-dialog__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding-left: 1.25rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--color-text, #1d1d1f);
+}
+
+.delete-project-dialog__confirm {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--color-text, #1d1d1f);
+}
+
+.delete-project-dialog__name {
+  overflow-wrap: anywhere;
+}
+
+.delete-project-dialog__input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.2));
+  border-radius: 8px;
+  background: var(--color-bg, #ffffff);
+  color: var(--color-text, #1d1d1f);
+  font-size: 0.875rem;
+
+  &:focus-visible {
+    outline: 2px solid var(--color-error, #d70015);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+  }
+}
+
+.delete-project-dialog__error {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--color-error, #d70015);
+}
+
+.delete-project-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.delete-project-dialog__button {
+  appearance: none;
+  cursor: pointer;
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1;
+
+  &:focus-visible {
+    outline: 2px solid var(--color-primary, #007aff);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+
+  &--cancel,
+  &--check {
+    background: transparent;
+    border-color: var(--color-border, rgba(0, 0, 0, 0.1));
+    color: var(--color-text, #1d1d1f);
+
+    &:hover:not(:disabled) {
+      background: var(--color-bg-hover, rgba(0, 0, 0, 0.04));
+    }
+  }
+
+  &--danger {
+    background: var(--color-error, #d70015);
+    color: var(--color-text-inverse, #ffffff);
+
+    &:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--color-error, #d70015) 85%, black);
+    }
+  }
+}

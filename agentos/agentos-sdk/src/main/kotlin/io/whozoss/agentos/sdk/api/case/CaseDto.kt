@@ -148,4 +148,11 @@ data class CaseDto(
         requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
     val invitedAgentNames: List<String> = emptyList(),
+    @field:Schema(
+        description =
+            "Project the case belongs to, null for a namespace-level case. Accepted on create only (a sub-case " +
+                "takes its parent's); changed afterwards through POST /api/cases/{id}/move only.",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val projectId: UUID? = null,
 )

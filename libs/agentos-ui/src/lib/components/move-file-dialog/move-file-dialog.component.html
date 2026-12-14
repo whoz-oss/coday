@@ -1,0 +1,84 @@
+@if (open()) {
+  <div class="move-file-dialog__backdrop" (click)="onBackdropClick($event)" (keydown.escape)="onCancel()" tabindex="-1">
+    <div class="move-file-dialog" role="dialog" aria-modal="true" aria-labelledby="move-file-title" tabindex="-1">
+      <h2 id="move-file-title" class="move-file-dialog__title">Move “{{ fileName() }}”</h2>
+      <p class="move-file-dialog__lead">
+        From {{ file()?.from?.label }}. The file keeps its path; a file already there is never overwritten.
+      </p>
+
+      @if (places().length === 0) {
+        <p class="move-file-dialog__hint">There is no other place you can move this file to.</p>
+      } @else {
+        <fieldset class="move-file-dialog__options">
+          <legend class="move-file-dialog__label">Move to</legend>
+          @for (place of places(); track place.scope + ':' + place.ownerId) {
+            <label class="move-file-dialog__option">
+              <input
+                #firstOption
+                type="radio"
+                name="move-file-destination"
+                [checked]="isChosen(place)"
+                [disabled]="moving()"
+                (change)="onChoose(place)"
+              />
+              <span>{{ place.label }}</span>
+            </label>
+          }
+        </fieldset>
+      }
+
+      @if (previewing()) {
+        <p class="move-file-dialog__status" role="status">Looking for the cases that refer to this file…</p>
+      }
+
+      @if (preview(); as result) {
+        <div class="move-file-dialog__preview" role="status">
+          @if (result.referencingCaseCount === 0) {
+            <p class="move-file-dialog__hint">No case refers to this file.</p>
+          } @else {
+            <p class="move-file-dialog__warning">
+              References to this file in {{ result.referencingCaseCount === 1 ? 'this case' : 'these cases' }} may no
+              longer work once it is moved:
+            </p>
+            <ul class="move-file-dialog__list">
+              @for (referencing of result.referencingCases; track referencing.id) {
+                <li>{{ referencing.title || referencing.id }}</li>
+              }
+            </ul>
+            @if (result.truncated) {
+              <p class="move-file-dialog__hint">
+                And {{ result.referencingCaseCount - result.referencingCases.length }} more.
+              </p>
+            }
+          }
+        </div>
+      }
+
+      @if (moving()) {
+        <p class="move-file-dialog__status" role="status">Moving the file…</p>
+      }
+      @if (error(); as message) {
+        <p class="move-file-dialog__error" role="alert">{{ message }}</p>
+      }
+
+      <div class="move-file-dialog__actions">
+        <button
+          type="button"
+          class="move-file-dialog__button move-file-dialog__button--cancel"
+          [disabled]="moving()"
+          (click)="onCancel()"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="move-file-dialog__button move-file-dialog__button--confirm"
+          [disabled]="!canMove()"
+          (click)="onMove()"
+        >
+          Move
+        </button>
+      </div>
+    </div>
+  </div>
+}

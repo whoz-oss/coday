@@ -41,6 +41,7 @@ import {
 } from '@whoz-oss/agentos-api-client'
 import { BehaviorSubject, of, Observable, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
+import { ProjectStateService } from '../../services/project-state.service'
 import { CaseTitle, CaseTitleStateService } from '../../services/case-title-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
@@ -297,6 +298,7 @@ describe('CaseChatComponent — submit with attachments', () => {
             setModel: jest.fn().mockReturnValue(of({})),
           },
         },
+        { provide: ProjectStateService, useValue: { projects: signal<Array<{ id: string; name: string }>>([]) } },
         { provide: AiModelStateService, useValue: aiModels },
         {
           provide: EffectiveSettingsStateService,
@@ -768,10 +770,10 @@ describe('CaseChatComponent — submit with attachments', () => {
           try {
             expect(host.querySelector('.case-chat__messages agentos-agent-activity')).toBeNull()
             expect(host.querySelectorAll('agentos-composer-status agentos-agent-activity')).toHaveLength(1)
-            expect(host.querySelector('agentos-composer-toolbar ds-icon-button[icon="folder"]')).toBeNull()
+            expect(host.querySelector('agentos-composer-toolbar ds-icon-button[icon="file_copy"]')).toBeNull()
             expect(host.querySelector('agentos-composer-toolbar button[title^="Files"]')).toBeNull()
             // The case header keeps the Files entry: it is the only one in the chat.
-            expect(host.querySelector('.case-chat__header-exchange ds-icon-button[icon="folder"]')).not.toBeNull()
+            expect(host.querySelector('.case-chat__header-exchange ds-icon-button[icon="file_copy"]')).not.toBeNull()
           } finally {
             ref.destroy()
           }
@@ -3182,6 +3184,36 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  describe('project of the case in the header (#2121)', () => {
+    const projects = () =>
+      TestBed.inject(ProjectStateService) as unknown as { projects: ReturnType<typeof signal<unknown[]>> }
+    const cases = () =>
+      (TestBed.inject(CaseStateService) as unknown as { cases: ReturnType<typeof signal<unknown[]>> }).cases
+
+    it('names the project the open case is in', () => {
+      const ref = makeComponent()
+      cases().set([{ id: 'c-1', namespaceId: 'ns-1', projectId: 'p-1' }])
+      projects().projects.set([{ id: 'p-1', name: 'Roadmap' }])
+
+      expect(ref.instance['projectName']()).toBe('Roadmap')
+    })
+
+    it('names nothing for a case at namespace level', () => {
+      const ref = makeComponent()
+      cases().set([{ id: 'c-1', namespaceId: 'ns-1', projectId: null }])
+      projects().projects.set([{ id: 'p-1', name: 'Roadmap' }])
+
+      expect(ref.instance['projectName']()).toBeNull()
+    })
+
+    it('names nothing while the list of projects has not arrived, rather than a placeholder', () => {
+      const ref = makeComponent()
+      cases().set([{ id: 'c-1', namespaceId: 'ns-1', projectId: 'p-1' }])
+
+      expect(ref.instance['projectName']()).toBeNull()
+    })
+  })
+
   describe('status of the case in the header glyph', () => {
     it.each([
       ['RUNNING', 'Agent at work'],
@@ -3591,6 +3623,44 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
+    it('orders the icons of the bar like the project bar: avatars, participants, files, separator, star, menu', () => {
+      phone$.next({ matches: false })
+      const { ref, host } = render()
+      try {
+        const header = host.querySelector('.case-chat__header') as HTMLElement
+        const position = (selector: string): number => {
+          const element = header.querySelector(selector)
+          return element ? Array.from(header.querySelectorAll('*')).indexOf(element) : -1
+        }
+        const share = position('.case-chat__header-share')
+        const files = position('.case-chat__header-exchange')
+        const separator = position('.case-chat__header-sep')
+        const star = position('.case-chat__header-star')
+        const menu = position('ds-kebab-menu')
+
+        expect(share).toBeGreaterThan(-1)
+        expect(share).toBeLessThan(files)
+        expect(files).toBeLessThan(separator)
+        expect(separator).toBeLessThan(star)
+        expect(star).toBeLessThan(menu)
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('puts Participants before Files in the phone menu, then the favorite: the order of the bar', () => {
+      const { ref } = render()
+      try {
+        const keys = ref.instance['caseMenuItems']()
+          .map((i: { key: string }) => i.key)
+          .filter((key: string) => ['share', 'files', 'favorite'].includes(key))
+
+        expect(keys).toEqual(['share', 'files', 'favorite'])
+      } finally {
+        ref.destroy()
+      }
+    })
+
     it('says the status in words on the glyph, and follows it', () => {
       phone$.next({ matches: false })
       const { ref, host } = render()
@@ -3641,7 +3711,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('lists on a phone Files, Share, favorites, then usage, Continue, then Stop and Delete', () => {
+    it('lists on a phone Share, Files, favorites, then usage, Continue, then Stop and Delete', () => {
       const { ref } = render()
       try {
         ref.setInput('canContinue', true)
@@ -3650,8 +3720,8 @@ describe('CaseChatComponent — submit with attachments', () => {
         gitChanges.count.set(3)
 
         expect(keysOf(ref)).toEqual([
-          'files',
           'share',
+          'files',
           'favorite',
           'sep',
           'usage',
