@@ -1251,7 +1251,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
                 val caseService =
                     mockk<CaseService>(relaxed = true).also {
-                        every { it.create(any()) } returns createdCase
+                        every { it.create(any(), any()) } returns createdCase
                         every { it.findActiveRuntime(caseId) } returns null
                         every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
                     }
@@ -1353,7 +1353,7 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 updated.status shouldBe UserRunStatus.FAILED
                 updated.error.orEmpty() shouldContain "LOOP"
                 updated.error.orEmpty() shouldContain mode.name
-                verify(exactly = 0) { caseService.create(any()) }
+                verify(exactly = 0) { caseService.create(any(), any()) }
                 verify(exactly = 0) {
                     caseService.addMessage(caseId = any(), actor = any(), content = any(), sessionContext = any())
                 }

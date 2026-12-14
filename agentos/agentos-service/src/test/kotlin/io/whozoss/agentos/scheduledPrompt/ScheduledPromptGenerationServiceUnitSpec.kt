@@ -975,9 +975,10 @@ class ScheduledPromptGenerationServiceUnitSpec :
             result.rawResponse shouldBe "sorry"
         }
 
+        // DAY is a valid unit on forge: an interval out of its 1-31 bounds is what Bean Validation refuses.
         "an invalid recurrence from the LLM yields no proposal" {
             coEvery { structuredLlmClient.call(any(), any(), any(), any()) } returns
-                planAnswer(mapOf("recurrence" to mapOf("unit" to "DAY", "timeUtc" to "09:00")))
+                planAnswer(mapOf("recurrence" to mapOf("unit" to "DAY", "interval" to 40, "timeUtc" to "09:00")))
 
             val result = service.generate(namespaceId, userId, request())
 
