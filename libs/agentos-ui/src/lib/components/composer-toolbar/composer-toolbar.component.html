@@ -18,6 +18,9 @@
         (action)="micAction.emit()"
       />
     }
+    @if (stoppable()) {
+      <ds-icon-button icon="stop" variant="neutral" title="Interrupt" (action)="stopAction.emit()" />
+    }
     <ds-icon-button
       class="composer-toolbar__primary"
       variant="filled"
