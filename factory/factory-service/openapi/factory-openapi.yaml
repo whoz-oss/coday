@@ -486,7 +486,8 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT,\
-            \ WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE."
+            \ WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED, WORKFLOW_DEFINITION_CONFLICT\
+            \ or RELAUNCH_INPUTS_INCOMPATIBLE."
           content:
             application/json:
               schema:
@@ -1938,8 +1939,13 @@ paths:
     get:
       tags:
       - workflows
-      summary: List registered workflow definitions. Archived definitions are excluded
-        unless includeDeprecated is true.
+      summary: List workflow definitions from the organization registry and the repository
+        files of the destination. Archived definitions are excluded unless includeDeprecated
+        is true.
+      description: "Without namespaceId: global view (registry + files of every visible\
+        \ namespace). With namespaceId: registry + files of that namespace only. Each\
+        \ item carries its provenance (sources), conflict and launchable flags; unusable\
+        \ repository files are reported in diagnostics."
       operationId: listWorkflowDefinition
       parameters:
       - name: includeDeprecated
@@ -1948,6 +1954,11 @@ paths:
         schema:
           type: boolean
           default: false
+      - name: namespaceId
+        in: query
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           description: OK
@@ -2819,7 +2830,8 @@ paths:
     get:
       tags:
       - workflows
-      summary: Get one workflow definition by type and version.
+      summary: "Get one workflow definition by type and version, from the registry\
+        \ or the destination repository files."
       operationId: detailWorkflowDefinition
       parameters:
       - name: workflowType
@@ -2830,6 +2842,11 @@ paths:
       - name: version
         in: path
         required: true
+        schema:
+          type: string
+      - name: namespaceId
+        in: query
+        required: false
         schema:
           type: string
       responses:

@@ -16,7 +16,6 @@ import io.whozoss.factory.web.AuthenticatedUser
 import io.whozoss.factory.web.FactoryCaller
 import io.whozoss.factory.workflow.web.requireNamespaceId
 import io.whozoss.factory.workflow.web.resolveWorkflowCaller
-import io.whozoss.factory.web.factoryError
 import io.whozoss.factory.workflow.domain.WorkflowBlockerDto
 import io.whozoss.factory.workflow.domain.WorkflowActionTypes
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
@@ -293,7 +292,6 @@ class WorkstreamServiceController(
         val workstream = workstreamService.findOrInitializeForNamespace(user.organizationId, requestedNamespace)
         val caller = ScopedCaller(TenantScope(user.organizationId, workstream.workstreamId), user.userId)
         val namespace = workstreamService.requireConfiguredNamespace(caller.scope)
-        assertWorkflowTypeAllowed(caller.scope, workflowType)
 
         // The key is namespaced by the user, so two callers can never collide, and
         // an identical key with a different payload is rejected by the existing
@@ -353,7 +351,7 @@ class WorkstreamServiceController(
         ApiResponse(
             responseCode = "409",
             description = "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT, " +
-                "WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE.",
+                "WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED, WORKFLOW_DEFINITION_CONFLICT or RELAUNCH_INPUTS_INCOMPATIBLE.",
             content = [Content(schema = Schema(implementation = ErrorResponse::class))],
         ),
     )
@@ -380,7 +378,6 @@ class WorkstreamServiceController(
             initialRequest = request["initialRequest"] as? String,
         )
         val plan = relaunchWorkflowRunService.prepare(caller.scope, namespace, id, overrides, "svc:${caller.userId}:$key")
-        assertWorkflowTypeAllowed(caller.scope, plan.workflowType)
         val result = relaunchWorkflowRunService.execute(
             caller.scope,
             namespace,
@@ -462,14 +459,6 @@ class WorkstreamServiceController(
     private fun resolveCaller(user: AuthenticatedUser, namespaceId: String): ScopedCaller {
         val resolved = resolveWorkflowCaller(user, namespaceId, workstreamService = workstreamService)
         return ScopedCaller(resolved.scope, user.userId)
-    }
-
-    private fun assertWorkflowTypeAllowed(scope: TenantScope, workflowType: String) {
-        val workstream = workstreamService.findDomain(scope, scope.workstreamId)
-            ?: factoryError(403, "WORKSTREAM_NAMESPACE_MAPPING_INVALID", "The workstream namespace mapping is unavailable.")
-        if (workstream.allowedWorkflowTypes.isNotEmpty() && workflowType !in workstream.allowedWorkflowTypes) {
-            factoryError(403, "WORKSTREAM_BOUNDARY_VIOLATION", "The workflow type is not allowed in this workstream.")
-        }
     }
 
     private fun openInteractions(scope: TenantScope, namespace: String, workflowId: String): List<Map<*, *>> =

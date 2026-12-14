@@ -50,7 +50,9 @@ paths:
         converge on one active workstream. Existing identity, metadata, allowed workflow types and status
         are preserved; paused or archived mappings are refused. Request shape, field types, pin pairing/format
         and Idempotency-Key are validated before initialization. Definition selection and pin matching remain
-        enforced when creating the run. Initialization and run creation are not atomic: an unknown
+        enforced when creating the run. The definition may come from the registry or from the destination
+        repository files (factory/workflows/<type>/<version>.json); a repository definition is copied into the
+        registry when the run is launched, which pins it. Initialization and run creation are not atomic: an unknown
         registered workflow type or stale canonical hash can leave an active mapping but no run.
         The run is not attributed to an AgentOS case. Reuse the same
         Idempotency-Key and payload to retry safely; the same key with a different payload is refused.
@@ -102,8 +104,8 @@ paths:
         '201': { description: Run created, initializing an active namespace workstream if missing. }
         '400': { description: 'Invalid request or execution configuration. Controller-level namespace, field, pin-shape and key validation precedes initialization; later execution validation may leave an initialized mapping.' }
         '403': { description: 'The workstream namespace mapping is invalid or the workflow type is not allowed.' }
-        '404': { description: 'Registered definition not found; initialization may have created a mapping, but no run.' }
-        '409': { description: 'Idempotency, identity or definition conflict, including ambiguous definition selection. Definition failures may leave an initialized mapping but no run.' }
+        '404': { description: 'Definition not found in the registry nor in the destination repository files; initialization may have created a mapping, but no run.' }
+        '409': { description: 'Idempotency, identity or definition conflict, including ambiguous definition selection and WORKFLOW_DEFINITION_CONFLICT (same type/version with different content in the registry and the repository). Definition failures may leave an initialized mapping but no run.' }
   /api/factory/workstream-service/workflows/{workflowId}:
     parameters:
       - $ref: '#/components/parameters/NamespaceId'
@@ -195,7 +197,7 @@ paths:
         '400': { description: Invalid request. }
         '403': { description: 'WORKSTREAM_NAMESPACE_MAPPING_INVALID or WORKSTREAM_BOUNDARY_VIOLATION.' }
         '404': { description: 'WORKFLOW_NOT_FOUND or WORKFLOW_DEFINITION_NOT_FOUND.' }
-        '409': { description: 'WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT, WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE.' }
+        '409': { description: 'WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT, WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED, WORKFLOW_DEFINITION_CONFLICT or RELAUNCH_INPUTS_INCOMPATIBLE.' }
   /api/factory/workstream-service/workflows/{workflowId}/retries:
     parameters:
       - $ref: '#/components/parameters/NamespaceId'

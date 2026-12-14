@@ -1,7 +1,12 @@
 import { provideHttpClient } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { TestBed } from '@angular/core/testing'
-import { FullWorkflowDefinition, FactoryApiError, FactoryApiService } from './factory-api.service'
+import {
+  FullWorkflowDefinition,
+  FactoryApiError,
+  FactoryApiService,
+  extractWorkflowDefinitionDiagnostics,
+} from './factory-api.service'
 
 describe('FactoryApiService', () => {
   let service: FactoryApiService
@@ -869,6 +874,27 @@ describe('FactoryApiService', () => {
     })
   })
 
+  it('exposes no diagnostics when the backend sends none (older backend)', () => {
+    expect(extractWorkflowDefinitionDiagnostics(undefined)).toEqual([])
+    expect(extractWorkflowDefinitionDiagnostics(null)).toEqual([])
+    expect(extractWorkflowDefinitionDiagnostics([{ workflowType: 't' }])).toEqual([])
+    expect(extractWorkflowDefinitionDiagnostics({ items: [] })).toEqual([])
+    expect(extractWorkflowDefinitionDiagnostics({ items: [], diagnostics: 'broken' })).toEqual([])
+  })
+
+  it('extracts repository diagnostics, also from a data envelope, and drops malformed entries', () => {
+    const valid = {
+      namespaceId: 'ns-1',
+      path: 'factory/workflows/broken/1.0.0.json',
+      code: 'WORKFLOW_FILE_INVALID_JSON',
+      message: 'Unexpected token',
+    }
+    const payload = { items: [], diagnostics: [valid, { path: 'x' }, null, { code: 'WORKFLOW_REPOSITORY_UNAVAILABLE' }] }
+    const expected = [valid, { namespaceId: null, path: null, code: 'WORKFLOW_REPOSITORY_UNAVAILABLE', message: '' }]
+    expect(extractWorkflowDefinitionDiagnostics(payload)).toEqual(expected)
+    expect(extractWorkflowDefinitionDiagnostics({ data: payload })).toEqual(expected)
+  })
+
   it('discovers real enabled namespace agents through the reachable AgentOS gateway', () => {
     let agents: unknown
     service.getAgents(' ns/team ').subscribe((items) => (agents = items))
@@ -927,6 +953,29 @@ describe('FactoryApiService', () => {
       expect(result?.steps?.[0].legacyContract).toEqual(contract)
       expect(definition.steps[0]).toEqual({ id: 'plan', name: 'Plan' })
     })
+    it('carries the provenance of a repository definition without touching the canonical definition', () => {
+      const definition = { workflowType: 't', version: '1.0.0', steps: [] }
+      let result: FullWorkflowDefinition | undefined
+      service.getWorkflowDefinition('t', '1.0.0', 'ns-1').subscribe((value) => (result = value))
+      const request = http.expectOne((r) => r.url === '/api/factory/workflow-definitions/t/1.0.0')
+      expect(request.request.params.get('namespaceId')).toBe('ns-1')
+      request.flush({ data: { definition, status: 'ACTIVE', sources: ['REPO'], repoPath: 'factory/workflows/t/1.0.0.json' } })
+      expect(result?.registrySources).toEqual(['REPO'])
+      expect(result?.registryStatus).toBe('ACTIVE')
+    })
+
+    it('leaves the provenance undefined when the backend sends none or only unknown sources', () => {
+      const definition = { workflowType: 't', version: '1.0.0', steps: [] }
+      let result: FullWorkflowDefinition | undefined
+      service.getWorkflowDefinition('t', '1.0.0').subscribe((value) => (result = value))
+      http.expectOne('/api/factory/workflow-definitions/t/1.0.0').flush({ data: { definition } })
+      expect(result?.registrySources).toBeUndefined()
+
+      service.getWorkflowDefinition('t', '1.0.0').subscribe((value) => (result = value))
+      http.expectOne('/api/factory/workflow-definitions/t/1.0.0').flush({ data: { definition, sources: ['ELSEWHERE'] } })
+      expect(result?.registrySources).toBeUndefined()
+    })
+
     it('saves a new definition through the JSON API with an atomic no-overwrite precondition', () => {
       const definition = { schemaVersion: '1', workflowType: 'delivery', version: '2.0.0', steps: [] }
       let result: unknown
