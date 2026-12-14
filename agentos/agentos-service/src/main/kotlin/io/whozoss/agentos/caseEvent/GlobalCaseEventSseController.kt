@@ -18,6 +18,7 @@ import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.security.declarative.AgentOsAuthentication
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.util.sendOpenFrame
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -129,6 +130,8 @@ class GlobalCaseEventSseController(
         logger.debug { "Client connecting to global event stream for user: $userId" }
 
         val emitter = SseEmitter(0L) // Infinite timeout
+        // Nothing else is sent before an event or the first heartbeat: the headers would wait as long (sendOpenFrame).
+        emitter.sendOpenFrame()
         // Child of streamsJob: cancelling this scope ends only this connection, cancelling streamsJob ends them all.
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob(streamsJob))
         val childJobs = mutableMapOf<UUID, Job>() // mutated only from the reconciliation coroutine

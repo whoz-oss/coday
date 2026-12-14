@@ -19,13 +19,13 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.util.bufferedFrames
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
-import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.time.Instant
 import java.util.UUID
@@ -69,20 +69,13 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             message = "something happened",
         )
 
-    /** What was written to an emitter no client is attached to yet: Spring buffers it, in order. */
-    fun SseEmitter.written(): String {
-        val field = ResponseBodyEmitter::class.java.getDeclaredField("earlySendAttempts").apply { isAccessible = true }
-        return (field.get(this) as Collection<*>)
-            .joinToString("") { (it as ResponseBodyEmitter.DataWithMediaType).data.toString() }
-    }
-
     /** Waits until what the emitter holds satisfies [condition]; fails after two seconds. */
     suspend fun SseEmitter.writtenWhere(condition: (String) -> Boolean): String =
         withTimeout(2000) {
-            var text = written()
+            var text = bufferedFrames()
             while (!condition(text)) {
                 delay(10)
-                text = written()
+                text = bufferedFrames()
             }
             text
         }
