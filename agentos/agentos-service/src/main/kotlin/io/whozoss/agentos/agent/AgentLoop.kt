@@ -187,7 +187,7 @@ class AgentLoop(
         val fromContext =
             events
                 .filterIsInstance<MessageEvent>()
-                .lastOrNull { it.actor.role == ActorRole.USER }
+                .lastOrNull { it.actor.role == ActorRole.USER && it.startsAgentTurn }
                 ?.sessionContext
                 ?.get(SessionContextKeys.FLOW_CONFIGURATION)
         val (source, node) =

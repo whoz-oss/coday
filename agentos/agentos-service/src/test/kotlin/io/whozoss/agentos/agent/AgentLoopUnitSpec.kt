@@ -254,7 +254,8 @@ class AgentLoopUnitSpec :
             val payloadSlot = slot<AgentLoopPayload>()
             val context = mapOf(SessionContextKeys.FLOW_CONFIGURATION to contextPayload())
 
-            agent(runner = runner).run(listOf(userMessage(sessionContext = context))).toList()
+            val passive = userMessage().copy(startsAgentTurn = false)
+            agent(runner = runner).run(listOf(userMessage(sessionContext = context), passive)).toList()
 
             coVerify { runner.run(capture(payloadSlot), any(), any()) }
             payloadSlot.captured.search.tool shouldBe "searchAgentUsers"

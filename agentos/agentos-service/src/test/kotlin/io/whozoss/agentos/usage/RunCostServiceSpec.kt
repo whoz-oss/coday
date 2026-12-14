@@ -14,7 +14,10 @@ import io.whozoss.agentos.chat.CostSplit
 import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.namespace.NamespaceService
+import io.whozoss.agentos.sdk.actor.Actor
+import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.usageRecord.CostBreakdownDto
+import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.usage.LlmUsage
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
@@ -93,6 +96,23 @@ class RunCostServiceSpec :
             saved.getValue(case.id).runCostThreshold shouldBe 20.0
             registration.beforeCall().isDone shouldBe true
             usage.total.estimatedCostUsd shouldBe 12.0
+        }
+
+        "the cost of a run counts from the message that started its turn, not from one sent since" {
+            val case = Case(namespaceId = UUID.randomUUID(), runCostThreshold = 10.0)
+            val start =
+                MessageEvent(namespaceId = case.namespaceId, caseId = case.id, actor = Actor("a", "Ann", ActorRole.USER), content = emptyList())
+            val sinceStart = start.copy(timestamp = start.timestamp.plusSeconds(60), startsAgentTurn = false)
+            val service =
+                RunCostService(
+                    mockk { every { findById(case.id) } returns case },
+                    mockk { every { findByParent(case.id) } returns listOf(start, sinceStart) },
+                    mockk(),
+                    mockk { every { sumCostByCaseTreeSince(any(), any()) } returns null },
+                    UsageConfigProperties(enabled = true),
+                )
+
+            service.state(case.id).since shouldBe start.timestamp
         }
 
         "a duplicate confirmation cannot double the threshold twice" {
