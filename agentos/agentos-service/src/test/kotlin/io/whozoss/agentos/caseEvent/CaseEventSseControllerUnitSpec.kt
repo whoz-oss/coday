@@ -4,6 +4,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -334,6 +335,30 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             latch.await(2, TimeUnit.SECONDS)
             verify(timeout = 2000, exactly = 1) { caseEventService.findByParent(caseId) }
             verify(exactly = 1) { caseService.findActiveRuntime(caseId) }
+        }
+
+        "the stream writes a frame before the handler returns, so that its response headers leave at once" {
+            val caseId = UUID.randomUUID()
+            val activeCase =
+                mockk<CaseRuntime> {
+                    every { events } returns MutableSharedFlow<CaseEvent>()
+                    every { deliveryFailureCount } returns MutableStateFlow(0L)
+                }
+            val caseService =
+                mockk<CaseService> {
+                    every { findById(caseId, any()) } returns mockk<Case>()
+                    every { findActiveRuntime(caseId) } returns activeCase
+                }
+            // An idle case with no history: without the open frame, nothing would be written before its next event.
+            val caseEventService = mockk<CaseEventService> { every { findByParent(caseId) } returns emptyList() }
+            val controller =
+                CaseEventSseController(
+                    caseService = caseService,
+                    caseEventService = caseEventService,
+                    caseConfig = CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE),
+                )
+
+            controller.streamEvents(caseId, includePreviousEvents = false).bufferedFrames() shouldStartWith ":open"
         }
 
         // -------------------------------------------------------------------------
