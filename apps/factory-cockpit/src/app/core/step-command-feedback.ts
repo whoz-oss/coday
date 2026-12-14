@@ -16,8 +16,18 @@ export function isIdempotencyKeyCollision(error: FactoryApiError): boolean {
 }
 
 /**
- * Classify a failed step command: a key collision, a stale/conflicting state (any other 409) or a plain error.
- * `subject` completes the collision sentence ("The retry was not resent.").
+ * Business refusals of an agent continuation (HTTP 409): their backend message is the reason, so it is shown
+ * instead of the generic "workflow has changed" sentence.
+ */
+const CONTINUATION_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  'AGENT_CONTINUATION_STALE',
+  'AGENT_CONTINUATION_NOT_ALLOWED',
+])
+
+/**
+ * Classify a failed step command: a key collision, a refused continuation (with its reason), a stale/conflicting
+ * state (any other 409) or a plain error.
+ * `subject` completes the collision and refusal sentences ("The retry was not resent.").
  */
 export function stepCommandFeedback(stepId: string, error: FactoryApiError, subject: string): StepFeedback {
   if (isIdempotencyKeyCollision(error)) {
@@ -33,6 +43,14 @@ export function stepCommandFeedback(stepId: string, error: FactoryApiError, subj
       stepId,
       kind: 'conflict',
       message: `Sub-case recovery refused (${typeof reason === 'string' ? reason : 'unknown reason'}). Manual intervention is required.`,
+    }
+  }
+  if (error.status === 409 && CONTINUATION_REFUSAL_CODES.has(error.code)) {
+    const reason = error.message.trim()
+    return {
+      stepId,
+      kind: 'conflict',
+      message: `The ${subject} was refused: ${reason || 'no reason given.'} Allowed actions have been refreshed; review the new state.`,
     }
   }
   if (error.status === 409) {
