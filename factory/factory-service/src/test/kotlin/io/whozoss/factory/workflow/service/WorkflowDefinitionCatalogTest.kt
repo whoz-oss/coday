@@ -48,12 +48,13 @@ class WorkflowDefinitionCatalogTest {
     @TempDir
     lateinit var dirB: Path
 
-    private var registry = mutableListOf<WorkflowDefinitionRecord>()
+    private val registry = mutableListOf<WorkflowDefinitionRecord>()
     private var allowed: List<String> = emptyList()
 
     @BeforeEach
     fun setUp() {
-        registry = mutableListOf()
+        registry.clear()
+        allowed = emptyList()
         every { repository.listDefinitions(orgScope) } answers { registry.toList() }
         every { repository.findDefinition(orgScope, any(), any()) } answers {
             registry.firstOrNull { it.workflowType == secondArg<String>() && it.version == thirdArg<String>() }
@@ -296,7 +297,7 @@ class WorkflowDefinitionCatalogTest {
     }
 
     @Test
-    fun `an existing instance is a replay: nothing is read or created`() {
+    fun `an existing instance is a replay and nothing is read or created`() {
         file(dirA, definitionJson())
         every { repository.findInstance(scope, nsA, "w1") } returns mockk<WorkflowInstanceRecord>(relaxed = true)
 
