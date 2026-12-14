@@ -5,6 +5,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.micrometer.observation.ObservationRegistry
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import org.springframework.ai.chat.messages.UserMessage
 import org.springframework.ai.chat.prompt.Prompt
 import java.time.Duration
@@ -23,6 +24,7 @@ class AiProviderRequestTimeoutWireSpec :
         fun chatModel(
             apiType: AiApiType,
             timeout: Duration,
+            api: ModelApi? = null,
         ) = ChatModelFactory(
             ObservationRegistry.NOOP,
             AnthropicProperties(promptCachingEnabled = false),
@@ -33,6 +35,7 @@ class AiProviderRequestTimeoutWireSpec :
             apiKey = "sk-test",
             modelName = "m",
             maxCompletionTokens = 64,
+            api = api,
         )
 
         val prompt = Prompt(listOf(UserMessage("Hello")))
@@ -47,5 +50,12 @@ class AiProviderRequestTimeoutWireSpec :
                 stub.responseDelayMs = 1_500
                 chatModel(apiType, Duration.ofSeconds(30)).call(prompt).result?.output?.text shouldBe "Done"
             }
+        }
+
+        "Responses API: a call slower than the request timeout is cut, streamed or not" {
+            stub.responseDelayMs = 1_500
+            val model = chatModel(AiApiType.OpenAI, Duration.ofMillis(300), ModelApi.RESPONSES)
+            shouldThrowAny { model.call(prompt) }
+            shouldThrowAny { model.stream(prompt).blockLast() }
         }
     })

@@ -1,11 +1,11 @@
 package io.whozoss.agentos.chat
 
-import com.anthropic.errors.AnthropicServiceException
-import com.openai.errors.OpenAIServiceException
 import io.whozoss.agentos.util.causeChain
 import mu.KLogging
 import org.springframework.ai.chat.messages.AssistantMessage
+import org.springframework.ai.chat.messages.part.MessagePart
 import org.springframework.ai.chat.messages.part.ReasoningPart
+import org.springframework.ai.chat.messages.part.ToolCallPart
 import org.springframework.ai.chat.model.ChatModel
 import org.springframework.ai.chat.model.ChatResponse
 import org.springframework.ai.chat.prompt.ChatOptions
@@ -16,34 +16,39 @@ import tools.jackson.module.kotlin.jacksonObjectMapper
 import tools.jackson.module.kotlin.readValue
 
 /**
- * The reasoning of a tool round as stored on its first tool request: the encrypted or signed parts of the answer, and
- * the model they belong to. Another model gets none of them back.
+ * The reasoning of a tool round as stored on its first tool request: the encrypted or signed reasoning of the answer,
+ * with the text around it (OpenAI marks a text before a tool call as a commentary, and wants the mark back), and the
+ * model they belong to. Another model gets none of it. The tool calls are not in it: each has its own event.
  */
 internal object RecordedReasoning : KLogging() {
     private data class Envelope(
         val model: String,
-        val parts: List<ReasoningPart>,
+        val parts: List<MessagePart>,
     )
 
     private val mapper = jacksonObjectMapper()
 
+    /** Null when [answer] holds nothing that its text alone does not tell. */
     fun pack(
         model: String,
         answer: AssistantMessage,
     ): String? =
         answer.parts
-            .filterIsInstance<ReasoningPart>()
-            .filter { it.payload() != null }
-            .takeIf { it.isNotEmpty() }
+            .filterNot { it is ToolCallPart || (it is ReasoningPart && it.payload() == null) }
+            .takeIf { parts -> parts.any { it.payload() != null || it.attributes().isNotEmpty() } }
             ?.let { mapper.writeValueAsString(Envelope(model, it)) }
 
+    /** Empty when nothing was recorded for [model], or when another version of Spring AI wrote it in another form. */
     fun unpack(
         model: String,
         packed: String?,
-    ): List<ReasoningPart> =
+    ): List<MessagePart> =
         packed
-            ?.let { runCatching { mapper.readValue<Envelope>(it) }.onFailure { logger.debug { "Unreadable reasoning left out" } }.getOrNull() }
-            ?.takeIf { it.model == model }
+            ?.let { json ->
+                runCatching { mapper.readValue<Envelope>(json) }
+                    .onFailure { logger.warn { "Recorded reasoning is not readable, left out: ${it.message}" } }
+                    .getOrNull()
+            }?.takeIf { it.model == model }
             ?.parts
             .orEmpty()
 }
@@ -51,10 +56,11 @@ internal object RecordedReasoning : KLogging() {
 /**
  * Sends a request again without its reasoning when the provider refuses it (a routing policy that fell back to another
  * model family), and leaves it out of the next requests of this instance, which serves one run.
+ *
+ * It also fails a stream that the provider cut, which Spring AI ends as if the answer were whole.
  */
 internal class ReasoningFallbackChatModel(
     private val delegate: ChatModel,
-    private val inFlight: InFlightCall,
 ) : ChatModel {
     @Volatile
     private var refused = false
@@ -75,52 +81,53 @@ internal class ReasoningFallbackChatModel(
     override fun stream(prompt: Prompt): Flux<ChatResponse> =
         Flux.defer {
             val sent = if (refused) prompt.withoutReasoning() else prompt
-            complete(sent).onErrorResume { e -> if (refuses(sent, e)) complete(sent.withoutReasoning()) else Flux.error(e) }
+            streamWhole(sent).onErrorResume { e -> if (refuses(sent, e)) streamWhole(sent.withoutReasoning()) else Flux.error(e) }
         }
 
-    /** Spring AI ends a stream the provider cut as if the answer were whole: only a finish reason tells it is. */
-    private fun complete(prompt: Prompt): Flux<ChatResponse> =
+    /** Only a finish reason tells that the answer is whole. */
+    private fun streamWhole(prompt: Prompt): Flux<ChatResponse> =
         Flux.defer {
             var finished = false
             delegate
                 .stream(prompt)
-                .doOnCancel(inFlight::cancel)
                 .doOnNext { if (!it.result?.metadata?.finishReason.isNullOrEmpty()) finished = true }
-                .concatWith(Flux.defer { if (finished) Flux.empty() else Flux.error(TransientAiException("The provider cut the answer")) })
+                .concatWith(Flux.defer { if (finished) Flux.empty() else Flux.error(TransientAiException(CUT)) })
         }
 
     private fun refuses(
         prompt: Prompt,
         error: Throwable,
     ): Boolean {
-        val badRequest =
-            error.causeChain().any {
-                ((it as? OpenAIServiceException)?.statusCode() ?: (it as? AnthropicServiceException)?.statusCode()) == 400 &&
-                    REFUSED.containsMatchIn(it.message.orEmpty())
-            }
-        return (badRequest && prompt.hasReasoning()).also { if (it) refused = true }
+        val refuses = prompt.hasReasoning() && error.causeChain().any { REFUSED.containsMatchIn(it.message.orEmpty()) }
+        if (refuses) refused = true
+        return refuses
     }
 
-    private fun Prompt.hasReasoning() = instructions.any { it is AssistantMessage && it.parts.any { part -> part is ReasoningPart } }
+    private fun Prompt.hasReasoning() = instructions.any { it is AssistantMessage && it.reasoning.isNotEmpty() }
 
     private fun Prompt.withoutReasoning() =
         Prompt(
             instructions.map { message ->
-                if (message !is AssistantMessage) {
-                    message
-                } else {
+                if (message is AssistantMessage) {
                     AssistantMessage
                         .builder()
                         .parts(message.parts.filterNot { it is ReasoningPart })
                         .properties(message.metadata)
                         .build()
+                } else {
+                    message
                 }
             },
             options,
         )
 
     private companion object {
-        /** OpenAI: "The encrypted content … could not be verified". Claude: "Invalid `signature` in `thinking` block". */
-        val REFUSED = Regex("(?i)encrypted[_ ]content|signature.{0,20}thinking")
+        const val CUT = "The provider stopped before the end of the answer"
+
+        /**
+         * The HTTP 400 of the provider SDKs. OpenAI: "The encrypted content ... could not be verified". Claude, behind a
+         * router: "Invalid `signature` in `thinking` block".
+         */
+        val REFUSED = Regex("(?is)^400: .*(encrypted[_ ]content|signature.{0,20}thinking)")
     }
 }

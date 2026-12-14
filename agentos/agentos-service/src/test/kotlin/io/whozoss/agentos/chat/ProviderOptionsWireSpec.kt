@@ -10,6 +10,7 @@ import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -406,6 +407,52 @@ class ProviderOptionsWireSpec :
                     .streamedText() shouldBe "Done"
 
                 assertVllmOptions(capturedRequest(ProviderStubServer.OPENAI_PATH))
+            }
+        }
+
+        // -------------------------------------------------------------------------
+        // Base URL and headers saved on the provider
+        // -------------------------------------------------------------------------
+
+        data class Target(
+            val apiType: AiApiType,
+            val api: ModelApi?,
+            val path: String,
+        )
+
+        listOf(
+            Target(AiApiType.OpenAI, ModelApi.RESPONSES, ProviderStubServer.RESPONSES_PATH),
+            Target(AiApiType.OpenAI, ModelApi.CHAT_COMPLETIONS, ProviderStubServer.OPENAI_PATH),
+            Target(AiApiType.Anthropic, null, ProviderStubServer.ANTHROPIC_PATH),
+        ).forEach { target ->
+            "${target.path}: the base URL works with and without /v1, the saved headers are sent, none replaces the key" {
+                listOf("", "/", "/v1", "/v1/").forEach { suffix ->
+                    stub.reset()
+                    val provider =
+                        AiProvider(
+                            namespaceId = UUID.randomUUID(),
+                            name = "gateway",
+                            apiType = target.apiType,
+                            baseUrl = stub.baseUrl + suffix,
+                            apiKey = "sk-test",
+                            headers = mapOf("X-Tenant" to "acme", "Authorization" to "Bearer other", "X-API-Key" to "other"),
+                        )
+                    val model = AiModel(aiProviderId = provider.id, apiModelName = "m", api = target.api)
+                    ChatClientProvider(ChatModelFactory(ObservationRegistry.NOOP, AnthropicProperties(promptCachingEnabled = false)))
+                        .getChatClient(model, provider, caseId = "case-1")
+                        .prompt("Hello")
+                        .call()
+                        .content() shouldBe "Done"
+
+                    val headers = stub.requestHeaders(target.path).single()
+                    withClue("base URL suffix '$suffix', headers sent were: $headers") {
+                        headers["x-tenant"] shouldBe "acme"
+                        headers["authorization"] shouldBe "Bearer sk-test"
+                        headers["x-api-key"] shouldBe null
+                        // The case id goes to vLLM only.
+                        headers["x-session-id"] shouldBe null
+                    }
+                }
             }
         }
     })

@@ -9,6 +9,7 @@ import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.springframework.ai.chat.client.ChatClient
@@ -82,6 +83,7 @@ class RequestyPromptCacheWireSpec :
                     apiModelName = modelName,
                     temperature = 0.7,
                     maxCompletionTokens = 1024,
+                    api = ModelApi.CHAT_COMPLETIONS,
                 )
             return ChatClientProvider(factory, usageConfig = usageConfig).getChatClient(
                 model,

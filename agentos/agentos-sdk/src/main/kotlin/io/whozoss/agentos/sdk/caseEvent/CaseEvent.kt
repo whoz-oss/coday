@@ -306,7 +306,7 @@ data class ToolRequestEvent(
     /** The agent whose model requested the call: [roundText] is that agent's own words, not another agent's. */
     @field:JsonInclude(JsonInclude.Include.NON_NULL)
     val agentId: UUID? = null,
-    /** The reasoning of that response, encrypted by the provider, to send back to it. Stored, never serialized. */
+    /** The reasoning of that response, encrypted by the provider, to send back to its model. Stored, never serialized. */
     @get:JsonIgnore
     val roundReasoning: String? = null,
 ) : CaseEvent {

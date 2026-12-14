@@ -1,9 +1,9 @@
 package io.whozoss.agentos.agent
 
 import io.whozoss.agentos.caseEvent.sinceContextReset
+import io.whozoss.agentos.chat.RecordedReasoning
 import io.whozoss.agentos.chat.UnknownToolCallback
 import io.whozoss.agentos.chat.UnknownToolHandler
-import io.whozoss.agentos.chat.RecordedReasoning
 import io.whozoss.agentos.chat.UsageTrackingChatModel
 import io.whozoss.agentos.logging.withMdc
 import io.whozoss.agentos.metrics.ToolMetricsService
@@ -756,7 +756,8 @@ class AgentSimple(
      * this flush must be called at every such boundary — and only at those boundaries.
      *
      * The requests of one model response ([ToolRequestEvent.roundId]) of this agent get that response's text
-     * ([ToolRequestEvent.roundText], empty when the model wrote none), which is appended to [roundTexts]; calls are
+     * ([ToolRequestEvent.roundText], empty when the model wrote none), which is appended to [roundTexts], and, while the
+     * model is the same, its reasoning ([ToolRequestEvent.roundReasoning], see [RecordedReasoning]); calls are
      * replayed under [replayCallId]. Requests recorded without their response get no text, as before, and so do
      * another agent's: its words are not replayed as this agent's own, its message says them.
      *
@@ -795,9 +796,9 @@ class AgentSimple(
         val assistant = AssistantMessage.builder().toolCalls(toolCalls)
         if (requests.first().roundId != null && requests.first().agentId == id) {
             val text = requests.first().roundText.orEmpty()
-            assistant.content(text)
+            val recorded = RecordedReasoning.unpack(llmModel, requests.first().roundReasoning)
+            if (recorded.isEmpty()) assistant.content(text) else assistant.parts(recorded)
             roundTexts.append(text)
-            assistant.reasoning(RecordedReasoning.unpack(llmModel, requests.first().roundReasoning))
         }
         messages.add(assistant.build())
 

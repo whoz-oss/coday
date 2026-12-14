@@ -7,6 +7,8 @@ import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
+import mu.KLogging
+import okhttp3.Interceptor
 import org.springframework.ai.anthropic.AnthropicCacheOptions
 import org.springframework.ai.anthropic.AnthropicCacheStrategy
 import org.springframework.ai.anthropic.AnthropicChatModel
@@ -52,7 +54,9 @@ data class AnthropicProperties(
 )
 
 /**
- * Builds the provider-specific [ChatModel] for an [AiApiType].
+ * Builds the provider-specific [ChatModel] for an [AiApiType]. A model of an [AiApiType.OpenAI] provider is called
+ * through chat completions or the Responses API, as its [ModelApi] says or as [autoApi] picks; the other types have one
+ * API each. The headers saved on the provider go with every call, except to Gemini and Ollama.
  *
  * Spring AI 2 chat models never execute tools (checked in the 2.0.2 sources of the OpenAI, Anthropic, Google GenAI
  * and Ollama models): they only read the tool definitions of the request and return the tool calls. Tools run in
@@ -115,7 +119,9 @@ class ChatModelFactory internal constructor(
         return when (apiType) {
             AiApiType.OpenAI -> {
                 val url = baseUrl ?: OPENAI_DEFAULT_BASE_URL
-                when (api ?: autoApi(url, modelName)) {
+                val resolvedApi = api ?: autoApi(url, modelName)
+                logger.info { "Model $modelName is called through $resolvedApi (${if (api == null) "auto" else "set on the model"})" }
+                when (resolvedApi) {
                     ModelApi.RESPONSES -> {
                         createResponsesModel(
                             baseUrl = url,
@@ -130,12 +136,13 @@ class ChatModelFactory internal constructor(
                     }
 
                     ModelApi.CHAT_COMPLETIONS -> {
-                        createOpenAiModel(
+                        createChatCompletionsModel(
                             baseUrl = url,
                             apiKey = resolvedApiKey,
                             model = modelName,
                             temp = temperature ?: DEFAULT_TEMPERATURE,
                             maxCompletionTokens = maxCompletionTokens,
+                            headers = headers,
                             reasoningEffort = reasoningEffort,
                             promptCacheTtl = promptCacheTtl,
                             providerCost = providerCost,
@@ -164,6 +171,7 @@ class ChatModelFactory internal constructor(
                     model = modelName,
                     temp = temperature ?: DEFAULT_TEMPERATURE,
                     maxCompletionTokens = maxCompletionTokens,
+                    headers = headers,
                 )
             }
 
@@ -197,8 +205,9 @@ class ChatModelFactory internal constructor(
         model: String,
     ): ModelApi {
         val requesty = isRequestyBaseUrl(baseUrl)
+        val claude = requestyPromptCache.matchesModel(model) || model.contains("anthropic", ignoreCase = true)
         return when {
-            requesty && requestyPromptCache.matchesModel(model) -> ModelApi.CHAT_COMPLETIONS
+            requesty && claude -> ModelApi.CHAT_COMPLETIONS
             requesty || isOpenAi(baseUrl) -> ModelApi.RESPONSES
             else -> ModelApi.CHAT_COMPLETIONS
         }
@@ -220,73 +229,52 @@ class ChatModelFactory internal constructor(
                 .builder()
                 .baseUrl(toOpenAiSdkBaseUrl(baseUrl))
                 .apiKey(apiKey)
-                .customHeaders(headers.withoutCredentials())
+                .customHeaders(headers.savedOnProvider())
                 .timeout(aiProviderProperties.requestTimeout)
                 .model(model)
                 .temperature(temperature)
                 .maxOutputTokens(maxCompletionTokens)
                 .reasoningEffort(reasoningEffort?.wireValue())
                 .build()
-        val inFlight = InFlightCall()
-        val hooks = listOfNotNull(inFlight, RequestyHttp.dropBlankItemIds, providerCost?.let(ProviderCostCapture::okHttpInterceptor))
-        return ReasoningFallbackChatModel(
+        val http = InFlightCall()
+        val model =
             OpenAiResponsesChatModel
                 .builder()
                 .options(options)
                 .observationRegistry(observationRegistry)
-                .httpClientBuilderCustomizers(hooks.map { hook -> OpenAiHttpClientBuilderCustomizer { it.interceptor(hook) } })
-                .build(),
-            inFlight,
-        )
+                .httpClientBuilderCustomizers(
+                    openAiHooks(http, ResponsesItems.withoutIds, providerCost?.let(ProviderCostCapture::okHttpInterceptor)),
+                ).build()
+        return ReasoningFallbackChatModel(SdkChatModel(model, http, ModelApi.RESPONSES))
     }
 
-    /** The SDKs let a configured header replace the API key: it must not. */
-    private fun Map<String, String>.withoutCredentials() = filterKeys { it.lowercase() !in setOf("authorization", "x-api-key") }
+    /** OkHttp interceptors for the transport of the OpenAI SDK behind Spring AI 2, in this order. */
+    private fun openAiHooks(vararg hooks: Interceptor?): List<OpenAiHttpClientBuilderCustomizer> =
+        hooks.filterNotNull().map { hook -> OpenAiHttpClientBuilderCustomizer { it.interceptor(hook) } }
 
-    private fun createOpenAiModel(
+    /** The headers saved on the provider, without any that would replace the API key. The case id goes to vLLM only. */
+    private fun Map<String, String>.savedOnProvider() = filterKeys { it.lowercase() !in NOT_SAVED_HEADERS }
+
+    private fun createChatCompletionsModel(
         baseUrl: String,
         apiKey: String,
         model: String,
         temp: Double,
         maxCompletionTokens: Int?,
+        headers: Map<String, String>,
         reasoningEffort: ReasoningEffort?,
         promptCacheTtl: PromptCacheTtl,
-        providerCost: ProviderReportedCost? = null,
-        caseId: String? = null,
+        providerCost: ProviderReportedCost?,
+        caseId: String?,
     ): ChatModel {
-        // Spring AI 2 talks to the provider through the OpenAI SDK over OkHttp: the hooks are OkHttp interceptors,
-        // added only when needed, so that otherwise the client is exactly the one Spring AI builds.
         val requestySteps =
             requestyBodySteps(baseUrl = baseUrl, model = model, promptCacheTtl = promptCacheTtl, caseId = caseId)
-        val httpCustomizers =
-            buildList {
-                if (requestySteps.isNotEmpty()) {
-                    // Rewrites the outgoing request body, parsing it once for all the steps.
-                    add(
-                        OpenAiHttpClientBuilderCustomizer {
-                            it.interceptor(RequestyRequestRewriter.okHttpInterceptor(requestySteps))
-                        },
-                    )
-                }
-                if (providerCost != null) {
-                    // Reads the cost the provider reports in the response.
-                    add(
-                        OpenAiHttpClientBuilderCustomizer {
-                            it.interceptor(
-                                ProviderCostCapture.okHttpInterceptor(
-                                    providerCost,
-                                ),
-                            )
-                        },
-                    )
-                }
-            }
-
         val optionsBuilder =
             OpenAiChatOptions
                 .builder()
                 .baseUrl(toOpenAiSdkBaseUrl(baseUrl))
                 .apiKey(apiKey)
+                .customHeaders(headers.savedOnProvider())
                 .timeout(aiProviderProperties.requestTimeout)
                 .temperature(temp)
                 .model(model)
@@ -298,12 +286,20 @@ class ChatModelFactory internal constructor(
         }
         val options = optionsBuilder.applyReasoningEffort(reasoningEffort).build()
 
-        return OpenAiChatModel
-            .builder()
-            .options(options)
-            .observationRegistry(observationRegistry)
-            .httpClientBuilderCustomizers(httpCustomizers)
-            .build()
+        val http = InFlightCall()
+        val chatModel =
+            OpenAiChatModel
+                .builder()
+                .options(options)
+                .observationRegistry(observationRegistry)
+                .httpClientBuilderCustomizers(
+                    openAiHooks(
+                        http,
+                        requestySteps.takeIf { it.isNotEmpty() }?.let(RequestyRequestRewriter::okHttpInterceptor),
+                        providerCost?.let(ProviderCostCapture::okHttpInterceptor),
+                    ),
+                ).build()
+        return SdkChatModel(chatModel, http, ModelApi.CHAT_COMPLETIONS)
     }
 
     /**
@@ -361,11 +357,15 @@ class ChatModelFactory internal constructor(
         }
         val options = optionsBuilder.applyVllmReasoningEffort(reasoningEffort).build()
 
-        return OpenAiChatModel
-            .builder()
-            .options(options)
-            .observationRegistry(observationRegistry)
-            .build()
+        val http = InFlightCall()
+        val chatModel =
+            OpenAiChatModel
+                .builder()
+                .options(options)
+                .observationRegistry(observationRegistry)
+                .httpClientBuilderCustomizers(openAiHooks(http))
+                .build()
+        return SdkChatModel(chatModel, http)
     }
 
     private fun createAnthropicModel(
@@ -374,12 +374,15 @@ class ChatModelFactory internal constructor(
         model: String,
         temp: Double,
         maxCompletionTokens: Int?,
+        headers: Map<String, String>,
     ): ChatModel {
         val options =
             AnthropicChatOptions
                 .builder()
-                .baseUrl(baseUrl)
+                // The SDK adds /v1/messages itself.
+                .baseUrl(baseUrl.trimEnd('/').removeSuffix("/v1"))
                 .apiKey(apiKey)
+                .customHeaders(headers.savedOnProvider())
                 .timeout(aiProviderProperties.requestTimeout)
                 .temperature(temp)
                 .model(model)
@@ -397,11 +400,15 @@ class ChatModelFactory internal constructor(
             )
         }
 
-        return AnthropicChatModel
-            .builder()
-            .options(options.build())
-            .observationRegistry(observationRegistry)
-            .build()
+        val http = InFlightCall()
+        val chatModel =
+            AnthropicChatModel
+                .builder()
+                .options(options.build())
+                .observationRegistry(observationRegistry)
+                .httpClientBuilderCustomizer { it.interceptor(http) }
+                .build()
+        return SdkChatModel(chatModel, http)
     }
 
     private fun createGeminiModel(
@@ -462,7 +469,7 @@ class ChatModelFactory internal constructor(
         )
     }
 
-    companion object {
+    companion object : KLogging() {
         /** Whether [baseUrl] is OpenAI itself (`api.openai.com` or a regional subdomain). */
         private fun isOpenAi(baseUrl: String): Boolean {
             val host = runCatching { URI(baseUrl.trim()).host }.getOrNull()?.lowercase() ?: return false
@@ -482,6 +489,7 @@ class ChatModelFactory internal constructor(
 
         private const val DEFAULT_TEMPERATURE = 1.0
         private const val OPENAI_HOST = "api.openai.com"
+        private val NOT_SAVED_HEADERS = setOf("authorization", "x-api-key", ChatClientProvider.X_SESSION_ID.lowercase())
 
         /** Only used by Gemini and Ollama to read the tool definitions of a request: they never execute tools. */
         private val DEFINITIONS_ONLY: ToolCallingManager = ToolCallingManager.builder().build()
