@@ -35,6 +35,32 @@ describe('step command feedback', () => {
     )
   })
 
+  it('shows the backend reason when a continuation is refused as stale, then asks to review the new state', () => {
+    const observed = apiError('AGENT_CONTINUATION_STALE', 409, 'The agent pause cannot be verified for this attempt.')
+    expect(stepCommandFeedback('build', observed, 'continuation')).toEqual({
+      stepId: 'build',
+      kind: 'conflict',
+      message:
+        'The continuation was refused: The agent pause cannot be verified for this attempt. Allowed actions have been refreshed; review the new state.',
+    })
+  })
+
+  it('shows the backend reason when a continuation is not allowed', () => {
+    const error = apiError('AGENT_CONTINUATION_NOT_ALLOWED', 409, 'The agent is waiting for a tool confirmation.')
+    expect(stepCommandFeedback('build', error, 'continuation')).toEqual({
+      stepId: 'build',
+      kind: 'conflict',
+      message:
+        'The continuation was refused: The agent is waiting for a tool confirmation. Allowed actions have been refreshed; review the new state.',
+    })
+  })
+
+  it('falls back on a neutral reason when a refused continuation carries no message', () => {
+    expect(stepCommandFeedback('build', apiError('AGENT_CONTINUATION_STALE', 409, '  '), 'continuation').message).toBe(
+      'The continuation was refused: no reason given. Allowed actions have been refreshed; review the new state.'
+    )
+  })
+
   it('reports any other 409 as a conflict and the rest as the backend error', () => {
     expect(stepCommandFeedback('build', apiError('REVISION_CONFLICT', 409), 'retry')).toEqual({
       stepId: 'build',
