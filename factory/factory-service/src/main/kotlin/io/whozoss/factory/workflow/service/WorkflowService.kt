@@ -38,6 +38,7 @@ import io.whozoss.factory.persistence.TenantScope
 import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.proxy.AgentOsUnavailableException
 import io.whozoss.factory.proxy.CumulativeUsageDto
+import io.whozoss.factory.proxy.CumulativeUsageRead
 import io.whozoss.factory.proxy.UsageTrackingUnavailableException
 import io.whozoss.factory.sdk.spi.FactoryWorkflowExecutionPolicy
 import io.whozoss.factory.workflow.domain.LegacyStepContract
@@ -2623,7 +2624,8 @@ class WorkflowService(
      * durable attempt exists yet (legacy/polling path) and the workflow is not a Run fragment.
      *
      * Results: [UsageCases.Cases] with the case ids and their family keys (the attempts' `rootCaseId`, else the
-     * case id itself, used by [usageSummary] to keep overlapping case trees in one AgentOS request);
+     * case id itself, used by [usageSummary] to keep overlapping case trees in one AgentOS request and as the unit
+     * that failure isolation never splits);
      * [UsageCases.Unavailable] for a Run fragment without attempts; [UsageCases.NoCase] for a true zero.
      */
     private fun resolveUsageCases(scope: TenantScope, namespaceId: String, workflowId: String): UsageCases {
@@ -2638,6 +2640,24 @@ class WorkflowService(
         return if (id == null) UsageCases.NoCase else UsageCases.Cases(listOf(id), setOf(id))
     }
 
+    /**
+     * Lifetime usage of every workflow of a namespace (active and removed), read from AgentOS in chunks of at most
+     * 200 distinct case ids. Workflows whose case trees overlap form a family, and a family is always sent whole
+     * in one call: it is never cut, whatever the error. The nominal path is one call per chunk.
+     *
+     * Fault isolation: AgentOS rejects a whole batch with HTTP 404 (a requested case or one of its ancestors is
+     * missing) or 403 (one requested case is not readable). When a chunk of at least 2 families is rejected with one
+     * of those two statuses, its list of families is split in two halves BY FAMILY COUNT and each half is read
+     * again, recursively. A chunk of F families costs at most 2F-1 calls. Healthy families keep their real cost; a
+     * family that is still rejected alone is listed in `unavailableWorkflowIds`, never in `byWorkflow`, and no zero
+     * is ever made up. Any other failure (5xx, transport, empty body) and a missing breakdown entry do not trigger a
+     * split: the families of that call are unavailable at once.
+     *
+     * Circuit guard, per request only: when the isolation of a chunk gets no successful response at all, the later
+     * chunks of the same summary make a single call each, as the pattern suggests a missing AgentOS endpoint or a
+     * wrong AgentOS base URL, which isolation cannot repair. Nothing is stored between requests and nothing is
+     * retried.
+     */
     @Transactional(readOnly = true)
     fun usageSummary(scope: TenantScope, namespaceId: String, actorId: String): UsageSummaryDto {
         val workflows = repository.listProjections(scope, namespaceId, "active").map { it to false } +
@@ -2672,7 +2692,8 @@ class WorkflowService(
                 related.drop(1).forEach { other -> related.first().addAll(other); families.remove(other) }
             }
         }
-        val chunks = mutableListOf<MutableList<String>>()
+        // Each chunk is a list of whole families, each family being its eligible workflow ids.
+        val chunks = mutableListOf<MutableList<List<String>>>()
         for (family in families) {
             val allIds = family.flatMap { cases.getValue(it).ids }.distinct()
             if (allIds.size > 200) { unavailable.addAll(family); continue }
@@ -2680,26 +2701,74 @@ class WorkflowService(
             unavailable.addAll(family - eligible.toSet())
             if (eligible.isEmpty()) continue
             val last = chunks.lastOrNull()
-            if (last == null || (last.flatMap { cases.getValue(it).ids } + eligible.flatMap { cases.getValue(it).ids }).distinct().size > 200) {
-                chunks.add(eligible.toMutableList())
-            } else last.addAll(eligible)
+            if (last == null || (last.flatten().flatMap { cases.getValue(it).ids } + eligible.flatMap { cases.getValue(it).ids }).distinct().size > 200) {
+                chunks.add(mutableListOf(eligible))
+            } else last.add(eligible)
         }
         val byId = workflows.associate { it.first.workflowId to it }
-        for (chunk in chunks) {
-            val ids = chunk.flatMap { cases.getValue(it).ids }.distinct()
-            val result = runCatching { agentOsProxyClient?.getCumulativeUsage(ids, actorId, includeBreakdown = true) }
-                .onFailure { logger.warn(it) { "Usage summary: AgentOS cumulative usage failed for ${ids.size} case ids of namespace $namespaceId" } }
-                .getOrNull()
-            if (result == null) logger.warn { "Usage summary: AgentOS cumulative usage unavailable for ${ids.size} case ids of namespace $namespaceId" }
-            val breakdown = result?.byCaseId
-            for (id in chunk) {
-                val pieces = cases.getValue(id).ids.mapNotNull { breakdown?.get(it) }
-                if (pieces.size != cases.getValue(id).ids.size) unavailable.add(id) else {
-                    val (workflow, removed) = byId.getValue(id)
-                    add(workflow, removed, pieces)
+        var calls = 0
+        var splits = 0
+
+        /** Reads whole [group] families in one call; returns whether at least one call of its subtree succeeded. */
+        fun readFamilies(group: List<List<String>>, isolate: Boolean): Boolean {
+            val workflowIds = group.flatten()
+            val ids = workflowIds.flatMap { cases.getValue(it).ids }.distinct()
+            calls++
+            val read = runCatching { agentOsProxyClient?.readCumulativeUsage(ids, actorId, includeBreakdown = true) ?: CumulativeUsageRead.Failed("NO_CLIENT") }
+                .getOrElse { CumulativeUsageRead.Failed("EXCEPTION") }
+            return when (read) {
+                is CumulativeUsageRead.Available -> {
+                    val breakdown = read.usage.byCaseId
+                    val missing = mutableListOf<String>()
+                    for (id in workflowIds) {
+                        val pieces = cases.getValue(id).ids.mapNotNull { breakdown?.get(it) }
+                        if (pieces.size != cases.getValue(id).ids.size) { unavailable.add(id); missing.add(id) } else {
+                            val (workflow, removed) = byId.getValue(id)
+                            add(workflow, removed, pieces)
+                        }
+                    }
+                    if (missing.isNotEmpty()) logger.warn { "Usage summary: AgentOS response lacks breakdown entries for workflows $missing of namespace $namespaceId" }
+                    true
+                }
+                is CumulativeUsageRead.Rejected -> when {
+                    isolate && group.size >= 2 -> {
+                        splits++
+                        logger.warn { "Usage summary: AgentOS rejected cumulative usage (HTTP ${read.status}) for ${ids.size} case ids / ${group.size} families of namespace $namespaceId; isolating families" }
+                        val half = (group.size + 1) / 2
+                        val first = readFamilies(group.subList(0, half), true)
+                        val second = readFamilies(group.subList(half, group.size), true)
+                        first || second
+                    }
+                    else -> {
+                        unavailable.addAll(workflowIds)
+                        when (group.size) {
+                            1 -> {
+                                logger.warn { "Usage summary: family of workflows $workflowIds (${ids.size} case ids) unavailable (HTTP ${read.status})" }
+                                logger.debug { "Usage summary: unavailable family case ids $ids" }
+                            }
+                            else -> logger.warn { "Usage summary: AgentOS cumulative usage failed (HTTP ${read.status}) for ${ids.size} case ids / ${group.size} families of namespace $namespaceId" }
+                        }
+                        false
+                    }
+                }
+                is CumulativeUsageRead.Failed -> {
+                    unavailable.addAll(workflowIds)
+                    logger.warn { "Usage summary: AgentOS cumulative usage failed (${read.reason}) for ${ids.size} case ids / ${group.size} families of namespace $namespaceId" }
+                    false
                 }
             }
         }
+
+        var isolate = true
+        for (chunk in chunks) {
+            val splitsBefore = splits
+            val ok = readFamilies(chunk, isolate)
+            if (isolate && !ok && splits > splitsBefore) {
+                isolate = false
+                logger.warn { "Usage summary: every family of a chunk failed individually for namespace $namespaceId; the AgentOS cumulative-usage endpoint may be missing on the deployed version or the AgentOS base URL may be wrong, deployment or configuration needs checking; later chunks are not isolated" }
+            }
+        }
+        if (splits > 0) logger.info { "Usage summary: $calls AgentOS calls for ${chunks.size} chunks of namespace $namespaceId" }
         val ordered = linkedMapOf<String, WorkflowUsageDto>()
         workflows.forEach { (workflow, _) -> entries[workflow.workflowId]?.let { ordered[workflow.workflowId] = it } }
         val values = ordered.values

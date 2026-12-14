@@ -14,7 +14,8 @@ import org.springframework.web.client.RestClientResponseException
  * `factory/src/adapters/agentos/agentos-http-client.ts` +
  * `agentos-runtime-observer.ts`. Propagates the trusted `X-External-User-Id`
  * header; an AgentOS 404 resolves to `null`, any other failure to
- * [AgentOsUnavailableException] (502).
+ * [AgentOsUnavailableException] (502). The cumulative-usage read is the exception: [readCumulativeUsage] keeps
+ * the HTTP status in a typed [CumulativeUsageRead], and [getCumulativeUsage] maps every failure to `null`.
  *
  * The agent-turn transport is HTTP only and reaches the real AgentOS routes:
  * `POST /api/cases` (create), `POST /api/cases/{id}/messages` (post the brief),
@@ -58,19 +59,46 @@ class HttpAgentOsProxyClient(
 
     private class AgentOsNotFound : RuntimeException()
 
-    override fun getCumulativeUsage(caseIds: List<String>, externalUserId: String, includeBreakdown: Boolean): CumulativeUsageDto? = try {
-        require(caseIds.isNotEmpty())
+    override fun getCumulativeUsage(caseIds: List<String>, externalUserId: String, includeBreakdown: Boolean): CumulativeUsageDto? =
+        (readCumulativeUsage(caseIds, externalUserId, includeBreakdown) as? CumulativeUsageRead.Available)?.usage
+
+    /**
+     * Typed case-tree usage read. It does not go through [relay], which loses the HTTP status. One WARN line per
+     * failure carries the status or a reason code and the number of ids; it never carries a response body, a header
+     * or the external user id.
+     */
+    override fun readCumulativeUsage(caseIds: List<String>, externalUserId: String, includeBreakdown: Boolean): CumulativeUsageRead {
         // Validate identifiers before embedding them in a URI; never relay arbitrary query text.
-        val ids = caseIds.distinct().map { java.util.UUID.fromString(it).toString() }
-        val breakdownQuery = if (includeBreakdown) "&includeBreakdown=true" else ""
-        relay(
-            "/api/usage-records/aggregate/case-trees?caseIds=${ids.joinToString(",")}$breakdownQuery",
-            externalUserId,
-            object : ParameterizedTypeReference<CumulativeUsageDto>() {},
-        )
-    } catch (error: Exception) {
-        logger.warn { "Cumulative usage unavailable (${error.javaClass.simpleName})" }
-        null
+        val ids = runCatching { caseIds.distinct().map { java.util.UUID.fromString(it).toString() } }.getOrNull()
+        return when {
+            ids == null || ids.isEmpty() -> failedRead("INVALID_CASE_ID", caseIds.size)
+            else -> try {
+                val breakdownQuery = if (includeBreakdown) "&includeBreakdown=true" else ""
+                val spec = client.get().uri("/api/usage-records/aggregate/case-trees?caseIds=${ids.joinToString(",")}$breakdownQuery")
+                if (externalUserId.isNotBlank()) spec.header("X-External-User-Id", externalUserId)
+                val body = spec.retrieve().body(object : ParameterizedTypeReference<CumulativeUsageDto>() {})
+                when (body) {
+                    null -> failedRead("EMPTY_BODY", ids.size)
+                    else -> CumulativeUsageRead.Available(body)
+                }
+            } catch (error: RestClientResponseException) {
+                val status = error.statusCode.value()
+                when (status) {
+                    403, 404 -> {
+                        logger.warn { "Cumulative usage rejected (HTTP $status) for ${ids.size} case ids" }
+                        CumulativeUsageRead.Rejected(status)
+                    }
+                    else -> failedRead("HTTP_$status", ids.size)
+                }
+            } catch (_: Exception) {
+                failedRead("TRANSPORT", ids.size)
+            }
+        }
+    }
+
+    private fun failedRead(reason: String, idCount: Int): CumulativeUsageRead.Failed {
+        logger.warn { "Cumulative usage unavailable ($reason) for $idCount case ids" }
+        return CumulativeUsageRead.Failed(reason)
     }
 
     override fun ensureRunRootCase(caseId: String, namespaceId: String, title: String, externalUserId: String, modelName: String?) {

@@ -67,6 +67,18 @@ interface AgentOsProxyClient {
     fun getCumulativeUsage(caseIds: List<String>, externalUserId: String, includeBreakdown: Boolean = false): CumulativeUsageDto? = null
 
     /**
+     * Same read as [getCumulativeUsage], but the outcome says why a read failed: [CumulativeUsageRead.Rejected] for an
+     * HTTP 403 or 404 (a status that one requested case can cause for the whole batch), [CumulativeUsageRead.Failed]
+     * for any other failure. Never throws for an AgentOS failure and never returns a zero for a failed read.
+     *
+     * The default implementation derives the outcome from [getCumulativeUsage], so existing implementations and
+     * test doubles stay source-compatible; [HttpAgentOsProxyClient] implements the real typed read.
+     */
+    fun readCumulativeUsage(caseIds: List<String>, externalUserId: String, includeBreakdown: Boolean = false): CumulativeUsageRead =
+        getCumulativeUsage(caseIds, externalUserId, includeBreakdown)?.let { CumulativeUsageRead.Available(it) }
+            ?: CumulativeUsageRead.Failed("UNAVAILABLE")
+
+    /**
      * Confirm a paused run's next cost window (`POST /api/cases/{caseId}/run-cost/continue`).
      *
      * [expectedThreshold] is the optimistic precondition: AgentOS rejects the
