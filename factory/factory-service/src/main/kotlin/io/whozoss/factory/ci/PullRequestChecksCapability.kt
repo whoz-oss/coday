@@ -13,6 +13,10 @@ import org.springframework.stereotype.Component
  * answers PASS / FAIL / still-pending WITHOUT any LLM call and without spawning a process.
  * Repository and branch come from local Git, or AgentOS, with repository configuration as a final fallback.
  *
+ * The GitHub credential is resolved first, at every poll, as Run -> Workstream -> GitHub key by [credentials]: no key
+ * for the workstream refuses the step (`CI_GITHUB_KEY_MISSING`), an undecryptable key too (`CI_GITHUB_KEY_UNREADABLE`).
+ * No other key, environment variable or `gh` login is ever tried.
+ *
  * Only a real CI verdict is a [CapabilityOutcome.CiChecksCompleted]. Everything else is either
  * [CapabilityOutcome.ExternalPending] (the condition may settle: checks still running or not conclusive, head not
  * pushed yet, transient or rate-limited GitHub) or [CapabilityOutcome.CodeRefused] (missing configuration, no PR,
@@ -28,18 +32,27 @@ import org.springframework.stereotype.Component
 class PullRequestChecksCapability(
     private val properties: GitHubChecksProperties,
     private val client: GitHubChecksClient,
+    private val credentials: GitHubCredentialResolver,
     private val proxy: AgentOsProxyClient? = null,
 ) {
 
     fun check(stepId: String, repoRoot: Path, context: PullRequestChecksContext? = null): CapabilityOutcome {
-        if (!properties.configured) {
-            return refused(
-                stepId, "CI_GITHUB_NOT_CONFIGURED",
-                "GitHub token is not configured on Factory (set it in the cockpit Admin page, or set FACTORY_GITHUB_TOKEN, GITHUB_TOKEN, GH_TOKEN, or authenticate the gh CLI).",
+        val organizationId = context?.organizationId
+        val workstreamId = context?.workstreamId
+        if (organizationId == null || workstreamId == null) {
+            return refused(stepId, KEY_MISSING_CODE, keyMissingMessage(workstreamId ?: "unknown"))
+        }
+        val credential = when (val resolution = credentials.resolve(organizationId, workstreamId)) {
+            is GitHubCredentialResolution.Resolved -> resolution.credential
+            is GitHubCredentialResolution.Missing -> return refused(stepId, KEY_MISSING_CODE, keyMissingMessage(resolution.workstreamId))
+            is GitHubCredentialResolution.Unreadable -> return refused(
+                stepId, "CI_GITHUB_KEY_UNREADABLE",
+                "The GitHub key '${resolution.keyName}' cannot be decrypted (server encryption key changed?). Replace its token in the Factory Admin page.",
             )
         }
+        val token = credential.token
         val fromOrigin = GitWorktreeReader.githubOrigin(repoRoot)
-        val remoteRepository = if (fromOrigin == null && proxy != null && context?.namespaceId != null) {
+        val remoteRepository = if (fromOrigin == null && proxy != null && context.namespaceId != null) {
             try {
                 (proxy.fetchNamespaceGit(context.namespaceId, context.actorId)?.get("repositoryUrl") as? String)
                     ?.let(GitWorktreeReader::parseGithubRemote)
@@ -55,7 +68,7 @@ class PullRequestChecksCapability(
             return refused(stepId, "CI_REPOSITORY_NOT_ALLOWED", "The repository of the run worktree is not allowed for CI checks.")
         }
         val localBranch = GitWorktreeReader.branch(repoRoot)
-        val workspace = if (localBranch == null && proxy != null && context?.rootCaseId != null) {
+        val workspace = if (localBranch == null && proxy != null && context.rootCaseId != null) {
             try {
                 proxy.fetchWorkspaceChanges(context.rootCaseId, context.actorId)
             } catch (_: Exception) {
@@ -69,10 +82,10 @@ class PullRequestChecksCapability(
             ?.get("branch")?.let { it as? String }?.takeIf { it.isNotBlank() }
             ?: return refused(stepId, "CI_BRANCH_UNRESOLVED", "The run worktree has no attached branch.")
 
-        val pullRequest = when (val found = client.findOpenPullRequest(owner, repo, branch)) {
+        val pullRequest = when (val found = client.findOpenPullRequest(token, owner, repo, branch)) {
             is GitHubResult.Ok -> found.value ?: return refused(stepId, "CI_PR_NOT_FOUND", "No open or merged pull request exists for branch '$branch'.")
             is GitHubResult.Transient -> return transient(stepId, found)
-            is GitHubResult.Refused -> return githubRefused(stepId, found)
+            is GitHubResult.Refused -> return githubRefused(stepId, found, credential)
         }
         // When auto-merge is enabled, the PR can be merged between two polls once required checks turn green.
         // A merged PR on the current local HEAD (or when local HEAD is unknown) has passed its merge gate and is green.
@@ -100,15 +113,15 @@ class PullRequestChecksCapability(
             )
         }
 
-        val allRuns = when (val result = client.checkRuns(owner, repo, pullRequest.headSha)) {
+        val allRuns = when (val result = client.checkRuns(token, owner, repo, pullRequest.headSha)) {
             is GitHubResult.Ok -> result.value
             is GitHubResult.Transient -> return transient(stepId, result)
-            is GitHubResult.Refused -> return githubRefused(stepId, result)
+            is GitHubResult.Refused -> return githubRefused(stepId, result, credential)
         }
-        val statuses = when (val result = client.statuses(owner, repo, pullRequest.headSha)) {
+        val statuses = when (val result = client.statuses(token, owner, repo, pullRequest.headSha)) {
             is GitHubResult.Ok -> result.value
             is GitHubResult.Transient -> return transient(stepId, result)
-            is GitHubResult.Refused -> return githubRefused(stepId, result)
+            is GitHubResult.Refused -> return githubRefused(stepId, result, credential)
         }
         val runs = latestRunPerName(allRuns)
 
@@ -143,7 +156,7 @@ class PullRequestChecksCapability(
         val deadlineNanos = System.nanoTime() + properties.pollBudgetMs * NANOS_PER_MILLI
         val failedChecks = redRuns.mapIndexed { index, run ->
             val withLog = index < properties.maxFailedJobsWithLogs && System.nanoTime() < deadlineNanos
-            failedRun(owner, repo, run, withLog)
+            failedRun(token, owner, repo, run, withLog)
         } + redStatuses.map { status ->
             mapOf<String, Any?>(
                 "name" to status.path("context").asText(), "conclusion" to status.path("state").asText(),
@@ -169,7 +182,7 @@ class PullRequestChecksCapability(
         }
 
     /** A failed check run with its summary and, for a GitHub Actions job, the redacted tail of its log. */
-    private fun failedRun(owner: String, repo: String, run: JsonNode, withLog: Boolean): Map<String, Any?> {
+    private fun failedRun(token: String, owner: String, repo: String, run: JsonNode, withLog: Boolean): Map<String, Any?> {
         val entry = linkedMapOf<String, Any?>(
             "name" to run.path("name").asText(),
             "conclusion" to run.path("conclusion").asText(),
@@ -177,7 +190,7 @@ class PullRequestChecksCapability(
             "summary" to SecretRedaction.redact(run.path("output").path("summary").asText("")).take(SUMMARY_CHARS),
         )
         if (withLog && run.path("app").path("slug").asText() == "github-actions" && run.path("id").canConvertToLong()) {
-            when (val log = client.jobLogTail(owner, repo, run.path("id").asLong(), properties.logExcerptBytes)) {
+            when (val log = client.jobLogTail(token, owner, repo, run.path("id").asLong(), properties.logExcerptBytes)) {
                 is GitHubResult.Ok -> {
                     // Redaction runs AFTER the tail was trimmed to a line boundary, so no secret is cut in two.
                     entry["logExcerpt"] = SecretRedaction.redact(log.value.text)
@@ -213,14 +226,22 @@ class PullRequestChecksCapability(
     private fun refused(stepId: String, code: String, message: String) =
         CapabilityOutcome.CodeRefused(stepId, GITHUB_PR_CHECKS, code, message)
 
-    private fun githubRefused(stepId: String, refusal: GitHubResult.Refused) =
+    /** The refusal names the key that was used (never its token) so an administrator knows which one to fix. */
+    private fun githubRefused(stepId: String, refusal: GitHubResult.Refused, credential: GitHubCredential) =
         if (refusal.code == 0) {
             refused(stepId, "CI_GITHUB_UNTRUSTED_URL", "GitHub returned a URL outside the configured API origin; it was not followed.")
         } else {
-            refused(stepId, "CI_GITHUB_REFUSED", "GitHub refused the request (HTTP ${refusal.code}).")
+            refused(
+                stepId, "CI_GITHUB_REFUSED",
+                "GitHub refused the request with the GitHub key '${credential.keyName}' (HTTP ${refusal.code}).",
+            )
         }
 
+    private fun keyMissingMessage(workstreamId: String) =
+        "No GitHub key is assigned to workstream '$workstreamId'. Assign one in the Factory Admin page."
+
     private companion object {
+        const val KEY_MISSING_CODE = "CI_GITHUB_KEY_MISSING"
         const val SHORT_SHA = 8
         const val MAX_CHECKS = 100
         const val SUMMARY_CHARS = 2_000

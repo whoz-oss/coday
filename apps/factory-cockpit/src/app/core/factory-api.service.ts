@@ -77,18 +77,61 @@ export interface RunConcurrencySettings {
 }
 
 /**
- * Connection status of the GitHub token used by the PR checks step (`/api/factory/admin/settings/github-token`).
- * It never carries the token, only a masked hint.
+ * A named GitHub key of the organization (`/api/factory/admin/github-keys`), used by the PR checks step of every
+ * workstream it is assigned to. It never carries the token, only a masked hint.
  */
-export interface FactoryGitHubSettings {
+export interface GitHubKey {
+  keyId: string
+  name: string
+  /** Always true for a stored key. */
   configured: boolean
-  connected: boolean
-  status: 'connected' | 'invalid' | 'unconfigured' | 'unreachable'
-  source: 'admin' | 'environment' | 'gh-cli' | 'none'
+  /** `ghp_…6789`, or `****` for a short token. */
+  maskedToken: string
+  /** Result of the last live verification of the token. */
+  status: 'connected' | 'invalid' | 'unreachable'
   login?: string | null
-  maskedToken?: string | null
   message?: string | null
   checkedAt?: string | null
+  /** Workstreams using this key, sorted. */
+  workstreamIds: string[]
+  createdAt: string
+  updatedAt: string
+  updatedBy?: string | null
+}
+
+/** A workstream as listed by the GitHub keys overview, with the key it currently uses. */
+export interface GitHubKeyWorkstream {
+  workstreamId: string
+  name: string
+  namespaceId?: string | null
+  status: 'active' | 'paused' | 'archived'
+  /** `null` = no key: the GitHub PR checks of this workstream are refused. */
+  githubKeyId: string | null
+}
+
+export interface GitHubKeysOverview {
+  keys: GitHubKey[]
+  workstreams: GitHubKeyWorkstream[]
+}
+
+export interface GitHubKeyAssignmentResult {
+  key: GitHubKey
+  workstreams: GitHubKeyWorkstream[]
+  unassignedWorkstreamIds: string[]
+  transferredWorkstreamIds: string[]
+}
+
+export interface GitHubKeyDeletion {
+  deletedKeyId: string
+  unassignedWorkstreamIds: string[]
+}
+
+/** One workstream the server refuses to take from another key without an explicit transfer (409 `details.conflicts`). */
+export interface GitHubKeyTransferConflict {
+  workstreamId: string
+  workstreamName: string
+  currentKeyId: string
+  currentKeyName: string
 }
 
 /** Where a workflow definition lives: the organization registry and/or the repository of a destination. */
@@ -929,27 +972,51 @@ export class FactoryApiService {
     return this.put<RunConcurrencySettings>('/api/factory/admin/settings/run-concurrency', { maxParallelRuns })
   }
 
-  /** GET `/api/factory/admin/settings/github-token` — the status of the effective GitHub token, verified against GitHub. */
-  getGitHubToken(): Observable<FactoryGitHubSettings> {
-    return this.request<FactoryGitHubSettings>('/api/factory/admin/settings/github-token', {})
+  /** GET `/api/factory/admin/github-keys` — the GitHub keys of the organization and its workstreams with their key. */
+  getGitHubKeys(): Observable<GitHubKeysOverview> {
+    return this.request<GitHubKeysOverview>('/api/factory/admin/github-keys', {})
   }
 
   /**
-   * PUT `/api/factory/admin/settings/github-token` — verifies the token live, then saves it unless GitHub rejects it
-   * (the answer then has `status: 'invalid'`). 400 `INVALID_VALUE` when the token is blank.
+   * POST `/api/factory/admin/github-keys` — verifies the token live, then stores it encrypted. Errors: 400
+   * `INVALID_GITHUB_KEY_NAME` / `INVALID_VALUE`, 409 `GITHUB_KEY_NAME_CONFLICT`, 422 `GITHUB_TOKEN_REJECTED` (not stored).
    */
-  updateGitHubToken(token: string): Observable<FactoryGitHubSettings> {
-    return this.put<FactoryGitHubSettings>('/api/factory/admin/settings/github-token', { token })
+  createGitHubKey(name: string, token: string): Observable<GitHubKey> {
+    return this.post<GitHubKey>('/api/factory/admin/github-keys', { name, token })
   }
 
-  /** DELETE `/api/factory/admin/settings/github-token` — removes the Admin token; the environment / `gh` token takes over. */
-  clearGitHubToken(): Observable<FactoryGitHubSettings> {
-    return this.delete<FactoryGitHubSettings>('/api/factory/admin/settings/github-token')
+  /**
+   * PUT `/api/factory/admin/github-keys/:keyId` — renames the key and/or replaces its token (verified first; a rejected
+   * token leaves the previous one in place). The replaced token is used by the next operation of every assigned workstream.
+   */
+  updateGitHubKey(keyId: string, changes: { name?: string; token?: string }): Observable<GitHubKey> {
+    return this.put<GitHubKey>(`/api/factory/admin/github-keys/${encodeURIComponent(keyId)}`, changes)
   }
 
-  /** POST `/api/factory/admin/settings/github-token/test` — re-tests the effective token now, bypassing the server cache. */
-  testGitHubToken(): Observable<FactoryGitHubSettings> {
-    return this.post<FactoryGitHubSettings>('/api/factory/admin/settings/github-token/test', {})
+  /**
+   * PUT `/api/factory/admin/github-keys/:keyId/workstreams` — sets exactly the workstreams of the key. A workstream that
+   * holds another key is refused with 409 `GITHUB_KEY_TRANSFER_REQUIRED` (`details.conflicts`) unless `transfer` is true;
+   * workstreams left out of the list stay without a key.
+   */
+  assignGitHubKeyWorkstreams(
+    keyId: string,
+    workstreamIds: string[],
+    transfer: boolean
+  ): Observable<GitHubKeyAssignmentResult> {
+    return this.put<GitHubKeyAssignmentResult>(
+      `/api/factory/admin/github-keys/${encodeURIComponent(keyId)}/workstreams`,
+      { workstreamIds, transfer }
+    )
+  }
+
+  /** DELETE `/api/factory/admin/github-keys/:keyId` — the workstreams that used it are left without a key. */
+  deleteGitHubKey(keyId: string): Observable<GitHubKeyDeletion> {
+    return this.delete<GitHubKeyDeletion>(`/api/factory/admin/github-keys/${encodeURIComponent(keyId)}`)
+  }
+
+  /** POST `/api/factory/admin/github-keys/:keyId/test` — re-verifies the stored token against GitHub now. */
+  testGitHubKey(keyId: string): Observable<GitHubKey> {
+    return this.post<GitHubKey>(`/api/factory/admin/github-keys/${encodeURIComponent(keyId)}/test`, {})
   }
 
   /** Existing AgentOS discovery through the same-origin gateway, scoped by namespace. */
