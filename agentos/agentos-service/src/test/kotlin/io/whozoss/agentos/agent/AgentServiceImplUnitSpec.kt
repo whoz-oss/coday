@@ -93,6 +93,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
     private val toolResolverService: ToolResolverService = mockk()
     private val aiModelService: AiModelService = mockk()
     private val aiProviderService: AiProviderService = mockk()
+    private val agentModelResolver = AgentModelResolver(aiModelService, aiProviderService)
     private val namespaceService: NamespaceService = mockk()
     private val integrationConfigService: IntegrationConfigService = mockk(relaxed = true)
     private val userService: UserService = mockk(relaxed = true)
@@ -136,8 +137,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         AgentServiceImpl(
             chatClientProvider = chatClientProvider,
             toolResolverService = toolResolverService,
-            aiModelService = aiModelService,
-            aiProviderService = aiProviderService,
+            agentModelResolver = agentModelResolver,
             namespaceService = namespaceService,
             integrationConfigService = integrationConfigService,
             userService = userService,
@@ -173,8 +173,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         AgentServiceImpl(
             chatClientProvider = chatClientProvider,
             toolResolverService = ToolResolverService(toolRegistryService),
-            aiModelService = aiModelService,
-            aiProviderService = aiProviderService,
+            agentModelResolver = agentModelResolver,
             namespaceService = namespaceService,
             integrationConfigService = integrationConfigService,
             userService = userService,
@@ -913,8 +912,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = integrationConfigService,
                     userService = userService,
@@ -1342,8 +1340,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = integrationConfigService,
                     userService = userService,
@@ -1626,8 +1623,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = localIntegrationService,
                     userService = userService,
