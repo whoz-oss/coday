@@ -1,13 +1,25 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
-import { By } from '@angular/platform-browser'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AgentConfigControllerService, UserGroupControllerService } from '@whoz-oss/agentos-api-client'
 import { of, Subject, throwError } from 'rxjs'
-import { AutocompleteInputComponent } from '@whoz-oss/design-system'
 import { UserGroupFormComponent } from './user-group-form.component'
 
 const member = (externalId: string, role = 'MEMBER') => ({ externalId, userId: `id-${externalId}`, role })
 const page = (data: ReturnType<typeof member>[], next: string | null) => ({ data, metadata: { next } })
+
+/** The form's protected members the specs drive directly, as the template would. */
+interface FormInternals {
+  onMemberInputChange: (value: string) => void
+  addMemberFromInput: () => void
+  removeMember: (id: string) => void
+  setMemberRole: (id: string, role: string) => void
+  toggleAgent: (agent: { id: string }) => void
+  loadMoreMembers: () => void
+}
+
+/** The role select of each member row, in display order. */
+const roleSelects = (fixture: ComponentFixture<UserGroupFormComponent>) =>
+  Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLSelectElement>('select.ds-member__role'))
 
 describe('UserGroupFormComponent agent sharing', () => {
   let fixture: ComponentFixture<UserGroupFormComponent>
@@ -93,6 +105,14 @@ describe('UserGroupFormComponent agent sharing', () => {
     name.dispatchEvent(new Event('input'))
     element.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     fixture.detectChanges()
+  }
+
+  const internals = () => fixture.componentInstance as unknown as FormInternals
+
+  /** Adds a member through the free-text input, as typing the id and pressing Add does. */
+  function addMember(externalId: string): void {
+    internals().onMemberInputChange(externalId)
+    internals().addMemberFromInput()
   }
 
   it.each(['create', 'edit'])('allows sharing platform and namespace agents with another group on %s', (mode) => {
@@ -202,7 +222,7 @@ describe('UserGroupFormComponent agent sharing', () => {
 
   describe('member count', () => {
     const status = () => (fixture.nativeElement as HTMLElement).querySelector('[role="status"]')!.textContent!.trim()
-    const errorBanner = () => (fixture.nativeElement as HTMLElement).querySelector('.user-group-form__error')
+    const errorBanner = () => (fixture.nativeElement as HTMLElement).querySelector('ds-notice')
 
     beforeEach(() => {
       groupId = 'presales'
@@ -246,10 +266,7 @@ describe('UserGroupFormComponent agent sharing', () => {
     it('counts only server rows: a locally added member does not inflate it, and nothing is clamped', () => {
       groups.countMembersUserGroup.mockReturnValue(of({ totalCount: 1 }))
       render()
-      ;(fixture.componentInstance as unknown as { onMemberSelected: (item: object) => void }).onMemberSelected({
-        id: 'zed',
-        name: 'zed',
-      })
+      addMember('zed')
       fixture.detectChanges()
 
       expect(status()).toBe('Showing 2 of 1')
@@ -264,7 +281,7 @@ describe('UserGroupFormComponent agent sharing', () => {
       .mockReturnValueOnce(throwError(() => new Error('boom')))
       .mockReturnValueOnce(of(page([member('bob')], null)))
     render()
-    const loadMore = () => (fixture.componentInstance as unknown as { loadMoreMembers: () => void }).loadMoreMembers()
+    const loadMore = () => internals().loadMoreMembers()
 
     loadMore()
     loadMore()
@@ -277,9 +294,7 @@ describe('UserGroupFormComponent agent sharing', () => {
     groupId = 'presales'
     groups.listMembersUserGroup.mockReturnValue(of(page([member('alice', 'ADMIN'), member('bob')], 'cursor-1')))
     render()
-    const [alice, bob] = Array.from(
-      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLSelectElement>('.user-group-form__member-role')
-    )
+    const [alice, bob] = roleSelects(fixture)
     alice!.value = 'MEMBER'
     alice!.dispatchEvent(new Event('change'))
     bob!.value = 'ADMIN'
@@ -297,19 +312,13 @@ describe('UserGroupFormComponent agent sharing', () => {
     })
   })
 
-  describe('member picked while other pages are not loaded', () => {
+  describe('member added while other pages are not loaded', () => {
     const pick = (externalId: string) => {
-      const form = fixture.componentInstance as unknown as {
-        onMemberSelected: (item: { id: string; name: string }) => void
-      }
-      form.onMemberSelected({ id: externalId, name: externalId })
+      addMember(externalId)
       fixture.detectChanges()
     }
-    const selects = () =>
-      Array.from(
-        (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLSelectElement>('.user-group-form__member-role')
-      )
-    const loadMore = () => (fixture.componentInstance as unknown as { loadMoreMembers: () => void }).loadMoreMembers()
+    const selects = () => roleSelects(fixture)
+    const loadMore = () => internals().loadMoreMembers()
 
     beforeEach(() => {
       groupId = 'presales'
@@ -362,10 +371,8 @@ describe('UserGroupFormComponent agent sharing', () => {
       )
     })
 
-    it('keeps a known admin removed then re-picked as ADMIN, with no role or membership request', () => {
-      const remove = () =>
-        (fixture.componentInstance as unknown as { removeMember: (id: string) => void }).removeMember('alice')
-      remove()
+    it('keeps a known admin removed then re-added as ADMIN, with no role or membership request', () => {
+      internals().removeMember('alice')
       pick('alice')
       submit()
 
@@ -420,14 +427,7 @@ describe('UserGroupFormComponent agent sharing', () => {
   describe('per-request limit', () => {
     const ids = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${i}`)
     const el = () => fixture.nativeElement as HTMLElement
-    const internals = () =>
-      fixture.componentInstance as unknown as {
-        onMemberSelected: (item: { id: string; name: string }) => void
-        removeMember: (id: string) => void
-        setMemberRole: (id: string, role: string) => void
-        toggleAgent: (agent: { id: string }) => void
-      }
-    const message = () => el().querySelector('[role="status"] .user-group-form__limit')?.textContent?.trim() ?? null
+    const message = () => el().querySelector('[data-testid="limit-message"]')?.textContent?.trim() ?? null
     const saveDisabled = () => el().querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled
 
     function renderEditing(loaded: string[], role = 'MEMBER'): void {
@@ -456,7 +456,7 @@ describe('UserGroupFormComponent agent sharing', () => {
       const loaded = ids('m', 200)
       renderEditing(loaded, 'ADMIN')
       loaded.forEach((id) => internals().removeMember(id))
-      ids('n', 200).forEach((id) => internals().onMemberSelected({ id, name: id }))
+      ids('n', 200).forEach(addMember)
       fixture.detectChanges()
 
       expect(message()).toBeNull()
@@ -467,11 +467,11 @@ describe('UserGroupFormComponent agent sharing', () => {
 
     it('blocks 201 members to add, at the moment the 201st is picked', () => {
       renderEditing([])
-      ids('n', 200).forEach((id) => internals().onMemberSelected({ id, name: id }))
+      ids('n', 200).forEach(addMember)
       fixture.detectChanges()
       expect(message()).toBeNull()
 
-      internals().onMemberSelected({ id: 'n200', name: 'n200' })
+      addMember('n200')
 
       expectBlocked(
         'Too many members to add: 201, 1 over the limit of 200. Leave out 1, save, then reopen the group to add the rest.'
@@ -518,7 +518,7 @@ describe('UserGroupFormComponent agent sharing', () => {
 
     it('blocks 201 new members and 201 new admins on create, pointing to editing afterwards', () => {
       render()
-      ids('u', 201).forEach((id) => internals().onMemberSelected({ id, name: id }))
+      ids('u', 201).forEach(addMember)
       ids('u', 201).forEach((id) => internals().setMemberRole(id, 'ADMIN'))
 
       expectBlocked(
@@ -542,7 +542,7 @@ describe('UserGroupFormComponent agent sharing', () => {
       name.value = 'Presales'
       name.dispatchEvent(new Event('input'))
       ids('u', 200).forEach((id) => {
-        internals().onMemberSelected({ id, name: id })
+        addMember(id)
         internals().setMemberRole(id, 'ADMIN')
       })
       fixture.detectChanges()
@@ -555,7 +555,7 @@ describe('UserGroupFormComponent agent sharing', () => {
 
     it('clears the message and re-enables Save once the selection drops back to 200', () => {
       renderEditing([])
-      ids('n', 201).forEach((id) => internals().onMemberSelected({ id, name: id }))
+      ids('n', 201).forEach(addMember)
       fixture.detectChanges()
       expect(saveDisabled()).toBe(true)
 

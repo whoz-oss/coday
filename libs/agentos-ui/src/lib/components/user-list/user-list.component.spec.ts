@@ -36,7 +36,7 @@ describe('UserListComponent server-side filtering', () => {
   afterEach(() => jest.useRealTimers())
 
   const search = (value: string) => {
-    const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.entity-list__search-input')!
+    const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.table-filter__input')!
     input.value = value
     input.dispatchEvent(new Event('input'))
   }
@@ -78,7 +78,7 @@ describe('UserListComponent server-side filtering', () => {
 
   describe('states', () => {
     const set = (name: string, value: unknown) => (state[name] as WritableSignal<unknown>).set(value)
-    const skeleton = () => (fixture.nativeElement as HTMLElement).querySelector('.entity-list__skeleton-card')
+    const loading = () => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="users-loading"]')
 
     it('tells a filter without result from an empty list', () => {
       expect(text()).toContain('No users found.')
@@ -99,7 +99,7 @@ describe('UserListComponent server-side filtering', () => {
       expect(text()).not.toContain('Could not load users.')
       expect(text()).not.toContain('No users found.')
       expect(text()).not.toContain('No users match the current filter.')
-      expect(root.querySelector('.entity-list__empty')?.textContent?.trim()).toBe('')
+      expect(root.querySelector('[data-testid="users-empty"]')).toBeNull()
       expect(root.querySelectorAll('.agentos-list-footer__error')).toHaveLength(1)
       expect(text().match(/Loading failed\./g)).toHaveLength(1)
 
@@ -132,12 +132,12 @@ describe('UserListComponent server-side filtering', () => {
     it('shows the loading state only while there is nothing to show', () => {
       set('isLoading', true)
       fixture.detectChanges()
-      expect(skeleton()).not.toBeNull()
+      expect(loading()).not.toBeNull()
 
       set('users', [{ id: 'u1', email: 'a@x.io', isAdmin: false }])
       fixture.detectChanges()
 
-      expect(skeleton()).toBeNull()
+      expect(loading()).toBeNull()
       expect(text()).toContain('a@x.io')
     })
   })

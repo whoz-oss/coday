@@ -13,24 +13,15 @@ import {
 import { DS_PAGE_KIT, MemberRoleOption, MemberRowComponent } from '@whoz-oss/design-system'
 import { Observable } from 'rxjs'
 import { UserGroupStateService } from '../../services/user-group-state.service'
-/** A user currently selected as a member, with a display label and their role in the group. */
-interface SelectedMember {
-  externalId: string
-  label: string
-  email?: string
-  role: UserGroupMemberRoleEnum
-}
 import { ListFooterComponent } from '../list-footer/list-footer.component'
-import { UserGroupMemberAutocompleteDataSource } from './user-group-member.data-source'
 import {
   computeAdminDelta,
   computeMemberDiff,
-  orderAgentsForGroup,
-  memberLabel,
   describeLimitOverflows,
   IdSet,
   MemberBaseline,
   mergeMemberPage,
+  orderAgentsForGroup,
   SelectedMember,
 } from './user-group-form.util'
 
@@ -46,23 +37,17 @@ const MAX_NAME_LENGTH = 250
  *
  * The form manages the group name, its deployed agents (a grouped checklist of platform +
  * namespace agent configs, which can be shared across multiple groups),
- * and its members (an inline list with a per-member MEMBER/ADMIN role select + a type-ahead over
- * the namespace's users). In edit mode only the first page of members is loaded; "Load more" fetches
- * the next ones. On submit, member and admin changes are diffed against the roles the server returned
- * (the baseline), so members that were never loaded are left untouched. Create sends the full ADMIN set.
+ * and its members (an inline list with a per-member MEMBER/ADMIN role select, and a free-text input
+ * taking an external id or an email: #1379, the namespace's users are not all loaded for a type-ahead).
+ * In edit mode only the first page of members is loaded; "Load more" fetches the next ones. On submit,
+ * member and admin changes are diffed against the roles the server returned (the baseline), so members
+ * that were never loaded are left untouched. Create sends the full ADMIN set.
  * A save is one request: while any id set it carries exceeds the server's per-request cap, Save is
  * disabled and a message says what to trim.
  */
 @Component({
   selector: 'agentos-user-group-form',
-  imports: [
-    NgTemplateOutlet,
-    ReactiveFormsModule,
-    DS_PAGE_KIT,
-    MemberRowComponent,
-    AutocompleteInputComponent,
-    ListFooterComponent,
-  ],
+  imports: [NgTemplateOutlet, ReactiveFormsModule, DS_PAGE_KIT, MemberRowComponent, ListFooterComponent],
   templateUrl: './user-group-form.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -116,12 +101,6 @@ export class UserGroupFormComponent implements OnInit {
   protected readonly loadMoreMembersFailed = signal(false)
   protected readonly memberInputValue = signal('')
   protected readonly memberInputError = signal<string | null>(null)
-  private originalMemberExternalIds: string[] = []
-
-  protected readonly memberDataSource = new UserGroupMemberAutocompleteDataSource(
-    () => this.candidateUsers(),
-    () => new Set(this.selectedMembers().map((member) => member.externalId))
-  )
 
   private readonly selectedIds = computed(() => this.selectedMembers().map((member) => member.externalId))
   private readonly newAdminIds = computed(() =>
@@ -310,6 +289,10 @@ export class UserGroupFormComponent implements OnInit {
     this.memberInputError.set(null)
   }
 
+  /**
+   * Adds the typed external id. A member the server already returned keeps its server role (removed then
+   * re-added, or loaded by a page while it was typed); an unknown one starts as MEMBER.
+   */
   protected addMemberFromInput(): void {
     const externalId = this.memberInputValue().trim()
     if (!externalId) return
@@ -322,7 +305,7 @@ export class UserGroupFormComponent implements OnInit {
       {
         externalId,
         label: externalId,
-        role: this.baseline().get(item.id) ?? UserGroupMemberRoleEnum.MEMBER,
+        role: this.baseline().get(externalId) ?? UserGroupMemberRoleEnum.MEMBER,
       },
     ])
     this.memberInputValue.set('')
