@@ -9,11 +9,21 @@ AI agents can now do real work on existing projects, but only when they have the
 supervision they need. Coday gives them that. It treats agents as tool users working under light supervision, not
 as extensions of manual work.
 
+## What we build
+
+- **AgentOS** is the backend. It runs agents for many users and many projects at once, with their rights, their
+  configuration and their history, and it stays just as usable by one person on their own machine.
+- **Coday** is the simple, self-contained wrapper of AgentOS. One command installs, starts and opens it, with nothing
+  to set up beforehand. It adds no capability of its own: what agents can do lives in AgentOS.
+
 ## Our approach
 
-- **Ride the models.** Models improve faster than any framework. Coday stays a thin layer that gives them context
-  and tools, so each new model makes Coday better without rework.
-- **Context over control.** We give agents knowledge, tools and goals rather than scripted procedures.
+- **Ride the models.** Models improve faster than any framework. We stay a thin layer that gives them context and
+  tools, so each new model makes Coday better without rework.
+- **Autonomy within guardrails.** We aim for agents that work on their own: we give them knowledge, tools and goals
+  rather than scripted procedures. Their autonomy is bounded and observable: permissions, limits and confirmations
+  frame what they may do, and a human can always see, stop or correct them. A capability becomes autonomous only once
+  its guardrails exist.
 - **Small composable pieces.** Agents, tools, integrations and plugins are small and focused, with clear boundaries.
   Capabilities come from combining them, not from bigger components.
 - **Plain files and open standards.** Configuration and knowledge live in readable files (YAML, Markdown) and open
@@ -29,7 +39,9 @@ When two good things conflict, we choose in this order:
 | simple and explicit | clever and generic | it takes more lines |
 | one way to do a thing | several options | some users want choices |
 | a capability the model can use | logic coded in the framework | code feels more predictable |
-| the target platform (AgentOS) | quick wins in the prototype (Express) | it is slower today |
+| a capability in AgentOS | logic in the Coday wrapper | the wrapper would be quicker to change |
+| one model for one user and for many | a local-only shortcut | local use needs a little more setup in the code |
+| guardrails first, then autonomy | autonomy first, guardrails later | agents wait longer for new powers |
 | a reversible decision now | a perfect design later | we may redo it |
 
 ## Non-goals
