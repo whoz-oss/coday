@@ -62,6 +62,13 @@ class Neo4jSchemaInitializer(
             ).run()
         logger.info { "[Neo4jSchemaInitializer] Index user_externalId_text_index created" }
 
+        // Not unique: a duplicated email must stay representable, the chat bridge refuses to guess between users.
+        neo4jClient
+            .query(
+                "CREATE INDEX user_email IF NOT EXISTS FOR (u:User) ON (u.email)",
+            ).run()
+        logger.info { "[Neo4jSchemaInitializer] Index user_email created" }
+
         // Index on MessageEvent.caseId
         // queries to sort conversations by last-message date without scanning all events.
         neo4jClient

@@ -34,6 +34,13 @@ interface UserRepository : EntityRepository<User, String> {
     fun countMatching(filters: UsersListFilters): Long
 
     /**
+     * Non-removed users whose email equals [email], normalised like the stored ones (trimmed, lower-cased); at most 2,
+     * enough to tell a unique match from an ambiguous one. A blank [email] matches nobody. Emails are stored trimmed and
+     * lower-cased on create and update: a user stored earlier with another casing is found only once saved again.
+     */
+    fun findActiveByEmail(email: String): List<User>
+
+    /**
      * Count the total number of non-removed users in the system.
      *
      * @return The number of active (non-removed) users
