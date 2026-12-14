@@ -456,8 +456,8 @@ agentos:
       timestamp-header: ${AGENTOS_CHAT_BRIDGE_TIMESTAMP_HEADER:X-Lumisdata-Timestamp}
       signature-header: ${AGENTOS_CHAT_BRIDGE_SIGNATURE_HEADER:X-Lumisdata-Signature}
     # Names used in the texts written to the chat user.
-    product-name: ${AGENTOS_CHAT_BRIDGE_PRODUCT_NAME:Whoz}
-    assistant-name: ${AGENTOS_CHAT_BRIDGE_ASSISTANT_NAME:Astra}
+    product-name: ${AGENTOS_CHAT_BRIDGE_PRODUCT_NAME:Coday}
+    assistant-name: ${AGENTOS_CHAT_BRIDGE_ASSISTANT_NAME:Coday}
     # Link of a case on the web: an http(s) URL with {caseId}, optionally {namespaceId} and {namespaceExternalId}. Empty: no link.
     case-link-template: ${AGENTOS_CHAT_BRIDGE_CASE_LINK_TEMPLATE:}
   bootstrap:

@@ -52,7 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder
+import tools.jackson.databind.json.JsonMapper
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -124,6 +124,8 @@ class ChatBridgeEventProcessorUnitSpec :
                     inboundToken = "token",
                     signingSecret = "secret",
                     answerUrl = "https://bridge.example.com/product/answers",
+                    productName = "Whoz",
+                    assistantName = "Astra",
                     watchTimeoutSeconds = 4,
                 ),
             provider: UserContextProvider? = null,
@@ -857,7 +859,7 @@ class ChatBridgeEventProcessorUnitSpec :
                      "identity":{"email":"jane@acme.com","namespaceId":"99999999-9999-9999-9999-999999999999"},
                      "input":{"type":"TEXT","text":"What are my missions?","agentName":"Evil"}}
                     """.trimIndent()
-                val appObjectMapper = ObjectMapperConfiguration().jacksonObjectMapper(Jackson2ObjectMapperBuilder())
+                val appObjectMapper = ObjectMapperConfiguration().jacksonObjectMapper(JsonMapper.builder().findAndAddModules())
                 val contentSlot = slot<List<MessageContent>>()
 
                 f.processor.process(appObjectMapper.readValue(hostile, ChatBridgeEvent::class.java))

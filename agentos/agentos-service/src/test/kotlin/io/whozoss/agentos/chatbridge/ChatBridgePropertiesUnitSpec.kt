@@ -99,9 +99,9 @@ class ChatBridgePropertiesUnitSpec :
             configured.copy(signature = ChatBridgeProperties.SignatureScheme("v1", "HmacSHA512", "X-A", "X-B")).requireConfigured()
         }
 
-        "the product and assistant names default to Whoz and Astra and cannot be blank" {
-            ChatBridgeProperties().productName shouldBe "Whoz"
-            ChatBridgeProperties().assistantName shouldBe "Astra"
+        "the product and assistant names default to Coday and cannot be blank" {
+            ChatBridgeProperties().productName shouldBe "Coday"
+            ChatBridgeProperties().assistantName shouldBe "Coday"
             shouldThrow<IllegalStateException> { configured.copy(productName = " ").requireConfigured() }.message shouldContain "product-name is blank"
             shouldThrow<IllegalStateException> { configured.copy(assistantName = "").requireConfigured() }.message shouldContain "assistant-name is blank"
         }

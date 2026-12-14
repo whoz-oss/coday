@@ -362,6 +362,21 @@ class ChatBridgeOutcomeUnitSpec :
                 .forEach { (it.contains("Whoz") || it.contains("Astra")) shouldBe false }
         }
 
+        "equal product and assistant names are not repeated, different names keep both" {
+            val same = ChatBridgeTexts(product = "Coday", assistant = "Coday")
+
+            same.accountNotFound shouldBe
+                "I couldn't find a Coday user matching your email address. Open Coday once, or contact your Coday administrator."
+            same.continueOnWeb shouldBe "Coday needs your answer to continue. You'll find this conversation in Coday."
+            same.error shouldBe "Coday couldn't process your request. Please try again, or find the conversation in Coday."
+            same.stillRunning shouldBe "Coday is still working on your request. You'll find the answer in Coday."
+            same.costLimit shouldBe
+                "Coday paused this request: it reached its cost limit. " +
+                "You can continue it in Coday, or send a new message to start a new conversation."
+            texts.accountNotFound.contains("Open Astra in Whoz once") shouldBe true
+            texts.continueOnWeb.endsWith("in Astra on Whoz.") shouldBe true
+        }
+
         "a text written by the agent is never altered, whatever it contains" {
             val custom = ChatBridgeTexts(product = "Acme", assistant = "Max")
             val written = "Whoz and Astra say {product} {assistant} \$1"

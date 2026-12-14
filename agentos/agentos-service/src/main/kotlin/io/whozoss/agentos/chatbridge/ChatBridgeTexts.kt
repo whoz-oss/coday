@@ -5,21 +5,25 @@ package io.whozoss.agentos.chatbridge
  * the sentences are built, never over a final text, so that a text written by the agent is never altered.
  *
  * [accountNotFound], [accessDenied], [continueOnWeb] and [error] are the wording of WZ-36398 (with "user" for
- * "account"): do not reword them. The others are derived and may be replaced.
+ * "account"): do not reword them. The others are derived and may be replaced. When [product] and [assistant] are equal,
+ * the repeated name is dropped ("Open Coday once", not "Open Coday in Coday once").
  */
 class ChatBridgeTexts(
     product: String,
     assistant: String,
 ) {
+    private val inProduct = if (product == assistant) "" else " in $product"
+    private val onProduct = if (product == assistant) "" else " on $product"
+
     val accountNotFound =
-        "I couldn't find a $product user matching your email address. Open $assistant in $product once, or contact your $product administrator."
+        "I couldn't find a $product user matching your email address. Open $assistant$inProduct once, or contact your $product administrator."
 
     val accessDenied = "You don't have access to $assistant in this $product workspace. Please contact your $product administrator."
 
     /** Posted after the text of a question, separated by a blank line. */
-    val continueOnWeb = "$assistant needs your answer to continue. You'll find this conversation in $assistant on $product."
+    val continueOnWeb = "$assistant needs your answer to continue. You'll find this conversation in $assistant$onProduct."
 
-    val error = "$assistant couldn't process your request. Please try again, or find the conversation in $assistant on $product."
+    val error = "$assistant couldn't process your request. Please try again, or find the conversation in $assistant$onProduct."
 
     val bridgeMisconfigured = "This chat integration is not configured correctly. Please contact your $product administrator."
 
@@ -27,12 +31,12 @@ class ChatBridgeTexts(
     val noAgent = "No $assistant agent is available for you in this $product workspace yet. Please contact your $product administrator."
 
     /** Derived. Not [error]: "Please try again" would start a second case while the first still runs. */
-    val stillRunning = "$assistant is still working on your request. You'll find the answer in $assistant on $product."
+    val stillRunning = "$assistant is still working on your request. You'll find the answer in $assistant$onProduct."
 
     /** Derived. A new message starts a new case, hence the offer. */
     val costLimit =
         "$assistant paused this request: it reached its cost limit. " +
-            "You can continue it in $assistant on $product, or send a new message to start a new conversation."
+            "You can continue it in $assistant$onProduct, or send a new message to start a new conversation."
 
     /** Derived. Said when the assistant waits for a confirmation and wrote no text. */
     val confirmationFallback = "$assistant needs your confirmation to continue."

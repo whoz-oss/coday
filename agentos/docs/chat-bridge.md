@@ -21,8 +21,8 @@ variables instead of the properties file described under "Run it locally from In
 | `AGENTOS_CHAT_BRIDGE_SIGNATURE_ALGORITHM` | | HMAC algorithm: `HmacSHA256` (default), `HmacSHA384` or `HmacSHA512`. Weaker digests are refused |
 | `AGENTOS_CHAT_BRIDGE_TIMESTAMP_HEADER` | | Name of the timestamp header, default `X-Lumisdata-Timestamp`. Also the name sent on answers |
 | `AGENTOS_CHAT_BRIDGE_SIGNATURE_HEADER` | | Name of the signature header, default `X-Lumisdata-Signature`. Must differ from the timestamp header and not be `Authorization` |
-| `AGENTOS_CHAT_BRIDGE_PRODUCT_NAME` | | Name of the product in the texts AgentOS writes to the chat. Default `Whoz`, not blank |
-| `AGENTOS_CHAT_BRIDGE_ASSISTANT_NAME` | | Name of the assistant in those texts. Default `Astra`, not blank |
+| `AGENTOS_CHAT_BRIDGE_PRODUCT_NAME` | | Name of the product in the texts AgentOS writes to the chat. Default `Coday`, not blank |
+| `AGENTOS_CHAT_BRIDGE_ASSISTANT_NAME` | | Name of the assistant in those texts. Default `Coday`, not blank |
 | `AGENTOS_CHAT_BRIDGE_CASE_LINK_TEMPLATE` | | Link of a case on the web. Empty (default): no link is ever added. Otherwise an `http(s)` URL that contains `{caseId}`; `{namespaceId}` and `{namespaceExternalId}` are optional and replaced when present. Answers that point to the web carry it on its own line. Example: `https://app.example.com/agentos/home?ns={namespaceId}&case={caseId}` |
 
 `answer-url` should be `https` unless both ends are on a private network: the body is signed and no secret travels in it, but the
@@ -146,7 +146,7 @@ A value may contain `=` (base64 padding): no escaping is needed.
 **Check** (restart the application from IntelliJ after creating or changing the file):
 
 - `GET /management/health` returns 200.
-- The log has `[ChatBridge] bridge enabled: ChatBridgeProperties(enabled=true, productName=Whoz, assistantName=Astra, ...)`, with the token, secret and URLs hidden.
+- The log has `[ChatBridge] bridge enabled: ChatBridgeProperties(enabled=true, productName=Coday, assistantName=Coday, ...)`, with the token, secret and URLs hidden.
 - `POST /api/integrations/chat-bridge/events` without credentials returns **401** when the bridge is enabled, **404** when it is not.
 
 **Bridge Product tab:** URL `<instance>/api/integrations/chat-bridge/events` (from the bridge container, the host is

@@ -17,8 +17,8 @@ data class ChatBridgeProperties(
     val answerUrl: String = "",
     val signature: SignatureScheme = SignatureScheme(),
     /** Names used in the texts of [ChatBridgeTexts]. */
-    val productName: String = "Whoz",
-    val assistantName: String = "Astra",
+    val productName: String = "Coday",
+    val assistantName: String = "Coday",
     /** Link of a case on the web: `{caseId}` required, `{namespaceId}` and `{namespaceExternalId}` optional. Empty: no link. */
     val caseLinkTemplate: String = "",
     /** Must stay below the 300 s after which the bridge stops waiting for an answer. */

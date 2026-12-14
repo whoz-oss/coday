@@ -7,10 +7,10 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.config.ObjectMapperConfiguration
 import org.springframework.http.MediaType
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import tools.jackson.databind.json.JsonMapper
 import java.time.Clock
 import java.time.Instant
 
@@ -33,7 +33,7 @@ class ChatBridgeControllerCustomSchemeUnitSpec :
                     ChatBridgeController(
                         properties,
                         processor,
-                        ObjectMapperConfiguration().jacksonObjectMapper(Jackson2ObjectMapperBuilder()),
+                        ObjectMapperConfiguration().jacksonObjectMapper(JsonMapper.builder().findAndAddModules()),
                         Clock.systemUTC(),
                     ),
                 ).build()

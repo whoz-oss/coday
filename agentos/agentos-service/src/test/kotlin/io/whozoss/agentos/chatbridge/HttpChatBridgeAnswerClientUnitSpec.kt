@@ -1,11 +1,11 @@
 package io.whozoss.agentos.chatbridge
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.sun.net.httpserver.HttpServer
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.config.ObjectMapperConfiguration
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.json.JsonMapper
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -21,7 +21,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class HttpChatBridgeAnswerClientUnitSpec :
     StringSpec({
         val secret = "client-test-signing-secret-0123456789"
-        val objectMapper: ObjectMapper = ObjectMapperConfiguration().jacksonObjectMapper(Jackson2ObjectMapperBuilder())
+        val objectMapper: ObjectMapper = ObjectMapperConfiguration().jacksonObjectMapper(JsonMapper.builder().findAndAddModules())
         val fixedNow = Instant.parse("2026-01-01T09:00:00Z")
         val clock = Clock.fixed(fixedNow, ZoneOffset.UTC)
 
