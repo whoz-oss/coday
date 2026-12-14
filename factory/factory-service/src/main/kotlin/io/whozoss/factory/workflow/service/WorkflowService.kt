@@ -220,11 +220,11 @@ class WorkflowService(
 
     @Transactional(readOnly = true)
     fun listDefinitions(scope: TenantScope, includeDeprecated: Boolean = false): Map<String, Any?> =
-        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { definitionJson(it) })
+        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { it.toDefinitionJson() })
 
     @Transactional(readOnly = true)
     fun getDefinition(scope: TenantScope, workflowType: String, version: String): Map<String, Any?>? =
-        repository.findDefinition(scope, workflowType, version)?.let { definitionJson(it) }
+        repository.findDefinition(scope, workflowType, version)?.toDefinitionJson()
 
     @Transactional
     fun registerDefinition(scope: OrganizationScope, record: WorkflowDefinitionRecord) {
@@ -240,25 +240,14 @@ class WorkflowService(
 
     @Transactional(readOnly = true)
     fun listDefinitions(scope: OrganizationScope, includeDeprecated: Boolean = false): Map<String, Any?> =
-        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { definitionJson(it) })
+        mapOf("items" to visibleDefinitions(repository.listDefinitions(scope), includeDeprecated).map { it.toDefinitionJson() })
 
     @Transactional(readOnly = true)
     fun getDefinition(scope: OrganizationScope, workflowType: String, version: String): Map<String, Any?>? =
-        repository.findDefinition(scope, workflowType, version)?.let { definitionJson(it) }
+        repository.findDefinition(scope, workflowType, version)?.toDefinitionJson()
 
     private fun visibleDefinitions(records: List<WorkflowDefinitionRecord>, includeDeprecated: Boolean): List<WorkflowDefinitionRecord> =
         if (includeDeprecated) records else records.filter { it.status == WorkflowDefinitionStatuses.ACTIVE }
-
-    private fun definitionJson(record: WorkflowDefinitionRecord): Map<String, Any?> = buildMap {
-        put("workflowType", record.workflowType)
-        put("version", record.version)
-        put("definitionHash", record.definitionHash)
-        put("definition", record.definition)
-        put("legacyContracts", record.toPolicyDefinition().steps.filter { it.contract == null }
-            .associate { it.id to LegacyStepContract.metadata(it) })
-        put("status", record.status)
-        record.deprecatedAt?.let { put("deprecatedAt", it.toString()) }
-    }
 
     // ------------------------------------------------------------------
     // Projections (declarative store + governed instances)
@@ -3524,6 +3513,18 @@ internal fun parentRunIdOf(instance: WorkflowInstanceRecord): String? {
     (instance.instance["runId"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
     val relations = instance.instance["relations"] as? Map<*, *>
     return (relations?.get("runId") as? String)?.takeIf { it.isNotBlank() }
+}
+
+/** The public JSON view of a definition, shared by the registry reads and the repository-aware catalog. */
+internal fun WorkflowDefinitionRecord.toDefinitionJson(): Map<String, Any?> = buildMap {
+    put("workflowType", workflowType)
+    put("version", version)
+    put("definitionHash", definitionHash)
+    put("definition", definition)
+    put("legacyContracts", toPolicyDefinition().steps.filter { it.contract == null }
+        .associate { it.id to LegacyStepContract.metadata(it) })
+    put("status", status)
+    deprecatedAt?.let { put("deprecatedAt", it.toString()) }
 }
 
 /** Parses a persisted definition into its policy projection. */
