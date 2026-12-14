@@ -741,7 +741,7 @@ export class WorkflowStepEditorState {
     this.error.set(null)
   }
 
-  load(type: string, version: string): void {
+  load(type: string, version: string, namespaceId?: string): void {
     if (!type || !version) {
       this.error.set('Missing route parameters (type or version).')
       return
@@ -749,23 +749,24 @@ export class WorkflowStepEditorState {
     this.loading.set(true)
     this.saved.set(null)
     this.error.set(null)
-    this.api
-      .getWorkflowDefinition(type, version)
-      .pipe(finalize(() => this.loading.set(false)))
-      .subscribe({
-        next: (definition) => {
-          this.baseline = definition
-          this.definition.set(definition)
-          this.creating.set(false)
-          this.editing.set(false)
-          this.drafts.set({})
-          this.structureDirty.set(false)
-          this.selectedId.set(definition.steps?.[0]?.id ?? null)
-          this.targetVersion.set('')
-          this.newCodeStepIds.set(new Set())
-        },
-        error: (error: FactoryApiError) => this.error.set(error.message || 'Unable to load workflow definition.'),
-      })
+    // Without a destination the call keeps its historical two-argument shape.
+    const request = namespaceId
+      ? this.api.getWorkflowDefinition(type, version, namespaceId)
+      : this.api.getWorkflowDefinition(type, version)
+    request.pipe(finalize(() => this.loading.set(false))).subscribe({
+      next: (definition) => {
+        this.baseline = definition
+        this.definition.set(definition)
+        this.creating.set(false)
+        this.editing.set(false)
+        this.drafts.set({})
+        this.structureDirty.set(false)
+        this.selectedId.set(definition.steps?.[0]?.id ?? null)
+        this.targetVersion.set('')
+        this.newCodeStepIds.set(new Set())
+      },
+      error: (error: FactoryApiError) => this.error.set(error.message || 'Unable to load workflow definition.'),
+    })
   }
 
   select(id: string): void {
@@ -843,8 +844,9 @@ export class WorkflowStepEditorState {
         return authored
       }),
     }
-    // Registry status is read-only metadata: it must never reach the authored payload (the backend rejects it).
+    // Registry status and provenance are read-only metadata: they must never reach the authored payload (the backend rejects them).
     delete definition.registryStatus
+    delete definition.registrySources
     this.saving.set(true)
     this.error.set(null)
     this.api
@@ -862,6 +864,8 @@ export class WorkflowStepEditorState {
             version: record.version ?? definition.version,
             // A newly saved version is always active, even when the edited one was archived.
             registryStatus: 'ACTIVE' as const,
+            // The saved version lives in the registry only (a repository file is never written by Factory).
+            registrySources: ['REGISTRY' as const],
           }
           this.baseline = savedDefinition
           this.definition.set(savedDefinition)

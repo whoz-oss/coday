@@ -33,6 +33,16 @@ export const LEGACY_TICKET_INPUT: WorkflowInputDefinition = {
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 
+/** Where a definition comes from, as shown to the user. An absent `sources` is the registry (older backend). */
+export type ProvenanceLabel = 'Registry' | 'Repo' | 'Registry + Repo'
+
+export function provenanceLabel(sources?: readonly string[] | null): ProvenanceLabel {
+  const registry = !sources?.length || sources.includes('REGISTRY')
+  const repo = !!sources?.includes('REPO')
+  if (registry && repo) return 'Registry + Repo'
+  return repo ? 'Repo' : 'Registry'
+}
+
 /** Numeric `MAJOR.MINOR.PATCH` comparison (`1.10.0` > `1.9.0`); an invalid version sorts last. */
 export function compareSemver(left: string | undefined, right: string | undefined): number {
   const a = SEMVER.exec(left ?? '')

@@ -91,12 +91,33 @@ export interface FactoryGitHubSettings {
   checkedAt?: string | null
 }
 
-/** One registered workflow definition. */
+/** Where a workflow definition lives: the organization registry and/or the repository of a destination. */
+export type WorkflowDefinitionSource = 'REGISTRY' | 'REPO'
+
+/**
+ * One workflow definition of the catalog (registry and/or repository files).
+ *
+ * The provenance fields are additive: an older backend omits them, which reads as a registry-only, launchable,
+ * conflict-free definition.
+ */
 export interface WorkflowDefinition {
   workflowType?: string
   version?: string
   definitionHash?: string
   status?: WorkflowDefinitionStatus
+  /** Absent means `['REGISTRY']`. */
+  sources?: WorkflowDefinitionSource[]
+  /** Path relative to the destination config directory; `null` or absent when not in a repository. */
+  repoPath?: string | null
+  /** Destinations whose repository holds this exact content. */
+  namespaceIds?: string[]
+  /** Registry and repository hold different content for this type and version. Absent means no conflict. */
+  conflict?: boolean
+  /** On a conflict, the hash of the repository file (`definitionHash` is the registry one). */
+  repoDefinitionHash?: string | null
+  /** Absent means launchable. */
+  launchable?: boolean
+  blockedReason?: string | null
   /** Full authored definition, carried by the list endpoint; its optional `inputs` drive the launch form. */
   definition?: FullWorkflowDefinition
   [key: string]: unknown
@@ -180,6 +201,11 @@ export interface FullWorkflowDefinition {
    * stripped before any save. Absent means the definition is active.
    */
   registryStatus?: WorkflowDefinitionStatus
+  /**
+   * Read-only provenance attached from the backend wrapper (`sources`). Never part of an authored payload, so it is
+   * stripped before any save. Absent means the definition comes from the registry.
+   */
+  registrySources?: WorkflowDefinitionSource[]
   [key: string]: unknown
 }
 
@@ -215,6 +241,55 @@ export function extractNamespaceOptions(payload: unknown): NamespaceOption[] {
     options.set(id, { id, name })
   }
   return Array.from(options.values()).sort((left, right) => left.name.localeCompare(right.name))
+}
+
+/** A catalog problem of one repository file (invalid JSON, invalid definition, unreadable repository…). */
+export interface WorkflowDefinitionDiagnostic {
+  namespaceId: string | null
+  path: string | null
+  code: string
+  message: string
+}
+
+function recordOf(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+}
+
+/**
+ * Diagnostics of a workflow-definition list payload (`{ items, diagnostics }`, possibly still wrapped in a `data`
+ * envelope). Absent or malformed entries yield `[]`; nothing is fabricated.
+ */
+export function extractWorkflowDefinitionDiagnostics(payload: unknown): WorkflowDefinitionDiagnostic[] {
+  const object = recordOf(payload)
+  const nested = recordOf(object['data'])
+  const raw = Array.isArray(object['diagnostics'])
+    ? object['diagnostics']
+    : Array.isArray(nested['diagnostics'])
+      ? nested['diagnostics']
+      : []
+  return raw.flatMap((item: unknown): WorkflowDefinitionDiagnostic[] => {
+    const entry = recordOf(item)
+    const code = entry['code']
+    if (typeof code !== 'string' || !code.trim()) return []
+    const namespaceId = entry['namespaceId']
+    const path = entry['path']
+    const message = entry['message']
+    return [
+      {
+        namespaceId: typeof namespaceId === 'string' ? namespaceId : null,
+        path: typeof path === 'string' ? path : null,
+        code,
+        message: typeof message === 'string' ? message : '',
+      },
+    ]
+  })
+}
+
+/** Keeps the known sources of a backend `sources` value; `undefined` when absent or empty. */
+function normalizeSources(value: unknown): WorkflowDefinitionSource[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const sources = value.filter((item): item is WorkflowDefinitionSource => item === 'REGISTRY' || item === 'REPO')
+  return sources.length > 0 ? sources : undefined
 }
 
 /** Bounded caller-owned input of the canonical create-run use case. */
@@ -1139,14 +1214,17 @@ function normalizeFullWorkflowDefinition(payload: unknown): FullWorkflowDefiniti
       definition: FullWorkflowDefinition
       legacyContracts?: Record<string, LegacyContract>
       status?: unknown
+      sources?: unknown
     }
     const definition = response.definition
     if (typeof definition !== 'object' || definition === null || Array.isArray(definition)) return {}
     const registryStatus =
       response.status === 'ACTIVE' || response.status === 'DEPRECATED' ? response.status : undefined
+    const registrySources = normalizeSources(response.sources)
     return {
       ...definition,
       ...(registryStatus ? { registryStatus } : {}),
+      ...(registrySources ? { registrySources } : {}),
       steps: Array.isArray(definition.steps)
         ? definition.steps.map((step) => {
             const legacyContract = response.legacyContracts?.[step.id]

@@ -1,6 +1,12 @@
 import { Injectable, inject, signal } from '@angular/core'
 import { Observable, catchError, finalize, map, throwError } from 'rxjs'
-import { FactoryApiError, FactoryApiService, WorkflowDefinition } from './factory-api.service'
+import {
+  FactoryApiError,
+  FactoryApiService,
+  WorkflowDefinition,
+  WorkflowDefinitionDiagnostic,
+  extractWorkflowDefinitionDiagnostics,
+} from './factory-api.service'
 
 /** Normalize supported registry payload envelopes without fabricating entries. */
 export function extractWorkflowDefinitions(payload: unknown): WorkflowDefinition[] {
@@ -15,12 +21,14 @@ export function extractWorkflowDefinitions(payload: unknown): WorkflowDefinition
   return Array.isArray(nested.items) ? (nested.items as WorkflowDefinition[]) : []
 }
 
-/** Page-scoped coordination for the workflow-definition registry. */
+/** Page-scoped coordination for the workflow catalog (registry + repository files). */
 @Injectable()
 export class WorkflowDefinitionsStateService {
   private readonly api = inject(FactoryApiService)
 
   readonly definitions = signal<WorkflowDefinition[]>([])
+  /** Problems found in the repository files of the viewed destination(s); empty when the backend sends none. */
+  readonly diagnostics = signal<WorkflowDefinitionDiagnostic[]>([])
   readonly loading = signal(false)
   readonly error = signal<FactoryApiError | null>(null)
   readonly uploading = signal(false)
@@ -28,19 +36,35 @@ export class WorkflowDefinitionsStateService {
   /** When true, archived (`DEPRECATED`) definitions are listed too. Hidden by default. */
   readonly showArchived = signal(false)
 
-  load(): void {
+  /** Destination of the catalog being viewed; `null` is the global view. */
+  private namespaceId: string | null = null
+  /** Identifies the latest request: an older, slower response must never overwrite a newer one. */
+  private request = 0
+
+  /**
+   * Loads the catalog of a destination (its registry and repository files), or the global view when `null`. Without
+   * argument, reloads the last viewed destination.
+   */
+  load(namespaceId: string | null = this.namespaceId): void {
+    this.namespaceId = namespaceId
+    const request = ++this.request
     this.loading.set(true)
     this.error.set(null)
-    this.api
-      .getWorkflowDefinitions(undefined, this.showArchived())
-      .pipe(finalize(() => this.loading.set(false)))
-      .subscribe({
-        next: (payload) => this.definitions.set(extractWorkflowDefinitions(payload)),
-        error: (error: FactoryApiError) => {
-          this.definitions.set([])
-          this.error.set(error)
-        },
-      })
+    this.api.getWorkflowDefinitions(namespaceId ?? undefined, this.showArchived()).subscribe({
+      next: (payload) => {
+        if (request !== this.request) return
+        this.definitions.set(extractWorkflowDefinitions(payload))
+        this.diagnostics.set(extractWorkflowDefinitionDiagnostics(payload))
+        this.loading.set(false)
+      },
+      error: (error: FactoryApiError) => {
+        if (request !== this.request) return
+        this.definitions.set([])
+        this.diagnostics.set([])
+        this.error.set(error)
+        this.loading.set(false)
+      },
+    })
   }
 
   /** Shows or hides archived definitions, then reloads the list from the backend. */
