@@ -191,7 +191,8 @@ async function ensureModels(deps: ApplyDeps, catalogue: CatalogueProvider, provi
         match.priority !== priority ||
         !samePricing(match.pricing, body.pricing))
     ) {
-      await deps.client.updateModel(match.id, body)
+      // A PUT clears an omitted `api`: keep the one an administrator chose.
+      await deps.client.updateModel(match.id, { ...body, api: match.api })
     }
   }
 
