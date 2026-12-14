@@ -7,12 +7,14 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { ModelApi } from './model-api'
 import { ModelPricing } from './model-pricing'
 import { ReasoningEffort } from './reasoning-effort'
 
 export interface AiModel {
   aiProviderId: string
   alias?: string
+  api?: ModelApi
   apiModelName: string
   contextWindow?: number
   description?: string
