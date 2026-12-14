@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, effect, inject, signal } from '@angular/core'
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  OnInit,
+  Signal,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { catchError, of } from 'rxjs'
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms'
@@ -9,10 +19,12 @@ import {
   AiProviderControllerService,
   AiModel,
   AiModelControllerService,
+  ModelApi,
   ModelPricing,
   ReasoningEffort,
 } from '@whoz-oss/agentos-api-client'
 import { DS_PAGE_KIT } from '@whoz-oss/design-system'
+import { MODEL_API_LABELS } from '../../services/chat-model.utils'
 import { SCREAMING_CASE_NAME_HINT, screamingCaseNameValidator } from '../_shared/naming.validators'
 
 /**
@@ -103,6 +115,7 @@ export class AiModelFormComponent implements OnInit {
     temperature: new FormControl<number | null>(null),
     contextWindow: new FormControl<number | null>(null),
     maxCompletionTokens: new FormControl<number | null>(null),
+    api: new FormControl<ModelApi | null>(null),
     reasoningEffort: new FormControl<ReasoningEffort | null>(null),
     supportsAdvancedExecution: new FormControl<boolean>(false, { nonNullable: true }),
     pricing: new FormGroup({
@@ -145,6 +158,10 @@ export class AiModelFormComponent implements OnInit {
     return this.form.controls.maxCompletionTokens
   }
 
+  protected get apiControl() {
+    return this.form.controls.api
+  }
+
   protected get reasoningEffortControl() {
     return this.form.controls.reasoningEffort
   }
@@ -157,6 +174,9 @@ export class AiModelFormComponent implements OnInit {
     return this.form.controls.pricing
   }
 
+  /** APIs offered in the select; the empty option (null) is Auto, where the server picks one. */
+  protected readonly apiOptions = Object.values(ModelApi).map((value) => ({ value, label: MODEL_API_LABELS[value] }))
+
   /** Effort levels offered in the select; the empty option (null) keeps the provider default. */
   protected readonly reasoningEffortOptions = Object.values(ReasoningEffort)
 
@@ -164,13 +184,28 @@ export class AiModelFormComponent implements OnInit {
     initialValue: this.form.controls.aiProviderId.value,
   })
 
+  /** API type of the selected provider; undefined while none is selected or loaded. */
+  private readonly selectedApiType = computed(
+    () => this.providers().find((p) => p.id === this.selectedProviderId())?.apiType
+  )
+
+  /** True when the selected provider has a single API (the backend rejects a choice): the select is cleared and disabled. */
+  protected readonly apiUnsupported = computed(() => {
+    const apiType = this.selectedApiType()
+    return apiType !== undefined && apiType !== AiProviderApiTypeEnum.OpenAI
+  })
+
   /**
    * True when the selected provider cannot take a reasoning effort yet (the backend rule is
    * `AiApiType.supportsReasoningEffort`): the select is cleared and disabled.
    */
   protected readonly reasoningEffortUnsupported = computed(() => {
-    const apiType = this.providers().find((p) => p.id === this.selectedProviderId())?.apiType
+    const apiType = this.selectedApiType()
     return apiType !== undefined && NO_REASONING_EFFORT_API_TYPES.includes(apiType)
+  })
+
+  protected readonly apiValue = toSignal(this.form.controls.api.valueChanges, {
+    initialValue: this.form.controls.api.value,
   })
 
   private readonly temperatureValue = toSignal(this.form.controls.temperature.valueChanges, {
@@ -206,12 +241,17 @@ export class AiModelFormComponent implements OnInit {
   private existingModel: AiModel | null = null
 
   constructor() {
+    this.clearAndDisableWhile(this.apiUnsupported, this.apiControl)
+    this.clearAndDisableWhile(this.reasoningEffortUnsupported, this.reasoningEffortControl)
+  }
+
+  private clearAndDisableWhile(unsupported: Signal<boolean>, control: FormControl): void {
     effect(() => {
-      if (this.reasoningEffortUnsupported()) {
-        this.reasoningEffortControl.setValue(null)
-        this.reasoningEffortControl.disable()
+      if (unsupported()) {
+        control.setValue(null)
+        control.disable()
       } else {
-        this.reasoningEffortControl.enable()
+        control.enable()
       }
     })
   }
@@ -243,6 +283,7 @@ export class AiModelFormComponent implements OnInit {
           this.temperatureControl.setValue(model.temperature ?? null)
           this.contextWindowControl.setValue(model.contextWindow ?? null)
           this.maxCompletionTokensControl.setValue(model.maxCompletionTokens ?? null)
+          this.apiControl.setValue(model.api ?? null)
           this.reasoningEffortControl.setValue(model.reasoningEffort ?? null)
           this.supportsAdvancedExecutionControl.setValue(model.supportsAdvancedExecution ?? false)
           this.pricingGroup.setValue({
@@ -298,6 +339,8 @@ export class AiModelFormComponent implements OnInit {
       temperature: raw.temperature ?? undefined,
       contextWindow: raw.contextWindow ?? undefined,
       maxCompletionTokens: raw.maxCompletionTokens ?? undefined,
+      // Omitted when Auto: the backend then clears the stored one.
+      api: raw.api ?? undefined,
       reasoningEffort: raw.reasoningEffort ?? undefined,
       supportsAdvancedExecution: raw.supportsAdvancedExecution,
       pricing,

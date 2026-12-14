@@ -116,6 +116,26 @@
         />
       </ds-form-field>
 
+      <ds-form-field label="API" controlId="model-api">
+        <select dsControl id="model-api" [formControl]="apiControl">
+          <option [ngValue]="null">Auto</option>
+          @for (option of apiOptions; track option.value) {
+            <option [ngValue]="option.value">{{ option.label }}</option>
+          }
+        </select>
+        @if (apiUnsupported()) {
+          <p class="ds-hint">Only providers of type OpenAI offer a choice of API.</p>
+        } @else {
+          <p class="ds-hint">
+            Auto uses Responses for Requesty and OpenAI, and Chat completions for any other server. Claude models via
+            Requesty use Chat completions for now.
+          </p>
+        }
+        @if (apiValue()) {
+          <p class="ds-hint ds-hint--warning">Check that your provider supports this API for this model.</p>
+        }
+      </ds-form-field>
+
       <ds-form-field label="Reasoning effort" controlId="model-reasoning-effort">
         <select dsControl id="model-reasoning-effort" [formControl]="reasoningEffortControl">
           <option [ngValue]="null">Provider default</option>

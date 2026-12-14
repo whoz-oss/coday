@@ -7,6 +7,9 @@
       @if (model().reasoningEffort; as effort) {
         <span>effort: {{ effort.toLowerCase() }}</span>
       }
+      @if (model().api; as api) {
+        <span>API: {{ apiLabels[api] }}</span>
+      }
     </span>
   </div>
 
