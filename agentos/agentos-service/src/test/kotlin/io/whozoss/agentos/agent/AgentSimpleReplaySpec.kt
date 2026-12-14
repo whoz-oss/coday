@@ -18,6 +18,7 @@ import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
+import io.whozoss.agentos.sdk.caseEvent.TextChunkEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -162,6 +163,9 @@ class AgentSimpleReplaySpec :
 
         fun replayAgent() = agent(CopyOnWriteArrayList()) { error("no call expected") }
 
+        /** The text of the single agent message of a run. */
+        fun List<CaseEvent>.answer() = (filterIsInstance<MessageEvent>().single().content.single() as MessageContent.Text).content
+
         "the next turn starts with the exact conversation the model saw during the previous one" {
             val requests = CopyOnWriteArrayList<Prompt>()
             val firstTurn = userMessage("Run the tools")
@@ -226,15 +230,97 @@ class AgentSimpleReplaySpec :
                 continued.map(::shape) + "assistant text=A cat. calls=[]" + "user <user name=\"User\">And now?</user>"
         }
 
-        "the stored final message still holds the whole streamed text" {
+        "the stored final message and the streamed chunks keep the texts of the model responses a paragraph apart" {
             val requests = CopyOnWriteArrayList<Prompt>()
             val run =
                 agent(requests) { index ->
                     if (index == 0) response("Let me look.", call("toolu_a", "{}")) else response("Done.")
                 }.run(listOf(userMessage("Run the tools"))) { true }.toList()
 
-            val message = run.filterIsInstance<MessageEvent>().single()
-            (message.content.single() as MessageContent.Text).content shouldBe "Let me look.Done."
+            run.answer() shouldBe "Let me look.\n\nDone."
+            // The live text is the stored one: the separator is part of the first chunk after the tool call.
+            run.filterIsInstance<TextChunkEvent>().map { it.chunk } shouldBe listOf("Let me look.", "\n\nDone.")
+        }
+
+        "no separator is added after a text that already ends on a line break" {
+            val run =
+                agent(CopyOnWriteArrayList()) { index ->
+                    if (index == 0) response("Let me look.\n", call("toolu_a", "{}")) else response("Done.")
+                }.run(listOf(userMessage("Run the tools"))) { true }.toList()
+
+            run.answer() shouldBe "Let me look.\nDone."
+        }
+
+        "no separator is added around a model response that wrote no text" {
+            val run =
+                agent(CopyOnWriteArrayList()) { index ->
+                    when (index) {
+                        0 -> response("", call("toolu_a", "{}"))
+                        1 -> response("Let me look.", call("toolu_b", "{}"))
+                        else -> response("Done.")
+                    }
+                }.run(listOf(userMessage("Run the tools"))) { true }.toList()
+
+            run.filterIsInstance<TextChunkEvent>().map { it.chunk } shouldBe listOf("Let me look.", "\n\nDone.")
+            run.answer() shouldBe "Let me look.\n\nDone."
+        }
+
+        "a message stored with its texts separated is replayed without the texts of the tool calls nor the separator" {
+            val events =
+                listOf(
+                    userMessage("Go"),
+                    request("r1", roundId = "round-1", roundText = "Let me look.", providerCallId = "toolu_a"),
+                    toolResponse("r1"),
+                    agentMessage("Let me look.\n\nDone."),
+                )
+
+            val replayed = replayAgent().convertEventsToMessages(events)
+
+            replayed.map(::shape) shouldBe
+                listOf(
+                    "user <user name=\"User\">Go</user>",
+                    "assistant text=Let me look. calls=[toolu_a testTool {}]",
+                    "tool [toolu_a testTool done]",
+                    "assistant text=Done. calls=[]",
+                )
+        }
+
+        "a message stored before the texts were separated is still replayed without the texts of the tool calls" {
+            val events =
+                listOf(
+                    userMessage("Go"),
+                    request("r1", roundId = "round-1", roundText = "Let me look.", providerCallId = "toolu_a"),
+                    toolResponse("r1"),
+                    agentMessage("Let me look.Done."),
+                )
+
+            val replayed = replayAgent().convertEventsToMessages(events)
+
+            replayed.last().let(::shape) shouldBe "assistant text=Done. calls=[]"
+            replayed.map(::shape).count { it.contains("Let me look.") } shouldBe 1
+        }
+
+        "an agent message made only of the separated response texts is left out" {
+            val events =
+                listOf(
+                    userMessage("Go"),
+                    request("r1", roundId = "round-1", roundText = "First.", providerCallId = "toolu_a"),
+                    toolResponse("r1"),
+                    request("r2", roundId = "round-2", roundText = "Second.", providerCallId = "toolu_b"),
+                    toolResponse("r2"),
+                    agentMessage("First.\n\nSecond."),
+                )
+
+            val replayed = replayAgent().convertEventsToMessages(events)
+
+            replayed.map(::shape) shouldBe
+                listOf(
+                    "user <user name=\"User\">Go</user>",
+                    "assistant text=First. calls=[toolu_a testTool {}]",
+                    "tool [toolu_a testTool done]",
+                    "assistant text=Second. calls=[toolu_b testTool {}]",
+                    "tool [toolu_b testTool done]",
+                )
         }
 
         "a message stored before a question is not replayed twice when the tool requests carry its text" {
@@ -411,7 +497,7 @@ class AgentSimpleReplaySpec :
                     "user <user name=\"User\">@A look it up</user>",
                     "assistant text= calls=[toolu_a testTool {\"n\":1}]",
                     "tool [toolu_a testTool done]",
-                    "user <agent name=\"A\">Let me look.Done.</agent>",
+                    "user <agent name=\"A\">Let me look.\n\nDone.</agent>",
                     "user <user name=\"User\">@B what now?</user>",
                 )
         }
@@ -473,7 +559,7 @@ class AgentSimpleReplaySpec :
                     ),
                     request("r2", roundId = "round-2", roundText = "Again.", providerCallId = "toolu_b"),
                     toolResponse("r2"),
-                    agentMessage("Again.Done."),
+                    agentMessage("Again.\n\nDone."),
                 )
 
             val replayed = replayAgent().convertEventsToMessages(events)

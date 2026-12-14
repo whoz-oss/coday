@@ -2,6 +2,7 @@ package io.whozoss.agentos.agent
 
 import org.springframework.ai.chat.messages.AssistantMessage
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Tells, for each tool callback of one run, which model response requested the call, so that the
@@ -17,6 +18,10 @@ import java.util.UUID
  * not run cannot shift the others. A call to a tool the request does not declare is matched too, as an [UnknownTool].
  * Without the response (tools executed by a manager that does
  * not expose it), [roundOf] answers null and the call is recorded as before.
+ *
+ * It also counts the calls requested so far ([callRequested], [requestedCalls]). The stream of text reads the count on
+ * each chunk: a count that grew since the previous chunk means that tools ran between the two texts, whatever the order
+ * in which the stream and the tool events are consumed.
  */
 internal class ToolCallRounds {
     /** What [roundOf] records on a tool request. */
@@ -32,6 +37,15 @@ internal class ToolCallRounds {
     private var roundId: String = ""
     private var calls: List<AssistantMessage.ToolCall> = emptyList()
     private val matched = mutableSetOf<Int>()
+    private val requested = AtomicInteger()
+
+    /** Counts a tool call of this run, to be called as soon as it is requested. */
+    fun callRequested() {
+        requested.incrementAndGet()
+    }
+
+    /** How many tool calls this run has requested so far. */
+    val requestedCalls: Int get() = requested.get()
 
     @Synchronized
     fun roundOf(

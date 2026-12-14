@@ -249,6 +249,8 @@ class AgentSimple(
                             }
 
                             else -> {
+                                // Not recorded, but still a call between two texts of the model.
+                                rounds.callRequested()
                                 withMdc(logContext) { UnknownToolCallback(toolName).call(toolInput) }
                             }
                         }
@@ -284,6 +286,7 @@ class AgentSimple(
                             shouldContinue = shouldContinue,
                             llmTurnMark = llmTurnMark,
                             llmTurnIndex = llmTurnIndex,
+                            rounds = rounds,
                         )
 
                     val interrupt = outcome.interrupt
@@ -326,7 +329,7 @@ class AgentSimple(
                     val replayLeavesPartialOut =
                         requests.isNotEmpty() &&
                             requests.all { it.roundId != null } &&
-                            requests.mapNotNull { it.roundText }.joinToString("") == partialText
+                            RoundTexts.join(requests.mapNotNull { it.roundText }) == partialText
                     runEvents +=
                         if (replayLeavesPartialOut) {
                             iterationEvents + listOfNotNull(partialMessage)
@@ -395,6 +398,12 @@ class AgentSimple(
             }
         }
 
+    /** A piece of the streamed text, with how many tool calls the run had requested when the model produced it. */
+    private class StreamedText(
+        val text: String,
+        val requestedCalls: Int,
+    )
+
     /** What one streamed call (with the Spring AI tool rounds it ran) produced. */
     private class StreamOutcome(
         /** Text streamed by the model, raw. */
@@ -447,6 +456,11 @@ class AgentSimple(
      * The text of a model response always precedes its tool calls (Spring AI runs a tool once the response is
      * complete), so the stream is read before the tool events: the chunks buffered when a tool interrupts the run are
      * all received, and emitted, before the failure that closed the stream surfaces.
+     *
+     * The texts of two model responses, with tool calls between them, are separated by [RoundTexts.SEPARATOR] in the chunks
+     * and in the outcome alike, so that the live text and the stored message are the same and readable. A tool call is
+     * known to sit between two texts when the run requested more calls than when the previous text was produced: the
+     * count is read where the text leaves the model stream, not where it is consumed, which may lag behind the tools.
      */
     private suspend fun FlowCollector<CaseEvent>.streamOnce(
         messages: List<Message>,
@@ -459,6 +473,7 @@ class AgentSimple(
         shouldContinue: () -> Boolean,
         llmTurnMark: AtomicReference<TimeSource.Monotonic.ValueTimeMark>?,
         llmTurnIndex: AtomicInteger?,
+        rounds: ToolCallRounds,
     ): StreamOutcome {
         // Collect tool events and streamed chunks concurrently. Spring AI executes a
         // tool callback while its content stream is still open; draining the callback
@@ -466,6 +481,7 @@ class AgentSimple(
         // the following LLM round) from the UI until the model eventually produced text.
         // Keeping those two sources separate makes the live activity timeline truthful.
         val contentBuilder = StringBuilder()
+        var callsAtPreviousText = rounds.requestedCalls
         var currentTurnLogged = false
         val latencyLoggingEnabled = logger.isDebugEnabled
         var maxIterationsReached: Int? = null
@@ -497,7 +513,7 @@ class AgentSimple(
                 // streamed text can safely suspend until the event flow catches up.
                 // This preserves streaming back-pressure instead of accumulating an
                 // arbitrarily large response in memory.
-                val textChunkChannel = Channel<String>(Channel.BUFFERED)
+                val textChunkChannel = Channel<StreamedText>(Channel.BUFFERED)
                 val streamJob =
                     launch {
                         try {
@@ -508,7 +524,9 @@ class AgentSimple(
                                     maxIterationsReached = it
                                 }
                                 val chunk = response.result?.output?.text
-                                if (!chunk.isNullOrEmpty()) textChunkChannel.send(chunk)
+                                if (!chunk.isNullOrEmpty()) {
+                                    textChunkChannel.send(StreamedText(chunk, rounds.requestedCalls))
+                                }
                             }
                             textChunkChannel.close()
                         } catch (e: Throwable) {
@@ -529,10 +547,18 @@ class AgentSimple(
                         // behind the text: the stream is only ready when it has something to deliver.
                         textChunkChannel.onReceiveCatching { received ->
                             received.exceptionOrNull()?.let { throw it }
-                            val chunk = received.getOrNull()
-                            if (chunk == null) {
+                            val streamed = received.getOrNull()
+                            if (streamed == null) {
                                 streamCompleted = true
                             } else {
+                                val separator =
+                                    if (streamed.requestedCalls > callsAtPreviousText) {
+                                        RoundTexts.separatorBefore(contentBuilder)
+                                    } else {
+                                        ""
+                                    }
+                                callsAtPreviousText = streamed.requestedCalls
+                                val chunk = separator + streamed.text
                                 // Log LLM thinking time once per turn on its first text chunk.
                                 if (latencyLoggingEnabled && !currentTurnLogged) {
                                     currentTurnLogged = true
@@ -619,7 +645,7 @@ class AgentSimple(
         val messages = mutableListOf<Message>()
         val pendingRequests = mutableListOf<ToolRequestEvent>()
         // Texts of the model responses replayed since the agent last spoke, which its next message repeats.
-        val roundTexts = StringBuilder()
+        val roundTexts = RoundTexts()
         val toolResponses = mutableMapOf<String, ToolResponseEvent>()
 
         // First pass: collect tool responses by ID
@@ -728,16 +754,19 @@ class AgentSimple(
      * The agent's own [message] as replayed: without the texts of the model responses replayed before it
      * ([roundTexts]), which it repeats at its start, and not at all when it is made only of them (the message
      * stored when a tool with images cut a call short). A message that does not start with them (a conversation
-     * tag stripped from the stored message) is replayed whole.
+     * tag stripped from the stored message) is replayed whole. The texts are separated in the stored message, and glued
+     * in one stored before they were: see [RoundTexts].
      */
     private fun ownMessage(
         message: AssistantMessage,
-        roundTexts: CharSequence,
+        roundTexts: RoundTexts,
     ): AssistantMessage? {
         val text = message.text.orEmpty()
-        val repeated = roundTexts.toString()
-        if (repeated.isEmpty() || !text.startsWith(repeated)) return message
-        return text.substring(repeated.length).takeIf { it.isNotEmpty() }?.let { AssistantMessage(it) }
+        val own = roundTexts.withoutRepeatedStart(text)
+        return when {
+            own == text -> message
+            else -> own.takeIf { it.isNotEmpty() }?.let { AssistantMessage(it) }
+        }
     }
 
     /**
@@ -773,7 +802,7 @@ class AgentSimple(
         pendingRequests: MutableList<ToolRequestEvent>,
         toolResponses: Map<String, ToolResponseEvent>,
         plan: ToolReplayPlan,
-        roundTexts: StringBuilder,
+        roundTexts: RoundTexts,
         replayCallId: (ToolRequestEvent) -> String,
     ) {
         if (pendingRequests.isEmpty()) return
@@ -795,7 +824,7 @@ class AgentSimple(
         if (requests.first().roundId != null && requests.first().agentId == id) {
             val text = requests.first().roundText.orEmpty()
             assistant.content(text)
-            roundTexts.append(text)
+            roundTexts.add(text)
         }
         messages.add(assistant.build())
 
@@ -904,6 +933,8 @@ class AgentSimple(
 
                 logger.trace { "[AgentSimple] agent=$name tool '${tool.name}' called with args: $toolInput" }
 
+                // Counted before the event is sent: the text of the next response must see it.
+                rounds.callRequested()
                 sendEvent(
                     ToolRequestEvent(
                         namespaceId = namespaceId,

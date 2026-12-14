@@ -411,7 +411,7 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
                     response("b"),
                     request("c", "round-2"),
                     response("c"),
-                    message(Actor(agentId.toString(), "dev", ActorRole.AGENT), "Let me look.Done."),
+                    message(Actor(agentId.toString(), "dev", ActorRole.AGENT), "Let me look.\n\nDone."),
                     message(user, "And now?"),
                 )
             recorded.forEach { repo.save(it) }

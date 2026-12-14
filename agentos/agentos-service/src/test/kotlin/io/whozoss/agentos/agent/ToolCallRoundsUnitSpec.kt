@@ -74,6 +74,16 @@ class ToolCallRoundsUnitSpec :
             ToolCallRounds().roundOf(null, "shell__run", "{}").shouldBeNull()
         }
 
+        "the requested calls are counted, whether or not the response is known" {
+            val rounds = ToolCallRounds()
+            rounds.requestedCalls shouldBe 0
+
+            rounds.callRequested()
+            rounds.callRequested()
+
+            rounds.requestedCalls shouldBe 2
+        }
+
         "the current response is the one exposed on this thread, and only while it is" {
             val response = responseOf("", call("toolu_a"))
 
