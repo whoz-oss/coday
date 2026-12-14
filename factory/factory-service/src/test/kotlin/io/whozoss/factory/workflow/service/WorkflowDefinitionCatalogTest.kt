@@ -307,6 +307,17 @@ class WorkflowDefinitionCatalogTest {
     }
 
     @Test
+    fun `a partial pin is left to the start validation`() {
+        file(dirA, definitionJson())
+        val expected = recordOf(definitionJson())
+
+        assertThat(catalog.prepareLaunch(scope, nsA, "user", "w1", "wf-x", "1.0.0", null)).isNull()
+        assertThat(catalog.prepareLaunch(scope, nsA, "user", "w1", "wf-x", null, expected.definitionHash)).isNull()
+        verify(exactly = 0) { creator.createIfAbsent(any(), any()) }
+        verify(exactly = 0) { proxy.resolveConfigPath(any(), any()) }
+    }
+
+    @Test
     fun `two active versions of a type are ambiguous without a pin`() {
         registry += recordOf(definitionJson())
         file(dirA, definitionJson(version = "2.0.0"), version = "2.0.0")

@@ -85,6 +85,9 @@ class WorkflowDefinitionCatalog(
         definitionVersion: String?,
         definitionHash: String?,
     ): Pair<String, String>? {
+        // A partial pin (exactly one of version/hash) is neither pinned nor unpinned: leave it to the start
+        // validation, which refuses it with INVALID_START_REQUEST. Nothing is read or written here.
+        if ((definitionVersion == null) != (definitionHash == null)) return null
         assertWorkflowTypeAllowed(scope, workflowType)
         // An idempotent replay keeps its pinned identity through the start logic; files are not read.
         if (repository.findInstance(scope, namespaceId, workflowId) != null) return null

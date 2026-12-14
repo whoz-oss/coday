@@ -28,7 +28,8 @@ class CodayTicketDeliveryDefinitionTest {
     fun `the file is a valid canonical definition with the expected identity`() {
         val validation = WorkflowDefinitionValidator.validate(raw)
 
-        assertThat(validation).isInstanceOf(WorkflowDefinitionValidation.Valid::class.java)
+        assertThat(validation).describedAs(validation.toString()).isInstanceOf(WorkflowDefinitionValidation.Valid::class.java)
+        assertThat((raw["title"] as String).length).isLessThanOrEqualTo(256)
         assertThat(raw["workflowType"]).isEqualTo("coday-ticket-delivery")
         assertThat(raw["version"]).isEqualTo("1.0.0")
     }

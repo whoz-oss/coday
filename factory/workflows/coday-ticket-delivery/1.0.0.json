@@ -2,7 +2,7 @@
   "schemaVersion": "1",
   "workflowType": "coday-ticket-delivery",
   "version": "1.0.0",
-  "title": "Coday ticket delivery: work/forge branch, design with frontend and/or backend routes, draft PR, Frontay and/or Sway implementation (questions return to the architect), review, ready PR on a small model, In MR Review, CI checks (red CI returns to the architect)",
+  "title": "Coday ticket delivery: work/forge branch, design with frontend and/or backend routes, draft PR, Frontay and/or Sway implementation, review, ready PR, In MR Review, CI checks (red CI, failed review or questions return to the architect)",
   "steps": [
     {
       "id": "architect-design",
