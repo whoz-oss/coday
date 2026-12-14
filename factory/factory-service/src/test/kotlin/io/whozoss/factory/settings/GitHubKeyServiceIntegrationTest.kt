@@ -186,7 +186,7 @@ class GitHubKeyServiceIntegrationTest : Neo4jDomainIntegrationTest() {
     }
 
     @Test
-    fun `the requested set is exact: workstreams removed from a key stay keyless and delete reports the impacted ones`() {
+    fun `the requested set is exact, so workstreams removed from a key stay keyless and delete reports the impacted ones`() {
         listOf("ws1", "ws2", "ws3").forEach { workstream(it) }
         val service = service()
         val a = service.create(org, "A", "tok-a", "alice")

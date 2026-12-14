@@ -118,8 +118,8 @@ class PullRequestChecksCapabilityTest {
     @Test fun `remote check uses current PR head and local git takes precedence`() {
         val proxy = io.mockk.mockk<io.whozoss.factory.proxy.AgentOsProxyClient>()
         val context = PullRequestChecksContext("ns", "root", "alice", "org", "ws")
-        val props = props()
-        val remote = PullRequestChecksCapability(props, GitHubChecksClient(props), resolver, proxy)
+        val remoteProps = props()
+        val remote = PullRequestChecksCapability(remoteProps, GitHubChecksClient(remoteProps), resolver, proxy)
         io.mockk.every { proxy.fetchNamespaceGit("ns", "alice") } returns mapOf("repositoryUrl" to "https://github.com/acme/widgets.git")
         io.mockk.every { proxy.fetchWorkspaceChanges("root", "alice") } returns mapOf("equipped" to true, "status" to "READY", "branch" to "feat/ci", "git" to mapOf("headSha" to "f".repeat(40)))
         serve(runs = listOf(run(1, "a", "completed", "success")))
@@ -135,8 +135,8 @@ class PullRequestChecksCapabilityTest {
     @Test fun `remote repository outside allow list is refused before GitHub`() {
         val proxy = io.mockk.mockk<io.whozoss.factory.proxy.AgentOsProxyClient>()
         io.mockk.every { proxy.fetchNamespaceGit("ns", "alice") } returns mapOf("repositoryUrl" to "git@github.com:other/repo.git")
-        val props = props(allowedRepositories = listOf("acme/widgets"))
-        val outcome = PullRequestChecksCapability(props, GitHubChecksClient(props), resolver, proxy).check("ci", repo, PullRequestChecksContext("ns", "root", "alice", "org", "ws"))
+        val restrictedProps = props(allowedRepositories = listOf("acme/widgets"))
+        val outcome = PullRequestChecksCapability(restrictedProps, GitHubChecksClient(restrictedProps), resolver, proxy).check("ci", repo, PullRequestChecksContext("ns", "root", "alice", "org", "ws"))
         assertThat(refusedCode(outcome)).isEqualTo("CI_REPOSITORY_NOT_ALLOWED")
         assertThat(requests).isEmpty()
     }
