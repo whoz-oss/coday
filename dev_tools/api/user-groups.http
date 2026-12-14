@@ -10,6 +10,16 @@ Content-Type: application/json
 GET {{apiBaseUrl}}/api/user-groups/{{userGroupId}}
 Content-Type: application/json
 
+### List the members of a user group, one cursor page
+POST {{apiBaseUrl}}/api/user-groups/{{userGroupId}}/members/list
+Content-Type: application/json
+
+{ "limit": 100 }
+
+### Count the members of a user group
+GET {{apiBaseUrl}}/api/user-groups/{{userGroupId}}/members/count
+Content-Type: application/json
+
 ### Edit a user group
 POST {{apiBaseUrl}}/api/user-groups/9ea63645-7ea0-4fe1-baa2-e5f0f1a0320e
 Content-Type: application/json

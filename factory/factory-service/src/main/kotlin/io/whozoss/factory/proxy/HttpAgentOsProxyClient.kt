@@ -291,6 +291,9 @@ class HttpAgentOsProxyClient(
         return parent.toString()
     }
 
+    override fun resolveConfigPath(namespaceId: String, externalUserId: String?): String? =
+        (fetchNamespace(namespaceId, externalUserId)?.get("configPath") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
     override fun resolveRunStoreRoot(namespaceId: String, externalUserId: String?): String? {
         val repoRoot = resolveRepoRoot(namespaceId, externalUserId) ?: return null
         return java.nio.file.Path.of(repoRoot, "forge", "factory-runs").toString()

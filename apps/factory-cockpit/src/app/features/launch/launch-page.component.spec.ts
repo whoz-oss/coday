@@ -88,6 +88,12 @@ describe('LaunchPageComponent', () => {
     fixture.detectChanges()
   }
 
+  /** Effects chain (destination -> catalog -> selection): one more pass lets them settle. */
+  function settle(): void {
+    fixture.detectChanges()
+    fixture.detectChanges()
+  }
+
   function inputField(host: HTMLElement, name: string): HTMLInputElement | null {
     return host.querySelector(`[data-launch-input="${name}"]`)
   }
@@ -99,7 +105,7 @@ describe('LaunchPageComponent', () => {
   })
 
   it('preselects a single workflow and shows its latest version without any hash', async () => {
-    const host = await setup(api())
+    const host = await setup(api(), NS1)
     expect(form().controls['workflowType'].value).toBe('delivery')
     const summary = host.querySelector('[data-launch-version-summary]')?.textContent ?? ''
     expect(summary).toContain('Latest version 1.0.0')
@@ -151,7 +157,7 @@ describe('LaunchPageComponent', () => {
   })
 
   it('does not offer a version control for a workflow with a single version', async () => {
-    const host = await setup(api())
+    const host = await setup(api(), NS1)
     expect(host.querySelector('[data-launch-change-version]')).toBeNull()
   })
 
@@ -162,7 +168,7 @@ describe('LaunchPageComponent', () => {
         { workflowType: 'delivery', version: '2.0.0', definitionHash: HASH_B, status: 'DEPRECATED' }
       ),
     })
-    await setup(service)
+    await setup(service, NS1)
     const definitions = (
       fixture.componentInstance as unknown as { definitions: () => Array<{ version: string }> }
     ).definitions()
@@ -183,7 +189,7 @@ describe('LaunchPageComponent', () => {
     expect(host.textContent).not.toContain(NS1)
     expect((host.querySelector('[data-launch-submit]') as HTMLButtonElement).disabled).toBe(true)
     form().controls['namespaceId'].setValue(NS1)
-    fixture.detectChanges()
+    settle()
     expect(form().valid).toBe(true)
   })
 
@@ -219,11 +225,115 @@ describe('LaunchPageComponent', () => {
 
   it('refuses a workstream not present in the loaded list', async () => {
     const service = api()
-    const host = await setup(service)
+    const host = await setup(service, NS1)
     form().controls['namespaceId'].setValue('00000000-0000-4000-8000-000000000000')
     submit()
     expect(service.createWorkflowRun).not.toHaveBeenCalled()
     expect(host.querySelector('[data-launch-error]')?.textContent).toContain('Select an available namespace')
+  })
+
+  describe('workflow catalog per destination', () => {
+    const CODAY = { workflowType: 'coday-ticket-delivery', version: '1.0.0', definitionHash: HASH, sources: ['REPO'] }
+    const WHOZ = { workflowType: 'whoz-ticket-delivery', version: '1.0.0', definitionHash: HASH_B, sources: ['REPO'] }
+
+    function perDestination(): jest.Mock {
+      return jest.fn().mockImplementation((namespaceId?: string) => of({ items: namespaceId === NS1 ? [CODAY] : [WHOZ] }))
+    }
+
+    it('loads nothing and locks the workflow select until a workstream is chosen', async () => {
+      const service = api({ getWorkflowDefinitions: perDestination() })
+      const host = await setup(service, null)
+      expect(service.getWorkflowDefinitions).not.toHaveBeenCalled()
+      expect(form().controls['workflowType'].disabled).toBe(true)
+      expect(host.querySelector('[data-launch-version-summary]')?.textContent).toContain('Select a workstream first')
+    })
+
+    it('loads the catalog of the chosen workstream, then reloads it when the workstream changes', async () => {
+      const service = api({ getWorkflowDefinitions: perDestination() })
+      const host = await setup(service, null)
+
+      form().controls['namespaceId'].setValue(NS1)
+      settle()
+      expect(service.getWorkflowDefinitions).toHaveBeenLastCalledWith(NS1)
+      expect(form().controls['workflowType'].enabled).toBe(true)
+      expect(form().controls['workflowType'].value).toBe('coday-ticket-delivery')
+
+      form().controls['namespaceId'].setValue(NS2)
+      settle()
+      expect(service.getWorkflowDefinitions).toHaveBeenLastCalledWith(NS2)
+      expect(service.getWorkflowDefinitions).toHaveBeenCalledTimes(2)
+      const offered = (fixture.componentInstance as unknown as { workflows: () => Array<{ workflowType: string }> })
+        .workflows()
+        .map((workflow) => workflow.workflowType)
+      expect(offered).toEqual(['whoz-ticket-delivery'])
+      expect(host.querySelector('[data-launch-version-summary]')?.textContent).toContain('Latest version 1.0.0 · Repo')
+    })
+
+    it('clears a selection the new destination does not offer', async () => {
+      const service = api({
+        getWorkflowDefinitions: jest
+          .fn()
+          .mockImplementation((namespaceId?: string) =>
+            of({ items: namespaceId === NS1 ? [CODAY, { ...WHOZ, workflowType: 'shared' }] : [WHOZ] })
+          ),
+      })
+      await setup(service, null)
+      form().controls['namespaceId'].setValue(NS1)
+      settle()
+      selectWorkflow('coday-ticket-delivery')
+      expect(form().controls['workflowType'].value).toBe('coday-ticket-delivery')
+
+      form().controls['namespaceId'].setValue(NS2)
+      settle()
+      // Only one workflow is left: it is preselected, the Coday one is gone.
+      expect(form().controls['workflowType'].value).toBe('whoz-ticket-delivery')
+      expect(form().controls['version'].value).toBe('')
+    })
+
+    it('shows where the selected definition comes from', async () => {
+      const service = api({
+        getWorkflowDefinitions: definitionsOf(
+          { ...CODAY, sources: ['REPO'] },
+          { workflowType: 'both', version: '1.0.0', definitionHash: HASH_B, sources: ['REGISTRY', 'REPO'] },
+          { workflowType: 'legacy', version: '1.0.0', definitionHash: HASH }
+        ),
+      })
+      const host = await setup(service, NS1)
+      const summary = (): string => host.querySelector('[data-launch-version-summary]')?.textContent ?? ''
+      selectWorkflow('coday-ticket-delivery')
+      expect(summary()).toContain('Latest version 1.0.0 · Repo')
+      selectWorkflow('both')
+      expect(summary()).toContain('Registry + Repo')
+      selectWorkflow('legacy')
+      expect(summary()).toContain('· Registry')
+    })
+
+    it('does not offer a conflicting definition and launches the repository one with its hash', async () => {
+      const service = api({
+        getWorkflowDefinitions: definitionsOf(CODAY, {
+          workflowType: 'clash',
+          version: '1.0.0',
+          definitionHash: HASH,
+          conflict: true,
+          launchable: false,
+          blockedReason: 'WORKFLOW_DEFINITION_CONFLICT',
+        }),
+      })
+      await setup(service, NS1)
+      selectWorkflow('coday-ticket-delivery')
+      jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
+      submit()
+      expect(service.createWorkflowRun.mock.calls[0][0]).toEqual({
+        namespaceId: NS1,
+        workflowType: 'coday-ticket-delivery',
+        definitionVersion: '1.0.0',
+        definitionHash: HASH,
+      })
+      const offered = (fixture.componentInstance as unknown as { workflows: () => Array<{ workflowType: string }> })
+        .workflows()
+        .map((workflow) => workflow.workflowType)
+      expect(offered).toEqual(['coday-ticket-delivery'])
+    })
   })
 
   describe('declared inputs', () => {

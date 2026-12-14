@@ -51,7 +51,7 @@ class LimitsConfigPropertiesSpec : StringSpec({
         shipped.run { context ->
             context.environment.getProperty("agentos.limits.agent-max-iterations") shouldBe "1000"
             context.environment.getProperty("agentos.limits.case-max-iterations") shouldBe "100"
-            context.environment.getProperty("agentos.limits.agent-loop-max-items") shouldBe "50"
+            context.environment.getProperty("agentos.limits.agent-loop-max-items") shouldBe "100"
         }
     }
 

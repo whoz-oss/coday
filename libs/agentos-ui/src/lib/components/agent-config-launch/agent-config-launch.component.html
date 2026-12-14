@@ -6,22 +6,27 @@
   </ds-section-header>
 
   <p class="ds-hint">
-    The loop configuration below is read from <code>AgentConfig.loopConfig</code> and will be used by the backend when
-    the agent loop starts. A new Case will be created and one child case will be launched per entity found.
+    The JSON below is sent as <code>flowConfiguration</code>with the start message and takes precedence over
+    <code class="agent-config-launch__code">AgentConfig.loopConfig</code>, which is used when you empty the field. One
+    case is started per search result.
   </p>
 
-  <ds-form-field label="Loop configuration (read-only)" controlId="agent-loop-payload">
+  <ds-form-field label="Loop configuration (JSON)" controlId="agent-loop-payload">
     <textarea
       dsControl
       mono
       id="agent-loop-payload"
+      class="agent-config-launch__textarea"
+      [class.agent-config-launch__textarea--invalid]="payloadControl.invalid"
       rows="15"
-      [value]="payloadJson()"
-      [disabled]="isLaunching() || isLoading()"
-      readonly
+      [formControl]="payloadControl"
+      [attr.aria-invalid]="payloadControl.invalid"
       spellcheck="false"
       autocomplete="off"
     ></textarea>
+    @if (payloadControl.invalid) {
+      <p class="agent-config-launch__error" role="alert">Invalid JSON — please fix the syntax.</p>
+    }
   </ds-form-field>
 
   @if (launchError()) {
@@ -29,7 +34,13 @@
   }
 
   <ds-form-actions>
-    <button dsButton variant="primary" type="button" [disabled]="isLaunching()" (click)="launch()">
+    <button
+      dsButton
+      variant="primary"
+      type="button"
+      [disabled]="isLaunching() || isLoading() || payloadControl.invalid"
+      (click)="launch()"
+    >
       {{ isLaunching() ? 'Launching\u2026' : 'Launch' }}
     </button>
     <button dsButton type="button" [disabled]="isLaunching()" (click)="back()">Cancel</button>

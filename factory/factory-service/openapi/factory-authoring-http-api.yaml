@@ -13,15 +13,24 @@ paths:
   /api/factory/workflow-definitions:
     get:
       operationId: list_definitions
-      summary: List registered definitions in the authenticated organization (no execution).
+      summary: List the definitions of the authenticated organization registry and of the destination repository files (no execution).
+      description: >-
+        Without namespaceId: global view (registry + files of every namespace visible to the caller). With namespaceId:
+        registry + the files of that namespace only (factory/workflows/<type>/<version>.json under its configPath).
+        Factory never writes a repository file.
       parameters:
         - name: includeDeprecated
           in: query
           required: false
           schema: { type: boolean, default: false }
           description: Include archived definitions, which are excluded by default.
+        - name: namespaceId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+          description: Destination namespace. A malformed value is rejected with 400 INVALID_NAMESPACE_ID.
       responses:
-        '200': { description: 'data.items contains registered identities, canonical hashes and status (ACTIVE or DEPRECATED).' }
+        '200': { description: 'data.items contains identities, canonical hashes, status (ACTIVE or DEPRECATED), sources (REGISTRY and/or REPO), repoPath (relative to the config directory), namespaceIds, conflict, repoDefinitionHash, launchable and blockedReason. data.diagnostics lists unusable repository files (namespaceId, path, code, message), never with absolute paths.' }
         '401': { description: Operator authentication required. }
     post:
       operationId: register_definition
@@ -54,7 +63,10 @@ paths:
   /api/factory/workflow-definitions/{workflowType}/{version}:
     get:
       operationId: get_definition
-      summary: Read one immutable definition and hash in the authenticated organization.
+      summary: Read one immutable definition and hash, from the registry or the destination repository files.
+      description: >-
+        The registry entry when present, else the file of the given namespace, else the first visible namespace file
+        with that identity. Same additional fields as list_definitions, without diagnostics.
       parameters:
         - name: workflowType
           in: path
@@ -64,10 +76,15 @@ paths:
           in: path
           required: true
           schema: { type: string }
+        - name: namespaceId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
       responses:
-        '200': { description: 'data contains workflowType, version, definitionHash, definition and status; archived versions remain readable.' }
+        '200': { description: 'data contains workflowType, version, definitionHash, definition, status and the provenance fields (sources, conflict, launchable); archived versions remain readable.' }
+        '400': { description: INVALID_NAMESPACE_ID. }
         '401': { description: Operator authentication required. }
-        '404': { description: WORKFLOW_DEFINITION_NOT_FOUND in this organization. }
+        '404': { description: WORKFLOW_DEFINITION_NOT_FOUND in the registry and the visible repositories. }
 components:
   requestBodies:
     Definition:
