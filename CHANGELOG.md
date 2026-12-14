@@ -1,3 +1,13 @@
+## 3.53.0 (2026-12-14)
+
+### 🚀 Features
+
+- **agentos-service:** create chat bridge endpoint #36494 ([#2151](https://github.com/whoz-oss/coday/pull/2151), [#36494](https://github.com/whoz-oss/coday/issues/36494))
+
+### ❤️ Thank You
+
+- Vincent Couturier - Whoz @vincent-couturier-whoz
+
 ## 3.52.0 (2026-12-02)
 
 ### 🚀 Features
