@@ -84,4 +84,6 @@ data class AiModel(
      * ADVANCED agent used them, false otherwise. The value is an ordinary setting afterwards.
      */
     val supportsAdvancedExecution: Boolean = false,
+    /** The API the model is called through, for providers of type [AiApiType.OpenAI] only. Null = Auto. */
+    val api: ModelApi? = null,
 ) : Entity

@@ -1,6 +1,7 @@
 package io.whozoss.agentos.sdk.caseEvent
 
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
 import com.fasterxml.jackson.annotation.JsonSubTypes
@@ -305,6 +306,9 @@ data class ToolRequestEvent(
     /** The agent whose model requested the call: [roundText] is that agent's own words, not another agent's. */
     @field:JsonInclude(JsonInclude.Include.NON_NULL)
     val agentId: UUID? = null,
+    /** The reasoning of that response, encrypted by the provider, to send back to it. Stored, never serialized. */
+    @get:JsonIgnore
+    val roundReasoning: String? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.TOOL_REQUEST
 }

@@ -1,7 +1,10 @@
 package io.whozoss.agentos.util
 
+import com.anthropic.errors.AnthropicServiceException
+import com.openai.errors.OpenAIServiceException
 import kotlinx.coroutines.CancellationException
 import mu.KotlinLogging
+import org.springframework.ai.openai.responses.OpenAiResponsesException
 import org.springframework.ai.retry.NonTransientAiException
 import org.springframework.ai.retry.TransientAiException
 import org.springframework.web.reactive.function.client.WebClientResponseException
@@ -52,6 +55,22 @@ fun Throwable.unwrapToProviderAiException(exposeBody: Boolean = false): Exceptio
     val unwrapped = Exceptions.unwrap(this)
     return findWebClientException(unwrapped, exposeBody)
         ?: findWebClientException(this, exposeBody)
+        ?: causeChain().firstNotNullOfOrNull { it.sdkException(exposeBody) }
+}
+
+/** The same for the errors of the provider SDKs behind Spring AI 2, in the stream or as an HTTP status. */
+private fun Throwable.sdkException(exposeBody: Boolean): Exception? {
+    val (status, body) =
+        when (this) {
+            is OpenAIServiceException -> statusCode() to body().toString()
+            is AnthropicServiceException -> statusCode() to body().toString()
+            is OpenAiResponsesException -> 500 to message.orEmpty()
+            else -> return null
+        }
+    val detail = if (exposeBody) sanitizeProviderBody(body) else ""
+    val message = if (detail.isEmpty()) "$status from the provider" else "$status from the provider$BODY_PREFIX$detail"
+    // An error inside a stream that was answered 200 has no status of its own.
+    return if (status in 400..499) NonTransientAiException(message, this) else TransientAiException(message, this)
 }
 
 /** Returns the first [WebClientResponseException] in the bounded [causeChain] as a Spring AI exception. */

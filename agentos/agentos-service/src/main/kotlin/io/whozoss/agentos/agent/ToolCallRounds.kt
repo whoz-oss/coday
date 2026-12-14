@@ -26,6 +26,8 @@ internal class ToolCallRounds {
         val text: String?,
         /** The id the model gave the call, null when it could not be matched. */
         val providerCallId: String?,
+        /** The response itself, on its first call only: its reasoning is recorded with that call. */
+        val answer: AssistantMessage? = null,
     )
 
     private var response: AssistantMessage? = null
@@ -54,6 +56,7 @@ internal class ToolCallRounds {
             id = roundId,
             text = response.text?.takeIf { first && it.isNotEmpty() },
             providerCallId = index?.let { calls[it].id() }?.takeIf { it.isNotBlank() },
+            answer = response.takeIf { first },
         )
     }
 

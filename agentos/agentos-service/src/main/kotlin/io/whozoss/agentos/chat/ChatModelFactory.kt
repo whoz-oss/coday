@@ -4,6 +4,7 @@ import com.google.genai.Client
 import io.micrometer.observation.ObservationRegistry
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import org.springframework.ai.anthropic.AnthropicCacheOptions
@@ -22,11 +23,14 @@ import org.springframework.ai.ollama.management.PullModelStrategy
 import org.springframework.ai.openai.OpenAiChatModel
 import org.springframework.ai.openai.OpenAiChatOptions
 import org.springframework.ai.openai.http.okhttp.OpenAiHttpClientBuilderCustomizer
+import org.springframework.ai.openai.responses.OpenAiResponsesChatModel
+import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions
 import org.springframework.ai.retry.RetryUtils
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.bind.DefaultValue
 import org.springframework.stereotype.Component
+import java.net.URI
 
 /**
  * Configuration for Anthropic-specific features.
@@ -104,21 +108,41 @@ class ChatModelFactory internal constructor(
         providerCost: ProviderReportedCost? = null,
         /** Id of the case of the requests; only Requesty requests carry it (as metadata). */
         caseId: String? = null,
+        /** The model's choice for an [AiApiType.OpenAI] provider; null picks one with [autoApi]. */
+        api: ModelApi? = null,
     ): ChatModel {
         val resolvedApiKey = apiKey ?: ""
         return when (apiType) {
             AiApiType.OpenAI -> {
-                createOpenAiModel(
-                    baseUrl = baseUrl ?: OPENAI_DEFAULT_BASE_URL,
-                    apiKey = resolvedApiKey,
-                    model = modelName,
-                    temp = temperature ?: DEFAULT_TEMPERATURE,
-                    maxCompletionTokens = maxCompletionTokens,
-                    reasoningEffort = reasoningEffort,
-                    promptCacheTtl = promptCacheTtl,
-                    providerCost = providerCost,
-                    caseId = caseId,
-                )
+                val url = baseUrl ?: OPENAI_DEFAULT_BASE_URL
+                when (api ?: autoApi(url, modelName)) {
+                    ModelApi.RESPONSES -> {
+                        createResponsesModel(
+                            baseUrl = url,
+                            apiKey = resolvedApiKey,
+                            model = modelName,
+                            temperature = temperature,
+                            maxCompletionTokens = maxCompletionTokens,
+                            headers = headers,
+                            reasoningEffort = reasoningEffort,
+                            providerCost = providerCost,
+                        )
+                    }
+
+                    ModelApi.CHAT_COMPLETIONS -> {
+                        createOpenAiModel(
+                            baseUrl = url,
+                            apiKey = resolvedApiKey,
+                            model = modelName,
+                            temp = temperature ?: DEFAULT_TEMPERATURE,
+                            maxCompletionTokens = maxCompletionTokens,
+                            reasoningEffort = reasoningEffort,
+                            promptCacheTtl = promptCacheTtl,
+                            providerCost = providerCost,
+                            caseId = caseId,
+                        )
+                    }
+                }
             }
 
             AiApiType.vLLM -> {
@@ -163,6 +187,61 @@ class ChatModelFactory internal constructor(
             }
         }
     }
+
+    /**
+     * The API of a model set to Auto. Only OpenAI and Requesty are known to have the Responses API; any other host gets
+     * chat completions, which nearly all of them have. Claude via Requesty stays there too, for its cache markers.
+     */
+    internal fun autoApi(
+        baseUrl: String,
+        model: String,
+    ): ModelApi {
+        val requesty = isRequestyBaseUrl(baseUrl)
+        return when {
+            requesty && requestyPromptCache.matchesModel(model) -> ModelApi.CHAT_COMPLETIONS
+            requesty || isOpenAi(baseUrl) -> ModelApi.RESPONSES
+            else -> ModelApi.CHAT_COMPLETIONS
+        }
+    }
+
+    /** The Responses API. The temperature is sent only when configured: reasoning models may refuse it. */
+    private fun createResponsesModel(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        temperature: Double?,
+        maxCompletionTokens: Int?,
+        headers: Map<String, String>,
+        reasoningEffort: ReasoningEffort?,
+        providerCost: ProviderReportedCost?,
+    ): ChatModel {
+        val options =
+            OpenAiResponsesChatOptions
+                .builder()
+                .baseUrl(toOpenAiSdkBaseUrl(baseUrl))
+                .apiKey(apiKey)
+                .customHeaders(headers.withoutCredentials())
+                .timeout(aiProviderProperties.requestTimeout)
+                .model(model)
+                .temperature(temperature)
+                .maxOutputTokens(maxCompletionTokens)
+                .reasoningEffort(reasoningEffort?.wireValue())
+                .build()
+        val inFlight = InFlightCall()
+        val hooks = listOfNotNull(inFlight, RequestyHttp.dropBlankItemIds, providerCost?.let(ProviderCostCapture::okHttpInterceptor))
+        return ReasoningFallbackChatModel(
+            OpenAiResponsesChatModel
+                .builder()
+                .options(options)
+                .observationRegistry(observationRegistry)
+                .httpClientBuilderCustomizers(hooks.map { hook -> OpenAiHttpClientBuilderCustomizer { it.interceptor(hook) } })
+                .build(),
+            inFlight,
+        )
+    }
+
+    /** The SDKs let a configured header replace the API key: it must not. */
+    private fun Map<String, String>.withoutCredentials() = filterKeys { it.lowercase() !in setOf("authorization", "x-api-key") }
 
     private fun createOpenAiModel(
         baseUrl: String,
@@ -384,6 +463,12 @@ class ChatModelFactory internal constructor(
     }
 
     companion object {
+        /** Whether [baseUrl] is OpenAI itself (`api.openai.com` or a regional subdomain). */
+        private fun isOpenAi(baseUrl: String): Boolean {
+            val host = runCatching { URI(baseUrl.trim()).host }.getOrNull()?.lowercase() ?: return false
+            return host == OPENAI_HOST || host.endsWith(".$OPENAI_HOST")
+        }
+
         /**
          * Spring AI 1.x appended `/v1/chat/completions` to the configured base URL; the official
          * OpenAI SDK used by Spring AI 2.x expects the base URL to already end with `/v1`.
@@ -396,6 +481,7 @@ class ChatModelFactory internal constructor(
         }
 
         private const val DEFAULT_TEMPERATURE = 1.0
+        private const val OPENAI_HOST = "api.openai.com"
 
         /** Only used by Gemini and Ollama to read the tool definitions of a request: they never execute tools. */
         private val DEFINITIONS_ONLY: ToolCallingManager = ToolCallingManager.builder().build()

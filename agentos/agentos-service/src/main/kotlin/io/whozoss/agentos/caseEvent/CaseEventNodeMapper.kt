@@ -254,6 +254,7 @@ class CaseEventNodeMapper(
                     node.roundText,
                     node.providerCallId,
                     node.agentId,
+                    node.roundReasoning,
                     node.created,
                     node.createdBy,
                     node.modified,
@@ -538,6 +539,7 @@ class CaseEventNodeMapper(
             roundText = n.roundText,
             providerCallId = n.providerCallId,
             agentId = n.agentId?.let(UUID::fromString),
+            roundReasoning = n.roundReasoning,
         )
 
     private fun toDomain(n: ToolResponseEventNode) =
@@ -802,6 +804,7 @@ class CaseEventNodeMapper(
             roundText = e.roundText,
             providerCallId = e.providerCallId,
             agentId = e.agentId?.toString(),
+            roundReasoning = e.roundReasoning,
             created = e.metadata.created,
             createdBy = e.metadata.createdBy,
             modified = e.metadata.modified,

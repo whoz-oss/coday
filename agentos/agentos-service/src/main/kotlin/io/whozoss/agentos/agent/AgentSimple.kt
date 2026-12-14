@@ -3,6 +3,7 @@ package io.whozoss.agentos.agent
 import io.whozoss.agentos.caseEvent.sinceContextReset
 import io.whozoss.agentos.chat.UnknownToolCallback
 import io.whozoss.agentos.chat.UnknownToolHandler
+import io.whozoss.agentos.chat.RecordedReasoning
 import io.whozoss.agentos.chat.UsageTrackingChatModel
 import io.whozoss.agentos.logging.withMdc
 import io.whozoss.agentos.metrics.ToolMetricsService
@@ -796,6 +797,7 @@ class AgentSimple(
             val text = requests.first().roundText.orEmpty()
             assistant.content(text)
             roundTexts.append(text)
+            assistant.reasoning(RecordedReasoning.unpack(llmModel, requests.first().roundReasoning))
         }
         messages.add(assistant.build())
 
@@ -913,6 +915,7 @@ class AgentSimple(
                         args = toolInput,
                         roundId = round?.id,
                         roundText = round?.text,
+                        roundReasoning = round?.answer?.let { RecordedReasoning.pack(llmModel, it) },
                         providerCallId = round?.providerCallId,
                         agentId = id,
                     ),

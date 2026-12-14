@@ -106,8 +106,9 @@ object CostCalculator : KLogging() {
         val read = usage.cacheReadInputTokens.nonNegative()
         val write = usage.cacheWriteInputTokens.nonNegative()
         return when (apiType) {
-            AiApiType.Anthropic -> Input((prompt - read - write).coerceAtLeast(0), read, write)
-            AiApiType.OpenAI, AiApiType.vLLM -> Input((prompt - read).coerceAtLeast(0), read, 0)
+            // An OpenAI provider reports cache writes on the Responses and Messages APIs, never on chat completions.
+            AiApiType.Anthropic, AiApiType.OpenAI, AiApiType.vLLM ->
+                Input((prompt - read - write).coerceAtLeast(0), read, write)
             else -> null // Counts cannot be reliably normalised for these providers yet.
         }
     }
