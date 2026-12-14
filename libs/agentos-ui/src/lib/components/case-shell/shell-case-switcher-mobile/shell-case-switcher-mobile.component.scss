@@ -158,6 +158,57 @@
 
 // ── Search ───────────────────────────────────────────────────────────────────
 
+// "All at once" header: the close button leads (left), so it is pulled back on its left side instead of its right.
+.mobile-drawer__close-btn--leading {
+  margin-right: 0;
+  margin-left: -7px;
+}
+
+// The search box sits in the header between the close button and the bell, and takes the free width.
+.mobile-drawer__header-search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.mobile-drawer__search-icon.mobile-drawer__search-icon--header {
+  left: 10px;
+  top: 10px;
+}
+
+// The avatar and its user menu (the shared one, opening downward and right-aligned).
+.mobile-drawer__user {
+  position: relative;
+  flex: none;
+}
+
+.mobile-drawer__avatar-btn {
+  display: block;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md, 0);
+  background: var(--color-surface);
+  color: var(--color-accent-700);
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 12px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 140ms;
+
+  &:hover,
+  &[aria-expanded='true'] {
+    border-color: var(--color-accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
 .mobile-drawer__search-wrap {
   position: relative;
   padding: 0 14px 8px;
@@ -193,6 +244,14 @@
   flex-direction: column;
   min-height: 0;
   padding: 2px 0 10px;
+
+  // The sections fill the list and draw their own spacing. The list scrolls when the section headers do not fit,
+  // like .shell-sidebar__cases-scroll--sections on desktop.
+  &--sections {
+    padding: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
 }
 
 // ── User menu footer ──────────────────────────────────────────────────────────

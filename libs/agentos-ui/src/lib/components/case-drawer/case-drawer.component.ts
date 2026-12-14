@@ -22,6 +22,8 @@ import { ConfirmDialogComponent, KebabMenuComponent, KebabMenuItem } from '@whoz
 import { CaseItemComponent, CaseListItem } from '../case-item/case-item.component'
 import { caseReference, parseCaseReference } from '../../services/case-reference.utils'
 import { COPY_FEEDBACK_MS, copyText } from '../../services/clipboard.utils'
+import { relativeTime } from '../../utils/relative-time'
+import { CaseVisibility, REVEAL_BATCH, visibleCases } from './case-visibility'
 
 /**
  * A case list item extended with a recursive children list (parent/child cases).
@@ -87,6 +89,12 @@ export class CaseDrawerComponent {
   readonly unreadCaseIds = input<ReadonlySet<string>>(NO_UNREAD)
   /** Mobile drawer: star and kebab always visible, every other action in the kebab. */
   readonly mobile = input<boolean>(false)
+  /** Start of the recency window. Null (default): no limit, every root is listed (menu mode, mobile switcher). */
+  readonly recencyWindowStart = input<Date | null>(null)
+  /** The section is the namespace of the URL: it always lists a floor of recent cases. */
+  readonly isActiveNamespace = input<boolean>(false)
+  /** "Show N more" clicks so far, owned by the parent. */
+  readonly revealedBatches = input<number>(0)
 
   readonly caseSelected = output<string>()
   readonly createRequested = output<void>()
@@ -95,6 +103,8 @@ export class CaseDrawerComponent {
   readonly killRequested = output<string>()
   readonly starToggled = output<{ id: string; starred: boolean }>()
   readonly renameRequested = output<{ id: string; title: string }>()
+  readonly showMoreRequested = output<void>()
+  readonly showLessRequested = output<void>()
 
   @ViewChild('caseRowTpl', { static: true }) caseRowTpl!: TemplateRef<{ node: CaseTreeItem; depth: number }>
 
@@ -111,10 +121,41 @@ export class CaseDrawerComponent {
    * Favorited cases are promoted to a "Pinned" group at the top;
    * remaining cases are grouped by recency (Today / Yesterday / Previous 7 days / Older).
    */
-  protected readonly rootItems = computed(() => {
-    const cases = this.cases()
-    const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
-    return promoteFavoritesAndGroup(buildTree(cases, this.unreadCaseIds()), modifiedAt)
+  protected readonly rootItems = computed(() =>
+    promoteFavoritesAndGroup(buildTree(this.cases(), this.unreadCaseIds()), this.modifiedAt())
+  )
+
+  /** Id → `modified ?? created`, the timestamp of the grouping, the ordering and the recency window. */
+  private readonly modifiedAt = computed(
+    () => new Map(this.cases().map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
+  )
+
+  /**
+   * The root cases the tree lists. Without a recency window every root is listed; with one, the rest waits behind the
+   * "Show N more" line. Search and the compact rail read [rootItems] and ignore the limit.
+   */
+  protected readonly limitedRoots = computed((): CaseVisibility<CaseTreeItem> => {
+    const windowStart = this.recencyWindowStart()
+    if (!windowStart) return { shown: this.rootItems(), hidden: [], latestHiddenAt: null }
+    return visibleCases(this.rootItems(), {
+      windowStart,
+      activeCaseId: this.activeCaseId(),
+      isActiveNamespace: this.isActiveNamespace(),
+      revealed: this.revealedBatches(),
+      modifiedAt: this.modifiedAt(),
+    })
+  })
+
+  /** Root cases left behind the "Show N more" line. */
+  protected readonly hiddenCount = computed(() => this.limitedRoots().hidden.length)
+
+  /** Cases the next "Show N more" click reveals. */
+  protected readonly nextBatchSize = computed(() => Math.min(REVEAL_BATCH, this.hiddenCount()))
+
+  /** When the most recent hidden case was last active, for a section that shows nothing else. */
+  protected readonly lastActivity = computed(() => {
+    const latest = this.limitedRoots().latestHiddenAt
+    return latest ? relativeTime(latest) : ''
   })
 
   /**
@@ -151,7 +192,7 @@ export class CaseDrawerComponent {
    * - root tree nodes otherwise
    */
   protected readonly displayItems = computed((): CaseTreeItem[] =>
-    this.isSearchActive() ? this.flatFilteredItems() : this.rootItems()
+    this.isSearchActive() ? this.flatFilteredItems() : this.limitedRoots().shown
   )
 
   /**
@@ -550,8 +591,14 @@ export class CaseDrawerComponent {
   // Exposed to the template for use in @switch / [class] bindings
   protected readonly Status = CaseStatusEventStatusEnum
 
-  /** Exposed to the template: the status the glyph of an expanded-list row shows. */
-  protected readonly rowGlyphStatus = rowGlyphStatus
+  /**
+   * What the row shows of the tree and the status: chevron, glyph status (shown at the end of the row, nothing for
+   * IDLE). Expanded means the children are rendered under the row, which never happens in search mode (the list is
+   * flat there).
+   */
+  protected rowLead(node: CaseTreeItem): CaseRowLead {
+    return caseRowLead(node, !this.isSearchActive() && this.isExpanded(node.id))
+  }
 }
 
 /** Whether a row shows the running spinner: the case itself runs, or a case below it does. */
@@ -626,12 +673,33 @@ export function compactGlyphStatus(node: Pick<CaseTreeItem, 'status' | 'hasRunni
 }
 
 /**
- * Status the glyph of an expanded-list row shows. A leaf shows its own status. A parent shows the status of its
- * family, the compact rail rule: RUNNING while a case below it runs, unless the parent itself ended in ERROR or
- * KILLED (those stay visible).
+ * Status the glyph of an expanded-list row shows. A leaf, or a parent whose children are shown, shows its own
+ * status. A collapsed parent shows the status of its family, the compact rail rule: RUNNING while a case below it
+ * runs, unless the parent itself ended in ERROR or KILLED (those stay visible).
  */
-export function rowGlyphStatus(node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children'>): string {
-  return node.children.length ? compactGlyphStatus(node) : node.status
+export function rowGlyphStatus(
+  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children'>,
+  expanded: boolean
+): string {
+  return node.children.length && !expanded ? compactGlyphStatus(node) : node.status
+}
+
+/** Tree and status shown by an expanded-list row: the chevron at the start, the glyph at the end. */
+export interface CaseRowLead {
+  /** The row has a chevron (the case has children). A leaf has none and no placeholder. */
+  toggle: boolean
+  /** Status of the glyph: [rowGlyphStatus]. */
+  status: string
+  /** False for IDLE: no glyph is rendered (no reserved column; the title start does not depend on it). */
+  glyph: boolean
+}
+
+export function caseRowLead(
+  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children'>,
+  expanded: boolean
+): CaseRowLead {
+  const status = rowGlyphStatus(node, expanded)
+  return { toggle: node.children.length > 0, status, glyph: status !== CaseStatusEventStatusEnum.IDLE }
 }
 
 /** Longest title a user may set, matching the legacy thread rename input. */

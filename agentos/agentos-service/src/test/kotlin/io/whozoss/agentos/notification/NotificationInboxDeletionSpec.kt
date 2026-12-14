@@ -1,6 +1,5 @@
 package io.whozoss.agentos.notification
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -18,6 +17,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.pf4j.PluginManager
+import tools.jackson.databind.ObjectMapper
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -107,12 +107,17 @@ class NotificationInboxDeletionSpec :
         "a deleted notification is kept for idempotency" {
             val f = Fixture()
             val id = f.shown()
-            val key = f.repository.notifications.getValue(id).idempotencyKey
+            val key =
+                f.repository.notifications
+                    .getValue(id)
+                    .idempotencyKey
 
             f.service.delete(user, listOf(id))
 
             f.repository.findByIdempotencyKey(user.id, key)?.id shouldBe id
-            f.repository.notifications.getValue(id).deletedAt shouldBe clock.instant()
+            f.repository.notifications
+                .getValue(id)
+                .deletedAt shouldBe clock.instant()
         }
 
         "one update signal per deleted id, none for an ignored id" {
@@ -172,6 +177,10 @@ class NotificationInboxDeletionSpec :
         "exactly 100 ids is accepted" {
             val f = Fixture()
 
-            f.service.delete(user, (1..NotificationInboxService.MAX_DELETE).map { UUID.randomUUID() }).deleted shouldBe 0
+            f.service
+                .delete(
+                    user,
+                    (1..NotificationInboxService.MAX_DELETE).map { UUID.randomUUID() },
+                ).deleted shouldBe 0
         }
     })

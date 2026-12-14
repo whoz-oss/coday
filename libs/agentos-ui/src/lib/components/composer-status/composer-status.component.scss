@@ -1,0 +1,114 @@
+// The status line above a composer: one state, one hint, on one row of fixed height.
+
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.composer-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  min-width: 0;
+  margin: 0 6px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--color-text-secondary, #6e6e73);
+
+  // The state is cut only as a last resort: the hint gives way first.
+  &__state {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+
+    &--error {
+      color: var(--color-error, #d13438);
+    }
+
+    &--warning {
+      color: var(--color-warning, #b45309);
+    }
+  }
+
+  &__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &__icon {
+    flex: none;
+    font-size: 15px;
+    width: 15px;
+    height: 15px;
+    line-height: 1;
+  }
+
+  &__dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--color-error, #d13438);
+    animation: composer-status-pulse 1.2s ease-in-out infinite;
+  }
+
+  // A zero basis: the hint only gets the room the state leaves, ellipsizes, then disappears.
+  &__hint {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-align: right;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    color: var(--color-text-tertiary, var(--color-neutral-500, #8e8e93));
+  }
+
+  &__retry {
+    flex: none;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: 500;
+    color: var(--color-accent, var(--color-primary, #007aff));
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent, var(--color-primary, #007aff));
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+  }
+
+  kbd {
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+  }
+}
+
+@keyframes composer-status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-status__dot {
+    animation-duration: 2.4s;
+  }
+}

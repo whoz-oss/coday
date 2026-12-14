@@ -20,3 +20,16 @@
 .config-file-panel__row--skipped {
   color: var(--color-text-secondary, #5c5c5f);
 }
+
+.config-file-panel__ignored {
+  display: grid;
+  gap: 0.5rem;
+
+  p {
+    margin: 0;
+  }
+}
+
+.config-file-panel__reason {
+  display: block;
+}

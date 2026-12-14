@@ -1,8 +1,9 @@
 import { formatDate } from '@angular/common'
-import { Pipe, PipeTransform } from '@angular/core'
+import { Pipe, PipeTransform, inject } from '@angular/core'
+import { ClockService } from '../../core/clock.service'
 
 /**
- * 1.0723 → "$1.0723" (format des captures, indépendant de la locale).
+ * 1.0723 → "$1.0723" (screenshot format, independent of the locale).
  *
  * When the value is a lower bound (`unknownCostCount > 0`) the output is
  * prefixed with `≥` so an incomplete cost is never displayed as exact.
@@ -95,12 +96,12 @@ export class TokensPipe implements PipeTransform {
 /**
  * "3 min", "2 h", "Jan 5" (see {@link formatRelativeAge}).
  *
- * Impure on purpose: it reads the clock, so it is re-evaluated each time the (OnPush) host is checked, which happens
- * on every store refresh (15 s timer, SSE). No dedicated timer is needed.
+ * Reads the 60 s ClockService signal, so the host re-renders every minute without any HTTP call.
  */
 @Pipe({ name: 'relativeTime', pure: false })
 export class RelativeTimePipe implements PipeTransform {
+  private readonly clock = inject(ClockService)
   transform(iso: string | null | undefined): string {
-    return iso ? formatRelativeAge(iso, Date.now()) : ''
+    return iso ? formatRelativeAge(iso, this.clock.now()) : ''
   }
 }

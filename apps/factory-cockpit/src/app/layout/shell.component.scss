@@ -57,8 +57,7 @@
 }
 .cost-pill,
 .destroyed-toggle,
-.avatar,
-ds-theme-picker {
+.user-trigger {
   flex-shrink: 0;
 }
 /* Écrans < 1600px : le résumé de coûts garde l'essentiel */
@@ -121,9 +120,36 @@ ds-theme-picker {
   font-size: 13px;
 }
 
+.user-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.user-trigger:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.user-first-name {
+  font-family: var(--font-heading);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .avatar {
+  flex-shrink: 0;
   width: 34px;
   height: 34px;
+  overflow: hidden;
   border-radius: var(--radius-pill, 0);
   display: grid;
   place-items: center;
@@ -133,6 +159,12 @@ ds-theme-picker {
   font-family: var(--font-heading);
   font-size: 12px;
   font-weight: 700;
+}
+.avatar--neutral mat-icon {
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  line-height: 1;
 }
 
 .body {
@@ -211,8 +243,7 @@ ds-theme-picker {
     gap: 8px;
   }
   .brand-label,
-  .cost-pill,
-  .avatar {
+  .cost-pill {
     display: none;
   }
   .brand {

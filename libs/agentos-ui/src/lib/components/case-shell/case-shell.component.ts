@@ -196,14 +196,20 @@ export class CaseShellComponent {
   protected readonly sidebarFilter = signal('')
   protected readonly sidebarCompact = signal(false)
 
+  /** What the search box of the mobile drawer holds (two-way with the drawer, "All at once" mode). */
+  protected readonly mobileFilter = signal('')
+
   /**
-   * The search that goes through every namespace: the text of the search box, in "All at once" mode, on the expanded
-   * sidebar, once it is long enough (see [searchQueryOf]). Empty otherwise: the compact rail only filters the active
-   * namespace, and a closed sidebar searches nothing.
+   * The search that goes through every namespace, in "All at once" mode, once the text is long enough (see
+   * [searchQueryOf]): the search box of the mobile drawer while it is open, else the one of the expanded sidebar. Empty
+   * otherwise: the compact rail only filters the active namespace, and a closed sidebar or drawer searches nothing.
+   * Closing the drawer ends its search, like closing the sidebar.
    */
-  private readonly searchQuery = computed(() =>
-    this.allNamespacesMode() && this.sidebarOpen() && !this.sidebarCompact() ? searchQueryOf(this.sidebarFilter()) : ''
-  )
+  private readonly searchQuery = computed(() => {
+    if (!this.allNamespacesMode()) return ''
+    if (this.mobileDrawerOpen()) return searchQueryOf(this.mobileFilter())
+    return this.sidebarOpen() && !this.sidebarCompact() ? searchQueryOf(this.sidebarFilter()) : ''
+  })
 
   // ---------------------------------------------------------------------------
   // Query param streams
@@ -983,6 +989,13 @@ export class CaseShellComponent {
   protected onMobileCreateCase(): void {
     this.mobileDrawerOpen.set(false)
     this.onCreateRequested()
+  }
+
+  /** Actions of the namespace sections of the mobile drawer ('All at once'): the ones that navigate close the drawer. */
+  protected onMobileSectionAction(action: NamespaceSectionAction): void {
+    const navigating: NamespaceSectionAction['kind'][] = ['select-case', 'create', 'create-sub-case', 'configure']
+    if (navigating.includes(action.kind)) this.mobileDrawerOpen.set(false)
+    this.onSectionAction(action)
   }
 
   // ---------------------------------------------------------------------------

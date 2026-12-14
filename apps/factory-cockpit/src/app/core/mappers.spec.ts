@@ -24,6 +24,13 @@ import {
 
 const startedAt = '2026-09-30T16:00:00.000Z'
 
+/** Browser-local HH:mm:ss of an instant, via Date getters: stable whatever timezone the runner uses. */
+function localClock(iso: string): string {
+  const date = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
 function isoOffset(seconds: number): string {
   return new Date(Date.parse(startedAt) + seconds * 1000).toISOString()
 }
@@ -1074,6 +1081,48 @@ describe('mappers', () => {
       expect(extractInteractions({ data: [{ interactionId: 'b' }] }).map((i) => i.interactionId)).toEqual(['b'])
     })
 
+    it('reads the submission of the real API shape: top-level, no payload', () => {
+      const [gate] = extractInteractions({
+        items: [
+          {
+            interactionId: 'g-1',
+            workflowId: 'wf-1',
+            stepId: 'human-plan-review',
+            interactionType: 'checkpoint',
+            status: 'waiting',
+            revision: 1,
+            actions: [{ id: 'approve', label: 'Approve', comment: 'optional' }],
+            prompt: null,
+            submission: {
+              instructions: 'Review the plan.',
+              items: [
+                {
+                  stepId: 'architect-plan',
+                  attemptId: 'attempt-1',
+                  caseId: 'case-1',
+                  summary: 'Plan: https://example.com/plan',
+                  artifacts: [{ kind: 'notes', content: 'Details' }],
+                },
+              ],
+            },
+          },
+        ],
+      })
+
+      expect(gate?.submission).toEqual({
+        instructions: 'Review the plan.',
+        items: [
+          {
+            stepId: 'architect-plan',
+            attemptId: 'attempt-1',
+            caseId: 'case-1',
+            summary: 'Plan: https://example.com/plan',
+            artifacts: [{ kind: 'notes', content: 'Details' }],
+          },
+        ],
+      })
+    })
+
     it('degrades gracefully on empty and malformed payloads', () => {
       expect(extractInteractions(undefined)).toEqual([])
       expect(extractInteractions(null)).toEqual([])
@@ -1589,7 +1638,7 @@ describe('mappers', () => {
 
       const interactionEvents = session.events.filter((event) => event.text.includes('Approve the deploy?'))
       expect(interactionEvents).toHaveLength(1)
-      expect(interactionEvents[0]).toMatchObject({ time: '16:00:00', type: 'agent_message' })
+      expect(interactionEvents[0]).toMatchObject({ time: localClock(startedAt), type: 'agent_message' })
       expect(interactionEvents[0]?.text).toContain('Human validation')
       // The interaction event is additive: the projection step events survive.
       expect(session.events.some((event) => event.type === 'phase_start')).toBe(true)
@@ -2141,8 +2190,8 @@ describe('mappers', () => {
 
     it('returns all events when no stepId is provided (global view)', () => {
       const allEvents = [
-        { time: '16:00:00', type: 'tool_call' as const, text: 'plan.md' },
-        { time: '16:00:01', type: 'tool_call' as const, text: 'npm test' },
+        { time: localClock(startedAt), type: 'tool_call' as const, text: 'plan.md' },
+        { time: localClock(isoOffset(1)), type: 'tool_call' as const, text: 'npm test' },
       ]
       const result = filterEventsForSelection(allEvents, evidenceItems, [], [], undefined, undefined)
       expect(result).toBe(allEvents)

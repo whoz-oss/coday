@@ -1,6 +1,5 @@
 package io.whozoss.agentos.configFile
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.FilesystemAgentConfigRepository
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
@@ -11,9 +10,8 @@ import io.whozoss.agentos.prompt.Prompt
 import io.whozoss.agentos.prompt.PromptParameter
 import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.skill.Skill
-import java.nio.file.InvalidPathException
-import java.nio.file.Path
-import kotlin.io.path.invariantSeparatorsPathString
+import tools.jackson.databind.ObjectMapper
+
 
 /*
  * What a config looks like in its file under a namespace's `configPath`: one model per kind, shared by
@@ -34,9 +32,8 @@ import kotlin.io.path.invariantSeparatorsPathString
  * meaning in a file. The mode is written as `executionMode`, and only when it is not the default
  * `SIMPLE`: the legacy `advancedExecution` flag resolves to it.
  *
- * [fileDirectory] is the directory of the agent's file, when the model is rendered for a known file:
- * the repository resolves `docs` against it and stores absolute paths, so they are written back
- * relative to it. Without it (an export), `docs` are written as stored.
+ * `docs` are written as stored: absolute paths, resolved by the repository against the agent's file.
+ * The comparison with a file leaves them out (see [AGENT_FILE_ONLY_KEYS]).
  *
  * [orderOf] is the agent read from that file. The integrations, sub-agents and skill selectors of
  * [entity] are written in the order the file gives them, the ones the file lacks last: the agent form
@@ -45,7 +42,6 @@ import kotlin.io.path.invariantSeparatorsPathString
  */
 internal fun agentFileModel(
     entity: AgentConfig,
-    fileDirectory: Path? = null,
     orderOf: AgentConfig? = null,
 ): Map<String, Any?> =
     buildMap {
@@ -58,9 +54,7 @@ internal fun agentFileModel(
         entity.subAgents?.takeIf { it.isNotEmpty() }?.let { put("subAgents", it.inOrderOf(orderOf?.subAgents)) }
         entity.delegationModels?.takeIf { it.isNotEmpty() }?.let { put("delegationModels", it) }
         entity.delegationTimeoutSeconds?.let { put("delegationTimeoutSeconds", it) }
-        entity.docs?.takeIf { it.isNotEmpty() }?.let { docs ->
-            put("docs", if (fileDirectory == null) docs else docs.map { relativeDoc(it, fileDirectory) })
-        }
+        entity.docs?.takeIf { it.isNotEmpty() }?.let { put("docs", it) }
         entity.skillSelectors?.takeIf { it.isNotEmpty() }?.let { put("skillSelectors", it.inOrderOf(orderOf?.skillSelectors)) }
         entity.loopConfig?.let { put("loopConfig", it) }
     }
@@ -76,32 +70,6 @@ private fun <T> List<T>.inOrderOf(reference: List<T>?): List<T> {
 /** This map with the keys of [reference] first, in its order, then the others in their own order. */
 private fun <V> Map<String, V>.inKeyOrderOf(reference: Map<String, *>?): Map<String, V> =
     if (reference.isNullOrEmpty()) this else keys.toList().inOrderOf(reference.keys.toList()).associateWith { getValue(it) }
-
-/**
- * Writes an absolute `docs` entry relative to [fileDirectory], keeping the trailing slash or slash-star
- * of a directory listing pattern (see [FilesystemAgentConfigRepository]). A relative entry, or one that
- * is not a path, is kept as is.
- */
-private fun relativeDoc(
-    entry: String,
-    fileDirectory: Path,
-): String {
-    val suffix =
-        when {
-            entry.endsWith("/*") -> "/*"
-            entry.endsWith("/") -> "/"
-            else -> ""
-        }
-    val path =
-        try {
-            Path.of(entry.removeSuffix(suffix))
-        } catch (_: InvalidPathException) {
-            return entry
-        }
-    if (!path.isAbsolute) return entry
-    val relative = fileDirectory.toAbsolutePath().normalize().relativize(path.normalize()).invariantSeparatorsPathString
-    return relative.ifEmpty { "." } + suffix
-}
 
 /**
  * The file model of an integration, read by
@@ -159,7 +127,9 @@ internal fun promptFileLosses(entity: Prompt): List<String> =
         entity.agentConfigId?.let {
             "A prompt file cannot target an agent: start its content with @agentName to keep the targeting."
         },
-        entity.title?.takeIf { it.isNotBlank() }?.let { "The prompt file format has no title: the file cannot hold it." },
+        entity.title
+            ?.takeIf { it.isNotBlank() }
+            ?.let { "The prompt file format has no title: the file cannot hold it." },
         entity.sourceLanguage.takeIf { it != DEFAULT_PROMPT_LANGUAGE }?.let {
             "The prompt file format has no source language: the file cannot say that this prompt is written in '$it'."
         },
@@ -213,7 +183,7 @@ private fun String?.trimmedText(): String? = this?.trim()?.takeIf { it.isNotEmpt
 // ---------------------------------------------------------------- what AgentOS does not read
 
 /** The keys of an agent file that [FilesystemAgentConfigRepository] reads into the agent. */
-private val AGENT_FILE_KEYS =
+internal val AGENT_FILE_KEYS =
     setOf(
         "name",
         "description",
@@ -223,25 +193,46 @@ private val AGENT_FILE_KEYS =
         "modelName",
         "integrations",
         "subAgents",
+        "delegationModels",
         "delegationTimeoutSeconds",
         "docs",
         "skillSelectors",
         "loopConfig",
     )
 
+/**
+ * The keys of an agent file that only a file holds: a database copy has no place for them, so it runs
+ * without them. They are left out of the comparison with a copy, and a write keeps them in the file.
+ */
+internal val AGENT_FILE_ONLY_KEYS = setOf("docs")
+
+/** The keys of an agent file that the model writes under another name: the legacy flag of the mode. */
+internal val AGENT_FILE_ALIASES = mapOf("advancedExecution" to "executionMode")
+
 /** The keys of an integration file that its repository reads. */
-private val INTEGRATION_FILE_KEYS = setOf("name", "integrationType", "description", "parameters", "authSettingName", "autoGrant")
+internal val INTEGRATION_FILE_KEYS =
+    setOf("name", "integrationType", "description", "parameters", "authSettingName", "autoGrant")
 
 /** The keys of a prompt file, and of each of its parameters, that [FilesystemPromptRepository] reads. */
-private val PROMPT_FILE_KEYS = setOf("name", "description", "content", "parameters")
+internal val PROMPT_FILE_KEYS = setOf("name", "description", "content", "parameters")
 private val PROMPT_PARAMETER_KEYS = setOf("name", "description", "defaultValue")
 
 /** The keys of a `SKILL.md` frontmatter that [io.whozoss.agentos.skill.SkillFileParser] reads. */
-private val SKILL_FRONTMATTER_KEYS = setOf("name", "description")
+internal val SKILL_FRONTMATTER_KEYS = setOf("name", "description")
+
+/** The fields of an agent file that only a file holds, among those of [entity], the agent read from it. */
+internal fun agentFileOnlyFields(entity: AgentConfig): List<String> =
+    listOfNotNull("docs".takeIf { !entity.docs.isNullOrEmpty() })
+
+/** [this] without what only its file holds, as a database copy of it would be. */
+internal fun AgentConfig.withoutFileOnlyFields(): AgentConfig = copy(docs = null)
+
+/** How [unreadSkillFields] names a description that AgentOS reads reformatted or shortened. */
+internal const val SKILL_DESCRIPTION_REFORMATTED = "description (AgentOS reads it reformatted or shortened)"
 
 /**
- * The fields of the agent, integration or prompt file [content] that AgentOS does not read: writing the
- * copy over the file removes them, since the copy never had them.
+ * The fields of the agent, integration or prompt file [content] that AgentOS does not read. A write keeps
+ * them, except those inside a field that the copy changes (the extra key of a prompt parameter).
  */
 internal fun unreadYamlFields(
     kind: FilesystemEntityKind,
@@ -260,7 +251,11 @@ internal fun unreadYamlFields(
     val parameters = tree["parameters"]?.takeIf { kind == FilesystemEntityKind.PROMPT && it.isArray } ?: return topLevel
     return topLevel +
         parameters.flatMapIndexed { index, parameter ->
-            parameter.properties().map { it.key }.filter { it !in PROMPT_PARAMETER_KEYS }.map { "parameters[$index].$it" }
+            parameter
+                .properties()
+                .map { it.key }
+                .filter { it !in PROMPT_PARAMETER_KEYS }
+                .map { "parameters[$index].$it" }
         }
 }
 
@@ -277,10 +272,12 @@ internal fun unreadSkillFields(
     if (lines.firstOrNull()?.trim() != "---") return emptyList()
     val end = lines.drop(1).indexOfFirst { it.trim() == "---" }.takeIf { it >= 0 } ?: return emptyList()
     val frontmatter =
-        runCatching { yamlMapper.readTree(lines.subList(1, end + 1).joinToString("\n")) }.getOrNull()?.takeIf { it.isObject }
+        runCatching { yamlMapper.readTree(lines.subList(1, end + 1).joinToString("\n")) }
+            .getOrNull()
+            ?.takeIf { it.isObject }
             ?: return emptyList()
     val unknown = frontmatter.properties().map { it.key }.filter { it !in SKILL_FRONTMATTER_KEYS }
     val description = frontmatter["description"]?.asText()
-    return unknown + listOfNotNull("description (AgentOS reads it reformatted or shortened)".takeIf { description != null && description != parsed.description })
+    val reformatted = description != null && description != parsed.description
+    return unknown + listOfNotNull(SKILL_DESCRIPTION_REFORMATTED.takeIf { reformatted })
 }
-

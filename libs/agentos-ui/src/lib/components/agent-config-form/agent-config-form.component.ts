@@ -98,11 +98,15 @@ interface SubAgentRow {
  * Tracks the per-integration state within the form:
  * - `enabled`: signal-based toggle so OnPush change detection reacts immediately
  * - `toolsControl`: free-text input for comma-separated tool names (empty = all tools allowed)
+ * - `optedOut`: the agent maps the integration to an empty list, which the backend reads as "no tool of
+ *   it, even when it is granted to every agent" (ToolResolverService). The text input cannot say so:
+ *   empty there means every tool. The row shows the opt-out instead, and writes the empty list back.
  */
 interface IntegrationRow {
   config: IntegrationConfig
   enabled: WritableSignal<boolean>
   toolsControl: FormControl<string>
+  optedOut: WritableSignal<boolean>
 }
 
 /**
@@ -924,6 +928,7 @@ export class AgentConfigFormComponent implements OnInit {
    * If existingIntegrations is provided (edit mode), pre-populate:
    * - enabled = true when the integration name appears as a key
    * - toolsControl = comma-joined tool names when the list is non-null, else empty
+   * - optedOut = true when the list is empty: the agent takes no tool of the integration
    */
   private buildIntegrationRows(
     available: IntegrationConfig[],
@@ -938,6 +943,7 @@ export class AgentConfigFormComponent implements OnInit {
         config,
         enabled: signal(isEnabled),
         toolsControl: new FormControl<string>(toolsValue, { nonNullable: true }),
+        optedOut: signal(Array.isArray(existingEntry) && existingEntry.length === 0),
       }
     })
   }
@@ -970,6 +976,11 @@ export class AgentConfigFormComponent implements OnInit {
   }
 
   /** Toggle the enabled signal for a given row. */
+  /** Lift the opt-out of a row: its tool names can be typed again, none meaning every tool. */
+  protected allowTools(row: IntegrationRow): void {
+    row.optedOut.set(false)
+  }
+
   protected toggleIntegration(row: IntegrationRow): void {
     row.enabled.update((v) => !v)
   }
@@ -1089,6 +1100,7 @@ export class AgentConfigFormComponent implements OnInit {
   /**
    * Convert the integration rows into the AgentConfig.integrations payload.
    *
+   * Enabled rows that opt out → [] (no tool, even when the integration is granted to every agent).
    * Enabled rows with no tool names → null (all tools allowed).
    * Enabled rows with tool names → trimmed, non-empty string array.
    * Disabled rows → excluded from the map.
@@ -1105,6 +1117,10 @@ export class AgentConfigFormComponent implements OnInit {
 
     for (const row of this.integrationRows().filter((r) => r.enabled())) {
       const name = row.config.name ?? ''
+      if (row.optedOut()) {
+        result[name] = []
+        continue
+      }
       const rawTools = row.toolsControl.value.trim()
       result[name] =
         rawTools === ''

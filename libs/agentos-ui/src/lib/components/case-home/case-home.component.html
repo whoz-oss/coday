@@ -47,10 +47,11 @@
           <h1 class="case-home__headline">{{ parentCaseId() ? 'New sub-case' : 'What can I help you with?' }}</h1>
         </div>
 
+        @if (composerStatus(); as status) {
+          <!-- The one state and the one hint of the composer (see resolveComposerStatus). -->
+          <agentos-composer-status [status]="status" (retry)="onSendClick()" />
+        }
         <div class="case-home__composer" dsBlueprint>
-          @if (submitError()) {
-            <p role="alert">{{ submitError() }}</p>
-          }
           @if (autocomplete.atSuggestions().length > 0) {
             <div class="case-home__autocomplete">
               <agentos-agent-autocomplete
@@ -109,67 +110,56 @@
             [sendKey]="sendKeyLabel"
             (keyPressed)="onRecordingKeydown($event)"
           />
-          <div class="case-home__composer-footer">
-            <div class="case-home__footer-left">
-              <ds-icon-button
-                icon="attach_file"
-                variant="default"
-                title="Attach files"
-                [disabled]="!canStageFiles"
-                (action)="attachmentsUi.openPicker()"
-              />
-              <ds-icon-button
-                icon="folder"
-                variant="default"
-                title="Browse namespace files"
-                (action)="filesOpen.set(true)"
-              />
-              @if (worktreeOffered() && !parentCaseId()) {
-                <label
-                  class="case-home__worktree"
-                  title="This case and its sub-cases work in their own Git worktree. Leave it unchecked for a case without Git."
-                >
-                  <input
-                    type="checkbox"
-                    [checked]="worktree()"
-                    [disabled]="isCreating() || !!pendingCaseId()"
-                    (change)="onWorktreeChange($event)"
-                  />
-                  <span class="case-home__worktree-long">Create a worktree</span>
-                  <span class="case-home__worktree-short">Worktree</span>
-                </label>
-              }
-              <agentos-case-settings
-                [model]="modelName()"
-                [effort]="reasoningEffort()"
-                [disabled]="!canChangeSettings()"
-                [effective]="effectiveSettings()"
-                (modelSelected)="onModelSelected($event)"
-                (effortSelected)="onEffortSelected($event)"
-              />
-            </div>
-            <!-- Mic (or cancel while recording) right next to the send button, on its left -->
-            <div class="case-home__footer-right">
-              @if (voice.isRecording()) {
-                <ds-icon-button icon="close" variant="default" title="Cancel recording" (action)="cancelRecording()" />
-              } @else if (voiceCapability.available()) {
-                <ds-icon-button
-                  icon="mic"
-                  variant="default"
-                  title="Record a voice message"
-                  [disabled]="!canRecord"
-                  (action)="startRecording()"
+          <agentos-composer-toolbar
+            class="case-home__toolbar"
+            primary="send"
+            [primaryTitle]="
+              voice.isRecording() ? 'Send voice message' : parentCaseId() ? 'Start sub-case' : 'Start case'
+            "
+            [primaryDisabled]="!canSendNow"
+            [mic]="micControl()"
+            [micDisabled]="micControl() === 'record' && !canRecord"
+            (primaryAction)="onSendClick()"
+            (micAction)="onMicAction()"
+          >
+            <ds-icon-button
+              icon="attach_file"
+              variant="neutral"
+              title="Attach files"
+              [disabled]="!canStageFiles"
+              (action)="attachmentsUi.openPicker()"
+            />
+            <ds-icon-button
+              icon="folder"
+              variant="neutral"
+              title="Browse namespace files"
+              [disabled]="voice.isBusy()"
+              (action)="filesOpen.set(true)"
+            />
+            @if (worktreeOffered() && !parentCaseId()) {
+              <label
+                class="case-home__worktree"
+                title="This case and its sub-cases work in their own Git worktree. Leave it unchecked for a case without Git."
+              >
+                <input
+                  type="checkbox"
+                  [checked]="worktree()"
+                  [disabled]="isCreating() || !!pendingCaseId()"
+                  (change)="onWorktreeChange($event)"
                 />
-              }
-              <ds-icon-button
-                icon="send"
-                variant="primary"
-                [title]="voice.isRecording() ? 'Send voice message' : parentCaseId() ? 'Start sub-case' : 'Start case'"
-                [disabled]="!canSendNow"
-                (action)="onSendClick()"
-              />
-            </div>
-          </div>
+                <span class="case-home__worktree-long">Create a worktree</span>
+                <span class="case-home__worktree-short">Worktree</span>
+              </label>
+            }
+            <agentos-case-settings
+              [model]="modelName()"
+              [effort]="reasoningEffort()"
+              [disabled]="!canChangeSettings()"
+              [effective]="effectiveSettings()"
+              (modelSelected)="onModelSelected($event)"
+              (effortSelected)="onEffortSelected($event)"
+            />
+          </agentos-composer-toolbar>
         </div>
       </div>
     </div>

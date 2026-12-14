@@ -39,6 +39,35 @@
     text-align: center;
     margin: 0;
   }
+
+  // "Show N more" / "Show less": reveals or folds the cases behind the recency limit.
+  &__more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 6px 12px 0;
+  }
+
+  &__more-btn {
+    @include ds.button-reset;
+
+    padding: 4px 10px;
+    background: transparent;
+    color: var(--color-neutral-500);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--color-bg-hover);
+      color: var(--color-text);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
+  }
 }
 
 // ── Compact / icons mode ─────────────────────────────────────────────
@@ -221,14 +250,18 @@
   width: 100%;
 
   &__row {
-    position: relative; // positioning context for absolute __actions
+    position: relative; // positioning context for absolute __actions and the hanging __toggle
     display: flex;
     align-items: center;
     margin: 1px 8px;
     width: calc(100% - 16px);
+    // Geometry of the start of the row (tree only), overridden as a whole by the mobile drawer
+    --case-row-start: 13px; // left padding at depth 0: 8 margin + 1 border + 13 = 22, the group label line
+    --case-row-indent: 14px; // per depth level
+    --case-toggle-left: 2px; // x of the hanging chevron in the padding box at depth 0
     padding: 8px 9px;
-    padding-left: calc(9px + var(--depth, 0) * 1.25rem);
-    gap: 9px;
+    padding-left: calc(var(--case-row-start) + var(--depth, 0) * var(--case-row-indent));
+    gap: 6px;
     color: var(--color-text);
     border: 1px solid transparent;
     background: transparent;
@@ -259,28 +292,46 @@
     }
   }
 
-  // Toggle button for parent cases with children
-  // Toggle of a parent, or the empty slot of a leaf: same box, so titles at one depth start at the same x.
-  &__toggle,
-  &__toggle-slot {
-    flex: none;
-    width: 20px;
-    height: 20px;
-  }
-
+  // Toggle button for parent cases with children: hangs in the row padding, out of flow (a leaf has none)
   &__toggle {
     @include ds.button-reset;
 
+    position: absolute; // also the anchor of the enlarged hit area
+    left: calc(var(--case-toggle-left) + var(--depth, 0) * var(--case-row-indent));
+    top: 50%;
+    transform: translateY(-50%);
     display: grid;
     place-items: center;
+    width: 10px;
+    height: 16px;
     color: var(--color-neutral-500);
+
+    // Hit area larger than the 10px drawing: 8px over the start padding on the left, up to the start of the
+    // title (x 13 at depth 0, shifting with the indent like the chevron) on the right, 8px above/below.
+    &::before {
+      content: '';
+      position: absolute;
+      inset: -8px -1px -8px -10px;
+    }
 
     &:hover {
       color: var(--color-text);
     }
+
+    &:focus-visible {
+      @include ds.focus-ring;
+    }
   }
 
-  // Glyph rendered by <agentos-case-status-glyph>
+  // Case status at the end of the row, before the actions: holds <agentos-case-status-glyph>, rendered unless IDLE.
+  // Never hidden by the hover swap.
+  &__glyph {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    display: grid;
+    place-items: center;
+  }
 
   // Clickable title button
   &__select {
@@ -392,15 +443,18 @@
     margin-block: var(--case-actions-bleed, -12px);
   }
 
+  // Actions in the flow: keep the status apart from the buttons so it does not read as one of them
+  &__row:not(.case-tree-node__row--editing):hover &__glyph,
+  &__row:not(.case-tree-node__row--editing):focus-within &__glyph,
+  &__row--active:not(.case-tree-node__row--editing) &__glyph,
+  &__row--confirming:not(.case-tree-node__row--editing) &__glyph,
+  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__glyph {
+    margin-right: 4px;
+  }
+
   // Action buttons (star, stop, delete)
   &__action-btn {
     @include ds.action-btn(24px);
-  }
-
-  // ds-kebab-menu wraps a Material icon button: size it like the other row actions.
-  &__menu {
-    --mat-icon-button-state-layer-size: 24px;
-    --mat-icon-button-icon-size: 18px;
   }
 
   // ── Inline rename editor ──────────────────────────────────────────────
@@ -481,23 +535,34 @@
     min-height: 44px;
     padding-block: 0;
     padding-right: 0;
-    gap: 6px;
+    gap: 8px;
+    // Tree at the start (chevron hanging in the padding, 14px per level), status at the end. The padding-left
+    // follows the same tokens, with the roomier mobile values.
+    --case-row-start: 24px; // also the room the chevron hit area takes on its left at depth 0
+    --case-row-indent: 14px;
+    --case-toggle-left: 8px;
   }
 
   .case-tree-node__select {
     align-self: stretch;
   }
 
-  .case-tree-node__toggle,
-  .case-tree-node__toggle-slot {
-    width: 44px;
+  // Small in the layout (12px), 44px high; the touch target is widened out of flow by ::before.
+  .case-tree-node__toggle {
+    width: 12px;
     height: 44px;
-    margin-inline: -12px -6px;
+
+    // Hit area 32 × 44: 8px over the start padding on the left, 12px over the padding on the right up to the
+    // start of the title button (x 24 at depth 0), which it never overlaps.
+    &::before {
+      content: '';
+      inset: 0 -4px 0 -16px;
+    }
   }
 
   .case-tree-node__toggle svg {
-    width: 16px;
-    height: 16px;
+    width: 12px;
+    height: 12px;
   }
 
   .case-tree-node__statuses {
@@ -527,8 +592,8 @@
 
   .case-tree-node__menu {
     flex: none;
-    --mat-icon-button-state-layer-size: 44px;
-    --mat-icon-button-icon-size: 22px;
+    --ds-kebab-size: 44px;
+    --ds-kebab-icon-size: 22px;
   }
 
   .case-tree-node__row--editing .case-tree-node__actions {

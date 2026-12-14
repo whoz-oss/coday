@@ -1,12 +1,12 @@
 package io.whozoss.agentos.plugins.ktlint
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
 
 class KtlintToolProviderUnitSpec :
@@ -167,7 +167,9 @@ class KtlintToolProviderUnitSpec :
                 val tools = provider.provideTools(json("""{"projectDirectory": "$dir"}"""), null)
                 val check = tools.filterIsInstance<KtlintCheckTool>().single()
 
-                check.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText() shouldContain "no-wildcard-imports"
+                check
+                    .check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS)
+                    .failureText() shouldContain "no-wildcard-imports"
             }
         }
     })

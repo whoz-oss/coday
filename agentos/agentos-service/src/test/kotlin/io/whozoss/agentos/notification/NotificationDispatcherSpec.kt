@@ -1,7 +1,5 @@
 package io.whozoss.agentos.notification
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -34,6 +32,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.pf4j.PluginManager
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -270,7 +271,7 @@ class NotificationDispatcherSpec :
         fun channelSetting(
             channelId: NotificationChannelId,
             enabled: Boolean = true,
-            configuration: com.fasterxml.jackson.databind.node.ObjectNode = mapper.createObjectNode(),
+            configuration: ObjectNode = mapper.createObjectNode(),
         ) = NotificationChannelSetting(channelId, enabled, configuration, clock.instant(), "admin")
 
         "a type an administrator turned off is recorded but delivered nowhere: no inbox entry, no signal, no channel call" {

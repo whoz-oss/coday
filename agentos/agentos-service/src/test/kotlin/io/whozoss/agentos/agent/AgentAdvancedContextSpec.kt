@@ -12,7 +12,6 @@ import io.whozoss.agentos.caseEvent.CONTEXT_RESET_METADATA_KEY
 import io.whozoss.agentos.caseEvent.ContextResetKind
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
-import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
 import io.whozoss.agentos.sdk.caseEvent.IntentionGeneratedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
@@ -466,12 +465,15 @@ class AgentAdvancedContextSpec :
 
         listOf<Map<String, Any?>?>(null, mapOf("entityId" to "bob-entity")).forEach { passiveContext ->
             "passive discussion preserves invoking session context passiveContext=$passiveContext" {
-                val invoking = userMessage("Alice invokes").copy(
-                    sessionContext = mapOf("entityId" to "alice-entity"))
-                val passive = userMessage("Bob discusses").copy(startsAgentTurn = false,
-                    sessionContext = passiveContext)
+                val invoking =
+                    userMessage("Alice invokes").copy(sessionContext = mapOf("entityId" to "alice-entity"))
+                val passive =
+                    userMessage("Bob discusses").copy(
+                        startsAgentTurn = false,
+                        sessionContext = passiveContext,
+                    )
                 val messages = context.convertEventsToMessages(listOf(invoking, passive))
-                val text = messages.joinToString("\n") { it.text }
+                val text = messages.joinToString("\n") { it.text!! }
                 text shouldContain "entityId: alice-entity"
                 text.shouldNotContain("entityId: bob-entity")
                 text shouldContain "Alice invokes"
@@ -522,7 +524,7 @@ class AgentAdvancedContextSpec :
             val contextMsg =
                 messages
                     .filterIsInstance<UserMessage>()
-                    .firstOrNull { it.text.contains("<session-context>") }
+                    .firstOrNull { it.text.orEmpty().contains("<session-context>") }
             contextMsg.shouldBeNull()
         }
 
@@ -533,7 +535,7 @@ class AgentAdvancedContextSpec :
             val contextMsg =
                 messages
                     .filterIsInstance<UserMessage>()
-                    .firstOrNull { it.text.contains("<session-context>") }
+                    .firstOrNull { it.text.orEmpty().contains("<session-context>") }
             contextMsg.shouldBeNull()
         }
 
@@ -613,8 +615,10 @@ class AgentAdvancedContextSpec :
         // Tool response images (readAsImage)
         // -------------------------------------------------------------------------
 
-        fun image(width: Int = 1024, height: Int = 745) =
-            MessageContent.Image(content = "aGVsbG8=", mimeType = "image/jpeg", width = width, height = height)
+        fun image(
+            width: Int = 1024,
+            height: Int = 745,
+        ) = MessageContent.Image(content = "aGVsbG8=", mimeType = "image/jpeg", width = width, height = height)
 
         fun toolResponseWithImages(
             reqId: String,
@@ -692,7 +696,8 @@ class AgentAdvancedContextSpec :
             val messages =
                 context.convertEventsToMessages(events, maxDetailedChars = 2 * context.imageCharCost + 100)
 
-            val summaries = messages.filterIsInstance<AssistantMessage>().filter { it.text?.contains("[Step summary]") == true }
+            val summaries =
+                messages.filterIsInstance<AssistantMessage>().filter { it.text?.contains("[Step summary]") == true }
             summaries shouldHaveSize 1
             summaries[0].text shouldContain "2 image(s) (not shown)"
             val mediaMessages = messages.filterIsInstance<UserMessage>()
@@ -716,7 +721,8 @@ class AgentAdvancedContextSpec :
             val messages = context.convertEventsToMessages(events, maxDetailedChars = budget)
 
             // No pair summarized: the oldest costs only its text since its media are evicted
-            val summaries = messages.filterIsInstance<AssistantMessage>().filter { it.text?.contains("[Step summary]") == true }
+            val summaries =
+                messages.filterIsInstance<AssistantMessage>().filter { it.text?.contains("[Step summary]") == true }
             summaries shouldHaveSize 0
             val mediaMessages = messages.filterIsInstance<UserMessage>()
             mediaMessages shouldHaveSize 2
@@ -729,13 +735,14 @@ class AgentAdvancedContextSpec :
         // -------------------------------------------------------------------------
 
         "QuestionEvent is converted to AssistantMessage with the question text" {
-            val questionEvent = QuestionEvent(
-                namespaceId = ns,
-                caseId = case,
-                agentId = agentId,
-                agentName = "Agent",
-                question = "What is your preference?",
-            )
+            val questionEvent =
+                QuestionEvent(
+                    namespaceId = ns,
+                    caseId = case,
+                    agentId = agentId,
+                    agentName = "Agent",
+                    question = "What is your preference?",
+                )
             val messages = context.convertEventsToMessages(listOf(questionEvent))
 
             messages shouldHaveSize 1
@@ -744,15 +751,16 @@ class AgentAdvancedContextSpec :
         }
 
         "QuestionEvent with options includes them in the AssistantMessage text" {
-            val questionEvent = QuestionEvent(
-                namespaceId = ns,
-                caseId = case,
-                agentId = agentId,
-                agentName = "Agent",
-                question = "Pick one",
-                options = listOf("A", "B", "C"),
-                questionType = QuestionType.SINGLE_CHOICE,
-            )
+            val questionEvent =
+                QuestionEvent(
+                    namespaceId = ns,
+                    caseId = case,
+                    agentId = agentId,
+                    agentName = "Agent",
+                    question = "Pick one",
+                    options = listOf("A", "B", "C"),
+                    questionType = QuestionType.SINGLE_CHOICE,
+                )
             val messages = context.convertEventsToMessages(listOf(questionEvent))
 
             messages shouldHaveSize 1
@@ -764,17 +772,19 @@ class AgentAdvancedContextSpec :
         }
 
         "AnswerEvent is converted to UserMessage with the answer text" {
-            val questionEvent = QuestionEvent(
-                namespaceId = ns,
-                caseId = case,
-                agentId = agentId,
-                agentName = "Agent",
-                question = "What is your preference?",
-            )
-            val answerEvent = questionEvent.createAnswer(
-                Actor("user1", "User", ActorRole.USER),
-                "My answer",
-            )
+            val questionEvent =
+                QuestionEvent(
+                    namespaceId = ns,
+                    caseId = case,
+                    agentId = agentId,
+                    agentName = "Agent",
+                    question = "What is your preference?",
+                )
+            val answerEvent =
+                questionEvent.createAnswer(
+                    Actor("user1", "User", ActorRole.USER),
+                    "My answer",
+                )
             val messages = context.convertEventsToMessages(listOf(questionEvent, answerEvent))
 
             messages shouldHaveSize 2
@@ -787,24 +797,27 @@ class AgentAdvancedContextSpec :
             // Full scenario: user message -> agent runs -> asks question -> user answers ->
             // agent resumes. The LLM must see its question as AssistantMessage and the
             // answer as UserMessage so it can continue naturally.
-            val questionEvent = QuestionEvent(
-                namespaceId = ns,
-                caseId = case,
-                agentId = agentId,
-                agentName = "Agent",
-                question = "Which environment?",
-                options = listOf("staging", "prod"),
-                questionType = QuestionType.SINGLE_CHOICE,
-            )
-            val answerEvent = questionEvent.createAnswer(
-                Actor("user1", "User", ActorRole.USER),
-                "staging",
-            )
-            val events = listOf(
-                userMessage("deploy the app"),
-                questionEvent,
-                answerEvent,
-            )
+            val questionEvent =
+                QuestionEvent(
+                    namespaceId = ns,
+                    caseId = case,
+                    agentId = agentId,
+                    agentName = "Agent",
+                    question = "Which environment?",
+                    options = listOf("staging", "prod"),
+                    questionType = QuestionType.SINGLE_CHOICE,
+                )
+            val answerEvent =
+                questionEvent.createAnswer(
+                    Actor("user1", "User", ActorRole.USER),
+                    "staging",
+                )
+            val events =
+                listOf(
+                    userMessage("deploy the app"),
+                    questionEvent,
+                    answerEvent,
+                )
             val messages = context.convertEventsToMessages(events)
 
             messages shouldHaveSize 3
@@ -912,7 +925,8 @@ class AgentAdvancedContextSpec :
         }
 
         "a history without any reset is converted whole, as before" {
-            val events = listOf(userMessage("turn 1"), agentMessage(agentId, "Agent", "answer 1"), userMessage("turn 2"))
+            val events =
+                listOf(userMessage("turn 1"), agentMessage(agentId, "Agent", "answer 1"), userMessage("turn 2"))
             val messages = context.convertEventsToMessages(events)
 
             messages shouldHaveSize 3

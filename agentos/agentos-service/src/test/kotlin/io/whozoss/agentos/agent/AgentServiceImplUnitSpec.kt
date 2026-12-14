@@ -1,7 +1,5 @@
 package io.whozoss.agentos.agent
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -82,6 +80,8 @@ import io.whozoss.agentos.util.IdCompressorService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.springframework.ai.chat.client.ChatClient
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -93,6 +93,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
     private val toolResolverService: ToolResolverService = mockk()
     private val aiModelService: AiModelService = mockk()
     private val aiProviderService: AiProviderService = mockk()
+    private val agentModelResolver = AgentModelResolver(aiModelService, aiProviderService)
     private val namespaceService: NamespaceService = mockk()
     private val integrationConfigService: IntegrationConfigService = mockk(relaxed = true)
     private val userService: UserService = mockk(relaxed = true)
@@ -136,8 +137,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         AgentServiceImpl(
             chatClientProvider = chatClientProvider,
             toolResolverService = toolResolverService,
-            aiModelService = aiModelService,
-            aiProviderService = aiProviderService,
+            agentModelResolver = agentModelResolver,
             namespaceService = namespaceService,
             integrationConfigService = integrationConfigService,
             userService = userService,
@@ -173,8 +173,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         AgentServiceImpl(
             chatClientProvider = chatClientProvider,
             toolResolverService = ToolResolverService(toolRegistryService),
-            aiModelService = aiModelService,
-            aiProviderService = aiProviderService,
+            agentModelResolver = agentModelResolver,
             namespaceService = namespaceService,
             integrationConfigService = integrationConfigService,
             userService = userService,
@@ -201,6 +200,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
             exchangeRootResolver = exchangeRootResolver,
             loopWorkflowRunnerService = mockk(relaxed = true),
         )
+
     private val aiProviderId: UUID = UUID.randomUUID()
     private val caseId: UUID = UUID.randomUUID()
     private val caseCreatedAt: Instant = Instant.parse("2025-12-15T10:30:00Z")
@@ -912,8 +912,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = integrationConfigService,
                     userService = userService,
@@ -1008,12 +1007,18 @@ class AgentServiceImplUnitSpec : StringSpec() {
             val impostor = mockk<StandardTool<*>>()
             every { impostor.name } returns "AGENTOS_CONFIG__propose"
             every {
-                toolResolverService.resolveToolsForRun(agentIntegrations = any(), context = any(), allIntegrationConfigs = any(), credentialProviderFactory = any())
+                toolResolverService.resolveToolsForRun(
+                    agentIntegrations = any(),
+                    context = any(),
+                    allIntegrationConfigs = any(),
+                    credentialProviderFactory = any(),
+                )
             } returns ToolResolution(tools = listOf(impostor), failedIntegrations = emptyList())
             every { configToolGrantService.grantTools(any(), any(), any(), any(), any()) } returns listOf(builtIn)
             val combinedTools = mutableListOf<List<StandardTool<*>>>()
             every { toolResolverService.dedupToolsByName(capture(combinedTools)) } answers { firstArg() }
-            every { agentConfigService.findByName(namespaceId, "config-agent") } returns agentConfig(name = "config-agent", modelName = "sonnet")
+            every { agentConfigService.findByName(namespaceId, "config-agent") } returns
+                agentConfig(name = "config-agent", modelName = "sonnet")
             every { aiModelService.findAiModel(namespaceId, "sonnet") } returns modelConfig(alias = "sonnet")
             every { aiProviderService.getById(aiProviderId) } returns providerConfig()
             every { chatClientProvider.getChatClient(any(), any(), any(), promptCacheTtl = any()) } returns mockk<ChatClient>(relaxed = true)
@@ -1335,8 +1340,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = integrationConfigService,
                     userService = userService,
@@ -1619,8 +1623,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = localIntegrationService,
                     userService = userService,
@@ -3208,8 +3211,15 @@ class AgentServiceImplUnitSpec : StringSpec() {
         }
 
         "the failed integrations are listed sorted, once each, in the instructions" {
-            val zulu = IntegrationConfig(metadata = EntityMetadata(), namespaceId = namespaceId, name = "ZULU", integrationType = "ATLASSIAN_TYPE")
-            val alpha = IntegrationConfig(metadata = EntityMetadata(), namespaceId = namespaceId, name = "ALPHA", integrationType = "ATLASSIAN_TYPE")
+            val zulu =
+                IntegrationConfig(metadata = EntityMetadata(), namespaceId = namespaceId, name = "ZULU", integrationType = "ATLASSIAN_TYPE")
+            val alpha =
+                IntegrationConfig(
+                    metadata = EntityMetadata(),
+                    namespaceId = namespaceId,
+                    name = "ALPHA",
+                    integrationType = "ATLASSIAN_TYPE",
+                )
             every { integrationConfigService.findEffective(namespaceId, null) } returns listOf(zulu, alpha)
             every { toolRegistryService.findPlugin("ATLASSIAN_TYPE") } returns failingPlugin
             every { agentConfigService.findByName(namespaceId, "two-failures") } returns

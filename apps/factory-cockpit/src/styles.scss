@@ -243,6 +243,57 @@ agentos-shell {
     }
   }
 
+  /* The topbar user menu (shell.component.html): read-only identity header, then mode and theme radio items. */
+  .sf-user-menu__identity {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px;
+  }
+  .sf-user-menu__avatar {
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    overflow: hidden;
+    border-radius: var(--radius-pill, 0);
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+    color: var(--color-accent-700);
+    font-family: var(--font-heading);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .sf-user-menu__text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .sf-user-menu__name {
+    color: var(--color-text);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sf-user-menu__email {
+    color: var(--color-text-secondary);
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sf-user-menu__label {
+    padding: 8px 16px 4px;
+    font-size: 11px;
+    text-transform: uppercase;
+    color: var(--color-text-secondary);
+  }
+  .sf-user-menu__check {
+    margin-left: auto;
+    margin-right: 0;
+    color: var(--color-accent);
+  }
+
   /* ─────────── Overlays (they live in this element, see core/shell-overlay-container.ts) ─────────── */
   .mat-mdc-dialog-surface {
     border: 1px solid var(--color-modal-border);

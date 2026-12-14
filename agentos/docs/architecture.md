@@ -14,13 +14,14 @@ The SDK is the stable public API. Plugins depend only on `agentos-sdk` (via `com
 | Package | Responsibility |
 |---|---|
 | `agent` | `AgentService` / `AgentRegistry` / `AgentDiscoveryService` — runtime agent lifecycle |
-| `aiModel` | `AiModelRegistry` / `AiModelDiscoveryService` — AI model configuration registry |
+| `aiModel` | `AiModelRegistry` / `AiModelDiscoveryService` — AI model configuration registry; `ModelResolver` — model + provider (with user overlays) for a namespace, shared by agent resolution and the generation features |
 | `aiProvider` | `AiProviderRegistry` / `AiProviderDiscoveryService` — AI provider registry |
 | `caseFlow` | `Case` / `CaseService` / `CaseController` — case (conversation) lifecycle |
 | `caseEvent` | `CaseEvent` subtypes, emitter, SSE controller — event streaming |
 | `chat` | `ChatClientProvider` / `ChatModelFactory` — Spring AI client construction |
 | `configAgent` | Built-in `AGENTOS_CONFIG` integration: read and propose tools, frozen plans, server-side apply (see `config-agent.md`) |
 | `entity` | `EntityController` — abstract CRUD base for all REST resources |
+| `generation` | `StructuredLlmClient` — one-shot, non-streaming LLM call returning a small JSON object, run on a bounded dispatcher (`agentos.generation.max-concurrent-calls`) with a timeout (`agentos.generation.timeout-seconds`); shared by the proposal-only generation features (loop-config search block, scheduled-prompt proposal) |
 | `namespace` | `Namespace` / `NamespaceController` — multi-tenancy grouping |
 | `plugin` | `PluginService` — PF4J plugin loading and management |
 | `tool` | `ToolRegistry` / `ToolExecutorService` / `ToolController` — tool registry and execution |
@@ -64,6 +65,16 @@ bodies and responses.
 Because routing annotations live exclusively on the controller (never on the interface
 or on `EntityController`), Spring MVC cannot register duplicate routes regardless of
 how many base classes or interfaces a controller inherits from.
+
+**Exception: `suspend` generation endpoints are not part of any `*Api` interface.**
+`POST /api/agent-configs/{id}/loop-config/generate` exists only on its controller (and in the OpenAPI spec). It is
+`suspend`, because it waits on LLM calls, and a `suspend` method in an `*Api` interface would force every Feign
+implementor to be coroutine-aware. Its DTOs still live in `api.*`; consumers call it through the generated client or
+declare the method on their own Feign interface. `AgentConfigApi.getDefinition` predates this rule and stays `suspend`.
+
+`POST /api/scheduled-prompts/generate` is the opposite choice: it is part of `ScheduledPromptApi` so that Feign
+consumers can call it, and is therefore a blocking method. The controller runs the generation service with
+`runBlocking`, which holds the request thread for the chained LLM calls (each one bounded by the generation timeout).
 
 | Package | Responsibility |
 |---|---|

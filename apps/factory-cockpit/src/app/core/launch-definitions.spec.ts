@@ -6,6 +6,7 @@ import {
   compareSemver,
   declaredInputs,
   groupLaunchWorkflows,
+  provenanceLabel,
 } from './launch-definitions'
 
 function definition(
@@ -65,6 +66,21 @@ describe('declaredInputs', () => {
   it('returns the declared inputs', () => {
     const inputs = [{ name: 'ticket', label: 'Issue', type: 'integer' as const, required: true }]
     expect(declaredInputs(definition('t', '1.0.0', { definition: { inputs } }))).toEqual({ inputs, legacy: false })
+  })
+})
+
+describe('provenanceLabel', () => {
+  it('names the registry, the repository or both', () => {
+    expect(provenanceLabel(['REGISTRY'])).toBe('Registry')
+    expect(provenanceLabel(['REPO'])).toBe('Repo')
+    expect(provenanceLabel(['REGISTRY', 'REPO'])).toBe('Registry + Repo')
+    expect(provenanceLabel(['REPO', 'REGISTRY'])).toBe('Registry + Repo')
+  })
+
+  it('reads an absent or empty provenance as the registry (older backend)', () => {
+    expect(provenanceLabel(undefined)).toBe('Registry')
+    expect(provenanceLabel(null)).toBe('Registry')
+    expect(provenanceLabel([])).toBe('Registry')
   })
 })
 

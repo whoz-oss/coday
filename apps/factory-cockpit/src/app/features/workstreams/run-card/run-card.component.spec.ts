@@ -135,9 +135,13 @@ describe('RunCardComponent', () => {
     expect(host.querySelector('.name')?.textContent).toContain('wf-1')
     const meta = host.querySelector('.meta')?.textContent ?? ''
     expect(meta).toContain('ABC-1')
+    expect(meta).not.toContain('ABC-1 › ABC-1')
     expect(meta).toContain('adw_simple_sdlc')
     expect(meta).toContain('$1.50')
-    expect(host.querySelector('.meta')?.getAttribute('title')).toContain('ns-1')
+    const title = host.querySelector('.meta')?.getAttribute('title') ?? ''
+    expect(title).toContain('Tokens')
+    expect(title).not.toContain('ns-1')
+    expect(title).not.toContain('ns-uuid-1')
   })
 
   it('lays the card out in a fixed order: state, title, progress, meta, actions', async () => {

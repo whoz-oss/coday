@@ -1,8 +1,8 @@
 package io.whozoss.agentos.workflow
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -37,7 +37,7 @@ import java.util.UUID
 class LoopWorkflowRunnerUnitSpec :
     StringSpec({
 
-        val objectMapper = ObjectMapper().registerKotlinModule()
+        val objectMapper = jacksonObjectMapper()
         val namespaceId: UUID = UUID.randomUUID()
         val caseId: UUID = UUID.randomUUID()
         val prompt = "This talent has not completed their profile. As their manager, I need you to help me review and improve it."
@@ -222,6 +222,23 @@ class LoopWorkflowRunnerUnitSpec :
             outcome.started shouldBe 1
         }
 
+        "aborts, without executing any tool, when FreeCaseStarterForUser is ambiguous" {
+            val f = Fixture(objectMapper)
+            val search = searchTool(listOf("a"))
+            fun starter(name: String) = mockk<StandardTool<*>>().also { every { it.name } returns name }
+            val first = starter("CASE_A__FreeCaseStarterForUser")
+            val second = starter("CASE_B__FreeCaseStarterForUser")
+
+            val reason = f.runner.run(payload, context(listOf(search, first, second))) { true }.reason()
+
+            reason shouldContain "ambiguous"
+            reason shouldContain "CASE_A__FreeCaseStarterForUser"
+            reason shouldContain "CASE_B__FreeCaseStarterForUser"
+            coVerify(exactly = 0) { search.executeWithJson(any(), any()) }
+            coVerify(exactly = 0) { first.executeWithJson(any(), any()) }
+            coVerify(exactly = 0) { second.executeWithJson(any(), any()) }
+        }
+
         // -------------------------------------------------------------------------
         // SEARCH phase failures
         // -------------------------------------------------------------------------
@@ -231,6 +248,47 @@ class LoopWorkflowRunnerUnitSpec :
 
             f.runner.run(payload, context(listOf(f.starterTool))) { true }.reason() shouldContain
                 "Search tool 'SearchTalents' is not available"
+        }
+
+        "finds the search tool under its integration prefix" {
+            val f = Fixture(objectMapper)
+            f.knownUser("alice")
+            val prefixed =
+                mockk<StandardTool<*>>().also { tool ->
+                    every { tool.name } returns "USER_GROUP__SearchTalents"
+                    coEvery { tool.executeWithJson(any(), any()) } returns
+                        ToolExecutionResult(
+                            output = "ok",
+                            success = true,
+                            structuredOutput =
+                                objectMapper.readTree(
+                                    """{"data": [{"entityType": "TALENT", "entityId": "t", "targets": [{"entityType": "User", "entityId": "alice"}]}], "metadata": {"totalCount": 1, "next": null}}""",
+                                ),
+                        )
+                }
+
+            val outcome =
+                f.runner
+                    .run(payload, context(listOf(prefixed, f.starterTool))) { true }
+                    .shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            outcome.started shouldBe 1
+        }
+
+        "aborts, without executing any tool, when the search tool is ambiguous" {
+            val f = Fixture(objectMapper)
+            fun prefixed(name: String) = mockk<StandardTool<*>>().also { every { it.name } returns name }
+            val first = prefixed("USER_GROUP_A__SearchTalents")
+            val second = prefixed("USER_GROUP_B__SearchTalents")
+
+            val reason = f.runner.run(payload, context(listOf(first, second, f.starterTool))) { true }.reason()
+
+            reason shouldContain "ambiguous"
+            reason shouldContain "USER_GROUP_A__SearchTalents"
+            reason shouldContain "USER_GROUP_B__SearchTalents"
+            coVerify(exactly = 0) { first.executeWithJson(any(), any()) }
+            coVerify(exactly = 0) { second.executeWithJson(any(), any()) }
+            f.calls shouldBe emptyList()
         }
 
         "aborts when the search tool throws" {
@@ -553,7 +611,7 @@ class LoopWorkflowRunnerUnitSpec :
 
             outcome.started shouldBe 1
             val ctx = f.calls.single().context
-            ctx.fieldNames().asSequence().toList() shouldBe listOf("activeContext")
+            ctx.propertyNames().toList() shouldBe listOf("activeContext")
             ctx["activeContext"].single()["type"].asText() shouldBe "TALENT"
             ctx["activeContext"].single()["data"]["id"].asText() shouldBe "task-alice"
         }

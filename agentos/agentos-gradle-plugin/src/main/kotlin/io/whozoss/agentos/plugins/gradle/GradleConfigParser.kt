@@ -1,6 +1,6 @@
 package io.whozoss.agentos.plugins.gradle
 
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import java.io.File
 
 /**
@@ -42,14 +42,25 @@ object GradleConfigParser {
     private val ENV_NAME = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
 
     fun parse(config: JsonNode): GradleIntegrationConfig {
-        val projectDirectory = config.get("projectDirectory")?.takeIf { !it.isNull }?.asText()?.trim()
+        val projectDirectory =
+            config
+                .get("projectDirectory")
+                ?.takeIf { !it.isNull }
+                ?.asString()
+                ?.trim()
         require(!projectDirectory.isNullOrBlank()) {
             "GRADLE integration config: 'projectDirectory' is required and must not be blank"
         }
         require(File(projectDirectory).isAbsolute) {
             "GRADLE integration config: 'projectDirectory' must be an absolute path, got: $projectDirectory"
         }
-        val gradlewDirectory = config.get("gradlewDirectory")?.takeIf { !it.isNull }?.asText()?.trim()?.takeIf { it.isNotBlank() }
+        val gradlewDirectory =
+            config
+                .get("gradlewDirectory")
+                ?.takeIf { !it.isNull }
+                ?.asString()
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
         if (gradlewDirectory != null) {
             val project = File(projectDirectory).toPath().normalize()
             require(resolveGradlewDirectory(projectDirectory, gradlewDirectory).toPath().startsWith(project)) {
@@ -57,7 +68,13 @@ object GradleConfigParser {
                     "got: $gradlewDirectory"
             }
         }
-        val javaHome = config.get("javaHome")?.takeIf { !it.isNull }?.asText()?.trim()?.takeIf { it.isNotBlank() }
+        val javaHome =
+            config
+                .get("javaHome")
+                ?.takeIf { !it.isNull }
+                ?.asString()
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
         require(javaHome == null || File(javaHome).isAbsolute) {
             "GRADLE integration config: 'javaHome' must be an absolute path, got: $javaHome"
         }
@@ -85,7 +102,14 @@ object GradleConfigParser {
         require(array == null || array.isArray) {
             "GRADLE integration config: 'inheritEnvironment' must be an array of variable names"
         }
-        val names = array?.map { it.asText().trim() }?.filter { it.isNotEmpty() }?.toSet().orEmpty()
+        val names =
+            array
+                ?.asArray()
+                ?.toList()
+                ?.map { it.asString().trim() }
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                .orEmpty()
         names.forEach { name ->
             require(ENV_NAME.matches(name)) {
                 "GRADLE integration config: 'inheritEnvironment' has an invalid variable name: '$name'"

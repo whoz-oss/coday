@@ -6,6 +6,7 @@ import {
   CaseRowAction,
   caseMatchesQuery,
   caseRowActions,
+  caseRowLead,
   CaseTreeItem,
   compactGlyphStatus,
   rowGlyphStatus,
@@ -515,7 +516,7 @@ describe('CaseDrawerComponent', () => {
       const ref = makeComponentRef([IDLE])
       render(ref)
 
-      rowByName(ref, 'Idle one').querySelector<HTMLButtonElement>('ds-kebab-menu ds-icon-button button')!.click()
+      rowByName(ref, 'Idle one').querySelector<HTMLButtonElement>('ds-kebab-menu button')!.click()
       render(ref)
 
       const tracks = Array.from(document.querySelectorAll('.mat-mdc-menu-panel [data-track]')).map((el) =>
@@ -863,14 +864,17 @@ describe('CaseDrawerComponent', () => {
       expect(runningGlyphs(rowOf(ref, 'R'))).toHaveLength(0)
     })
 
-    it('keeps the spinner on the ancestor once its branch is expanded, and shows it on every level', () => {
+    it('shows an expanded parent its own status and the running leaf its spinner, one glyph at most per row', () => {
       const ref = makeComponentRef(family())
       ref.instance['toggleExpand'](new Event('click'), 'R')
       ref.instance['toggleExpand'](new Event('click'), 'C')
       render(ref)
 
-      expect(runningGlyphs(rowOf(ref, 'R'))).toHaveLength(1)
-      expect(runningGlyphs(rowOf(ref, 'C'))).toHaveLength(1)
+      // R and C are IDLE themselves: expanded, they show their own status, so no glyph and no column.
+      for (const id of ['R', 'C']) {
+        expect(rowOf(ref, id).querySelector('.case-tree-node__glyph')).toBeNull()
+        expect(rowOf(ref, id).querySelectorAll('agentos-case-status-glyph')).toHaveLength(0)
+      }
       // The running leaf keeps its own glyph, one and only one.
       expect(rowOf(ref, 'G').querySelectorAll('agentos-case-status-glyph')).toHaveLength(1)
       expect(runningGlyphs(rowOf(ref, 'G'))).toHaveLength(1)
@@ -908,7 +912,7 @@ describe('CaseDrawerComponent', () => {
       const glyphsOf = (row: HTMLElement) => row.querySelectorAll('agentos-case-status-glyph')
       const selectOf = (row: HTMLElement) => row.querySelector('.case-tree-node__select')!
 
-      it('shows exactly one glyph on every row, and no status label', () => {
+      it('renders a glyph only on non-idle rows, after the title and before the actions, and no status label', () => {
         const ref = makeComponentRef(family())
         ref.instance['toggleExpand'](new Event('click'), 'R')
         ref.instance['toggleExpand'](new Event('click'), 'C')
@@ -916,22 +920,116 @@ describe('CaseDrawerComponent', () => {
 
         const rows = Array.from(host(ref).querySelectorAll<HTMLElement>('.case-tree-node__row'))
         expect(rows.length).toBeGreaterThan(0)
-        for (const row of rows) expect(glyphsOf(row)).toHaveLength(1)
+        for (const row of rows) expect(row.querySelector('.case-tree-node__glyph-slot')).toBeNull()
+        // Every case is idle but G, and the expanded parents show their own status.
+        expect(host(ref).querySelectorAll('.case-tree-node__glyph')).toHaveLength(1)
+        expect(host(ref).querySelectorAll('agentos-case-status-glyph')).toHaveLength(1)
+        expect(glyphsOf(rowOf(ref, 'G'))).toHaveLength(1)
         expect(host(ref).querySelector('.case-tree-node__status-label')).toBeNull()
+
+        const children = Array.from(rowOf(ref, 'G').children)
+        const indexOf = (cls: string) => children.findIndex((el) => el.classList.contains(cls))
+        expect(indexOf('case-tree-node__select')).toBeGreaterThanOrEqual(0)
+        expect(indexOf('case-tree-node__glyph')).toBeGreaterThan(indexOf('case-tree-node__select'))
+        expect(indexOf('case-tree-node__actions')).toBeGreaterThan(indexOf('case-tree-node__glyph'))
       })
 
-      it('shows an IDLE glyph on an idle parent whose children are idle', () => {
+      it('puts the git badge before the glyph, the glyph before the actions', () => {
+        const ref = makeComponentRef([mk('Run', 'RUNNING')])
+        ref.setInput('workspaces', { Run: { equipped: true } as WorkspaceView })
+        render(ref)
+
+        const children = Array.from(rowOf(ref, 'Run').children)
+        const indexOf = (cls: string) => children.findIndex((el) => el.classList.contains(cls))
+        expect(indexOf('case-tree-node__statuses')).toBeGreaterThanOrEqual(0)
+        expect(indexOf('case-tree-node__glyph')).toBeGreaterThan(indexOf('case-tree-node__statuses'))
+        expect(indexOf('case-tree-node__actions')).toBeGreaterThan(indexOf('case-tree-node__glyph'))
+      })
+
+      it('holds exactly one status glyph in an aria-hidden wrapper', () => {
+        const ref = makeComponentRef([mk('Run', 'RUNNING')])
+        render(ref)
+
+        const wrapper = rowOf(ref, 'Run').querySelector('.case-tree-node__glyph')!
+        expect(wrapper.getAttribute('aria-hidden')).toBe('true')
+        expect(wrapper.querySelectorAll('agentos-case-status-glyph')).toHaveLength(1)
+      })
+
+      it('draws no glyph on an idle leaf, and reserves no column', () => {
+        const ref = makeComponentRef([mk('Idle', 'IDLE')])
+        render(ref)
+
+        const row = rowOf(ref, 'Idle')
+        expect(row.querySelector('.case-tree-node__glyph')).toBeNull()
+        expect(glyphsOf(row)).toHaveLength(0)
+      })
+
+      it('draws no glyph on an idle parent whose children are idle, and reserves no column', () => {
         const ref = makeComponentRef([mk('Q', 'IDLE'), mk('L', 'IDLE', 'Q')])
         render(ref)
 
-        const glyphs = glyphsOf(rowOf(ref, 'Q'))
-        expect(glyphs).toHaveLength(1)
-        for (const cls of ['is-running', 'is-pending', 'is-error', 'is-killed']) {
-          expect(glyphs[0].classList).not.toContain(cls)
-        }
+        const row = rowOf(ref, 'Q')
+        expect(row.querySelector('.case-tree-node__glyph')).toBeNull()
+        expect(glyphsOf(row)).toHaveLength(0)
       })
 
-      it('keeps an ERROR or KILLED parent visible even when a child runs', () => {
+      it('draws the kebab of a desktop row as an inline button', () => {
+        const ref = makeComponentRef([mk('Idle', 'IDLE')])
+        render(ref)
+
+        const row = rowOf(ref, 'Idle')
+        expect(row.querySelector('ds-kebab-menu button.ds-kebab__inline')).not.toBeNull()
+        expect(row.querySelector('ds-kebab-menu ds-icon-button')).toBeNull()
+      })
+
+      it('shows a collapsed parent the running status of its family, with its chevron', () => {
+        const ref = makeComponentRef(family())
+        render(ref)
+
+        const row = rowOf(ref, 'R')
+        expect(row.querySelector('.case-tree-node__toggle')).not.toBeNull()
+        expect(glyphsOf(row)).toHaveLength(1)
+        expect(runningGlyphs(row)).toHaveLength(1)
+        expect(selectOf(row).querySelector('.sr-only')?.textContent?.trim()).toBe('(running)')
+      })
+
+      it('shows an expanded parent its own status, not the one of its family', () => {
+        const ref = makeComponentRef([mk('P', 'PENDING'), mk('K', 'RUNNING', 'P')])
+        ref.instance['toggleExpand'](new Event('click'), 'P')
+        render(ref)
+
+        const row = rowOf(ref, 'P')
+        expect(row.querySelector('.case-tree-node__toggle')).not.toBeNull()
+        const glyphs = glyphsOf(row)
+        expect(glyphs).toHaveLength(1)
+        expect(glyphs[0].classList).toContain('is-pending')
+        expect(glyphs[0].classList).not.toContain('is-running')
+        expect(selectOf(row).querySelector('.sr-only')?.textContent?.trim()).toBe('(pending)')
+      })
+
+      it('shows no glyph and no status text on an expanded idle parent of a running child', () => {
+        const ref = makeComponentRef([mk('P', 'IDLE'), mk('K', 'RUNNING', 'P')])
+        ref.instance['toggleExpand'](new Event('click'), 'P')
+        render(ref)
+
+        const row = rowOf(ref, 'P')
+        expect(glyphsOf(row)).toHaveLength(0)
+        expect(selectOf(row).querySelector('.sr-only')).toBeNull()
+        expect(runningGlyphs(rowOf(ref, 'K'))).toHaveLength(1)
+      })
+
+      it('treats a parent as collapsed while a search is active, as the list is flat then', () => {
+        const ref = makeComponentRef(family())
+        ref.instance['toggleExpand'](new Event('click'), 'R')
+        ref.setInput('filterQuery', 'R')
+        render(ref)
+
+        const row = rowOf(ref, 'R')
+        expect(glyphsOf(row)).toHaveLength(1)
+        expect(runningGlyphs(row)).toHaveLength(1)
+      })
+
+      it('keeps an ERROR or KILLED collapsed parent visible even when a child runs', () => {
         const ref = makeComponentRef([
           mk('E', 'ERROR'),
           mk('EK', 'RUNNING', 'E'),
@@ -941,28 +1039,33 @@ describe('CaseDrawerComponent', () => {
         render(ref)
 
         const error = glyphsOf(rowOf(ref, 'E'))
+        expect(rowOf(ref, 'E').querySelector('.case-tree-node__toggle')).not.toBeNull()
         expect(error).toHaveLength(1)
         expect(error[0].classList).toContain('is-error')
         expect(error[0].classList).not.toContain('is-running')
         const killed = glyphsOf(rowOf(ref, 'X'))
+        expect(rowOf(ref, 'X').querySelector('.case-tree-node__toggle')).not.toBeNull()
         expect(killed).toHaveLength(1)
         expect(killed[0].classList).toContain('is-killed')
         expect(killed[0].classList).not.toContain('is-running')
       })
 
-      it('gives a parent a toggle and a leaf an empty slot of the same place', () => {
+      it('gives a parent a chevron and a leaf neither a chevron nor a placeholder', () => {
         const ref = makeComponentRef(family())
         render(ref)
         const parent = rowOf(ref, 'R')
         expect(parent.querySelector('.case-tree-node__toggle')).not.toBeNull()
-        expect(parent.querySelector('.case-tree-node__toggle-slot')).toBeNull()
+        expect(parent.classList).not.toContain('case-tree-node__row--leaf')
 
         ref.instance['toggleExpand'](new Event('click'), 'R')
         ref.instance['toggleExpand'](new Event('click'), 'C')
         render(ref)
         const leaf = rowOf(ref, 'G')
-        expect(leaf.querySelector('.case-tree-node__toggle-slot')).not.toBeNull()
         expect(leaf.querySelector('.case-tree-node__toggle')).toBeNull()
+        expect(leaf.querySelector('.case-tree-node__toggle-slot')).toBeNull()
+        // No modifier either: the leaf pads like any row, the chevron hangs out of flow
+        expect(leaf.classList).not.toContain('case-tree-node__row--leaf')
+        expect(host(ref).querySelector('.case-tree-node__row--leaf')).toBeNull()
       })
 
       it('exposes the status as a text for assistive technologies, except IDLE', () => {
@@ -1045,22 +1148,44 @@ describe('CaseDrawerComponent', () => {
       })
 
       it.each([
-        ['IDLE', false, false, 'IDLE'],
-        ['RUNNING', false, false, 'RUNNING'],
-        ['ERROR', false, false, 'ERROR'],
-        ['PENDING', false, false, 'PENDING'],
-        ['IDLE', true, true, 'RUNNING'],
-        ['PENDING', true, true, 'RUNNING'],
-        ['RUNNING', false, true, 'RUNNING'],
-        ['ERROR', true, true, 'ERROR'],
-        ['KILLED', true, true, 'KILLED'],
-        ['IDLE', false, true, 'IDLE'],
-        ['PENDING', false, true, 'PENDING'],
+        // status, hasRunningDescendant, hasChildren, expanded, expected
+        ['IDLE', false, false, false, 'IDLE'],
+        ['RUNNING', false, false, false, 'RUNNING'],
+        ['ERROR', false, false, false, 'ERROR'],
+        ['PENDING', false, false, false, 'PENDING'],
+        ['IDLE', false, false, true, 'IDLE'],
+        ['IDLE', true, true, false, 'RUNNING'],
+        ['PENDING', true, true, false, 'RUNNING'],
+        ['RUNNING', false, true, false, 'RUNNING'],
+        ['ERROR', true, true, false, 'ERROR'],
+        ['KILLED', true, true, false, 'KILLED'],
+        ['IDLE', false, true, false, 'IDLE'],
+        ['PENDING', false, true, false, 'PENDING'],
+        ['IDLE', true, true, true, 'IDLE'],
+        ['PENDING', true, true, true, 'PENDING'],
+        ['ERROR', true, true, true, 'ERROR'],
+        ['RUNNING', false, true, true, 'RUNNING'],
       ])(
-        'rowGlyphStatus(%s, descendant=%s, hasChildren=%s) is %s',
-        (status, hasRunningDescendant, hasChildren, expected) => {
+        'rowGlyphStatus(%s, descendant=%s, hasChildren=%s, expanded=%s) is %s',
+        (status, hasRunningDescendant, hasChildren, expanded, expected) => {
           const children = hasChildren ? [adminNode()] : []
-          expect(rowGlyphStatus({ status, hasRunningDescendant, children })).toBe(expected)
+          expect(rowGlyphStatus({ status, hasRunningDescendant, children }, expanded)).toBe(expected)
+        }
+      )
+
+      it.each([
+        // status, hasRunningDescendant, hasChildren, expanded, expected lead
+        ['IDLE', false, false, false, { toggle: false, status: 'IDLE', glyph: false }],
+        ['RUNNING', false, false, false, { toggle: false, status: 'RUNNING', glyph: true }],
+        ['IDLE', true, true, false, { toggle: true, status: 'RUNNING', glyph: true }],
+        ['IDLE', true, true, true, { toggle: true, status: 'IDLE', glyph: false }],
+        ['KILLED', true, true, false, { toggle: true, status: 'KILLED', glyph: true }],
+        ['PENDING', true, true, true, { toggle: true, status: 'PENDING', glyph: true }],
+      ])(
+        'caseRowLead(%s, descendant=%s, hasChildren=%s, expanded=%s) is %j',
+        (status, hasRunningDescendant, hasChildren, expanded, expected) => {
+          const children = hasChildren ? [adminNode()] : []
+          expect(caseRowLead({ status, hasRunningDescendant, children }, expanded)).toEqual(expected)
         }
       )
     })
@@ -1518,5 +1643,136 @@ describe('CaseDrawerComponent', () => {
       expect(emitted).toEqual([])
       expect(ref.instance['editingCaseId']()).toBe('a')
     }))
+  })
+
+  describe('recency limit', () => {
+    // Monday 9 June 2025, noon. The window starts on the previous day of activity: Friday 6 June.
+    const NOW = new Date(2025, 5, 9, 12)
+    const WINDOW_START = new Date(2025, 5, 6)
+    const mk = (id: string, modified: Date, extra: Partial<Case> = {}): Case =>
+      ({
+        id,
+        namespaceId: 'ns',
+        title: id,
+        status: 'IDLE',
+        modified: modified.toISOString(),
+        ...extra,
+      }) as unknown as Case
+    const friday = (id: string): Case => mk(id, new Date(2025, 5, 6, 10))
+    const stale = (id: string): Case => mk(id, new Date(2025, 4, 1, 10))
+
+    const names = (ref: ComponentRef<CaseDrawerComponent>): string[] =>
+      Array.from(host(ref).querySelectorAll('.case-tree-node__name')).map((n) => n.textContent?.trim() ?? '')
+    const more = (ref: ComponentRef<CaseDrawerComponent>): HTMLButtonElement[] =>
+      Array.from(host(ref).querySelectorAll<HTMLButtonElement>('.case-drawer-list__more-btn'))
+    const limited = (cases: Case[], inputs: Record<string, unknown> = { recencyWindowStart: WINDOW_START }) => {
+      const ref = makeComponentRef(cases)
+      Object.entries(inputs).forEach(([key, value]) => ref.setInput(key, value))
+      render(ref)
+      return ref
+    }
+
+    beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
+    afterEach(() => jest.useRealTimers())
+
+    it('lists every root without a recency window (menu mode, mobile switcher)', () => {
+      const ref = limited([friday('f'), stale('s')], {})
+
+      expect(names(ref).sort()).toEqual(['f', 's'])
+      expect(more(ref)).toHaveLength(0)
+    })
+
+    it('hides the roots older than the window, and offers to show them with the size of the next batch', () => {
+      const ref = limited([friday('f'), stale('s1'), stale('s2')])
+      const requested = jest.fn()
+      ref.instance.showMoreRequested.subscribe(requested)
+
+      expect(names(ref)).toEqual(['f'])
+      expect(more(ref).map((b) => b.textContent?.trim())).toEqual(['Show 2 more'])
+      more(ref)[0].click()
+      expect(requested).toHaveBeenCalledTimes(1)
+    })
+
+    it('caps the size of the next batch at ten', () => {
+      const ref = limited([friday('f'), ...Array.from({ length: 14 }, (_, i) => stale(`s${i}`))])
+
+      expect(more(ref)[0].textContent?.trim()).toBe('Show 10 more')
+    })
+
+    it('renders the revealed batches and offers Show less, which asks to fold', () => {
+      const ref = limited([friday('f'), stale('s1'), stale('s2')], {
+        recencyWindowStart: WINDOW_START,
+        revealedBatches: 1,
+      })
+      const requested = jest.fn()
+      ref.instance.showLessRequested.subscribe(requested)
+
+      expect(names(ref).sort()).toEqual(['f', 's1', 's2'])
+      expect(more(ref).map((b) => b.textContent?.trim())).toEqual(['Show less'])
+      more(ref)[0].click()
+      expect(requested).toHaveBeenCalledTimes(1)
+    })
+
+    it('shows a dormant section as one line, not as an empty list', () => {
+      const ref = limited([stale('s1'), stale('s2')])
+      const requested = jest.fn()
+      ref.instance.showMoreRequested.subscribe(requested)
+
+      expect(host(ref).querySelectorAll('.case-tree-node')).toHaveLength(0)
+      expect(host(ref).querySelector('.case-drawer-list__empty')).toBeNull()
+      const line = more(ref)[0].textContent?.replace(/\s+/g, ' ').trim() ?? ''
+      expect(line).toMatch(/^2 older · last activity .+/)
+      more(ref)[0].click()
+      expect(requested).toHaveBeenCalledTimes(1)
+    })
+
+    it('still says there is no case in a section that has none', () => {
+      const ref = limited([])
+
+      expect(host(ref).querySelector('.case-drawer-list__empty')).not.toBeNull()
+      expect(more(ref)).toHaveLength(0)
+    })
+
+    it('lists at least the floor in the active namespace', () => {
+      const ref = limited(
+        Array.from({ length: 7 }, (_, i) => stale(`s${i}`)),
+        {
+          recencyWindowStart: WINDOW_START,
+          isActiveNamespace: true,
+        }
+      )
+
+      expect(names(ref)).toHaveLength(5)
+      expect(more(ref)[0].textContent?.trim()).toBe('Show 2 more')
+    })
+
+    it('keeps an old unread case and the open case in view', () => {
+      const ref = limited([stale('u'), stale('o'), stale('x')], {
+        recencyWindowStart: WINDOW_START,
+        unreadCaseIds: new Set(['u']),
+        activeCaseId: 'o',
+      })
+
+      expect(names(ref).sort()).toEqual(['o', 'u'])
+    })
+
+    it('lists the matching hidden roots while searching, and offers no footer', () => {
+      const ref = limited([friday('f'), stale('old-one'), stale('old-two')], {
+        recencyWindowStart: WINDOW_START,
+        filterQuery: 'old-',
+      })
+
+      expect(names(ref).sort()).toEqual(['old-one', 'old-two'])
+      expect(more(ref)).toHaveLength(0)
+    })
+
+    it('keeps the group labels of the shown rows: Friday reads Previous 7 days on a Monday', () => {
+      const ref = limited([friday('f'), stale('s')])
+      const labels = Array.from(host(ref).querySelectorAll('.case-drawer-list__group-label')).map((l) =>
+        l.textContent?.trim()
+      )
+
+      expect(labels).toEqual(['Previous 7 days'])
+    })
   })
 })

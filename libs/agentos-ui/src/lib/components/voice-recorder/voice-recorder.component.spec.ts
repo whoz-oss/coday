@@ -28,20 +28,20 @@ describe('VoiceRecorderComponent', () => {
     expect(host(makeComponent('idle')).textContent?.trim()).toBe('')
   })
 
-  it('shows the indicator, the elapsed time and the hint while recording, and no button of its own', () => {
+  it('shows the indicator and the elapsed time while recording, with no hint and no button of its own', () => {
     const ref = makeComponent('recording', 65_000)
     expect(host(ref).querySelector('.voice-recorder__pulse')).not.toBeNull()
     expect(host(ref).querySelector('.voice-recorder__time')?.textContent).toBe('01:05')
-    expect(host(ref).querySelector('.voice-recorder__hint')?.textContent).toBe('Recording… press Enter to send')
-    // Cancel and send live in the composer's action bar.
+    // The keys are named by the composer status line, not here.
+    expect(host(ref).querySelector('.voice-recorder__hint')).toBeNull()
+    // Cancel and send live in the composer's toolbar.
     expect(host(ref).querySelectorAll('button')).toHaveLength(0)
   })
 
-  it('names the key that sends, as the host defines it', () => {
+  it('does not name the key that sends, whatever the host defines: the status line does', () => {
     const ref = makeComponent('recording', 0, null, 'Ctrl/Cmd+Enter')
-    expect(host(ref).querySelector('.voice-recorder__hint')?.textContent).toBe(
-      'Recording… press Ctrl/Cmd+Enter to send'
-    )
+    expect(host(ref).querySelector('.voice-recorder__hint')).toBeNull()
+    expect(host(ref).textContent).not.toContain('Ctrl/Cmd+Enter')
   })
 
   it('takes the focus when the recording starts, so that the keys are read without the textarea', () => {

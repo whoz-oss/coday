@@ -1,5 +1,6 @@
 import { formatDate } from '@angular/common'
 import { buildAgentOsCaseUrl } from '../../../core/factory.store'
+import { figuresOf } from '../../../core/cost-aggregation'
 import { AllowedActionType, FactoryRun, PhaseSegment, SessionDetail, StopFeedback } from '../../../core/models'
 import { formatDuration, formatTokens, formatUsd } from '../../../shared/pipes/format.pipes'
 import { RunSegment, RunSegmentState } from '../../../shared/ui/run-progress.component'
@@ -38,9 +39,9 @@ export interface RunCardView {
   /** Accessible name of the progress bar. */
   progressLabel: string
   reason?: RunCardReason
-  /** [ticket, workflow type, cost, duration]; a missing ticket or workflow type is omitted. */
+  /** [ticket › branch, workflow type, cost, duration]; a missing ticket/branch or workflow type is omitted. */
   meta: string[]
-  /** Tooltip of the meta line: tokens, project › branch, namespace id. */
+  /** Tooltip of the meta line: tokens (never the namespace id). */
   metaTitle: string
   conversationUrl: string | null
   contextualAction?: RunCardContextualAction
@@ -142,16 +143,21 @@ function unansweredQuestion(session: SessionDetail | undefined): string | undefi
   return session?.agentQuestions?.find((candidate) => !candidate.answered && candidate.question)?.question
 }
 
-function computeMeta(run: FactoryRun, statusKey: RunStatusKey): string[] {
+/** Ticket, then the branch only when it differs from the ticket (the mapper defaults branch to the ticket). */
+function ticketAndBranch(run: FactoryRun): string | undefined {
+  const ticket = run.ticket?.trim() || undefined
+  const branch = run.branch?.trim() || undefined
+  if (ticket && branch && branch !== ticket) return `${ticket} › ${branch}`
+  return ticket ?? branch
+}
+
+function computeMeta(run: FactoryRun): string[] {
   const summary = run.run
-  const knownCost = summary ? summary.costUsd : run.costUsd
-  // A removed run keeps the final cost of its teardown when one is known.
-  const cost = statusKey === 'destroyed' && run.finalCostUsd != null ? run.finalCostUsd : knownCost
-  // `null` (completeness unknown) must reach the formatter unchanged so the `?` marker survives.
-  const unknownCostCount = summary ? summary.unknownCostCount : 0
+  const { cost, unknownCostCount } = figuresOf(run)
   const durationSec = summary?.durationSec ?? run.durationSec
+  const location = ticketAndBranch(run)
   return [
-    ...(run.ticket ? [run.ticket] : []),
+    ...(location ? [location] : []),
     ...(run.workflowType ? [run.workflowType] : []),
     formatUsd(cost, 2, unknownCostCount),
     formatDuration(durationSec),
@@ -159,13 +165,8 @@ function computeMeta(run: FactoryRun, statusKey: RunStatusKey): string[] {
 }
 
 function computeMetaTitle(run: FactoryRun): string {
-  const tokens = run.run ? run.run.tokens : run.tokens
-  const location = run.branch ? `${run.project} › ${run.branch}` : run.project
-  return [
-    `Tokens: ${formatTokens(tokens)}`,
-    ...(location ? [location] : []),
-    ...(run.namespaceId ? [`Namespace: ${run.namespaceId}`] : []),
-  ].join(' · ')
+  const tokens = figuresOf(run).tokens
+  return `Tokens: ${formatTokens(tokens)}`
 }
 
 function isKillUnconfirmed(session: SessionDetail | undefined): boolean {
@@ -245,7 +246,7 @@ export function toRunCardView(
     segments,
     progressLabel: segments.length === 0 ? 'No steps' : `Steps: ${segments.map((segment) => segment.label).join(', ')}`,
     reason: computeReason(run, statusKey, session, stopFeedback),
-    meta: computeMeta(run, statusKey),
+    meta: computeMeta(run),
     metaTitle: computeMetaTitle(run),
     conversationUrl: caseId ? buildAgentOsCaseUrl(caseId, run.namespaceId) : null,
     contextualAction,

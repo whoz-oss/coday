@@ -24,9 +24,12 @@ describe('ConfigFileTagComponent', () => {
     expect(render({ file: entry(ConfigFileStateEnum.FILE), fileLabel: 'SKILL.md' })).toBe('SKILL.md')
   })
 
-  it('adds Out of sync to a database copy that differs from its file, Overridden to one that does not', () => {
-    expect(render({ file: entry(ConfigFileStateEnum.OVERRIDDEN, true) })).toBe('YAML Out of sync')
-    expect(render({ file: entry(ConfigFileStateEnum.OVERRIDDEN, false) })).toBe('YAML Overridden')
+  it('says that AgentOS uses a database copy, and whether it differs from the file it masks', () => {
+    expect(render({ file: entry(ConfigFileStateEnum.OVERRIDDEN, true) })).toBe('Database Out of sync')
+    expect(render({ file: entry(ConfigFileStateEnum.OVERRIDDEN, false) })).toBe('Database Masks YAML')
+    expect(render({ file: entry(ConfigFileStateEnum.OVERRIDDEN, false), fileLabel: 'SKILL.md' })).toBe(
+      'Database Masks SKILL.md'
+    )
   })
 
   it('marks an out of sync copy with the warning tag', () => {

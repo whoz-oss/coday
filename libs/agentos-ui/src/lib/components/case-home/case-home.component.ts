@@ -13,7 +13,8 @@ import {
   viewChild,
   ChangeDetectionStrategy,
 } from '@angular/core'
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
+import { BreakpointObserver } from '@angular/cdk/layout'
 import {
   catchError,
   combineLatest,
@@ -60,6 +61,10 @@ import {
   withoutFileReferences,
 } from '../composer-autocomplete/file-mention'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
+import { COARSE_POINTER_QUERY } from '../../layout/layout-breakpoints'
+import { ComposerStatusComponent } from '../composer-status/composer-status.component'
+import { resolveComposerStatus } from '../composer-status/composer-status.utils'
+import { ComposerMicControl, ComposerToolbarComponent } from '../composer-toolbar/composer-toolbar.component'
 import { UnsentDraftService } from '../../services/unsent-draft.service'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
 import { ExchangeFileRef, ExchangeStateService } from '../../services/exchange-state.service'
@@ -125,6 +130,8 @@ const GENERIC_PLACEHOLDER = 'Describe your task or ask a question…'
   },
   imports: [
     BlueprintDirective,
+    ComposerStatusComponent,
+    ComposerToolbarComponent,
     DrawerComponent,
     ExchangeShellComponent,
     IconButtonComponent,
@@ -194,6 +201,13 @@ export class CaseHomeComponent implements OnInit {
   protected readonly referencedFiles = signal<ExchangeFileRef[]>([])
   protected readonly isCreating = signal(false)
   protected readonly submitError = signal('')
+  /** Whether the primary pointer is a finger (COARSE_POINTER_QUERY): no key hints in the composer status line. */
+  protected readonly isTouch = toSignal(
+    inject(BreakpointObserver)
+      .observe(COARSE_POINTER_QUERY)
+      .pipe(map((state) => state.matches)),
+    { initialValue: false }
+  )
 
   /** Case created by a previous failed submit — reused on retry, never duplicated. */
   protected readonly pendingCaseId = signal<string | null>(null)
@@ -486,6 +500,28 @@ export class CaseHomeComponent implements OnInit {
       void this.submit()
     }
   }
+
+  /** The mic of the toolbar: Cancel while recording, Record when the instance can transcribe, else absent. */
+  protected readonly micControl = computed<ComposerMicControl | null>(() => {
+    if (this.voice.isRecording()) return 'cancel'
+    return this.voiceCapability.available() ? 'record' : null
+  })
+
+  protected onMicAction(): void {
+    if (this.voice.isRecording()) this.cancelRecording()
+    else this.startRecording()
+  }
+
+  /** The single state and hint above the composer: a failed first message (with Retry), or the recording. */
+  protected readonly composerStatus = computed(() => {
+    const error = this.submitError()
+    return resolveComposerStatus({
+      error: error ? { text: error, retryable: true } : null,
+      recording: this.voice.isRecording() ? { elapsedMs: this.voice.elapsedMs() } : null,
+      touch: this.isTouch(),
+      enterKeyBehavior: this.preferences.enterKeyBehavior(),
+    })
+  })
 
   /** A recording can be sent as soon as it runs; the typed message follows the usual rules. */
   protected get canSendNow(): boolean {

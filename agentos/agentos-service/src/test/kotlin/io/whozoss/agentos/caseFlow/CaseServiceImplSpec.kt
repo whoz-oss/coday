@@ -1,10 +1,9 @@
 package io.whozoss.agentos.caseFlow
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
-import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveAtLeastSize
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -98,6 +97,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.springframework.dao.OptimisticLockingFailureException
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -239,7 +239,7 @@ class CaseServiceImplSpec :
         val noOpCaseNamingService: CaseNamingService = mockk(relaxed = true)
 
         val permissionService: PermissionService = mockk(relaxed = true)
-        val promptService: PromptService = mockk(relaxed = true)
+        val promptServiceMock: PromptService = mockk(relaxed = true)
         val caseListUpdateBroadcaster = mockk<NamespaceCaseListUpdateBroadcaster>(relaxed = true)
 
         /** Build a fully-wired [CaseServiceImpl] backed by in-memory repositories. */
@@ -269,6 +269,7 @@ class CaseServiceImplSpec :
             coroutineContext: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
             namespaceRunCostThreshold: Double? = null,
             aiModelService: io.whozoss.agentos.aiModel.AiModelService? = null,
+            promptService: PromptService = promptServiceMock,
         ): CaseServiceImpl {
             val namespace =
                 Namespace(
@@ -310,22 +311,39 @@ class CaseServiceImplSpec :
                 "explicit messages reject $terminal without writes gated=$gated" {
                     val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
                     val gate = if (gated) mockk<CaseLaunchGate>(relaxed = true) else null
-                    val service = buildService(caseEventService = events, caseLaunchGate = gate,
-                        coroutineContext = StandardTestDispatcher())
+                    val service =
+                        buildService(
+                            caseEventService = events,
+                            caseLaunchGate = gate,
+                            coroutineContext = StandardTestDispatcher(),
+                        )
                     try {
                         val case = service.create(Case(namespaceId = namespaceId, status = terminal))
                         val before = events.findByParent(case.id)
-                        listOf(io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT,
-                            io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN).forEach { mode ->
+                        listOf(
+                            io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT,
+                            io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN,
+                        ).forEach { mode ->
                             shouldThrow<org.springframework.web.server.ResponseStatusException> {
-                                service.addMessage(case.id, userActor, listOf(MessageContent.Text("Do not reopen")),
-                                    mode = mode, agentName = agentName.takeIf { mode == io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT })
+                                service.addMessage(
+                                    case.id,
+                                    userActor,
+                                    listOf(MessageContent.Text("Do not reopen")),
+                                    mode = mode,
+                                    agentName =
+                                        agentName.takeIf {
+                                            mode ==
+                                                io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT
+                                        },
+                                )
                             }.statusCode.value() shouldBe 409
                         }
                         service.getById(case.id).status shouldBe terminal
                         events.findByParent(case.id) shouldBe before
                         service.getCaseRuntime(case.id).claimPending().shouldBeNull()
-                    } finally { service.shutdown() }
+                    } finally {
+                        service.shutdown()
+                    }
                 }
             }
         }
@@ -343,49 +361,82 @@ class CaseServiceImplSpec :
                     every { agent.run(any<List<CaseEvent>>(), any()) } answers {
                         executions.incrementAndGet()
                         val id = firstArg<List<CaseEvent>>().first().caseId
-                        flow { emit(AgentFinishedEvent(namespaceId = namespaceId, caseId = id,
-                            agentId = agentId, agentName = agentName)) }
-                    }
-                    val events = mockk<CaseEventService> {
-                        every { findByParent(any()) } answers { realEvents.findByParent(firstArg()) }
-                        every { create(any()) } answers {
-                            val event = firstArg<CaseEvent>()
-                            if (event is MessageEvent) {
-                                entered.countDown()
-                                check(release.await(5, TimeUnit.SECONDS))
-                            }
-                            realEvents.create(event)
+                        flow {
+                            emit(
+                                AgentFinishedEvent(
+                                    namespaceId = namespaceId,
+                                    caseId = id,
+                                    agentId = agentId,
+                                    agentName = agentName,
+                                ),
+                            )
                         }
                     }
-                    val gate = if (gated) mockk<CaseLaunchGate> {
-                        every { requireAccepting(any()) } just Runs
-                        every { launchDecision(any()) } returns LaunchDecision.Admit
-                        every { withAdmission(any(), any(), any<() -> Unit>()) } answers { thirdArg<() -> Unit>().invoke(); true }
-                        every { keepOpenOnShutdown(any()) } returns false
-                    } else null
+                    val events =
+                        mockk<CaseEventService> {
+                            every { findByParent(any()) } answers { realEvents.findByParent(firstArg()) }
+                            every { create(any()) } answers {
+                                val event = firstArg<CaseEvent>()
+                                if (event is MessageEvent) {
+                                    entered.countDown()
+                                    check(release.await(5, TimeUnit.SECONDS))
+                                }
+                                realEvents.create(event)
+                            }
+                        }
+                    val gate =
+                        if (gated) {
+                            mockk<CaseLaunchGate> {
+                                every { requireAccepting(any()) } just Runs
+                                every { launchDecision(any()) } returns LaunchDecision.Admit
+                                every { withAdmission(any(), any(), any<() -> Unit>()) } answers {
+                                    thirdArg<() -> Unit>().invoke()
+                                    true
+                                }
+                                every { keepOpenOnShutdown(any()) } returns false
+                            }
+                        } else {
+                            null
+                        }
                     val service = buildService(agent = agent, caseEventService = events, caseLaunchGate = gate)
                     try {
                         val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
                         val runtime = service.getCaseRuntime(case.id)
                         thread(isDaemon = true) {
                             try {
-                                service.addMessage(case.id, userActor, listOf(MessageContent.Text("cancel me")),
-                                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
-                            } catch (e: Throwable) { failure = e } finally { finished.countDown() }
+                                service.addMessage(
+                                    case.id,
+                                    userActor,
+                                    listOf(MessageContent.Text("cancel me")),
+                                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT,
+                                    agentName = agentName,
+                                )
+                            } catch (e: Throwable) {
+                                failure = e
+                            } finally {
+                                finished.countDown()
+                            }
                         }
                         entered.await(5, TimeUnit.SECONDS) shouldBe true
                         if (kill) service.killCase(case.id) else service.interruptCase(case.id)
-                        val statusEventsAtCancellation = realEvents.findByParent(case.id).filterIsInstance<CaseStatusEvent>().size
+                        val statusEventsAtCancellation =
+                            realEvents.findByParent(case.id).filterIsInstance<CaseStatusEvent>().size
                         release.countDown()
                         finished.await(5, TimeUnit.SECONDS) shouldBe true
                         failure.shouldBeNull()
                         delay(100)
                         executions.get() shouldBe 0
                         realEvents.findByParent(case.id).filterIsInstance<AgentSelectedEvent>() shouldHaveSize 0
-                        realEvents.findByParent(case.id).filterIsInstance<CaseStatusEvent>().size shouldBe statusEventsAtCancellation
+                        realEvents
+                            .findByParent(case.id)
+                            .filterIsInstance<CaseStatusEvent>()
+                            .size shouldBe statusEventsAtCancellation
                         service.getById(case.id).status shouldBe if (kill) CaseStatus.KILLED else CaseStatus.IDLE
                         runtime.isRunning() shouldBe false
-                    } finally { release.countDown(); service.shutdown() }
+                    } finally {
+                        release.countDown()
+                        service.shutdown()
+                    }
                 }
             }
         }
@@ -416,9 +467,18 @@ class CaseServiceImplSpec :
                     val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
                     thread(isDaemon = true) {
                         try {
-                            service.addMessage(case.id, userActor, listOf(MessageContent.Text("cancel me")),
-                                mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
-                        } catch (e: Throwable) { failure = e } finally { finished.countDown() }
+                            service.addMessage(
+                                case.id,
+                                userActor,
+                                listOf(MessageContent.Text("cancel me")),
+                                mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT,
+                                agentName = agentName,
+                            )
+                        } catch (e: Throwable) {
+                            failure = e
+                        } finally {
+                            finished.countDown()
+                        }
                     }
                     entered.await(5, TimeUnit.SECONDS) shouldBe true
                     if (kill) service.killCase(case.id) else service.interruptCase(case.id)
@@ -429,7 +489,10 @@ class CaseServiceImplSpec :
                     service.getById(case.id).status shouldBe if (kill) CaseStatus.KILLED else CaseStatus.IDLE
                     events.findByParent(case.id).filterIsInstance<CaseStatusEvent>() shouldBe statuses
                     events.findByParent(case.id).filterIsInstance<MessageEvent>() shouldHaveSize 0
-                } finally { release.countDown(); service.shutdown() }
+                } finally {
+                    release.countDown()
+                    service.shutdown()
+                }
             }
         }
 
@@ -442,33 +505,68 @@ class CaseServiceImplSpec :
                         every { agent.run(any<List<CaseEvent>>(), any()) } answers {
                             executions.incrementAndGet()
                             val id = firstArg<List<CaseEvent>>().first().caseId
-                            flow { emit(AgentFinishedEvent(namespaceId = namespaceId, caseId = id,
-                                agentId = agentId, agentName = agentName)) }
+                            flow {
+                                emit(
+                                    AgentFinishedEvent(
+                                        namespaceId = namespaceId,
+                                        caseId = id,
+                                        agentId = agentId,
+                                        agentName = agentName,
+                                    ),
+                                )
+                            }
                         }
-                        val gate = if (gated) mockk<CaseLaunchGate> {
-                            every { requireAccepting(any()) } just Runs
-                            every { launchDecision(any()) } returns LaunchDecision.Admit
-                            every { withAdmission(any(), any(), any<() -> Unit>()) } answers { thirdArg<() -> Unit>().invoke() }
-                            every { keepOpenOnShutdown(any()) } returns false
-                        } else null
-                        val service = buildService(agent = agent, caseLaunchGate = gate,
-                            coroutineContext = StandardTestDispatcher(testScheduler))
+                        val gate =
+                            if (gated) {
+                                mockk<CaseLaunchGate> {
+                                    every { requireAccepting(any()) } just Runs
+                                    every { launchDecision(any()) } returns LaunchDecision.Admit
+                                    every {
+                                        withAdmission(
+                                            any(),
+                                            any(),
+                                            any<() -> Unit>(),
+                                        )
+                                    } answers { thirdArg<() -> Unit>().invoke() }
+                                    every { keepOpenOnShutdown(any()) } returns false
+                                }
+                            } else {
+                                null
+                            }
+                        val service =
+                            buildService(
+                                agent = agent,
+                                caseLaunchGate = gate,
+                                coroutineContext = StandardTestDispatcher(testScheduler),
+                            )
                         try {
                             val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
-                            service.addMessage(case.id, userActor, listOf(MessageContent.Text("cancel queued")),
-                                mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                            service.addMessage(
+                                case.id,
+                                userActor,
+                                listOf(MessageContent.Text("cancel queued")),
+                                mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT,
+                                agentName = agentName,
+                            )
                             if (kill) service.killCase(case.id) else service.interruptCase(case.id)
                             testScheduler.runCurrent()
                             executions.get() shouldBe 0
                             service.getById(case.id).status shouldBe if (kill) CaseStatus.KILLED else CaseStatus.IDLE
                             if (!kill) {
-                                service.addMessage(case.id, userActor, listOf(MessageContent.Text("fresh invocation")),
-                                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                                service.addMessage(
+                                    case.id,
+                                    userActor,
+                                    listOf(MessageContent.Text("fresh invocation")),
+                                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT,
+                                    agentName = agentName,
+                                )
                                 testScheduler.runCurrent()
                                 executions.get() shouldBe 1
                                 service.getById(case.id).status shouldBe CaseStatus.IDLE
                             }
-                        } finally { service.shutdown() }
+                        } finally {
+                            service.shutdown()
+                        }
                     }
                 }
             }
@@ -478,27 +576,40 @@ class CaseServiceImplSpec :
             val repository = InMemoryCaseEventRepository()
             val realEvents = CaseEventServiceImpl(repository)
             var fail = true
-            val events = mockk<CaseEventService> {
-                every { findByParent(any()) } answers { realEvents.findByParent(firstArg()) }
-                every { create(any()) } answers {
-                    val event = firstArg<CaseEvent>()
-                    if (fail && event is MessageEvent) throw IllegalStateException("storage unavailable")
-                    realEvents.create(event)
+            val events =
+                mockk<CaseEventService> {
+                    every { findByParent(any()) } answers { realEvents.findByParent(firstArg()) }
+                    every { create(any()) } answers {
+                        val event = firstArg<CaseEvent>()
+                        if (fail && event is MessageEvent) throw IllegalStateException("storage unavailable")
+                        realEvents.create(event)
+                    }
                 }
-            }
             val service = buildService(caseEventService = events, coroutineContext = StandardTestDispatcher())
             try {
                 val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
                 shouldThrow<IllegalStateException> {
-                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("First")),
-                        mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                    service.addMessage(
+                        case.id,
+                        userActor,
+                        listOf(MessageContent.Text("First")),
+                        mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT,
+                        agentName = agentName,
+                    )
                 }
                 service.getCaseRuntime(case.id).statusFlow.value shouldBe CaseStatus.IDLE
                 fail = false
-                service.addMessage(case.id, userActor, listOf(MessageContent.Text("Retry")),
-                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = agentName)
+                service.addMessage(
+                    case.id,
+                    userActor,
+                    listOf(MessageContent.Text("Retry")),
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT,
+                    agentName = agentName,
+                )
                 realEvents.findByParent(case.id).filterIsInstance<MessageEvent>() shouldHaveSize 1
-            } finally { service.shutdown() }
+            } finally {
+                service.shutdown()
+            }
         }
 
         "second explicit invocation is rejected while first is admitted but not running" {
@@ -507,14 +618,32 @@ class CaseServiceImplSpec :
             try {
                 val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
                 val ai = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT
-                service.addMessage(case.id, userActor, listOf(MessageContent.Text("First")), mode = ai, agentName = agentName)
+                service.addMessage(
+                    case.id,
+                    userActor,
+                    listOf(MessageContent.Text("First")),
+                    mode = ai,
+                    agentName = agentName,
+                )
                 shouldThrow<org.springframework.web.server.ResponseStatusException> {
-                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("Second")), mode = ai, agentName = agentName)
+                    service.addMessage(
+                        case.id,
+                        userActor,
+                        listOf(MessageContent.Text("Second")),
+                        mode = ai,
+                        agentName = agentName,
+                    )
                 }.statusCode.value() shouldBe 409
-                service.addMessage(case.id, userActor, listOf(MessageContent.Text("Discussion during admission")),
-                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN)
+                service.addMessage(
+                    case.id,
+                    userActor,
+                    listOf(MessageContent.Text("Discussion during admission")),
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN,
+                )
                 events.findByParent(case.id).filterIsInstance<MessageEvent>() shouldHaveSize 2
-            } finally { service.shutdown() }
+            } finally {
+                service.shutdown()
+            }
         }
 
         "explicit modes reject inconsistent payloads without storing messages" {
@@ -524,73 +653,128 @@ class CaseServiceImplSpec :
                 val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
                 val human = io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN
                 val ai = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT
-                listOf(Triple(human, agentName, null), Triple(human, null, UUID.randomUUID()),
-                    Triple(ai, null, null), Triple(ai, " ", null), Triple(ai, agentName, UUID.randomUUID()),
-                    Triple(null, agentName, null)).forEach { (mode, target, answer) ->
+                listOf(
+                    Triple(human, agentName, null),
+                    Triple(human, null, UUID.randomUUID()),
+                    Triple(ai, null, null),
+                    Triple(ai, " ", null),
+                    Triple(ai, agentName, UUID.randomUUID()),
+                    Triple(null, agentName, null),
+                ).forEach { (mode, target, answer) ->
                     shouldThrow<org.springframework.web.server.ResponseStatusException> {
-                        service.addMessage(case.id, userActor, listOf(MessageContent.Text("hello")),
-                            answerToEventId = answer, mode = mode, agentName = target)
+                        service.addMessage(
+                            case.id,
+                            userActor,
+                            listOf(MessageContent.Text("hello")),
+                            answerToEventId = answer,
+                            mode = mode,
+                            agentName = target,
+                        )
                     }.statusCode.value() shouldBe 400
                 }
                 shouldThrow<org.springframework.web.server.ResponseStatusException> {
-                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("@other hello")),
-                        mode = ai, agentName = agentName)
+                    service.addMessage(
+                        case.id,
+                        userActor,
+                        listOf(MessageContent.Text("@other hello")),
+                        mode = ai,
+                        agentName = agentName,
+                    )
                 }.statusCode.value() shouldBe 400
                 events.findByParent(case.id) shouldHaveSize 0
-            } finally { service.shutdown() }
+            } finally {
+                service.shutdown()
+            }
         }
 
         "AGENT mode selects the exact addressed target and sees previous team discussion" {
             val selected = "exact-agent"
-            val agent = mockk<Agent> {
-                every { metadata } returns EntityMetadata(id = UUID.randomUUID())
-                every { name } returns selected
-                every { id } returns metadata.id
-                every { llmProvider } returns "test"
-                every { llmModel } returns "test"
-                every { run(any<List<CaseEvent>>(), any()) } answers {
-                    val history = firstArg<List<CaseEvent>>()
-                    history.filterIsInstance<MessageEvent>().map { it.content } shouldBe listOf(
-                        listOf(MessageContent.Text("Team decision")), listOf(MessageContent.Text("Please act")))
-                    flow { emit(AgentFinishedEvent(namespaceId = namespaceId, caseId = history.first().caseId,
-                        agentId = UUID.randomUUID(), agentName = selected)) }
+            val agent =
+                mockk<Agent> {
+                    every { metadata } returns EntityMetadata(id = UUID.randomUUID())
+                    every { name } returns selected
+                    every { id } returns metadata.id
+                    every { llmProvider } returns "test"
+                    every { llmModel } returns "test"
+                    every { run(any<List<CaseEvent>>(), any()) } answers {
+                        val history = firstArg<List<CaseEvent>>()
+                        history.filterIsInstance<MessageEvent>().map { it.content } shouldBe
+                            listOf(
+                                listOf(MessageContent.Text("Team decision")),
+                                listOf(MessageContent.Text("Please act")),
+                            )
+                        flow {
+                            emit(
+                                AgentFinishedEvent(
+                                    namespaceId = namespaceId,
+                                    caseId = history.first().caseId,
+                                    agentId = UUID.randomUUID(),
+                                    agentName = selected,
+                                ),
+                            )
+                        }
+                    }
                 }
-            }
-            val agents = mockk<AgentService> {
-                every { resolveAgentName(any(), any(), any()) } returns agentName
-                coEvery { findAgentByName(selected, any(), any()) } returns agent
-            }
+            val agents =
+                mockk<AgentService> {
+                    every { resolveAgentName(any(), any(), any()) } returns agentName
+                    coEvery { findAgentByName(selected, any(), any()) } returns agent
+                }
             val service = buildService(agentService = agents)
             try {
                 val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
-                service.addMessage(case.id, userActor, listOf(MessageContent.Text("Team decision")),
-                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN)
+                service.addMessage(
+                    case.id,
+                    userActor,
+                    listOf(MessageContent.Text("Team decision")),
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN,
+                )
                 val runtime = service.getCaseRuntime(case.id)
                 val awaiter = expectCaseStatus(runtime, CaseStatus.IDLE)
                 awaitSubscribers(runtime)
-                service.addMessage(case.id, userActor, listOf(MessageContent.Text("Please act")),
-                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = selected)
+                service.addMessage(
+                    case.id,
+                    userActor,
+                    listOf(MessageContent.Text("Please act")),
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT,
+                    agentName = selected,
+                )
                 awaiter.join()
                 io.mockk.coVerify(exactly = 1) { agents.findAgentByName(selected, any(), any()) }
-            } finally { service.shutdown() }
+            } finally {
+                service.shutdown()
+            }
         }
 
         "AGENT mode rejects unavailable target before writing instead of falling back" {
-            val configs = mockk<AgentConfigService> {
-                every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } returns emptyList()
-            }
+            val configs =
+                mockk<AgentConfigService> {
+                    every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } returns emptyList()
+                }
             val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
-            val service = buildService(agentConfigService = configs, caseEventService = events,
-                coroutineContext = StandardTestDispatcher())
+            val service =
+                buildService(
+                    agentConfigService = configs,
+                    caseEventService = events,
+                    coroutineContext = StandardTestDispatcher(),
+                )
             try {
                 val case = service.create(Case(namespaceId = namespaceId, title = "Team"))
-                val error = shouldThrow<org.springframework.web.server.ResponseStatusException> {
-                    service.addMessage(case.id, userActor, listOf(MessageContent.Text("@missing help")),
-                        mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT, agentName = "missing")
-                }
+                val error =
+                    shouldThrow<org.springframework.web.server.ResponseStatusException> {
+                        service.addMessage(
+                            case.id,
+                            userActor,
+                            listOf(MessageContent.Text("@missing help")),
+                            mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.AGENT,
+                            agentName = "missing",
+                        )
+                    }
                 error.statusCode.value() shouldBe 400
                 events.findByParent(case.id) shouldHaveSize 0
-            } finally { service.shutdown() }
+            } finally {
+                service.shutdown()
+            }
         }
 
         "AGENT mode picks the namespace agent when a platform agent has the same name" {
@@ -639,22 +823,33 @@ class CaseServiceImplSpec :
 
         "HUMAN transport stores and broadcasts discussion without selecting or launching AI" {
             val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
-            val users = mockk<UserService> {
-                every { getCurrentUser() } returns activeUser
-                every { findById(userId) } returns activeUser
-                every { getById(userId) } returns activeUser
-            }
+            val users =
+                mockk<UserService> {
+                    every { getCurrentUser() } returns activeUser
+                    every { findById(userId) } returns activeUser
+                    every { getById(userId) } returns activeUser
+                }
             val dispatcher = StandardTestDispatcher()
             val service = buildService(caseEventService = events, userService = users, coroutineContext = dispatcher)
             try {
                 val case = service.create(Case(namespaceId = namespaceId, title = "Team chat"))
                 val runtime = service.getCaseRuntime(case.id)
-                val controller = CaseController(service, events, mockk(relaxed = true), users,
-                    permissionService, mockk(relaxed = true), NoOpCaseReadService(), caseListUpdateBroadcaster)
-                val request = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readValue(
-                    """{"content":"@test-agent /prompt is just discussion", "mode":"HUMAN"}""",
-                    io.whozoss.agentos.sdk.api.case.AddMessageRequest::class.java,
-                )
+                val controller =
+                    CaseController(
+                        service,
+                        events,
+                        mockk(relaxed = true),
+                        users,
+                        permissionService,
+                        mockk(relaxed = true),
+                        NoOpCaseReadService(),
+                        caseListUpdateBroadcaster,
+                    )
+                val request =
+                    jacksonObjectMapper().readValue(
+                        """{"content":"@test-agent /prompt is just discussion", "mode":"HUMAN"}""",
+                        io.whozoss.agentos.sdk.api.case.AddMessageRequest::class.java,
+                    )
                 val received = mutableListOf<CaseEvent>()
                 val subscriber = launch { runtime.events.collect { received.add(it) } }
                 awaitSubscribers(runtime)
@@ -662,11 +857,14 @@ class CaseServiceImplSpec :
                 delay(100)
                 subscriber.cancel()
                 val stored = events.findByParent(case.id)
-                stored.filterIsInstance<MessageEvent>().single().actor.id shouldBe userId.toString()
+                stored
+                    .filterIsInstance<MessageEvent>()
+                    .single()
+                    .actor.id shouldBe userId.toString()
                 stored.filterIsInstance<AgentSelectedEvent>() shouldHaveSize 0
                 received.filterIsInstance<MessageEvent>() shouldHaveSize 1
                 runtime.statusFlow.value shouldBe CaseStatus.CREATED
-                verify(exactly = 0) { promptService.findEffective(any(), any()) }
+                verify(exactly = 0) { promptServiceMock.findEffective(any(), any()) }
             } finally {
                 service.shutdown()
             }
@@ -1714,7 +1912,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -1959,7 +2157,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2066,7 +2264,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2152,7 +2350,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2212,7 +2410,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2302,7 +2500,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2384,7 +2582,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2510,7 +2708,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2622,7 +2820,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2652,6 +2850,194 @@ class CaseServiceImplSpec :
                     userId,
                     inspectorName,
                 )
+            }
+        }
+
+        // -------------------------------------------------------------------------
+        // Chip-form @mention routing (WZ-35031)
+        // -------------------------------------------------------------------------
+
+        /** A mock agent named [agentLabel] that records its name in [ran] each time it runs. */
+        fun namedAgent(
+            agentLabel: String,
+            ran: MutableList<String>,
+        ): Agent {
+            val agentUuid = UUID.nameUUIDFromBytes(agentLabel.toByteArray())
+            return mockk<Agent> {
+                every { metadata } returns EntityMetadata(id = agentUuid)
+                every { name } returns agentLabel
+                every { id } returns agentUuid
+                every { llmProvider } returns "test-provider"
+                every { llmModel } returns "test-model"
+                every { run(any<List<CaseEvent>>(), any()) } answers {
+                    ran += agentLabel
+                    val caseId = firstArg<List<CaseEvent>>().first().caseId
+                    flow {
+                        emit(
+                            AgentFinishedEvent(
+                                namespaceId = namespaceId,
+                                caseId = caseId,
+                                agentId = agentUuid,
+                                agentName = agentLabel,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        /** An [AgentService] that knows exactly [agents], matched by name ignoring case. */
+        fun agentServiceKnowing(vararg agents: Agent): AgentService =
+            mockk {
+                every { resolveAgentName(any(), any(), any()) } answers {
+                    agents.firstOrNull { it.name.equals(firstArg<String>(), ignoreCase = true) }?.name
+                }
+                coEvery { findAgentByName(any(), any(), any()) } answers {
+                    agents.first { it.name.equals(firstArg<String>(), ignoreCase = true) }
+                }
+            }
+
+        /** Sends [text] and waits until the turn it triggers is over and the runtime is idle again. */
+        suspend fun sendAndAwaitIdle(
+            service: CaseServiceImpl,
+            caseId: UUID,
+            text: String,
+        ) {
+            val runtime = service.getCaseRuntime(caseId)
+            val awaiter = CoroutineScope(Dispatchers.IO).expectCaseStatus(runtime, CaseStatus.IDLE, CaseStatus.ERROR)
+            awaitSubscribers(runtime)
+            service.addMessage(caseId, userActor, listOf(MessageContent.Text(text)))
+            awaiter.join()
+            awaitNotRunning(runtime)
+        }
+
+        fun chip(label: String): String = "[@$label](#agent=${UUID.randomUUID()})"
+
+        // The label is whatever the composer emits for the agent's name: it is not limited to the
+        // characters of the plain `@name` form, and the link target is never what routes.
+        listOf("CastingManager", "Casting Manager", "\u00c9ric.v2").forEach { label ->
+            "a chip mention of '$label' selects that agent, not the namespace default" {
+                val ran = mutableListOf<String>()
+                val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+                val service =
+                    buildService(
+                        caseEventService = events,
+                        agentService = agentServiceKnowing(namedAgent(label, ran), namedAgent(agentName, ran)),
+                    )
+                val case = service.create(Case(namespaceId = namespaceId))
+
+                sendAndAwaitIdle(service, case.id, "${chip(label)} what can you do?")
+
+                ran shouldBe listOf(label)
+                val persisted = events.findByParent(case.id)
+                persisted.filterIsInstance<AgentSelectedEvent>().last().agentName shouldBe label
+                persisted.filterIsInstance<WarnEvent>() shouldBe emptyList()
+            }
+        }
+
+        "a chip mention wins over the agent selected on the previous turn" {
+            val previousAgentName = "previous-agent"
+            val castingManagerName = "Casting Manager"
+            val ran = mutableListOf<String>()
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service =
+                buildService(
+                    caseEventService = events,
+                    agentService =
+                        agentServiceKnowing(
+                            namedAgent(previousAgentName, ran),
+                            namedAgent(castingManagerName, ran),
+                        ),
+                )
+            val case = service.create(Case(namespaceId = namespaceId))
+
+            sendAndAwaitIdle(service, case.id, "@$previousAgentName hello")
+            sendAndAwaitIdle(service, case.id, "${chip(castingManagerName)} and you?")
+
+            ran shouldBe listOf(previousAgentName, castingManagerName)
+            val persisted = events.findByParent(case.id)
+            persisted.filterIsInstance<AgentSelectedEvent>().last().agentName shouldBe castingManagerName
+            persisted.filterIsInstance<WarnEvent>() shouldBe emptyList()
+        }
+
+        "a chip mention of an unknown agent warns and falls back to the namespace default" {
+            val ran = mutableListOf<String>()
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service =
+                buildService(
+                    caseEventService = events,
+                    agentService = agentServiceKnowing(namedAgent(agentName, ran)),
+                )
+            val case = service.create(Case(namespaceId = namespaceId))
+
+            sendAndAwaitIdle(service, case.id, "${chip("Ghost Agent")} hello")
+
+            ran shouldBe listOf(agentName)
+            events
+                .findByParent(case.id)
+                .filterIsInstance<WarnEvent>()
+                .single()
+                .message shouldBe "Agent 'Ghost Agent' not found or not accessible"
+        }
+
+        // A prompt linked to an agent prefixes its own `@agent` to its content, unless the content
+        // already carries a mention selectAgent will honour. The chip form used to slip through and
+        // was double-prefixed; text starting with an `@` that is not a mention keeps being prefixed.
+        val starterConfigId: UUID = UUID.randomUUID()
+        listOf(
+            "[@Casting Manager](#agent=3f2c) hello" to "[@Casting Manager](#agent=3f2c) hello",
+            "@Casting hello" to "@Casting hello",
+            "hello" to "@Starter hello",
+            "@ hello" to "@Starter @ hello",
+            "@@Casting hello" to "@Starter @@Casting hello",
+            "@!ric hello" to "@Starter @!ric hello",
+            "@\u00e9ric hello" to "@\u00e9ric hello",
+        ).forEach { (promptContent, expectedMessage) ->
+            "an agent-linked prompt '$promptContent' reaches the conversation as '$expectedMessage'" {
+                val agentConfigService: AgentConfigService =
+                    mockk {
+                        every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } answers {
+                            listOf(AgentConfig(namespaceId = firstArg<UUID>(), name = thirdArg<String?>() ?: "any"))
+                        }
+                        every { findById(starterConfigId) } returns
+                            AgentConfig(
+                                metadata = EntityMetadata(id = starterConfigId),
+                                namespaceId = namespaceId,
+                                name = "Starter",
+                            )
+                    }
+                val prompts =
+                    mockk<PromptService>(relaxed = true) {
+                        every { findEffective(any(), any()) } returns
+                            listOf(
+                                Prompt(
+                                    name = "starter",
+                                    agentConfigId = starterConfigId,
+                                    content = listOf(promptContent),
+                                ),
+                            )
+                    }
+                val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+                val ran = mutableListOf<String>()
+                val service =
+                    buildService(
+                        caseEventService = events,
+                        agentConfigService = agentConfigService,
+                        agentService = agentServiceKnowing(namedAgent(agentName, ran)),
+                        promptService = prompts,
+                    )
+                val case = service.create(Case(namespaceId = namespaceId))
+
+                sendAndAwaitIdle(service, case.id, "/starter")
+
+                events
+                    .findByParent(case.id)
+                    .filterIsInstance<MessageEvent>()
+                    .first { it.actor.role == ActorRole.USER }
+                    .content
+                    .filterIsInstance<MessageContent.Text>()
+                    .single()
+                    .content shouldBe expectedMessage
             }
         }
 
@@ -3191,7 +3577,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -3360,9 +3746,9 @@ class CaseServiceImplSpec :
                 object : CaseLaunchGate {
                     override fun launchDecision(caseId: UUID): LaunchDecision = LaunchDecision.Admit
 
-                    override fun requireReopenable(caseId: UUID) {
-                        throw io.whozoss.agentos.exception.ConflictException("The workspace is being removed or has been removed")
-                    }
+                    override fun requireReopenable(caseId: UUID): Unit =
+                        throw io.whozoss.agentos.exception
+                            .ConflictException("The workspace is being removed or has been removed")
                 }
             val service = buildService(caseEventService = caseEventService, caseLaunchGate = blockingGate)
             val case = service.create(Case(namespaceId = namespaceId))
@@ -3428,11 +3814,39 @@ class CaseServiceImplSpec :
         ): Triple<Case, MessageEvent, MessageEvent> {
             val case = caseRepository.save(Case(namespaceId = namespaceId, status = status))
             val first = caseEventService.create(userMessage(case.id, "first")) as MessageEvent
-            caseEventService.create(AgentSelectedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
-            caseEventService.create(AgentFinishedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
+            caseEventService.create(
+                AgentSelectedEvent(
+                    namespaceId = namespaceId,
+                    caseId = case.id,
+                    agentId = agentId,
+                    agentName = agentName,
+                ),
+            )
+            caseEventService.create(
+                AgentFinishedEvent(
+                    namespaceId = namespaceId,
+                    caseId = case.id,
+                    agentId = agentId,
+                    agentName = agentName,
+                ),
+            )
             val second = caseEventService.create(userMessage(case.id, "second")) as MessageEvent
-            caseEventService.create(AgentSelectedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
-            caseEventService.create(AgentFinishedEvent(namespaceId = namespaceId, caseId = case.id, agentId = agentId, agentName = agentName))
+            caseEventService.create(
+                AgentSelectedEvent(
+                    namespaceId = namespaceId,
+                    caseId = case.id,
+                    agentId = agentId,
+                    agentName = agentName,
+                ),
+            )
+            caseEventService.create(
+                AgentFinishedEvent(
+                    namespaceId = namespaceId,
+                    caseId = case.id,
+                    agentId = agentId,
+                    agentName = agentName,
+                ),
+            )
             return Triple(case, first, second)
         }
 
@@ -3453,7 +3867,10 @@ class CaseServiceImplSpec :
                     awaitNotRunning(runtime)
                 }
                 val before = caseEventService.findByParent(case.id)
-                val second = before.filterIsInstance<MessageEvent>().single { it.content == listOf(MessageContent.Text("second")) }
+                val second =
+                    before
+                        .filterIsInstance<MessageEvent>()
+                        .single { it.content == listOf(MessageContent.Text("second")) }
                 val removedIds = before.dropWhile { it.id != second.id }.map { it.id }.toSet()
 
                 val rewound = service.rewindCase(case.id, second.id)
@@ -3480,7 +3897,11 @@ class CaseServiceImplSpec :
             val caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
             val caseRepository = InMemoryCaseRepository()
             val service =
-                buildService(agent = recordingAgent(histories), caseEventService = caseEventService, caseRepository = caseRepository)
+                buildService(
+                    agent = recordingAgent(histories),
+                    caseEventService = caseEventService,
+                    caseRepository = caseRepository,
+                )
             try {
                 val (case, _, second) = seedTwoTurns(caseRepository, caseEventService)
                 service.findActiveRuntime(case.id) shouldBe null
@@ -3983,7 +4404,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -4140,7 +4561,7 @@ class CaseServiceImplSpec :
                     namespaceService,
                     CaseConfigProperties(idleEvictionGraceMs = 10_000),
                     permissionService,
-                    promptService,
+                    promptServiceMock,
                     noOpCaseNamingService,
                     LimitsConfigProperties(),
                     UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
@@ -4249,8 +4670,7 @@ class CaseServiceImplSpec :
             timeoutMs = timeoutMs,
         )
 
-        fun delegateTo(subCaseId: UUID? = null) =
-            DelegationTool.Args(listOf(DelegationTool.Delegation(agentName, "work", subCaseId)))
+        fun delegateTo(subCaseId: UUID? = null) = DelegationTool.Args(listOf(DelegationTool.Delegation(agentName, "work", subCaseId)))
 
         val delegationContext = ToolContext(namespaceId, userId, null, emptyList(), toolRequestId = "delegate-request")
 
@@ -4514,7 +4934,7 @@ class CaseServiceImplSpec :
             val throwingPromptService =
                 mockk<PromptService>(relaxed = true) {
                     every { findEffective(any(), any()) } throws
-                            PromptResolutionException("cycle detected")
+                        PromptResolutionException("cycle detected")
                 }
 
             val namespace =
@@ -4628,7 +5048,7 @@ class CaseServiceImplSpec :
                     namespaceService = nsService,
                     caseConfig = CaseConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     limitsConfig = LimitsConfigProperties(runCostThreshold = 0.001),
                     usageRecordService = usageRecordService,
@@ -4710,7 +5130,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(usageRepo),
                     usageConfig = UsageConfigProperties(enabled = true),
@@ -4758,9 +5178,18 @@ class CaseServiceImplSpec :
                     every { resolveAgentName(any(), any(), any()) } returns agentName
                     coEvery { findAgentByName(agentName, any(), any()) } answers {
                         val accumulator = secondArg<AgentExecutionContext>().usageAccumulator.shouldNotBeNull()
-                        accumulator.record(LlmUsage(inputTokens = 1_000, outputTokens = 100, totalTokens = 1_100), 200_000L)
                         accumulator.record(
-                            LlmUsage(inputTokens = 200, cacheReadTokens = 41_000, cacheWriteTokens = 500, outputTokens = 300, totalTokens = 42_000),
+                            LlmUsage(inputTokens = 1_000, outputTokens = 100, totalTokens = 1_100),
+                            200_000L,
+                        )
+                        accumulator.record(
+                            LlmUsage(
+                                inputTokens = 200,
+                                cacheReadTokens = 41_000,
+                                cacheWriteTokens = 500,
+                                outputTokens = 300,
+                                totalTokens = 42_000,
+                            ),
                             200_000L,
                         )
                         finishingAgent()
@@ -4784,7 +5213,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     usageConfig = UsageConfigProperties(enabled = true),
@@ -4879,7 +5308,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(usageRepo),
                     usageConfig = UsageConfigProperties(enabled = true),
@@ -4951,7 +5380,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = failingUsageRecordService,
                     usageConfig = UsageConfigProperties(enabled = true),
@@ -5063,8 +5492,12 @@ class CaseServiceImplSpec :
 
         "interruptCase cancels the running turns of the parent and its sub-cases" {
             runTest {
-                val started = java.util.concurrent.atomic.AtomicInteger()
-                val cancelled = java.util.concurrent.atomic.AtomicInteger()
+                val started =
+                    java.util.concurrent.atomic
+                        .AtomicInteger()
+                val cancelled =
+                    java.util.concurrent.atomic
+                        .AtomicInteger()
                 val agent =
                     mockk<Agent> {
                         every { metadata } returns EntityMetadata(id = agentId)
@@ -5113,7 +5546,9 @@ class CaseServiceImplSpec :
                         every { resolveAgentName(any(), any(), any()) } returns agentName
                         // The LLM was called before the Stop: the accumulator has data to record.
                         coEvery { findAgentByName(agentName, any(), any()) } answers {
-                            secondArg<AgentExecutionContext>().usageAccumulator.shouldNotBeNull()
+                            secondArg<AgentExecutionContext>()
+                                .usageAccumulator
+                                .shouldNotBeNull()
                                 .record(LlmUsage(totalTokens = 80L, estimatedCostUsd = 0.002))
                             agent
                         }
@@ -5177,7 +5612,9 @@ class CaseServiceImplSpec :
                         every { resolveAgentName(any(), any(), any()) } returns agentName
                         // The LLM was called before the Kill: the accumulator has data to record.
                         coEvery { findAgentByName(agentName, any(), any()) } answers {
-                            secondArg<AgentExecutionContext>().usageAccumulator.shouldNotBeNull()
+                            secondArg<AgentExecutionContext>()
+                                .usageAccumulator
+                                .shouldNotBeNull()
                                 .record(LlmUsage(totalTokens = 80L, estimatedCostUsd = 0.002))
                             agent
                         }
@@ -5263,7 +5700,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(usageRepo),
                     usageConfig = UsageConfigProperties(enabled = true),
@@ -5448,7 +5885,7 @@ class CaseServiceImplSpec :
                     namespaceService = dualNamespaceService,
                     caseConfig = CaseConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     limitsConfig = LimitsConfigProperties(),
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
@@ -5663,7 +6100,7 @@ class CaseServiceImplSpec :
                     caseConfig = CaseConfigProperties(),
                     limitsConfig = LimitsConfigProperties(),
                     permissionService = permissionService,
-                    promptService = promptService,
+                    promptService = promptServiceMock,
                     caseNamingService = noOpCaseNamingService,
                     usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
                     caseListUpdateBroadcaster = caseListUpdateBroadcaster,

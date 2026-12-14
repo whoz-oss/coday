@@ -80,7 +80,9 @@ export class NamespaceEffectiveSettingsControllerService extends BaseService {
     options?: { httpHeaderAccept?: 'application/json'; context?: HttpContext; transferCache?: boolean }
   ): Observable<any> {
     if (namespaceId === null || namespaceId === undefined) {
-      throw new Error('Required parameter namespaceId was null or undefined when calling getNamespaceEffectiveSettings.')
+      throw new Error(
+        'Required parameter namespaceId was null or undefined when calling getNamespaceEffectiveSettings.'
+      )
     }
 
     let localVarQueryParameters = new HttpParams({ encoder: this.encoder })

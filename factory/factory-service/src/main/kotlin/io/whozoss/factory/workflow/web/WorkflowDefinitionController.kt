@@ -15,6 +15,7 @@ import io.whozoss.factory.workflow.domain.WorkflowDefinitionStatuses
 import io.whozoss.factory.workflow.domain.executionPolicyOf
 import io.whozoss.factory.workflow.domain.hashWorkflowDefinition
 import io.whozoss.factory.workflow.domain.workflowException
+import io.whozoss.factory.workflow.service.WorkflowDefinitionCatalog
 import io.whozoss.factory.workflow.service.WorkflowService
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -45,27 +46,36 @@ class WorkflowDefinitionController(
     private val service: WorkflowService,
     private val objectMapper: ObjectMapper,
     private val definitionCreator: WorkflowDefinitionCreator,
+    private val catalog: WorkflowDefinitionCatalog,
 ) {
 
     @GetMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
-    @Operation(summary = "List registered workflow definitions. Archived definitions are excluded unless includeDeprecated is true.")
+    @Operation(
+        summary = "List workflow definitions from the organization registry and the repository files of the destination. " +
+            "Archived definitions are excluded unless includeDeprecated is true.",
+        description = "Without namespaceId: global view (registry + files of every visible namespace). With namespaceId: " +
+            "registry + files of that namespace only. Each item carries its provenance (sources), conflict and launchable flags; " +
+            "unusable repository files are reported in diagnostics.",
+    )
     fun list(
         @RequestParam(name = "includeDeprecated", required = false, defaultValue = "false") includeDeprecated: Boolean,
+        @RequestParam(name = "namespaceId", required = false) namespaceId: String?,
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): WorkflowDataEnvelope<Map<String, Any?>> {
-        val caller = resolveWorkflowCaller(user, requireNamespace = false)
-        return WorkflowDataEnvelope(service.listDefinitions(caller.scope, includeDeprecated))
+        return WorkflowDataEnvelope(
+            catalog.list(user.organizationId, optionalNamespace(namespaceId), user.userId, includeDeprecated),
+        )
     }
 
     @GetMapping(path = ["/{workflowType}/{version}"], produces = [MediaType.APPLICATION_JSON_VALUE])
-    @Operation(summary = "Get one workflow definition by type and version.")
+    @Operation(summary = "Get one workflow definition by type and version, from the registry or the destination repository files.")
     fun detail(
         @PathVariable workflowType: String,
         @PathVariable version: String,
+        @RequestParam(name = "namespaceId", required = false) namespaceId: String?,
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): WorkflowDataEnvelope<Map<String, Any?>> {
-        val caller = resolveWorkflowCaller(user, requireNamespace = false)
-        val definition = service.getDefinition(caller.scope, workflowType, version)
+        val definition = catalog.get(user.organizationId, workflowType, version, optionalNamespace(namespaceId), user.userId)
             ?: throw workflowException(WorkflowErrorCodes.WORKFLOW_DEFINITION_NOT_FOUND, "Workflow definition was not found.")
         return WorkflowDataEnvelope(definition)
     }
@@ -157,6 +167,15 @@ class WorkflowDefinitionController(
     }
 
     private data class DefinitionCaller(val scope: OrganizationScope)
+
+    /** Absent or blank means the global view; otherwise a valid namespace UUID (normalized to lowercase). */
+    private fun optionalNamespace(raw: String?): String? {
+        val normalized = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+        if (!isValidNamespaceId(normalized)) {
+            throw workflowException(WorkflowErrorCodes.INVALID_NAMESPACE_ID, "namespaceId must be a valid namespace UUID.")
+        }
+        return normalized
+    }
 
     // Definitions are organization-owned; no namespace or workstream lookup is performed.
     private fun resolveWorkflowCaller(user: AuthenticatedUser, requireNamespace: Boolean): DefinitionCaller =

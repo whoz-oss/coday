@@ -1557,6 +1557,124 @@ describe('CaseShellComponent', () => {
 
         expect(sectionsMock.hold).not.toHaveBeenCalled()
       })
+
+      describe('from the mobile drawer', () => {
+        it('follows the search box of the drawer while it is open: every section opens and every namespace is held', () => {
+          const component = searchable()
+          sectionsMock.hold.mockClear()
+
+          component['mobileDrawerOpen'].set(true)
+          component['mobileFilter'].set('plan')
+          TestBed.flushEffects()
+
+          expect(component['sections']().every((item) => item.expanded)).toBe(true)
+          expect(sectionsMock.hold).toHaveBeenCalledWith('ns-c', 'mine')
+        })
+
+        it('does not search with a single letter', () => {
+          const component = searchable()
+          sectionsMock.hold.mockClear()
+
+          component['mobileDrawerOpen'].set(true)
+          component['mobileFilter'].set('p')
+          TestBed.flushEffects()
+
+          expect(section(component, 'ns-c').expanded).toBe(false)
+          expect(sectionsMock.hold).not.toHaveBeenCalled()
+        })
+
+        it('ends with the drawer, and releases what it held without changing the sections the user chose', () => {
+          const component = searchable()
+          component['mobileDrawerOpen'].set(true)
+          component['mobileFilter'].set('plan')
+          TestBed.flushEffects()
+
+          component['mobileDrawerOpen'].set(false)
+          TestBed.flushEffects()
+
+          expect(section(component, 'ns-c').expanded).toBe(false)
+          expect(sectionsMock.release).toHaveBeenCalledWith('ns-c')
+          expect(sectionsMock.setExpanded).not.toHaveBeenCalled()
+        })
+
+        it('reads the box of the drawer, not the one of the sidebar, while the drawer is open', () => {
+          const component = searchable()
+          sectionsMock.hold.mockClear()
+
+          component['sidebarFilter'].set('plan')
+          component['mobileDrawerOpen'].set(true)
+          TestBed.flushEffects()
+
+          expect(section(component, 'ns-c').expanded).toBe(false)
+          expect(sectionsMock.hold).not.toHaveBeenCalledWith('ns-c', expect.anything())
+        })
+
+        it('is off in menu mode: the drawer filters its one list and nothing else is loaded', () => {
+          const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three })
+
+          component['mobileDrawerOpen'].set(true)
+          component['mobileFilter'].set('plan')
+          TestBed.flushEffects()
+
+          expect(sectionsMock.hold).not.toHaveBeenCalled()
+        })
+      })
+    })
+
+    describe('actions of the mobile drawer', () => {
+      function makeDrawer() {
+        const component = makeComponent({ ns: 'ns-a' }, [], { namespaces: three, allNamespaces: true })
+        component['mobileDrawerOpen'].set(true)
+        routerMock.navigate.mockClear()
+        return component
+      }
+
+      it.each([
+        { kind: 'select-case' as const, extra: { caseId: 'c-1' } },
+        { kind: 'create' as const, extra: {} },
+        { kind: 'create-sub-case' as const, extra: { parentCaseId: 'c-1' } },
+        { kind: 'configure' as const, extra: {} },
+      ])('closes the drawer when it navigates ($kind)', ({ kind, extra }) => {
+        const component = makeDrawer()
+
+        component['onMobileSectionAction']({ kind, namespaceId: 'ns-b', ...extra } as never)
+
+        expect(component['mobileDrawerOpen']()).toBe(false)
+        expect(routerMock.navigate).toHaveBeenCalled()
+      })
+
+      it.each([
+        { action: { kind: 'toggle' as const, namespaceId: 'ns-b' } },
+        { action: { kind: 'star-namespace' as const, namespaceId: 'ns-b', starred: true } },
+        { action: { kind: 'list-mode' as const, namespaceId: 'ns-b', mode: 'all' as const } },
+        { action: { kind: 'star-case' as const, namespaceId: 'ns-b', caseId: 'c-9', starred: true } },
+      ])('keeps the drawer open for $action.kind', ({ action }) => {
+        const component = makeDrawer()
+
+        component['onMobileSectionAction'](action)
+
+        expect(component['mobileDrawerOpen']()).toBe(true)
+      })
+
+      it('opens a case of another namespace in that namespace, and closes the drawer', () => {
+        const component = makeDrawer()
+
+        component['onMobileSectionAction']({ kind: 'select-case', namespaceId: 'ns-b', caseId: 'c-9' })
+
+        expect(routerMock.navigate).toHaveBeenCalledWith(['/agentos/home'], {
+          queryParams: { ns: 'ns-b', case: 'c-9' },
+        })
+        expect(component['mobileDrawerOpen']()).toBe(false)
+      })
+
+      it('folds a section through the sections state, leaving the drawer open', () => {
+        const component = makeDrawer()
+
+        component['onMobileSectionAction']({ kind: 'toggle', namespaceId: 'ns-b' })
+
+        expect(sectionsMock.setExpanded).toHaveBeenCalledWith('ns-b', expect.any(Boolean))
+        expect(component['mobileDrawerOpen']()).toBe(true)
+      })
     })
   })
 

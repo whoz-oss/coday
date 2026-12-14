@@ -404,9 +404,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -455,6 +452,42 @@ paths:
       summary: Compare an agent that overrides a file with that file
       tags:
       - config-file-controller
+  /api/agent-configs/{id}/loop-config/generate:
+    post:
+      description: "Uses the agent's configured LLM to translate a plain-English description\
+        \ into the `search` block (`tool` and `params`) of a loop configuration. The\
+        \ `act` block is not generated: the result is a proposal to complete, not\
+        \ a complete loop configuration."
+      operationId: generateLoopConfigAgentConfig
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: namespaceId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoopConfigGenerationRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoopConfigGenerationResult"
+          description: OK
+      summary: Generate the loop-config search block from a natural-language description
+      tags:
+      - agent-config-controller
   /api/agent-configs/{id}/write-to-file:
     post:
       operationId: agentConfigWriteToFileConfigFile
@@ -2563,6 +2596,34 @@ paths:
       summary: Continue a case in a new case
       tags:
       - case-continuation-controller
+  /api/cases/{id}/debug-export:
+    get:
+      description: "A ZIP archive with the case and the sub-cases the caller may read:\
+        \ every stored event (complete, one JSON record per line, and as a readable\
+        \ timeline), the usage records, the anomalies found (warnings, errors, failed\
+        \ tool calls, tool round limits, sub-cases that did not succeed), and the\
+        \ agents that ran with their resolved prompt and tool schemas and their integrations.\
+        \ Prompts and integrations are resolved without any user's own settings, and\
+        \ parameters that look like credentials are masked."
+      operationId: debugExportCaseDebugExport
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+          description: The ZIP archive
+      summary: Download the debug export of a case
+      tags:
+      - case-debug-export-controller
   /api/cases/{id}/model:
     put:
       description: "PUT /api/cases/{id}/model — set the case-level override of the\
@@ -2920,9 +2981,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -4494,9 +4552,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -4668,6 +4723,34 @@ paths:
                   $ref: "#/components/schemas/ScheduledPrompt"
           description: OK
       summary: Effective scheduled prompts for the authenticated user in a namespace
+      tags:
+      - scheduled-prompt-controller
+  /api/scheduled-prompts/generate:
+    post:
+      description: "Returns a proposal, nothing is persisted. Every field but the\
+        \ description is optional: missing ones (loop agent, target agent, prompt,\
+        \ recurrence, planning, search tool) are decided by an LLM. The proposed scheduledPrompt\
+        \ is disabled and can be POSTed as is to /api/scheduled-prompts once reviewed.\
+        \ When no baseFlowConfiguration is given, flowConfigurationPresets (named\
+        \ base flow configurations) can be provided: the LLM chooses one from the\
+        \ description, which is then used as the base, and its name is returned as\
+        \ chosenPreset. Requires WRITE on the namespace."
+      operationId: generateScheduledPrompt
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduledPromptGenerationRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledPromptGenerationResult"
+          description: OK
+      summary: Propose a scheduled prompt driving a LOOP agent from a natural-language
+        description
       tags:
       - scheduled-prompt-controller
   /api/scheduled-prompts/search:
@@ -5004,9 +5087,6 @@ paths:
       responses:
         "200":
           content:
-            application/json:
-              schema:
-                type: string
             application/yaml:
               schema:
                 type: string
@@ -5444,6 +5524,53 @@ paths:
           description: OK
       tags:
       - user-group-controller
+  /api/user-groups/{userGroupId}/members/count:
+    get:
+      description: Counts exactly the members the list walks.
+      operationId: countMembersUserGroup
+      parameters:
+      - in: path
+        name: userGroupId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountResponse"
+          description: OK
+      summary: Count the members of a group
+      tags:
+      - user-group-controller
+  /api/user-groups/{userGroupId}/members/list:
+    post:
+      operationId: listMembersUserGroup
+      parameters:
+      - in: path
+        name: userGroupId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CursorPageRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserGroupMembersListResponse"
+          description: OK
+      summary: "List the members of a group, one cursor-paged page at a time"
+      tags:
+      - user-group-controller
   /api/users:
     get:
       operationId: listAllUser
@@ -5539,6 +5666,26 @@ paths:
           description: OK
       tags:
       - user-controller
+  /api/users/count:
+    post:
+      description: Counts exactly the users the list walks for the same filters.
+      operationId: countUser
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UsersListFilters"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountResponse"
+          description: OK
+      summary: Count the users matching the filters of the users list
+      tags:
+      - user-controller
   /api/users/groups-by-external-ids:
     post:
       operationId: getGroupsByExternalIdsUser
@@ -5559,6 +5706,25 @@ paths:
                   items:
                     $ref: "#/components/schemas/UserGroupSummary"
           description: OK
+      tags:
+      - user-controller
+  /api/users/list:
+    post:
+      operationId: listUser
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UsersListRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsersListResponse"
+          description: OK
+      summary: "List users, one cursor-paged page at a time, optionally filtered"
       tags:
       - user-controller
   /api/users/me:
@@ -5739,6 +5905,7 @@ components:
             \ from its sub-case, nested delegations included, before stopping it.\
             \ Null or omitted inherits the server default; on PUT this clears an existing\
             \ override."
+          exclusiveMinimum: 0
           minimum: 1
         description:
           type: string
@@ -5769,10 +5936,8 @@ components:
               type: string
         loopConfig:
           $ref: "#/components/schemas/JsonNode"
-          description: Default AgentLoopPayload for LOOP-mode agents. Used when the
-            triggering message carries no parseable payload. A payload in the first
-            user message always takes precedence. Ignored for SIMPLE and ADVANCED
-            agents.
+          description: "Default loop payload for LOOP-mode agents, used when the start\
+            \ message carries no flowConfiguration."
         modelName:
           type: string
           minLength: 1
@@ -6728,8 +6893,9 @@ components:
       - state
     ConfigFileDiff:
       type: object
-      description: "A database copy and the file it masks, both rendered in the file\
-        \ format, so that only the differences AgentOS acts on show."
+      description: A database copy and the file it masks. The copy is modified when
+        it differs from the file in the fields they share; the files show the file
+        as it is and as write-to-file would leave it.
       properties:
         alsoReadBy:
           type: array
@@ -6746,14 +6912,29 @@ components:
         cannotWrite:
           type: array
           description: "Why the copy cannot be written to its file now, in words for\
-            \ the user: the notes, a credential in clear, and what deleting the copy\
-            \ would delete with it. Empty when write-to-file is possible."
+            \ the user: the notes, a file AgentOS cannot edit field by field, a credential\
+            \ in clear, and what deleting the copy would delete with it. Empty when\
+            \ write-to-file is possible."
           items:
             type: string
         configId:
           type: string
           format: uuid
           description: Id of the database copy.
+        editByHand:
+          type: boolean
+          description: "True when AgentOS cannot edit the file field by field (anchors,\
+            \ several documents, a flow style): write-to-file is refused, and the\
+            \ files show the copy alone in the file format, without the fields of\
+            \ the file it does not hold (unread, fileOnly), for the user to carry\
+            \ the changes over by hand."
+        fileOnly:
+          type: array
+          description: "Fields of the file that a database copy cannot hold, such\
+            \ as the docs of an agent: the copy runs without them, and write-to-file\
+            \ keeps them in the file."
+          items:
+            type: string
         files:
           type: array
           description: "One entry per file: the file itself, plus the resources of\
@@ -6771,6 +6952,13 @@ components:
           - PROMPT
           - INTEGRATION
           - SKILL
+        lostOnWrite:
+          type: array
+          description: "Fields of the file that AgentOS does not read and that write-to-file\
+            \ removes: they sit inside a field that the copy changes, such as an extra\
+            \ key of a prompt parameter."
+          items:
+            type: string
         modified:
           type: boolean
         name:
@@ -6787,8 +6975,8 @@ components:
         unread:
           type: array
           description: "Fields of the file that AgentOS does not read (a key of another\
-            \ tool, a frontmatter field, a description AgentOS shortens): writing\
-            \ the copy over the file removes them."
+            \ tool, a frontmatter field, a description AgentOS shortens): write-to-file\
+            \ keeps them in the file."
           items:
             type: string
       required:
@@ -6796,9 +6984,12 @@ components:
       - cannotDiscard
       - cannotWrite
       - configId
+      - editByHand
+      - fileOnly
       - files
       - hash
       - kind
+      - lostOnWrite
       - modified
       - name
       - notes
@@ -6809,12 +7000,13 @@ components:
       properties:
         configContent:
           type: string
-          description: The database copy in the file format. Null when the copy has
-            no such file.
+          description: "The file as write-to-file would leave it: only the fields\
+            \ that the copy changes differ. Null when the write removes it (a resource\
+            \ the copy dropped). When the diff is to edit by hand, the copy alone\
+            \ in the file format."
         fileContent:
           type: string
-          description: "The file as AgentOS reads it, in the file format. Null when\
-            \ there is no such file."
+          description: The file as it is on disk. Null when there is no such file.
         path:
           type: string
           description: Path relative to the namespace's configPath.
@@ -7072,6 +7264,14 @@ components:
       - cache
       - input
       - output
+    CountResponse:
+      type: object
+      properties:
+        totalCount:
+          type: integer
+          format: int64
+      required:
+      - totalCount
     CumulativeUsageDto:
       type: object
       properties:
@@ -7112,6 +7312,20 @@ components:
       - outputTokens
       - totalTokens
       - unknownCostCount
+    CursorPageRequest:
+      type: object
+      properties:
+        limit:
+          type: integer
+          format: int32
+          description: "Page size, 100 when omitted"
+          maximum: 500
+          minimum: 1
+        next:
+          type: string
+          description: "Opaque cursor: the `metadata.next` of the previous response;\
+            \ omit for the first page. Use it only with the filters it was issued\
+            \ for, otherwise rows are silently skipped."
     EffectiveSettings:
       type: object
       description: The settings the next message runs with; every field is null when
@@ -7547,6 +7761,51 @@ components:
           format: int32
       required:
       - clearedDirectories
+    FlowConfigurationPreset:
+      type: object
+      properties:
+        baseFlowConfiguration:
+          $ref: "#/components/schemas/JsonNode"
+          description: "Flow configuration to start from, `{ search: { tool, params\
+            \ }, act: { agentName, prompt } }`, every part optional, with the same\
+            \ meaning as the request's `baseFlowConfiguration`."
+        name:
+          type: string
+          maxLength: 200
+          minLength: 0
+      required:
+      - baseFlowConfiguration
+      - name
+    GeneratedFieldDecision:
+      type: object
+      properties:
+        field:
+          type: string
+          enum:
+          - LOOP_AGENT
+          - TARGET_AGENT
+          - PROMPT
+          - NAME
+          - RECURRENCE
+          - PLANNING
+          - SEARCH
+          - PRESET
+        rationale:
+          type:
+          - string
+          - "null"
+        source:
+          type: string
+          enum:
+          - PROVIDED
+          - INFERRED
+        value:
+          type:
+          - string
+          - "null"
+      required:
+      - field
+      - source
     GetByIdsRequest:
       type: object
       properties:
@@ -7771,6 +8030,12 @@ components:
       required:
       - namespaceExternalId
       - userExternalId
+    ListMetadata:
+      type: object
+      properties:
+        next:
+          type: string
+          description: Cursor of the next page; null on the last page
     LlmUsage:
       type: object
       properties:
@@ -7798,6 +8063,42 @@ components:
       - inputTokens
       - outputTokens
       - totalTokens
+    LoopConfigGenerationRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          maxLength: 2000
+          minLength: 0
+        searchToolName:
+          type: string
+          description: "Name of the search tool to use, bare or prefixed by its integration\
+            \ config. When omitted, the LLM picks the best tool from the search tools\
+            \ available to this agent."
+          maxLength: 200
+          minLength: 0
+      required:
+      - description
+    LoopConfigGenerationResult:
+      type: object
+      properties:
+        loopConfig:
+          $ref: "#/components/schemas/JsonNode"
+          description: "Generated search block: `{ \"search\": { \"tool\", \"params\"\
+            \ } }`. It is not a complete loop configuration: the `act` block is missing\
+            \ and must be added by the caller. `search.tool` is the real name of the\
+            \ tool, possibly prefixed by its integration config (e.g. `USER_GROUP__searchAgentUsers`\
+            \ for a requested `searchAgentUsers`). Null when generation failed (see\
+            \ `warning`)."
+        rawResponse:
+          type: string
+          description: "Raw LLM response text, present only when it could not be used.\
+            \ Never an error message."
+        warning:
+          type: string
+          description: "Human-readable explanation: why nothing was generated, or\
+            \ a caveat on the result (e.g. empty object generated, or fallback parse\
+            \ used)."
     MemberItem:
       type: object
       properties:
@@ -8769,6 +9070,7 @@ components:
         maxOccurrenceCount:
           type: integer
           format: int32
+          exclusiveMinimum: 0
         startDate:
           type: string
           format: date
@@ -9086,6 +9388,7 @@ components:
           format: int32
         timeUtc:
           type: string
+          format: time-local
         unit:
           type: string
           enum:
@@ -9166,6 +9469,10 @@ components:
         externalMetadata:
           type: object
           additionalProperties: {}
+        flowConfiguration:
+          $ref: "#/components/schemas/JsonNode"
+          description: "Loop payload run by a LOOP agent for this scheduled prompt,\
+            \ overriding the agent's loopConfig."
         id:
           type: string
           format: uuid
@@ -9230,6 +9537,116 @@ components:
           - string
           - "null"
           format: uuid
+    ScheduledPromptGenerationRequest:
+      type: object
+      properties:
+        baseFlowConfiguration:
+          $ref: "#/components/schemas/JsonNode"
+          description: "Flow configuration to start from, `{ search: { tool, params\
+            \ }, act: { agentName, prompt } }`, every part optional. The generation\
+            \ only enriches it: `search.tool` is used as the search tool, `search.params`\
+            \ are kept as they are and only completed, `act.agentName` is the target\
+            \ agent and `act.prompt` the prompt. An explicit request field wins over\
+            \ its counterpart here."
+        description:
+          type: string
+          maxLength: 2000
+          minLength: 1
+        flowConfigurationPresets:
+          type:
+          - array
+          - "null"
+          description: "Named base flow configurations, used only when `baseFlowConfiguration`\
+            \ is absent. The LLM chooses one from the description (a single preset\
+            \ is chosen as is), and its `baseFlowConfiguration` then acts exactly\
+            \ like the request's `baseFlowConfiguration`: an explicit request field\
+            \ still wins over it. The chosen name is returned as `chosenPreset`."
+          items:
+            $ref: "#/components/schemas/FlowConfigurationPreset"
+          maxItems: 20
+          minItems: 0
+        loopAgentName:
+          type:
+          - string
+          - "null"
+          description: LOOP agent running the automation. Inferred when absent.
+          maxLength: 200
+          minLength: 0
+        namespaceExternalId:
+          type:
+          - string
+          - "null"
+        namespaceId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        planning:
+          $ref: "#/components/schemas/Planning"
+        prompt:
+          type:
+          - string
+          - "null"
+          description: Opening message of each started case. Inferred when absent.
+          maxLength: 4000
+          minLength: 0
+        recurrence:
+          $ref: "#/components/schemas/Recurrence"
+        searchToolName:
+          type:
+          - string
+          - "null"
+          description: Search tool of the loop agent. Chosen by the LLM when absent.
+          maxLength: 200
+          minLength: 0
+        targetAgentName:
+          type:
+          - string
+          - "null"
+          description: Agent started for each search result. Inferred when absent.
+          maxLength: 200
+          minLength: 0
+      required:
+      - description
+    ScheduledPromptGenerationResult:
+      type: object
+      properties:
+        chosenPreset:
+          type:
+          - string
+          - "null"
+          description: "Name of the flow configuration preset the generation started\
+            \ from. Null when `baseFlowConfiguration` was given, no presets were given,\
+            \ or no preset could be chosen (see `warnings`). Returned whether or not\
+            \ there is a proposal."
+        decisions:
+          type: array
+          items:
+            $ref: "#/components/schemas/GeneratedFieldDecision"
+        rawResponse:
+          type:
+          - string
+          - "null"
+        scheduledPrompt:
+          $ref: "#/components/schemas/ScheduledPrompt"
+          description: "The proposal, absent (null) when a part of it could not be\
+            \ determined: see `warnings`."
+        summary:
+          type:
+          - string
+          - "null"
+          description: "Markdown summary of the proposal for a non-technical end user,\
+            \ in their preferred language: a bold schedule and the agent's name on\
+            \ the opening line, then `- ` bullets for what is selected each time and\
+            \ what is done for each item. Render it as Markdown. Null when there is\
+            \ no proposal or when it could not be written."
+        warnings:
+          type: array
+          items:
+            type: string
+      required:
+      - decisions
+      - warnings
     ScheduledPromptRun:
       type: object
       properties:
@@ -9794,6 +10211,7 @@ components:
           type: string
         email:
           type: string
+          format: email
         externalId:
           type: string
         firstname:
@@ -9881,6 +10299,18 @@ components:
       - externalId
       - role
       - userId
+    UserGroupMembersListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserGroupMember"
+        metadata:
+          $ref: "#/components/schemas/ListMetadata"
+      required:
+      - data
+      - metadata
     UserGroupSearchResult:
       type: object
       properties:
@@ -9926,9 +10356,29 @@ components:
         adminExternalIds:
           type: array
           description: "Complete desired set of member external IDs holding the ADMIN\
-            \ role (replace semantics): members not listed are demoted to MEMBER,\
-            \ and an omitted or empty set demotes every current admin. Every listed\
-            \ id must be a member after the update."
+            \ role (replace semantics): members not listed are demoted to MEMBER.\
+            \ Applies only when non-empty: an omitted or empty set changes no role\
+            \ (to demote every admin, send them in adminExternalIdsToRemove). Every\
+            \ listed id must be a member after the update. Must stay empty when a\
+            \ delta field (adminExternalIdsToAdd / adminExternalIdsToRemove) is sent."
+          items:
+            type: string
+          maxItems: 200
+          minItems: 0
+          uniqueItems: true
+        adminExternalIdsToAdd:
+          type: array
+          description: "Delta mode: member external IDs to promote to ADMIN; each\
+            \ must be a member after the update."
+          items:
+            type: string
+          maxItems: 200
+          minItems: 0
+          uniqueItems: true
+        adminExternalIdsToRemove:
+          type: array
+          description: "Delta mode: member external IDs to demote to MEMBER; a non-admin\
+            \ is left unchanged."
           items:
             type: string
           maxItems: 200
@@ -9983,6 +10433,48 @@ components:
           description: Internal user id.
       required:
       - userId
+    UsersListFilters:
+      type: object
+      description: "Filters of the users list, and body of the users count."
+      properties:
+        fullText:
+          type: string
+          description: "externalId contains match (case-sensitive); email contains\
+            \ match (case-sensitive, accent-literal); no first/last name matching.\
+            \ Blank means no filter."
+        namespaceId:
+          type: string
+          format: uuid
+          description: Only users with a direct ADMIN or MEMBER relation on this (non-removed)
+            namespace
+    UsersListRequest:
+      type: object
+      properties:
+        filters:
+          $ref: "#/components/schemas/UsersListFilters"
+        limit:
+          type: integer
+          format: int32
+          description: "Page size, 100 when omitted"
+          maximum: 500
+          minimum: 1
+        next:
+          type: string
+          description: "Opaque cursor: the `metadata.next` of the previous response;\
+            \ omit for the first page. Use it only with the filters it was issued\
+            \ for, otherwise rows are silently skipped."
+    UsersListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        metadata:
+          $ref: "#/components/schemas/ListMetadata"
+      required:
+      - data
+      - metadata
     VoiceMessageCapabilityResponse:
       type: object
       properties:

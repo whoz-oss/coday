@@ -13,15 +13,24 @@ paths:
   /api/factory/workflow-definitions:
     get:
       operationId: list_definitions
-      summary: List registered definitions in the authenticated organization (no execution).
+      summary: List the definitions of the authenticated organization registry and of the destination repository files (no execution).
+      description: >-
+        Without namespaceId: global view (registry + files of every namespace visible to the caller). With namespaceId:
+        registry + the files of that namespace only (factory/workflows/<type>/<version>.json under its configPath).
+        Factory never writes a repository file.
       parameters:
         - name: includeDeprecated
           in: query
           required: false
           schema: { type: boolean, default: false }
           description: Include archived definitions, which are excluded by default.
+        - name: namespaceId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+          description: Destination namespace. A malformed value is rejected with 400 INVALID_NAMESPACE_ID.
       responses:
-        '200': { description: 'data.items contains registered identities, canonical hashes and status (ACTIVE or DEPRECATED).' }
+        '200': { description: 'data.items contains identities, canonical hashes, status (ACTIVE or DEPRECATED), sources (REGISTRY and/or REPO), repoPath (relative to the config directory), namespaceIds, conflict, repoDefinitionHash, launchable and blockedReason. data.diagnostics lists unusable repository files (namespaceId, path, code, message), never with absolute paths.' }
         '401': { description: Operator authentication required. }
     post:
       operationId: register_definition
@@ -54,7 +63,10 @@ paths:
   /api/factory/workflow-definitions/{workflowType}/{version}:
     get:
       operationId: get_definition
-      summary: Read one immutable definition and hash in the authenticated organization.
+      summary: Read one immutable definition and hash, from the registry or the destination repository files.
+      description: >-
+        The registry entry when present, else the file of the given namespace, else the first visible namespace file
+        with that identity. Same additional fields as list_definitions, without diagnostics.
       parameters:
         - name: workflowType
           in: path
@@ -64,10 +76,15 @@ paths:
           in: path
           required: true
           schema: { type: string }
+        - name: namespaceId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
       responses:
-        '200': { description: 'data contains workflowType, version, definitionHash, definition and status; archived versions remain readable.' }
+        '200': { description: 'data contains workflowType, version, definitionHash, definition, status and the provenance fields (sources, conflict, launchable); archived versions remain readable.' }
+        '400': { description: INVALID_NAMESPACE_ID. }
         '401': { description: Operator authentication required. }
-        '404': { description: WORKFLOW_DEFINITION_NOT_FOUND in this organization. }
+        '404': { description: WORKFLOW_DEFINITION_NOT_FOUND in the registry and the visible repositories. }
 components:
   requestBodies:
     Definition:
@@ -77,6 +94,36 @@ components:
           schema:
             $ref: '#/components/schemas/WorkflowDefinition'
   schemas:
+    CheckpointButton:
+      type: object
+      additionalProperties: false
+      description: Label and comment rule of one checkpoint button. Both fields are optional.
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Button label. Defaults to "Approve" or "Reject".
+        comment:
+          type: string
+          enum: [none, optional, required]
+          description: >-
+            Whether the button asks for a reviewer comment. `required` refuses a blank comment (COMMENT_REQUIRED),
+            `none` refuses any comment (COMMENT_NOT_ALLOWED). Defaults to `optional`.
+    Checkpoint:
+      type: object
+      additionalProperties: false
+      description: >-
+        Optional Approve / Reject settings of a `human` step; refused on any other step kind. Omission keeps the
+        historical behaviour and the canonical definition hash. The resolved rules are copied into the gate when it
+        opens, so a running gate keeps the rules it opened with. The reviewer comment is stored as plain text on the
+        `human-decision` evidence and, on a Reject of a step declaring `outcomeTransitions.fail.return`, given to the
+        agent that redoes the work.
+      properties:
+        approve:
+          $ref: '#/components/schemas/CheckpointButton'
+        reject:
+          $ref: '#/components/schemas/CheckpointButton'
     OutcomeTransitions:
       type: object
       additionalProperties: false
@@ -84,8 +131,9 @@ components:
         Optional definition-owned routing. Omission preserves legacy behavior and hashes.
         PASS activate names a direct nonconditional successor but retains every DAG activation and AND prerequisite;
         it is initially declarative/redundant, not an exclusive branch or jump.
-        FAIL return requires a finalized accepted agent FAIL, never runtime failure, code refusal, timeout,
-        NEEDS_RESEARCH or human rejection. The only code step allowed to declare it is responsibility.name
+        FAIL return requires a finalized accepted agent FAIL or a human Reject (a `human` step declaring `fail.return`
+        sends the work back to the target with the reviewer comment), never runtime failure, code refusal, timeout,
+        NEEDS_RESEARCH. The only code step allowed to declare it is responsibility.name
         "github-pr-checks", and only a real red CI verdict of its current execution triggers it (a poll timeout,
         a missing token, a draft PR or any other refusal blocks instead). Polls never consume maxCycles. Target is self or ancestor; replay invalidates target and all descendants.
         NEEDS_RESEARCH is routed by the optional needsResearch entry: return is valid on agent steps only (code and human
@@ -250,6 +298,8 @@ components:
                   target: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
         outcomeTransitions:
           $ref: '#/components/schemas/OutcomeTransitions'
+        checkpoint:
+          $ref: '#/components/schemas/Checkpoint'
         join:
           type: string
           pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'

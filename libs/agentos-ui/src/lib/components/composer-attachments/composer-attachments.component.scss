@@ -14,8 +14,14 @@
 
   &__chip {
     @include chip.chip;
+    // One line: the name shrinks (ellipsis) instead of the remove button wrapping under the chip.
+    flex-wrap: nowrap;
+    min-width: 0;
+    max-width: 100%;
 
     &--error {
+      // The error line goes under the content.
+      flex-wrap: wrap;
       border-color: var(--color-error, #d13438);
     }
 
@@ -26,6 +32,7 @@
 
   &__icon {
     @include chip.icon;
+    flex-shrink: 0;
 
     &--spinning {
       animation: composer-attachments-spin 1s linear infinite;
@@ -40,16 +47,41 @@
     border-radius: var(--radius-sm, 6px);
   }
 
+  &__thumbnail-btn {
+    display: flex;
+    flex-shrink: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    border-radius: var(--radius-sm, 6px);
+    cursor: zoom-in;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent, #0071e3);
+      outline-offset: 2px;
+    }
+  }
+
   &__name {
     @include chip.name;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   &__kind {
     @include chip.kind;
+    flex-shrink: 0;
   }
 
   &__badge {
     @include chip.badge;
+    flex-shrink: 0;
+  }
+
+  &__chip > ds-icon-button {
+    flex-shrink: 0;
   }
 
   &__error {

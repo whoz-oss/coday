@@ -1,9 +1,20 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  ElementRef,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core'
 import { Case, CaseStatusEnum, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { WorkspaceView } from '../../../services/case-workspace.service'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
+import { recencyWindowStart } from '../../case-drawer/case-visibility'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { namespaceInitials } from './namespace-order'
 import { searchQueryOf, sectionMatches } from './namespace-sections'
@@ -49,6 +60,10 @@ export type NamespaceSectionAction =
  * its own body (see the stylesheet). The header has three targets: the chevron folds the section, the name and the +
  * open the new case page of the namespace.
  *
+ * With `mobile` (the drawer of a phone, no hover) the header is one button that folds the section, the + and a ...
+ * button are always visible, and the ... button opens a bottom sheet with the other actions (new case, favorite,
+ * configure, collapse).
+ *
  * Presentational: it draws the sections it is given, in the order it is given, and reports every click as one
  * {@link NamespaceSectionAction}. The shell owns the data, the navigation and the mutations.
  */
@@ -58,9 +73,12 @@ export type NamespaceSectionAction =
   templateUrl: './namespace-sections.component.html',
   styleUrl: './namespace-sections.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.namespace-sections--mobile]': 'mobile()' },
 })
 export class NamespaceSectionsComponent {
   readonly sections = input.required<NamespaceSectionView[]>()
+  /** The mobile flavour: touch-sized rows, header folds the section, actions in a bottom sheet. Desktop by default. */
+  readonly mobile = input(false)
   readonly activeCaseId = input<string | null>(null)
   /** The sidebar filter. Applied to every expanded section; a section that matches by its name shows all its cases. */
   readonly filterQuery = input('')
@@ -96,6 +114,36 @@ export class NamespaceSectionsComponent {
 
   protected readonly filtering = computed(() => this.query() !== '')
 
+  /**
+   * Start of the recency window of the case lists, shared by every section: computed across all the loaded namespaces,
+   * not per namespace, so that a quiet namespace does not stretch the window of the others.
+   */
+  protected readonly windowStart = computed(() =>
+    recencyWindowStart(
+      this.sections().flatMap((section) => section.cases ?? []),
+      new Date()
+    )
+  )
+
+  /** "Show N more" clicks per namespace id. Kept for the life of the component only, never persisted. */
+  private readonly revealed = signal<Readonly<Record<string, number>>>({})
+
+  protected revealedOf(namespaceId: string): number {
+    return this.revealed()[namespaceId] ?? 0
+  }
+
+  protected showMore(namespaceId: string): void {
+    this.revealed.update((state) => ({ ...state, [namespaceId]: (state[namespaceId] ?? 0) + 1 }))
+  }
+
+  protected showLess(namespaceId: string): void {
+    this.revealed.update((state) => {
+      const next = { ...state }
+      delete next[namespaceId]
+      return next
+    })
+  }
+
   /** One of the hidden namespaces has an unread case: the "Show N more" line says so, so that nothing slips by unseen. */
   protected readonly hiddenHasUnread = computed(() => {
     const unread = this.unreadNamespaceIds()
@@ -130,5 +178,39 @@ export class NamespaceSectionsComponent {
 
   protected emit(action: NamespaceSectionAction): void {
     this.action.emit(action)
+  }
+
+  // ── Mobile bottom sheet ──────────────────────────────────────
+
+  /** Id of the namespace whose actions sheet is open. */
+  private readonly sheetNamespaceId = signal<string | null>(null)
+
+  /** The section of the open sheet, read from the sections so that its favorite label follows the latest data. */
+  protected readonly sheetFor = computed(() => {
+    const id = this.sheetNamespaceId()
+    return id === null ? null : (this.sections().find((section) => section.namespace.id === id) ?? null)
+  })
+
+  private readonly firstSheetItem = viewChild<ElementRef<HTMLElement>>('firstSheetItem')
+
+  constructor() {
+    // The sheet is modal: its first action takes the focus when it opens.
+    effect(() => {
+      this.firstSheetItem()?.nativeElement.focus()
+    })
+  }
+
+  protected openSheet(section: NamespaceSectionView): void {
+    this.sheetNamespaceId.set(section.namespace.id)
+  }
+
+  protected closeSheet(): void {
+    this.sheetNamespaceId.set(null)
+  }
+
+  /** An action of the sheet: closes it, then reports the action. */
+  protected sheetAction(action: NamespaceSectionAction): void {
+    this.closeSheet()
+    this.emit(action)
   }
 }

@@ -1,7 +1,6 @@
 package io.whozoss.agentos.caseFlow
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
+import io.whozoss.agentos.caseFlow.CaseEventNotifier.Companion.MAX_PARENT_HOPS
 import io.whozoss.agentos.notification.NotificationIds
 import io.whozoss.agentos.notification.NotificationResolver
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -22,6 +21,8 @@ import io.whozoss.agentos.sdk.notification.NotificationEventPublisher
 import io.whozoss.agentos.sdk.notification.NotificationTypeId
 import mu.KLogging
 import org.springframework.stereotype.Component
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.util.UUID
 
 /**
@@ -97,7 +98,10 @@ class CaseEventNotifier(
                 put("question", event.question.take(MAX_QUESTION_LENGTH))
                 put("questionType", event.questionType.value)
                 val options = putArray("options")
-                event.options.orEmpty().take(MAX_OPTIONS).forEach { options.add(it.take(MAX_OPTION_LENGTH)) }
+                event.options
+                    .orEmpty()
+                    .take(MAX_OPTIONS)
+                    .forEach { options.add(it.take(MAX_OPTION_LENGTH)) }
             }
         }
     }

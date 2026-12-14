@@ -1,0 +1,30 @@
+<div class="composer-toolbar">
+  <div class="composer-toolbar__start"><ng-content /></div>
+  <div class="composer-toolbar__end">
+    @if (mic() === 'record') {
+      <ds-icon-button
+        icon="mic"
+        variant="neutral"
+        title="Record a voice message"
+        [disabled]="micDisabled()"
+        (action)="micAction.emit()"
+      />
+    } @else if (mic() === 'cancel') {
+      <ds-icon-button
+        icon="close"
+        variant="neutral"
+        title="Cancel recording"
+        [disabled]="micDisabled()"
+        (action)="micAction.emit()"
+      />
+    }
+    <ds-icon-button
+      class="composer-toolbar__primary"
+      variant="filled"
+      [icon]="primary() === 'stop' ? 'stop' : 'arrow_upward'"
+      [title]="primaryTitle()"
+      [disabled]="primary() === 'send' && primaryDisabled()"
+      (action)="primaryAction.emit()"
+    />
+  </div>
+</div>

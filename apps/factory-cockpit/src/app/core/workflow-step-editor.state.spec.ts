@@ -8,7 +8,11 @@ import {
   validateDraft,
   validateStructure,
 } from './workflow-step-editor.state'
-import { estimateCardHeight, layoutDefinition, stepCardLines } from '../features/workflows/workflow-definition-diagram.component'
+import {
+  estimateCardHeight,
+  layoutDefinition,
+  stepCardLines,
+} from '../features/workflows/workflow-definition-diagram.component'
 import { CODE_VERIFICATION_PRESETS, isCodeVerificationPreset } from './code-verification-presets'
 
 describe('workflow block composition', () => {
@@ -355,6 +359,104 @@ describe('workflow block composition', () => {
     state.updateOutcomeTarget('fail', 'design')
     expect(state.selected()?.outcomeTransitions?.fail).toEqual({ action: 'return', target: 'design', maxCycles: 2 })
     expect(state.validation()).toBeNull()
+  })
+
+  it('offers FAIL return on a human step as a reviewer Reject, with the same target and budget rules', () => {
+    const { state } = setup()
+    state.definition.set({
+      workflowType: 'review',
+      title: 'Review',
+      version: '1.0.0',
+      steps: [
+        { id: 'plan', name: 'Plan', responsibility: { kind: 'agent', name: 'Architect' }, dependsOn: [] },
+        { id: 'gate', name: 'Gate', responsibility: { kind: 'human', name: 'Owner' }, dependsOn: ['plan'] },
+      ],
+    })
+    state.select('gate')
+    state.edit()
+    expect(state.canConfigureFailReturn()).toBe(true)
+    state.updateOutcome('fail', 'return')
+    state.updateOutcomeTarget('fail', 'plan')
+    expect(state.selected()?.outcomeTransitions?.fail).toEqual({ action: 'return', target: 'plan', maxCycles: 2 })
+    expect(state.validation()).toBeNull()
+    // The target must still be this step or an ancestor.
+    state.updateOutcomeTarget('fail', 'missing')
+    expect(state.validation()).toContain('ancestor')
+  })
+
+  describe('checkpoint settings of a human step', () => {
+    function humanSetup() {
+      const ctx = setup()
+      ctx.state.definition.set({
+        workflowType: 'review',
+        title: 'Review',
+        version: '1.0.0',
+        steps: [
+          { id: 'plan', name: 'Plan', responsibility: { kind: 'agent', name: 'Architect' }, dependsOn: [] },
+          { id: 'gate', name: 'Gate', responsibility: { kind: 'human', name: 'Owner' }, dependsOn: ['plan'] },
+        ],
+      })
+      ctx.state.select('gate')
+      ctx.state.edit()
+      return ctx
+    }
+
+    it('stores a label and a comment rule per button', () => {
+      const { state } = humanSetup()
+      state.updateCheckpoint('reject', 'label', '  Request changes ')
+      state.updateCheckpoint('reject', 'comment', 'required')
+      state.updateCheckpoint('approve', 'comment', 'none')
+
+      expect(state.selected()?.checkpoint).toEqual({
+        approve: { comment: 'none' },
+        reject: { label: 'Request changes', comment: 'required' },
+      })
+      expect(state.checkpointComment(state.selected(), 'reject')).toBe('required')
+      expect(state.validation()).toBeNull()
+    })
+
+    it('removes a value back at its default, and the whole setting once nothing is left', () => {
+      const { state } = humanSetup()
+      state.updateCheckpoint('reject', 'label', 'Request changes')
+      state.updateCheckpoint('reject', 'comment', 'required')
+
+      state.updateCheckpoint('reject', 'comment', 'optional')
+      expect(state.selected()?.checkpoint).toEqual({ reject: { label: 'Request changes' } })
+      state.updateCheckpoint('reject', 'label', '   ')
+
+      // Same shape as a step that never had the setting, so the definition hash does not change.
+      expect(state.selected()?.checkpoint).toBeUndefined()
+    })
+
+    it('is ignored on a step that is not human', () => {
+      const { state } = humanSetup()
+      state.select('plan')
+      state.updateCheckpoint('reject', 'comment', 'required')
+      expect(state.selected()?.checkpoint).toBeUndefined()
+    })
+
+    it('matches the backend: human steps only, label 1-64 characters, a known comment rule', () => {
+      const base: any = {
+        workflowType: 'x',
+        title: 'X',
+        steps: [
+          {
+            id: 'a',
+            name: 'A',
+            responsibility: { kind: 'human', name: 'Owner' },
+            dependsOn: [],
+            checkpoint: { reject: { label: 'x'.repeat(65) } },
+          },
+        ],
+      }
+      expect(validateStructure(base)).toContain('label')
+      base.steps[0].checkpoint = { reject: { label: 'Request changes', comment: 'mandatory' } }
+      expect(validateStructure(base)).toContain('comment')
+      base.steps[0].checkpoint = { reject: { label: 'Request changes', comment: 'required' } }
+      expect(validateStructure(base)).toBeNull()
+      base.steps[0].responsibility = { kind: 'agent', name: 'Dev' }
+      expect(validateStructure(base)).toContain('human step')
+    })
   })
 
   it('configures NEEDS_RESEARCH return, rewrites its target on rename and resets it when the target is removed', () => {
@@ -1000,21 +1102,60 @@ describe('step instruction editing', () => {
 describe('workflow definition diagram', () => {
   const returnToDesign = { action: 'return' as const, target: 'design' }
   const steps: FullWorkflowStep[] = [
-    { id: 'design', name: 'Design a detailed solution for this complex workflow and delivery process', responsibility: { kind: 'agent', name: 'Architect' }, status: 'running', activation: 'active' },
-    { id: 'build', name: 'Build a detailed solution for this complex workflow and delivery process', responsibility: { kind: 'agent', name: 'Dev' }, dependsOn: ['design'], status: 'running', activation: 'active', outcomeTransitions: { fail: returnToDesign, needsResearch: returnToDesign } },
-    { id: 'review', name: 'Review a detailed solution for this complex workflow and delivery process', responsibility: { kind: 'agent', name: 'Reviewer' }, dependsOn: ['build'], status: 'running', activation: 'active', outcomeTransitions: { fail: returnToDesign } },
-    { id: 'ci', name: 'Check a detailed solution for this complex workflow and delivery process', responsibility: { kind: 'code', name: 'github-pr-checks' }, dependsOn: ['review'], status: 'running', activation: 'active', outcomeTransitions: { fail: returnToDesign } },
+    {
+      id: 'design',
+      name: 'Design a detailed solution for this complex workflow and delivery process',
+      responsibility: { kind: 'agent', name: 'Architect' },
+      status: 'running',
+      activation: 'active',
+    },
+    {
+      id: 'build',
+      name: 'Build a detailed solution for this complex workflow and delivery process',
+      responsibility: { kind: 'agent', name: 'Dev' },
+      dependsOn: ['design'],
+      status: 'running',
+      activation: 'active',
+      outcomeTransitions: { fail: returnToDesign, needsResearch: returnToDesign },
+    },
+    {
+      id: 'review',
+      name: 'Review a detailed solution for this complex workflow and delivery process',
+      responsibility: { kind: 'agent', name: 'Reviewer' },
+      dependsOn: ['build'],
+      status: 'running',
+      activation: 'active',
+      outcomeTransitions: { fail: returnToDesign },
+    },
+    {
+      id: 'ci',
+      name: 'Check a detailed solution for this complex workflow and delivery process',
+      responsibility: { kind: 'code', name: 'github-pr-checks' },
+      dependsOn: ['review'],
+      status: 'running',
+      activation: 'active',
+      outcomeTransitions: { fail: returnToDesign },
+    },
   ]
   const context = {
     executions: steps.map((step) => ({ executionId: step.id, stepId: step.id, executionNumber: 1, status: 'running' })),
-    correction: { cycleId: 'cycle', cycleNumber: 1, maxCycles: 2, status: 'running', triggeringStepId: 'review', returnTargetStepId: 'design' },
+    correction: {
+      cycleId: 'cycle',
+      cycleNumber: 1,
+      maxCycles: 2,
+      status: 'running',
+      triggeringStepId: 'review',
+      returnTargetStepId: 'design',
+    },
   }
 
   it('sizes the canvas to the run-detail cards', () => {
     const layout = layoutDefinition(steps, context)
     expect(layout.cardHeight).toBeGreaterThan(80)
     for (const node of layout.nodes) {
-      expect(layout.cardHeight).toBeGreaterThanOrEqual(estimateCardHeight(node.step.name, stepCardLines(node.step, context)))
+      expect(layout.cardHeight).toBeGreaterThanOrEqual(
+        estimateCardHeight(node.step.name, stepCardLines(node.step, context))
+      )
       expect(node.y + layout.cardHeight).toBeLessThanOrEqual(layout.height - 24)
     }
     expect(layout.height).toBeGreaterThan(layoutDefinition(steps).height)
@@ -1043,31 +1184,45 @@ describe('workflow definition diagram', () => {
     expect(new Set(returns.map((edge) => edge.path)).size).toBe(4)
     expect(new Set(endpoints).size).toBe(4)
     for (let i = 0; i < returns.length; i++) {
-      for (let j = i + 1; j < returns.length; j++) expect(Math.abs(returns[i].y - returns[j].y)).toBeGreaterThanOrEqual(12)
+      for (let j = i + 1; j < returns.length; j++)
+        expect(Math.abs(returns[i].y - returns[j].y)).toBeGreaterThanOrEqual(12)
     }
   })
 
   it('reserves exactly the canvas padding without returns and space for return labels', () => {
-    const pair: FullWorkflowStep[] = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B', dependsOn: ['a'] }]
+    const pair: FullWorkflowStep[] = [
+      { id: 'a', name: 'A' },
+      { id: 'b', name: 'B', dependsOn: ['a'] },
+    ]
     const plain = layoutDefinition(pair)
     expect(plain.height).toBe(Math.max(180, 24 + plain.cardHeight + 24))
-    const returned = layoutDefinition([pair[0], { ...pair[1], outcomeTransitions: { fail: { action: 'return', target: 'a' } } }])
+    const returned = layoutDefinition([
+      pair[0],
+      { ...pair[1], outcomeTransitions: { fail: { action: 'return', target: 'a' } } },
+    ])
     expect(returned.height).toBeGreaterThanOrEqual(returned.edges.find((edge) => edge.kind === 'fail-return')!.y + 4)
   })
 
   it('stays deterministic and preserves column and row order with context', () => {
     const layout = layoutDefinition(steps, context)
     expect(layoutDefinition(steps, context)).toEqual(layout)
-    expect(layoutDefinition(steps).nodes.map((node) => [node.step.id, node.x])).toEqual(layout.nodes.map((node) => [node.step.id, node.x]))
+    expect(layoutDefinition(steps).nodes.map((node) => [node.step.id, node.x])).toEqual(
+      layout.nodes.map((node) => [node.step.id, node.x])
+    )
     expect(layout.nodes.map((node) => node.y)).toEqual(layoutDefinition(steps).nodes.map((node) => node.y))
   })
 
   it('keeps the visible card lines in order', () => {
     expect(stepCardLines(steps[1], context)).toEqual([
-      'agent · Dev', 'running · active', 'FAIL → design · ≤2 cycles',
-      'NEEDS_RESEARCH → design · ≤2 cycles', 'execution 1 · cycle 0 · running',
+      'agent · Dev',
+      'running · active',
+      'FAIL → design · ≤2 cycles',
+      'NEEDS_RESEARCH → design · ≤2 cycles',
+      'execution 1 · cycle 0 · running',
     ])
-    expect(stepCardLines({ id: 'x', name: 'X', responsibility: { kind: 'agent', name: 'Dev' } })).toEqual(['agent · Dev'])
+    expect(stepCardLines({ id: 'x', name: 'X', responsibility: { kind: 'agent', name: 'Dev' } })).toEqual([
+      'agent · Dev',
+    ])
   })
 
   it('adds a FAIL return edge without changing DAG dependency layout', () => {
