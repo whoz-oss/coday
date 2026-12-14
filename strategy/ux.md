@@ -22,6 +22,9 @@ How Coday must feel to use. These principles apply to every screen, whatever imp
 
 ## Constraints
 
+- **One design system.** Every screen is built from the design system: its tokens, its type scale and its components.
+  When a need is not covered, extend or complete the design system so the next screen can reuse it; never style a
+  screen on its own. Keeping to it keeps the product consistent and lets its look evolve in one place.
 - **Shallow navigation.** Any screen is at most three levels from the main view, and every screen has its own URL.
 - **Desktop first, mobile capable.** The browser on desktop is the main target. On a phone, following a case,
   answering it and stopping work must stay fully usable; configuration may be less comfortable.
