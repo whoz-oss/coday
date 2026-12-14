@@ -1,10 +1,10 @@
 package io.whozoss.agentos.plugins.kotlin
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.ObjectNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.sdk.tool.ToolSchema
 import io.whozoss.agentos.sdk.tool.ToolTimeout
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 
 /** Texts shared by the Kotlin LSP tools. */
 internal object KotlinToolTexts {
