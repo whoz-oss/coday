@@ -15,7 +15,7 @@ This guide covers common issues and their solutions when working with Coday.
 - Full explanation of the ports: `apps/web/README.md`, section *Ports*
 - Clear npx cache: `npx clear-npx-cache`
 - Check internet connection (npx needs to download package)
-- Try with verbose logging: `npx --yes @whoz-oss/coday-web --debug`
+- Run the preflight alone: `npx --yes @whoz-oss/coday-web doctor`
 
 ## Configuration Issues
 
@@ -30,27 +30,15 @@ This guide covers common issues and their solutions when working with Coday.
 - Test API key directly with provider's API
 - Check user config file location and permissions
 
-### Project Not Loading
-
-**Problem**: Coday doesn't recognize the project
-
-**Solutions**:
-- Ensure `coday.yaml` is at project root
-- Verify YAML syntax (use a YAML validator)
-- Check `version: 1` is present in config
-- Verify `path` points to correct directory
-- Check file permissions (readable by current user)
-
 ### Configuration Not Taking Effect
 
 **Problem**: Changes to configuration don't appear
 
 **Solutions**:
-- Restart Coday after configuration changes
-- Check configuration level (user vs project)
-- Verify JSON/YAML syntax is valid
-- Review configuration merging order (Coday → Project → User)
-- Check config file locations
+- Configuration files of a namespace (agents, integrations, prompts) are cached for 5 minutes: wait, or clear the
+  filesystem cache from the platform settings
+- Check the scope of the setting (platform, namespace, user): a more specific scope overrides a broader one
+- Verify YAML syntax is valid
 
 ## Runtime Issues
 
@@ -121,17 +109,11 @@ This guide covers common issues and their solutions when working with Coday.
 
 ## Getting Help
 
-### Debug Mode
-
-Enable debug logging for detailed information with :
-- `--debug` in command line starting Coday
-- type and send `debug true` in a conversation
-
 ### Checking Logs
 
 **Web**: Check browser console (F12 → Console tab)
 
-**Server**: Check terminal where server is running
+**Server**: `<configDir>/logs/{server,agentos,factory}.log` (default `~/.coday/logs`)
 
 ### Reporting Issues
 

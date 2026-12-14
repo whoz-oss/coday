@@ -46,7 +46,7 @@ work/<slug>/issue-XXXX-description           # Any change type inside the <slug>
 
 To find the workstream branch of a `work/<slug>/...` branch, keep the slug and look for
 `workstream/<slug>/*` (usually `workstream/<slug>/master`). The workstream branch has a `<base>` suffix,
-the work branch does not. See [WORKSTREAM_WORKFLOW.md](../WORKSTREAM_WORKFLOW.md).
+the work branch does not. See [WORKSTREAM_WORKFLOW.md](WORKSTREAM_WORKFLOW.md).
 
 ## Commit Messages
 
@@ -75,10 +75,6 @@ build: #XXXX short description     # For build system changes
 
    # Lint and test affected
    pnpm nx affected -t lint test
-
-   # Verify fix works in both web and terminal interfaces
-   pnpm start    # Test terminal interface
-   pnpm web      # Test web interface
    ```
 
 4. Commit and push
@@ -89,10 +85,9 @@ build: #XXXX short description     # For build system changes
 
 1. Choose the base branch (see [Choosing the Base Branch](#choosing-the-base-branch-do-this-first)), then
    create the branch from that remote base using the naming convention
-2. Consider architectural impact before implementation
-3. Follow SOLID principles and existing patterns. KISS: Keep It Stupid Simple
-4. Implement the feature
-5. Verify:
+2. Consider architectural impact before implementation, against `strategy/` (STRATEGY.md and the axis documents)
+3. Implement the feature
+4. Verify:
 
    ```bash
    # Compile the entire project
@@ -105,8 +100,8 @@ build: #XXXX short description     # For build system changes
    pnpm nx run-many -t lint test -p <project>
    ```
 
-6. Commit and push
-7. Create PR with conventional commit format as title (e.g., "feat: #XXXX short description"), targeting
+5. Commit and push
+6. Create PR with conventional commit format as title (e.g., "feat: #XXXX short description"), targeting
    the workstream branch for `work/<slug>/*` branches, `master` otherwise
 
 ## Running the packaged stack locally (and testing the first-run experience)
@@ -139,26 +134,6 @@ of the wizard, run with `--fresh` and a `JAVA_HOME` that points to an older JDK.
 For day-to-day development use `pnpm web:serve:dev` (continuous Nx tasks: client, factory-cockpit, server, AgentOS and
 Factory, one pane each; the wizard is not shown there because the services are external).
 
-## Worktree Workflow
-
-Worktrees allow parallel work on multiple branches without switching the main project directory. Each worktree is registered as a Coday sub-project, enabling agents to work in isolation per issue.
-
-**Naming**: worktree directories and their derived project names follow the branch name sanitized with `-` replacing `/`.
-Example: branch `feature/username/issue-0585-worktree-workflow` → project `coday__feature-username-issue-0585-worktree-workflow`.
-
-**Lifecycle**:
-1. PM creates the worktree via the `GIT_WORKTREE` integration when initiating work on an issue.
-2. Implementation agents (Sway, Dev…) work within the worktree's Coday sub-project.
-3. PM removes the worktree once the linked PR is merged or the issue is closed.
-
-**Commands** (run from the main project root):
-```bash
-git worktree list                              # list active worktrees
-git worktree add ../coday__feat-xxx feat/xxx   # create (handled by PM via tools)
-git worktree remove ../coday__feat-xxx         # remove (handled by PM via tools)
-git worktree prune                             # clean up stale references
-```
-
 ## Workstream Workflow
 
 For multi-issue initiatives that need to integrate and be reviewed together before reaching
@@ -169,7 +144,7 @@ Each work branch PR that passes CI is automatically promoted to the integration 
 publishes a coherent prerelease artifact set (npm packages + AgentOS JARs) that reviewers and
 external systems can consume before the merge happens.
 
-See [WORKSTREAM_WORKFLOW.md](../WORKSTREAM_WORKFLOW.md) for the full architecture.
+See [WORKSTREAM_WORKFLOW.md](WORKSTREAM_WORKFLOW.md) for the full architecture.
 
 ## Pull Request Requirements
 
@@ -178,18 +153,15 @@ See [WORKSTREAM_WORKFLOW.md](../WORKSTREAM_WORKFLOW.md) for the full architectur
 3. All commits in a PR must be squashed when merging (squash and merge is mandatory)
    - **Exception**: `workstream/* → master` PRs MUST use a merge commit, not a squash.
      Squashing would collapse a multi-issue initiative into a single changelog entry and a
-     single version bump. See [WORKSTREAM_WORKFLOW.md](../WORKSTREAM_WORKFLOW.md#merge-policy).
+     single version bump. See [WORKSTREAM_WORKFLOW.md](WORKSTREAM_WORKFLOW.md#merge-policy).
 4. Address all review comments before merging
 5. Wait for CI checks to pass before merging
 
 ## Important Commands
 
 ```bash
-# Start the terminal interface
-pnpm start
-
-# Start the web interface
-pnpm web
+# Start the full dev stack (client, factory-cockpit, server, AgentOS, Factory)
+pnpm web:serve:dev
 
 # Lint and test (recommended)
 # Nx infers test and lint targets automatically — no explicit targets needed in project.json.
@@ -202,7 +174,4 @@ pnpm nx run-many -t lint test                # all projects
 pnpm nx test <project>                       # test only, single project
 pnpm nx lint <project>                       # lint only, single project
 pnpm nx test <project> --configuration=ci   # test with coverage (CI profile)
-
-# Debug web interface
-pnpm server:debug
 ```

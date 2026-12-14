@@ -2,9 +2,9 @@
 
 ## Workspace Overview
 
-- **Polyglot monorepo**: Angular frontend (`apps/client`), Node.js server (`apps/server`),
-  Electron desktop apps (`apps/desktop`, `apps/desktop-twin`), web bundle (`apps/web`),
-  TypeScript libs (`libs/`), Kotlin/Gradle sub-workspace (`agentos/`)
+- **Polyglot monorepo**: Angular frontends (`apps/client`, `apps/factory-cockpit`), Node.js launcher and proxy server
+  (`apps/server`, `apps/web`), Electron desktop app (`apps/desktop`), Angular and desktop libs (`libs/`),
+  Kotlin/Gradle sub-workspaces (`agentos/`, `factory/`)
 - **Package manager**: pnpm with centralized version catalog in `pnpm-workspace.yaml` —
   dep version changes go there, not in individual `package.json`
 - **`defaultBase` branch**: `master` — affects all `nx affected` commands and CI
@@ -45,13 +45,8 @@ Key patterns:
 
 ## TypeScript Library Architecture
 
-~30 TypeScript libs under `libs/` with two import namespaces:
-- `@coday/*` — core Coday framework libs (e.g. `@coday/core`, `@coday/model`, `@coday/mcp`)
-- `@whoz-oss/*` — AgentOS UI libs (`@whoz-oss/agentos-ui`, `@whoz-oss/agentos-dataflow`,
-  `@whoz-oss/design-system`, `@whoz-oss/agentos-api-client`)
-
-Nested libs exist under `libs/handlers/` (`config`, `load`, `looper`, `memory`, `openai`, `stats`),
-each with their own `project.json`. Import paths follow the pattern `@coday/handlers-<name>`.
+A few TypeScript libs under `libs/`, imported as `@whoz-oss/*`: `agentos-ui`, `agentos-dataflow`, `design-system`,
+`agentos-api-client` (generated from the AgentOS OpenAPI spec). `libs/desktop-core` serves the Electron app.
 
 ## Tag & Module Boundary Conventions
 
