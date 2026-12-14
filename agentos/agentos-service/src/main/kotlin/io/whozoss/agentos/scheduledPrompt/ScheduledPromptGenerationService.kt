@@ -867,6 +867,7 @@ class ScheduledPromptGenerationService(
                 baseParams = inputs.baseParams,
             )
         val block = result.loopConfig?.get("search")
+        val tool = block?.let { searchTool(it) }
         // A tool named in the request or in the base flow configuration is provided: it was not selected.
         val source =
             if (inputs.searchToolName != null) GeneratedFieldSource.PROVIDED else GeneratedFieldSource.INFERRED
@@ -877,18 +878,20 @@ class ScheduledPromptGenerationService(
                     GeneratedFieldDecision(
                         field = GeneratedField.SEARCH,
                         source = source,
-                        value = it.get("tool")?.asText(),
+                        value = tool,
                     )
                 },
             warning = result.warning,
             unusableRawText = result.rawResponse,
-            toolDescription =
-                block
-                    ?.get("tool")
-                    ?.asText()
-                    ?.let { tool -> definition.tools.firstOrNull { it.name == tool }?.description },
+            toolDescription = tool?.let { name -> definition.tools.firstOrNull { it.name == name }?.description },
         )
     }
+
+    /**
+     * The `tool` of a search block. [LoopConfigGenerationService] only builds a block around a string tool name, so this
+     * is null only for a block of another origin: read safely, as `asText()` throws on an object or array in Jackson 3.
+     */
+    private fun searchTool(block: JsonNode): String? = block.get("tool")?.takeIf { it.isString }?.asString()
 
     // -------------------------------------------------------------------------
     // 6. Summary
@@ -921,7 +924,7 @@ class ScheduledPromptGenerationService(
                             targetAgentName = complete.targetAgent.name,
                             targetAgentDescription = complete.targetAgent.description,
                             prompt = complete.prompt,
-                            searchTool = block.get("tool")?.asText().orEmpty(),
+                            searchTool = searchTool(block).orEmpty(),
                             searchToolDescription = search?.toolDescription,
                             searchParams = block.get("params"),
                         ),
@@ -960,7 +963,7 @@ class ScheduledPromptGenerationService(
         if (valid != null && complete != null) {
             logger.info {
                 "[ScheduledPromptGeneration] Proposal for namespace=$namespaceId: loop='${complete.loopAgent.name}', " +
-                    "target='${complete.targetAgent.name}', tool=${searchBlock?.get("tool")?.asText()}"
+                    "target='${complete.targetAgent.name}', tool=${searchBlock?.let { searchTool(it) }}"
             }
         }
         return ScheduledPromptGenerationResult(

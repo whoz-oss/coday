@@ -264,8 +264,9 @@ class ScheduledPromptController(
      * then required by [OverlayScopeAuthorizer.authorizeCreateOrThrow]. Both checks need the request body, which is
      * why this is not a declarative `@PreAuthorize` (see the class KDoc).
      *
-     * Not part of [ScheduledPromptApi]: the SDK contract stays free of `suspend`, like `generateLoopConfig`, which is
-     * not part of `AgentConfigApi`.
+     * Part of [ScheduledPromptApi], so Feign consumers can call it, and therefore not `suspend`: the generation service
+     * is run with `runBlocking`, which holds the request thread for the chained LLM calls (each bounded by the
+     * generation timeout). `generateLoopConfig` stays the controller-only `suspend` variant, see docs/architecture.md.
      */
     @Operation(
         summary = "Propose a scheduled prompt driving a LOOP agent from a natural-language description",

@@ -212,7 +212,13 @@ class LoopConfigGenerationService(
         baseParams: JsonNode?,
     ): LoopConfigGenerationResult {
         val node = llmResult.json
-        val chosenTool = node?.get("tool")?.asText()?.takeIf { it.isNotBlank() }
+        // A tool that is not a string (an object, a list) is no choice: the missing-tool warning, not a 500.
+        val chosenTool =
+            node
+                ?.get("tool")
+                ?.takeIf { it.isString }
+                ?.asString()
+                ?.takeIf { it.isNotBlank() }
         return when {
             node == null -> {
                 unusable(llmResult)

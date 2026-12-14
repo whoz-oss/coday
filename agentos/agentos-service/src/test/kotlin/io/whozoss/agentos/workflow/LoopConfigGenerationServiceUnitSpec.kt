@@ -345,6 +345,20 @@ class LoopConfigGenerationServiceUnitSpec :
             result.warning!! shouldContain "tool"
         }
 
+        "auto-select: a 'tool' that is not a string is a missing tool, not an error" {
+            // Jackson 3 asText() throws on an object or an array: the answer must still give the warning result.
+            forAll(
+                row("""{"tool":{"name":"SearchTasks"},"params":{}}"""),
+                row("""{"tool":["SearchTasks"],"params":{}}"""),
+            ) { llmJson ->
+                val result = service(llmJson).generate(definition(listOf(mockTool("SearchTasks"))), null, "something")
+
+                result.loopConfig.shouldBeNull()
+                result.rawResponse shouldBe llmJson
+                result.warning!! shouldContain "'tool' field"
+            }
+        }
+
         "auto-select: returns a null search block when LLM picks a tool not in the available list" {
             val llmJson = """{"tool":"SearchProjects","params":{}}"""
             val svc = service(llmJson)

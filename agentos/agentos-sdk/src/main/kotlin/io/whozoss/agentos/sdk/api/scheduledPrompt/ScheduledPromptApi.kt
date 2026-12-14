@@ -43,5 +43,10 @@ interface ScheduledPromptApi : EntityCrudApi<ScheduledPromptDto> {
      */
     fun disable(id: UUID): ScheduledPromptDto
 
+    /**
+     * POST /api/scheduled-prompts/generate — propose a scheduled prompt driving a LOOP agent from a natural-language
+     * description. Nothing is persisted. Blocking (not `suspend`): it waits on several LLM calls, so Feign clients
+     * should give it a read timeout well above their default.
+     */
     fun generate(request: ScheduledPromptGenerationRequest): ScheduledPromptGenerationResult
 }

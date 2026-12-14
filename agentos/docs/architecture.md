@@ -66,13 +66,15 @@ Because routing annotations live exclusively on the controller (never on the int
 or on `EntityController`), Spring MVC cannot register duplicate routes regardless of
 how many base classes or interfaces a controller inherits from.
 
-**Exception: the `suspend` generation endpoints are not part of any `*Api` interface.**
-`POST /api/agent-configs/{id}/loop-config/generate` and `POST /api/scheduled-prompts/generate`
-exist only on their controllers (and in the OpenAPI spec). They are `suspend`, because they wait on
-LLM calls, and a `suspend` method in an `*Api` interface would force every Feign implementor to be
-coroutine-aware. Their DTOs still live in `api.*`; consumers call them through the generated client
-or declare the method on their own Feign interface. `AgentConfigApi.getDefinition` predates this rule
-and stays `suspend`.
+**Exception: `suspend` generation endpoints are not part of any `*Api` interface.**
+`POST /api/agent-configs/{id}/loop-config/generate` exists only on its controller (and in the OpenAPI spec). It is
+`suspend`, because it waits on LLM calls, and a `suspend` method in an `*Api` interface would force every Feign
+implementor to be coroutine-aware. Its DTOs still live in `api.*`; consumers call it through the generated client or
+declare the method on their own Feign interface. `AgentConfigApi.getDefinition` predates this rule and stays `suspend`.
+
+`POST /api/scheduled-prompts/generate` is the opposite choice: it is part of `ScheduledPromptApi` so that Feign
+consumers can call it, and is therefore a blocking method. The controller runs the generation service with
+`runBlocking`, which holds the request thread for the chained LLM calls (each one bounded by the generation timeout).
 
 | Package | Responsibility |
 |---|---|
