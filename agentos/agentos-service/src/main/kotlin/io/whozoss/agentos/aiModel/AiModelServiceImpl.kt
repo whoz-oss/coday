@@ -5,6 +5,7 @@ import io.whozoss.agentos.exception.BadRequestException
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import mu.KLogging
 import org.springframework.stereotype.Service
@@ -27,6 +28,7 @@ import java.util.UUID
  *
  * [create] and [update] reject an [AiModel.reasoningEffort] under an API type without
  * [AiApiType.supportsReasoningEffort] (Anthropic, Gemini): the setting would be ignored or refused.
+ * They reject an [AiModel.api] unless the provider is of type [AiApiType.OpenAI], the only one with several APIs.
  */
 @Service
 class AiModelServiceImpl(
@@ -48,6 +50,7 @@ class AiModelServiceImpl(
         }
         val parent = aiProviderService.getById(entity.aiProviderId)
         checkReasoningEffortSupported(entity.reasoningEffort, parent.apiType)
+        checkApiSupported(entity.api, parent.apiType)
         return repository.save(
             entity.copy(
                 namespaceId = parent.namespaceId,
@@ -68,7 +71,9 @@ class AiModelServiceImpl(
                     )
                 }
         }
-        checkReasoningEffortSupported(entity.reasoningEffort, aiProviderService.getById(entity.aiProviderId).apiType)
+        val apiType = aiProviderService.getById(entity.aiProviderId).apiType
+        checkReasoningEffortSupported(entity.reasoningEffort, apiType)
+        checkApiSupported(entity.api, apiType)
         return repository.save(entity)
     }
 
@@ -119,6 +124,15 @@ class AiModelServiceImpl(
     ) {
         if (effort != null && !apiType.supportsReasoningEffort) {
             throw BadRequestException("reasoningEffort is not supported yet for $apiType providers")
+        }
+    }
+
+    private fun checkApiSupported(
+        api: ModelApi?,
+        apiType: AiApiType,
+    ) {
+        if (api != null && apiType != AiApiType.OpenAI) {
+            throw BadRequestException("api can only be set for OpenAI providers, not for $apiType")
         }
     }
 

@@ -68,4 +68,9 @@ data class AiModelDto(
      * Null on update keeps the current value; null on create means false; always set on output.
      */
     val supportsAdvancedExecution: Boolean? = null,
+    /**
+     * The API the model is called through. Null = Auto: the service picks one from the provider's host and the
+     * model name. Rejected with a 400 for providers of another type than OpenAI, which have a single API.
+     */
+    val api: io.whozoss.agentos.sdk.aiProvider.ModelApi? = null,
 )

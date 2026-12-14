@@ -15,6 +15,7 @@ import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.exception.BadRequestException
@@ -622,6 +623,29 @@ class AiModelServiceImplSpec : StringSpec() {
             service.update(original.copy(reasoningEffort = null))
 
             service.findById(original.metadata.id)?.reasoningEffort.shouldBeNull()
+        }
+
+        // -------------------------------------------------------------------------
+        // API
+        // -------------------------------------------------------------------------
+
+        AiApiType.entries.forEach { apiType ->
+            val accepted = apiType == AiApiType.OpenAI
+            "create and update ${if (accepted) "accept" else "reject"} an api under a provider of type $apiType" {
+                val (service, aiProviderId) = newService(apiType = apiType)
+                val stored = service.create(modelConfig(aiProviderId = aiProviderId))
+                val creation = modelConfig(aiProviderId = aiProviderId).copy(alias = "other", api = ModelApi.RESPONSES)
+                val change = stored.copy(api = ModelApi.CHAT_COMPLETIONS)
+
+                if (accepted) {
+                    service.create(creation).api shouldBe ModelApi.RESPONSES
+                    service.update(change).api shouldBe ModelApi.CHAT_COMPLETIONS
+                } else {
+                    shouldThrow<BadRequestException> { service.create(creation) }
+                    shouldThrow<BadRequestException> { service.update(change) }
+                    service.findByParent(aiProviderId) shouldBe listOf(stored)
+                }
+            }
         }
     }
 }

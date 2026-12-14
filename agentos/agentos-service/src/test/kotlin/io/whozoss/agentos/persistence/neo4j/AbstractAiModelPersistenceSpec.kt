@@ -15,6 +15,7 @@ import io.whozoss.agentos.config.Neo4jPersistenceConfiguration
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.neo4j.driver.Driver
@@ -137,6 +138,19 @@ abstract class AbstractAiModelPersistenceSpec : StringSpec() {
             found.getValue(withoutEffort.id).reasoningEffort.shouldBeNull()
             neo4jClient.query("MATCH (m:AiModel {id: \$id}) RETURN m.reasoningEffort AS effort")
                 .bind(withEffort.id.toString()).to("id").fetch().one().orElseThrow()["effort"] shouldBe "XHIGH"
+        }
+
+        "save round-trips the api, absent by default, and clears it" {
+            val provider = providerRepo.save(aiProvider())
+            val saved = repo.save(aiModel(aiProviderId = provider.id).copy(api = ModelApi.RESPONSES))
+            val auto = repo.save(aiModel(aiProviderId = provider.id, apiName = "claude-opus-4-6"))
+
+            val found = repo.findByIds(listOf(saved.id, auto.id)).associateBy { it.id }
+            found.getValue(saved.id).api shouldBe ModelApi.RESPONSES
+            found.getValue(auto.id).api.shouldBeNull()
+
+            repo.save(found.getValue(saved.id).copy(api = null))
+            repo.findByIds(listOf(saved.id)).single().api.shouldBeNull()
         }
 
         // -------------------------------------------------------------------------
