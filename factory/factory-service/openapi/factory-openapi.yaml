@@ -183,23 +183,17 @@ paths:
               schema:
                 type: object
                 additionalProperties: {}
-  /api/factory/admin/settings/github-token:
-    get:
-      tags:
-      - github-token-admin-controller
-      operationId: getGitHubTokenGithubTokenAdmin
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
+  /api/factory/admin/github-keys/{keyId}:
     put:
       tags:
-      - github-token-admin-controller
-      operationId: updateGitHubTokenGithubTokenAdmin
+      - git-hub-key-admin-controller
+      operationId: updateGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -216,8 +210,39 @@ paths:
                 additionalProperties: {}
     delete:
       tags:
-      - github-token-admin-controller
-      operationId: clearGitHubTokenGithubTokenAdmin
+      - git-hub-key-admin-controller
+      operationId: deleteGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/factory/admin/github-keys/{keyId}/workstreams:
+    put:
+      tags:
+      - git-hub-key-admin-controller
+      operationId: assignGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
       responses:
         "200":
           description: OK
@@ -2233,11 +2258,48 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-  /api/factory/admin/settings/github-token/test:
+  /api/factory/admin/github-keys:
+    get:
+      tags:
+      - git-hub-key-admin-controller
+      operationId: overviewGitHubKeyAdmin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
     post:
       tags:
-      - github-token-admin-controller
-      operationId: testGitHubTokenGithubTokenAdmin
+      - git-hub-key-admin-controller
+      operationId: createGitHubKeyAdmin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/factory/admin/github-keys/{keyId}/test:
+    post:
+      tags:
+      - git-hub-key-admin-controller
+      operationId: testGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         "200":
           description: OK

@@ -146,19 +146,22 @@ Green: `success`, `neutral`, `skipped`, status `success`. HTTP 403/429 rate limi
 `x-ratelimit-reset` (clamped to 30–300 s); any other 401/403/404 is a refusal (`CI_GITHUB_REFUSED`). The step is read-only: it
 does not take the worktree occupancy (a writer holding it never fails a poll).
 
-Token resolution (first non blank wins): `FACTORY_GITHUB_TOKEN` -> `GITHUB_TOKEN` -> `GH_TOKEN` -> `gh auth token`. The last one is
-the developer's local GitHub CLI login, enabled by `factory.ci.github.gh-cli-fallback` (`FACTORY_GITHUB_GH_CLI_FALLBACK`, default
-`true` in `application.yml`, `false` for a hand-built `GitHubChecksProperties`, so unit tests never read the host's `gh`). It runs
-`gh auth token` with a 3 s timeout, only when no token is configured, and the first non blank answer is cached for the life of the
-process (a missing or logged-out `gh` is retried on a later poll). The resolved token is never logged or printed. When nothing
-resolves, the step is refused with `CI_GITHUB_NOT_CONFIGURED`. Use a dedicated token with the allow-list below in shared
-deployments: the `gh` login of the Factory OS user is typically broader than a fine-grained token.
+GitHub credential resolution: Run -> Workstream -> GitHub key. The Factory Admin page manages named GitHub keys (token stored
+encrypted in the Factory database, never returned by the API); a key can serve several workstreams, a workstream has at most one
+key (a change of key is an explicit transfer). At every poll `github-pr-checks` reads the key assigned to the workstream of the run
+(`GitHubCredentialResolver`, no cache), so a replaced token serves the next poll of every workstream using it. There is no global
+or implicit fallback: `FACTORY_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN` and `gh auth token` are NOT read any more (a startup WARN
+names an ignored variable). A workstream without key (never assigned, unassigned or its key deleted) is refused with
+`CI_GITHUB_KEY_MISSING`, a key whose token cannot be decrypted (server `FACTORY_ENCRYPTION_KEY` changed) with
+`CI_GITHUB_KEY_UNREADABLE`, and a key GitHub rejects (401/403/404) with `CI_GITHUB_REFUSED` naming the key; no other key is ever
+tried. The legacy single token is migrated once, at startup, into a key `Historique` per organization assigned to its active and
+paused workstreams (idempotent, existing assignments are never overwritten). The resolved token is never logged or printed.
 
-Token confinement: the resolved token is sent only to URLs with the scheme, host, port and path prefix of
+Token confinement: the key's token is sent only to URLs with the scheme, host, port and path prefix of
 `factory.ci.github.api-base-url`; a `Link` header or any other absolute URL outside it is refused without a request
-(`CI_GITHUB_UNTRUSTED_URL`). The pre-signed log redirect never receives the token and must be https. `GitHubChecksProperties.toString()`
+(`CI_GITHUB_UNTRUSTED_URL`). The pre-signed log redirect never receives the token and must be https. `GitHubCredential.toString()`
 redacts the token. `factory.ci.github.allowed-repositories` (comma separated `owner/repo`, case-insensitive) restricts the
-repositories the token may be used for (`CI_REPOSITORY_NOT_ALLOWED`); when it is empty and `repository` is set, `repository` is the
+repositories the keys may be used for (`CI_REPOSITORY_NOT_ALLOWED`); when it is empty and `repository` is set, `repository` is the
 only allowed one; when both are empty the repository resolved from the worktree `origin` is not restricted (unchanged behaviour,
 set the allow-list in shared deployments). Job logs are streamed into a bounded ring buffer (`max-log-download-bytes`, default
 20 MiB; `log-excerpt-bytes` kept), cut at a line boundary and redacted afterwards by the shared `SecretRedaction`
@@ -166,7 +169,8 @@ set the allow-list in shared deployments). Job logs are streamed into a bounded 
 
 Verification: the checks run by the CI of the pull request (`validate.yml`): `OutboxDelayedWakeIntegrationTest`,
 `ExternalWaitSweeperTest`, `ExternalPollingSessionTest`, `OutcomeTransitionCiTest`, `PullRequestChecksCapabilityTest`,
-`GitHubChecksClientTest`, `CapabilityExecutionInProgressTest`, `SecretRedactionTest`, the cockpit `mappers.spec.ts`. The restart
+`GitHubChecksClientTest`, `GitHubKeyResolutionIntegrationTest`, `GitHubKeyServiceIntegrationTest`, `GitHubKeyMigrationIntegrationTest`,
+`GitHubKeyAdminControllerHttpTest`, `CapabilityExecutionInProgressTest`, `SecretRedactionTest`, the cockpit `mappers.spec.ts`. The restart
 and lost-wake cases are covered by `ExternalWaitSweeperTest` and by the atomic park in `ExternalPollingSessionTest`. Not verified:
 a run against a real GitHub PR, and a real Factory process restart while a step is `waiting_external`.
 
