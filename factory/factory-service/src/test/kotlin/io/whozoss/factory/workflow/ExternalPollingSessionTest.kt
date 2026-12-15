@@ -248,7 +248,7 @@ class ExternalPollingSessionTest : Neo4jDomainIntegrationTest() {
         val f = fixture()
         every { f.capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) } returns pending()
         f.service.runSession(scope, namespace, id, repoRoot)
-        assertThat(pollOf(id, "ci")).doesNotContainKey("category")
+        assertThat(pollOf(id, "ci").containsKey("category")).isFalse()
     }
 
     @Test
