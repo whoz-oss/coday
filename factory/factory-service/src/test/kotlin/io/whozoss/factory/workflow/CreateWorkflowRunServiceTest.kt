@@ -8,6 +8,7 @@ import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowException
 import io.whozoss.factory.workflow.service.CreateWorkflowRunService
 import io.whozoss.factory.workflow.service.RunIdentity
+import io.whozoss.factory.workflow.service.WorkflowDefinitionCatalog
 import io.whozoss.factory.workflow.service.WorkflowHttpResult
 import io.whozoss.factory.workflow.service.WorkflowService
 import org.assertj.core.api.Assertions.assertThat
@@ -64,6 +65,28 @@ class CreateWorkflowRunServiceTest {
         create(null, null, null)
 
         assertThat(titles).containsExactly("My title", "#12 Do it", "#12", "Do it", "github issue 1909", "")
+    }
+
+    @Test
+    fun `the catalog checks the launch and its pin replaces the requested one`() {
+        val catalog = mockk<WorkflowDefinitionCatalog>()
+        val withCatalog = CreateWorkflowRunService(workflowService, catalog)
+        every { catalog.prepareLaunch(any(), any(), any(), any(), any(), any(), any()) } returns ("1.0.0" to "a".repeat(64))
+        val pins = mutableListOf<Pair<String?, String?>>()
+        every { workflowService.start(any(), any(), any(), any(), any()) } answers {
+            val command = thirdArg<io.whozoss.factory.workflow.domain.WorkflowStartCommand>()
+            pins += command.definitionVersion to command.definitionHash
+            WorkflowHttpResult(201, emptyMap<String, Any?>())
+        }
+
+        withCatalog.create(
+            scope, "ns-a", "actor", null,
+            CreateWorkflowRunService.Command("delivery", null, null, idempotencyKey = "key-a"),
+            null,
+        )
+
+        assertThat(pins).containsExactly("1.0.0" to "a".repeat(64))
+        verify { catalog.prepareLaunch(scope, "ns-a", "actor", any(), "delivery", null, null) }
     }
 
     @Test

@@ -43,7 +43,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  *   limits:
  *     case-max-iterations: 100
  *     agent-max-iterations: 1000
- *     agent-loop-max-items: 50
+ *     agent-loop-max-items: 100
  *     run-cost-threshold: 2.0
  * ```
  */
@@ -93,9 +93,9 @@ data class LimitsConfigProperties(
      * agent runs started concurrently by one loop. Entities beyond the limit are ignored
      * and reported in the loop summary.
      *
-     * Defaults to 50.
+     * Defaults to 100.
      */
-    val agentLoopMaxItems: Int = 50,
+    val agentLoopMaxItems: Int = 100,
     /**
      * Maximum amount AgentOS accepts to spend WITHOUT human verification, expressed in the
      * platform's single implicit currency unit (see [io.whozoss.agentos.usage.UsageRecord]).

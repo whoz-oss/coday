@@ -1,5 +1,8 @@
 package io.whozoss.factory.adapter.agentos
 
+import io.mockk.every
+import io.mockk.mockk
+import io.whozoss.factory.persistence.TenantScope
 import java.io.InterruptedIOException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -698,17 +701,112 @@ class DefaultAgentOsExecutionAdapterTest {
     }
 
     @Test
-    fun `persistedTurnEvents without a positioned baseline is null and reads nothing`() {
-        val store = HighWaterMarkStore()
+    fun `persistedTurnEvents without any captured baseline is null and reads nothing`() {
         val builder = RestClient.builder()
         // no expectation: any AgentOS call would fail the test
         val server = MockRestServiceServer.bindTo(builder).build()
-        val adapter = DefaultAgentOsExecutionAdapter(builder, baseUrl, checkpointStore = store)
-        store.setBaseline("case-1", "attempt-empty", HighWaterMark(null, null))
+        val adapter = DefaultAgentOsExecutionAdapter(builder, baseUrl, checkpointStore = HighWaterMarkStore())
 
         assertThat(adapter.persistedTurnEvents(TurnToken.unbaselined("case-1", "attempt-1"))).isNull()
-        // an explicitly captured but empty baseline is not positioned either: no scope, no pause
-        assertThat(adapter.persistedTurnEvents(TurnToken.unbaselined("case-1", "attempt-empty"))).isNull()
+        server.verify()
+    }
+
+    @Test
+    fun `persistedTurnEvents with an explicitly captured empty baseline returns every durable event of the case`() {
+        val store = HighWaterMarkStore()
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        val adapter = DefaultAgentOsExecutionAdapter(builder, baseUrl, checkpointStore = store)
+        store.setBaseline("case-1", "attempt-empty", HighWaterMark(null, null))
+        server.expect(requestTo(eventsUrl)).andRespond(withSuccess(persistedEventsJson, MediaType.APPLICATION_JSON))
+
+        val events = adapter.persistedTurnEvents(TurnToken.unbaselined("case-1", "attempt-empty"))
+
+        assertThat(events?.map { it.eventId }).containsExactly("old", "base", "fresh-run", "fresh-idle")
+        server.verify()
+    }
+
+    @Test
+    fun `persistedTurnEvents honours an empty baseline persisted on the attempt after a restart`() {
+        val scope = TenantScope("org", "ws")
+        val observer = mockk<AttemptModelObserver>()
+        every { observer.baseline(scope, null, "case-1", "attempt-1") } returns HighWaterMark(null, null)
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        val adapter = DefaultAgentOsExecutionAdapter(
+            builder,
+            baseUrl,
+            checkpointStore = HighWaterMarkStore(),
+            modelObserver = observer,
+        )
+        server.expect(requestTo(eventsUrl)).andRespond(withSuccess(persistedEventsJson, MediaType.APPLICATION_JSON))
+
+        val events = adapter.persistedTurnEvents(TurnToken.unbaselined("case-1", "attempt-1", scope))
+
+        assertThat(events?.map { it.eventId }).containsExactly("old", "base", "fresh-run", "fresh-idle")
+        server.verify()
+    }
+
+    @Test
+    fun `persistedTurnEvents without a persisted baseline after a restart is null`() {
+        val scope = TenantScope("org", "ws")
+        val observer = mockk<AttemptModelObserver>()
+        every { observer.baseline(scope, null, "case-1", "attempt-1") } returns null
+        val builder = RestClient.builder()
+        // no expectation: any AgentOS call would fail the test
+        val server = MockRestServiceServer.bindTo(builder).build()
+        val adapter = DefaultAgentOsExecutionAdapter(
+            builder,
+            baseUrl,
+            checkpointStore = HighWaterMarkStore(),
+            modelObserver = observer,
+        )
+
+        assertThat(adapter.persistedTurnEvents(TurnToken.unbaselined("case-1", "attempt-1", scope))).isNull()
+        server.verify()
+    }
+
+    @Test
+    fun `a fresh case paused at its iteration limit is scoped for continuation`() {
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        val adapter = DefaultAgentOsExecutionAdapter(builder, baseUrl)
+        val binding = TrustedCaseBinding(
+            caseId = "case-1",
+            namespaceId = "ns-1",
+            attemptId = "attempt-1",
+            runtimeId = "agentos-primary",
+            externalUserId = "user-1",
+        )
+        server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(withStatus(HttpStatus.NOT_FOUND))
+        server.expect(requestTo("$baseUrl/api/cases"))
+            .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
+        // baseline capture on an empty history, then the turn is posted
+        server.expect(requestTo(eventsUrl)).andRespond(withSuccess("[]", MediaType.APPLICATION_JSON))
+        server.expect(requestTo("$baseUrl/api/cases/case-1/messages"))
+            .andRespond(withSuccess("", MediaType.APPLICATION_JSON))
+        // the agent hits its iteration limit during the first turn
+        server.expect(requestTo(eventsUrl)).andRespond(
+            withSuccess(
+                """[
+                  {"id":"run-1","type":"CaseStatusEvent","status":"RUNNING","caseId":"case-1","timestamp":"2026-01-01T00:00:00Z"},
+                  {"id":"start-1","type":"AgentRunningEvent","agentName":"Builder","caseId":"case-1","timestamp":"2026-01-01T00:00:01Z"},
+                  {"id":"fin-1","type":"AgentFinishedEvent","agentName":"Builder","maxIterationsReached":50,"caseId":"case-1","timestamp":"2026-01-01T00:00:02Z"},
+                  {"id":"idle-1","type":"CaseStatusEvent","status":"IDLE","caseId":"case-1","timestamp":"2026-01-01T00:00:03Z"}
+                ]""",
+                MediaType.APPLICATION_JSON,
+            ),
+        )
+        adapter.createOrRecoverExecution(binding, workflowId = "wf-1", stepId = "step-1")
+        val turn = adapter.startTurn(binding, persona = "architect", brief = "first turn")
+        assertThat(turn.baseline.isPositioned()).isFalse()
+
+        val events = adapter.persistedTurnEvents(TurnToken.unbaselined("case-1", "attempt-1"))
+
+        assertThat(events).isNotNull()
+        val pause = VerdictDeriver.pendingHumanWait(events!!)
+        assertThat(pause?.ref).isEqualTo("fin-1")
+        assertThat(pause?.waitKind).isEqualTo(VerdictDeriver.WAIT_KIND_MAX_ITERATIONS)
         server.verify()
     }
 

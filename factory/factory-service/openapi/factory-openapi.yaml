@@ -183,23 +183,17 @@ paths:
               schema:
                 type: object
                 additionalProperties: {}
-  /api/factory/admin/settings/github-token:
-    get:
-      tags:
-      - github-token-admin-controller
-      operationId: getGitHubTokenGithubTokenAdmin
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
+  /api/factory/admin/github-keys/{keyId}:
     put:
       tags:
-      - github-token-admin-controller
-      operationId: updateGitHubTokenGithubTokenAdmin
+      - git-hub-key-admin-controller
+      operationId: updateGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -216,8 +210,39 @@ paths:
                 additionalProperties: {}
     delete:
       tags:
-      - github-token-admin-controller
-      operationId: clearGitHubTokenGithubTokenAdmin
+      - git-hub-key-admin-controller
+      operationId: deleteGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/factory/admin/github-keys/{keyId}/workstreams:
+    put:
+      tags:
+      - git-hub-key-admin-controller
+      operationId: assignGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
       responses:
         "200":
           description: OK
@@ -486,7 +511,8 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: "WORKFLOW_REMOVED, WORKFLOW_PURGED, ACTION_NOT_ALLOWED, WORKFLOW_IDENTITY_CONFLICT,\
-            \ WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED or RELAUNCH_INPUTS_INCOMPATIBLE."
+            \ WORKFLOW_DEFINITION_MISMATCH, WORKFLOW_DEFINITION_DEPRECATED, WORKFLOW_DEFINITION_CONFLICT\
+            \ or RELAUNCH_INPUTS_INCOMPATIBLE."
           content:
             application/json:
               schema:
@@ -1938,8 +1964,13 @@ paths:
     get:
       tags:
       - workflows
-      summary: List registered workflow definitions. Archived definitions are excluded
-        unless includeDeprecated is true.
+      summary: List workflow definitions from the organization registry and the repository
+        files of the destination. Archived definitions are excluded unless includeDeprecated
+        is true.
+      description: "Without namespaceId: global view (registry + files of every visible\
+        \ namespace). With namespaceId: registry + files of that namespace only. Each\
+        \ item carries its provenance (sources), conflict and launchable flags; unusable\
+        \ repository files are reported in diagnostics."
       operationId: listWorkflowDefinition
       parameters:
       - name: includeDeprecated
@@ -1948,6 +1979,11 @@ paths:
         schema:
           type: boolean
           default: false
+      - name: namespaceId
+        in: query
+        required: false
+        schema:
+          type: string
       responses:
         "200":
           description: OK
@@ -2222,11 +2258,48 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-  /api/factory/admin/settings/github-token/test:
+  /api/factory/admin/github-keys:
+    get:
+      tags:
+      - git-hub-key-admin-controller
+      operationId: overviewGitHubKeyAdmin
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
     post:
       tags:
-      - github-token-admin-controller
-      operationId: testGitHubTokenGithubTokenAdmin
+      - git-hub-key-admin-controller
+      operationId: createGitHubKeyAdmin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+  /api/factory/admin/github-keys/{keyId}/test:
+    post:
+      tags:
+      - git-hub-key-admin-controller
+      operationId: testGitHubKeyAdmin
+      parameters:
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
       responses:
         "200":
           description: OK
@@ -2819,7 +2892,8 @@ paths:
     get:
       tags:
       - workflows
-      summary: Get one workflow definition by type and version.
+      summary: "Get one workflow definition by type and version, from the registry\
+        \ or the destination repository files."
       operationId: detailWorkflowDefinition
       parameters:
       - name: workflowType
@@ -2830,6 +2904,11 @@ paths:
       - name: version
         in: path
         required: true
+        schema:
+          type: string
+      - name: namespaceId
+        in: query
+        required: false
         schema:
           type: string
       responses:

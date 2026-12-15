@@ -239,7 +239,7 @@ class CaseServiceImplSpec :
     val noOpCaseNamingService: CaseNamingService = mockk(relaxed = true)
 
     val permissionService: PermissionService = mockk(relaxed = true)
-    val promptService: PromptService = mockk(relaxed = true)
+    val promptServiceMock: PromptService = mockk(relaxed = true)
     val caseListUpdateBroadcaster = mockk<NamespaceCaseListUpdateBroadcaster>(relaxed = true)
 
     /** Build a fully-wired [CaseServiceImpl] backed by in-memory repositories. */
@@ -269,7 +269,7 @@ class CaseServiceImplSpec :
       coroutineContext: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
       namespaceRunCostThreshold: Double? = null,
       aiModelService: io.whozoss.agentos.aiModel.AiModelService? = null,
-    ): CaseServiceImpl {
+    promptService: PromptService = promptServiceMock,): CaseServiceImpl {
       val namespace =
         Namespace(
           metadata = EntityMetadata(id = namespaceId),
@@ -874,7 +874,7 @@ class CaseServiceImplSpec :
         stored.filterIsInstance<AgentSelectedEvent>() shouldHaveSize 0
         received.filterIsInstance<MessageEvent>() shouldHaveSize 1
         runtime.statusFlow.value shouldBe CaseStatus.CREATED
-        verify(exactly = 0) { promptService.findEffective(any(), any()) }
+        verify(exactly = 0) { promptServiceMock.findEffective(any(), any()) }
       } finally {
         service.shutdown()
       }
@@ -1924,7 +1924,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2169,7 +2169,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2276,7 +2276,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2362,7 +2362,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2422,7 +2422,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2512,7 +2512,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2594,7 +2594,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2720,7 +2720,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2832,7 +2832,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -2866,6 +2866,194 @@ class CaseServiceImplSpec :
     }
 
     // -------------------------------------------------------------------------
+        // Chip-form @mention routing (WZ-35031)
+        // -------------------------------------------------------------------------
+
+        /** A mock agent named [agentLabel] that records its name in [ran] each time it runs. */
+        fun namedAgent(
+            agentLabel: String,
+            ran: MutableList<String>,
+        ): Agent {
+            val agentUuid = UUID.nameUUIDFromBytes(agentLabel.toByteArray())
+            return mockk<Agent> {
+                every { metadata } returns EntityMetadata(id = agentUuid)
+                every { name } returns agentLabel
+                every { id } returns agentUuid
+                every { llmProvider } returns "test-provider"
+                every { llmModel } returns "test-model"
+                every { run(any<List<CaseEvent>>(), any()) } answers {
+                    ran += agentLabel
+                    val caseId = firstArg<List<CaseEvent>>().first().caseId
+                    flow {
+                        emit(
+                            AgentFinishedEvent(
+                                namespaceId = namespaceId,
+                                caseId = caseId,
+                                agentId = agentUuid,
+                                agentName = agentLabel,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        /** An [AgentService] that knows exactly [agents], matched by name ignoring case. */
+        fun agentServiceKnowing(vararg agents: Agent): AgentService =
+            mockk {
+                every { resolveAgentName(any(), any(), any()) } answers {
+                    agents.firstOrNull { it.name.equals(firstArg<String>(), ignoreCase = true) }?.name
+                }
+                coEvery { findAgentByName(any(), any(), any()) } answers {
+                    agents.first { it.name.equals(firstArg<String>(), ignoreCase = true) }
+                }
+            }
+
+        /** Sends [text] and waits until the turn it triggers is over and the runtime is idle again. */
+        suspend fun sendAndAwaitIdle(
+            service: CaseServiceImpl,
+            caseId: UUID,
+            text: String,
+        ) {
+            val runtime = service.getCaseRuntime(caseId)
+            val awaiter = CoroutineScope(Dispatchers.IO).expectCaseStatus(runtime, CaseStatus.IDLE, CaseStatus.ERROR)
+            awaitSubscribers(runtime)
+            service.addMessage(caseId, userActor, listOf(MessageContent.Text(text)))
+            awaiter.join()
+            awaitNotRunning(runtime)
+        }
+
+        fun chip(label: String): String = "[@$label](#agent=${UUID.randomUUID()})"
+
+        // The label is whatever the composer emits for the agent's name: it is not limited to the
+        // characters of the plain `@name` form, and the link target is never what routes.
+        listOf("CastingManager", "Casting Manager", "\u00c9ric.v2").forEach { label ->
+            "a chip mention of '$label' selects that agent, not the namespace default" {
+                val ran = mutableListOf<String>()
+                val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+                val service =
+                    buildService(
+                        caseEventService = events,
+                        agentService = agentServiceKnowing(namedAgent(label, ran), namedAgent(agentName, ran)),
+                    )
+                val case = service.create(Case(namespaceId = namespaceId))
+
+                sendAndAwaitIdle(service, case.id, "${chip(label)} what can you do?")
+
+                ran shouldBe listOf(label)
+                val persisted = events.findByParent(case.id)
+                persisted.filterIsInstance<AgentSelectedEvent>().last().agentName shouldBe label
+                persisted.filterIsInstance<WarnEvent>() shouldBe emptyList()
+            }
+        }
+
+        "a chip mention wins over the agent selected on the previous turn" {
+            val previousAgentName = "previous-agent"
+            val castingManagerName = "Casting Manager"
+            val ran = mutableListOf<String>()
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service =
+                buildService(
+                    caseEventService = events,
+                    agentService =
+                        agentServiceKnowing(
+                            namedAgent(previousAgentName, ran),
+                            namedAgent(castingManagerName, ran),
+                        ),
+                )
+            val case = service.create(Case(namespaceId = namespaceId))
+
+            sendAndAwaitIdle(service, case.id, "@$previousAgentName hello")
+            sendAndAwaitIdle(service, case.id, "${chip(castingManagerName)} and you?")
+
+            ran shouldBe listOf(previousAgentName, castingManagerName)
+            val persisted = events.findByParent(case.id)
+            persisted.filterIsInstance<AgentSelectedEvent>().last().agentName shouldBe castingManagerName
+            persisted.filterIsInstance<WarnEvent>() shouldBe emptyList()
+        }
+
+        "a chip mention of an unknown agent warns and falls back to the namespace default" {
+            val ran = mutableListOf<String>()
+            val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service =
+                buildService(
+                    caseEventService = events,
+                    agentService = agentServiceKnowing(namedAgent(agentName, ran)),
+                )
+            val case = service.create(Case(namespaceId = namespaceId))
+
+            sendAndAwaitIdle(service, case.id, "${chip("Ghost Agent")} hello")
+
+            ran shouldBe listOf(agentName)
+            events
+                .findByParent(case.id)
+                .filterIsInstance<WarnEvent>()
+                .single()
+                .message shouldBe "Agent 'Ghost Agent' not found or not accessible"
+        }
+
+        // A prompt linked to an agent prefixes its own `@agent` to its content, unless the content
+        // already carries a mention selectAgent will honour. The chip form used to slip through and
+        // was double-prefixed; text starting with an `@` that is not a mention keeps being prefixed.
+        val starterConfigId: UUID = UUID.randomUUID()
+        listOf(
+            "[@Casting Manager](#agent=3f2c) hello" to "[@Casting Manager](#agent=3f2c) hello",
+            "@Casting hello" to "@Casting hello",
+            "hello" to "@Starter hello",
+            "@ hello" to "@Starter @ hello",
+            "@@Casting hello" to "@Starter @@Casting hello",
+            "@!ric hello" to "@Starter @!ric hello",
+            "@\u00e9ric hello" to "@\u00e9ric hello",
+        ).forEach { (promptContent, expectedMessage) ->
+            "an agent-linked prompt '$promptContent' reaches the conversation as '$expectedMessage'" {
+                val agentConfigService: AgentConfigService =
+                    mockk {
+                        every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } answers {
+                            listOf(AgentConfig(namespaceId = firstArg<UUID>(), name = thirdArg<String?>() ?: "any"))
+                        }
+                        every { findById(starterConfigId) } returns
+                            AgentConfig(
+                                metadata = EntityMetadata(id = starterConfigId),
+                                namespaceId = namespaceId,
+                                name = "Starter",
+                            )
+                    }
+                val prompts =
+                    mockk<PromptService>(relaxed = true) {
+                        every { findEffective(any(), any()) } returns
+                            listOf(
+                                Prompt(
+                                    name = "starter",
+                                    agentConfigId = starterConfigId,
+                                    content = listOf(promptContent),
+                                ),
+                            )
+                    }
+                val events = CaseEventServiceImpl(InMemoryCaseEventRepository())
+                val ran = mutableListOf<String>()
+                val service =
+                    buildService(
+                        caseEventService = events,
+                        agentConfigService = agentConfigService,
+                        agentService = agentServiceKnowing(namedAgent(agentName, ran)),
+                        promptService = prompts,
+                    )
+                val case = service.create(Case(namespaceId = namespaceId))
+
+                sendAndAwaitIdle(service, case.id, "/starter")
+
+                events
+                    .findByParent(case.id)
+                    .filterIsInstance<MessageEvent>()
+                    .first { it.actor.role == ActorRole.USER }
+                    .content
+                    .filterIsInstance<MessageContent.Text>()
+                    .single()
+                    .content shouldBe expectedMessage
+            }
+        }
+
+        // -------------------------------------------------------------------------
     // Idle runtime eviction
     // -------------------------------------------------------------------------
 
@@ -3474,7 +3662,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -4315,7 +4503,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,
@@ -4472,7 +4660,7 @@ class CaseServiceImplSpec :
           namespaceService,
           CaseConfigProperties(idleEvictionGraceMs = 10_000),
           permissionService,
-          promptService,
+          promptServiceMock,
           noOpCaseNamingService,
           LimitsConfigProperties(),
           UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
@@ -4960,7 +5148,7 @@ class CaseServiceImplSpec :
           namespaceService = nsService,
           caseConfig = CaseConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           limitsConfig = LimitsConfigProperties(runCostThreshold = 0.001),
           usageRecordService = usageRecordService,
@@ -5042,7 +5230,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(usageRepo),
           usageConfig = UsageConfigProperties(enabled = true),
@@ -5125,7 +5313,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           usageConfig = UsageConfigProperties(enabled = true),
@@ -5220,7 +5408,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(usageRepo),
           usageConfig = UsageConfigProperties(enabled = true),
@@ -5292,7 +5480,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = failingUsageRecordService,
           usageConfig = UsageConfigProperties(enabled = true),
@@ -5612,7 +5800,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(usageRepo),
           usageConfig = UsageConfigProperties(enabled = true),
@@ -5797,7 +5985,7 @@ class CaseServiceImplSpec :
           namespaceService = dualNamespaceService,
           caseConfig = CaseConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           limitsConfig = LimitsConfigProperties(),
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
@@ -6012,7 +6200,7 @@ class CaseServiceImplSpec :
           caseConfig = CaseConfigProperties(),
           limitsConfig = LimitsConfigProperties(),
           permissionService = permissionService,
-          promptService = promptService,
+          promptService = promptServiceMock,
           caseNamingService = noOpCaseNamingService,
           usageRecordService = UsageRecordServiceImpl(InMemoryUsageRecordRepository()),
           caseListUpdateBroadcaster = caseListUpdateBroadcaster,

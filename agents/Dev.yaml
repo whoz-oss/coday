@@ -44,14 +44,11 @@ instructions: |
   - Do not touch `apps/` or `libs/` (Coday/Angular territory)
 
 
-mandatoryDocs:
-  - ./docs/to-rework/DEV_WORKFLOW.md
-  - ./agentos/README.md
-  - ./agentos/agentos-sdk/README.md
-  - ./agentos/docs/*
-
 docs:
-  - ../docs/to-rework/DEV_WORKFLOW.md
+  - ../strategy/STRATEGY.md
+  - ../strategy/product.md
+  - ../strategy/code.md
+  - ../docs/DEV_WORKFLOW.md
   - ../agentos/README.md
   - ../agentos/agentos-sdk/README.md
   - ../agentos/docs/*

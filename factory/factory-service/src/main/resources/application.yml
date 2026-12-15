@@ -108,14 +108,13 @@ factory:
     sweep-grace-seconds: ${FACTORY_POLLING_SWEEP_GRACE_SECONDS:120}
   ci:
     github:
-      # Deterministic GitHub PR checks step (`github-pr-checks`); never logged.
-      # Token chain: FACTORY_GITHUB_TOKEN, then GITHUB_TOKEN, then GH_TOKEN, then (gh-cli-fallback) `gh auth token`.
-      token: ${FACTORY_GITHUB_TOKEN:${GITHUB_TOKEN:${GH_TOKEN:}}}
-      gh-cli-fallback: ${FACTORY_GITHUB_GH_CLI_FALLBACK:true}
+      # Deterministic GitHub PR checks step (`github-pr-checks`). It holds NO credential: the token is the GitHub key
+      # assigned to the run's workstream in the Factory Admin page (stored encrypted in the Factory database).
+      # FACTORY_GITHUB_TOKEN, GITHUB_TOKEN, GH_TOKEN and the `gh` login are NOT read any more.
       api-base-url: ${FACTORY_GITHUB_API_URL:https://api.github.com}
       repository: ${FACTORY_GITHUB_REPOSITORY:}
       request-timeout-ms: ${FACTORY_GITHUB_REQUEST_TIMEOUT_MS:10000}
-      # owner/repo entries (comma separated) the token may be used for; empty = unrestricted unless `repository` is set.
+      # owner/repo entries (comma separated) the keys may be used for; empty = unrestricted unless `repository` is set.
       allowed-repositories: ${FACTORY_GITHUB_ALLOWED_REPOSITORIES:}
       max-log-download-bytes: ${FACTORY_GITHUB_MAX_LOG_DOWNLOAD_BYTES:20971520}
       poll-budget-ms: ${FACTORY_GITHUB_POLL_BUDGET_MS:30000}

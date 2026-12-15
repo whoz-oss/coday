@@ -1,5 +1,9 @@
 package io.whozoss.agentos.user
 
+import io.whozoss.agentos.pagination.KeysetPage
+import io.whozoss.agentos.pagination.KeysetPaging
+import io.whozoss.agentos.sdk.api.common.CursorPaged
+import io.whozoss.agentos.sdk.api.user.UsersListFilters
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.SecurityService
 import mu.KLogging
@@ -54,6 +58,20 @@ class UserServiceImpl(
         query: String,
         limit: Int,
     ): List<User> = userRepository.search(query, limit)
+
+    @Transactional(readOnly = true)
+    override fun findPage(
+        filters: UsersListFilters,
+        request: CursorPaged,
+    ): KeysetPage<User> =
+        KeysetPaging.read(
+            request = request,
+            keyOf = User::externalId,
+            fetch = { afterExternalId, size -> userRepository.findPage(filters, afterExternalId, size) },
+        )
+
+    @Transactional(readOnly = true)
+    override fun countMatching(filters: UsersListFilters): Long = userRepository.countMatching(filters)
 
     override fun resolveOrCreateByExternalId(externalId: String): User =
         findByExternalId(externalId) ?: bootstrapLock.withLock {

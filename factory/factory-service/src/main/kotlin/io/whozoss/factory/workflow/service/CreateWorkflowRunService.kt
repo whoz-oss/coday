@@ -24,6 +24,11 @@ sealed interface RunIdentity {
 @Service
 class CreateWorkflowRunService(
     private val workflowService: WorkflowService,
+    /**
+     * Resolves the definition to run from the registry and the destination repository files, and enforces the
+     * workstream `allowedWorkflowTypes` on every create path. Optional so narrow unit tests can omit it.
+     */
+    private val catalog: WorkflowDefinitionCatalog? = null,
 ) {
     data class Command(
         val workflowType: String,
@@ -87,6 +92,10 @@ class CreateWorkflowRunService(
         // at all the title stays blank here and WorkflowService.start names the run after its entry step (or its type)
         // once the pinned definition is known.
         val title = explicitTitle ?: rootCaseTitle(ticket, null, initialRequest).orEmpty()
+        // Boundary check, conflict refusal and, for a repository-file definition, its copy into the registry (the pin).
+        val pinned = catalog?.prepareLaunch(
+            scope, namespaceId, actorId, workflowId, workflowType, command.definitionVersion, command.definitionHash,
+        )
         val result = workflowService.start(
             scope,
             namespaceId,
@@ -105,8 +114,8 @@ class CreateWorkflowRunService(
                     )
                 },
                 expectedAmendmentSeq = command.expectedAmendmentSeq,
-                definitionVersion = command.definitionVersion,
-                definitionHash = command.definitionHash,
+                definitionVersion = pinned?.first ?: command.definitionVersion,
+                definitionHash = pinned?.second ?: command.definitionHash,
                 caseTitleExplicit = !command.title.isNullOrBlank(),
                 launchInputs = command.parameters,
                 relaunchOrigin = command.relaunchOrigin,

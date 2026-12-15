@@ -91,4 +91,8 @@ instructions: |
     ignore established project patterns.
 
 docs:
-  - ../docs/to-rework/BUILDER_WORKFLOW.md
+  - ../strategy/STRATEGY.md
+  - ../strategy/product.md
+  - ../strategy/ux.md
+  - ../strategy/code.md
+  - ../docs/BUILDER_WORKFLOW.md

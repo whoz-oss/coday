@@ -13,7 +13,7 @@ From any directory:
 This will:
 1. Start the Coday server on `http://localhost:3000`. The ports are always the same (the redirect URIs registered at OAuth providers are tied to them): if one is already taken by another program, Coday refuses to start and names the program holding it. Stop it and start again
 2. Display the URL in your terminal
-3. Use the current directory as the default project
+3. Open the browser on `/welcome`: the setup wizard on a first run, then your personal namespace
 
 Open your browser and navigate to the displayed URL (`http://localhost:3000`).
 
@@ -50,61 +50,27 @@ installer handles the prerequisites and their first-run wizard reports the same 
   npx --yes @whoz-oss/coday-web [options]
 ```
 
-### Project Selection Options
-
-- `--coday_project <name>` - Restrict to a specific project by name (takes precedence over all other modes)
-- `--local` - Use current directory as the only project (restricted mode, no project switching)
-- `--multi` - Multi-project mode: show project list without default selection
-
-**Default behavior** (no flag): Uses current directory as default project, but allows switching to other projects.
-
-### Server Options
-
 - `--port <number>` - Choose the address port yourself (default: Coday uses 3000, always). Either way it is strict: if it is taken, Coday stops and names the program holding it. `PORT=<number>` does the same. The redirect URIs registered at OAuth providers are tied to the default ports
+- `--host <addr>` - Interface to listen on (default `127.0.0.1`; `0.0.0.0` with `--auth`). `CODAY_HOST` does the same
 - `--auth` - Enable authentication. Supports two identity sources (tried in order):
   1. **Cloudflare Access** — decodes the `Cf-Access-Jwt-Assertion` header JWT and uses its `email` claim.
   2. **Reverse-proxy header** — falls back to the `x-forwarded-email` header set by an upstream auth proxy.
-- `--debug` - Enable debug logging for troubleshooting
+- `--configDir <path>` - Custom path to the config directory (default: `~/.coday`)
+- `--no-open` - Do not open the browser on start. `CODAY_NO_OPEN=1` does the same
+- `--managed` - Run everything in one process, with a plain console (what the desktop apps use)
 - `--skip-doctor` - Skip the preflight checks (see above). `CODAY_SKIP_DOCTOR=1` does the same
 
-### Execution Options
-
-- `--prompt <text>` - Execute prompt(s) immediately (can be used multiple times)
-- `--oneshot` - Run in one-shot mode (non-interactive, exits after execution)
-- `--fileReadOnly` - Read-only mode (no write/delete file operations)
-
-### Configuration Options
-
-- `--configDir <path>` - Custom path to .coday config directory (default: `~/.coday`)
-- `--agentFolders <paths>` or `-af <paths>` - Additional folders for agent definitions (can be used multiple times)
-- `--log-folder <path>` - Custom folder for log files (default: `~/.coday/logs`)
-- `--no-log` - Disable logging entirely
+The full list of options and environment variables is in `apps/web/README.md`.
 
 ### Examples
 
 ```bash
-# Launch with specific project
-npx --yes @whoz-oss/coday-web --coday_project my-project
+# Custom port
+npx --yes @whoz-oss/coday-web --port 3100
 
-# Local mode (current directory only)
-npx --yes @whoz-oss/coday-web --local
+# Behind an authenticating reverse proxy
+npx --yes @whoz-oss/coday-web --auth
 
-# Multi-project mode
-npx --yes @whoz-oss/coday-web --multi
-
-# Debug mode with custom port
-npx --yes @whoz-oss/coday-web --debug --port 3100
-
-# Execute a prompt immediately
-npx --yes @whoz-oss/coday-web --prompt "Explain this project"
-
-# Read-only mode with authentication
-npx --yes @whoz-oss/coday-web --fileReadOnly --auth
-
-# Custom config and agent folders
-npx --yes @whoz-oss/coday-web --configDir ~/.my-coday -af ./custom-agents
+# Custom config directory
+npx --yes @whoz-oss/coday-web --configDir ~/.my-coday
 ```
-
-## Next Steps
-
-Now that you know how to launch Coday, learn about [your first conversation](./first-conversation.md).

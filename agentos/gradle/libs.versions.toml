@@ -69,8 +69,8 @@ ktlint = "1.8.0"
 # Both keys are rewritten by scripts/release.ts (master) and workstream-build.yml (prereleases): never set them by hand.
 # The next major (SDK 4) puts Jackson 3 in the plugin contract (JsonNode in ToolPlugin, StandardTool, CaseEvent...):
 # external plugins must be recompiled against it.
-agentosSdk = "3.40.1"
-agentosService = "3.40.1"
+agentosSdk = "3.52.0"
+agentosService = "3.52.0"
 
 [libraries]
 # Spring Boot BOM — imported as a Gradle platform by agentos-service.
@@ -183,6 +183,7 @@ mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 mockk-spring = { module = "com.ninja-squad:springmockk", version.ref = "mockk-spring" }
 kotest-runner-junit5 = { module = "io.kotest:kotest-runner-junit5", version.ref = "kotest" }
 kotest-assertions-core = { module = "io.kotest:kotest-assertions-core", version.ref = "kotest" }
+kotest-framework-datatest = { module = "io.kotest:kotest-framework-datatest", version.ref = "kotest" }
 kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest" }
 kotest-extensions-spring = { module = "io.kotest.extensions:kotest-extensions-spring", version.ref = "kotest-spring" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
@@ -202,4 +203,4 @@ kotlin-coroutines = ["kotlinx-coroutines-core", "kotlinx-coroutines-reactive", "
 spring-ai = ["spring-ai-anthropic", "spring-ai-gemini", "spring-ai-ollama", "spring-ai-openai"]
 okhttp = ["okhttp", "okhttp-logging-interceptor"]
 testing-common = ["kotest-runner-junit5", "kotest-assertions-core", "kotest-property", "mockk"]
-testing-spring = ["kotest-runner-junit5", "kotest-assertions-core", "kotest-extensions-spring", "mockk"]
+testing-spring = ["kotest-runner-junit5", "kotest-assertions-core", "kotest-framework-datatest", "kotest-extensions-spring", "mockk"]

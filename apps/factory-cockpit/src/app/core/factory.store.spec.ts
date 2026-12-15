@@ -2276,7 +2276,7 @@ describe('FactoryStore', () => {
 
       expect(store.continueAgentFeedback()).toEqual(expect.objectContaining({ stepId: 'build', kind: 'conflict' }))
       expect(store.continueAgentFeedback()?.message).toBe(
-        'The workflow has changed. Allowed actions have been refreshed; review the new state.'
+        'The continuation was refused: AGENT_CONTINUATION_STALE message Allowed actions have been refreshed; review the new state.'
       )
       expect(store.continuingAgentStepIds().size).toBe(0)
       flushRunEnrichment('wf-1', false)
@@ -2288,6 +2288,24 @@ describe('FactoryStore', () => {
       // A new attempt clears the previous feedback of that step.
       expect(store.continueAgentFeedback()).toBeNull()
       next.error(new ProgressEvent('error'))
+    })
+
+    it('keeps the generic wording and refreshes on a real revision conflict', () => {
+      startRun()
+
+      store.continueAgent('wf-1', continuation)
+      rejectWith(http.expectOne(continuationUrl('build')), 409, 'REVISION_CONFLICT')
+
+      expect(store.continueAgentFeedback()).toEqual(
+        expect.objectContaining({
+          stepId: 'build',
+          kind: 'conflict',
+          message: 'The workflow has changed. Allowed actions have been refreshed; review the new state.',
+        })
+      )
+      expect(store.continuingAgentStepIds().size).toBe(0)
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
     })
 
     it.each([
