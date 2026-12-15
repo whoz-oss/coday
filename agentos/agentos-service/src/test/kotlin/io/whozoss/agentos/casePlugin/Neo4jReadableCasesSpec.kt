@@ -3,6 +3,7 @@ package io.whozoss.agentos.casePlugin
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
@@ -26,10 +27,10 @@ import org.springframework.test.context.DynamicPropertySource
 import java.util.UUID
 
 /**
- * What `ListCases` and `SearchCases` can reach is what the user may read, on the real graph.
+ * What `ListCases` and `SearchCases` can reach is the own list of the user, for every kind of user, on the real graph.
  *
- * For one namespace, the cases that [CaseHistoryService] lists for each kind of user are compared with the answer of
- * [PermissionService] (Case READ) for every case of the namespace. Nothing here is mocked: the Cypher of
+ * For one namespace, the cases that [CaseHistoryService] lists for each kind of user are the ones the user is directly
+ * ADMIN or MEMBER of, and each of them is a case [PermissionService] lets the user read (Case READ). Nothing here is mocked: the Cypher of
  * `findAccessibleByUserInNamespace`, the permission queries and the soft deletion are the production ones.
  */
 @SpringBootTest
@@ -115,13 +116,15 @@ class Neo4jReadableCasesSpec : StringSpec() {
             member(nsMember, "Namespace", ns.id)
             caseRepository.delete(deleted.id)
 
+            // The own list, for everyone alike: the cases the user is directly ADMIN or MEMBER of. An administrator of
+            // the namespace, a super-admin and a member of the namespace list nothing of the others' cases.
             val expected: Map<User, Set<UUID>> =
                 mapOf(
                     owner to setOf(own.id, shared.id),
                     guest to setOf(shared.id),
-                    nsAdmin to setOf(own.id, shared.id, untouched.id, parent.id),
+                    nsAdmin to emptySet(),
                     nsMember to emptySet(),
-                    superAdmin to setOf(own.id, shared.id, untouched.id, parent.id),
+                    superAdmin to emptySet(),
                     stranger to emptySet(),
                     parentOnly to setOf(parent.id),
                 )
@@ -129,19 +132,17 @@ class Neo4jReadableCasesSpec : StringSpec() {
             expected.forEach { (who, ids) ->
                 val listed = caseHistoryService.listCases(who.id, ns.id, null, CasePeriod(), null, 200).cases.map { it.case.id }.toSet()
                 withClue("${who.externalId} lists") { listed shouldBe ids }
-            }
-
-            // The sub-case is folded into its parent for whoever sees both, so the equivalence is checked on the trees:
-            // every case of the namespace that is not folded, listed if and only if Case READ allows it.
-            val everyActiveCase = listOf(own, shared, untouched, parent, subCase)
-            expected.keys.forEach { who ->
-                val reachable =
-                    caseHistoryService.listCases(who.id, ns.id, null, CasePeriod(), null, 200).cases.map { it.case.id }.toSet()
-                everyActiveCase.filter { it.id != subCase.id }.forEach { c ->
-                    val canRead = permissionService.hasPermission(who.id.toString(), EntityType.CASE, c.id.toString(), Action.READ)
-                    withClue("${who.externalId} / ${c.title}") { (c.id in reachable) shouldBe canRead }
+                // The list is a subset of what Case READ allows: it never shows a case the user may not read.
+                listed.forEach { id ->
+                    withClue("${who.externalId} lists ${id} and may read it") {
+                        permissionService.hasPermission(who.id.toString(), EntityType.CASE, id.toString(), Action.READ).shouldBeTrue()
+                    }
                 }
             }
+
+            // The choice is visible here: the administrator of the namespace may read cases that the list leaves out.
+            permissionService.hasPermission(nsAdmin.id.toString(), EntityType.CASE, untouched.id.toString(), Action.READ).shouldBeTrue()
+            caseHistoryService.listCases(nsAdmin.id, ns.id, null, CasePeriod(), null, 200).cases.map { it.case.id } shouldBe emptyList()
         }
     }
 }

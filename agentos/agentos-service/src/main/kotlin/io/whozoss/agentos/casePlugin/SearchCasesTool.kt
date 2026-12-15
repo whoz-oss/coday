@@ -7,7 +7,8 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import java.time.Clock
 
 /**
- * Tool that searches the text of the past cases that the current user can read in the current namespace: the second
+ * Tool that searches the text of the past cases of the current user in the current namespace (their own and the ones
+ * shared with them): the second
  * step of the `ListCases` -> `SearchCases` -> `ReadCase` workflow (`ls`, `grep`, `sed`).
  *
  * It searches the messages of users and agents, and the titles and summaries of the cases, never the tool outputs.
@@ -45,8 +46,8 @@ class SearchCasesTool(
     override val inputSchema: String = INPUT_SCHEMA
 
     override val description: String =
-        "Search the text of the past conversations of the current namespace that the user can read (the cases " +
-            "ListCases lists): the messages of users and agents, and the titles and summaries of the cases (never " +
+        "Search the text of the past conversations of the user in the current namespace (the cases ListCases " +
+            "lists, their own and the ones shared with them): the messages of users and agents, and the titles and summaries of the cases (never " +
             "tool outputs). Step 2 of ls -> grep -> sed. The match " +
             "is literal and case-insensitive: if nothing is found, rephrase (a synonym, singular or plural, " +
             "another language). Each hit gives the case id and an event id to pass to ReadCase as aroundEventId. " +

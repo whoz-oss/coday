@@ -289,7 +289,7 @@ agentos:
     # sending the earlier turns of the current case to the LLM, the second one replacing them by a summary) and
     # CurrentCase (gives the ids of the current case and of its namespace), GetCase (gives the card of a case from its
     # reference agentos://case/<uuid>), ListCases and SearchCases
-    # (list the cases the user can read in the namespace and search their messages), and SendCaseMessage
+    # (list the cases of the user in the namespace, their own and the shared ones, and search their messages), and SendCaseMessage
     # (writes in another case the user can read: a note, or a message an agent of that case works on when the
     # user may write in it).
     #

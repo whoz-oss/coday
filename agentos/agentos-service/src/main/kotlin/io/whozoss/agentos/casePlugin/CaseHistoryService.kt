@@ -135,19 +135,17 @@ data class SearchResult(
  *
  * ## Scope
  *
- * What the tools list and search is what the user may read, the set that `ReadCase` and `GetCase` accept (Case READ)
- * and that the "All" list of the UI shows, and nothing else. The source of the case ids is:
- * - for an ADMIN of the namespace and for a super-admin: every case of the namespace ([CaseRepository.findByParent],
- *   as `CaseController.listByParent` does). The test is the one of that controller, WRITE on the namespace, which only
- *   they hold;
- * - for anyone else: [CaseRepository.findAccessibleByUserInNamespace], the cases the user is directly ADMIN or MEMBER
- *   of (the shared ones included).
+ * What the tools list and search is what belongs to the user, for everyone alike: an administrator of the namespace and
+ * a super-admin included. The only source of case ids is [CaseRepository.findConcerningUserInNamespace]: the cases the
+ * user is directly ADMIN or MEMBER of (the shared ones included) in the namespace, which is the "own" list of the UI
+ * (`adminCaseListing` = `OWN`). Nothing here widens it: a case of another namespace, or one that an administrator of
+ * the namespace could only read through that role, is never listed or searched. The messages are searched only among
+ * the ids of that list.
  *
- * A case of another namespace, and a case the user may not read, is never listed, searched or read: the messages are
- * searched only among the ids of that set. The rule is also checked again, with [PermissionService], on every case and
- * every sub-case that is about to be shown. That second check is the guard against the set and the rule drifting
- * apart: it costs one cached permission lookup per case shown (a few dozen at most), and what it refuses is logged as
- * a defect.
+ * Every case and sub-case that is about to be shown is also checked against Case READ with [PermissionService]. That
+ * second check is the guard against the list and the rule drifting apart (the list is a subset of what the user may
+ * read, so it never refuses a case in normal use): it costs one cached permission lookup per case shown (a few dozen
+ * at most), and what it refuses is logged as a defect and taken out of the counts too.
  *
  * A sub-case is folded into its root case (a root being a case whose parent is not in the list): the user thinks
  * in conversations, and a delegation is a detail of one. The activity of a root is the most recent message of its
@@ -255,9 +253,8 @@ class CaseHistoryService(
     }
 
     /**
-     * Whether [userId] holds Case READ on a case, asked once per case in a call. A refusal here means the set of the
-     * cases of [readableCases] and the permission rule disagree, which is a defect: it is logged, and the case is left
-     * out of the output.
+     * Whether [userId] holds Case READ on a case, asked once per case in a call. A refusal here means the list of the
+     * cases and the permission rule disagree, which is a defect: it is logged, and the case is left out of the output.
      */
     private inner class ReadCheck(
         private val userId: UUID,
@@ -267,26 +264,9 @@ class CaseHistoryService(
         fun can(caseId: UUID): Boolean =
             answers.getOrPut(caseId) {
                 permissionService.hasPermission(userId.toString(), EntityType.CASE, caseId.toString(), Action.READ).also { allowed ->
-                    if (!allowed) logger.warn { "Case $caseId is in the readable set of user $userId but Case READ is refused: left out" }
+                    if (!allowed) logger.warn { "Case $caseId is in the list of user $userId but Case READ is refused: left out" }
                 }
             }
-    }
-
-    /**
-     * The cases [userId] may read in [namespaceId]: all of them for an ADMIN of the namespace or a super-admin (WRITE
-     * on the namespace, the test of `CaseController.listByParent`), the ones with a direct ADMIN or MEMBER relation for
-     * anyone else.
-     */
-    private fun readableCases(
-        userId: UUID,
-        namespaceId: UUID,
-    ): List<Case> {
-        val seesAll =
-            permissionService.hasPermission(userId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
-        return when {
-            seesAll -> caseRepository.findByParent(namespaceId)
-            else -> caseRepository.findAccessibleByUserInNamespace(userId, namespaceId)
-        }
     }
 
     private fun groups(
@@ -295,7 +275,7 @@ class CaseHistoryService(
         currentCaseId: UUID?,
         period: CasePeriod,
     ): List<Group> {
-        val cases = readableCases(userId, namespaceId)
+        val cases = caseRepository.findConcerningUserInNamespace(userId, namespaceId)
         val byId = cases.associateBy { it.id }
         val currentRootId = currentCaseId?.let { byId[it] }?.let { rootOf(it, byId).id }
         val treesByRootId = cases.groupBy { rootOf(it, byId).id }.filterKeys { it != currentRootId }

@@ -31,7 +31,7 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * Unit tests for [CaseHistoryService]: the scope (the cases the user may read), the folding of
+ * Unit tests for [CaseHistoryService]: the scope (the cases the user belongs to, whoever the user is), the folding of
  * the sub-cases into their root, the period, the post-filter on the text of the messages, the excerpts and the caps.
  */
 class CaseHistoryServiceUnitSpec :
@@ -118,43 +118,24 @@ class CaseHistoryServiceUnitSpec :
         // Scope
         // -------------------------------------------------------------------------
 
-        "a user who is not an administrator of the namespace gets only the accessible cases, and the search receives only their ids" {
-            val visible = case(title = "visible")
-            val caseRepository = mockk<CaseRepository>()
-            val caseEventService = mockk<CaseEventService>()
-            every { caseRepository.findAccessibleByUserInNamespace(userId, namespaceId) } returns listOf(visible)
-            every { caseEventService.findLastMessageTimestamps(any()) } returns emptyMap()
-            val searched = slot<Collection<UUID>>()
-            every { caseEventService.searchMessages(capture(searched), any(), any()) } returns emptyList()
-            val service = CaseHistoryService(caseRepository, caseEventService, permissions())
-
-            service.listCases(userId, namespaceId, null, everything, null, 10).cases.map { it.case.id } shouldBe listOf(visible.id)
-            service.searchCases(userId, namespaceId, null, everything, "anything", 10)
-
-            searched.captured.toSet() shouldBe setOf(visible.id)
-            verify(exactly = 0) { caseRepository.findByParent(any()) }
-            verify(exactly = 0) { caseRepository.findConcerningUserInNamespace(any(), any()) }
-        }
-
-        "an administrator of the namespace gets every case of the namespace, and the search receives all their ids" {
+        "everyone gets only the cases they belong to, an administrator of the namespace and a super-admin included, and the search receives only their ids" {
             val mine = case(title = "mine")
-            val someoneElses = case(title = "someone else's")
             val caseRepository = mockk<CaseRepository>()
             val caseEventService = mockk<CaseEventService>()
-            every { caseRepository.findByParent(namespaceId) } returns listOf(mine, someoneElses)
+            every { caseRepository.findConcerningUserInNamespace(userId, namespaceId) } returns listOf(mine)
             every { caseEventService.findLastMessageTimestamps(any()) } returns emptyMap()
             val searched = slot<Collection<UUID>>()
             every { caseEventService.searchMessages(capture(searched), any(), any()) } returns emptyList()
             val permissions = permissions(namespaceAdmin = true)
             val service = CaseHistoryService(caseRepository, caseEventService, permissions)
 
-            service.listCases(userId, namespaceId, null, everything, null, 10).cases.map { it.case.id }.toSet() shouldBe
-                setOf(mine.id, someoneElses.id)
+            service.listCases(userId, namespaceId, null, everything, null, 10).cases.map { it.case.id } shouldBe listOf(mine.id)
             service.searchCases(userId, namespaceId, null, everything, "anything", 10)
 
-            searched.captured.toSet() shouldBe setOf(mine.id, someoneElses.id)
-            verify { permissions.hasPermission(userId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE) }
+            searched.captured.toSet() shouldBe setOf(mine.id)
+            verify(exactly = 0) { caseRepository.findByParent(any()) }
             verify(exactly = 0) { caseRepository.findAccessibleByUserInNamespace(any(), any()) }
+            verify(exactly = 0) { permissions.hasPermission(any(), EntityType.NAMESPACE, any(), any()) }
         }
 
         "a case whose READ is refused is left out of the list, even when the repository returned it" {
@@ -207,7 +188,7 @@ class CaseHistoryServiceUnitSpec :
         "nothing is searched when the user has no case" {
             val caseRepository = mockk<CaseRepository>()
             val caseEventService = mockk<CaseEventService>()
-            every { caseRepository.findAccessibleByUserInNamespace(userId, namespaceId) } returns emptyList()
+            every { caseRepository.findConcerningUserInNamespace(userId, namespaceId) } returns emptyList()
             val service = CaseHistoryService(caseRepository, caseEventService, permissions())
 
             val result = service.searchCases(userId, namespaceId, null, everything, "anything", 10)
@@ -361,7 +342,7 @@ class CaseHistoryServiceUnitSpec :
             val c = case(title = "json")
             val caseRepository = mockk<CaseRepository>()
             val caseEventService = mockk<CaseEventService>()
-            every { caseRepository.findAccessibleByUserInNamespace(userId, namespaceId) } returns listOf(c)
+            every { caseRepository.findConcerningUserInNamespace(userId, namespaceId) } returns listOf(c)
             every { caseEventService.findLastMessageTimestamps(any()) } returns emptyMap()
             // The query matches the serialised JSON, where `type` and `content` are keys: the text has neither.
             every { caseEventService.searchMessages(any(), "type", any()) } returns listOf(message(c.id, t0, "hello there"))
@@ -440,7 +421,7 @@ class CaseHistoryServiceUnitSpec :
             val c = case()
             val caseRepository = mockk<CaseRepository>()
             val caseEventService = mockk<CaseEventService>()
-            every { caseRepository.findAccessibleByUserInNamespace(userId, namespaceId) } returns listOf(c)
+            every { caseRepository.findConcerningUserInNamespace(userId, namespaceId) } returns listOf(c)
             every { caseEventService.findLastMessageTimestamps(any()) } returns emptyMap()
             val service = CaseHistoryService(caseRepository, caseEventService, permissions())
 

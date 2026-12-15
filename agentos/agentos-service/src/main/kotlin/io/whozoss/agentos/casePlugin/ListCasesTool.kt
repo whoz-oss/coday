@@ -7,11 +7,12 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import java.time.Clock
 
 /**
- * Tool that lists the past cases that the current user can read in the current namespace, most recent first: the
+ * Tool that lists the past cases of the current user in the current namespace (their own and the ones shared with them),
+ * most recent first: the
  * first step of the `ListCases` -> `SearchCases` -> `ReadCase` workflow (`ls`, `grep`, `sed`).
  *
  * Who is asking and in which namespace comes from the [ToolContext], never from what the LLM sent. The scope
- * (the cases the user may read, the current case left out) is owned by [CaseHistoryService];
+ * (the cases the user owns or that are shared with them, the current case left out) is owned by [CaseHistoryService];
  * the tool validates its input, formats the result and says when it was cut.
  *
  * @param configName The integration config name, used as tool-name prefix.
@@ -44,8 +45,8 @@ class ListCasesTool(
     override val inputSchema: String = INPUT_SCHEMA
 
     override val description: String =
-        "List the past cases (conversations) of the current namespace that the user can read: their own, the ones " +
-            "shared with them and, for an administrator of the namespace, all of them. Most recent first: id, title, " +
+        "List the past cases (conversations) of the user in the current namespace: their own and the ones shared " +
+            "with them, for everyone alike. Most recent first: id, title, " +
             "last activity, status and a short summary. Step 1 of ls -> grep -> sed. Filter by period (sinceDays, or " +
             "from and to) and by words of the title or summary (query). To find a topic that was discussed inside " +
             "the messages, use SearchCases. Then read a case with ReadCase. The current case is not listed. " +
