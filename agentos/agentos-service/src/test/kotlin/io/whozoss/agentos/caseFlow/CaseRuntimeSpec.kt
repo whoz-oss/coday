@@ -547,7 +547,7 @@ class CaseRuntimeSpec : StringSpec() {
 
         "a runtime whose turn was stopped runs the next turn normally" {
             val fixture = hangingRuntime(hangOnce = true)
-            fixture.runtime.enqueueCommand(listOf(MessageContent.Text("queued")))
+            fixture.runtime.enqueueCommand(listOf(MessageContent.Text("queued")), userActor)
             val run = launch { fixture.runtime.run() }
             fixture.agentStarted.await()
             fixture.runtime.requestInterrupt()
@@ -678,7 +678,7 @@ class CaseRuntimeSpec : StringSpec() {
 
         "requestShutdownStop clears the command queue of the cancelled turn" {
             val fixture = hangingRuntime(hangOnce = true)
-            fixture.runtime.enqueueCommand(listOf(MessageContent.Text("queued")))
+            fixture.runtime.enqueueCommand(listOf(MessageContent.Text("queued")), userActor)
             val run = launch { fixture.runtime.run() }
             fixture.agentStarted.await()
 
@@ -1069,8 +1069,8 @@ class CaseRuntimeSpec : StringSpec() {
 
             // First message via addUserMessage, two more via enqueueCommand
             runtime.addUserMessage(userActor, listOf(MessageContent.Text("command-1")))
-            runtime.enqueueCommand(listOf(MessageContent.Text("command-2")))
-            runtime.enqueueCommand(listOf(MessageContent.Text("command-3")))
+            runtime.enqueueCommand(listOf(MessageContent.Text("command-2")), userActor)
+            runtime.enqueueCommand(listOf(MessageContent.Text("command-3")), userActor)
             runtime.run()
 
             runAgent.callCount shouldBe 3
@@ -1096,7 +1096,7 @@ class CaseRuntimeSpec : StringSpec() {
             )
 
             runtime.addUserMessage(userActor, userMessage)
-            runtime.enqueueCommand(listOf(MessageContent.Text("should-not-run")))
+            runtime.enqueueCommand(listOf(MessageContent.Text("should-not-run")), userActor)
             runtime.run()
 
             runtime.statusFlow.value shouldBe CaseStatus.KILLED
@@ -1953,7 +1953,7 @@ class CaseRuntimeSpec : StringSpec() {
             val (runtime) = buildRuntime(agentName = "looping", agent = loopingAgent)
 
             runtime.addUserMessage(userActor, userMessage)
-            runtime.enqueueCommand(listOf(MessageContent.Text("should-not-run")))
+            runtime.enqueueCommand(listOf(MessageContent.Text("should-not-run")), userActor)
             runtime.run()
 
             runtime.statusFlow.value shouldBe CaseStatus.ERROR
@@ -2435,7 +2435,7 @@ class CaseRuntimeSpec : StringSpec() {
                     },
                 )
             runtime.addUserMessage(userActor, listOf(MessageContent.Text("command-1")))
-            runtime.enqueueCommand(listOf(MessageContent.Text("command-2")))
+            runtime.enqueueCommand(listOf(MessageContent.Text("command-2")), userActor)
 
             runtime.run()
 

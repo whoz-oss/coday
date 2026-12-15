@@ -23,6 +23,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.springframework.ai.chat.messages.AssistantMessage
 import org.springframework.ai.chat.messages.Message
 import org.springframework.ai.chat.messages.UserMessage
@@ -40,7 +41,7 @@ class AgentSimpleSteeringSpec :
     StringSpec({
         timeout = 10_000
 
-        val inbox = SteeringInbox(UUID.randomUUID())
+        var inbox = SteeringInbox(UUID.randomUUID())
 
         fun message(
             text: String,
@@ -136,6 +137,10 @@ class AgentSimpleSteeringSpec :
             val name: String,
             val answers: List<() -> Flux<ChatResponse>>,
             val log: List<String>,
+            /** What the user sent before the run started. */
+            val before: String? = null,
+            /** How many messages the run leaves to the next agent of the turn. */
+            val waiting: Int = 0,
         )
 
         val steered = { text: String, call: String -> { steer("Also b").let { answer(text, call) } } }
@@ -150,6 +155,11 @@ class AgentSimpleSteeringSpec :
                 "a round with images after a steered round stores only its own text",
                 listOf(steered("One.", "read"), { answer("Two.", "image") }, { answer("End.") }),
                 round + listOf("AGENT: One.", "USER: Also b") + round + listOf("AGENT: Two.", "AGENT: End.", "AgentFinished"),
+            ),
+            Case(
+                "a blank text before the message is not stored",
+                listOf(steered("\n\n", "read"), { answer("End.") }),
+                round + listOf("USER: Also b", "AGENT: End.", "AgentFinished"),
             ),
             Case(
                 "the conversation tags the model made up do not change what the next turn repeats",
@@ -168,9 +178,16 @@ class AgentSimpleSteeringSpec :
                 round + round + listOf("AGENT: Summary.", "USER: Also b") + round + listOf("AGENT: End.", "AgentFinished"),
             ),
             Case(
-                "a redirect leaves the message to the next agent, in the log",
+                "a message sent before the run is in its first request",
+                listOf({ answer("End.") }),
+                listOf("USER: Also a", "AGENT: End.", "AgentFinished"),
+                before = "Also a",
+            ),
+            Case(
+                "a redirect leaves the message to the next agent",
                 listOf(steered("Over.", "redirect")),
-                round + listOf("AGENT: Over.", "USER: Also b", "AgentFinished", "AgentSelected"),
+                round + listOf("AGENT: Over.", "AgentFinished", "AgentSelected"),
+                waiting = 1,
             ),
             Case(
                 "a question to the user drops the message",
@@ -184,7 +201,8 @@ class AgentSimpleSteeringSpec :
             ),
         ).forEach { case ->
             case.name {
-                inbox.take()
+                inbox = SteeringInbox(UUID.randomUUID())
+                case.before?.let { steer(it) }
                 val (agent, requests) = agent(case.answers)
                 val start = message("Go")
 
@@ -195,7 +213,24 @@ class AgentSimpleSteeringSpec :
                 val replayed = agent.convertEventsToMessages((listOf(start) + durable).sortedBy { it.timestamp }).summaries()
                 val seen = requests.last().summaries()
                 if (case.log.last() == "AgentFinished" && "Warn" !in case.log) replayed.take(seen.size) shouldBe seen
+                inbox.close().size shouldBe case.waiting
             }
+        }
+
+        "the tool events still queued when the answer ends come before the message, in the log and in the next request" {
+            inbox = SteeringInbox(UUID.randomUUID())
+            val (agent, requests) =
+                agent(listOf({ answer("", *Array(6) { "read" }) }, { steer("Also b").let { answer("Done.") } }, { answer("End.") }))
+            val start = message("Go")
+
+            // A slow store lets the answer overtake the tool events.
+            val durable = mutableListOf<CaseEvent>()
+            withContext(Dispatchers.IO) {
+                agent.run(listOf(start)) { true }.collect { if (it !is TransientCaseEvent) durable += it.also { Thread.sleep(5) } }
+            }
+
+            durable.map { it.summary() } shouldBe List(6) { round }.flatten() + listOf("AGENT: Done.", "USER: Also b", "AGENT: End.", "AgentFinished")
+            agent.convertEventsToMessages(listOf(start) + durable).summaries().take(requests.last().size) shouldBe requests.last().summaries()
         }
 
         fun streaming(text: String) = answer(text).doOnNext { waiting.trySend(Unit) }.concatWith(Flux.never())
@@ -206,7 +241,7 @@ class AgentSimpleSteeringSpec :
             Triple("once the agent has the message keeps it in the log", listOf(steered("", "read"), { streaming("Wor") }), true),
         ).forEach { (name, answers, taken) ->
             "a stop $name, ends the run and sends nothing more" {
-                inbox.take()
+                inbox = SteeringInbox(UUID.randomUUID())
                 val (agent, requests) = agent(answers)
                 val events = CopyOnWriteArrayList<CaseEvent>()
 

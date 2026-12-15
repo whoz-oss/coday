@@ -146,7 +146,7 @@ class DelegationToolRuntimeSpec :
             ): CaseRuntime {
                 val user = Actor("user", "User", ActorRole.USER)
                 runtime.addUserMessage(user, listOf(MessageContent.Text("@$agentName $task")))
-                if (strandedToolFirst) runtime.enqueueCommand(listOf(MessageContent.Text("@$agentName go on")))
+                if (strandedToolFirst) runtime.enqueueCommand(listOf(MessageContent.Text("@$agentName go on")), user)
                 launcher.launch { runtime.run() }
                 return runtime
             }

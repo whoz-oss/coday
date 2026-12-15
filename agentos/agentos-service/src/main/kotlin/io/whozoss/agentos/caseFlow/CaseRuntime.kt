@@ -43,10 +43,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
-/** Holds a pending command to be executed sequentially after the current agent turn. */
+/** Holds a pending command to be executed sequentially after the current agent turn, as a message of [actor]. */
 private data class PendingCommand(
     val content: List<MessageContent>,
-    val messageId: UUID,
+    val actor: Actor,
+    val messageId: UUID = UUID.randomUUID(),
 )
 
 /**
@@ -216,9 +217,10 @@ class CaseRuntime(
      */
     private val pendingQuestionResumptions = ArrayDeque<QuestionEvent>()
 
-    /** Where the user leaves messages for the agent that runs now; null between two runs. */
+    /** Where the user of the turn leaves messages for its agents; null between two turns. */
     @Volatile
     var steeringInbox: SteeringInbox? = null
+        private set
 
     private val _statusFlow = MutableStateFlow(initialStatus)
 
@@ -316,15 +318,14 @@ class CaseRuntime(
     }
 
     /**
-     * Enqueue a command for sequential execution after the current agent turn.
-     * Used when a prompt resolves to multiple commands, and for what the user sent to an agent that reads nothing
-     * while it runs. [messageId] is the id of the message it becomes.
+     * Enqueue a command for sequential execution after the current agent turn, as a message of [actor].
+     * Used when a prompt resolves to multiple commands.
      */
     fun enqueueCommand(
         content: List<MessageContent>,
-        messageId: UUID = UUID.randomUUID(),
+        actor: Actor,
     ) {
-        commandQueue.add(PendingCommand(content, messageId))
+        commandQueue.add(PendingCommand(content, actor))
     }
 
     /** Process-local ownership of an explicit turn, including blocking message persistence. */
@@ -642,6 +643,8 @@ class CaseRuntime(
         } finally {
             turnJob.set(null)
             toolsInFlight.clear()
+            steeringInbox?.close()
+            steeringInbox = null
             runInFlight.set(false)
             synchronized(this) {
                 if (owner != null && admission === owner && !admissionWriting) admission = null
@@ -656,6 +659,7 @@ class CaseRuntime(
      */
     private suspend fun executeTurn() {
         logger.info { "[CaseRuntime $id] run() started" }
+        steeringInbox = resolveUserId(conversation())?.let(::SteeringInbox)
         val statusUpdateStartedAtNanos = if (logger.isDebugEnabled) System.nanoTime() else 0L
         updateStatus(CaseStatus.RUNNING)
         if (statusUpdateStartedAtNanos != 0L) {
@@ -680,7 +684,8 @@ class CaseRuntime(
 
             val finalStatus = runTurns()
             logger.info { "[CaseRuntime $id] Exited loop → $finalStatus, iterations: $iterationCount" }
-            if (finalStatus != CaseStatus.IDLE) commandQueue.clear()
+            // A command queued after a stop must not run in a later turn.
+            if (finalStatus != CaseStatus.IDLE || isStopRequested()) commandQueue.clear()
             updateStatus(finalStatus)
             logResponseFinished(finalStatus)
         } catch (e: CancellationException) {
@@ -783,15 +788,19 @@ class CaseRuntime(
                         continue
                     }
 
-                    val nextCommand = commandQueue.poll()
-                        ?: return CaseStatus.IDLE
+                    // What the user sent that no agent of the turn read is its next command: nothing is lost.
+                    val nextCommand =
+                        commandQueue.poll()
+                            ?: steeringInbox
+                                ?.take(closeIfNone = true)
+                                ?.map { PendingCommand(it.content, it.actor, it.id) }
+                                ?.also { commandQueue.addAll(it.drop(1)) }
+                                ?.firstOrNull()
+                            ?: return CaseStatus.IDLE
                     logger.info {
                         "[CaseRuntime $id] Draining command queue, ${commandQueue.size} command(s) remaining"
                     }
-                    val actor =
-                        resolveLastUserActor(conversation())
-                            ?: return CaseStatus.ERROR
-                    addUserMessage(actor, nextCommand.content, messageId = nextCommand.messageId)
+                    addUserMessage(nextCommand.actor, nextCommand.content, messageId = nextCommand.messageId)
                     iterationCount = 0
                 }
             }
@@ -1047,23 +1056,16 @@ class CaseRuntime(
      */
 
     /**
-     * Scans the event history backward and returns the UUID of the last user actor,
+     * Scans the event history backward and returns the UUID of the last user who started a turn,
      * or null if no user message is found or the actor id is not a valid UUID.
      */
     private fun resolveUserId(events: List<CaseEvent>): UUID? =
-        resolveLastUserActor(events)
-            ?.id
-            ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
-
-    /**
-     * Scans the event history backward and returns the last user [Actor],
-     * or null if no user message is found.
-     */
-    private fun resolveLastUserActor(events: List<CaseEvent>): Actor? =
         events
             .filterIsInstance<MessageEvent>()
             .lastOrNull { it.actor.role == ActorRole.USER && it.startsAgentTurn }
             ?.actor
+            ?.id
+            ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
 
     companion object : KLogging() {
         /**

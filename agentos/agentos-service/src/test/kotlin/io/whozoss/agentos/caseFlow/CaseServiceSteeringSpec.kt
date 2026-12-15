@@ -11,6 +11,7 @@ import io.whozoss.agentos.agent.AgentConfigProperties
 import io.whozoss.agentos.agent.AgentExecutionContext
 import io.whozoss.agentos.agent.AgentLoop
 import io.whozoss.agentos.agent.AgentService
+import io.whozoss.agentos.agent.SteeringInbox
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseEvent.CaseEventServiceImpl
@@ -24,6 +25,7 @@ import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.agent.Agent
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
+import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
@@ -48,14 +50,19 @@ class CaseServiceSteeringSpec :
         val ann = User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "ann", email = "ann@example.com", firstname = "Ann", lastname = "Lee")
         val bob = User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "bob", email = "bob@example.com")
 
-        /** A case where [agent] runs for Ann until [end] tells how it ends; it reads the messages last, unless it is a loop. */
+        /**
+         * A case where [agent] runs for Ann until [end] tells how it ends; it reads the messages last, unless it is a loop.
+         * Its first run hands off to [handOffTo] without reading them, when set; only "dev" may run.
+         */
         class Fixture(
             agent: Agent,
         ) {
             val end = CompletableDeferred<Unit>()
             val contexts = CopyOnWriteArrayList<AgentExecutionContext>()
             val runs = CopyOnWriteArrayList<List<CaseEvent>>()
-            val users = mockk<UserService> { every { findById(ann.id) } returns ann }
+            val users = mockk<UserService> { every { findById(ann.id) } returns ann; every { findById(bob.id) } returns bob }
+            var handOffTo: String? = null
+            val caseEvents = CaseEventServiceImpl(InMemoryCaseEventRepository())
 
             init {
                 every { agent.id } returns namespaceId
@@ -65,10 +72,13 @@ class CaseServiceSteeringSpec :
                 every { agent.run(any(), any()) } answers {
                     val events = firstArg<List<CaseEvent>>()
                     runs += events
+                    val handOff = handOffTo.takeIf { runs.size == 1 }
                     flow {
                         end.await()
-                        if (agent !is AgentLoop) contexts.last().steeringInbox!!.take().forEach { emit(it) }
-                        emit(AgentFinishedEvent(namespaceId = namespaceId, caseId = events.first().caseId, agentId = namespaceId, agentName = "dev"))
+                        if (agent !is AgentLoop && handOff == null) contexts.last().steeringInbox!!.take().forEach { emit(it) }
+                        val caseId = events.first().caseId
+                        emit(AgentFinishedEvent(namespaceId = namespaceId, caseId = caseId, agentId = namespaceId, agentName = "dev"))
+                        handOff?.let { emit(AgentSelectedEvent(namespaceId = namespaceId, caseId = caseId, agentId = namespaceId, agentName = it)) }
                     }
                 }
             }
@@ -82,12 +92,13 @@ class CaseServiceSteeringSpec :
                         },
                     agentConfigService =
                         mockk<AgentConfigService> {
-                            every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } returns
+                            every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), any()) } returns emptyList()
+                            every { findDeployedByNamespaceIdAndUserIdAndName(any(), any(), "dev") } returns
                                 listOf(AgentConfig(namespaceId = namespaceId, name = "dev"))
                         },
                     agentConfigProperties = AgentConfigProperties(),
                     caseRepository = InMemoryCaseRepository(),
-                    caseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository()),
+                    caseEventService = caseEvents,
                     userService = users,
                     namespaceService =
                         mockk<NamespaceService> {
@@ -156,6 +167,8 @@ class CaseServiceSteeringSpec :
                 message.actor shouldBe Actor(ann.id.toString(), "Ann Lee", ActorRole.USER)
                 message.startsAgentTurn shouldBe false
                 shouldThrow<ConflictException> { controller.takeBackSteeringMessage(case.id, taken) }
+                repeat(SteeringInbox.MAX_WAITING) { send() }
+                shouldThrow<ConflictException> { send() }
             }
         }
 
@@ -200,16 +213,20 @@ class CaseServiceSteeringSpec :
             }
         }
 
-        "a message sent to an agent loop is the next turn of the case, under its id, unless the loop is stopped" {
+        "a message sent to an agent loop is the next turn of the case, under its id and its sender, unless the loop is stopped" {
             test(mockk<AgentLoop>()) {
                 start()
                 val id = send()
+                // Bob's message is stored, but starts no run while Ann's turn runs.
+                service.addMessage(case.id, Actor(bob.id.toString(), "Bob", ActorRole.USER), listOf(MessageContent.Text("Hi")))
                 end.complete(Unit)
                 eventually(5.seconds) { runs.size shouldBe 2 }
 
                 val message = runs[1].filterIsInstance<MessageEvent>().last()
                 message.id shouldBe id
                 message.startsAgentTurn shouldBe true
+                message.actor.id shouldBe ann.id.toString()
+                contexts[1].userId shouldBe ann.id
             }
             test(mockk<AgentLoop>()) {
                 start()
@@ -217,6 +234,59 @@ class CaseServiceSteeringSpec :
                 service.interruptCase(case.id)
                 awaitIdle()
                 runs.size shouldBe 1
+            }
+        }
+
+        "a message waits through a hand-off for the next agent of the turn, a loop included, then becomes a turn" {
+            test {
+                handOffTo = "dev"
+                start()
+                val id = send()
+                end.complete(Unit)
+                eventually(5.seconds) { runs.size shouldBe 2 }
+                awaitIdle()
+
+                runs.size shouldBe 2
+                contexts.map { it.steeringInbox }.distinct().size shouldBe 1
+                caseEvents.findByParent(case.id).filterIsInstance<MessageEvent>().map { it.id }.filter { it == id }.size shouldBe 1
+            }
+            test(mockk<AgentLoop>()) {
+                handOffTo = "dev"
+                start()
+                val id = send()
+                end.complete(Unit)
+                eventually(5.seconds) { runs.size shouldBe 3 }
+
+                runs[2].filterIsInstance<MessageEvent>().last().id shouldBe id
+            }
+        }
+
+        "a message waiting at a refused hand-off is dropped with the turn, not left unanswered in the log" {
+            test {
+                handOffTo = "nobody"
+                start()
+                val id = send()
+                end.complete(Unit)
+                eventually(5.seconds) { service.findById(case.id)!!.status shouldBe CaseStatus.KILLED }
+
+                caseEvents.findByParent(case.id).none { it.id == id } shouldBe true
+            }
+        }
+
+        "a stop drops the commands of its turn, even one queued after it" {
+            test {
+                start()
+                service.findActiveRuntime(case.id)!!.run {
+                    requestInterrupt()
+                    enqueueCommand(listOf(MessageContent.Text("Stale")), Actor(ann.id.toString(), "Ann Lee", ActorRole.USER))
+                }
+                end.complete(Unit)
+                awaitIdle()
+
+                say("Next")
+                eventually(5.seconds) { runs.size shouldBe 2 }
+                awaitIdle()
+                runs.size shouldBe 2
             }
         }
     })

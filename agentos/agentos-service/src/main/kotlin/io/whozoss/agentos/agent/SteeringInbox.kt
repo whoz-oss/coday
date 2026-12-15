@@ -1,14 +1,16 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import java.time.Instant
 import java.util.UUID
 
 /**
- * The messages that the user of a run sends to the agent while it works, until the agent takes them. Only [userId] may
- * send some: the tools of the run act with the access of that user.
+ * The messages that the user of a turn sends to its agents while they work, until one takes them. Only [userId] may
+ * send some: the tools of the turn act with the access of that user.
  *
- * In memory only: what still waits when a run is stopped or fails is dropped, and the chat gives the text back.
+ * In memory only: what still waits when a turn is stopped, an agent fails or asks a question is dropped, and the chat
+ * gives the text back.
  */
 class SteeringInbox(
     val userId: UUID,
@@ -16,17 +18,20 @@ class SteeringInbox(
     private val waiting = mutableListOf<MessageEvent>()
     private var closed = false
 
-    /** False when the run takes no more messages. */
+    /** False when the turn takes no more messages. */
     @Synchronized
-    fun offer(message: MessageEvent): Boolean = !closed && waiting.add(message)
+    fun offer(message: MessageEvent): Boolean {
+        if (!closed && waiting.size >= MAX_WAITING) throw ConflictException("$MAX_WAITING messages already wait for the agent")
+        return !closed && waiting.add(message)
+    }
 
-    /** False when [id] does not wait: the agent has it, or the run is over. */
+    /** False when [id] does not wait: an agent has it, or the turn is over. */
     @Synchronized
     fun remove(id: UUID): Boolean = waiting.removeIf { it.id == id }
 
     /**
-     * Takes what waits. With [closeIfNone], an inbox without any message closes in the same step: a run that ends on
-     * this answer can neither lose a message nor accept one.
+     * Takes what waits. With [closeIfNone], an inbox without any message closes in the same step: a turn that ends then
+     * can neither lose a message nor accept one.
      */
     @Synchronized
     fun take(closeIfNone: Boolean = false): List<MessageEvent> {
@@ -43,5 +48,10 @@ class SteeringInbox(
     fun close(): List<MessageEvent> {
         closed = true
         return take()
+    }
+
+    companion object {
+        /** Bounds what a turn keeps in memory. */
+        const val MAX_WAITING = 20
     }
 }

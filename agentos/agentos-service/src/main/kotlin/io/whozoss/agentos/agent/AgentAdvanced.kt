@@ -35,6 +35,8 @@ import io.whozoss.agentos.util.AttemptResult
 import io.whozoss.agentos.util.AttemptSuccess
 import io.whozoss.agentos.util.mapWhile
 import io.whozoss.agentos.util.retryWithFallback
+import io.whozoss.agentos.usage.CostRunStopped
+import io.whozoss.agentos.util.causeChain
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -240,7 +242,7 @@ class AgentAdvanced(
                             },
                         )
                     }
-                    val steering = if (shouldContinue()) steeringInbox?.take(closeIfNone = true).orEmpty() else emptyList()
+                    val steering = if (shouldContinue()) steeringInbox?.take().orEmpty() else emptyList()
                     if (steering.isNotEmpty()) {
                         steering.forEach { emit(it) }
                         emitAll(run(accumulatedEvents + steering, shouldContinue))
@@ -260,15 +262,19 @@ class AgentAdvanced(
                 }
             } catch (e: AgentInterrupt) {
                 // Not an error: a tool requested a structured interruption of this agent run.
-                if (e is AgentInterrupt.Redirect) steeringInbox?.close()?.forEach { emit(it) }
+                // A question ends the turn: the user answers it first.
+                if (e is AgentInterrupt.AwaitAnswer) steeringInbox?.close()
                 emitInterruptAndFinishEvents(this@AgentAdvanced, e, namespaceId, caseId, logger)
             } catch (e: NonTransientAiException) {
+                // A failed run drops what waits: the chat gives the text back.
+                steeringInbox?.close()
                 emitProviderErrorAndFinishEvents(this@AgentAdvanced, e, namespaceId, caseId, logger)
             } catch (e: ConfirmationConfigurationException) {
                 // DI wiring bug — surface loudly so prod logs catch it. Still emit a WarnEvent
                 // so the per-case lifecycle terminates cleanly, but the operator-facing signal
                 // is the error log, not the per-run warning.
                 logger.error(e) { "AgentAdvanced confirmation flow misconfigured for case $caseId" }
+                steeringInbox?.close()
                 emit(
                     WarnEvent(
                         namespaceId = namespaceId,
@@ -281,6 +287,7 @@ class AgentAdvanced(
                 // log at error level so it surfaces in production monitoring. Still emit a
                 // WarnEvent so the per-case lifecycle terminates cleanly.
                 logger.error(e) { "AgentAdvanced received an intention referencing an unknown tool for case $caseId" }
+                steeringInbox?.close()
                 emit(
                     WarnEvent(
                         namespaceId = namespaceId,
@@ -295,6 +302,7 @@ class AgentAdvanced(
                 // If the case was stopped, this exception is a side effect of the stop, not a real failure:
                 // ensureActive() then throws a CancellationException so the run ends without reporting an error.
                 currentCoroutineContext().ensureActive()
+                if (e.causeChain().none { it is CostRunStopped }) steeringInbox?.close()
                 handleGenericAgentException(
                     this@AgentAdvanced,
                     e,
@@ -1043,7 +1051,7 @@ class AgentAdvanced(
         val userFullName =
             accumulatedEvents
                 .filterIsInstance<MessageEvent>()
-                .lastOrNull()
+                .lastOrNull { it.actor.role == ActorRole.USER && it.startsAgentTurn }
                 ?.sessionContext
                 ?.userDisplayName()
 

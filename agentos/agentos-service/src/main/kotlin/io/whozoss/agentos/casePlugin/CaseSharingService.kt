@@ -258,7 +258,7 @@ class CaseSharingService(
                 GuestConfirmationOutcome(GuestConfirmation.NONE)
             }
 
-            isNoLongerCurrent(events.drop(answered.index + 1), proposal) -> {
+            isNoLongerCurrent(events.drop(answered.index + 1), proposal, request.callerUserId) -> {
                 GuestConfirmationOutcome(GuestConfirmation.NONE)
             }
 
@@ -298,14 +298,18 @@ class CaseSharingService(
             }
 
     /**
-     * Whether a confirmation is spent: [afterAnswer] (the events after the answer) holds a message of the requester
-     * that starts an agent turn or a successful `ShareCase` response, or the [proposal] is too old.
+     * Whether a confirmation is spent: [afterAnswer] (the events after the answer) holds a message that starts an agent
+     * turn, any message of the [requester] (one sent to the agent at work too) or a successful `ShareCase` response, or
+     * the [proposal] is too old.
      */
     private fun isNoLongerCurrent(
         afterAnswer: List<CaseEvent>,
         proposal: CaseGuestShareProposal,
+        requester: UUID,
     ): Boolean =
-        afterAnswer.any { it is MessageEvent && it.actor.role == ActorRole.USER && it.startsAgentTurn } ||
+        afterAnswer.any {
+            it is MessageEvent && it.actor.role == ActorRole.USER && (it.startsAgentTurn || it.actor.id == requester.toString())
+        } ||
             afterAnswer.any { it is ToolResponseEvent && it.success && isShareCaseTool(it.toolName) } ||
             clock.millis() - proposal.createdAtEpochMillis > GUEST_CONFIRMATION_TTL.toMillis()
 

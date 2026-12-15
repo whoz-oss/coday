@@ -424,6 +424,9 @@ class CaseSharingServiceUnitSpec :
                     scenario("the requester wrote a message that starts an agent turn after the answer") { f ->
                         guestHistory(f, after = listOf(userMessage(caller)))
                     },
+                    scenario("the requester wrote to the agent at work after the answer") { f ->
+                        guestHistory(f, after = listOf(userMessage(caller, startsAgentTurn = false)))
+                    },
                     scenario("a successful ShareCase response comes after the answer: the confirmation was used") { f ->
                         guestHistory(f, after = listOf(shareResponse()))
                     },

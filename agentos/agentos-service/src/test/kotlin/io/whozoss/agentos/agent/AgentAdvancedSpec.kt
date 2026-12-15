@@ -12,6 +12,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.whozoss.agentos.caseFlow.SessionContextKeys
 import io.whozoss.agentos.redirect.RedirectTool
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -145,12 +146,14 @@ class AgentAdvancedSpec :
         fun makeInitialEvents(
             namespaceId: UUID,
             caseId: UUID,
+            sessionContext: Map<String, Any?>? = null,
         ) = listOf(
             MessageEvent(
                 namespaceId = namespaceId,
                 caseId = caseId,
                 actor = Actor("user1", "User One", ActorRole.USER),
                 content = listOf(MessageContent.Text("Hello, can you help me?")),
+                sessionContext = sessionContext,
             ),
         )
 
@@ -586,16 +589,21 @@ class AgentAdvancedSpec :
             vararg intentions: String,
             maxIterations: Int = 2,
             steeringInbox: SteeringInbox? = null,
+            sessionContext: Map<String, Any?>? = null,
+            /** Receives the requests sent to the model. */
+            prompts: MutableList<Prompt> = mutableListOf(),
             /** Called with the events each step is planned on. */
             onStep: (List<CaseEvent>) -> Unit = {},
         ): List<CaseEvent> {
             val namespaceId = UUID.randomUUID()
             val caseId = UUID.randomUUID()
             val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockRequestSpec = mockk<ChatClient.ChatClientRequestSpec>(relaxed = true)
             val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
-            every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
+            every { mockChatClient.prompt(capture(prompts)) } returns mockRequestSpec
+            every { mockRequestSpec.stream() } returns mockStreamSpec
             every { mockStreamSpec.chatResponse() } returns chatResponseFlux("Final answer.")
-            every { mockChatClient.prompt(any<Prompt>()).call().content() } returns "{}"
+            every { mockRequestSpec.call().content() } returns "{}"
             val listTool = mockk<StandardTool<String>>(relaxed = true)
             every { listTool.name } returns "FILES__List"
             every { listTool.description } returns "List files"
@@ -634,18 +642,23 @@ class AgentAdvancedSpec :
                     llmModel = "test-model",
                     steeringInbox = steeringInbox,
                 )
-            return agent.run(makeInitialEvents(namespaceId, caseId)).toList()
+            return agent.run(makeInitialEvents(namespaceId, caseId, sessionContext)).toList()
         }
 
         "messages of the user are read at the next step, or after the answer, which then does not end the run" {
             val inbox = SteeringInbox(UUID.randomUUID())
             val steps = mutableListOf<List<String>>()
+            val prompts = mutableListOf<Prompt>()
+            val user =
+                mapOf(SessionContextKeys.USER_CONTEXT to mapOf(SessionContextKeys.FIRST_NAME to "Ann", SessionContextKeys.LAST_NAME to "Lee"))
+            val intentions = arrayOf("FILES__List", "Answer", "FILES__List", "Answer")
             val events =
-                runWithIterationLimit("FILES__List", "Answer", "FILES__List", "Answer", steeringInbox = inbox) { seen ->
+                runWithIterationLimit(*intentions, steeringInbox = inbox, sessionContext = user, prompts = prompts) { seen ->
                     steps += seen.filterIsInstance<MessageEvent>().map { (it.content.single() as MessageContent.Text).content }
                     if (steps.size <= 2) {
                         val text = listOf(MessageContent.Text("Message ${steps.size}"))
-                        inbox.offer((seen.first() as MessageEvent).copy(metadata = EntityMetadata(), content = text, startsAgentTurn = false))
+                        val first = seen.first() as MessageEvent
+                        inbox.offer(first.copy(metadata = EntityMetadata(), content = text, sessionContext = null, startsAgentTurn = false))
                     }
                 }
 
@@ -654,7 +667,12 @@ class AgentAdvancedSpec :
             events.filterIsInstance<MessageEvent>().map { (it.content.single() as MessageContent.Text).content } shouldBe
                 listOf("Message 1", "Final answer.", "Message 2", "Final answer.")
             events.filterIsInstance<AgentFinishedEvent>().single() shouldBe events.last()
-            inbox.offer(events.filterIsInstance<MessageEvent>().last()) shouldBe false
+            // The turn closes the inbox, not the agent: the next agent of the turn reads what is sent now.
+            inbox.offer(events.filterIsInstance<MessageEvent>().last()) shouldBe true
+            // The answers name the user who started the turn, not the sender of the last message, which has no context.
+            val named = Regex("continue your conversation with (.+)\\.")
+            prompts.flatMap { prompt -> prompt.instructions.mapNotNull { named.find(it.text.orEmpty())?.groupValues?.get(1) } } shouldBe
+                listOf("Ann Lee", "Ann Lee")
         }
 
         "at the iteration limit the agent still answers and reports the limit it reached" {

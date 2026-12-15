@@ -37,7 +37,7 @@ export class CaseSteeringControllerService extends BaseService {
 
   /**
    * Send a message to the running agent
-   * POST /api/cases/{caseId}/steering-messages: queues a message that the running agent receives when the tool calls of its current step are done, or instead of finishing. Answers the id the message will have in the case. 400 for a blank or too long message, 403 for a user other than the one of the run, 404 for an unknown case, 409 when no run takes messages now (no run, an advanced or loop agent, a run that is ending).
+   * Accepted from the start of the turn to its end. An agent of the turn receives it once the tool calls of its current step are done, or instead of finishing; one that no agent read becomes the next turn of the case. Answers the id the message will have in the case. It is dropped when the turn is stopped, an agent fails or asks the user a question first. 400 for a blank or too long message, 403 for an unknown case or a user other than the one who started the turn, 409 when no turn runs or 20 messages already wait.
    * @param caseId
    * @param steeringMessageRequest
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
@@ -126,7 +126,7 @@ export class CaseSteeringControllerService extends BaseService {
 
   /**
    * Take back a message sent to the running agent
-   * DELETE /api/cases/{caseId}/steering-messages/{messageId}: 204 when the message was still waiting, 409 when the agent already has it (or the run is over), 403 for a user other than the one of the run, 404 for an unknown case.
+   * 204 when the message was still waiting, 409 when an agent already has it or the turn is over, 403 for an unknown case or a user other than the one who started the turn.
    * @param caseId
    * @param messageId
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.

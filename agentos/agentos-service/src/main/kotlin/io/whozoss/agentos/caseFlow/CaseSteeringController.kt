@@ -12,6 +12,7 @@ import io.whozoss.agentos.sdk.api.case.AddMessageRequest
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import mu.KLogging
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.security.access.AccessDeniedException
@@ -43,8 +44,9 @@ data class SteeringMessageResponse(
 )
 
 /**
- * Messages to the agent that runs, see [SteeringInbox]. Only for the user of the run: its tools act with the access of
- * that user. A standalone controller, not part of `CaseApi` (same reasoning as [CaseSideQuestionController]).
+ * Messages to the agents of the running turn, see [SteeringInbox]. Only for the user who started the turn: its tools act
+ * with the access of that user. A standalone controller, not part of `CaseApi` (same reasoning as
+ * [CaseSideQuestionController]).
  */
 @RestController
 class CaseSteeringController(
@@ -54,10 +56,11 @@ class CaseSteeringController(
     @Operation(
         summary = "Send a message to the running agent",
         description =
-            "The agent receives it once the tool calls of its current step are done, or instead of finishing; an agent " +
-                "loop, as the next turn of the case. Answers the id the message will have in the case. It is dropped when " +
-                "the run is stopped, fails or asks the user a question first. 400 for a blank or too long message, 403 for " +
-                "a user other than the one of the run, 404 for an unknown case, 409 when no agent runs or the run is ending.",
+            "Accepted from the start of the turn to its end. An agent of the turn receives it once the tool calls of its " +
+                "current step are done, or instead of finishing; one that no agent read becomes the next turn of the case. " +
+                "Answers the id the message will have in the case. It is dropped when the turn is stopped, an agent fails " +
+                "or asks the user a question first. 400 for a blank or too long message, 403 for an unknown case or a user other " +
+                "than the one who started the turn, 409 when no turn runs or ${SteeringInbox.MAX_WAITING} messages already wait.",
     )
     @PostMapping(
         "/api/cases/{caseId}/steering-messages",
@@ -84,15 +87,16 @@ class CaseSteeringController(
                 content = AddMessageRequest(content = request.content).toMessageContent(),
                 startsAgentTurn = false,
             )
-        if (inboxOf(caseId, user)?.offer(message) != true) throw ConflictException("No agent of this case takes messages now")
+        if (inboxOf(caseId, user)?.offer(message) != true) throw ConflictException("No turn of this case runs now")
+        logger.info { "Steering message ${message.id} (${request.content.length} characters) sent to case $caseId" }
         return SteeringMessageResponse(message.id)
     }
 
     @Operation(
         summary = "Take back a message sent to the running agent",
         description =
-            "204 when the message was still waiting, 409 when the agent already has it or the run is over, 403 for a user " +
-                "other than the one of the run.",
+            "204 when the message was still waiting, 409 when an agent already has it or the turn is over, 403 for an " +
+                "unknown case or a user other than the one who started the turn.",
     )
     @DeleteMapping("/api/cases/{caseId}/steering-messages/{messageId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -102,8 +106,9 @@ class CaseSteeringController(
         @PathVariable messageId: UUID,
     ) {
         if (inboxOf(caseId, userService.getCurrentUser())?.remove(messageId) != true) {
-            throw ConflictException("The agent already has this message, or its run is over")
+            throw ConflictException("An agent already has this message, or the turn is over")
         }
+        logger.info { "Steering message $messageId taken back from case $caseId" }
     }
 
     private fun inboxOf(
@@ -111,10 +116,10 @@ class CaseSteeringController(
         user: User,
     ): SteeringInbox? =
         caseService.findActiveRuntime(caseId)?.steeringInbox?.also {
-            if (it.userId != user.id) throw AccessDeniedException("Only the user who started the run can send it a message")
+            if (it.userId != user.id) throw AccessDeniedException("Only the user who started the turn can send its agents a message")
         }
 
-    companion object {
+    companion object : KLogging() {
         /** A message of a turn has no limit: this one only bounds what is kept in memory. */
         const val MAX_CONTENT_LENGTH = 100_000
     }

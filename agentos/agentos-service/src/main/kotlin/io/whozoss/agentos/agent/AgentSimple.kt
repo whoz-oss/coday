@@ -98,10 +98,11 @@ internal class ToolImagesProduced : RuntimeException("A tool produced images", n
  * turn and of the question or redirect that follows, and the replay leaves it out of the assistant message of the
  * tool calls, which already carries it ([ToolRequestEvent.roundText]).
  *
- * The user can send messages to the agent while it works ([steeringInbox]). They follow the tool results of the round in
- * progress ([AfterToolRound]), or the answer, which then does not end the run. The text so far is stored as a message
- * of the agent before them, so that the log has the order the model saw and the next turns repeat it. On a redirect
- * they are only stored: the next agent reads them in the log.
+ * The user can send messages to the agents of a turn while they work ([steeringInbox]). Those sent before the run are
+ * in its first request; the others follow the tool results of the round in progress ([AfterToolRound]), or the answer,
+ * which then does not end the run. The text so far is stored as a message of the agent before them, so that the log has
+ * the order the model saw and the next turns repeat it. On a redirect they wait for the next agent; a question drops
+ * them.
  *
  * A malformed tool call fails the call, not the run, so that the model can correct it. A call to a tool the request
  * does not declare runs as an [UnknownTool] (see [io.whozoss.agentos.chat.UnknownToolCallback]): recorded and
@@ -264,7 +265,7 @@ class AgentSimple(
 
                 // Durable events (tool requests and responses, intermediate agent messages) emitted so far
                 // in this run: the case does not hold them yet, but the next call must see them.
-                val runEvents = mutableListOf<CaseEvent>()
+                val runEvents = takeSteering(shouldContinue).onEach { emit(it) }.toMutableList<CaseEvent>()
                 var answer: MessageEvent? = null
                 // Set from the last response when the tool round limit cut the run short.
                 var maxIterationsReached: Int? = null
@@ -304,13 +305,13 @@ class AgentSimple(
                             emit(toolEvent)
                         }
                         agentMessage(namespaceId, caseId, outcome.content)?.let { emit(it) }
-                        if (interrupt is AgentInterrupt.Redirect) steeringInbox?.close()?.forEach { emit(it) }
+                        if (interrupt is AgentInterrupt.AwaitAnswer) steeringInbox?.close()
                         emitInterruptAndFinishEvents(this@AgentSimple, interrupt, namespaceId, caseId, logger)
                         return@flow
                     }
 
                     val partialMessage = agentMessage(namespaceId, caseId, outcome.content)
-                    val steering = takeSteering(shouldContinue, finishing = !outcome.imagesProduced)
+                    val steering = takeSteering(shouldContinue)
                     if (!outcome.imagesProduced && steering.isEmpty()) {
                         answer = partialMessage
                         maxIterationsReached = outcome.maxIterationsReached
@@ -375,8 +376,12 @@ class AgentSimple(
                 }
                 emitInterruptAndFinishEvents(this@AgentSimple, e, namespaceId, caseId, logger)
             } catch (e: NonTransientAiException) {
+                // A failed run drops what waits: the chat gives the text back.
+                steeringInbox?.close()
                 emitProviderErrorAndFinishEvents(this@AgentSimple, e, namespaceId, caseId, logger, requestSummary())
             } catch (e: Exception) {
+                // A stop (by the user or the cost cap) is not a failure: the turn drops what waits when it ends.
+                if (e.causeChain().none { it is CancellationException || it is CostRunStopped }) steeringInbox?.close()
                 if (e.causeChain().any { it is CostRunStopped }) {
                     // Tool-only rounds may still have events buffered when a cost stop arrives.
                     toolEventChannel.close()
@@ -419,7 +424,7 @@ class AgentSimple(
         caseId: UUID,
         raw: String,
     ): MessageEvent? =
-        raw.stripConversationTags().takeIf { it.isNotEmpty() }?.let { text ->
+        raw.stripConversationTags().takeIf { it.isNotBlank() }?.let { text ->
             MessageEvent(
                 namespaceId = namespaceId,
                 caseId = caseId,
@@ -432,11 +437,9 @@ class AgentSimple(
             )
         }
 
-    /** What the user sent, unless the run is stopped. [finishing]: the run ends when there is nothing. */
-    private fun takeSteering(
-        shouldContinue: () -> Boolean,
-        finishing: Boolean = false,
-    ): List<MessageEvent> = if (shouldContinue()) steeringInbox?.take(closeIfNone = finishing).orEmpty() else emptyList()
+    /** What the user sent, unless the run is stopped. */
+    private fun takeSteering(shouldContinue: () -> Boolean): List<MessageEvent> =
+        if (shouldContinue()) steeringInbox?.take().orEmpty() else emptyList()
 
     /** Emits what the tool rounds queued, and records it in [durableEvents]. */
     private suspend fun FlowCollector<CaseEvent>.drainToolEvents(
@@ -616,6 +619,8 @@ class AgentSimple(
                 interrupt = interrupt,
             )
         }
+        // The answer can overtake the tool events when their emission is slow: they belong before it.
+        drainToolEvents(toolEventChannel, durableEvents)
         return StreamOutcome(contentBuilder.removePrefix(storedText).toString(), maxIterationsReached, imagesProduced = false)
     }
 

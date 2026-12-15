@@ -3,10 +3,8 @@ package io.whozoss.agentos.caseFlow
 import io.whozoss.agentos.agent.AdvancedExecutionNotSupportedException
 import io.whozoss.agentos.agent.AgentConfigProperties
 import io.whozoss.agentos.agent.AgentExecutionContext
-import io.whozoss.agentos.agent.AgentLoop
 import io.whozoss.agentos.agent.AgentService
 import io.whozoss.agentos.agent.DefaultAgentResolver
-import io.whozoss.agentos.agent.SteeringInbox
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.agentConfig.shadowedAgentConfig
 import io.whozoss.agentos.aiModel.AiModelService
@@ -831,7 +829,7 @@ class CaseServiceImpl(
                     rerunOf,
                 )
                 resolvedCommands.drop(1).forEach { cmd ->
-                    runtime.enqueueCommand(listOf(MessageContent.Text(resolvedText(cmd))))
+                    runtime.enqueueCommand(listOf(MessageContent.Text(resolvedText(cmd))), actor)
                 }
             }
         }
@@ -1108,7 +1106,6 @@ class CaseServiceImpl(
 
         logger.info { "Running agent: $agentName for case $caseId" }
         val usageAccumulator = if (usageConfig.enabled) UsageAccumulator() else null
-        val steeringInbox = SteeringInbox(userId)
         // One read for the per-case overrides (reasoning effort, model), fresh at every agent run.
         val storedCase = findById(caseId)
         val context =
@@ -1127,7 +1124,7 @@ class CaseServiceImpl(
                 // Read at every agent run, so a change applies from the next run on, never during one.
                 reasoningEffort = storedCase?.reasoningEffort,
                 modelName = storedCase?.modelName,
-                steeringInbox = steeringInbox,
+                steeringInbox = runtime.steeringInbox,
             )
         // Resolve the agent before registering so resolution failures cannot leave a live cost session.
         val agentResolutionStartedAtNanos = if (logger.isDebugEnabled) System.nanoTime() else 0L
@@ -1157,7 +1154,6 @@ class CaseServiceImpl(
         var outcome = UsageOutcome.COMPLETED
         val costRegistration = usageAccumulator?.let { runCostService?.register(caseId, it) }
         try {
-            runtime.steeringInbox = steeringInbox
             if (shouldEmitRunningEvent(events)) {
                 val runningEvent =
                     AgentRunningEvent(
@@ -1178,6 +1174,8 @@ class CaseServiceImpl(
                 .run(events, shouldContinue)
                 .catch { error ->
                     outcome = UsageOutcome.FAILED
+                    // A failed run drops what waits: the chat gives the text back.
+                    runtime.steeringInbox?.close()
                     logger.error(error) { "Error in agent $agentName for case $caseId" }
                     storeEvent(
                         WarnEvent(
@@ -1231,18 +1229,12 @@ class CaseServiceImpl(
             if (outcome == UsageOutcome.COMPLETED && !shouldContinue()) {
                 outcome = UsageOutcome.INTERRUPTED
             }
-            // A loop calls no model: what the user sent meanwhile is the next turn of the case.
-            if (agent is AgentLoop && outcome == UsageOutcome.COMPLETED) {
-                steeringInbox.close().forEach { runtime.enqueueCommand(it.content, it.id) }
-            }
         } catch (e: Exception) {
             // A stopped turn is interrupted, not failed: let the cancellation unwind the runtime.
             outcome = if (currentCoroutineContext().isActive) UsageOutcome.FAILED else UsageOutcome.INTERRUPTED
             currentCoroutineContext().ensureActive()
             throw e
         } finally {
-            runtime.steeringInbox = null
-            steeringInbox.close()
             if (usageAccumulator?.failed == true) {
                 outcome = UsageOutcome.FAILED
             } else if (outcome == UsageOutcome.COMPLETED && costRegistration?.isStopped() == true) {

@@ -478,14 +478,16 @@ class DelegationTool(
             status
         }
 
+    /** The agent messages since the last message that started a turn: several when the user wrote to the agent at work. */
     private fun extractLastAgentMessage(events: List<CaseEvent>): String =
         events
             .filterIsInstance<MessageEvent>()
-            .lastOrNull { it.actor.role == ActorRole.AGENT }
-            ?.content
-            ?.filterIsInstance<MessageContent.Text>()
-            ?.joinToString("\n") { it.content }
-            ?.takeIf { it.isNotBlank() }
+            .takeLastWhile { it.actor.role != ActorRole.USER || !it.startsAgentTurn }
+            .filter { it.actor.role == ActorRole.AGENT }
+            .joinToString("\n\n") { message ->
+                message.content.filterIsInstance<MessageContent.Text>().joinToString("\n") { it.content }
+            }
+            .takeIf { it.isNotBlank() }
             ?: "Sub-agent completed the task but produced no text output."
 
     // -------------------------------------------------------------------------
