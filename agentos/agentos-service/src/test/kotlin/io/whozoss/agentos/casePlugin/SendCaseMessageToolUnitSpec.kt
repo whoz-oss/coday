@@ -1,5 +1,6 @@
 package io.whozoss.agentos.casePlugin
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -7,6 +8,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.whozoss.agentos.agent.AgentInterrupt
+import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.tool.ToolContext
 import kotlinx.coroutines.runBlocking
@@ -97,6 +100,36 @@ class SendCaseMessageToolUnitSpec :
 
             result.output shouldContain "The agent Historian was addressed"
             result.output shouldContain "agentos://case/$targetId"
+        }
+
+        "a message that waits for the user suspends the run on a question with Send and Cancel, and freezes the proposal" {
+            val service = mockk<CaseMessagingService>()
+            val proposal =
+                CaseMessageProposal(
+                    questionId = UUID.randomUUID(),
+                    askedInCaseId = runCaseId,
+                    callerUserId = userId,
+                    targetCaseId = targetId,
+                    agentName = null,
+                    textSha256 = "abc",
+                    createdAtEpochMillis = 1L,
+                )
+            every { service.send(any()) } throws CaseMessageConfirmationRequiredException(proposal, "Send this message?")
+
+            val interrupt = shouldThrow<AgentInterrupt.AwaitAnswer> { run(tool(service), SendCaseMessageTool.Input(targetId.toString(), "hello")) }
+
+            interrupt.question shouldBe "Send this message?"
+            interrupt.options shouldBe listOf(CaseMessageOptions.CONFIRM, CaseMessageOptions.CANCEL)
+            interrupt.questionType shouldBe QuestionType.SINGLE_CHOICE
+            interrupt.userId shouldBe userId
+            interrupt.questionId shouldBe proposal.questionId
+            interrupt.structuredOutput?.get("schema")?.asText() shouldBe CASE_MESSAGE_SCHEMA
+            interrupt.structuredOutput?.get("textSha256")?.asText() shouldBe "abc"
+        }
+
+        "the description tells the agent that the user confirms every message" {
+            tool().description shouldContain "asked to confirm every message"
+            tool().description shouldContain "call it again with exactly the same arguments"
         }
 
         "a refusal is an error with the reason as error type" {

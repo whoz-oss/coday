@@ -27,14 +27,20 @@ import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.case.CaseMessageMode
+import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
+import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
+import io.whozoss.agentos.sdk.caseEvent.QuestionType
+import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
 import org.springframework.http.HttpStatus
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import org.springframework.web.server.ResponseStatusException
+import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 
@@ -87,7 +93,8 @@ class CaseMessagingServiceUnitSpec :
                         namespaceId: UUID,
                     ): List<Case> = cases.findByParent(namespaceId).filter { it.id in ownIds }
                 }
-            val service = CaseMessagingService(caseService, toolService, repository, events, permissions, users)
+            val confirmations = CaseMessageConfirmationService(events, Clock.systemUTC())
+            val service = CaseMessagingService(caseService, toolService, repository, events, permissions, users, confirmations)
 
             init {
                 val byId = readable.associateBy { it.id }
@@ -120,11 +127,66 @@ class CaseMessagingServiceUnitSpec :
                 )
             }
 
+            /** The user's answer to the question that this message raises, written as the run writes it. */
+            fun confirm(
+                target: UUID,
+                text: String,
+                agent: String? = null,
+                answer: String = CaseMessageOptions.CONFIRM,
+                runCase: UUID = callerCaseId,
+            ) {
+                val proposal = confirmations.proposal(runCase, userId, target, agent, text.trim())
+                events.create(
+                    ToolResponseEvent(
+                        namespaceId = namespaceId,
+                        caseId = runCase,
+                        toolRequestId = "r-${proposal.questionId}",
+                        toolName = "CASE__SendCaseMessage",
+                        output = MessageContent.Text("Awaiting user answer"),
+                        success = false,
+                        structuredOutput = jacksonObjectMapper().valueToTree(proposal),
+                    ),
+                )
+                events.create(
+                    QuestionEvent(
+                        metadata = EntityMetadata(id = proposal.questionId),
+                        namespaceId = namespaceId,
+                        caseId = runCase,
+                        agentId = UUID.randomUUID(),
+                        agentName = "Historian",
+                        question = "Send?",
+                        questionType = QuestionType.SINGLE_CHOICE,
+                        userId = userId,
+                    ),
+                )
+                events.create(
+                    AnswerEvent(
+                        namespaceId = namespaceId,
+                        caseId = runCase,
+                        questionId = proposal.questionId,
+                        actor = person.copy(role = ActorRole.USER),
+                        answer = answer,
+                    ),
+                )
+            }
+
+            /** Sends as the agent of [caller]; the user has already confirmed this message, unless [confirmed] is false. */
             fun send(
                 target: UUID,
                 text: String = "Please note the new date",
                 agent: String? = null,
                 caller: UUID? = callerCaseId,
+                confirmed: Boolean = true,
+            ): CaseMessageDelivery {
+                if (confirmed && caller != null) confirm(target, text, agent?.trim()?.takeIf { it.isNotEmpty() }, runCase = caller)
+                return sendAsIs(target, text, agent, caller)
+            }
+
+            fun sendAsIs(
+                target: UUID,
+                text: String,
+                agent: String?,
+                caller: UUID?,
             ) = service.send(
                 CaseMessageRequest(
                     callerUserId = userId,
@@ -140,6 +202,67 @@ class CaseMessagingServiceUnitSpec :
         fun refusal(block: () -> Unit): CaseMessageRefusal = shouldThrow<CaseMessageRefusedException> { block() }.reason
 
         fun MockKMatcherScope.anyAddMessage(setup: Setup) = setup.caseService.addMessage(any(), any(), any(), any(), any(), any(), any(), any())
+
+        // -------------------------------------------------------------------------
+        // The user confirms every message
+        // -------------------------------------------------------------------------
+
+        "every message waits for the user: nothing is sent, and the question shows the exact text" {
+            val target = case(title = "Vendor talks")
+            val setup = Setup(readable = listOf(target), canWrite = true)
+
+            val asked = shouldThrow<CaseMessageConfirmationRequiredException> { setup.send(target.id, confirmed = false) }
+            val askedAgent = shouldThrow<CaseMessageConfirmationRequiredException> { setup.send(target.id, agent = "Historian", confirmed = false) }
+
+            asked.question shouldContain "Please note the new date"
+            asked.question shouldContain "Vendor talks"
+            asked.proposal.targetCaseId shouldBe target.id
+            asked.proposal.agentName shouldBe null
+            askedAgent.proposal.agentName shouldBe "Historian"
+            verify(exactly = 0) { anyAddMessage(setup) }
+        }
+
+        "a message the user declined is refused, and nothing is sent" {
+            val target = case()
+            val setup = Setup(readable = listOf(target))
+            setup.confirm(target.id, "Please note the new date", answer = CaseMessageOptions.CANCEL)
+
+            refusal { setup.sendAsIs(target.id, "Please note the new date", null, callerCaseId) } shouldBe CaseMessageRefusal.DECLINED
+            verify(exactly = 0) { anyAddMessage(setup) }
+        }
+
+        "a confirmation holds for the message that was asked, and only once" {
+            val target = case()
+            val setup = Setup(readable = listOf(target))
+            setup.confirm(target.id, "Please note the new date")
+
+            shouldThrow<CaseMessageConfirmationRequiredException> {
+                setup.sendAsIs(target.id, "Please note ANOTHER date", null, callerCaseId)
+            }
+            setup.sendAsIs(target.id, "Please note the new date", null, callerCaseId)
+            verify(exactly = 1) { anyAddMessage(setup) }
+        }
+
+        "a message that another rule refuses never asks the user anything" {
+            val setup = Setup(readable = emptyList(), canWrite = true)
+            val closed = case(status = CaseStatus.KILLED)
+            val closedSetup = Setup(readable = listOf(closed))
+            val readOnly = case()
+            val readOnlySetup = Setup(readable = listOf(readOnly), canWrite = false)
+
+            refusal { setup.send(UUID.randomUUID(), confirmed = false) } shouldBe CaseMessageRefusal.NOT_FOUND
+            refusal { closedSetup.send(closed.id, confirmed = false) } shouldBe CaseMessageRefusal.TARGET_CLOSED
+            refusal { readOnlySetup.send(readOnly.id, agent = "Historian", confirmed = false) } shouldBe CaseMessageRefusal.FORBIDDEN
+            refusal { setup.send(UUID.randomUUID(), text = " ", confirmed = false) } shouldBe CaseMessageRefusal.REJECTED
+        }
+
+        "a call outside any case cannot ask the user, so it sends nothing" {
+            val target = case()
+            val setup = Setup(readable = listOf(target))
+
+            refusal { setup.send(target.id, caller = null) } shouldBe CaseMessageRefusal.REJECTED
+            verify(exactly = 0) { anyAddMessage(setup) }
+        }
 
         "a note is a HUMAN message that names no agent, says where it comes from by reference, and carries the origin key" {
             val target = case()
@@ -340,15 +463,6 @@ class CaseMessagingServiceUnitSpec :
             setup.said(b, t0)
 
             setup.send(target.id)
-
-            verify { setup.caseService.addMessage(target.id, any(), any(), null, any(), null, CaseMessageMode.HUMAN, null) }
-        }
-
-        "a call outside any case cannot be a chain" {
-            val target = case()
-            val setup = Setup(readable = listOf(target))
-
-            setup.send(target.id, caller = null)
 
             verify { setup.caseService.addMessage(target.id, any(), any(), null, any(), null, CaseMessageMode.HUMAN, null) }
         }

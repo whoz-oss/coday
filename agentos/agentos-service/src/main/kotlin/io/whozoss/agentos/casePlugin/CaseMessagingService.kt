@@ -63,6 +63,9 @@ enum class CaseMessageRefusal {
 
     /** The agent is not available to the user in the target case, the text is too long or empty, or the case refused. */
     REJECTED,
+
+    /** The user was asked to confirm this message and declined it. */
+    DECLINED,
 }
 
 class CaseMessageRefusedException(
@@ -95,7 +98,10 @@ class CaseMessageRefusedException(
  *   [io.whozoss.agentos.sdk.tool.ToolContext], whose case events a run filters to the tool responses of the integration.
  *   The delegation and start ancestry of the calling case is read too ([Case.parentCaseId], [Case.originCaseId]), so
  *   that a sub-agent or a started case cannot be used to get round it;
- * - a case does not write to itself.
+ * - a case does not write to itself;
+ * - **the user confirms every message**: once every other rule has accepted it, the service throws
+ *   [CaseMessageConfirmationRequiredException] until the user has answered the question of [CaseMessageConfirmationService]
+ *   "Send" for exactly this message. A call outside any case cannot ask, so it is refused.
  *
  * [caseService] is a `@Lazy` proxy, for the same reason as in [CaseStarterService]: `CaseService` depends on the tool
  * registry that collects the plugin using this class.
@@ -108,9 +114,11 @@ class CaseMessagingService(
     private val caseEventService: CaseEventService,
     private val permissionService: PermissionService,
     private val userService: UserService,
+    private val confirmations: CaseMessageConfirmationService,
 ) {
     /**
      * @throws CaseMessageRefusedException when a rule refuses the message, before anything is written.
+     * @throws CaseMessageConfirmationRequiredException when the message is allowed and waits for the user's answer.
      */
     fun send(request: CaseMessageRequest): CaseMessageDelivery {
         val text = request.text.trim()
@@ -147,6 +155,29 @@ class CaseMessagingService(
         }
         val user = userService.findById(request.callerUserId) ?: refuse(CaseMessageRefusal.NOT_FOUND, "The calling user no longer exists.")
         val displayName = listOfNotNull(user.firstname, user.lastname).joinToString(" ").ifBlank { user.metadata.id.toString() }
+        // Every message to another case is confirmed by the user, once every other rule has accepted it: a refused
+        // message never asks anything, and a case the user cannot reach never appears in a question.
+        val askedIn =
+            request.callerCaseId
+                ?: refuse(
+                    CaseMessageRefusal.REJECTED,
+                    "A message to another case needs the user's confirmation, asked in a case, and this call runs outside any case.",
+                )
+        val confirmation = confirmations.confirmation(askedIn, request.callerUserId, target.id, agentName, text)
+        when (confirmation.status) {
+            CaseMessageConfirmation.Status.CONFIRMED ->
+                logger.info { "Case message confirmed: user=${request.callerUserId} to=${target.id} question=${confirmation.questionId}" }
+            CaseMessageConfirmation.Status.DECLINED ->
+                refuse(
+                    CaseMessageRefusal.DECLINED,
+                    "The user declined to send this message. Nothing was sent. Do not send it again unless the user asks for it.",
+                )
+            CaseMessageConfirmation.Status.NONE ->
+                throw CaseMessageConfirmationRequiredException(
+                    confirmations.proposal(askedIn, request.callerUserId, target.id, agentName, text),
+                    confirmations.question(target, agentName, text),
+                )
+        }
         val header =
             "[Message from " + (request.callerCaseId?.let { "case ${CaseReference.of(it)}" } ?: "another case") +
                 " on behalf of ${CaseRoomObserverService.defuse(displayName)}. " +
