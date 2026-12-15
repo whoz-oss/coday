@@ -19,6 +19,7 @@ class PullRequestChecksCapabilityTest {
 
     private lateinit var server: HttpServer
     private val sha = "0123456789abcdef0123456789abcdef01234567"
+    private val baseSha = "fedcba9876543210fedcba9876543210fedcba98"
     private val routes = HashMap<String, (HttpExchange) -> Unit>()
     private val requests = mutableListOf<Pair<String, String?>>()
 
@@ -79,8 +80,25 @@ class PullRequestChecksCapabilityTest {
     private fun run(id: Long, name: String, status: String, conclusion: String?, app: String = "github-actions") =
         """{"id":$id,"name":"$name","status":"$status","conclusion":${conclusion?.let { "\"$it\"" }},"html_url":"https://ci/$id","app":{"slug":"$app"},"output":{"summary":"summary of $name"}}"""
 
-    private fun serve(pull: String = pull(), runs: List<String> = emptyList(), statuses: String = "[]") {
+    private fun detail(mergeable: String = "true", state: String = "clean", headSha: String = sha) =
+        """{"number":7,"mergeable":$mergeable,"mergeable_state":"$state","head":{"ref":"feat/ci","sha":"$headSha"},"base":{"ref":"main","sha":"$baseSha"}}"""
+
+    private fun graphql(decision: String?) =
+        """{"data":{"repository":{"pullRequest":{"reviewDecision":${decision?.let { "\"$it\"" } ?: "null"}}}}}"""
+
+    private fun cleanDetail() = detail()
+
+    /** Defaults describe a mergeable PR (`clean`) on which no review is required (`reviewDecision` null). */
+    private fun serve(
+        pull: String = pull(),
+        runs: List<String> = emptyList(),
+        statuses: String = "[]",
+        detail: String = cleanDetail(),
+        reviewDecision: String? = null,
+    ) {
         routes["/repos/acme/widgets/pulls"] = { reply(it, 200, pull) }
+        routes["/repos/acme/widgets/pulls/7"] = { reply(it, 200, detail) }
+        routes["/graphql"] = { reply(it, 200, graphql(reviewDecision)) }
         routes["/repos/acme/widgets/commits/$sha/check-runs"] = { reply(it, 200, """{"total_count":${runs.size},"check_runs":[${runs.joinToString(",")}]}""") }
         routes["/repos/acme/widgets/commits/$sha/status"] = { reply(it, 200, """{"state":"success","statuses":$statuses}""") }
     }
@@ -412,5 +430,185 @@ class PullRequestChecksCapabilityTest {
         check()
         assertThat(requests).isNotEmpty()
         assertThat(requests.map { it.second }.distinct()).containsExactly("Bearer secret-token")
+    }
+
+    private val green = listOf(run(1, "validate-jvm", "completed", "success"))
+    private val red = listOf(run(2, "validate-jvm", "completed", "failure"))
+
+    @Test
+    fun `a confirmed conflict with green checks fails with the references to merge the base branch`() {
+        git(); serve(runs = green, detail = detail("false", "dirty"))
+
+        val outcome = check() as CapabilityOutcome.CiChecksCompleted
+
+        assertThat(outcome.passed).isFalse()
+        assertThat(outcome.failedChecks).isEmpty()
+        assertThat(outcome.conflict).isEqualTo(
+            mapOf(
+                "repository" to "acme/widgets", "prNumber" to 7, "prUrl" to "https://github.com/acme/widgets/pull/7",
+                "baseRef" to "main", "baseSha" to baseSha, "headRef" to "feat/ci", "headSha" to sha, "mergeableState" to "dirty",
+            ),
+        )
+        assertThat(outcome.pullRequestState).containsEntry("mergeable", false).containsEntry("mergeableState", "dirty")
+    }
+
+    @Test
+    fun `a confirmed conflict fails even when no check was reported or checks are still running`() {
+        git(); serve(runs = emptyList(), detail = detail("false", "dirty"))
+        val none = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(none.passed).isFalse()
+        assertThat(none.conflict).isNotNull()
+        assertThat(none.failedChecks).isEmpty()
+
+        serve(runs = listOf(run(1, "a", "in_progress", null), run(2, "b", "completed", "failure")), detail = detail("false", "dirty"))
+        val running = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(running.passed).isFalse()
+        assertThat(running.conflict).isNotNull()
+        // Checks are not settled: no failed check is claimed and no log is downloaded.
+        assertThat(running.failedChecks).isEmpty()
+        assertThat(running.checks).hasSize(2)
+    }
+
+    @Test
+    fun `a conflict together with a red CI reports both reasons`() {
+        git(); serve(runs = red, detail = detail("false", "dirty"))
+
+        val outcome = check() as CapabilityOutcome.CiChecksCompleted
+
+        assertThat(outcome.passed).isFalse()
+        assertThat(outcome.conflict).isNotNull()
+        assertThat(outcome.failedChecks.map { it["name"] }).containsExactly("validate-jvm")
+    }
+
+    @Test
+    fun `an unknown mergeability keeps polling then passes once GitHub answers`() {
+        git()
+        serve(runs = green, detail = detail("null", "unknown"))
+        val computing = check() as CapabilityOutcome.ExternalPending
+        assertThat(computing.reason).isEqualTo("PR_MERGEABILITY_UNKNOWN")
+        assertThat(computing.category).isEqualTo("github_computing")
+
+        serve(runs = green, detail = detail("true", "clean"))
+        assertThat((check() as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
+    }
+
+    @Test
+    fun `an unknown mergeability never masks running or red checks`() {
+        git()
+        serve(runs = listOf(run(1, "a", "in_progress", null)), detail = detail("null", "unknown"))
+        assertThat(pendingReason(check())).isEqualTo("CI_CHECKS_PENDING")
+        serve(runs = red, detail = detail("null", "unknown"))
+        val failed = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(failed.passed).isFalse()
+        assertThat(failed.conflict).isNull()
+    }
+
+    @Test
+    fun `a required review is awaited until approved`() {
+        git()
+        serve(runs = green, reviewDecision = "REVIEW_REQUIRED")
+        val waiting = check() as CapabilityOutcome.ExternalPending
+        assertThat(waiting.reason).isEqualTo("PR_APPROVAL_REQUIRED")
+        assertThat(waiting.category).isEqualTo("approval_required")
+        assertThat(waiting.facts).containsEntry("reviewDecision", "REVIEW_REQUIRED").containsEntry("mergeableState", "clean")
+
+        serve(runs = green, reviewDecision = "APPROVED")
+        val approved = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(approved.passed).isTrue()
+        assertThat(approved.pullRequestState).containsEntry("reviewDecision", "APPROVED")
+    }
+
+    @Test
+    fun `no review decision means no approval is imposed`() {
+        git(); serve(runs = green, reviewDecision = null)
+        assertThat((check() as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
+    }
+
+    @Test
+    fun `requested changes keep the step waiting for an approval`() {
+        git(); serve(runs = green, reviewDecision = "CHANGES_REQUESTED")
+        val waiting = check() as CapabilityOutcome.ExternalPending
+        assertThat(waiting.reason).isEqualTo("PR_CHANGES_REQUESTED")
+        assertThat(waiting.category).isEqualTo("approval_required")
+    }
+
+    @Test
+    fun `a blocked or behind state with mergeable true is neither a conflict nor a wait`() {
+        git()
+        listOf("blocked", "behind", "unstable", "has_hooks").forEach { state ->
+            serve(runs = green, detail = detail("true", state), reviewDecision = "APPROVED")
+            val outcome = check() as CapabilityOutcome.CiChecksCompleted
+            assertThat(outcome.passed).isTrue()
+            assertThat(outcome.conflict).isNull()
+            assertThat(outcome.pullRequestState).containsEntry("mergeableState", state)
+        }
+    }
+
+    @Test
+    fun `a blocked state alone is never a conflict even with red checks`() {
+        git(); serve(runs = red, detail = detail("true", "blocked"))
+        val outcome = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(outcome.passed).isFalse()
+        assertThat(outcome.conflict).isNull()
+    }
+
+    @Test
+    fun `a pending review never masks a red CI nor a conflict`() {
+        git()
+        serve(runs = red, reviewDecision = "REVIEW_REQUIRED")
+        val failed = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(failed.passed).isFalse()
+        assertThat(failed.failedChecks).hasSize(1)
+        serve(runs = green, detail = detail("false", "dirty"), reviewDecision = "REVIEW_REQUIRED")
+        assertThat((check() as CapabilityOutcome.CiChecksCompleted).conflict).isNotNull()
+        // The review is only read when it can decide.
+        requests.clear()
+        serve(runs = red, reviewDecision = "REVIEW_REQUIRED")
+        check()
+        assertThat(requests.map { it.first }).doesNotContain("/graphql")
+    }
+
+    @Test
+    fun `running checks wait with the ci_running category`() {
+        git(); serve(runs = listOf(run(1, "a", "in_progress", null)))
+        val outcome = check() as CapabilityOutcome.ExternalPending
+        assertThat(outcome.reason).isEqualTo("CI_CHECKS_PENDING")
+        assertThat(outcome.category).isEqualTo("ci_running")
+    }
+
+    @Test
+    fun `a pull request head that moved between the list and the detail read is pending`() {
+        git(); serve(runs = green, detail = detail(headSha = "e".repeat(40)))
+        val outcome = check() as CapabilityOutcome.ExternalPending
+        assertThat(outcome.reason).isEqualTo("PR_HEAD_CHANGED")
+        assertThat(outcome.category).isEqualTo("github_computing")
+    }
+
+    @Test
+    fun `GitHub failures while reading the state or the review stay transient or refused`() {
+        git(); serve(runs = green)
+        routes["/repos/acme/widgets/pulls/7"] = { reply(it, 503, "{}") }
+        val transient = check() as CapabilityOutcome.ExternalPending
+        assertThat(transient.reason).startsWith("CI_GITHUB_TRANSIENT")
+        assertThat(transient.category).isEqualTo("github_unavailable")
+        routes["/repos/acme/widgets/pulls/7"] = { reply(it, 404, "{}") }
+        assertThat(refusedCode(check())).isEqualTo("CI_GITHUB_REFUSED")
+
+        serve(runs = green)
+        routes["/graphql"] = { reply(it, 200, """{"errors":[{"type":"FORBIDDEN"}]}""") }
+        assertThat(refusedCode(check())).isEqualTo("CI_GITHUB_REFUSED")
+        routes["/graphql"] = { reply(it, 502, "{}") }
+        assertThat(pendingReason(check())).startsWith("CI_GITHUB_TRANSIENT")
+        routes["/graphql"] = { reply(it, 200, """{"errors":[{"type":"INTERNAL"}]}""") }
+        assertThat(pendingReason(check())).startsWith("CI_GITHUB_TRANSIENT")
+    }
+
+    @Test
+    fun `the pull request state is re-read at every poll`() {
+        git(); serve(runs = green, detail = detail("false", "dirty"))
+        assertThat((check() as CapabilityOutcome.CiChecksCompleted).conflict).isNotNull()
+        serve(runs = green, detail = detail("true", "clean"))
+        assertThat((check() as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
+        assertThat(requests.count { it.first == "/repos/acme/widgets/pulls/7" }).isEqualTo(2)
     }
 }

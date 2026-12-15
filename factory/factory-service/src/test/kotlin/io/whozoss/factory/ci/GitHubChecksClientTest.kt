@@ -260,4 +260,111 @@ class GitHubChecksClientTest {
         assertThat(result).isInstanceOf(GitHubTokenVerification.Invalid::class.java)
         assertThat(apiRequests).isEmpty()
     }
+
+    private fun detail(mergeable: String, state: String?) =
+        """{"number":7,"mergeable":$mergeable,${state?.let { "\"mergeable_state\":\"$it\"," } ?: ""}"head":{"ref":"feat/x","sha":"aaa"},"base":{"ref":"main","sha":"bbb"}}"""
+
+    @Test
+    fun `pullRequestState parses mergeable true false and null with the refs and shas`() {
+        apiRoutes["/repos/acme/widgets/pulls/7"] = { reply(it, 200, detail("true", "clean")) }
+        val clean = (client().pullRequestState(token, "acme", "widgets", 7) as GitHubResult.Ok).value
+        assertThat(clean).isEqualTo(GitHubPullRequestState("feat/x", "aaa", "main", "bbb", true, "clean"))
+
+        apiRoutes["/repos/acme/widgets/pulls/7"] = { reply(it, 200, detail("false", "dirty")) }
+        val dirty = (client().pullRequestState(token, "acme", "widgets", 7) as GitHubResult.Ok).value
+        assertThat(dirty.mergeable).isFalse()
+        assertThat(dirty.mergeableState).isEqualTo("dirty")
+
+        apiRoutes["/repos/acme/widgets/pulls/7"] = { reply(it, 200, detail("null", "unknown")) }
+        val computing = (client().pullRequestState(token, "acme", "widgets", 7) as GitHubResult.Ok).value
+        assertThat(computing.mergeable).isNull()
+        assertThat(computing.mergeableState).isEqualTo("unknown")
+
+        apiRoutes["/repos/acme/widgets/pulls/7"] = { reply(it, 200, detail("null", null)) }
+        assertThat((client().pullRequestState(token, "acme", "widgets", 7) as GitHubResult.Ok).value.mergeableState).isEqualTo("unknown")
+        assertThat(apiRequests.map { it.authorization }.distinct()).containsExactly("Bearer secret-token")
+    }
+
+    @Test
+    fun `pullRequestState keeps the HTTP failure classification`() {
+        apiRoutes["/repos/acme/widgets/pulls/7"] = { reply(it, 404, "{}") }
+        assertThat(client().pullRequestState(token, "acme", "widgets", 7)).isInstanceOf(GitHubResult.Refused::class.java)
+        apiRoutes["/repos/acme/widgets/pulls/7"] = { reply(it, 429, "{}", mapOf("Retry-After" to "45")) }
+        assertThat((client().pullRequestState(token, "acme", "widgets", 7) as GitHubResult.Transient).retryAfterSeconds).isEqualTo(45)
+        apiRoutes["/repos/acme/widgets/pulls/7"] = { reply(it, 200, "not json") }
+        assertThat(client().pullRequestState(token, "acme", "widgets", 7)).isInstanceOf(GitHubResult.Transient::class.java)
+    }
+
+    private fun decision(value: String) =
+        """{"data":{"repository":{"pullRequest":{"reviewDecision":$value}}}}"""
+
+    @Test
+    fun `reviewDecision parses every value and null and posts the query to the graphql endpoint only`() {
+        var posted: String? = null
+        apiRoutes["/graphql"] = { exchange ->
+            posted = String(exchange.requestBody.readAllBytes())
+            reply(exchange, 200, decision("\"REVIEW_REQUIRED\""))
+        }
+        assertThat((client().reviewDecision(token, "acme", "widgets", 7) as GitHubResult.Ok).value).isEqualTo("REVIEW_REQUIRED")
+        assertThat(posted).contains("reviewDecision", "\"owner\":\"acme\"", "\"repo\":\"widgets\"", "\"number\":7")
+
+        listOf("APPROVED", "CHANGES_REQUESTED").forEach { value ->
+            apiRoutes["/graphql"] = { reply(it, 200, decision("\"$value\"")) }
+            assertThat((client().reviewDecision(token, "acme", "widgets", 7) as GitHubResult.Ok).value).isEqualTo(value)
+        }
+        apiRoutes["/graphql"] = { reply(it, 200, decision("null")) }
+        assertThat((client().reviewDecision(token, "acme", "widgets", 7) as GitHubResult.Ok).value).isNull()
+
+        assertThat(apiRequests.map { it.path }.distinct()).containsExactly("/graphql")
+        assertThat(apiRequests.map { it.authorization }.distinct()).containsExactly("Bearer secret-token")
+        assertThat(otherRequests).isEmpty()
+    }
+
+    @Test
+    fun `a GraphQL error is never read as no review required`() {
+        apiRoutes["/graphql"] = { reply(it, 200, """{"data":null,"errors":[{"type":"FORBIDDEN","message":"Resource not accessible"}]}""") }
+        assertThat(client().reviewDecision(token, "acme", "widgets", 7)).isInstanceOf(GitHubResult.Refused::class.java)
+
+        apiRoutes["/graphql"] = { reply(it, 200, """{"errors":[{"type":"INSUFFICIENT_SCOPES"}]}""") }
+        assertThat(client().reviewDecision(token, "acme", "widgets", 7)).isInstanceOf(GitHubResult.Refused::class.java)
+
+        apiRoutes["/graphql"] = { reply(it, 200, """{"errors":[{"type":"NOT_FOUND"}]}""") }
+        assertThat(client().reviewDecision(token, "acme", "widgets", 7)).isInstanceOf(GitHubResult.Refused::class.java)
+
+        apiRoutes["/graphql"] = { reply(it, 200, """{"errors":[{"type":"SOMETHING_ELSE"}]}""") }
+        assertThat(client().reviewDecision(token, "acme", "widgets", 7)).isInstanceOf(GitHubResult.Transient::class.java)
+
+        apiRoutes["/graphql"] = { reply(it, 200, "not json") }
+        assertThat(client().reviewDecision(token, "acme", "widgets", 7)).isInstanceOf(GitHubResult.Transient::class.java)
+
+        apiRoutes["/graphql"] = { reply(it, 200, """{"data":{"repository":null}}""") }
+        assertThat(client().reviewDecision(token, "acme", "widgets", 7)).isInstanceOf(GitHubResult.Transient::class.java)
+    }
+
+    @Test
+    fun `reviewDecision classifies HTTP failures and rate limits like any GitHub call`() {
+        apiRoutes["/graphql"] = { reply(it, 429, "{}", mapOf("Retry-After" to "30")) }
+        assertThat((client().reviewDecision(token, "acme", "widgets", 7) as GitHubResult.Transient).retryAfterSeconds).isEqualTo(30)
+
+        val reset = System.currentTimeMillis() / 1000 + 120
+        apiRoutes["/graphql"] = {
+            reply(it, 403, """{"message":"API rate limit exceeded"}""", mapOf("x-ratelimit-remaining" to "0", "x-ratelimit-reset" to reset.toString()))
+        }
+        assertThat((client().reviewDecision(token, "acme", "widgets", 7) as GitHubResult.Transient).retryAfterSeconds).isBetween(100, 125)
+
+        apiRoutes["/graphql"] = { reply(it, 502, "{}") }
+        assertThat(client().reviewDecision(token, "acme", "widgets", 7)).isInstanceOf(GitHubResult.Transient::class.java)
+
+        apiRoutes["/graphql"] = { reply(it, 401, """{"message":"Bad credentials"}""") }
+        assertThat((client().reviewDecision(token, "acme", "widgets", 7) as GitHubResult.Refused).code).isEqualTo(401)
+    }
+
+    @Test
+    fun `the GraphQL endpoint is derived from the REST base URL`() {
+        assertThat(graphqlUri("https://api.github.com").toString()).isEqualTo("https://api.github.com/graphql")
+        assertThat(graphqlUri("https://api.github.com/").toString()).isEqualTo("https://api.github.com/graphql")
+        assertThat(graphqlUri("https://ghe.example.com/api/v3").toString()).isEqualTo("https://ghe.example.com/api/graphql")
+        assertThat(graphqlUri("https://ghe.example.com/api/v3/").toString()).isEqualTo("https://ghe.example.com/api/graphql")
+        assertThat(graphqlUri("http://127.0.0.1:8080").toString()).isEqualTo("http://127.0.0.1:8080/graphql")
+    }
 }

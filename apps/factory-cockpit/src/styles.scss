@@ -195,6 +195,10 @@ agentos-shell {
     --tone: var(--color-warning);
     --tone-text: var(--sf-warning-text);
   }
+  .banner--info {
+    --tone: var(--color-info);
+    --tone-text: var(--sf-secondary);
+  }
 
   /* ─────────── Boutons ───────────
    * The box and the default tones come from the Material overrides (_material.scss), which mirror `.btn-primary` of

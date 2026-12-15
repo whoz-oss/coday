@@ -69,4 +69,9 @@ An absent `factory/workflows` folder is normal and is not reported.
 
 - `coday-ticket-delivery/1.0.0.json`: the default Coday delivery flow, adopted from the registry definition
   `ticket-delivery@2.3.0` (only `workflowType`, `version` and `title` differ). Its code step `github-pr-checks` needs
-  `FACTORY_GITHUB_TOKEN` on the Factory host.
+  the GitHub key assigned to the workstream of the run (Factory Admin page).
+- `coday-ticket-delivery/1.1.0.json`: same flow as 1.0.0 (1.0.0 stays pinned by existing runs and is never edited), plus
+  the merge-conflict replay: when `github-pr-checks` confirms a merge conflict of the pull request with its base branch,
+  the failure is routed by `fail.return` to the architect, who merges the base branch into the work branch (the merge
+  commit is the only commit allowed besides the plan). A missing required approval does not return: the step keeps
+  polling (`waiting_external`).
