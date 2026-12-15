@@ -1409,7 +1409,7 @@ class CapabilityExecutionService(
     ): CapabilityExecution {
         val executionId = currentExecution(scope, namespaceId, workflowId, step.id)?.get("executionId")
         val (label, facts) = when (outcome) {
-            is CapabilityOutcome.CiChecksCompleted -> (if (outcome.passed) "pass" else "fail") to mapOf<String, Any?>(
+            is CapabilityOutcome.CiChecksCompleted -> (if (outcome.passed) "pass" else "fail") to (mapOf<String, Any?>(
                 "verdict" to if (outcome.passed) "passed" else "failed",
                 "prNumber" to outcome.prNumber,
                 "prUrl" to outcome.prUrl,
@@ -1417,9 +1417,10 @@ class CapabilityExecutionService(
                 "branch" to outcome.branch,
                 "checks" to outcome.checks.take(MAX_CI_CHECKS),
                 "failedChecks" to outcome.failedChecks.take(MAX_CI_CHECKS),
-            )
+            ) + ciFailureFacts(outcome) + outcome.pullRequestState)
             is CapabilityOutcome.ExternalPending -> "pending" to (
-                mapOf<String, Any?>("verdict" to "pending", "reason" to outcome.reason, "summary" to outcome.summary) + outcome.facts
+                mapOf<String, Any?>("verdict" to "pending", "reason" to outcome.reason, "summary" to outcome.summary) +
+                    outcome.facts + (outcome.category?.let { mapOf("category" to it) } ?: emptyMap())
                 )
             else -> error("Not a CI checks outcome: ${outcome.javaClass.simpleName}")
         }
@@ -1442,6 +1443,16 @@ class CapabilityExecutionService(
             ),
         )
         return CapabilityExecution(outcome, evidenceId = evidenceId)
+    }
+
+    /** `failureReasons` (`merge_conflict`, `ci_failed`) and the `conflict` references of a failed verdict; empty when passed. */
+    private fun ciFailureFacts(outcome: CapabilityOutcome.CiChecksCompleted): Map<String, Any?> {
+        if (outcome.passed) return emptyMap()
+        val reasons = listOfNotNull(
+            "merge_conflict".takeIf { outcome.conflict != null },
+            "ci_failed".takeIf { outcome.failedChecks.isNotEmpty() },
+        )
+        return mapOf("failureReasons" to reasons) + (outcome.conflict?.let { mapOf("conflict" to it) } ?: emptyMap())
     }
 
     private fun recordHuman(
