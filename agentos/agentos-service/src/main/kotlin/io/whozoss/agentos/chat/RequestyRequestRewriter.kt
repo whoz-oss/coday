@@ -26,7 +26,7 @@ internal fun interface RequestyBodyStep {
 /**
  * Rewrites the outgoing `/chat/completions` request of the OpenAI-compatible transport when it reaches Requesty,
  * by chaining [RequestyBodyStep]s on a single parse of the JSON body ([RequestyPromptCache.step] for the explicit
- * cache markers, [RequestyToolTags] for the tool tags).
+ * cache markers, [RequestyMetadata] for the case id and tool metadata).
  *
  * The transport is the OkHttp one of the OpenAI SDK behind Spring AI 2, so [okHttpInterceptor] covers blocking and
  * streaming calls alike. [ChatModelFactory] installs it when the base URL is the Requesty router, with the steps
