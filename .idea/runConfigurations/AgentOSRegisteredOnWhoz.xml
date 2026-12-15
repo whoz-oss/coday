@@ -5,8 +5,9 @@
       <env name="PLUGINS_DIR" value="./plugins" />
       <env name="SERVER_PORT" value="8125" />
       <env name="AGENTOS_PROMPT_SCHEDULER_ENABLED" value="false" />
+      <env name="AGENTOS_PROMPT_SCHEDULER_WINDOWS" value="" />
     </envs>
-    <module name="agentos-service.main" />
+    <module name="agentos-service_main" />
     <option name="SPRING_BOOT_MAIN_CLASS" value="io.whozoss.agentos.AgentOSApplication" />
     <option name="WORKING_DIRECTORY" value="file://agentos" />
     <method v="2">

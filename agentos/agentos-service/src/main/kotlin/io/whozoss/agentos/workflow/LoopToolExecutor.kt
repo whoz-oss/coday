@@ -55,6 +55,11 @@ class LoopToolExecutor(
 
     @EventListener(ApplicationReadyEvent::class)
     fun start() {
+        logger.info {
+            "[LoopToolExecutor] Starting ${properties.workerCount} worker(s) (batchSize=${properties.batchSize}, " +
+                "leaseMs=${properties.leaseMs}, executionTimeoutMs=${properties.executionTimeoutMs}, " +
+                "withinExecutionWindow=${executionWindowService.isWithinExecutionWindow()})"
+        }
         val slots = Semaphore(properties.workerCount)
         val work = Channel<ClaimedLoopToolRequest>(properties.workerCount)
         scope.launch { poll(slots, work) }
@@ -79,6 +84,8 @@ class LoopToolExecutor(
 
     private suspend fun poll(slots: Semaphore, work: Channel<ClaimedLoopToolRequest>) {
         var errors = 0
+        // Logged on transitions only, so a closed window shows once instead of on every poll.
+        var lastInWindow: Boolean? = null
         try {
             while (currentCoroutineContext().isActive) {
                 // Reserve worker capacity before claiming so no lease expires waiting behind a long tool call.
@@ -88,11 +95,30 @@ class LoopToolExecutor(
                 var pauseMs = 0L
                 try {
                     // Capacity may have become available after the window closed. Gate claims, not in-flight work.
-                    if (!executionWindowService.isWithinExecutionWindow()) {
+                    val inWindow = executionWindowService.isWithinExecutionWindow()
+                    if (inWindow != lastInWindow) {
+                        if (inWindow) {
+                            logger.info { "[LoopToolExecutor] Inside the execution window: claiming loop tool requests" }
+                        } else {
+                            logger.warn {
+                                "[LoopToolExecutor] Outside the execution window (agentos.prompt.scheduler.windows): " +
+                                    "loop tool requests stay pending, and the AgentLoop runs waiting for them stay blocked, " +
+                                    "until the window opens"
+                            }
+                        }
+                        lastInWindow = inWindow
+                    }
+                    if (!inWindow) {
                         pauseMs = schedulerProperties.pausedPollDelayMs
                     } else {
                         reserved += reserveMoreSlots(slots, alreadyReserved = reserved)
                         val batch = loopToolRequestRepository.claimBatch(properties.leaseMs, reserved)
+                        if (batch.isNotEmpty()) {
+                            logger.info {
+                                "[LoopToolExecutor] Claimed ${batch.size} loop tool request(s): " +
+                                    batch.joinToString { "${it.event.toolName}#${it.event.id} (case ${it.event.caseId})" }
+                            }
+                        }
                         for (claim in batch) {
                             work.send(claim)
                             submitted++
@@ -124,6 +150,10 @@ class LoopToolExecutor(
 
     private suspend fun process(claim: ClaimedLoopToolRequest) {
         if (claim.executionStarted) {
+            logger.warn {
+                "[LoopToolExecutor] Request ${claim.event.id} (${claim.event.toolName}) was reclaimed after it started: " +
+                    "its outcome is unknown, it is not replayed"
+            }
             loopToolRequestRepository.complete(claim, LoopToolRequestRepository.uncertainResult())
         } else {
             executeWithinLease(claim)
@@ -158,10 +188,21 @@ class LoopToolExecutor(
             }
         if (result == null) {
             execution.cancel()
+            logger.warn {
+                "[LoopToolExecutor] Request ${claim.event.id} (${claim.event.toolName}, case ${claim.event.caseId}) " +
+                    "timed out after ${properties.executionTimeoutMs} ms"
+            }
             // The result is durable now; the worker still owns its slot until invocation actually returns.
             loopToolRequestRepository.markTimedOut(claim, properties.executionTimeoutMs, elapsed.inWholeMilliseconds)
+                ?: logger.warn { "[LoopToolExecutor] Lost the lease of request ${claim.event.id}: its timeout was not recorded" }
         } else {
+            logger.info {
+                "[LoopToolExecutor] Request ${claim.event.id} (${claim.event.toolName}, case ${claim.event.caseId}) " +
+                    "finished in ${elapsed.inWholeMilliseconds} ms: success=${result.success}" +
+                    (result.errorType?.let { ", errorType=$it" } ?: "")
+            }
             loopToolRequestRepository.complete(claim, result, elapsed.inWholeMilliseconds)
+                ?: logger.warn { "[LoopToolExecutor] Lost the lease of request ${claim.event.id}: its result was not recorded" }
         }
     }
 
@@ -175,6 +216,7 @@ class LoopToolExecutor(
     /** Throws [ToolCallRefused] whenever the call cannot run: the caller then reports its result as is. */
     private suspend fun executeResolvedTool(claim: ClaimedLoopToolRequest): ToolExecutionResult {
         val request = claim.event
+        logger.debug { "[LoopToolExecutor] Resolving '${request.toolName}' for request ${request.id} (agent ${claim.agentName})" }
         val case = caseRepository.findById(request.caseId)
             ?.takeIf { it.status == CaseStatus.RUNNING && it.namespaceId == request.namespaceId }
             ?: toolError("The case is no longer running.")
@@ -214,7 +256,10 @@ class LoopToolExecutor(
     /** Stops [executeResolvedTool] with an error result, like a failed `require` stops its caller. */
     private class ToolCallRefused(val result: ToolExecutionResult) : RuntimeException(null, null, false, false)
 
-    private fun toolError(message: String): Nothing = throw ToolCallRefused(ToolExecutionResult.error(message))
+    private fun toolError(message: String): Nothing {
+        logger.warn { "[LoopToolExecutor] Tool call refused: $message" }
+        throw ToolCallRefused(ToolExecutionResult.error(message))
+    }
 
     @Suppress("NOTHING_TO_INLINE")
     private inline fun toolErrorIf(condition: Boolean, message: () -> String) {

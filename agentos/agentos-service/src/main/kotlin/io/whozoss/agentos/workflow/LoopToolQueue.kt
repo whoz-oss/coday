@@ -13,6 +13,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import mu.KLogging
 import org.springframework.stereotype.Service
+import kotlin.time.TimeSource
 
 @Service
 class LoopToolQueue(
@@ -49,18 +50,41 @@ class LoopToolQueue(
             }
         }
 
+        val started = TimeSource.Monotonic.markNow()
         try {
             val userId = checkNotNull(context.triggerUser).id
             val enqueued = loopToolRequestRepository.enqueue(calls, userId, context.agentId, context.agentName)
             check(enqueued.size == calls.size) { "The case is no longer running." }
+            logger.info {
+                "[LoopToolQueue] Enqueued ${calls.size} call(s) for case ${context.caseId} (agent ${context.agentName}): " +
+                    calls.joinToString { "${it.toolName}#${it.id}" }
+            }
             val savedById = enqueued.associateBy { it.id }
             calls.forEach { context.publishEvent(savedById.getValue(it.id)) }
+            var nextWarnAt = WAIT_WARN_INTERVAL_MS
             while (pending.isNotEmpty() && shouldContinue()) {
                 loopToolRequestRepository.responses(pending.values).forEach(::receive)
+                val waitedMs = started.elapsedNow().inWholeMilliseconds
+                if (pending.isNotEmpty() && waitedMs >= nextWarnAt) {
+                    // No deadline on this side: say so periodically, a run with no worker would otherwise wait silently.
+                    logger.warn {
+                        "[LoopToolQueue] Case ${context.caseId} still waiting after ${waitedMs / 1000}s for " +
+                            "${pending.size}/${calls.size} call(s): ${pending.values.joinToString { "${it.toolName}#${it.id}" }}. " +
+                            "Check that loop tool workers are enabled (agentos.loop.tools.worker-enabled) and that the " +
+                            "execution window (agentos.prompt.scheduler.windows) is open."
+                    }
+                    nextWarnAt += WAIT_WARN_INTERVAL_MS
+                }
                 if (pending.isNotEmpty()) delay(properties.resultPollDelayMs)
+            }
+            logger.info {
+                "[LoopToolQueue] Case ${context.caseId}: ${results.size}/${calls.size} result(s) after " +
+                    "${started.elapsedNow().inWholeMilliseconds} ms" +
+                    (if (pending.isNotEmpty()) ", interrupted with ${pending.size} pending" else "")
             }
         } finally {
             if (pending.isNotEmpty()) {
+                logger.info { "[LoopToolQueue] Cancelling ${pending.size} pending call(s) of case ${context.caseId}" }
                 withContext(NonCancellable) {
                     coRunCatching {
                         loopToolRequestRepository.cancel(pending.values.toList()).forEach(::receive)
@@ -82,5 +106,8 @@ class LoopToolQueue(
             structuredOutput = structuredOutput,
         )
 
-    companion object : KLogging()
+    companion object : KLogging() {
+        /** How often a run still waiting for its calls says so. */
+        private const val WAIT_WARN_INTERVAL_MS = 30_000L
+    }
 }
