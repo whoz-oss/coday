@@ -89,6 +89,11 @@ h1 {
 }
 
 /* Bas de page */
+.timeline-note {
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+
 .bottom {
   display: grid;
   grid-template-columns: 380px minmax(0, 1fr);

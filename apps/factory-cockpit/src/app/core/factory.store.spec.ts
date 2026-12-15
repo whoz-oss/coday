@@ -1,7 +1,8 @@
 import { provideHttpClient } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { TestBed } from '@angular/core/testing'
-import { FactoryStore } from './factory.store'
+import { FactoryStore, SHOW_DESTROYED_STORAGE_KEY } from './factory.store'
+import { UsageSummary, WorkflowUsage } from './models'
 import { EVENT_SOURCE_FACTORY } from './sse.service'
 
 type Listener = (event: MessageEvent) => void
@@ -76,11 +77,25 @@ function snapshotFor(workflowId: string, namespaceId: string, title: string, sta
   }
 }
 
+const USAGE_SUMMARY_URL = '/api/factory/usage/summary'
+
+/** One workflow of a usage summary: figures plus the status/lifecycle the freeze rule reads. */
+interface UsageEntry {
+  id: string
+  cost?: number
+  unknownCostCount?: number
+  totalTokens?: number
+  status?: string
+  lifecycle?: 'active' | 'removed'
+  /** Listed in the states and in `unavailableWorkflowIds` but absent from `byWorkflow`. */
+  unavailable?: boolean
+}
+
 describe('FactoryStore', () => {
   let store: FactoryStore
   let http: HttpTestingController
 
-  beforeEach(() => {
+  function setupStore(): void {
     FakeEventSource.instances = []
     localStorage.clear()
     TestBed.configureTestingModule({
@@ -95,13 +110,119 @@ describe('FactoryStore', () => {
     })
     store = TestBed.inject(FactoryStore)
     http = TestBed.inject(HttpTestingController)
-  })
+  }
+
+  beforeEach(setupStore)
 
   afterEach(() => http.verify({ ignoreCancelled: true }))
+
+  function flushEmptyHumanWaits(id: string): void {
+    http.expectOne((r) => r.url.endsWith(`/${id}/human-waits`)).flush({ data: { waits: [], unreadableCaseIds: [] } })
+  }
 
   function flushNamespaces(items: unknown = []): void {
     http.expectOne((r) => r.url === '/api/agentos/api/namespaces').flush({ data: items })
   }
+
+  /** Answers the one open usage-summary request of `namespaceId` with the given per-workflow entries. */
+  function flushUsageSummary(namespaceId: string, entries: UsageEntry[] = []): void {
+    const byWorkflow: Record<string, WorkflowUsage> = {}
+    const workflowStates: UsageSummary['workflowStates'] = {}
+    const unavailableWorkflowIds: string[] = []
+    const total = { cost: 0, unknownCostCount: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0 }
+    for (const entry of entries) {
+      const status = entry.status ?? 'running'
+      const lifecycle = entry.lifecycle ?? 'active'
+      workflowStates[entry.id] = { status, lifecycle }
+      if (entry.unavailable) {
+        unavailableWorkflowIds.push(entry.id)
+        continue
+      }
+      const usage: WorkflowUsage = {
+        cost: entry.cost ?? 0,
+        unknownCostCount: entry.unknownCostCount ?? 0,
+        totalTokens: entry.totalTokens ?? 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        removed: lifecycle === 'removed',
+        status,
+      }
+      byWorkflow[entry.id] = usage
+      total.cost += usage.cost
+      total.unknownCostCount += usage.unknownCostCount
+      total.totalTokens += usage.totalTokens
+    }
+    const summary: UsageSummary = {
+      namespaceId,
+      observedAt: '2026-09-30T16:02:00.000Z',
+      total,
+      byWorkflow,
+      unavailableWorkflowIds,
+      workflowStates,
+    }
+    http
+      .expectOne((r) => r.url === USAGE_SUMMARY_URL && r.params.get('namespaceId') === namespaceId)
+      .flush({ data: summary })
+  }
+
+  describe('remembered Destroyed toggle', () => {
+    function freshStore(): { store: FactoryStore; http: HttpTestingController } {
+      http.match(() => true)
+      TestBed.resetTestingModule()
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          {
+            provide: EVENT_SOURCE_FACTORY,
+            useValue: (url: string) => new FakeEventSource(url) as unknown as EventSource,
+          },
+        ],
+      })
+      return { store: TestBed.inject(FactoryStore), http: TestBed.inject(HttpTestingController) }
+    }
+
+    it('defaults to false and restores only true', () => {
+      expect(store.showDestroyed()).toBe(false)
+      localStorage.setItem(SHOW_DESTROYED_STORAGE_KEY, 'true')
+      const enabled = freshStore()
+      expect(enabled.store.showDestroyed()).toBe(true)
+      enabled.http.match(() => true)
+      localStorage.setItem(SHOW_DESTROYED_STORAGE_KEY, 'false')
+      const disabled = freshStore()
+      expect(disabled.store.showDestroyed()).toBe(false)
+      disabled.http.match(() => true)
+    })
+
+    it('remembers and forgets changes', () => {
+      store.setShowDestroyed(true)
+      expect(store.showDestroyed()).toBe(true)
+      expect(localStorage.getItem(SHOW_DESTROYED_STORAGE_KEY)).toBe('true')
+      store.setShowDestroyed(false)
+      expect(store.showDestroyed()).toBe(false)
+      expect(localStorage.getItem(SHOW_DESTROYED_STORAGE_KEY)).toBeNull()
+      http.match(() => true)
+    })
+
+    it('keeps working when storage throws', () => {
+      const get = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+      const set = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+      try {
+        const fresh = freshStore()
+        expect(fresh.store.showDestroyed()).toBe(false)
+        expect(() => fresh.store.setShowDestroyed(true)).not.toThrow()
+        expect(fresh.store.showDestroyed()).toBe(true)
+        fresh.http.match(() => true)
+      } finally {
+        get.mockRestore()
+        set.mockRestore()
+      }
+    })
+  })
 
   describe('remembered workstream', () => {
     const STORAGE_KEY = 'factory-cockpit.selected-namespace'
@@ -182,11 +303,25 @@ describe('FactoryStore', () => {
       // The restore is skipped: the detail request survives, nothing is selected, the stored value is kept.
       expect(detail.cancelled).toBe(false)
       expect(fresh.store.selectedNamespaceId()).toBeNull()
+      expect(fresh.store.costScopeNamespaceId()).toBe('ns-b')
+      expect(fresh.store.costScopeLabel()).toBe('Beta')
       expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
       expect(FakeEventSource.instances).toHaveLength(0)
 
       detail.flush({ data: snapshotFor('wf-deep', 'ns-b', 'Deep link') })
       expect(fresh.store.session('wf-deep')?.id).toBe('wf-deep')
+      fresh.http.match(() => true)
+    })
+
+    it('switches an explicit selection to the deep-linked namespace without remembering it', () => {
+      const fresh = freshStore()
+      fresh.store.selectNamespace('ns-a', { remember: true })
+      answerNamespaces(fresh.http)
+      fresh.store.selectSession('wf-deep', 'ns-b')
+      expect(fresh.store.selectedNamespaceId()).toBe('ns-b')
+      expect(fresh.store.costScopeNamespaceId()).toBe('ns-b')
+      expect(fresh.store.costScopeLabel()).toBe('Beta')
+      expect(localStorage.getItem(STORAGE_KEY)).toBe('ns-a')
       fresh.http.match(() => true)
     })
 
@@ -325,7 +460,7 @@ describe('FactoryStore', () => {
     })
   })
 
-  it('loads all accessible namespaces by default without opening multiple SSE connections', () => {
+  it('loads all accessible namespaces by default over one shared SSE connection and one summary each', () => {
     flushNamespaces([
       { namespaceId: 'ns-a', name: 'Alpha' },
       { namespaceId: 'ns-b', name: 'Beta' },
@@ -335,7 +470,11 @@ describe('FactoryStore', () => {
     expect(new Set(requests.map((r) => r.request.params.get('namespaceId')))).toEqual(new Set(['ns-a', 'ns-b']))
     requests.forEach((r) => r.flush({ data: { items: [] } }))
     expect(store.selectedNamespaceId()).toBeNull()
-    expect(FakeEventSource.instances).toHaveLength(0)
+    // All mode opens ONE stream carrying every mapped namespace, not one per namespace.
+    expect(FakeEventSource.instances).toHaveLength(1)
+    expect(FakeEventSource.instances[0]?.url).toBe('/api/factory/workflows/stream?namespaceId=ns-a&namespaceId=ns-b')
+    flushUsageSummary('ns-a')
+    flushUsageSummary('ns-b')
   })
 
   it('cancels the previous namespace requests and ignores late responses', () => {
@@ -344,18 +483,30 @@ describe('FactoryStore', () => {
       { namespaceId: 'ns-b', name: 'Beta' },
     ])
     http.match((r) => r.url === '/api/factory/workflows').forEach((r) => r.flush({ data: { items: [] } }))
+    flushUsageSummary('ns-a')
+    flushUsageSummary('ns-b')
     store.selectNamespace('ns-a')
     const stale = http.match((r) => r.url === '/api/factory/workflows' && r.params.get('namespaceId') === 'ns-a')
     expect(stale).toHaveLength(2)
+    const alphaSource = FakeEventSource.instances.at(-1)
+    expect(alphaSource?.url).toBe('/api/factory/workflows/stream?namespaceId=ns-a')
+    expect(alphaSource?.closed).toBe(false)
 
     store.selectNamespace('ns-b')
     expect(stale.every((request) => request.cancelled)).toBe(true)
-    expect(FakeEventSource.instances[0]?.closed).toBe(true)
-    expect(FakeEventSource.instances[1]?.url).toContain('namespaceId=ns-b')
+    // The previous concrete source is closed and the live one is the ns-b stream (no fixed indexes: the All-mode
+    // stream and the ns-a stream came before it).
+    expect(alphaSource?.closed).toBe(true)
+    const betaSource = FakeEventSource.instances.at(-1)
+    expect(betaSource).not.toBe(alphaSource)
+    expect(betaSource?.url).toBe('/api/factory/workflows/stream?namespaceId=ns-b')
+    expect(betaSource?.closed).toBe(false)
+    expect(FakeEventSource.instances.filter((source) => !source.closed)).toEqual([betaSource])
 
     const current = http.match((r) => r.url === '/api/factory/workflows' && r.params.get('namespaceId') === 'ns-b')
     current.find((r) => r.request.params.get('state') === 'active')?.flush({ data: { items: [] } })
     current.find((r) => r.request.params.get('state') === 'removed')?.flush({ data: { items: [] } })
+    flushUsageSummary('ns-b')
     expect(store.selectedNamespaceId()).toBe('ns-b')
     expect(store.runs()).toEqual([])
   })
@@ -366,6 +517,7 @@ describe('FactoryStore', () => {
     const requests = http.match((r) => r.url === '/api/factory/workflows' && !r.params.has('unused'))
     requests.find((r) => r.request.params.get('state') === 'active')?.flush({ data: { items: [] } })
     requests.find((r) => r.request.params.get('state') === 'removed')?.flush({ data: { items: [] } })
+    flushUsageSummary('ns-a')
     expect(store.workstreamMappingMissing()).toBe(false)
 
     store.selectNamespace(null)
@@ -380,12 +532,24 @@ describe('FactoryStore', () => {
     for (const request of missing.slice(1)) if (!request.cancelled) request.flush({ data: { items: [] } })
   })
 
-  function flushInitialWorkflows(items: unknown[] = [], removed: unknown[] = [], namespaces: unknown = []): void {
+  /**
+   * Selects a namespace when none is, answers the namespaces, the active/removed lists and, for the namespace this
+   * call selected, its usage summary (`usage` entries, none by default: every run is then unavailable). Pass
+   * `'manual'` when the test answers the summary itself. A later call on an already selected namespace issues no
+   * summary request, so none is answered.
+   */
+  function flushInitialWorkflows(
+    items: unknown[] = [],
+    removed: unknown[] = [],
+    namespaces: unknown = [],
+    usage: UsageEntry[] | 'manual' = []
+  ): void {
     const pendingNamespaces = http.match((r) => r.url === '/api/agentos/api/namespaces')
     const firstNamespace = items
       .map((item) => (item as { namespaceId?: string } | null)?.namespaceId)
       .find((value): value is string => typeof value === 'string' && value.length > 0)
-    if (!store.selectedNamespaceId()) store.selectNamespace(firstNamespace ?? 'ns-1')
+    const selectsNamespace = !store.selectedNamespaceId()
+    if (selectsNamespace) store.selectNamespace(firstNamespace ?? 'ns-1')
     for (const request of pendingNamespaces) request.flush({ data: namespaces })
     const activeRequest = http.expectOne(
       (r) => r.url === '/api/factory/workflows' && r.params.get('state') === 'active'
@@ -395,12 +559,16 @@ describe('FactoryStore', () => {
     )
     activeRequest.flush({ data: { namespaceId: store.selectedNamespaceId(), state: 'active', items } })
     removedRequest.flush({ data: { namespaceId: store.selectedNamespaceId(), state: 'removed', items: removed } })
+    const namespaceId = store.selectedNamespaceId()
+    if (selectsNamespace && namespaceId && usage !== 'manual') flushUsageSummary(namespaceId, usage)
   }
 
   function ensureNamespaceSelected(namespaceId = 'ns-1'): void {
     const pendingNamespaces = http.match((r) => r.url === '/api/agentos/api/namespaces')
-    if (!store.selectedNamespaceId()) store.selectNamespace(namespaceId)
+    const selectsNamespace = !store.selectedNamespaceId()
+    if (selectsNamespace) store.selectNamespace(namespaceId)
     for (const request of pendingNamespaces) request.flush({ data: [{ namespaceId, name: namespaceId }] })
+    if (selectsNamespace) flushUsageSummary(namespaceId)
   }
 
   function flushEnrichment(
@@ -410,26 +578,41 @@ describe('FactoryStore', () => {
     actions: unknown = { allowedActions: [], blockers: [] }
   ): void {
     store.selectSession('wf-1')
-    http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
-    http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { workflowId: 'wf-1', items: [] } })
-    http.expectOne((r) => r.url.endsWith('/wf-1/metrics')).flush({ data: metrics })
-    http.expectOne((r) => r.url.endsWith('/wf-1/interactions')).flush({ data: interactions })
-    http.expectOne((r) => r.url.endsWith('/wf-1/attempts')).flush(attempts as unknown as any)
-    http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: actions })
-    http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
+    const flushBatch = (): boolean => {
+      http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
+      http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { workflowId: 'wf-1', items: [] } })
+      const metricsRequest = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+      metricsRequest.flush({ data: metrics })
+      http.expectOne((r) => r.url.endsWith('/wf-1/interactions')).flush({ data: interactions })
+      http.expectOne((r) => r.url.endsWith('/wf-1/attempts')).flush(attempts as unknown as any)
+      http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: actions })
+      http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
+      const detail = metricsRequest.request.params.has('includeCaseCosts')
+      if (detail) flushEmptyHumanWaits('wf-1')
+      return detail
+    }
+    if (!flushBatch()) expect(flushBatch()).toBe(true)
   }
 
   /** Flush the 7 enrichment requests issued for an arbitrary active run. */
   function flushRunEnrichment(wfId: string, select = true): void {
     ensureNamespaceSelected()
     if (select) store.selectSession(wfId)
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/timing`)).flush({ data: { workflowId: wfId, startedAt } })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/evidence`)).flush({ data: { workflowId: wfId, items: [] } })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/metrics`)).flush({ data: { workflowId: wfId } })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/interactions`)).flush({ data: { workflowId: wfId, items: [] } })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/attempts`)).flush({ data: [] })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/actions`)).flush({ data: { allowedActions: [], blockers: [] } })
-    http.expectOne((r) => r.url.endsWith(`/${wfId}/agent-questions`)).flush({ data: [] })
+    const flushBatch = (): boolean => {
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/timing`)).flush({ data: { workflowId: wfId, startedAt } })
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/evidence`)).flush({ data: { workflowId: wfId, items: [] } })
+      const metrics = http.expectOne((r) => r.url.endsWith(`/${wfId}/metrics`))
+      metrics.flush({ data: { workflowId: wfId } })
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/interactions`)).flush({ data: { workflowId: wfId, items: [] } })
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/attempts`)).flush({ data: [] })
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/actions`)).flush({ data: { allowedActions: [], blockers: [] } })
+      http.expectOne((r) => r.url.endsWith(`/${wfId}/agent-questions`)).flush({ data: [] })
+      const detail = metrics.request.params.has('includeCaseCosts')
+      if (detail) flushEmptyHumanWaits(wfId)
+      return detail
+    }
+    const detail = flushBatch()
+    if (select && !detail) expect(flushBatch()).toBe(true)
   }
 
   describe('stable dashboard refresh (#1705)', () => {
@@ -472,6 +655,21 @@ describe('FactoryStore', () => {
       ])
       overview(items)
       for (const item of items) enrich((item as { workflowId: string }).workflowId)
+      // The summary is the only cost source: every run starts with the known figures 2.5 / 2 unknown / 321 tokens,
+      // and no later metrics or list refresh can move them (only a summary reload can).
+      for (const namespaceId of ['ns-1', 'ns-2']) {
+        flushUsageSummary(
+          namespaceId,
+          items
+            .filter((item) => (item as { namespaceId: string }).namespaceId === namespaceId)
+            .map((item) => knownUsage(item))
+        )
+      }
+    }
+
+    function knownUsage(item: unknown): UsageEntry {
+      const { workflowId, projection } = item as { workflowId: string; projection: { status: string } }
+      return { id: workflowId, cost: 2.5, unknownCostCount: 2, totalTokens: 321, status: projection.status }
     }
 
     it.each(['overview-first', 'enrichment-first'])(
@@ -481,7 +679,7 @@ describe('FactoryStore', () => {
         const runs = store.runs()
         const groups = store.workstreams()
         const costs = store.costs()
-        expect(costs.totalUsd).toBe(2.5)
+        expect(costs.costUsd).toBe(2.5)
         expect(costs.unknownCostCount).toBe(2)
 
         store.refresh()
@@ -499,24 +697,54 @@ describe('FactoryStore', () => {
     )
 
     it.each(['overview-first', 'enrichment-first'])(
-      'merges a changed projection and independent metrics in %s order',
+      'merges a changed projection but keeps the frozen cost against independent metrics in %s order',
       (order) => {
         start()
+        const costs = store.costs()
         const changed = { ...snapshot, revision: 3, projection: { ...snapshot.projection, title: 'Fresh title' } }
         store.refresh()
         const list = (): void => overview([changed])
         const details = (): void => enrich('wf-1', { realCost: { cost: 4, unknownCostCount: 0, totalTokens: 400 } })
         for (const respond of order === 'overview-first' ? [list, details] : [details, list]) {
           respond()
-          expect(store.costs().totalUsd).toBeGreaterThan(0)
+          expect(store.costs().costUsd).toBeGreaterThan(0)
         }
         expect(store.runs()[0]?.title).toBe('Fresh title')
         expect(store.runs()[0]?.run?.workflow).toBe('Fresh title')
-        expect(store.costs().totalUsd).toBe(4)
-        expect(store.costs().unknownCostCount).toBe(0)
-        expect(store.runs()[0]?.tokens).toBe(400)
+        // Metrics-only changes cannot move the aggregate: cost, unknown count and tokens stay the summary's.
+        expect(store.costs()).toBe(costs)
+        expect(store.costs().costUsd).toBe(2.5)
+        expect(store.costs().unknownCostCount).toBe(2)
+        expect(store.runs()[0]?.costUsd).toBe(2.5)
+        expect(store.runs()[0]?.tokens).toBe(321)
       }
     )
+
+    it('changes the aggregate only through a summary reload after a run finished', () => {
+      jest.useFakeTimers({ now: Date.parse('2026-09-30T16:02:00.000Z') })
+      try {
+        start()
+        const runs = store.runs()
+        expect(store.costs().costUsd).toBe(2.5)
+
+        FakeEventSource.instances
+          .at(-1)!
+          .emit('workflow-run-finished', JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1', status: 'completed' }))
+        // Nothing moves before the debounce elapses, and no request is issued meanwhile.
+        jest.advanceTimersByTime(1999)
+        http.expectNone((r) => r.url === USAGE_SUMMARY_URL)
+        expect(store.costs().costUsd).toBe(2.5)
+
+        jest.advanceTimersByTime(1)
+        flushUsageSummary('ns-1', [{ id: 'wf-1', cost: 4, totalTokens: 400, status: 'completed' }])
+        expect(store.costs().costUsd).toBe(4)
+        expect(store.costs().unknownCostCount).toBe(0)
+        expect(store.runs()[0]).not.toBe(runs[0])
+        expect(store.runs()[0]?.tokens).toBe(400)
+      } finally {
+        jest.useRealTimers()
+      }
+    })
 
     it('changes only the affected card and group for overview and enrichment updates', () => {
       const second = snapshotFor('wf-2', 'ns-1', 'Second')
@@ -539,15 +767,17 @@ describe('FactoryStore', () => {
       const afterOverview = store.runs()
       enrich('wf-1', { realCost: { cost: 0, unknownCostCount: 0, totalTokens: 0 } })
       expect(store.runs()[0]).not.toBe(afterOverview[0])
-      expect(store.runs()[0]?.costUsd).toBe(0)
-      expect(store.runs()[0]?.tokens).toBe(0)
-      expect(store.runs()[0]?.run?.unknownCostCount).toBe(0)
+      // Metrics never move the displayed figures: the summary's frozen values stay on the card.
+      expect(store.runs()[0]?.costUsd).toBe(2.5)
+      expect(store.runs()[0]?.tokens).toBe(321)
+      expect(store.runs()[0]?.run?.unknownCostCount).toBe(2)
       enrich('wf-2')
       enrich('wf-3')
       expect(store.runs()[1]).toBe(runs[1])
       expect(store.runs()[2]).toBe(runs[2])
       expect(store.workstreams()[1]).toBe(groups[1])
-      expect(store.costs().totalUsd).toBe(5)
+      expect(store.costs()).toBe(costs)
+      expect(store.costs().costUsd).toBe(7.5)
     })
 
     it('accepts status, order, additions, removals and destroyed transitions without resetting costs', () => {
@@ -570,7 +800,7 @@ describe('FactoryStore', () => {
       // The fresh failure projection must not clear costs while metrics are pending.
       expect(store.runs()[1]?.costUsd).toBe(2.5)
       expect(store.runs()[1]?.run?.unknownCostCount).toBe(2)
-      expect(store.costs().totalUsd).toBe(5)
+      expect(store.costs().costUsd).toBe(5)
       expect(store.costs().unknownCostCount).toBe(4)
       enrich('wf-1')
       enrich('wf-2')
@@ -581,7 +811,8 @@ describe('FactoryStore', () => {
       enrich('wf-2')
       expect(store.destroyedRuns()[0]?.status).toBe('destroyed')
       expect(store.destroyedRuns()[0]?.costUsd).toBe(2.5)
-      expect(store.costs().totalUsd).toBe(2.5)
+      // Removed runs stay counted in the aggregate (wf-2 + removed wf-1).
+      expect(store.costs().costUsd).toBe(5)
       store.showDestroyed.set(true)
       expect(store.visibleRuns()).toHaveLength(2)
 
@@ -681,9 +912,11 @@ describe('FactoryStore', () => {
       expect(store.runs()[0]).not.toBe(old)
       expect(store.runs()[0]?.namespaceId).toBe('ns-2')
       // Not enriched yet: analytics are unavailable, never a false zero.
-      expect(store.costs().totalUsd).toBeNull()
+      expect(store.costs().costUsd).toBeNull()
       enrich('wf-1', { realCost: { cost: 0, unknownCostCount: 0, totalTokens: 0 } })
-      expect(store.costs().totalUsd).toBe(0)
+      expect(store.costs().costUsd).toBeNull()
+      flushUsageSummary('ns-2', [{ id: 'wf-1', cost: 0, unknownCostCount: 0, totalTokens: 0 }])
+      expect(store.costs().costUsd).toBe(0)
     })
   })
 
@@ -698,9 +931,8 @@ describe('FactoryStore', () => {
     expect(store.activeRuns()).toEqual([])
     expect(store.workstreams()).toEqual([])
     expect(store.costs()).toEqual({
-      active: 0,
-      workflowsUsd: 0,
-      totalUsd: 0,
+      inProgress: 0,
+      costUsd: 0,
       unknownCostCount: 0,
       totalTokens: 0,
       unknownTokenCount: 0,
@@ -734,9 +966,17 @@ describe('FactoryStore', () => {
   it('does not duplicate fetches when selecting a run; other runs only get their bounded overview enrichment', () => {
     flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')])
 
-    // Selecting wf-1 adopts its in-flight overview enrichment: expectOne inside
-    // flushEnrichment proves a single set of requests, and nothing else follows.
-    flushEnrichment()
+    // Only a single overview batch is in flight; the detail read follows it once.
+    store.selectSession('wf-1')
+    const overview = http.match((r) => r.url.includes('/wf-1/'))
+    expect(overview.filter((req) => req.request.url.endsWith('/metrics'))).toHaveLength(1)
+    expect(overview.every((req) => !req.request.params.has('includeCaseCosts'))).toBe(true)
+    expect(overview.some((req) => req.request.url.endsWith('/human-waits'))).toBe(false)
+    overview.forEach((req) => req.flush({ data: [] }))
+    const detail = http.match((r) => r.url.includes('/wf-1/'))
+    expect(detail.filter((req) => req.request.params.get('includeCaseCosts') === 'true')).toHaveLength(1)
+    expect(detail.filter((req) => req.request.url.endsWith('/human-waits'))).toHaveLength(1)
+    detail.forEach((req) => req.flush({ data: [] }))
     http.expectNone((request) => request.url.includes('/wf-1/'))
 
     // wf-2 only owns its single overview enrichment; selecting wf-1 added nothing.
@@ -744,6 +984,134 @@ describe('FactoryStore', () => {
     http.expectNone((request) => request.url.includes('/wf-2/'))
 
     expect(store.session('wf-1')?.id).toBe('wf-1')
+  })
+
+  it.each([true, false])('bounds retries for a terminal run with cached open waits (recovers: %s)', (recovers) => {
+    http.match(() => true)
+    TestBed.resetTestingModule()
+    jest.useFakeTimers()
+    try {
+      setupStore()
+      const terminal = {
+        ...snapshot,
+        createdAt: startedAt,
+        projection: { ...snapshot.projection, status: 'completed', steps: [] },
+      }
+      flushInitialWorkflows([terminal])
+      const isWaits = (r: import('@angular/common/http').HttpRequest<unknown>) => r.url.endsWith('/wf-1/human-waits')
+      const wait = {
+        questionEventId: 'q',
+        caseId: 'case',
+        attemptId: 'a',
+        attemptNumber: 1,
+        stepId: 'plan',
+        agentName: 'Architect',
+        questionType: 'FREE_TEXT',
+        question: 'Choose',
+        startedAt,
+        state: 'waiting',
+      }
+      const flushOtherReads = () =>
+        http.match((r) => r.url.includes('/wf-1/') && !isWaits(r)).forEach((req) => req.flush({ data: [] }))
+      const respond = (waits: (typeof wait)[]) =>
+        http.expectOne(isWaits).flush({ data: { waits, unreadableCaseIds: [] } })
+      flushOtherReads()
+      store.selectSession('wf-1')
+      respond([wait])
+      flushOtherReads()
+      expect(store.session('wf-1')?.status).toBe('succeeded')
+      FakeEventSource.instances.at(-1)?.emit(
+        'workflow-projection-updated',
+        JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1' })
+      )
+      http.expectOne(isWaits).flush({}, { status: 503, statusText: 'Unavailable' })
+      flushOtherReads()
+      http
+        .match((r) => r.url === '/api/factory/workflows')
+        .forEach((req) => req.flush({ data: { items: [terminal] } }))
+      for (let i = 1; i < (recovers ? 2 : 15); i += 1) {
+        jest.advanceTimersByTime(Math.min(2000 * 2 ** (i - 1), 60_000))
+        http.expectOne(isWaits).flush({}, { status: 503, statusText: 'Unavailable' })
+        flushOtherReads()
+        expect(store.session('wf-1')?.humanWaits).toEqual([wait])
+      }
+      if (recovers) {
+        jest.advanceTimersByTime(4000)
+        respond([{ ...wait, state: 'interrupted' }])
+        flushOtherReads()
+        expect(store.session('wf-1')?.humanWaits?.[0]?.state).toBe('interrupted')
+      }
+      jest.advanceTimersByTime(60_000)
+      http.expectNone(isWaits)
+    } finally {
+      store.ngOnDestroy()
+      jest.useRealTimers()
+    }
+  })
+
+  it('keeps and freezes the last known open wait when detail history fails', () => {
+    flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
+    const wait = {
+      questionEventId: 'q',
+      caseId: 'case',
+      attemptId: 'a',
+      attemptNumber: 1,
+      stepId: 'plan',
+      agentName: 'Architect',
+      questionType: 'FREE_TEXT',
+      question: 'Choose',
+      startedAt,
+      state: 'waiting',
+    }
+    const read = (failed: boolean): void => {
+      store.selectSession('wf-1')
+      const request = http.expectOne((r) => r.url.endsWith('/wf-1/human-waits'))
+      if (failed) request.flush({}, { status: 503, statusText: 'Unavailable' })
+      else request.flush({ data: { waits: [wait], unreadableCaseIds: [] } })
+      http.match((r) => r.url.includes('/wf-1/')).forEach((req) => req.flush({ data: [] }))
+    }
+    const block = () =>
+      store
+        .session('wf-1')
+        ?.lanes.flatMap((lane) => lane.blocks)
+        .find((b) => b.waitId === 'q')
+    read(false)
+    expect(block()?.waitUnconfirmed).toBeUndefined()
+    read(true)
+    expect(store.session('wf-1')?.humanWaits).toEqual([wait])
+    expect(block()?.waitUnconfirmed).toBe(true)
+    read(false)
+    expect(block()?.waitUnconfirmed).toBeUndefined()
+  })
+
+  it('retains detail case costs across unflagged metrics and failed detail reads', () => {
+    flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
+    const caseCosts = { 'case-1': { cost: 1.5, unknownCostCount: 1, totalTokens: 10 } }
+    function detailRead(payload: object | null, fail = false): void {
+      store.selectSession('wf-1')
+      const metrics = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+      expect(metrics.request.params.get('includeCaseCosts')).toBe('true')
+      if (fail) metrics.flush({}, { status: 503, statusText: 'Unavailable' })
+      else metrics.flush({ data: { caseCosts: payload } })
+      http.match((r) => r.url.includes('/wf-1/')).forEach((req) => req.flush({ data: [] }))
+    }
+    detailRead(null, true)
+    expect(store.session('wf-1')?.caseCostsByCaseId).toBeNull()
+    detailRead(caseCosts)
+    expect(store.session('wf-1')?.caseCostsByCaseId).toEqual(caseCosts)
+    detailRead(null, true)
+    expect(store.session('wf-1')?.caseCostsByCaseId).toEqual(caseCosts)
+    store.clearSessionSelection('wf-1')
+    store.refresh()
+    flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
+    expect(store.session('wf-1')?.caseCostsByCaseId).toEqual(caseCosts)
+    detailRead(null, true)
+    expect(store.session('wf-1')?.caseCostsByCaseId).toEqual(caseCosts)
+    detailRead(null)
+    expect(store.session('wf-1')?.caseCostsByCaseId).toBeNull()
   })
 
   it('coalesces overview enrichment bursts per workflow with one trailing refresh', () => {
@@ -810,6 +1178,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-2/attempts')).flush({ data: [] })
     http.expectOne((r) => r.url.endsWith('/wf-2/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-2/agent-questions')).flush({ data: [] })
+    flushRunEnrichment('wf-2', false)
     expect(store.session('wf-2')?.id).toBe('wf-2')
   })
 
@@ -1057,6 +1426,7 @@ describe('FactoryStore', () => {
     expect(request.request.params.get('namespaceId')).toBe('ns-deep')
     expect(request.request.headers.get('X-Namespace-Id')).toBe('ns-deep')
     request.flush({ data: snapshotFor('wf-deep', 'ns-deep', 'Deep link') })
+    flushUsageSummary('ns-deep')
     flushRunEnrichment('wf-deep', false)
     flushInitialWorkflows([])
   })
@@ -1081,10 +1451,10 @@ describe('FactoryStore', () => {
   // Real cost aggregation
   // ---------------------------------------------------------------------------
 
-  it('maps blockers and real metrics into the same card summary as detail', () => {
-    flushInitialWorkflows([snapshot])
+  it('maps blockers and the summary figures into the same card summary as detail', () => {
+    flushInitialWorkflows([snapshot], [], [], [{ id: 'wf-1', cost: 2.5, unknownCostCount: 0, totalTokens: 400 }])
     flushEnrichment(
-      { realCost: { cost: 2.5, unknownCostCount: 0, liveTokens: 321 } },
+      { realCost: { cost: 9, unknownCostCount: 0, liveTokens: 321 } },
       { items: [] },
       { data: [] },
       { allowedActions: [], blockers: [{ code: 'STEP_BLOCKED', stepId: 'build', message: 'blocked' }] }
@@ -1092,7 +1462,8 @@ describe('FactoryStore', () => {
     const summary = store.runs()[0]?.run
     expect(summary?.cardState).toBe('blocked')
     expect(summary?.costUsd).toBe(2.5)
-    expect(summary?.tokens).toBeNull()
+    // The tokens are the summary's total; the live tokens of the metrics (321) never stand in for it.
+    expect(summary?.tokens).toBe(400)
   })
 
   it('keeps a prior valid analytics result when the metrics read fails, but replaces it when analytics explicitly reports null', () => {
@@ -1111,6 +1482,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-1/attempts')).flush({ data: [] })
     http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
+    flushEmptyHumanWaits('wf-1')
     expect(store.session('wf-1')?.costUsd).toBe(1.5)
 
     store.refresh()
@@ -1126,42 +1498,30 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-1/attempts')).flush({ data: [] })
     http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
+    flushEmptyHumanWaits('wf-1')
     expect(store.session('wf-1')?.costUsd).toBeNull()
-    expect(store.costs().workflowsUsd).toBeNull()
+    expect(store.costs().costUsd).toBeNull()
   })
 
-  it('keeps a lower-bound dashboard total when one of several runs has unavailable analytics', () => {
-    flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')])
-    // wf-1 reports a known cost (2.5, 0 unknown, 400 tokens); wf-2 reports no analytics (unavailable, never zero).
+  it('keeps a lower-bound dashboard total when a run is absent from the summary', () => {
+    flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')], [], [], [
+      { id: 'wf-1', cost: 2.5, totalTokens: 400 },
+      { id: 'wf-2', unavailable: true },
+    ])
     flushRunEnrichment('wf-1', false)
     flushRunEnrichment('wf-2', false)
-    expect(store.runs().find((run) => run.id === 'wf-1')?.run?.costUsd).toBeNull()
-    store.refreshActiveUsage()
-    http
-      .expectOne((r) => r.url.endsWith('/wf-1/metrics'))
-      .flush({ data: { workflowId: 'wf-1', realCost: { cost: 2.5, unknownCostCount: 0, totalTokens: 400 } } })
-    // refreshActiveUsage also targets wf-2 (running, enriched): answer it as unavailable so no request stays open.
-    http.expectOne((r) => r.url.endsWith('/wf-2/metrics')).flush({ data: { workflowId: 'wf-2' } })
-
-    expect(store.costs()).toMatchObject({
-      workflowsUsd: 2.5,
-      totalUsd: 2.5,
-      unknownCostCount: 1,
-      totalTokens: 400,
-      unknownTokenCount: 1,
-    })
+    expect(store.costs()).toMatchObject({ costUsd: 2.5, unknownCostCount: 1, totalTokens: 400, unknownTokenCount: 1 })
   })
 
   it('treats a zero-case run (cost 0, tokens 0) as a known zero, not an unavailable one', () => {
-    flushInitialWorkflows([snapshot])
+    flushInitialWorkflows([snapshot], [], [], [{ id: 'wf-1', cost: 0, unknownCostCount: 0, totalTokens: 0 }])
     flushEnrichment({
       workflowId: 'wf-1',
       realCost: { cost: 0, unknownCostCount: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0 },
     })
 
     expect(store.costs()).toMatchObject({
-      workflowsUsd: 0,
-      totalUsd: 0,
+      costUsd: 0,
       unknownCostCount: 0,
       totalTokens: 0,
       unknownTokenCount: 0,
@@ -1186,11 +1546,11 @@ describe('FactoryStore', () => {
 
     expect(store.session('wf-1')?.costUsd).toBeNull()
     expect(store.activeRuns()[0]?.run?.costUsd).toBeNull()
-    expect(store.costs()).toMatchObject({ workflowsUsd: null, totalUsd: null, unknownCostCount: null })
+    expect(store.costs()).toMatchObject({ costUsd: null, unknownCostCount: null })
   })
 
   it('keeps the enriched card usage across an overview reload until fresh enrichment lands', () => {
-    flushInitialWorkflows([snapshot])
+    flushInitialWorkflows([snapshot], [], [], [{ id: 'wf-1', cost: 1.5, unknownCostCount: 0, totalTokens: 300 }])
     flushEnrichment({
       workflowId: 'wf-1',
       realCost: { cost: 1.5, unknownCostCount: 0, totalTokens: 300, inputTokens: 200, outputTokens: 100 },
@@ -1206,61 +1566,20 @@ describe('FactoryStore', () => {
     http.match((r) => r.url.includes('/wf-1/')).forEach((r) => r.flush({ data: {} }))
   })
 
-  it('refreshes only the metrics of running runs while a namespace is selected, one pass at a time', () => {
-    flushInitialWorkflows([snapshot])
-    flushRunEnrichment('wf-1', false)
-    expect(store.selectedNamespaceId()).toBe('ns-1')
-    expect(store.runs()[0]?.run?.status).toBe('running')
-
-    store.refreshActiveUsage()
-    // A pass still in flight is never duplicated by the next tick.
-    store.refreshActiveUsage()
-    const request = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
-    expect(request.request.params.get('namespaceId')).toBe('ns-1')
-    http.expectNone((r) => r.url.includes('/wf-1/') && !r.url.endsWith('/metrics'))
-    request.flush({
-      data: {
-        workflowId: 'wf-1',
-        realCost: { cost: 2.5, unknownCostCount: 1, totalTokens: 1200, inputTokens: 800, outputTokens: 400 },
-      },
-    })
-
-    expect(store.runs()[0]?.run?.costUsd).toBe(2.5)
-    expect(store.runs()[0]?.run?.unknownCostCount).toBe(1)
-    expect(store.runs()[0]?.run?.tokens).toBe(1200)
-
-    // Once the pass completed, the next one may start.
-    store.refreshActiveUsage()
-    http.expectOne((r) => r.url.endsWith('/wf-1/metrics')).flush({ data: { workflowId: 'wf-1' } })
+  it('does not periodically refresh metrics when the selected run has no running attempt', () => {
+    jest.useFakeTimers()
+    try {
+      flushInitialWorkflows([snapshot])
+      flushRunEnrichment('wf-1', false)
+      jest.advanceTimersByTime(300_000)
+      http.expectNone((r) => r.url.startsWith('/api/factory/'))
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
-  it('keeps the previous usage when a periodic metrics read fails and never refreshes without a namespace', () => {
-    flushInitialWorkflows([snapshot])
-    flushRunEnrichment('wf-1', false)
-    store.refreshActiveUsage()
-    http
-      .expectOne((r) => r.url.endsWith('/wf-1/metrics'))
-      .flush({
-        data: { workflowId: 'wf-1', realCost: { cost: 2.5, unknownCostCount: 0, totalTokens: 700 } },
-      })
-    expect(store.runs()[0]?.run?.costUsd).toBe(2.5)
-
-    store.refreshActiveUsage()
-    http
-      .expectOne((r) => r.url.endsWith('/wf-1/metrics'))
-      .flush({ error: { code: 'BOOM' } }, { status: 500, statusText: 'Server Error' })
-    // The failed read neither fabricates a zero nor drops the last known usage.
-    expect(store.runs()[0]?.run?.costUsd).toBe(2.5)
-    expect(store.runs()[0]?.run?.tokens).toBe(700)
-
-    store.selectNamespace(null)
-    store.refreshActiveUsage()
-    http.expectNone((r) => r.url.endsWith('/metrics'))
-    http.match((r) => r.url === '/api/factory/workflows' || r.url === '/api/agentos/api/namespaces')
-  })
-
-  it('aggregates the real workflow costs and uncertainty into CostSummary', () => {
-    flushInitialWorkflows([snapshot])
+  it('aggregates the summary costs and uncertainty into CostSummary', () => {
+    flushInitialWorkflows([snapshot], [], [], [{ id: 'wf-1', cost: 1.5, unknownCostCount: 2 }])
     flushEnrichment({
       workflowId: 'wf-1',
       realCost: {
@@ -1274,12 +1593,11 @@ describe('FactoryStore', () => {
     })
 
     const costs = store.costs()
-    expect(costs.active).toBe(1)
-    expect(costs.workflowsUsd).toBeCloseTo(1.5, 6)
-    expect(costs.totalUsd).toBeCloseTo(1.5, 6)
+    expect(costs.inProgress).toBe(1)
+    expect(costs.costUsd).toBeCloseTo(1.5, 6)
     expect(costs.unknownCostCount).toBe(2)
-    expect(costs.archayUsd).toBeUndefined()
-    expect(costs.destroyedUsd).toBeUndefined()
+    expect(costs).not.toHaveProperty('archayUsd')
+    expect(costs).not.toHaveProperty('destroyedUsd')
   })
 
   // ---------------------------------------------------------------------------
@@ -1297,7 +1615,7 @@ describe('FactoryStore', () => {
   })
 
   it('enriches the session and its run cost with the real cost from metrics', () => {
-    flushInitialWorkflows([snapshot])
+    flushInitialWorkflows([snapshot], [], [], [{ id: 'wf-1', cost: 1.0723, unknownCostCount: 0, totalTokens: 150 }])
     flushEnrichment({
       workflowId: 'wf-1',
       realCost: {
@@ -1314,11 +1632,11 @@ describe('FactoryStore', () => {
     expect(store.activeRuns()[0]?.costUsd).toBe(1.0723)
     expect(store.activeRuns()[0]?.run?.costUsd).toBe(1.0723)
     expect(store.activeRuns()[0]?.run?.unknownCostCount).toBe(0)
-    expect(store.costs().workflowsUsd).toBeCloseTo(1.0723, 6)
+    expect(store.costs().costUsd).toBeCloseTo(1.0723, 6)
   })
 
   it('propagates a partially unknown workflow cost into the summary', () => {
-    flushInitialWorkflows([snapshot])
+    flushInitialWorkflows([snapshot], [], [], [{ id: 'wf-1', cost: 0.5, unknownCostCount: 3 }])
     flushEnrichment({
       workflowId: 'wf-1',
       realCost: { cost: 0.5, unknownCostCount: 3, liveTokens: 0, paused: false, active: true, runCostThreshold: null },
@@ -1327,7 +1645,7 @@ describe('FactoryStore', () => {
     expect(store.session('wf-1')?.unknownCostCount).toBe(3)
     expect(store.activeRuns()[0]?.run?.unknownCostCount).toBe(3)
     expect(store.costs().unknownCostCount).toBe(3)
-    expect(store.costs().totalUsd).toBeCloseTo(0.5, 6)
+    expect(store.costs().costUsd).toBeCloseTo(0.5, 6)
   })
 
   it('enriches the session with read-only human interactions', () => {
@@ -1356,6 +1674,7 @@ describe('FactoryStore', () => {
 
   it('degrades gracefully when the interactions fetch fails', () => {
     flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
     store.selectSession('wf-1')
     http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
     http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { workflowId: 'wf-1', items: [] } })
@@ -1367,6 +1686,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
 
+    flushEmptyHumanWaits('wf-1')
     const session = store.session('wf-1')
     expect(session?.id).toBe('wf-1')
     expect(session?.interactions).toEqual([])
@@ -1441,6 +1761,7 @@ describe('FactoryStore', () => {
 
   it('degrades gracefully when the attempts fetch fails', () => {
     flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
     store.selectSession('wf-1')
     http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
     http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { workflowId: 'wf-1', items: [] } })
@@ -1452,6 +1773,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
 
+    flushEmptyHumanWaits('wf-1')
     const session = store.session('wf-1')
     expect(session?.id).toBe('wf-1')
     expect(session?.attempts).toEqual([])
@@ -1526,6 +1848,7 @@ describe('FactoryStore', () => {
     http.expectOne((r) => r.url.endsWith('/wf-1/attempts')).flush({ data: [] })
     http.expectOne((r) => r.url.endsWith('/wf-1/actions')).flush({ data: { allowedActions: [], blockers: [] } })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
+    flushEmptyHumanWaits('wf-1')
   })
 
   it('purges enrichment for workflows that disappear from the snapshot set', () => {
@@ -1570,14 +1893,14 @@ describe('FactoryStore', () => {
     expect(store.activeRuns()).toEqual([])
     expect(store.workstreams()).toEqual([])
     expect(store.costs()).toEqual({
-      active: 0,
-      workflowsUsd: 0,
-      totalUsd: 0,
+      inProgress: 0,
+      costUsd: 0,
       unknownCostCount: 0,
       totalTokens: 0,
       unknownTokenCount: 0,
     })
     expect(store.session('872641a8')?.id).toBe('872641a8')
+    flushUsageSummary('ns-1')
   })
 
   it('does not fabricate a demo session for an unknown real run id', () => {
@@ -1591,7 +1914,9 @@ describe('FactoryStore', () => {
 
   it('preserves agent questions when later enrichment responses merge', () => {
     flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
     store.selectSession('wf-1')
+    flushEmptyHumanWaits('wf-1')
 
     http
       .expectOne((r) => r.url.endsWith('/wf-1/agent-questions'))
@@ -1621,6 +1946,7 @@ describe('FactoryStore', () => {
 
   it('keeps Case metadata when question projection is unavailable', () => {
     flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
     store.selectSession('wf-1')
     http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
     http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { items: [] } })
@@ -1641,6 +1967,7 @@ describe('FactoryStore', () => {
         { status: 503, statusText: 'Unavailable' }
       )
 
+    flushEmptyHumanWaits('wf-1')
     expect(store.session('wf-1')?.agentQuestionsError).toEqual(
       expect.objectContaining({ code: 'AGENT_QUESTIONS_UNAVAILABLE', caseId: 'case-9', namespaceId: 'ns-1' })
     )
@@ -1673,6 +2000,7 @@ describe('FactoryStore', () => {
 
   it('degrades gracefully when the actions fetch fails', () => {
     flushInitialWorkflows([snapshot])
+    flushRunEnrichment('wf-1', false)
     store.selectSession('wf-1')
     http.expectOne((r) => r.url.endsWith('/wf-1/timing')).flush({ data: { workflowId: 'wf-1', startedAt } })
     http.expectOne((r) => r.url.endsWith('/wf-1/evidence')).flush({ data: { workflowId: 'wf-1', items: [] } })
@@ -1684,6 +2012,7 @@ describe('FactoryStore', () => {
       .flush({ error: { code: 'BOOM' } }, { status: 500, statusText: 'Server Error' })
     http.expectOne((r) => r.url.endsWith('/wf-1/agent-questions')).flush({ data: [] })
 
+    flushEmptyHumanWaits('wf-1')
     const session = store.session('wf-1')
     expect(session?.id).toBe('wf-1')
     expect(session?.allowedActions).toEqual([])
@@ -1705,6 +2034,80 @@ describe('FactoryStore', () => {
 
     flushRunEnrichment('wf-1', false)
     flushInitialWorkflows([])
+  })
+
+  describe('replyInteraction feedback (#2116)', () => {
+    const replyUrl = '/api/factory/workflows/wf-1/interactions/i-1/reply'
+    const payload = { actionId: 'reject', text: 'redo it', expectedRevision: 3 }
+
+    beforeEach(() => {
+      flushInitialWorkflows([snapshot])
+      flushEnrichment()
+    })
+
+    it('locks the gate while sending and ignores a second click', () => {
+      store.replyInteraction('wf-1', 'i-1', payload)
+      expect(store.replyingInteractionId()).toEqual({ interactionId: 'i-1', actionId: 'reject' })
+
+      store.replyInteraction('wf-1', 'i-1', { ...payload, actionId: 'approve' })
+      expect(http.match((r) => r.url === replyUrl)).toHaveLength(1)
+    })
+
+    it('unlocks once the reply is accepted and refetches the state', () => {
+      store.replyInteraction('wf-1', 'i-1', payload)
+      http.expectOne((r) => r.url === replyUrl).flush({ data: { ok: true } })
+
+      expect(store.replyingInteractionId()).toBeNull()
+      expect(store.replyFeedback()).toBeNull()
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('shows a 409 as already recorded and refreshes the authoritative state', () => {
+      store.replyInteraction('wf-1', 'i-1', payload)
+      http
+        .expectOne((r) => r.url === replyUrl)
+        .flush({ error: { code: 'INTERACTION_STALE', message: 'stale' } }, { status: 409, statusText: 'Conflict' })
+
+      expect(store.replyingInteractionId()).toBeNull()
+      expect(store.replyFeedback()).toEqual({
+        interactionId: 'i-1',
+        kind: 'conflict',
+        message: 'This decision was already recorded. Refreshing...',
+      })
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
+    })
+
+    it('shows the server message of a 400 and does not refresh', () => {
+      store.replyInteraction('wf-1', 'i-1', { actionId: 'reject', expectedRevision: 3 })
+      http
+        .expectOne((r) => r.url === replyUrl)
+        .flush(
+          { error: { code: 'COMMENT_REQUIRED', message: 'This decision requires a comment.' } },
+          { status: 400, statusText: 'Bad Request' }
+        )
+
+      expect(store.replyingInteractionId()).toBeNull()
+      expect(store.replyFeedback()).toEqual({
+        interactionId: 'i-1',
+        kind: 'error',
+        message: 'This decision requires a comment.',
+      })
+    })
+
+    it('clears the previous feedback when the next reply starts', () => {
+      store.replyInteraction('wf-1', 'i-1', payload)
+      http
+        .expectOne((r) => r.url === replyUrl)
+        .flush({ error: { code: 'X', message: 'boom' } }, { status: 500, statusText: 'Error' })
+      expect(store.replyFeedback()?.kind).toBe('error')
+
+      store.replyInteraction('wf-1', 'i-1', payload)
+
+      expect(store.replyFeedback()).toBeNull()
+      http.expectOne((r) => r.url === replyUrl)
+    })
   })
 
   describe('correction decision', () => {
@@ -1868,7 +2271,7 @@ describe('FactoryStore', () => {
 
       expect(store.continueAgentFeedback()).toEqual(expect.objectContaining({ stepId: 'build', kind: 'conflict' }))
       expect(store.continueAgentFeedback()?.message).toBe(
-        'The workflow has changed. Allowed actions have been refreshed; review the new state.'
+        'The continuation was refused: AGENT_CONTINUATION_STALE message Allowed actions have been refreshed; review the new state.'
       )
       expect(store.continuingAgentStepIds().size).toBe(0)
       flushRunEnrichment('wf-1', false)
@@ -1880,6 +2283,24 @@ describe('FactoryStore', () => {
       // A new attempt clears the previous feedback of that step.
       expect(store.continueAgentFeedback()).toBeNull()
       next.error(new ProgressEvent('error'))
+    })
+
+    it('keeps the generic wording and refreshes on a real revision conflict', () => {
+      startRun()
+
+      store.continueAgent('wf-1', continuation)
+      rejectWith(http.expectOne(continuationUrl('build')), 409, 'REVISION_CONFLICT')
+
+      expect(store.continueAgentFeedback()).toEqual(
+        expect.objectContaining({
+          stepId: 'build',
+          kind: 'conflict',
+          message: 'The workflow has changed. Allowed actions have been refreshed; review the new state.',
+        })
+      )
+      expect(store.continuingAgentStepIds().size).toBe(0)
+      flushRunEnrichment('wf-1', false)
+      flushInitialWorkflows([])
     })
 
     it.each([
@@ -2326,96 +2747,51 @@ describe('FactoryStore', () => {
 
     expect(store.activeRuns()).toEqual([])
     expect(store.overviewError()?.code).toBe('BOOM')
+    flushUsageSummary('ns-1')
   })
 
-  // ---------------------------------------------------------------------------
-  // Removed runs: lifetime usage from AgentOS (Factory refuses /metrics for removed workflows)
-  // ---------------------------------------------------------------------------
-
-  const removedSnapshot = {
-    workflowId: 'wf-removed',
-    namespaceId: 'ns-1',
-    revision: 4,
-    relations: { rootWorkflowId: 'wf-removed', ticket: 'ABC-9' },
-    controllerExecution: { caseId: 'case-ctl' },
-    projection: { schemaVersion: '2', title: 'Removed workflow', status: 'completed', steps: [] },
-  }
-
-  function flushRemovedAttempts(): void {
-    http
-      .expectOne((r) => r.url.endsWith('/wf-removed/attempts'))
-      .flush({
-        data: [
-          { attemptId: 'a-1', stepId: 's', attemptNumber: 1, agentName: 'x', status: 'failed', caseId: 'case-a' },
-          { attemptId: 'a-2', stepId: 's', attemptNumber: 2, agentName: 'x', status: 'completed', caseId: 'case-b' },
-          // Retry sharing the first attempt's case: counted once.
-          { attemptId: 'a-3', stepId: 's', attemptNumber: 3, agentName: 'x', status: 'completed', caseId: 'case-a' },
-        ],
-      })
-  }
-
-  it('reads the lifetime usage of a removed run once, over its attempt cases only (shared controller excluded)', () => {
-    flushInitialWorkflows([], [removedSnapshot])
-    expect(store.destroyedRuns()[0]?.costUsd).toBeNull()
-
-    store.enrichRemovedRunsUsage()
-    // The metrics endpoint refuses removed workflows: it is never called for them.
-    http.expectNone((r) => r.url.endsWith('/wf-removed/metrics'))
-    flushRemovedAttempts()
-    const usage = http.expectOne((r) => r.url === '/api/agentos/api/usage-records/aggregate/case-trees')
-    // Deduplicated attempt cases; the controller case (a root possibly shared by other Run
-    // fragments) must never be sent, or another workflow's usage would leak into this run.
-    const sent = usage.request.params.get('caseIds')?.split(',').sort()
-    expect(sent).toEqual(['case-a', 'case-b'])
-    expect(sent).not.toContain('case-ctl')
-    usage.flush({
-      cost: 3.5,
-      unknownCostCount: 2,
-      totalTokens: 9000,
-      inputTokens: 6000,
-      outputTokens: 3000,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-      liveTokens: 0,
-    })
-
-    const removed = store.destroyedRuns()[0]
-    expect(removed?.status).toBe('destroyed')
-    expect(removed?.finalCostUsd).toBe(3.5)
-    expect(removed?.run?.costUsd).toBe(3.5)
-    expect(removed?.run?.unknownCostCount).toBe(2)
-    expect(removed?.run?.tokens).toBe(9000)
-
-    // Attempted once only: a later pass never re-reads, and a reload keeps the value.
-    store.enrichRemovedRunsUsage()
-    http.expectNone((r) => r.url.includes('/wf-removed/') || r.url.includes('usage-records'))
-    store.refresh()
-    flushInitialWorkflows([], [removedSnapshot])
-    expect(store.destroyedRuns()[0]?.run?.costUsd).toBe(3.5)
-    expect(store.destroyedRuns()[0]?.run?.unknownCostCount).toBe(2)
-  })
-
-  it('leaves a removed run unavailable (never zero) when the usage read fails or no attempt case exists, even with a controller case', () => {
-    // Controller case present but no durable attempt: it must NOT be used as a fallback.
-    const withoutAttempts = { ...removedSnapshot, workflowId: 'wf-nocase' }
-    flushInitialWorkflows([], [removedSnapshot, withoutAttempts])
-
-    store.enrichRemovedRunsUsage()
-    flushRemovedAttempts()
-    http.expectOne((r) => r.url.endsWith('/wf-nocase/attempts')).flush({ data: [] })
-    http
-      .expectOne((r) => r.url === '/api/agentos/api/usage-records/aggregate/case-trees')
-      .flush({ error: { code: 'BOOM' } }, { status: 500, statusText: 'Server Error' })
-    http.expectNone((r) => r.url === '/api/agentos/api/usage-records/aggregate/case-trees')
-
-    for (const run of store.destroyedRuns()) {
-      expect(run.run?.costUsd).toBeNull()
-      expect(run.finalCostUsd).toBeUndefined()
-      expect(run.tokens).toBeNull()
+  it('debounces finish events and freezes the other running workflow', () => {
+    jest.useFakeTimers()
+    try {
+      flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')], [], [], [
+        { id: 'wf-1', cost: 1, status: 'running' },
+        { id: 'wf-2', cost: 2, status: 'running' },
+      ])
+      flushRunEnrichment('wf-1', false)
+      flushRunEnrichment('wf-2', false)
+      const source = FakeEventSource.instances.at(-1)!
+      for (let i = 0; i < 3; i++) {
+        source.emit(
+          'workflow-run-finished',
+          JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1', status: 'completed' })
+        )
+      }
+      jest.advanceTimersByTime(2000)
+      // wf-1 finished (fresh 4); wf-2 is still running, so its fresh 8 is ignored and its shown 2 stays frozen.
+      flushUsageSummary('ns-1', [
+        { id: 'wf-1', cost: 4, status: 'completed' },
+        { id: 'wf-2', cost: 8, status: 'running' },
+      ])
+      expect(store.costs().costUsd).toBe(6)
+      expect(store.runs().find((run) => run.id === 'wf-2')?.costUsd).toBe(2)
+      http.expectNone((r) => r.url === USAGE_SUMMARY_URL)
+    } finally {
+      jest.useRealTimers()
     }
-    // A failed read is not retried in a loop.
-    store.enrichRemovedRunsUsage()
-    http.expectNone((r) => r.url.includes('/attempts') || r.url.includes('usage-records'))
+  })
+
+  it('overlays removed runs from the namespace summary even when hidden', () => {
+    const removed = {
+      ...snapshot,
+      workflowId: 'wf-removed',
+      projection: { ...snapshot.projection, status: 'completed' },
+    }
+    flushInitialWorkflows([], [removed], [], [
+      { id: 'wf-removed', cost: 3.5, totalTokens: 90, status: 'completed', lifecycle: 'removed' },
+    ])
+    expect(store.destroyedRuns()[0]?.costUsd).toBe(3.5)
+    expect(store.costs().costUsd).toBe(3.5)
+    expect(store.visibleRuns()).toHaveLength(0)
   })
 
   // ---------------------------------------------------------------------------
@@ -2540,5 +2916,347 @@ describe('FactoryStore', () => {
       .flush({ error: { code: 'BOOM' } }, { status: 500, statusText: 'Server Error' })
 
     http.expectNone((r) => r.url === '/api/factory/workflows')
+  })
+
+  // ---------------------------------------------------------------------------
+  // WZ-36699: event-driven refresh. Nothing is polled; the only periodic read left is the 20 s actions fallback.
+  // ---------------------------------------------------------------------------
+
+  describe('event-driven refresh without polling (WZ-36699)', () => {
+    interface Seen {
+      url: string
+      namespaceId: string | null
+      state: string | null
+      caseCosts: boolean
+    }
+    interface Answers {
+      items?: unknown[]
+      attempts?: unknown[]
+    }
+
+    const SUMMARY_URL = '/api/factory/usage/summary'
+    const LIST_URL = '/api/factory/workflows'
+    const NO_FIGURES = { cost: 0, unknownCostCount: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0 }
+    const RUN_READS: Array<[suffix: string, body: unknown]> = [
+      ['/human-waits', { waits: [], unreadableCaseIds: [] }],
+      ['/actions', { allowedActions: [], blockers: [] }],
+      ['/timing', { startedAt }],
+      ['/metrics', { workflowId: 'wf' }],
+      ['/evidence', { items: [] }],
+      ['/interactions', { items: [] }],
+      ['/agent-questions', []],
+    ]
+    const runningAttempt = {
+      attemptId: 'a-9',
+      stepId: 'build',
+      attemptNumber: 1,
+      agentName: 'builder',
+      status: 'running',
+      caseId: 'case-9',
+      revision: 3,
+    }
+
+    let visibility: { mockReturnValue(value: DocumentVisibilityState): unknown; mockRestore(): void }
+
+    /**
+     * Builds the store under fake timers: its timers are created in the constructor, so they must be created after
+     * `useFakeTimers`. The tab is visible unless a test says otherwise.
+     */
+    function withFakeTimers(body: () => void): () => void {
+      return () => {
+        http.match(() => true)
+        TestBed.resetTestingModule()
+        jest.useFakeTimers()
+        visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+        try {
+          setupStore()
+          body()
+        } finally {
+          store.ngOnDestroy()
+          visibility.mockRestore()
+          jest.useRealTimers()
+        }
+      }
+    }
+
+    function bodyFor(seen: Seen, answers: Answers): unknown {
+      if (seen.url === SUMMARY_URL) {
+        return {
+          namespaceId: seen.namespaceId,
+          observedAt: '',
+          total: NO_FIGURES,
+          byWorkflow: {},
+          unavailableWorkflowIds: [],
+          workflowStates: {},
+        }
+      }
+      if (seen.url === LIST_URL) {
+        const items = (answers.items ?? [snapshot]).filter(
+          (item) => (item as { namespaceId?: string }).namespaceId === seen.namespaceId
+        )
+        return { items: seen.state === 'active' ? items : [] }
+      }
+      if (seen.url.endsWith('/attempts')) return answers.attempts ?? []
+      return RUN_READS.find(([suffix]) => seen.url.endsWith(suffix))?.[1] ?? {}
+    }
+
+    /** Answers every open request, round after round, until the store is idle, and returns what was requested. */
+    function answerUntilIdle(answers: Answers = {}): Seen[] {
+      const seen: Seen[] = []
+      for (let round = 0; round < 8; round += 1) {
+        const open = http.match(() => true)
+        if (open.length === 0) break
+        for (const request of open) {
+          const { url, params } = request.request
+          const entry: Seen = {
+            url,
+            namespaceId: params.get('namespaceId'),
+            state: params.get('state'),
+            caseCosts: params.has('includeCaseCosts'),
+          }
+          seen.push(entry)
+          request.flush({ data: bodyFor(entry, answers) })
+        }
+      }
+      return seen
+    }
+
+    /** Workstream mode on ns-1 with wf-1 loaded, enriched and its summary answered. */
+    function startWorkstreamMode(): void {
+      flushInitialWorkflows([snapshot])
+      answerUntilIdle()
+    }
+
+    const allModeItems = [snapshotFor('wf-a', 'ns-a', 'Run A'), snapshotFor('wf-b', 'ns-b', 'Run B')]
+
+    /** All workstreams mode on two mapped namespaces, each with one running run, everything answered. */
+    function startAllMode(): void {
+      http.expectOne((r) => r.url === '/api/agentos/api/namespaces').flush({
+        data: [
+          { namespaceId: 'ns-a', name: 'Alpha' },
+          { namespaceId: 'ns-b', name: 'Beta' },
+        ],
+      })
+      answerUntilIdle({ items: allModeItems })
+    }
+
+    function lastSource(): FakeEventSource {
+      return FakeEventSource.instances.at(-1)!
+    }
+
+    /** The stream drops after having been open, then comes back: SseService emits `reconnected$`. */
+    function reconnectStream(): void {
+      const dropped = lastSource()
+      dropped.onopen?.(new Event('open'))
+      dropped.onerror?.(new Event('error'))
+      jest.advanceTimersByTime(2000)
+      lastSource().onopen?.(new Event('open'))
+    }
+
+    const summaryNamespaces = (seen: Seen[]): Array<string | null> =>
+      seen
+        .filter((entry) => entry.url === SUMMARY_URL)
+        .map((entry) => entry.namespaceId)
+        .sort()
+    const listStates = (seen: Seen[]): Array<string | null> =>
+      seen
+        .filter((entry) => entry.url === LIST_URL)
+        .map((entry) => `${entry.namespaceId}:${entry.state}`)
+        .sort()
+
+    // -- AC1: no periodic HTTP --------------------------------------------------
+
+    it(
+      'issues no HTTP call for 5 minutes in All workstreams mode while the stream stays open',
+      withFakeTimers(() => {
+        startAllMode()
+        expect(store.selectedNamespaceId()).toBeNull()
+        expect(FakeEventSource.instances).toHaveLength(1)
+        expect(lastSource().url).toBe('/api/factory/workflows/stream?namespaceId=ns-a&namespaceId=ns-b')
+
+        jest.advanceTimersByTime(5 * 60_000)
+
+        expect(answerUntilIdle({ items: allModeItems })).toEqual([])
+        expect(FakeEventSource.instances).toHaveLength(1)
+        expect(lastSource().closed).toBe(false)
+      })
+    )
+
+    it(
+      'issues no HTTP call for 5 minutes in workstream mode with a running run selected',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle()
+        expect(store.session('wf-1')?.status).toBe('running')
+
+        jest.advanceTimersByTime(5 * 60_000)
+
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    // -- AC8: 20 s actions-only fallback ------------------------------------------
+
+    it(
+      're-reads only the allowed actions every 20 s while an agent attempt runs and the tab is visible',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle({ attempts: [runningAttempt] })
+        expect(store.session('wf-1')?.attempts?.some((attempt) => attempt.status === 'running')).toBe(true)
+
+        jest.advanceTimersByTime(19_999)
+        expect(answerUntilIdle()).toEqual([])
+        jest.advanceTimersByTime(1)
+        expect(answerUntilIdle()).toEqual([
+          expect.objectContaining({ url: '/api/factory/workflows/wf-1/actions', namespaceId: 'ns-1' }),
+        ])
+
+        jest.advanceTimersByTime(20_000)
+        const second = answerUntilIdle()
+        expect(second.map((entry) => entry.url)).toEqual(['/api/factory/workflows/wf-1/actions'])
+        expect(second.some((entry) => /\/(metrics|timing)$/.test(entry.url) || entry.url === SUMMARY_URL)).toBe(false)
+
+        visibility.mockReturnValue('hidden')
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    it(
+      'does not read the actions when no agent attempt is running',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle({ attempts: [{ ...runningAttempt, status: 'completed' }] })
+
+        jest.advanceTimersByTime(60_000)
+
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    it(
+      'stops the actions fallback once the run is no longer selected',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle({ attempts: [runningAttempt] })
+        store.clearSessionSelection('wf-1')
+
+        jest.advanceTimersByTime(60_000)
+
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    // -- AC8: the detail follows invalidations, not a timer --------------------------
+
+    it(
+      'reloads the viewed run on its invalidation and never on a timer',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle()
+
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle()).toEqual([])
+
+        lastSource().emit('workflow-projection-updated', JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1' }))
+        const seen = answerUntilIdle()
+        expect(seen.filter((entry) => entry.url.endsWith('/wf-1/metrics') && entry.caseCosts)).toHaveLength(1)
+        expect(seen.filter((entry) => entry.url.endsWith('/wf-1/timing'))).toHaveLength(1)
+        expect(listStates(seen)).toEqual(['ns-1:active', 'ns-1:removed'])
+        expect(summaryNamespaces(seen)).toEqual([])
+
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    // -- AC9: reconnect ------------------------------------------------------------
+
+    it(
+      'reloads the summary, the overview and the viewed run once when the stream reconnects (workstream mode)',
+      withFakeTimers(() => {
+        startWorkstreamMode()
+        store.selectSession('wf-1')
+        answerUntilIdle()
+
+        reconnectStream()
+
+        const seen = answerUntilIdle()
+        expect(summaryNamespaces(seen)).toEqual(['ns-1'])
+        expect(listStates(seen)).toEqual(['ns-1:active', 'ns-1:removed'])
+        expect(seen.filter((entry) => entry.url.endsWith('/wf-1/metrics') && entry.caseCosts)).toHaveLength(1)
+        expect(FakeEventSource.instances).toHaveLength(2)
+
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle()).toEqual([])
+      })
+    )
+
+    it(
+      'reloads one summary per namespace, the overview and the viewed run once when the stream reconnects (All mode)',
+      withFakeTimers(() => {
+        startAllMode()
+        store.selectSession('wf-a', 'ns-a')
+        answerUntilIdle({ items: allModeItems })
+
+        reconnectStream()
+
+        const seen = answerUntilIdle({ items: allModeItems })
+        expect(summaryNamespaces(seen)).toEqual(['ns-a', 'ns-b'])
+        expect(listStates(seen)).toEqual(['ns-a:active', 'ns-a:removed', 'ns-b:active', 'ns-b:removed'])
+        expect(seen.filter((entry) => entry.url.endsWith('/wf-a/metrics') && entry.caseCosts)).toHaveLength(1)
+        expect(seen.filter((entry) => entry.url.endsWith('/wf-b/metrics'))).toHaveLength(1)
+        // The unchanged namespace set neither reopens the stream nor loops back through reconnected$.
+        expect(FakeEventSource.instances).toHaveLength(2)
+
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle({ items: allModeItems })).toEqual([])
+      })
+    )
+
+    // -- AC4: a finish event reloads only its namespace -------------------------------
+
+    it(
+      'reloads only the summary of the namespace whose run finished, once per burst',
+      withFakeTimers(() => {
+        startAllMode()
+        const finished = (namespaceId: string): void =>
+          lastSource().emit(
+            'workflow-run-finished',
+            JSON.stringify({ workflowId: 'wf-x', namespaceId, status: 'completed' })
+          )
+
+        finished('ns-a')
+        finished('ns-a')
+        finished('ns-a')
+        finished('ns-elsewhere')
+        jest.advanceTimersByTime(1999)
+        expect(answerUntilIdle({ items: allModeItems })).toEqual([])
+        jest.advanceTimersByTime(1)
+        expect(summaryNamespaces(answerUntilIdle({ items: allModeItems }))).toEqual(['ns-a'])
+
+        finished('ns-b')
+        jest.advanceTimersByTime(2000)
+        expect(summaryNamespaces(answerUntilIdle({ items: allModeItems }))).toEqual(['ns-b'])
+
+        jest.advanceTimersByTime(60_000)
+        expect(answerUntilIdle({ items: allModeItems })).toEqual([])
+      })
+    )
+
+    it('flags the cost pill when the summary of a namespace cannot be loaded', () => {
+      flushInitialWorkflows([snapshot], [], [], 'manual')
+      expect(store.usageUnavailable()).toBe(false)
+
+      http.expectOne((r) => r.url === SUMMARY_URL).flush({}, { status: 500, statusText: 'Server Error' })
+
+      expect(store.usageUnavailable()).toBe(true)
+      http.match(() => true)
+    })
   })
 })

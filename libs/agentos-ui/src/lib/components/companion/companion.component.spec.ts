@@ -63,6 +63,14 @@ describe('CompanionComponent', () => {
 
   afterEach(() => TestBed.resetTestingModule())
 
+  it('words the cards with the shared presenter: a title and a detail for each', () => {
+    const titles = Array.from(element().querySelectorAll('.companion__title')).map((t) => t.textContent?.trim())
+    const details = Array.from(element().querySelectorAll('.companion__detail')).map((d) => d.textContent?.trim())
+
+    expect(titles).toEqual(['Archay asks', 'Confirmation needed \u2014 FILES__remove'])
+    expect(details).toEqual(['Which branch?', '{}'])
+  })
+
   it('answers a question against the id of the question event, not the id of its notification', () => {
     buttonLabelled('dev').click()
 

@@ -329,7 +329,7 @@ class AuthSettingController(
                 ?: throw UnprocessableEntityException(
                     "The authorization could not be started for '${target.name}': check the OAuth endpoints of the setting",
                 )
-        logger.info { "[AuthSetting] Connection started for authSetting=${target.metadata.id} (requested=$id, user=$me)" }
+        logger.debug { "[AuthSetting] Connection started for authSetting=${target.metadata.id} (requested=$id, user=$me)" }
         return AuthSettingConnectResponse(authorizationUrl)
     }
 

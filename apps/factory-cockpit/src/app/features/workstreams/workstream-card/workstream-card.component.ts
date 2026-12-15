@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
 import { aggregateRuns } from '../../../core/cost-aggregation'
-import { WorkstreamView } from '../../../core/models'
+import { buildAgentOsNamespaceUrl } from '../../../core/factory.store'
+import { UNASSIGNED_NAMESPACE_ID, WorkstreamView } from '../../../core/models'
 import { TokensPipe, UsdPipe } from '../../../shared/pipes/format.pipes'
 import { RunAction, RunCardComponent } from '../run-card/run-card.component'
 
@@ -13,8 +14,9 @@ export interface WorkstreamActionEvent {
 /**
  * A workstream groups every run sharing the same `namespaceId`.
  *
- * The header surfaces the workstream title, its `namespaceId`, the run count and
- * the aggregated workstream cost. It deliberately carries NO overall state badge:
+ * The header surfaces the workstream title (a link to the AgentOS namespace home, except for the
+ * unassigned group), the run count, the aggregated workstream cost and tokens. It never shows the
+ * raw namespace id, and can be hidden with `showHeader` (single-workstream view). It deliberately carries NO overall state badge:
  * independent run statuses belong exclusively to the individual {@link RunCardComponent}.
  */
 @Component({
@@ -26,7 +28,15 @@ export interface WorkstreamActionEvent {
 })
 export class WorkstreamCardComponent {
   readonly workstream = input.required<WorkstreamView>()
+  /** Whether the group heading is displayed (hidden when a single workstream is selected). */
+  readonly showHeader = input(true)
   readonly action = output<WorkstreamActionEvent>()
+
+  /** AgentOS namespace home URL; null for the unassigned group, which has no namespace to open. */
+  protected readonly namespaceUrl = computed<string | null>(() => {
+    const id = this.workstream().namespaceId
+    return id === UNASSIGNED_NAMESPACE_ID ? null : buildAgentOsNamespaceUrl(id)
+  })
 
   protected readonly runCount = computed(() => this.workstream().runs.length)
 

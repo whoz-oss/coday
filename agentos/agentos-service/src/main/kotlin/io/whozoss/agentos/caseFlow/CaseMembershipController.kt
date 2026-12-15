@@ -109,7 +109,7 @@ class CaseMembershipController(
 
         val filtered = members.filter { it.userId != currentUserId }
         if (filtered.size < members.size) {
-            logger.info { "Filtered out self-modification entry for user $currentUserId on case $entityId" }
+            logger.debug { "Filtered out self-modification entry for user $currentUserId on case $entityId" }
         }
 
         val entries = filtered.map { entry ->

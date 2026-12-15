@@ -401,7 +401,7 @@ describe('CompanionStateService', () => {
     expect(service.groups()[0]?.caseTitle).toBe('12345678')
     expect(service.groups()[0]?.notifications[0]).toMatchObject({
       kind: 'error',
-      message: 'The run stopped on an error.',
+      agentName: 'Sway',
     })
   })
 

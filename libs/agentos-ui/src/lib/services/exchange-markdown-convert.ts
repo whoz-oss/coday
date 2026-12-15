@@ -13,9 +13,15 @@
  * DOMPurify): nothing is ever inserted in the editor as raw HTML or as markdown syntax typed as text.
  */
 import { renderSanitizedMarkdown } from './markdown-renderer.service'
+import { caseReference } from './case-reference.utils'
 
+interface TurndownRule {
+  filter: (node: HTMLElement) => boolean
+  replacement: (content: string, node: HTMLElement) => string
+}
 interface TurndownLike {
   use(plugin: unknown): void
+  addRule(key: string, rule: TurndownRule): unknown
   turndown(input: HTMLElement | string): string
 }
 type TurndownConstructor = new (options?: Record<string, unknown>) => TurndownLike
@@ -46,6 +52,15 @@ async function createTurndown(): Promise<TurndownLike> {
     br: '',
   })
   service.use((gfmModule as unknown as { gfm: unknown }).gfm)
+  // A case reference is written back as the reference, whatever label the page shows it with: a title resolved for the
+  // reader (a bare reference) must never reach a saved file, and a markdown link keeps the label its author wrote.
+  service.addRule('agentosCaseReference', {
+    filter: (node) => node.nodeName === 'A' && node.hasAttribute('data-case-ref'),
+    replacement: (content, node) => {
+      const reference = caseReference(node.getAttribute('data-case-ref') ?? '')
+      return node.getAttribute('data-case-label') === 'own' ? `[${content}](${reference})` : reference
+    },
+  })
   return service
 }
 

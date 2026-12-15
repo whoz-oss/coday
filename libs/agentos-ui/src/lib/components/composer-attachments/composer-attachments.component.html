@@ -21,7 +21,15 @@
             [class.composer-attachments__chip--uploaded]="attachment.status === 'uploaded'"
           >
             @if (thumbnail(attachment); as thumbnailUrl) {
-              <img class="composer-attachments__thumbnail" [src]="thumbnailUrl" alt="" aria-hidden="true" />
+              <button
+                type="button"
+                class="composer-attachments__thumbnail-btn"
+                [title]="'Open ' + attachment.file.name"
+                [attr.aria-label]="'Open image ' + attachment.file.name"
+                (click)="openImage(attachment)"
+              >
+                <img class="composer-attachments__thumbnail" [src]="thumbnailUrl" alt="" aria-hidden="true" />
+              </button>
             } @else {
               <span
                 class="composer-attachments__icon material-icons"
@@ -54,6 +62,9 @@
       <p class="composer-attachments__limit" role="alert">{{ limit }}</p>
     }
   </div>
+}
+@if (openedImage(); as image) {
+  <agentos-image-lightbox [src]="image.url" [name]="image.name" (closed)="closeImage()" />
 }
 <input
   #fileInput

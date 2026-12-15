@@ -27,4 +27,8 @@ data class Credential(
     val authSettingId: UUID,
     val credentialType: CredentialType,
     val data: Map<String, String> = emptyMap(),
-) : Entity
+) : Entity {
+    /** Prints the keys of [data] only, never its values (tokens, keys, passwords). */
+    override fun toString(): String =
+        "Credential(id=$id, userId=$userId, authSettingId=$authSettingId, credentialType=$credentialType, dataKeys=${data.keys})"
+}

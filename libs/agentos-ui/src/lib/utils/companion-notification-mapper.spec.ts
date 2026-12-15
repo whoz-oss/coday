@@ -1,5 +1,5 @@
 import type { NotificationItem } from '@whoz-oss/agentos-api-client'
-import { COMPANION_ERROR_MESSAGE, toCompanionNotification } from './companion-notification-mapper'
+import { toCompanionNotification } from './companion-notification-mapper'
 
 function item(
   typeId: string,
@@ -83,7 +83,7 @@ describe('toCompanionNotification', () => {
     })
   })
 
-  it('gives an error the fixed sentence, whatever the variables hold', () => {
+  it('gives an error the agent, and nothing of the variables, whatever they hold', () => {
     expect(
       toCompanionNotification(item('agent.error', { agentName: 'Sway', message: 'token sk-123 rejected' }))
     ).toEqual({
@@ -92,7 +92,7 @@ describe('toCompanionNotification', () => {
       namespaceId: 'ns-1',
       kind: 'error',
       blocking: false,
-      message: COMPANION_ERROR_MESSAGE,
+      agentName: 'Sway',
     })
   })
 
@@ -103,8 +103,12 @@ describe('toCompanionNotification', () => {
     expect((card as { snippet: string }).snippet).toBe('x'.repeat(160) + '\u2026')
   })
 
-  it('shows nothing for a type the Companion does not know', () => {
+  it('shows nothing for case.added, which the bell lists and the Companion does not', () => {
     expect(toCompanionNotification(item('case.added', { caseTitle: 'Plan' }))).toBeNull()
+  })
+
+  it('shows nothing for a type the client does not know', () => {
+    expect(toCompanionNotification(item('plugin.type', {}))).toBeNull()
   })
 
   it('shows nothing for a resolved entry', () => {

@@ -15,14 +15,15 @@ import {
   untracked,
   viewChild,
 } from '@angular/core'
-import { ReasoningEffort } from '@whoz-oss/agentos-api-client'
+import { EffectiveSettings, ReasoningEffort } from '@whoz-oss/agentos-api-client'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
-import { EffortOption, effortLabel, effortOption } from '../composer-autocomplete/effort-command'
-import { AGENT_MODEL_CHOICE, ModelChoice, modelLabel, sameModel } from '../composer-autocomplete/model-command'
+import { EffortOption, effortOption } from '../composer-autocomplete/effort-command'
+import { AGENT_MODEL_CHOICE, ModelChoice, sameModel } from '../composer-autocomplete/model-command'
 import { EffortAutocompleteComponent } from '../effort-autocomplete/effort-autocomplete.component'
 import { ModelAutocompleteComponent } from '../model-autocomplete/model-autocomplete.component'
 import { ModelEffortPopoverComponent } from '../model-effort-popover/model-effort-popover.component'
 import { RecentModelsService } from '../../services/recent-models.service'
+import { chipText, chipView } from './effective-settings-label'
 
 /** Source of the id prefix of each instance. */
 let nextInstanceId = 0
@@ -62,6 +63,13 @@ const FOCUSABLE = 'button, input, select, textarea, [tabindex], [role="slider"],
  * The effort is saved once the slider has rested for a moment ([EFFORT_COMMIT_DELAY_MS]), and at once when the
  * popover closes or this component is destroyed; until then the level of the slider is the one shown. The reset
  * button saves at once. A model is saved as soon as it is picked.
+ *
+ * Effective settings: when the host gives [effective] (what the server resolves for the agent that answers the next
+ * message), the chip shows that model (its API name) and effort instead of "agent default", and a value the case did
+ * not choose is shown in italic, so that it reads as inherited rather than chosen. The effort is left out when the
+ * model takes none, and reads `auto` when the model keeps the provider's own level. The tooltip names the agent and the
+ * alias. Without [effective] (loading, or nothing resolves) the chip keeps its usual display. What the case stores does
+ * not change: Default stays a null model and a null effort.
  *
  * Dismissal: while the popover or a picker is open, a pointerdown outside this component (its chip, popover and
  * pickers are inside) closes it, and so does Escape anywhere, without changing the model. The textarea delegation of
@@ -113,6 +121,9 @@ export class CaseSettingsComponent implements OnDestroy {
   /** Why the chip is inert, shown as its tooltip while it is disabled; null keeps the usual tooltip. */
   readonly disabledHint = input<string | null>(null)
 
+  /** What the server resolves for the agent that answers the next message; null while unknown. */
+  readonly effective = input<EffectiveSettings | null>(null)
+
   /** The entry picked as the model; null model = back to each agent's own. */
   readonly modelSelected = output<ModelChoice>()
 
@@ -134,12 +145,18 @@ export class CaseSettingsComponent implements OnDestroy {
   protected readonly popoverOpen = signal(false)
   protected readonly popoverModels = signal<ModelChoice[]>([])
 
-  /** True when the model in use is known to take no reasoning effort (Anthropic, Gemini): the slider is inert. */
-  protected readonly effortDisabled = computed(
-    () =>
-      this.popoverModels().find((choice) => choice.model !== null && sameModel(choice.model, this.model()))
+  /**
+   * True when the model in use is known to take no reasoning effort (Anthropic, Gemini): the slider is inert. With
+   * Default, the model the agent will run on says it.
+   */
+  protected readonly effortDisabled = computed(() => {
+    const model = this.model()
+    if (model === null) return this.effective()?.effortApplies === false
+    return (
+      this.popoverModels().find((choice) => choice.model !== null && sameModel(choice.model, model))
         ?.effortSupported === false
-  )
+    )
+  })
 
   /** Whatever dims the page on a phone: a popover or a picker. */
   protected readonly sheetOpen = computed(() => this.anyOpen() || this.popoverOpen())
@@ -152,9 +169,13 @@ export class CaseSettingsComponent implements OnDestroy {
   protected readonly pendingEffort = signal<ReasoningEffort | undefined>(undefined)
   protected readonly shownEffort = computed(() => this.pendingEffort() ?? this.effort())
 
-  protected readonly chipText = computed(() => `${effortLabel(this.shownEffort())} · ${modelLabel(this.model())}`)
+  protected readonly view = computed(() => chipView(this.model(), this.shownEffort(), this.effective()))
 
-  protected readonly chipTitle = computed(() => (this.disabled() ? this.disabledHint() : null) ?? DEFAULT_CHIP_TITLE)
+  protected readonly chipText = computed(() => chipText(this.view()))
+
+  protected readonly chipTitle = computed(
+    () => (this.disabled() ? this.disabledHint() : null) ?? this.view().title ?? DEFAULT_CHIP_TITLE
+  )
 
   private effortTimer: ReturnType<typeof setTimeout> | null = null
 

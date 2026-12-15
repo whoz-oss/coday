@@ -14,6 +14,7 @@ import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.usage.CostRunStopped
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.FlowCollector
 import mu.KLogger
@@ -23,6 +24,7 @@ import org.springframework.http.HttpHeaders
 import org.springframework.web.reactive.function.client.WebClientResponseException
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.CompletionException
 
 /**
  * Unit tests for [emitInterruptAndFinishEvents].
@@ -86,6 +88,63 @@ class AgentInterruptHandlerUnitSpec : StringSpec({
             emitted[1].shouldBeInstanceOf<AgentFinishedEvent>()
             emitted.filterIsInstance<ErrorEvent>().size shouldBe 0
         }
+    }
+
+    fun wrap(exception: Exception, times: Int): Exception =
+        (1..times).fold(exception) { cause, _ -> RuntimeException("wrapper", cause) }
+
+    suspend fun genericEvents(exception: Exception): List<CaseEvent> {
+        val emitted = mutableListOf<CaseEvent>()
+        val collector = FlowCollector<CaseEvent> { emitted.add(it) }
+        collector.handleGenericAgentException(buildAgent(), exception, namespaceId, caseId, logger)
+        return emitted
+    }
+
+    "cancellation takes precedence over an HTTP error in either order" {
+        val cancellationFirst = CancellationException().apply { initCause(http(503, "down")) }
+        val httpErrorFirst = http(400, "prompt is too long").apply { initCause(CancellationException()) }
+
+        listOf(cancellationFirst, httpErrorFirst).forEach { cause ->
+            val events = genericEvents(RuntimeException("wrapper", cause))
+
+            events.map { it::class } shouldBe listOf(WarnEvent::class, AgentFinishedEvent::class)
+        }
+    }
+
+    "cancellation at element ten suppresses an HTTP error but element eleven does not" {
+        fun failure(wrappers: Int): Exception {
+            val response = http(503, "down").apply { initCause(wrap(CancellationException(), wrappers)) }
+            return RuntimeException("wrapper", response)
+        }
+
+        genericEvents(failure(7)).map { it::class } shouldBe listOf(WarnEvent::class, AgentFinishedEvent::class)
+
+        val events = genericEvents(failure(8))
+        events.map { it::class } shouldBe listOf(ErrorEvent::class, AgentFinishedEvent::class)
+        val error = events.filterIsInstance<ErrorEvent>().single()
+        error.errorCode shouldBe ErrorEventCodes.PROVIDER_SERVER_ERROR
+        error.httpStatus shouldBe 503
+    }
+
+    "recognizes a Spring AI provider exception at element ten but not at element eleven" {
+        val providerFailure = NonTransientAiException("rejected")
+
+        genericEvents(wrap(providerFailure, 9)).map { it::class } shouldBe listOf(ErrorEvent::class, AgentFinishedEvent::class)
+        genericEvents(wrap(providerFailure, 10)).map { it::class } shouldBe listOf(WarnEvent::class, AgentFinishedEvent::class)
+    }
+
+    "cost stops within the first ten elements emit only the finished event" {
+        val stops = listOf(CostRunStopped(), CompletionException(CostRunStopped()), wrap(CostRunStopped(), 9))
+
+        stops.forEach { stop ->
+            genericEvents(stop).single().shouldBeInstanceOf<AgentFinishedEvent>()
+        }
+    }
+
+    "a cost stop at element eleven takes the generic warning path" {
+        val events = genericEvents(wrap(CostRunStopped(), 10))
+
+        events.map { it::class } shouldBe listOf(WarnEvent::class, AgentFinishedEvent::class)
     }
 
     // -----------------------------------------------------------------------

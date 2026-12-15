@@ -7,6 +7,7 @@ import {
   ConfirmationNotification,
   QuestionNotification,
 } from '../../services/companion-state.service'
+import { NotificationPresentationPipe } from '../../pipes/notification-presentation.pipe'
 
 /**
  * Companion notification renderer — displayed inside the Document Picture-in-Picture
@@ -21,6 +22,7 @@ import {
  */
 @Component({
   selector: 'agentos-companion',
+  imports: [NotificationPresentationPipe],
   templateUrl: './companion.component.html',
   styleUrl: './companion.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

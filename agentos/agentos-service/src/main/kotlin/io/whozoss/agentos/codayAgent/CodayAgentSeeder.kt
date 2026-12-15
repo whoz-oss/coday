@@ -3,6 +3,10 @@ package io.whozoss.agentos.codayAgent
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.agentConfig.NamespaceAgentCreator
+import io.whozoss.agentos.casePlugin.CaseIntegrationConfigSeeder
+import io.whozoss.agentos.casePlugin.ListCasesTool
+import io.whozoss.agentos.casePlugin.ReadCaseTool
+import io.whozoss.agentos.casePlugin.SearchCasesTool
 import io.whozoss.agentos.configAgent.ConfigAgentIntegration
 import io.whozoss.agentos.exchange.ExchangeIntegrationTypes
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -29,11 +33,14 @@ import java.util.UUID
  * wizard). Both are declared on the agent itself even though
  * `agentos.exchange.tools.*-enabled-by-default` are on by default: the declaration guarantees the
  * access when an operator turns those defaults off. The namespace exchange still requires the
- * invoking user to hold Namespace READ, and write follows Namespace WRITE. Its instructions
+ * invoking user to hold Namespace READ, and write follows Namespace WRITE. It also reads the past cases of the
+ * user, through the `CASE` integration narrowed to its three read tools (`ListCases`, `SearchCases`, `ReadCase`):
+ * the tools that start work or share a case are not granted. Its instructions
  * ship as the classpath resource [INSTRUCTIONS_RESOURCE].
  *
  * An existing `Coday` keeps the integrations it was created with (see "existence, not content"
- * below): it is never rewritten to add `NAMESPACE_FILE_EXCHANGE`. While the platform defaults are on, an
+ * below): it is never rewritten to add `NAMESPACE_FILE_EXCHANGE` or `CASE`, so the past-case tools reach new
+ * namespaces only. An administrator adds them to an existing `Coday` through the UI or the API. While the platform defaults are on, an
  * older `Coday` that does not mention the key still gets the namespace exchange through the default; if an
  * operator turns the default off, an administrator has to add the key to it through the UI or the API.
  *
@@ -85,6 +92,8 @@ class CodayAgentSeeder(
                     ConfigAgentIntegration.TYPE to null,
                     ExchangeIntegrationTypes.CASE to null,
                     ExchangeIntegrationTypes.NAMESPACE to null,
+                    CaseIntegrationConfigSeeder.DEFAULT_CONFIG_NAME to
+                        listOf(ListCasesTool.TOOL_NAME, SearchCasesTool.TOOL_NAME, ReadCaseTool.TOOL_NAME),
                 ),
             // Delegates to every agent it can reach, as the Whoz Coday does; the delegation tool lists them with
             // their descriptions. `Searcher` is the one made for wide searches (see the instructions).

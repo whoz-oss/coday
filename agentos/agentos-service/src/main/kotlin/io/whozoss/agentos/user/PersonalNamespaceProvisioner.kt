@@ -175,7 +175,7 @@ class PersonalNamespaceProvisioner(
                             (transaction.execute { provision(userId, externalId) } == true).also { if (it) provisioned.add(userId) }
                         }
                     }
-                }.onFailure { logger.warn(it) { "[PersonalNamespace] Provisioning failed for '$externalId', retried on its next request" } }
+                }.onFailure { logger.warn(it) { "[PersonalNamespace] Provisioning failed for user $userId, retried on its next request" } }
                     .getOrDefault(false)
         }
 

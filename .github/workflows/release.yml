@@ -306,7 +306,7 @@ jobs:
   publish-agentos-artifacts:
     name: publish ${{ matrix.project }} (agentos) to github packages
     runs-on: ubuntu-latest
-    needs: [release, compute-agentos-projects]
+    needs: [ release, compute-agentos-projects ]
     if: needs.release.outputs.new_version
 
     permissions:
@@ -356,7 +356,7 @@ jobs:
   publish-factory-artifacts:
     name: publish ${{ matrix.project }} (factory) to github packages
     runs-on: ubuntu-latest
-    needs: [release, compute-factory-projects]
+    needs: [ release, compute-factory-projects ]
     if: needs.release.outputs.new_version
 
     permissions:

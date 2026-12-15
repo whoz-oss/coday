@@ -20,7 +20,10 @@ class CumulativeUsageController(
 ) {
     /** Read-only batch: authorize every requested root before revealing any usage or ancestry. */
     @GetMapping("/api/usage-records/aggregate/case-trees", produces = [MediaType.APPLICATION_JSON_VALUE])
-    fun cumulativeUsage(@RequestParam caseIds: List<UUID>): CumulativeUsageDto {
+    fun cumulativeUsage(
+        @RequestParam caseIds: List<UUID>,
+        @RequestParam(required = false, defaultValue = "false") includeBreakdown: Boolean = false,
+    ): CumulativeUsageDto {
         if (caseIds.size !in 1..200) {
             throw org.springframework.web.server.ResponseStatusException(
                 org.springframework.http.HttpStatus.BAD_REQUEST, "Supply between 1 and 200 case ids",
@@ -32,6 +35,6 @@ class CumulativeUsageController(
             }) {
             throw AccessDeniedException("Case read permission required for every requested case")
         }
-        return costs.cumulativeUsage(caseIds)
+        return costs.cumulativeUsage(caseIds, includeBreakdown)
     }
 }

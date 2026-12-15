@@ -35,9 +35,13 @@ h1 {
   flex-wrap: wrap;
 }
 
+.kpi-scope {
+  margin: 0;
+}
+
 .kpis {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 .kpi {
@@ -47,14 +51,6 @@ h1 {
   gap: 8px;
   border-radius: var(--radius-md, 0);
 }
-.kpi--total {
-  background: color-mix(in srgb, var(--color-accent) 10%, var(--color-bg));
-  border-color: color-mix(in srgb, var(--color-accent) 40%, transparent);
-}
-.kpi--total .sf-overline,
-.kpi--total .kpi-sub {
-  color: var(--color-accent-700);
-}
 .kpi-value {
   font-family: var(--sf-mono);
   font-size: 30px;
@@ -62,10 +58,6 @@ h1 {
 }
 .kpi-value--cyan {
   color: var(--color-accent-700);
-}
-.kpi-value--violet {
-  color: var(--color-accent-700);
-  font-weight: 700;
 }
 .kpi-sub {
   display: flex;
@@ -87,7 +79,7 @@ h1 {
 .cards {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 32px;
 }
 .empty {
   padding: 24px;

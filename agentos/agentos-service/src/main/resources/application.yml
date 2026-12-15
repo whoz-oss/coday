@@ -6,8 +6,10 @@ spring:
   jackson:
     mapper:
       sort-properties-alphabetically: true
-    serialization:
-      write-dates-as-timestamps: false
+    # Jackson 3: date/time features moved from SerializationFeature to DateTimeFeature.
+    datatype:
+      datetime:
+        write-dates-as-timestamps: false
   jmx:
     enabled: true
   servlet:
@@ -283,9 +285,11 @@ agentos:
     # (shipped default), CaseIntegrationConfigSeeder creates it at startup if absent, so an agent
     # only has to name 'CASE' in its integrations to receive ReadCase, FreeCaseStarter (cases for the
     # current user) and FreeCaseStarterForUser (cases for a user it names, ADMIN of the namespace only),
-    # and ShareCase (gives users of the namespace access to a case), ClearContext and CompactContext (stop
+    # and ShareCase (gives users of the namespace, or guests after a confirmation, access to a case), ClearContext and CompactContext (stop
     # sending the earlier turns of the current case to the LLM, the second one replacing them by a summary) and
-    # CurrentCase (gives the ids of the current case and of its namespace).
+    # CurrentCase (gives the ids of the current case and of its namespace), GetCase (gives the card of a case from its
+    # reference agentos://case/<uuid>), and ListCases and SearchCases
+    # (list the past cases of the user in the namespace and search their messages).
     #
     # Unlike QUERY_USER, the seeded configuration is NOT auto-granted: the starter tools start work,
     # possibly as another user, so each agent opts in explicitly (and may narrow it to some of the
@@ -320,7 +324,7 @@ agentos:
     # Maximum number of entities processed by one AgentLoop run. Each entity starts one case
     # immediately, so this bounds concurrent agent runs started by a single loop.
     # Override with env var: AGENTOS_LIMITS_AGENT_LOOP_MAX_ITEMS
-    agent-loop-max-items: ${AGENTOS_LIMITS_AGENT_LOOP_MAX_ITEMS:50}
+    agent-loop-max-items: ${AGENTOS_LIMITS_AGENT_LOOP_MAX_ITEMS:100}
     # Maximum amount the platform accepts spending without a human check-in, in the platform's
     # currency unit. Unlike the iteration limits above, this is a NEGOTIABLE guard-rail: breaching
     # it triggers a human decision (continue or stop), never a CaseStatus.ERROR transition.
@@ -331,6 +335,14 @@ agentos:
     # confirmation on the first request, it does not disable the check.
     # Override with env var: AGENTOS_LIMITS_RUN_COST_THRESHOLD
     run-cost-threshold: ${AGENTOS_LIMITS_RUN_COST_THRESHOLD:2}
+  ai-provider:
+    # Maximum duration of one call to an AI provider (OpenAI, vLLM, Anthropic): connection, request and the whole
+    # response. For a streamed response it is the duration of the entire stream, not the delay between two chunks.
+    # Spring AI 2 applies 60s when nothing is set, which cuts long responses (e.g. a long reasoning step after many
+    # tool rounds) with "OpenAIIoException: Stream failed". 0 removes the limit. Gemini and Ollama are not covered.
+    # Format: 30s, 10m, 1h.
+    # Override with env var: AGENTOS_AI_PROVIDER_REQUEST_TIMEOUT
+    request-timeout: ${AGENTOS_AI_PROVIDER_REQUEST_TIMEOUT:10m}
   ai-provider-errors:
     # Append the response body of a failed AI provider call (trimmed, bounded to 4000 characters, secrets such as
     # bearer tokens and api keys masked) to the error shown in the case, so a user can understand a rejected

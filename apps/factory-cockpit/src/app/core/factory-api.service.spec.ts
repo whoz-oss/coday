@@ -1,7 +1,12 @@
 import { provideHttpClient } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing'
 import { TestBed } from '@angular/core/testing'
-import { FullWorkflowDefinition, FactoryApiError, FactoryApiService } from './factory-api.service'
+import {
+  FullWorkflowDefinition,
+  FactoryApiError,
+  FactoryApiService,
+  extractWorkflowDefinitionDiagnostics,
+} from './factory-api.service'
 
 describe('FactoryApiService', () => {
   let service: FactoryApiService
@@ -16,6 +21,16 @@ describe('FactoryApiService', () => {
   })
 
   afterEach(() => http.verify())
+
+  it('loads the namespace usage summary from Factory', () => {
+    const result = jest.fn()
+    service.getUsageSummary('ns-1').subscribe(result)
+    const request = http.expectOne((r) => r.url === '/api/factory/usage/summary')
+    expect(request.request.params.get('namespaceId')).toBe('ns-1')
+    const payload = { namespaceId: 'ns-1', byWorkflow: {}, workflowStates: {}, unavailableWorkflowIds: [], total: {}, observedAt: '' }
+    request.flush({ data: payload })
+    expect(result).toHaveBeenCalledWith(payload)
+  })
 
   it('unwraps the { data } envelope for the workflow list', () => {
     let result: unknown[] | undefined
@@ -37,6 +52,15 @@ describe('FactoryApiService', () => {
     http.expectOne((r) => r.url === '/api/factory/workflows').flush([{ workflowId: 'wf-removed' }])
 
     expect(result).toEqual([{ workflowId: 'wf-removed' }])
+  })
+
+  it('reads human waits in the workflow namespace and timestamps the successful response', () => {
+    const result = jest.fn()
+    service.getHumanWaits('wf/1', 'ns-1').subscribe(result)
+    const request = http.expectOne((r) => r.url === '/api/factory/workflows/wf%2F1/human-waits')
+    expect(request.request.params.get('namespaceId')).toBe('ns-1')
+    request.flush({ data: { waits: [], unreadableCaseIds: ['case-2'] } })
+    expect(result).toHaveBeenCalledWith({ waits: [], unreadableCaseIds: ['case-2'], fetchedAt: expect.any(String) })
   })
 
   it('always scopes workflow detail reads by namespace', () => {
@@ -65,6 +89,18 @@ describe('FactoryApiService', () => {
     expect(request.request.params.has('namespaceId')).toBe(false)
     expect(request.request.headers.has('X-Namespace-Id')).toBe(false)
     request.flush({ data: { items: [] } })
+  })
+
+  it('only opts into case costs when requested', () => {
+    service.getMetrics('wf-1', 'ns-1').subscribe()
+    const overview = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+    expect(overview.request.params.has('includeCaseCosts')).toBe(false)
+    overview.flush({ data: {} })
+    service.getMetrics('wf-1', 'ns-1', { includeCaseCosts: true }).subscribe()
+    const detail = http.expectOne((r) => r.url.endsWith('/wf-1/metrics'))
+    expect(detail.request.params.get('includeCaseCosts')).toBe('true')
+    expect(detail.request.params.get('namespaceId')).toBe('ns-1')
+    detail.flush({ data: { caseCosts: {} } })
   })
 
   it('normalizes HTTP failures into a structured error', () => {
@@ -696,70 +732,183 @@ describe('FactoryApiService', () => {
     })
   })
 
-  describe('GitHub token admin setting', () => {
-    const url = '/api/factory/admin/settings/github-token'
-    const connected = {
+  describe('GitHub keys admin', () => {
+    const url = '/api/factory/admin/github-keys'
+    const key = {
+      keyId: 'k/1',
+      name: 'Team A',
       configured: true,
-      connected: true,
-      status: 'connected',
-      source: 'admin',
-      login: 'octocat',
       maskedToken: 'ghp_…6789',
+      status: 'connected',
+      login: 'octocat',
+      workstreamIds: ['ws-1'],
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
     }
 
-    it('getGitHubToken issues a GET and unwraps the { data } envelope', () => {
+    it('getGitHubKeys issues a GET and unwraps the { data } envelope', () => {
       let result: unknown
-      service.getGitHubToken().subscribe((value) => (result = value))
+      service.getGitHubKeys().subscribe((value) => (result = value))
 
       const request = http.expectOne(url)
       expect(request.request.method).toBe('GET')
       expect(request.request.headers.get('X-Correlation-Id')).toBeTruthy()
-      request.flush({ data: connected })
+      expect(request.request.params.has('namespaceId')).toBe(false)
+      request.flush({ data: { keys: [key], workstreams: [] } })
 
-      expect(result).toEqual(connected)
+      expect(result).toEqual({ keys: [key], workstreams: [] })
     })
 
-    it('updateGitHubToken issues a PUT with the token in the JSON body', () => {
+    it('createGitHubKey issues a POST with the name and the token in the JSON body', () => {
       let result: unknown
-      service.updateGitHubToken('ghp_secret').subscribe((value) => (result = value))
+      service.createGitHubKey('Team A', 'ghp_secret').subscribe((value) => (result = value))
 
       const request = http.expectOne(url)
-      expect(request.request.method).toBe('PUT')
-      expect(request.request.body).toEqual({ token: 'ghp_secret' })
+      expect(request.request.method).toBe('POST')
+      expect(request.request.body).toEqual({ name: 'Team A', token: 'ghp_secret' })
       expect(request.request.headers.get('Content-Type')).toBe('application/json')
-      request.flush({ data: connected })
+      request.flush({ data: key }, { status: 201, statusText: 'Created' })
 
-      expect(result).toEqual(connected)
+      expect(result).toEqual(key)
     })
 
-    it('updateGitHubToken normalizes a 400 INVALID_VALUE failure', () => {
+    it('createGitHubKey normalizes a 422 GITHUB_TOKEN_REJECTED failure', () => {
       let error: FactoryApiError | undefined
-      service.updateGitHubToken(' ').subscribe({ error: (e: FactoryApiError) => (error = e) })
+      service.createGitHubKey('Team A', 'bad').subscribe({ error: (e: FactoryApiError) => (error = e) })
 
       http
         .expectOne(url)
-        .flush({ error: { code: 'INVALID_VALUE', message: 'blank' } }, { status: 400, statusText: 'Bad Request' })
+        .flush(
+          { error: { code: 'GITHUB_TOKEN_REJECTED', message: 'GitHub rejected this token' } },
+          { status: 422, statusText: 'Unprocessable Entity' }
+        )
 
-      expect(error).toEqual(expect.objectContaining({ code: 'INVALID_VALUE', status: 400 }))
+      expect(error).toEqual(expect.objectContaining({ code: 'GITHUB_TOKEN_REJECTED', status: 422 }))
     })
 
-    it('clearGitHubToken issues a DELETE and unwraps the envelope', () => {
+    it('updateGitHubKey issues a PUT on the encoded key id with only the given changes', () => {
       let result: unknown
-      service.clearGitHubToken().subscribe((value) => (result = value))
+      service.updateGitHubKey('k/1', { token: 'ghp_new' }).subscribe((value) => (result = value))
 
-      const request = http.expectOne(url)
-      expect(request.request.method).toBe('DELETE')
-      request.flush({ data: { configured: false, connected: false, status: 'unconfigured', source: 'none' } })
+      const request = http.expectOne(`${url}/k%2F1`)
+      expect(request.request.method).toBe('PUT')
+      expect(request.request.body).toEqual({ token: 'ghp_new' })
+      request.flush({ data: key })
 
-      expect(result).toEqual(expect.objectContaining({ status: 'unconfigured' }))
+      expect(result).toEqual(key)
     })
 
-    it('testGitHubToken posts to the /test route', () => {
-      service.testGitHubToken().subscribe()
+    it('updateGitHubKey normalizes a 409 GITHUB_KEY_NAME_CONFLICT failure', () => {
+      let error: FactoryApiError | undefined
+      service.updateGitHubKey('k1', { name: 'Taken' }).subscribe({ error: (e: FactoryApiError) => (error = e) })
 
-      const request = http.expectOne(`${url}/test`)
+      http
+        .expectOne(`${url}/k1`)
+        .flush(
+          { error: { code: 'GITHUB_KEY_NAME_CONFLICT', message: 'name taken' } },
+          { status: 409, statusText: 'Conflict' }
+        )
+
+      expect(error).toEqual(expect.objectContaining({ code: 'GITHUB_KEY_NAME_CONFLICT', status: 409 }))
+    })
+
+    it('assignGitHubKeyWorkstreams issues a PUT on /workstreams with the ids and the transfer flag', () => {
+      let result: unknown
+      service.assignGitHubKeyWorkstreams('k/1', ['ws-1', 'ws-2'], true).subscribe((value) => (result = value))
+
+      const request = http.expectOne(`${url}/k%2F1/workstreams`)
+      expect(request.request.method).toBe('PUT')
+      expect(request.request.body).toEqual({ workstreamIds: ['ws-1', 'ws-2'], transfer: true })
+      const payload = { key, workstreams: [], unassignedWorkstreamIds: [], transferredWorkstreamIds: ['ws-2'] }
+      request.flush({ data: payload })
+
+      expect(result).toEqual(payload)
+    })
+
+    it('assignGitHubKeyWorkstreams sends namespaceIds only when some are given', () => {
+      service.assignGitHubKeyWorkstreams('k1', ['ws-1'], false, []).subscribe()
+      const without = http.expectOne(`${url}/k1/workstreams`)
+      expect(without.request.body).toEqual({ workstreamIds: ['ws-1'], transfer: false })
+      expect('namespaceIds' in (without.request.body as object)).toBe(false)
+      without.flush({ data: {} })
+
+      service.assignGitHubKeyWorkstreams('k1', ['ws-1'], true, ['ns-9']).subscribe()
+      const withNamespaces = http.expectOne(`${url}/k1/workstreams`)
+      expect(withNamespaces.request.method).toBe('PUT')
+      expect(withNamespaces.request.body).toEqual({ workstreamIds: ['ws-1'], namespaceIds: ['ns-9'], transfer: true })
+      withNamespaces.flush({ data: {} })
+    })
+
+    it('assignGitHubKeyWorkstreams keeps the 404 NAMESPACE_NOT_FOUND refusal and its namespace ids', () => {
+      let error: FactoryApiError | undefined
+      service
+        .assignGitHubKeyWorkstreams('k1', [], false, ['ns-9'])
+        .subscribe({ error: (e: FactoryApiError) => (error = e) })
+
+      http
+        .expectOne(`${url}/k1/workstreams`)
+        .flush(
+          { error: { code: 'NAMESPACE_NOT_FOUND', message: 'Unknown or inaccessible', details: { namespaceIds: ['ns-9'] } } },
+          { status: 404, statusText: 'Not Found' }
+        )
+
+      expect(error).toEqual(
+        expect.objectContaining({ code: 'NAMESPACE_NOT_FOUND', status: 404, details: { namespaceIds: ['ns-9'] } })
+      )
+    })
+
+    it('assignGitHubKeyWorkstreams keeps the 409 GITHUB_KEY_TRANSFER_REQUIRED conflicts in the details', () => {
+      let error: FactoryApiError | undefined
+      service.assignGitHubKeyWorkstreams('k1', ['ws-2'], false).subscribe({ error: (e: FactoryApiError) => (error = e) })
+      const conflicts = [{ workstreamId: 'ws-2', workstreamName: 'Two', currentKeyId: 'k2', currentKeyName: 'Other' }]
+
+      http
+        .expectOne(`${url}/k1/workstreams`)
+        .flush(
+          { error: { code: 'GITHUB_KEY_TRANSFER_REQUIRED', message: 'transfer required', details: { conflicts } } },
+          { status: 409, statusText: 'Conflict' }
+        )
+
+      expect(error).toEqual(
+        expect.objectContaining({ code: 'GITHUB_KEY_TRANSFER_REQUIRED', status: 409, details: { conflicts } })
+      )
+    })
+
+    it('deleteGitHubKey issues a DELETE on the encoded key id and unwraps the envelope', () => {
+      let result: unknown
+      service.deleteGitHubKey('k/1').subscribe((value) => (result = value))
+
+      const request = http.expectOne(`${url}/k%2F1`)
+      expect(request.request.method).toBe('DELETE')
+      request.flush({ data: { deletedKeyId: 'k/1', unassignedWorkstreamIds: ['ws-1'] } })
+
+      expect(result).toEqual({ deletedKeyId: 'k/1', unassignedWorkstreamIds: ['ws-1'] })
+    })
+
+    it('deleteGitHubKey normalizes a 404 GITHUB_KEY_NOT_FOUND failure', () => {
+      let error: FactoryApiError | undefined
+      service.deleteGitHubKey('nope').subscribe({ error: (e: FactoryApiError) => (error = e) })
+
+      http
+        .expectOne(`${url}/nope`)
+        .flush(
+          { error: { code: 'GITHUB_KEY_NOT_FOUND', message: 'unknown key' } },
+          { status: 404, statusText: 'Not Found' }
+        )
+
+      expect(error).toEqual(expect.objectContaining({ code: 'GITHUB_KEY_NOT_FOUND', status: 404 }))
+    })
+
+    it('testGitHubKey posts an empty body to the /test route of the encoded key id', () => {
+      let result: unknown
+      service.testGitHubKey('k/1').subscribe((value) => (result = value))
+
+      const request = http.expectOne(`${url}/k%2F1/test`)
       expect(request.request.method).toBe('POST')
-      request.flush({ data: connected })
+      expect(request.request.body).toEqual({})
+      request.flush({ data: key })
+
+      expect(result).toEqual(key)
     })
   })
 
@@ -838,6 +987,27 @@ describe('FactoryApiService', () => {
     })
   })
 
+  it('exposes no diagnostics when the backend sends none (older backend)', () => {
+    expect(extractWorkflowDefinitionDiagnostics(undefined)).toEqual([])
+    expect(extractWorkflowDefinitionDiagnostics(null)).toEqual([])
+    expect(extractWorkflowDefinitionDiagnostics([{ workflowType: 't' }])).toEqual([])
+    expect(extractWorkflowDefinitionDiagnostics({ items: [] })).toEqual([])
+    expect(extractWorkflowDefinitionDiagnostics({ items: [], diagnostics: 'broken' })).toEqual([])
+  })
+
+  it('extracts repository diagnostics, also from a data envelope, and drops malformed entries', () => {
+    const valid = {
+      namespaceId: 'ns-1',
+      path: 'factory/workflows/broken/1.0.0.json',
+      code: 'WORKFLOW_FILE_INVALID_JSON',
+      message: 'Unexpected token',
+    }
+    const payload = { items: [], diagnostics: [valid, { path: 'x' }, null, { code: 'WORKFLOW_REPOSITORY_UNAVAILABLE' }] }
+    const expected = [valid, { namespaceId: null, path: null, code: 'WORKFLOW_REPOSITORY_UNAVAILABLE', message: '' }]
+    expect(extractWorkflowDefinitionDiagnostics(payload)).toEqual(expected)
+    expect(extractWorkflowDefinitionDiagnostics({ data: payload })).toEqual(expected)
+  })
+
   it('discovers real enabled namespace agents through the reachable AgentOS gateway', () => {
     let agents: unknown
     service.getAgents(' ns/team ').subscribe((items) => (agents = items))
@@ -896,6 +1066,29 @@ describe('FactoryApiService', () => {
       expect(result?.steps?.[0].legacyContract).toEqual(contract)
       expect(definition.steps[0]).toEqual({ id: 'plan', name: 'Plan' })
     })
+    it('carries the provenance of a repository definition without touching the canonical definition', () => {
+      const definition = { workflowType: 't', version: '1.0.0', steps: [] }
+      let result: FullWorkflowDefinition | undefined
+      service.getWorkflowDefinition('t', '1.0.0', 'ns-1').subscribe((value) => (result = value))
+      const request = http.expectOne((r) => r.url === '/api/factory/workflow-definitions/t/1.0.0')
+      expect(request.request.params.get('namespaceId')).toBe('ns-1')
+      request.flush({ data: { definition, status: 'ACTIVE', sources: ['REPO'], repoPath: 'factory/workflows/t/1.0.0.json' } })
+      expect(result?.registrySources).toEqual(['REPO'])
+      expect(result?.registryStatus).toBe('ACTIVE')
+    })
+
+    it('leaves the provenance undefined when the backend sends none or only unknown sources', () => {
+      const definition = { workflowType: 't', version: '1.0.0', steps: [] }
+      let result: FullWorkflowDefinition | undefined
+      service.getWorkflowDefinition('t', '1.0.0').subscribe((value) => (result = value))
+      http.expectOne('/api/factory/workflow-definitions/t/1.0.0').flush({ data: { definition } })
+      expect(result?.registrySources).toBeUndefined()
+
+      service.getWorkflowDefinition('t', '1.0.0').subscribe((value) => (result = value))
+      http.expectOne('/api/factory/workflow-definitions/t/1.0.0').flush({ data: { definition, sources: ['ELSEWHERE'] } })
+      expect(result?.registrySources).toBeUndefined()
+    })
+
     it('saves a new definition through the JSON API with an atomic no-overwrite precondition', () => {
       const definition = { schemaVersion: '1', workflowType: 'delivery', version: '2.0.0', steps: [] }
       let result: unknown

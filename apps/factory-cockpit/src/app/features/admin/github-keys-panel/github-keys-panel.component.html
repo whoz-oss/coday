@@ -1,0 +1,261 @@
+<section class="sf-panel setting" aria-labelledby="github-keys-title" data-github-keys>
+  <div class="setting__head">
+    <div>
+      <p class="sf-overline">CI integration</p>
+      <h2 id="github-keys-title">GitHub keys</h2>
+    </div>
+    @if (!form()) {
+      <button
+        mat-flat-button
+        class="sf-primary"
+        type="button"
+        [disabled]="busy() || loading()"
+        (click)="openCreate()"
+        data-key-add
+      >
+        <mat-icon aria-hidden="true">add</mat-icon>
+        Add key
+      </button>
+    }
+  </div>
+  <p class="sf-muted hint">
+    A key is a GitHub token shared by the namespaces assigned to it. The “GitHub PR checks” step of a run uses only the
+    key of its namespace: a namespace without a key has its PR checks refused. A namespace can be given a key before its
+    first run.
+  </p>
+
+  @if (loadError(); as message) {
+    <div class="banner banner--warn" role="alert" data-keys-load-error>
+      <mat-icon aria-hidden="true">cloud_off</mat-icon>
+      <span>{{ message }}</span>
+      <button mat-stroked-button class="sf-secondary" type="button" (click)="reload()" data-keys-retry>Retry</button>
+    </div>
+  } @else if (loading() && rows().length === 0 && !feedback()) {
+    <div class="state" data-keys-loading>
+      <mat-progress-spinner diameter="32" mode="indeterminate" />
+      <span class="sf-muted">Loading the GitHub keys…</span>
+    </div>
+  } @else {
+    @if (namespacesError(); as message) {
+      <div class="banner banner--warn" role="alert" data-namespaces-error>
+        <mat-icon aria-hidden="true">cloud_off</mat-icon>
+        <span>
+          The namespaces could not be listed: {{ message }}. Namespaces without a workstream cannot be selected until the
+          list loads; the keys and the existing assignments stay manageable.
+        </span>
+        <button mat-stroked-button class="sf-secondary" type="button" (click)="reload()" data-namespaces-retry>
+          Retry
+        </button>
+      </div>
+    }
+    @if (rows().length === 0) {
+      <p class="empty" data-keys-empty>No GitHub key yet. Namespaces without a key cannot run GitHub PR checks.</p>
+    } @else {
+      <div class="table-wrap">
+        <table class="keys" data-keys-table>
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Status</th>
+              <th scope="col">Token</th>
+              <th scope="col">Account</th>
+              <th scope="col">Namespaces</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of rows(); track row.key.keyId) {
+              <tr data-key-row [attr.data-key-id]="row.key.keyId">
+                <th scope="row" data-key-name>{{ row.key.name }}</th>
+                <td>
+                  <span class="pill" [class]="'pill pill--' + row.key.status" data-key-pill>
+                    <span class="pill__dot" aria-hidden="true"></span>
+                    <mat-icon aria-hidden="true">{{ row.pill.icon }}</mat-icon>
+                    <span>{{ row.pill.label }}</span>
+                  </span>
+                  @if (row.key.message && row.key.status !== 'connected') {
+                    <p class="sf-muted cell-note" data-key-message>{{ row.key.message }}</p>
+                  }
+                </td>
+                <td><code class="sf-mono" data-key-masked>{{ row.key.maskedToken }}</code></td>
+                <td data-key-login>{{ row.login ?? '—' }}</td>
+                <td data-key-workstreams>
+                  @if (row.workstreamNames.length === 0) {
+                    <span class="sf-muted">None</span>
+                  } @else {
+                    {{ row.workstreamNames.join(', ') }}
+                  }
+                </td>
+                <td class="actions">
+                  <button
+                    mat-stroked-button
+                    class="sf-secondary"
+                    type="button"
+                    [disabled]="busy()"
+                    (click)="openEdit(row.key)"
+                    data-key-edit
+                  >
+                    Edit
+                  </button>
+                  <button
+                    mat-stroked-button
+                    class="sf-secondary"
+                    type="button"
+                    [disabled]="busy()"
+                    (click)="test(row.key)"
+                    data-key-test
+                  >
+                    Test
+                  </button>
+                  <button
+                    mat-stroked-button
+                    class="sf-danger"
+                    type="button"
+                    [disabled]="busy()"
+                    (click)="remove(row.key)"
+                    data-key-delete
+                  >
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+
+    @if (keyless().length > 0) {
+      <div class="banner banner--warn" role="status" data-keyless>
+        <mat-icon aria-hidden="true">key_off</mat-icon>
+        <div>
+          <p class="keyless__title">Namespaces without a key</p>
+          <p class="keyless__list" data-keyless-list>
+            @for (target of keyless(); track target.key; let last = $last) {
+              <span data-keyless-item>{{ target.label }}{{ last ? '' : ', ' }}</span>
+            }
+          </p>
+          <p class="keyless__note">Their GitHub PR checks are refused until a key is assigned.</p>
+        </div>
+      </div>
+    }
+
+    @if (form(); as current) {
+      <form class="key-form" (ngSubmit)="submit()" data-key-form>
+        <h3>{{ current.kind === 'create' ? 'Add a GitHub key' : 'Edit “' + (editedKey()?.name ?? '') + '”' }}</h3>
+
+        <div class="field">
+          <label for="github-key-name">Name</label>
+          <input
+            id="github-key-name"
+            name="githubKeyName"
+            type="text"
+            maxlength="100"
+            autocomplete="off"
+            [ngModel]="formName()"
+            (ngModelChange)="onNameChange($event)"
+            [disabled]="busy()"
+            data-key-name-input
+          />
+        </div>
+
+        <div class="field">
+          <label for="github-key-token">
+            {{ current.kind === 'create' ? 'Token' : 'Replace the token (leave empty to keep the current one)' }}
+          </label>
+          <div class="field__row">
+            <input
+              id="github-key-token"
+              name="githubKeyToken"
+              class="token-input"
+              [type]="tokenVisible() ? 'text' : 'password'"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="ghp_... or github_pat_..."
+              [ngModel]="formToken()"
+              (ngModelChange)="onTokenChange($event)"
+              [disabled]="busy()"
+              data-key-token-input
+            />
+            <button
+              mat-icon-button
+              type="button"
+              class="sf-ghost"
+              [attr.aria-label]="tokenVisible() ? 'Hide the token' : 'Show the token'"
+              (click)="toggleTokenVisibility()"
+              data-key-token-toggle
+            >
+              <mat-icon aria-hidden="true">{{ tokenVisible() ? 'visibility_off' : 'visibility' }}</mat-icon>
+            </button>
+          </div>
+          <p class="sf-muted">
+            The token is checked against GitHub before it is stored encrypted, and never shown again. Replacing it applies
+            to the next operation of every namespace of this key.
+          </p>
+        </div>
+
+        <fieldset class="field workstreams" data-key-workstreams-field>
+          <legend>Namespaces</legend>
+          @for (target of selectableTargets(); track target.key) {
+            <label class="workstream" data-key-workstream-option>
+              <input
+                type="checkbox"
+                [name]="'target-' + target.key"
+                [checked]="selectedTargetKeys().includes(target.key)"
+                [disabled]="busy()"
+                (change)="toggleTarget(target.key, $any($event.target).checked)"
+                [attr.data-target-key]="target.key"
+                [attr.data-workstream-id]="target.workstreamId"
+                [attr.data-namespace-id]="target.namespaceId"
+              />
+              <span>{{ target.label }}</span>
+              <span class="sf-muted" data-key-workstream-hint>{{ targetHint(target) }}</span>
+            </label>
+          } @empty {
+            <p class="sf-muted">No namespace available.</p>
+          }
+          <p class="sf-muted">
+            A namespace has at most one key. Picking one that uses another key transfers it. A namespace that never ran is
+            prepared when you save; no run is started.
+          </p>
+        </fieldset>
+
+        @if (formError(); as message) {
+          <p class="banner banner--error" role="alert" data-key-form-error>{{ message }}</p>
+        }
+
+        <div class="field__row">
+          <button mat-flat-button class="sf-primary" type="submit" [disabled]="!canSubmit()" data-key-save>
+            {{ busy() ? 'Working…' : current.kind === 'create' ? 'Verify & add key' : 'Save changes' }}
+          </button>
+          <button
+            mat-stroked-button
+            class="sf-secondary"
+            type="button"
+            [disabled]="busy()"
+            (click)="closeForm()"
+            data-key-cancel
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+    }
+
+    @if (feedback(); as result) {
+      <div
+        class="banner"
+        [class.banner--success]="result.tone === 'success'"
+        [class.banner--error]="result.tone === 'error'"
+        [class.banner--warn]="result.tone === 'warn'"
+        role="alert"
+        data-keys-feedback
+      >
+        <mat-icon aria-hidden="true">
+          {{ result.tone === 'success' ? 'check_circle' : result.tone === 'error' ? 'error' : 'warning' }}
+        </mat-icon>
+        <span>{{ result.text }}</span>
+      </div>
+    }
+  }
+</section>

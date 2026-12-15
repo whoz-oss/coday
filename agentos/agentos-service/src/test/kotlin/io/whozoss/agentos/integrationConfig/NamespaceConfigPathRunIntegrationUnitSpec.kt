@@ -1,7 +1,6 @@
 package io.whozoss.agentos.integrationConfig
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
@@ -11,6 +10,7 @@ import io.mockk.verify
 import io.whozoss.agentos.agent.AgentExecutionContext
 import io.whozoss.agentos.sdk.api.integrationConfig.IntegrationConfigSource
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import tools.jackson.databind.JsonNode
 import java.time.Instant
 import java.util.UUID
 
@@ -130,8 +130,18 @@ class NamespaceConfigPathRunIntegrationUnitSpec : StringSpec() {
         }
 
         "configs of every origin are substituted, not only the filesystem ones" {
-            val persisted = config("persisted", """{"rootPath": "{{NAMESPACE_CONFIG_PATH}}/p"}""", source = IntegrationConfigSource.NEO4J)
-            val filesystem = config("file", """{"rootPath": "{{NAMESPACE_CONFIG_PATH}}/f"}""", source = IntegrationConfigSource.FILESYSTEM)
+            val persisted =
+                config(
+                    "persisted",
+                    """{"rootPath": "{{NAMESPACE_CONFIG_PATH}}/p"}""",
+                    source = IntegrationConfigSource.NEO4J,
+                )
+            val filesystem =
+                config(
+                    "file",
+                    """{"rootPath": "{{NAMESPACE_CONFIG_PATH}}/f"}""",
+                    source = IntegrationConfigSource.FILESYSTEM,
+                )
 
             val result = customizer(resolved()).customize(listOf(persisted, filesystem), run)
 
@@ -203,7 +213,11 @@ class NamespaceConfigPathRunIntegrationUnitSpec : StringSpec() {
         }
 
         "an unavailable value also removes the integration outside a run, where there is no case" {
-            val configs = listOf(config("bash", """{"workingDirectory": "{{NAMESPACE_CONFIG_PATH}}"}"""), config("datetime", null))
+            val configs =
+                listOf(
+                    config("bash", """{"workingDirectory": "{{NAMESPACE_CONFIG_PATH}}"}"""),
+                    config("datetime", null),
+                )
 
             val result =
                 customizer(resolverAnswering(NamespaceConfigPathResolution.Unavailable("no configPath")))

@@ -17,11 +17,7 @@
     />
   }
   @if (opened()) {
-    <div class="message-image__overlay" role="dialog" aria-modal="true" [attr.aria-label]="name()">
-      <button type="button" class="message-image__backdrop" aria-label="Close image" (click)="close()"></button>
-      <img class="message-image__full" [src]="src" [alt]="name()" />
-      <ds-icon-button class="message-image__close" icon="close" title="Close (Esc)" (action)="close()" />
-    </div>
+    <agentos-image-lightbox [src]="src" [name]="name()" (closed)="close()" />
   }
 } @else if (failed()) {
   <agentos-file-chip

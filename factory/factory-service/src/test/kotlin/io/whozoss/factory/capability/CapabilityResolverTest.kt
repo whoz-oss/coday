@@ -55,6 +55,18 @@ class CapabilityResolverTest {
         check(script.toFile().setExecutable(true)) { "could not mark $script executable" }
     }
 
+    @Test fun `unmounted verification is refused while CI receives context`() {
+        val absent = repoRoot.resolve("absent")
+        assertThat((resolver.resolve(step(ResponsibilityKind.CODE, "build"), absent) as CapabilityOutcome.CodeRefused).code)
+            .isEqualTo(CODE_WORKSPACE_NOT_MOUNTED)
+        val checks = io.mockk.mockk<io.whozoss.factory.ci.PullRequestChecksCapability>()
+        val context = io.whozoss.factory.ci.PullRequestChecksContext("ns", "root", "alice")
+        val outcome = CapabilityOutcome.ExternalPending("step-1", "ci-checks", "pending", "waiting")
+        io.mockk.every { checks.check("step-1", absent, context) } returns outcome
+        assertThat(CapabilityResolver(pullRequestChecks = checks).resolve(step(ResponsibilityKind.CODE, GITHUB_PR_CHECKS), absent, ciContext = context)).isEqualTo(outcome)
+        io.mockk.verify(exactly = 1) { checks.check("step-1", absent, context) }
+    }
+
     // ------------------------------------------------------------- code branch
 
     @Test

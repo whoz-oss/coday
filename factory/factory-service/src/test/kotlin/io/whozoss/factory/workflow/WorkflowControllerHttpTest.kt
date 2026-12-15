@@ -1277,14 +1277,26 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
             "/api/factory/workflows/$workflowId/timing?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/retries?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/metrics?namespaceId=$namespace",
+            "/api/factory/workflows/$workflowId/metrics?namespaceId=$namespace&includeCaseCosts=true",
             "/api/factory/workflows/$workflowId/evidence?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/interactions?namespaceId=$namespace",
             "/api/factory/workflows/$workflowId/agent-questions?namespaceId=$namespace",
+            "/api/factory/workflows/$workflowId/human-waits?namespaceId=$namespace",
         )
         paths.forEach { path ->
             val response = restTemplate.exchange(path, HttpMethod.GET, HttpEntity<Void>(headers()), jsonType())
             assertThat(response.statusCode).describedAs(path).isEqualTo(HttpStatus.OK)
         }
+    }
+
+    @Test
+    fun `human waits require a namespace`() {
+        val response = restTemplate.exchange(
+            "/api/factory/workflows/workflow-id/human-waits",
+            HttpMethod.GET, HttpEntity<Void>(headers()), jsonType(),
+        )
+        assertThat(response.statusCode).isEqualTo(HttpStatus.BAD_REQUEST)
+        assertThat((response.body?.get("error") as? Map<*, *>)?.get("code")).isEqualTo("INVALID_NAMESPACE_ID")
     }
 
     @Test
@@ -1818,5 +1830,59 @@ class WorkflowControllerHttpTest : Neo4jDomainIntegrationTest() {
         )
         assertThat(replay.statusCode).isEqualTo(HttpStatus.OK)
         assertThat(data(replay.body)).containsEntry("idempotent", true)
+    }
+
+    @Test
+    fun `interactions route returns the submission of an open checkpoint`() {
+        registerWorkstream()
+        registerDefinition()
+        val created = createRun(mapOf("namespaceId" to namespace, "workflowType" to "wf-http"), "submission-http-run")
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        val workflowId = data(created.body)["workflowId"] as String
+
+        val submission = mapOf(
+            "items" to listOf(
+                mapOf(
+                    "stepId" to "plan",
+                    "summary" to "Plan ready",
+                    "artifacts" to emptyList<Any>(),
+                    "attemptId" to "attempt-plan-1",
+                    "caseId" to "case-plan-1",
+                ),
+            ),
+            "instructions" to "Review the plan.",
+        )
+        service.listInteractions(scope, namespace, workflowId, openOnly = true)
+        val interactionRepo = org.springframework.test.util.ReflectionTestUtils.getField(service, "interactionRepository")
+            as io.whozoss.factory.workflow.persistence.HumanInteractionRepository
+        interactionRepo.insert(
+            scope,
+            io.whozoss.factory.workflow.domain.HumanInteractionRecord(
+                interactionId = "int-submission-http",
+                namespaceId = namespace,
+                workflowId = workflowId,
+                stepId = "gate",
+                interactionType = "checkpoint",
+                status = "waiting",
+                revision = 1,
+                payload = mapOf(
+                    "stepId" to "gate",
+                    "actions" to listOf(mapOf("id" to "approve", "label" to "Approve")),
+                    "submission" to submission,
+                ),
+            ),
+        )
+
+        val response = restTemplate.exchange(
+            "/api/factory/workflows/$workflowId/interactions?namespaceId=$namespace",
+            HttpMethod.GET,
+            HttpEntity<Void>(headers()),
+            jsonType(),
+        )
+
+        assertThat(response.statusCode).isEqualTo(HttpStatus.OK)
+        val item = (data(response.body)["items"] as List<*>).map { it as Map<*, *> }
+            .single { it["interactionId"] == "int-submission-http" }
+        assertThat(item["submission"]).isEqualTo(submission)
     }
 }

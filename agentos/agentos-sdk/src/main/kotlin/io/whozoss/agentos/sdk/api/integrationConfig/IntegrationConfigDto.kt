@@ -1,9 +1,9 @@
 package io.whozoss.agentos.sdk.api.integrationConfig
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.databind.JsonNode
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
+import tools.jackson.databind.JsonNode
 import java.util.UUID
 
 /**
@@ -58,4 +58,10 @@ data class IntegrationConfigDto(
      * HTTP 422. Defaults to `false`.
      */
     val autoGrant: Boolean = false,
-)
+) {
+    /** Never prints the content of [parameters] (may hold credentials), only its top-level keys. */
+    override fun toString(): String =
+        "IntegrationConfigDto(id=$id, namespaceId=$namespaceId, userId=$userId, name=$name, integrationType=$integrationType, " +
+            "authSettingName=$authSettingName, source=$source, autoGrant=$autoGrant, " +
+            "parameters=${parameters?.propertyNames()?.toList() ?: "null"})"
+}

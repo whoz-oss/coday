@@ -1,48 +1,30 @@
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { buildNamespaceGroups } from '../namespace-sections/namespace-order'
+import { visibleNamespaces } from '../namespace-visibility'
 
-/** What the namespace menu shows: the personal namespace first (then a separator), the others below. */
+/** What the namespace menu shows. */
 export interface NamespaceMenuModel {
-  personal: NamespaceListItem | null
-  others: NamespaceListItem[]
+  /** The groups in display order, empty ones left out: personal, starred, others. A separator goes between groups. */
+  groups: NamespaceListItem[][]
+  /** The namespaces behind the "Show N more" line. */
+  hidden: NamespaceListItem[]
+  /** More namespaces than the threshold: the more/less line exists (unless a filter is typed). */
+  collapsible: boolean
+  /** A filter is typed: the more/less line is not shown, every namespace is searched. */
+  filtering: boolean
 }
 
-/** Alphabetical order, insensitive to case and accents, with numbers in numeric order ("ns 2" before "ns 10"). */
-export const compareNamespaceNames = (a: Pick<NamespaceListItem, 'name'>, b: Pick<NamespaceListItem, 'name'>): number =>
-  a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
-
-const fold = (text: string): string =>
-  text
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase()
-
 /**
- * The ordering and filtering rule of the namespace menu.
- *
- * - the personal namespace of the caller comes first, and is never among the others;
- * - with a query: every namespace whose name contains it (case and accent insensitive), starred or not;
- * - without a query: the starred namespaces, plus the open one so that the user always sees where they are;
- *   a user who starred nothing gets every namespace, so the menu is never empty for them;
- * - the others are in alphabetical order.
+ * The ordering and filtering rule of the namespace menu: {@link visibleNamespaces} decides which namespaces are shown
+ * (the same rule as the sidebar sections and the rail badges), and {@link buildNamespaceGroups} orders them: the
+ * personal namespace, the starred ones, the others, the last two alphabetically.
  */
 export function buildNamespaceMenu(
   namespaces: readonly NamespaceListItem[],
   query: string,
-  selectedId: string | null
+  selectedId: string | null,
+  showAll: boolean
 ): NamespaceMenuModel {
-  const personalItem = namespaces.find((ns) => ns.personal === true) ?? null
-  const rest = namespaces.filter((ns) => ns !== personalItem)
-  const needle = fold(query.trim())
-
-  if (needle) {
-    const matches = (ns: NamespaceListItem): boolean => fold(ns.name).includes(needle)
-    return {
-      personal: personalItem && matches(personalItem) ? personalItem : null,
-      others: rest.filter(matches).sort(compareNamespaceNames),
-    }
-  }
-
-  const anyStarred = namespaces.some((ns) => ns.favorite === true)
-  const others = anyStarred ? rest.filter((ns) => ns.favorite === true || ns.id === selectedId) : rest
-  return { personal: personalItem, others: [...others].sort(compareNamespaceNames) }
+  const { shown, hidden, collapsible } = visibleNamespaces(namespaces, selectedId, query, showAll)
+  return { groups: buildNamespaceGroups(shown), hidden, collapsible, filtering: query.trim() !== '' }
 }

@@ -533,7 +533,7 @@ class CaseRuntime(
                         logger.warn { "[CaseRuntime $id] Answer text is blank for question $answerToEventId" }
                     } else {
                         storeAndEmitEvent(questionEvent.createAnswer(actor, answerText))
-                        logger.info { "[CaseRuntime $id] Answer added for question: ${questionEvent.question}" }
+                        logger.debug { "[CaseRuntime $id] Answer added for question: ${questionEvent.question}" }
                         return // answer is passive — waits for agent to process it
                     }
                 }

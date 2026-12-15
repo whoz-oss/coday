@@ -39,12 +39,24 @@ Open with `FILES` the documents that match the task, and follow them over this s
 
 ## OpenAPI and generated client
 
-- The spec `agentos/openapi/agentos-openapi.yaml` is generated from the controllers and never edited by hand.
-- The TypeScript client in `libs/agentos-api-client/src/lib/` is generated: never edit it, and mention that a
-  frontend adaptation may be needed instead of doing it yourself.
+- The specs are generated from the Kotlin controllers and never edited by hand:
+  `agentos/openapi/agentos-openapi.yaml` (AgentOS) and `factory/factory-service/openapi/factory-openapi.yaml`
+  (Factory). CI fails when a committed spec differs from the generated one.
+- After changing an endpoint, a DTO or an OpenAPI annotation of a service, regenerate its spec with
+  `nx run {service-name}:generate-openapi-spec` through the `OPENAPI_SPEC_GENERATION` tools
+  (`agentos_service_generate_openapi_spec` for `agentos-service`, `factory_service_generate_openapi_spec` for
+  `factory-service`), and commit the regenerated spec with the change. This target is the only local command you may
+  run. Its internal Gradle call is part of it; it never allows a direct Gradle call (`./gradlew ...`), a build,
+  `assemble`, `check-openapi-spec`, `regenerate` or any other target.
+- If the generation fails, do not edit the spec by hand and do not try another command: report the error.
+- The TypeScript client in `libs/agentos-api-client/src/lib/` is generated: never edit it and never regenerate it,
+  and mention that a frontend adaptation may be needed instead of doing it yourself.
+- `agentos/docs/openapi-and-client.md` and the other documents listed above describe commands for humans (Gradle,
+  `regenerate`, `check-openapi-spec`): they never widen this rule.
 
 ## Tests
 
 Write tests following the existing patterns only (Kotest `StringSpec`, MockK, `*UnitSpec` without Spring context,
-`*IntegrationSpec` with the `test` profile). Never delete or weaken an existing test. You only write code and tests:
-**never execute any build or test command** (CI compiles and runs the test suite).
+`*IntegrationSpec` with the `test` profile). Never delete or weaken an existing test. You write the tests; CI compiles
+and runs them. Apart from the spec generation above, **never execute any build, lint, test or generation command**,
+by any runner.

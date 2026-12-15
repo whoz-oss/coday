@@ -324,12 +324,10 @@ export const AGENTOS_ROUTES: Route[] = [
           },
           // --- User profile ---
           {
+            // Legacy URL: the notification preferences live in the user settings (#2016).
             path: 'notifications',
-            canActivate: [agentosReadyGuard],
-            loadComponent: () =>
-              import('./components/notification-preferences/notification-preferences.component').then(
-                (m) => m.NotificationPreferencesComponent
-              ),
+            redirectTo: '/user',
+            pathMatch: 'full',
           },
           {
             path: 'me',

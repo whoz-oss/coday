@@ -68,6 +68,9 @@ data class ApiKeyAuthSetting(
     val apiKey: String = "",
 ) : AuthSetting {
     override val authType: AuthType = AuthType.API_KEY
+
+    /** Never prints [apiKey]: a secret must not reach a log through string interpolation. */
+    override fun toString(): String = "ApiKeyAuthSetting(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, apiKey=***)"
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -80,6 +83,9 @@ data class BearerTokenAuthSetting(
     val token: String = "",
 ) : AuthSetting {
     override val authType: AuthType = AuthType.BEARER_TOKEN
+
+    /** Never prints [token]. */
+    override fun toString(): String = "BearerTokenAuthSetting(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, token=***)"
 }
 
 /**
@@ -110,6 +116,10 @@ data class BasicAuthAuthSetting(
     val password: String = "",
 ) : AuthSetting {
     override val authType: AuthType = AuthType.BASIC_AUTH
+
+    /** Never prints [password]; the username is an identity and is left out as well. */
+    override fun toString(): String =
+        "BasicAuthAuthSetting(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, username=***, password=***)"
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -125,6 +135,11 @@ data class OAuthDiscoverableAuthSetting(
     val scopes: String? = null,
 ) : AuthSetting {
     override val authType: AuthType = AuthType.OAUTH_DISCOVERABLE
+
+    /** Never prints [clientSecret]. */
+    override fun toString(): String =
+        "OAuthDiscoverableAuthSetting(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, " +
+            "discoveryUrl=$discoveryUrl, clientId=$clientId, clientSecret=***, scopes=$scopes)"
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -141,6 +156,11 @@ data class OAuthRegisteredAuthSetting(
     val scopes: String? = null,
 ) : AuthSetting {
     override val authType: AuthType = AuthType.OAUTH_REGISTERED
+
+    /** Never prints [clientSecret]. */
+    override fun toString(): String =
+        "OAuthRegisteredAuthSetting(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, " +
+            "clientId=$clientId, clientSecret=***, authorizationUrl=$authorizationUrl, tokenUrl=$tokenUrl, scopes=$scopes)"
 }
 
 /**
@@ -181,6 +201,11 @@ data class OAuthCustomAuthSetting(
     val scopes: String? = null,
 ) : AuthSetting {
     override val authType: AuthType = AuthType.OAUTH_CUSTOM
+
+    /** Never prints [clientSecret]. */
+    override fun toString(): String =
+        "OAuthCustomAuthSetting(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, " +
+            "clientId=$clientId, clientSecret=***, authorizationUrl=$authorizationUrl, tokenUrl=$tokenUrl, scopes=$scopes)"
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -196,6 +221,11 @@ data class OAuthMcpDiscoverableAuthSetting(
     val scopes: String? = null, // Optional: override discovered scopes
 ) : AuthSetting {
     override val authType: AuthType = AuthType.OAUTH_MCP_DISCOVERABLE
+
+    /** Never prints [clientSecret]. */
+    override fun toString(): String =
+        "OAuthMcpDiscoverableAuthSetting(id=$id, name=$name, namespaceId=$namespaceId, userId=$userId, " +
+            "resourceUrl=$resourceUrl, clientId=$clientId, clientSecret=***, scopes=$scopes)"
 }
 
 // ---------------------------------------------------------------------------

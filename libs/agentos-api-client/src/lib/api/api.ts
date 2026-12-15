@@ -14,6 +14,8 @@ export * from './case-continuation-controller.service'
 import { CaseContinuationControllerService } from './case-continuation-controller.service'
 export * from './case-controller.service'
 import { CaseControllerService } from './case-controller.service'
+export * from './case-debug-export-controller.service'
+import { CaseDebugExportControllerService } from './case-debug-export-controller.service'
 export * from './case-event-rest-controller.service'
 import { CaseEventRestControllerService } from './case-event-rest-controller.service'
 export * from './case-membership-controller.service'
@@ -24,6 +26,8 @@ export * from './case-workspace-controller.service'
 import { CaseWorkspaceControllerService } from './case-workspace-controller.service'
 export * from './config-change-controller.service'
 import { ConfigChangeControllerService } from './config-change-controller.service'
+export * from './config-file-controller.service'
+import { ConfigFileControllerService } from './config-file-controller.service'
 export * from './cumulative-usage-controller.service'
 import { CumulativeUsageControllerService } from './cumulative-usage-controller.service'
 export * from './effective-configuration-controller.service'
@@ -44,6 +48,8 @@ export * from './namespace-controller.service'
 import { NamespaceControllerService } from './namespace-controller.service'
 export * from './namespace-default-agent-controller.service'
 import { NamespaceDefaultAgentControllerService } from './namespace-default-agent-controller.service'
+export * from './namespace-effective-settings-controller.service'
+import { NamespaceEffectiveSettingsControllerService } from './namespace-effective-settings-controller.service'
 export * from './namespace-git-controller.service'
 import { NamespaceGitControllerService } from './namespace-git-controller.service'
 export * from './namespace-membership-controller.service'
@@ -89,11 +95,13 @@ export const APIS = [
   CaseAgentRoomControllerService,
   CaseContinuationControllerService,
   CaseControllerService,
+  CaseDebugExportControllerService,
   CaseEventRestControllerService,
   CaseMembershipControllerService,
   CaseSideQuestionControllerService,
   CaseWorkspaceControllerService,
   ConfigChangeControllerService,
+  ConfigFileControllerService,
   CumulativeUsageControllerService,
   EffectiveConfigurationControllerService,
   ExchangeControllerService,
@@ -104,6 +112,7 @@ export const APIS = [
   IntegrationTypeControllerService,
   NamespaceControllerService,
   NamespaceDefaultAgentControllerService,
+  NamespaceEffectiveSettingsControllerService,
   NamespaceGitControllerService,
   NamespaceMembershipControllerService,
   NamespacePermissionEndpointsService,

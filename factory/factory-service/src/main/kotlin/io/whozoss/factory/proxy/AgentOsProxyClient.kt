@@ -64,7 +64,19 @@ interface AgentOsProxyClient {
     fun getRunCost(caseId: String, externalUserId: String? = null): RunCostDto?
 
     /** Lifetime union, not a budget window. Null means unavailable, never zero. */
-    fun getCumulativeUsage(caseIds: List<String>, externalUserId: String): CumulativeUsageDto? = null
+    fun getCumulativeUsage(caseIds: List<String>, externalUserId: String, includeBreakdown: Boolean = false): CumulativeUsageDto? = null
+
+    /**
+     * Same read as [getCumulativeUsage], but the outcome says why a read failed: [CumulativeUsageRead.Rejected] for an
+     * HTTP 403 or 404 (a status that one requested case can cause for the whole batch), [CumulativeUsageRead.Failed]
+     * for any other failure. Never throws for an AgentOS failure and never returns a zero for a failed read.
+     *
+     * The default implementation derives the outcome from [getCumulativeUsage], so existing implementations and
+     * test doubles stay source-compatible; [HttpAgentOsProxyClient] implements the real typed read.
+     */
+    fun readCumulativeUsage(caseIds: List<String>, externalUserId: String, includeBreakdown: Boolean = false): CumulativeUsageRead =
+        getCumulativeUsage(caseIds, externalUserId, includeBreakdown)?.let { CumulativeUsageRead.Available(it) }
+            ?: CumulativeUsageRead.Failed("UNAVAILABLE")
 
     /**
      * Confirm a paused run's next cost window (`POST /api/cases/{caseId}/run-cost/continue`).
@@ -92,6 +104,15 @@ interface AgentOsProxyClient {
      * namespace is not found or has no configPath.
      */
     fun resolveRepoRoot(namespaceId: String, externalUserId: String?): String?
+
+    /**
+     * The namespace `configPath` exactly as AgentOS stores it (the directory that holds `agents/`, `skills/`, ...,
+     * or the `coday.yaml` file of that directory), without taking its parent as [resolveRepoRoot] does. Returns null
+     * when the namespace is unknown, inaccessible to [externalUserId] or has no configPath.
+     *
+     * Defaulted to `null` so existing implementations/doubles stay source-compatible.
+     */
+    fun resolveConfigPath(namespaceId: String, externalUserId: String?): String? = null
 
     /**
      * Resolve the Forge run store root from the namespace configPath

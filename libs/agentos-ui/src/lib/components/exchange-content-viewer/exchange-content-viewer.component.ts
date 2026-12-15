@@ -88,6 +88,7 @@ import {
   ExchangeHtmlFullViewData,
 } from '../exchange-html-full-view/exchange-html-full-view.component'
 import { SelectionComposerComponent } from '../selection-composer/selection-composer.component'
+import { AgentosCaseRefsDirective } from '../case-reference/agentos-case-refs.directive'
 
 /** Longest selection taken from the HTML preview, whatever the page posts. */
 const MAX_PREVIEW_SELECTION = 100_000
@@ -331,6 +332,7 @@ function unwrapMarks(root: Element): void {
     ConfirmDialogComponent,
     BlueprintDirective,
     SelectionComposerComponent,
+    AgentosCaseRefsDirective,
   ],
   templateUrl: './exchange-content-viewer.component.html',
   styleUrl: './exchange-content-viewer.component.scss',

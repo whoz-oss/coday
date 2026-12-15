@@ -137,11 +137,15 @@ interface AgentOsExecutionAdapter : AgentRuntimeAdapter {
      * The durable events of the turn of [turn], or null when they cannot be scoped.
      *
      * The events are those after the per-attempt baseline captured before the turn was dispatched, so an older
-     * attempt's events never drive the current one. When no positioned baseline exists the answer is null (fail
-     * closed: no pause, no refresh). The default is null. An implementation lets a transport failure propagate
+     * attempt's events never drive the current one. The answer is null when no baseline was captured for the attempt
+     * (fail closed: no pause, no refresh); an explicitly captured empty baseline returns every durable event of
+     * the case. The default is null. An implementation lets a transport failure propagate
      * (`RestClientException`); callers catch it.
      */
     fun persistedTurnEvents(turn: TurnToken): List<CaseEventView>? = null
+
+    /** Durable case history requested as the authenticated reader, subject to AgentOS Case READ. */
+    fun persistedEventsAs(caseId: String, readerUserId: String): List<CaseEventView> = persistedEvents(caseId)
 
     fun reconcileResult(turn: TurnToken): AgentOsObservationResult =
         AgentOsObservationResult(reconcile(turn), null)

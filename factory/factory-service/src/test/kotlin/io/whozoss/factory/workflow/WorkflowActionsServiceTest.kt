@@ -976,4 +976,95 @@ class WorkflowActionsServiceTest {
         stubExhausted(triggeringStepId = "ci", interactionCycleId = "stale-cycle")
         assertThat(service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader).allowedActions).isEmpty()
     }
+
+    // ------------------------------------------------------------------
+    // #2116: a recorded checkpoint decision that the run has not applied yet
+    // ------------------------------------------------------------------
+
+    private val checkpointDefinition = WorkflowDefinitionRecord(
+        workflowType = "wf",
+        version = "1.0.0",
+        definitionHash = "hash",
+        definition = mapOf(
+            "steps" to listOf(
+                mapOf("id" to "plan", "name" to "Plan", "responsibility" to mapOf("kind" to "agent", "name" to "Planner")),
+                mapOf(
+                    "id" to "review", "name" to "Review", "dependsOn" to listOf("plan"),
+                    "responsibility" to mapOf("kind" to "human", "name" to "Owner"),
+                    "outcomeTransitions" to mapOf("fail" to mapOf("action" to "return", "target" to "plan")),
+                ),
+            ),
+        ),
+    )
+
+    private fun closedGate(actionId: String, executionId: String = "exec-review") = HumanInteractionRecord(
+        "gate-1", namespace, workflowId, "review", "checkpoint", "closed", 2,
+        mapOf(
+            "executionId" to executionId,
+            "response" to mapOf("actionId" to actionId, "actorId" to "alice", "decidedAt" to "2026-01-01T10:00:00Z"),
+        ),
+    )
+
+    /** A run whose `review` gate was answered, while the persisted step state is still `waiting_human`. */
+    private fun stubDecided(gate: HumanInteractionRecord?, stepStatus: String = "waiting_human") {
+        val instance = WorkflowInstanceRecord(
+            namespaceId = namespace, workflowId = workflowId, revision = 5, status = "active", creationCommandHash = null,
+            instance = mapOf("workflowType" to "wf", "definitionVersion" to "1.0.0", "definitionHash" to "hash", "status" to "running"),
+            projection = mapOf("schemaVersion" to "2", "status" to "running", "steps" to emptyList<Any>()),
+        )
+        stubBaseline(
+            revision = 5,
+            steps = listOf(
+                mapOf("id" to "plan", "status" to "completed", "responsibility" to mapOf("kind" to "agent", "name" to "Planner")),
+                mapOf("id" to "review", "status" to stepStatus, "responsibility" to mapOf("kind" to "human", "name" to "Owner")),
+            ),
+            instance = instance,
+        )
+        every { repository.findDefinition(scope, "wf", "1.0.0") } returns checkpointDefinition
+        every { repository.findStepStates(scope, namespace, workflowId) } returns listOf(
+            WorkflowStepStateRecord(namespace, workflowId, "plan", 1, "completed", mapOf("execution" to mapOf("executionId" to "exec-plan"))),
+            WorkflowStepStateRecord(namespace, workflowId, "review", 1, stepStatus, mapOf("execution" to mapOf("executionId" to "exec-review"))),
+        )
+        every { interactionRepository.list(scope, namespace, workflowId, false) } returns listOfNotNull(gate)
+    }
+
+    @Test
+    fun `a closed gate whose step is still waiting exposes a read-only processing blocker and no reply action`() {
+        stubDecided(closedGate("approve"))
+
+        val result = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+
+        assertThat(result.allowedActions.none { it.type == WorkflowActionTypes.REPLY }).isTrue()
+        val processing = result.blockers.single { it.code == WorkflowBlockerCodes.PROCESSING_HUMAN_DECISION }
+        assertThat(processing.stepId).isEqualTo("review")
+        assertThat(processing.decision?.actionId).isEqualTo("approve")
+        assertThat(processing.decision?.actorId).isEqualTo("alice")
+        assertThat(processing.decision?.decidedAt).isEqualTo("2026-01-01T10:00:00Z")
+        assertThat(processing.decision?.targetStepId).isNull()
+        // It replaces the generic "waiting for a human" line instead of stacking on it.
+        assertThat(result.blockers.none { it.code == WorkflowBlockerCodes.WAITING_HUMAN_INTERACTION }).isTrue()
+    }
+
+    @Test
+    fun `a Reject on a step that sends work back names the target step`() {
+        stubDecided(closedGate("reject"))
+
+        val processing = service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader)
+            .blockers.single { it.code == WorkflowBlockerCodes.PROCESSING_HUMAN_DECISION }
+
+        assertThat(processing.decision?.actionId).isEqualTo("reject")
+        assertThat(processing.decision?.targetStepId).isEqualTo("plan")
+    }
+
+    @Test
+    fun `no processing blocker once the step is resolved or when the closed gate belongs to an older execution`() {
+        stubDecided(closedGate("approve"), stepStatus = "completed")
+        assertThat(service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader).blockers)
+            .noneMatch { it.code == WorkflowBlockerCodes.PROCESSING_HUMAN_DECISION }
+
+        // After a send-back the gate runs again: the answer of the previous execution must not show as pending.
+        stubDecided(closedGate("reject", executionId = "exec-previous"))
+        assertThat(service.workflowActions(scope, namespace, workflowId, canReply = true, actorId = reader).blockers)
+            .noneMatch { it.code == WorkflowBlockerCodes.PROCESSING_HUMAN_DECISION }
+    }
 }

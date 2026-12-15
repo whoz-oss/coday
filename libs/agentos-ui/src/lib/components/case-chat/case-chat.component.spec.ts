@@ -9,22 +9,25 @@ import {
   input,
   model,
   output,
+  Signal,
   signal,
   WritableSignal,
 } from '@angular/core'
-import { TestBed } from '@angular/core/testing'
-import { ActivatedRoute } from '@angular/router'
+import { fakeAsync, TestBed, tick } from '@angular/core/testing'
+import { ActivatedRoute, Router } from '@angular/router'
 import {
   ActorRoleEnum,
   AgentFinishedEvent,
   AgentRunningEvent,
   AnswerEvent,
   Case,
+  CaseDebugExportService,
   CaseStatusEnum,
   Configuration,
   ExchangeFileEntryScopeEnum,
   MemberItem,
   MessageEvent as CaseMessageEvent,
+  NamespaceEffectiveSettingsControllerService,
   QuestionEvent,
   QuestionEventQuestionTypeEnum,
   ReasoningEffort,
@@ -38,10 +41,16 @@ import {
 } from '@whoz-oss/agentos-api-client'
 import { BehaviorSubject, of, Observable, Subject, throwError } from 'rxjs'
 import { CaseStateService } from '../../services/case-state.service'
+import { CaseTitle, CaseTitleStateService } from '../../services/case-title-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseRunCostStateService } from '../../services/case-run-cost-state.service'
 import { CaseGitChangesStateService } from '../../services/case-git-changes-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
+import {
+  EFFECTIVE_SETTINGS_DEBOUNCE_MS,
+  EffectiveSettingsQuery,
+  EffectiveSettingsStateService,
+} from '../../services/effective-settings-state.service'
 import { VoiceCapabilityStateService } from '../../services/voice-capability-state.service'
 import { VOICE_MEDIA_PORT } from '../voice-recorder/voice-media.port'
 import { VoiceRecorderService } from '../voice-recorder/voice-recorder.service'
@@ -198,6 +207,8 @@ describe('CaseChatComponent — submit with attachments', () => {
   let showUsage: WritableSignal<boolean>
   let setShowUsage: jest.Mock
   let aiModels: { listAvailable: jest.Mock; listProvidersOf: jest.Mock }
+  /** The query the chat asked the effective settings to follow: the stand-in keeps it for the tests to read. */
+  let effectiveQuery: Signal<EffectiveSettingsQuery | null>
   /** Who the case is shared with: a case only its owner is on is a plain conversation, not a team chat. */
   let memberState: { listMembers: jest.Mock }
   /** Every chat created by [makeComponent], destroyed after each test. */
@@ -287,6 +298,15 @@ describe('CaseChatComponent — submit with attachments', () => {
           },
         },
         { provide: AiModelStateService, useValue: aiModels },
+        {
+          provide: EffectiveSettingsStateService,
+          useValue: {
+            follow: jest.fn().mockImplementation((query: Signal<EffectiveSettingsQuery | null>) => {
+              effectiveQuery = query
+              return signal(null)
+            }),
+          },
+        },
         { provide: CaseMemberStateService, useValue: memberState },
         {
           provide: VoiceMessageControllerService,
@@ -531,18 +551,16 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('says in the header whether the conversation is solo or team, once the members are known', () => {
+    it('says on the Participants button how many people are on the case, once it is shared', () => {
       const ref = makeComponent()
-      // Not before: a shared case must not flash as solo while its members load.
-      expect(ref.instance['conversationMode']()).toBeNull()
+      // Unknown (0) and alone (1): the case is not shared, the button says nothing more.
+      expect(ref.instance['shareTitle']()).toBe('Participants')
 
       shareCase(ref, 1)
-      expect(ref.instance['conversationMode']()).toBe('solo')
-      expect(ref.instance['conversationModeHint']()).toContain('goes straight to the agent')
+      expect(ref.instance['shareTitle']()).toBe('Participants')
 
-      shareCase(ref, 2)
-      expect(ref.instance['conversationMode']()).toBe('team')
-      expect(ref.instance['conversationModeHint']()).toContain('@mention an agent')
+      shareCase(ref, 3)
+      expect(ref.instance['shareTitle']()).toBe('Participants · 3')
     })
 
     it('stays a plain conversation when the members cannot be loaded', () => {
@@ -708,27 +726,62 @@ describe('CaseChatComponent — submit with attachments', () => {
           return { ref, host: ref.location.nativeElement as HTMLElement }
         }
 
+        // The title of the icon buttons is bound: it is read on their native button.
         const control = (host: HTMLElement, title: string): Element | null =>
-          host.querySelector(`ds-icon-button[title="${title}"]`)
+          host.querySelector(`ds-icon-button button[title="${title}"]`)
+        // The title of the Share button is bound (it carries the member count): it is read on its native button.
+        const shareButton = (host: HTMLElement): Element | null =>
+          host.querySelector('ds-icon-button button[title^="Participants"]')
 
         it('hides the Share button and the Interrupt button from a guest, whose menu only holds the harmless items', () => {
           const { ref, host } = render(true)
           try {
-            expect(control(host, 'Share case')).toBeNull()
+            expect(shareButton(host)).toBeNull()
             expect(control(host, 'Interrupt')).toBeNull()
             // The menu is there, with usage only on a wide screen: no Continue, Stop nor Delete.
             expect(host.querySelector('ds-kebab-menu')).not.toBeNull()
-            expect(ref.instance['caseMenuItems']().map((item: { key: string }) => item.key)).toEqual(['usage'])
+            expect(ref.instance['caseMenuItems']().map((item: { key: string }) => item.key)).toEqual([
+              'usage',
+              'copyId',
+              'debugExport',
+            ])
           } finally {
             ref.destroy()
           }
         })
 
-        it('says in the composer that a guest cannot address agents', () => {
+        it('keeps the composer placeholder short for a guest, and offers no /btw hint while the agent runs', () => {
           const { ref, host } = render(true)
           try {
             const placeholder = host.querySelector('textarea')?.getAttribute('placeholder')
-            expect(placeholder).toBe('Message the people of this case. As a guest, you cannot address agents.')
+            expect(placeholder).toBe('Message the people of this case…')
+            // The case runs: the activity takes the state slot, and a guest has no side question.
+            expect(host.querySelector('agentos-composer-status agentos-agent-activity')).not.toBeNull()
+            expect(host.querySelector('agentos-composer-status')?.textContent).not.toContain('/btw')
+          } finally {
+            ref.destroy()
+          }
+        })
+
+        it('keeps the activity out of the timeline, in the status line, and no folder button in the toolbar', () => {
+          const { ref, host } = render(false)
+          try {
+            expect(host.querySelector('.case-chat__messages agentos-agent-activity')).toBeNull()
+            expect(host.querySelectorAll('agentos-composer-status agentos-agent-activity')).toHaveLength(1)
+            expect(host.querySelector('agentos-composer-toolbar ds-icon-button[icon="folder"]')).toBeNull()
+            expect(host.querySelector('agentos-composer-toolbar button[title^="Files"]')).toBeNull()
+            // The case header keeps the Files entry: it is the only one in the chat.
+            expect(host.querySelector('.case-chat__header-exchange ds-icon-button[icon="folder"]')).not.toBeNull()
+          } finally {
+            ref.destroy()
+          }
+        })
+
+        it('gives a guest a Send button in the place of Stop, so that a message to the people still goes', () => {
+          const { ref, host } = render(true)
+          try {
+            expect(control(host, 'Interrupt')).toBeNull()
+            expect(control(host, 'Send')).not.toBeNull()
           } finally {
             ref.destroy()
           }
@@ -737,7 +790,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         it('still shows the Share and Interrupt buttons to somebody who is not a guest', () => {
           const { ref, host } = render(false)
           try {
-            expect(control(host, 'Share case')).not.toBeNull()
+            expect(shareButton(host)).not.toBeNull()
             expect(control(host, 'Interrupt')).not.toBeNull()
             expect(host.querySelector('ds-kebab-menu')).not.toBeNull()
           } finally {
@@ -2337,7 +2390,7 @@ describe('CaseChatComponent — submit with attachments', () => {
   })
 
   /**
-   * The chat reads its namespace once; the shell builds a new chat when the namespace changes ("Continue in…" opens a
+   * The chat reads its namespace once; the shell builds a new chat when the namespace changes ("Continue in a new case…" can open a
    * case of another namespace). Until then an old instance must not act on a case of the other namespace (#1887).
    */
   describe('namespace of the chat', () => {
@@ -2418,6 +2471,241 @@ describe('CaseChatComponent — submit with attachments', () => {
       } finally {
         ref.destroy()
       }
+    })
+  })
+
+  describe('model and effort of the next message', () => {
+    const loadCase = (extra: Partial<Case> = {}): void => {
+      TestBed.inject(CaseStateService).cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE', ...extra } as Case])
+    }
+    const selected = (id: string, agentName: string) =>
+      ({
+        id,
+        type: 'AgentSelectedEvent',
+        caseId: 'c-1',
+        namespaceId: 'ns-1',
+        timestamp: '2026-01-01T00:00:00Z',
+        agentId: `agent-${agentName}`,
+        agentName,
+      }) as unknown as import('@whoz-oss/agentos-api-client').CaseEvent
+
+    it('asks nothing while the case is not in the loaded list', () => {
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toBeNull()
+      ref.destroy()
+    })
+
+    it('asks for the namespace default agent in a new case, with the choices of the case', () => {
+      loadCase({ modelName: 'BIG', reasoningEffort: ReasoningEffort.HIGH })
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toEqual({
+        namespaceId: 'ns-1',
+        agentName: null,
+        modelName: 'BIG',
+        reasoningEffort: ReasoningEffort.HIGH,
+      })
+      ref.destroy()
+    })
+
+    it('sends no model nor effort when the case chose none', () => {
+      loadCase()
+      const ref = makeComponent()
+
+      expect(effectiveQuery()).toEqual({
+        namespaceId: 'ns-1',
+        agentName: null,
+        modelName: null,
+        reasoningEffort: null,
+      })
+      ref.destroy()
+    })
+
+    it('follows the agent of the last agent selection of the conversation', () => {
+      loadCase()
+      const ref = makeComponent()
+
+      ref.instance['events'].set([selected('s-1', 'Archay'), selected('s-2', 'Sway')])
+
+      expect(effectiveQuery()?.agentName).toBe('Sway')
+      ref.destroy()
+    })
+
+    it('follows an agent typed with a leading @mention before the last selection', () => {
+      loadCase()
+      const ref = makeComponent()
+      ref.instance['events'].set([selected('s-1', 'Sway')])
+
+      ref.instance['inputValue'].set('@Archay hello')
+      expect(effectiveQuery()?.agentName).toBe('Archay')
+
+      ref.instance['inputValue'].set('hello @Archay')
+      expect(effectiveQuery()?.agentName).toBe('Sway')
+      ref.destroy()
+    })
+
+    it('follows the case when its model or effort change', () => {
+      loadCase()
+      const ref = makeComponent()
+      expect(effectiveQuery()?.modelName).toBeNull()
+
+      loadCase({ modelName: 'SMALL', reasoningEffort: ReasoningEffort.LOW })
+
+      expect(effectiveQuery()).toEqual(
+        expect.objectContaining({ modelName: 'SMALL', reasoningEffort: ReasoningEffort.LOW })
+      )
+      ref.destroy()
+    })
+
+    describe('as rendered, with the real state service', () => {
+      let originalEventSource: typeof EventSource
+
+      beforeEach(() => {
+        originalEventSource = globalThis.EventSource
+        globalThis.EventSource = jest.fn(() =>
+          Object.assign(new EventTarget(), { close: jest.fn() })
+        ) as unknown as typeof EventSource
+        jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      })
+
+      afterEach(() => {
+        globalThis.EventSource = originalEventSource
+        jest.restoreAllMocks()
+      })
+
+      /** The server answers per agent and model: the API model name says which query it was resolved for. */
+      const answerFor = (_ns: string, agent?: string, model?: string) =>
+        of({
+          agentName: agent ?? 'Archay',
+          apiModelName: `${agent ?? 'default-agent'}/${model ?? 'own-model'}`,
+          effortApplies: true,
+        })
+
+      function render(): { ref: ComponentRef<CaseChatComponent>; chip: () => HTMLButtonElement } {
+        TestBed.overrideProvider(NamespaceEffectiveSettingsControllerService, {
+          useValue: { getNamespaceEffectiveSettings: jest.fn().mockImplementation(answerFor) },
+        })
+        TestBed.overrideProvider(EffectiveSettingsStateService, {
+          useFactory: () => new EffectiveSettingsStateService(),
+        })
+        TestBed.overrideComponent(CaseChatComponent, {
+          remove: {
+            imports: [
+              DrawerComponent,
+              ExchangeShellComponent,
+              CaseUsageComponent,
+              KebabMenuComponent,
+              ConfirmDialogComponent,
+              ComposerAttachmentsComponent,
+              VoiceRecorderComponent,
+            ],
+          },
+          add: {
+            imports: [
+              StubDrawerComponent,
+              StubExchangeShellComponent,
+              StubCaseUsageComponent,
+              StubKebabMenuComponent,
+              StubConfirmDialogComponent,
+              StubComposerAttachmentsComponent,
+              StubVoiceRecorderComponent,
+            ],
+          },
+        })
+        TestBed.inject(CaseStateService).cases.set([
+          { id: 'c-1', namespaceId: 'ns-1', status: 'IDLE' } as Case,
+          { id: 'c-2', namespaceId: 'ns-1', status: 'IDLE', modelName: 'SMALL' } as Case,
+        ])
+        const ref = makeComponent()
+        TestBed.inject(ApplicationRef).attachView(ref.hostView)
+        ref.changeDetectorRef.detectChanges()
+        const host = ref.location.nativeElement as HTMLElement
+        return { ref, chip: () => host.querySelector<HTMLButtonElement>('button.case-settings__chip')! }
+      }
+
+      const text = (chip: HTMLButtonElement): string =>
+        chip.querySelector('.case-settings__chip-value')?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+      const settle = (ref: ComponentRef<CaseChatComponent>): void => {
+        TestBed.tick()
+        tick(EFFECTIVE_SETTINGS_DEBOUNCE_MS)
+        ref.changeDetectorRef.detectChanges()
+      }
+
+      it('never shows the model of the previous agent when a typed @mention changes', fakeAsync(() => {
+        const { ref, chip } = render()
+        ref.instance['inputValue'].set('@Archay hi')
+        settle(ref)
+        expect(text(chip())).toBe('auto · Archay/own-model')
+
+        ref.instance['inputValue'].set('@Sway hi')
+        ref.changeDetectorRef.detectChanges()
+
+        expect(text(chip())).toBe('default · agent default')
+        expect(chip().title).not.toContain('Archay/own-model')
+
+        settle(ref)
+        expect(text(chip())).toBe('auto · Sway/own-model')
+        ref.destroy()
+      }))
+
+      it('never shows the settings of the previous case, with another model, when the case switches', fakeAsync(() => {
+        const { ref, chip } = render()
+        settle(ref)
+        expect(text(chip())).toBe('auto · default-agent/own-model')
+
+        ref.instance['_activeCaseId'].set('c-2')
+        ref.changeDetectorRef.detectChanges()
+
+        // The new case chose SMALL: until its answer, the chip says so, with no model name of the other case.
+        expect(text(chip())).toBe('default · SMALL')
+        expect(chip().title).not.toContain('own-model')
+
+        settle(ref)
+        expect(text(chip())).toBe('auto · default-agent/SMALL')
+        ref.destroy()
+      }))
+    })
+
+    describe('in a shared case', () => {
+      const members = (guest = false): MemberItem[] => [
+        { id: 'u-0', email: 'me@example.com', role: 'MEMBER', guest } as MemberItem,
+        { id: 'u-1', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
+      ]
+      const sharedChat = (guest = false): ComponentRef<CaseChatComponent> => {
+        loadCase()
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        const ref = makeComponent()
+        ref.instance['memberDirectory'].set(members(guest))
+        shareCase(ref, 2)
+        return ref
+      }
+
+      it('asks nothing while no agent is addressed', () => {
+        const ref = sharedChat()
+
+        expect(effectiveQuery()).toBeNull()
+        ref.destroy()
+      })
+
+      it('asks for the agent addressed, ignoring the last selection', () => {
+        const ref = sharedChat()
+        ref.instance['events'].set([selected('s-1', 'Archay')])
+
+        ref.instance['inputValue'].set('@code')
+        ref.instance['onAgentSelected']({ name: 'code-review' } as import('@whoz-oss/agentos-api-client').AgentConfig)
+
+        expect(effectiveQuery()?.agentName).toBe('code-review')
+        ref.destroy()
+      })
+
+      it('asks nothing for a guest, who addresses no agent', () => {
+        const ref = sharedChat(true)
+
+        expect(effectiveQuery()).toBeNull()
+        ref.destroy()
+      })
     })
   })
 
@@ -2894,6 +3182,29 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
+  describe('status of the case in the header glyph', () => {
+    it.each([
+      ['RUNNING', 'Agent at work'],
+      ['PENDING', 'Starting'],
+      ['CREATED', 'Starting'],
+      ['IDLE', 'Waiting for your message'],
+      ['KILLED', 'Stopped'],
+      ['ERROR', 'Ended with an error'],
+      ['SOMETHING_ELSE', 'Waiting for your message'],
+    ])('says %s in words: %s', (status, label) => {
+      const ref = makeComponent()
+      ref.instance['_sseStatus'].set(status)
+
+      expect(ref.instance['statusLabel']()).toBe(label)
+    })
+
+    it('says the case is waiting for a message before any status is known', () => {
+      const ref = makeComponent()
+
+      expect(ref.instance['statusLabel']()).toBe('Waiting for your message')
+    })
+  })
+
   describe('case header overflow menu', () => {
     /** Keys of the menu, a separator being told as `sep`. */
     const keysOf = (ref: ComponentRef<CaseChatComponent>): string[] =>
@@ -2901,16 +3212,18 @@ describe('CaseChatComponent — submit with attachments', () => {
         i.variant === 'separator' ? 'sep' : i.key
       )
 
-    it('offers usage, then labelled danger items for stop and delete', () => {
+    it('offers usage, Copy case ID, then labelled danger items for stop and delete', () => {
       const ref = makeComponent()
       const items = ref.instance['caseMenuItems']()
-      expect(keysOf(ref)).toEqual(['usage', 'sep', 'stop', 'delete'])
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'debugExport', 'sep', 'stop', 'delete'])
       expect(
         items
           .filter((i: { variant?: string }) => i.variant !== 'separator')
           .map((i: { key: string; label: string }) => [i.key, i.label])
       ).toEqual([
         ['usage', 'Hide usage'],
+        ['copyId', 'Copy case ID'],
+        ['debugExport', 'Download debug export'],
         ['stop', 'Stop case'],
         ['delete', 'Delete case'],
       ])
@@ -2920,14 +3233,14 @@ describe('CaseChatComponent — submit with attachments', () => {
       ])
     })
 
-    it('offers Continue in… after usage, and not as a danger item, when the shell allows it', () => {
+    it('offers Continue in a new case… after usage, and not as a danger item, when the shell allows it', () => {
       const ref = makeComponent()
       ref.setInput('canContinue', true)
 
       const items = ref.instance['caseMenuItems']()
 
-      expect(keysOf(ref)).toEqual(['usage', 'continue', 'sep', 'stop', 'delete'])
-      expect(items[1]).toEqual({ key: 'continue', label: 'Continue in…', icon: 'drive_file_move' })
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'debugExport', 'continue', 'sep', 'stop', 'delete'])
+      expect(items[3]).toEqual({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
     })
 
     it('does not offer it by default, nor when the shell does not allow it', () => {
@@ -2986,14 +3299,110 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(setShowUsage).toHaveBeenLastCalledWith(true)
     })
 
-    it('offers a guest the usage item only: no Continue, Stop nor Delete', () => {
+    it('offers a guest the usage, Copy case ID and debug export items only: no Continue, Stop nor Delete', () => {
       const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
       userState.currentUser.set({ id: 'u-0' } as User)
       const ref = makeComponent()
       ref.setInput('canContinue', true)
       ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
 
-      expect(keysOf(ref)).toEqual(['usage'])
+      expect(keysOf(ref)).toEqual(['usage', 'copyId', 'debugExport'])
+    })
+
+    describe('Copy case ID', () => {
+      let writeText: jest.Mock
+
+      beforeEach(() => {
+        writeText = jest.fn().mockResolvedValue(undefined)
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      })
+
+      afterEach(() => jest.useRealTimers())
+
+      it('copies the reference of the case and announces it, then clears the announcement', async () => {
+        jest.useFakeTimers()
+        const ref = makeComponent()
+
+        ref.instance['onCaseMenuAction']('copyId')
+        for (let i = 0; i < 10; i++) await Promise.resolve()
+
+        expect(writeText).toHaveBeenCalledWith('agentos://case/c-1')
+        expect(ref.instance['copyAnnouncement']()).toBe('Case ID copied')
+        // Nothing else happened: no confirmation, no request.
+        expect(ref.instance['confirmingKill']()).toBe(false)
+        expect(ref.instance['confirmingDelete']()).toBe(false)
+        expect(http.post).not.toHaveBeenCalled()
+
+        jest.advanceTimersByTime(2000)
+        expect(ref.instance['copyAnnouncement']()).toBe('')
+      })
+
+      it('is available to a guest', async () => {
+        const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+        userState.currentUser.set({ id: 'u-0' } as User)
+        const ref = makeComponent()
+        ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
+
+        ref.instance['onCaseMenuAction']('copyId')
+        await Promise.resolve()
+
+        expect(writeText).toHaveBeenCalledWith('agentos://case/c-1')
+      })
+    })
+
+    describe('Download debug export', () => {
+      let createObjectURL: jest.Mock
+      let clicked: HTMLAnchorElement[]
+
+      beforeEach(() => {
+        clicked = []
+        // jsdom implements neither createObjectURL nor revokeObjectURL.
+        createObjectURL = jest.fn(() => 'blob:http://localhost/debug-export')
+        Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL })
+        Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: jest.fn() })
+        jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+          clicked.push(this)
+        })
+      })
+
+      afterEach(() => jest.restoreAllMocks())
+
+      it('downloads the archive under the name the server gave it, and is offered again once done', () => {
+        const pending = new Subject<{ blob: Blob; fileName: string }>()
+        const download = jest.spyOn(TestBed.inject(CaseDebugExportService), 'download').mockReturnValue(pending)
+        const ref = makeComponent()
+
+        ref.instance['onCaseMenuAction']('debugExport')
+
+        expect(download).toHaveBeenCalledWith('c-1')
+        const waiting = ref.instance['caseMenuItems']().find((i: { key: string }) => i.key === 'debugExport')
+        expect(waiting).toEqual(expect.objectContaining({ label: 'Preparing debug export…', disabled: true }))
+        // A second click while it is prepared asks nothing more.
+        ref.instance['onCaseMenuAction']('debugExport')
+        expect(download).toHaveBeenCalledTimes(1)
+
+        pending.next({ blob: new Blob(['zip'], { type: 'application/zip' }), fileName: 'agentos-case-c-1-debug.zip' })
+        pending.complete()
+
+        expect(clicked.map((anchor) => anchor.download)).toEqual(['agentos-case-c-1-debug.zip'])
+        const ready = ref.instance['caseMenuItems']().find((i: { key: string }) => i.key === 'debugExport')
+        expect(ready).toEqual({ key: 'debugExport', label: 'Download debug export', icon: 'bug_report' })
+        expect(ref.instance['confirmingKill']()).toBe(false)
+        expect(ref.instance['confirmingDelete']()).toBe(false)
+      })
+
+      it('says under the composer that the export failed, with the status', () => {
+        jest
+          .spyOn(TestBed.inject(CaseDebugExportService), 'download')
+          .mockReturnValue(throwError(() => ({ status: 500 })))
+        const ref = makeComponent()
+
+        ref.instance['onCaseMenuAction']('debugExport')
+
+        expect(ref.instance['sendError']()).toBe('The debug export could not be prepared (HTTP 500). Try again.')
+        expect(clicked).toEqual([])
+        expect(ref.instance['exportingDebug']()).toBe(false)
+      })
     })
 
     it('disables stop once the case has ended', () => {
@@ -3141,12 +3550,15 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(host.querySelector('.case-chat__header-title')).not.toBeNull()
         expect(host.querySelector('ds-kebab-menu')).not.toBeNull()
         expect(control(host, 'New case')).not.toBeNull()
+        // The status is the glyph alone, said in words on hover; no chip for the status, the mode or the cost limit.
+        expect(host.querySelector('.case-chat__header-status')).not.toBeNull()
         expect(host.querySelector('.case-chat__header-badge')).toBeNull()
         expect(host.querySelector('.case-chat__header-mode')).toBeNull()
+        expect(host.querySelector('.case-chat__header-cost-threshold')).toBeNull()
         expect(host.querySelector('.case-chat__header-agents')).toBeNull()
         expect(host.querySelector('.case-chat__presence')).toBeNull()
         expect(host.querySelector('.case-chat__header-sep')).toBeNull()
-        expect(control(host, 'Share case')).toBeNull()
+        expect(control(host, 'Participants')).toBeNull()
         expect(host.querySelector('.case-chat__header-star')).toBeNull()
         expect(host.querySelector('.case-chat__header-exchange')).toBeNull()
       } finally {
@@ -3154,20 +3566,82 @@ describe('CaseChatComponent — submit with attachments', () => {
       }
     })
 
-    it('keeps the whole header on a wide screen', () => {
+    it('keeps the whole header on a wide screen, without the status, mode and cost threshold chips', () => {
       phone$.next({ matches: false })
       const { ref, host } = render()
       try {
-        expect(host.querySelector('.case-chat__header-badge')).not.toBeNull()
+        // A case with a cost threshold: it is still editable and in the usage strip, but not a chip of the header.
+        const caseState = TestBed.inject(CaseStateService) as unknown as { cases: WritableSignal<Case[]> }
+        caseState.cases.set([{ id: 'c-1', namespaceId: 'ns-1', status: 'IDLE', runCostThreshold: 5 } as Case])
+        ref.changeDetectorRef.detectChanges()
+
+        const status = host.querySelector('.case-chat__header-status')
+        expect(status).not.toBeNull()
+        expect(status!.getAttribute('role')).toBe('img')
+        expect(status!.getAttribute('title')).toBe('Waiting for your message')
+        expect(status!.getAttribute('aria-label')).toBe('Waiting for your message')
+        expect(host.querySelector('.case-chat__header-badge')).toBeNull()
+        expect(host.querySelector('.case-chat__header-mode')).toBeNull()
+        expect(host.querySelector('.case-chat__header-cost-threshold')).toBeNull()
         expect(host.querySelector('.case-chat__header-exchange')).not.toBeNull()
         expect(host.querySelector('.case-chat__header-star')).not.toBeNull()
-        expect(control(host, 'Share case')).not.toBeNull()
+        expect(control(host, 'Participants')).not.toBeNull()
       } finally {
         ref.destroy()
       }
     })
 
-    it('lists on a phone Files, Share, favorites and the mode, then usage, Continue, then Stop and Delete', () => {
+    it('says the status in words on the glyph, and follows it', () => {
+      phone$.next({ matches: false })
+      const { ref, host } = render()
+      try {
+        ref.instance['_sseStatus'].set('RUNNING')
+        ref.changeDetectorRef.detectChanges()
+
+        const status = host.querySelector('.case-chat__header-status')!
+        expect(status.getAttribute('title')).toBe('Agent at work')
+        expect(status.getAttribute('aria-label')).toBe('Agent at work')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows the member count on the Participants button of a shared case, even when nobody else is here', () => {
+      phone$.next({ matches: false })
+      const members = [
+        { id: 'u-0', role: 'ADMIN', guest: false } as MemberItem,
+        { id: 'u-1', role: 'MEMBER', guest: false } as MemberItem,
+        { id: 'u-2', role: 'MEMBER', guest: false } as MemberItem,
+      ]
+      const { ref, host } = render(members)
+      try {
+        expect(host.querySelector('.case-chat__share-badge')?.textContent?.trim()).toBe('3')
+        expect(control(host, 'Participants · 3')).not.toBeNull()
+        expect(host.querySelector('.case-chat__presence')).toBeNull()
+
+        // Somebody opens the case: their avatar shows live, the count stays.
+        ref.instance['presentUserIds'].set(['u-1'])
+        ref.changeDetectorRef.detectChanges()
+
+        expect(host.querySelector('.case-chat__presence')).not.toBeNull()
+        expect(host.querySelector('.case-chat__share-badge')?.textContent?.trim()).toBe('3')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('shows no badge on the Participants button of a case that is not shared', () => {
+      phone$.next({ matches: false })
+      const { ref, host } = render()
+      try {
+        expect(host.querySelector('.case-chat__share-badge')).toBeNull()
+        expect(control(host, 'Participants')).not.toBeNull()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('lists on a phone Files, Share, favorites, then usage, Continue, then Stop and Delete', () => {
       const { ref } = render()
       try {
         ref.setInput('canContinue', true)
@@ -3179,9 +3653,10 @@ describe('CaseChatComponent — submit with attachments', () => {
           'files',
           'share',
           'favorite',
-          'mode',
           'sep',
           'usage',
+          'copyId',
+          'debugExport',
           'continue',
           'sep',
           'stop',
@@ -3189,22 +3664,31 @@ describe('CaseChatComponent — submit with attachments', () => {
         ])
         const labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
         expect(labels).toContain('Files (3 changed)')
-        expect(labels).toContain('Room conversation · 1 agent')
+        expect(labels).toContain('Participants')
         expect(labels).toContain('Add to favorites')
+        // The conversation mode is not an entry of the menu any more.
+        expect(labels.some((label: string) => label.includes('conversation'))).toBe(false)
       } finally {
         ref.destroy()
       }
     })
 
-    it('says Files alone when nothing changed, and the mode without agents', () => {
+    it('says Files alone when nothing changed, and Participants with the member count once shared', () => {
       const { ref } = render()
       try {
         ref.instance['memberCount'].set(1)
 
-        const labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
+        let labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
 
         expect(labels).toContain('Files')
-        expect(labels).toContain('Solo conversation')
+        expect(labels).toContain('Participants')
+
+        ref.instance['memberCount'].set(2)
+
+        labels = ref.instance['caseMenuItems']().map((i: { label: string }) => i.label)
+
+        expect(labels).toContain('Participants (2)')
+        expect(labels).not.toContain('Participants')
       } finally {
         ref.destroy()
       }
@@ -3217,13 +3701,13 @@ describe('CaseChatComponent — submit with attachments', () => {
         ref.instance['memberCount'].set(2)
 
         expect(ref.instance['isGuest']()).toBe(true)
-        expect(keysOf(ref)).toEqual(['files', 'favorite', 'sep', 'usage'])
+        expect(keysOf(ref)).toEqual(['files', 'favorite', 'sep', 'usage', 'copyId', 'debugExport'])
       } finally {
         ref.destroy()
       }
     })
 
-    it('runs the phone items: Files and the mode open their panel, favorites toggles the star', () => {
+    it('runs the phone items: Files and Share open their panel, favorites toggles the star', () => {
       const { ref } = render()
       try {
         const stars: Array<{ id: string; starred: boolean }> = []
@@ -3233,12 +3717,6 @@ describe('CaseChatComponent — submit with attachments', () => {
         expect(ref.instance['drawerPanel']()).toBe('files')
         expect(ref.instance['exchangeOpen']()).toBe(true)
 
-        ref.instance['exchangeOpen'].set(false)
-        ref.instance['onCaseMenuAction']('mode')
-        expect(ref.instance['drawerPanel']()).toBe('members')
-        expect(ref.instance['exchangeOpen']()).toBe(true)
-
-        ref.instance['drawerPanel'].set('files')
         ref.instance['exchangeOpen'].set(false)
         ref.instance['onCaseMenuAction']('share')
         expect(ref.instance['drawerPanel']()).toBe('members')
@@ -3301,6 +3779,93 @@ describe('CaseChatComponent — submit with attachments', () => {
         ref.destroy()
       }
     })
+
+    describe('actions under the messages (#2045)', () => {
+      const conversation = [
+        {
+          id: 'm-user',
+          type: 'MessageEvent',
+          caseId: 'c-1',
+          namespaceId: 'ns-1',
+          timestamp: '2026-01-01T10:00:00Z',
+          metadata: { id: '', created: '', modified: '', removed: false },
+          actor: { id: 'u-0', role: ActorRoleEnum.USER, displayName: 'Me' },
+          content: [{ type: 'Text', content: 'hello' }],
+        },
+        {
+          id: 'm-agent',
+          type: 'MessageEvent',
+          caseId: 'c-1',
+          namespaceId: 'ns-1',
+          timestamp: '2026-01-01T10:00:05Z',
+          metadata: { id: '', created: '', modified: '', removed: false },
+          actor: { id: 'a-1', role: ActorRoleEnum.AGENT, displayName: 'Dev' },
+          content: [{ type: 'Text', content: 'hi there' }],
+          llmProvider: 'anthropic',
+          llmModel: 'claude-opus',
+        },
+      ]
+
+      const bars = (host: HTMLElement): HTMLElement[] =>
+        Array.from(host.querySelectorAll<HTMLElement>('agentos-message-actions'))
+
+      it('makes the actions of every message one menu on a phone', () => {
+        const { ref, host } = render()
+        try {
+          ref.instance['events'].set(conversation as never)
+          ref.changeDetectorRef.detectChanges()
+
+          expect(bars(host)).toHaveLength(2)
+          for (const bar of bars(host)) {
+            expect(bar.querySelector('ds-kebab-menu')).not.toBeNull()
+            expect(bar.querySelector('ds-copy-button')).toBeNull()
+          }
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('puts the model of an agent answer first in its menu, and none in the one of a user message', () => {
+        const { ref, host } = render()
+        try {
+          ref.instance['events'].set(conversation as never)
+          ref.changeDetectorRef.detectChanges()
+          const items = (bar: HTMLElement): string[] => {
+            bar.querySelector<HTMLButtonElement>('ds-kebab-menu ds-icon-button button')!.click()
+            ref.changeDetectorRef.detectChanges()
+            const labels = Array.from(document.querySelectorAll<HTMLButtonElement>('button[mat-menu-item]')).map(
+              (item) => item.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+            )
+            document.body.querySelectorAll('.cdk-overlay-container').forEach((overlay) => (overlay.innerHTML = ''))
+            return labels
+          }
+
+          expect(items(bars(host)[1]!)[0]).toContain('anthropic · claude-opus')
+          expect(items(bars(host)[0]!).some((label) => label.includes('claude-opus'))).toBe(false)
+          expect(ref.instance['agentModelAttribution'](conversation[1] as never)).toBe('anthropic · claude-opus')
+          expect(ref.instance['agentModelAttribution'](conversation[0] as never)).toBeNull()
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('keeps the row of buttons on a wide screen', () => {
+        phone$.next({ matches: false })
+        const { ref, host } = render()
+        try {
+          ref.instance['events'].set(conversation as never)
+          ref.changeDetectorRef.detectChanges()
+
+          expect(bars(host)).toHaveLength(2)
+          for (const bar of bars(host)) {
+            expect(bar.querySelector('ds-kebab-menu')).toBeNull()
+            expect(bar.querySelector('ds-copy-button')).not.toBeNull()
+          }
+        } finally {
+          ref.destroy()
+        }
+      })
+    })
   })
 
   describe('selection action from the exchange viewer', () => {
@@ -3336,6 +3901,55 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.instance['isRunning']()).toBe(true)
       // The draft the user was writing is left alone.
       expect(ref.instance['inputValue']()).toBe('half-written draft')
+    })
+
+    it('runs the agent in a shared case, not as a plain message to the people (#2114)', () => {
+      const ref = makeComponent()
+      shareCase(ref, 2)
+
+      ref.instance['onSelectionAction'](action)
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+        content: expectedMessage(),
+        userId: 'default-user',
+      })
+      expect(ref.instance['isRunning']()).toBe(true)
+    })
+
+    it('does not let the draft of the chat composer route the selection message in a room (#2114)', () => {
+      const ref = makeComponent()
+      shareCase(ref, 2)
+      ref.instance['invitedAgents'].set([{ name: 'Other', description: '' }])
+      ref.instance['inputValue'].set('@Other hi')
+
+      ref.instance['onSelectionAction'](action)
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+        content: expectedMessage(),
+        userId: 'default-user',
+      })
+      expect(ref.instance['isRunning']()).toBe(true)
+      expect(ref.instance['inputValue']()).toBe('@Other hi')
+    })
+
+    it('stays a plain team message for a guest, who never runs an agent', () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set([
+        { id: 'u-0', externalId: 'me', email: 'me@example.com', role: 'MEMBER', guest: true } as MemberItem,
+        { id: 'u-1', externalId: 'alice', email: 'alice@example.com', role: 'ADMIN', guest: false } as MemberItem,
+      ])
+      shareCase(ref, 2)
+
+      ref.instance['onSelectionAction'](action)
+
+      expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+        content: expectedMessage(),
+        userId: 'default-user',
+        mode: 'HUMAN',
+      })
+      expect(ref.instance['isRunning']()).toBe(false)
     })
 
     it.each([
@@ -4211,6 +4825,265 @@ describe('CaseChatComponent — submit with attachments', () => {
         const group = expectNeutralGroup(host)
         expect(group.querySelector('.case-chat__tool-group-header')?.textContent).not.toContain('check_circle')
         expect(group.querySelector('.case-chat__tool-group-count')?.textContent).not.toContain('failed')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    /**
+     * Tool calls and groups are frameless while collapsed and framed only once expanded (#2110): the `--expanded`
+     * modifier is the contract of the neutral divider frame, the status classes stay on the call.
+     */
+    describe('frameless tool calls (#2110)', () => {
+      const expandedCall = 'case-chat__tool-call--expanded'
+      const expandedGroup = 'case-chat__tool-group--expanded'
+
+      it('frames a standalone call only while it is expanded, keeping its status class', () => {
+        const { ref, host } = renderChat([request('t-1'), response('t-1')])
+        try {
+          const call = host.querySelector<HTMLElement>('.case-chat__tool-call')!
+          expect(call.classList.contains('case-chat__tool-call--success')).toBe(true)
+          expect(call.classList.contains(expandedCall)).toBe(false)
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(call.classList.contains(expandedCall)).toBe(true)
+          expect(call.classList.contains('case-chat__tool-call--success')).toBe(true)
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(call.classList.contains(expandedCall)).toBe(false)
+          expect(call.classList.contains('case-chat__tool-call--success')).toBe(true)
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('frames a pending call only while it is expanded, keeping its pending class', () => {
+        const { ref, host } = renderChat([request('t-1')])
+        try {
+          const call = host.querySelector<HTMLElement>('.case-chat__tool-call')!
+          expect(call.classList.contains('case-chat__tool-call--pending')).toBe(true)
+          expect(call.classList.contains(expandedCall)).toBe(false)
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(call.classList.contains('case-chat__tool-call--pending')).toBe(true)
+          expect(call.classList.contains(expandedCall)).toBe(true)
+        } finally {
+          ref.destroy()
+        }
+      })
+
+      it('frames a group only while it is expanded, and its inner calls only once each is expanded', () => {
+        const { ref, host } = renderChat([request('t-1'), response('t-1'), request('t-2'), response('t-2', false)])
+        try {
+          const group = host.querySelector<HTMLElement>('.case-chat__tool-group')!
+          expect(group.classList.contains(expandedGroup)).toBe(false)
+
+          ref.instance['toggleToolGroup']('group-t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(group.classList.contains(expandedGroup)).toBe(true)
+
+          const calls = Array.from(
+            group.querySelectorAll<HTMLElement>('.case-chat__tool-group-calls .case-chat__tool-call')
+          )
+          expect(calls).toHaveLength(2)
+          expect(calls.map((c) => c.classList.contains(expandedCall))).toEqual([false, false])
+
+          ref.instance['toggleToolCall']('t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(calls.map((c) => c.classList.contains(expandedCall))).toEqual([true, false])
+
+          ref.instance['toggleToolGroup']('group-t-1')
+          ref.changeDetectorRef.detectChanges()
+          expect(group.classList.contains(expandedGroup)).toBe(false)
+        } finally {
+          ref.destroy()
+        }
+      })
+    })
+  })
+
+  /**
+   * The markdown hosts of the timeline carry `[agentosCaseRefs]`: a case reference in a message is labelled with the title
+   * the reader may see, and opens the case on a click. Each assertion is on the title, which only the directive writes:
+   * without it the anchor keeps the placeholder `Case <8 characters>`.
+   */
+  describe('case references in the timeline', () => {
+    const ID = '0b6f3f5e-3c1a-4a43-9a6e-7d0c5b1f2a11'
+    const metadata = { id: '', created: '', modified: '', removed: false }
+    const message = (id: string, role: ActorRoleEnum, text: string): CaseMessageEvent =>
+      ({
+        id,
+        type: 'MessageEvent',
+        caseId: 'c-1',
+        namespaceId: 'ns-1',
+        timestamp: '2026-01-01T10:00:00Z',
+        metadata,
+        actor: { id: role === ActorRoleEnum.USER ? 'u-1' : 'a-1', role, displayName: id },
+        content: [{ type: 'Text', content: text }],
+      }) as unknown as CaseMessageEvent
+    let navigateByUrl: jest.Mock
+    let originalEventSource: typeof EventSource
+
+    beforeEach(() => {
+      originalEventSource = globalThis.EventSource
+      globalThis.EventSource = jest.fn(() =>
+        Object.assign(new EventTarget(), { close: jest.fn() })
+      ) as unknown as typeof EventSource
+      jest.spyOn(console, 'log').mockImplementation(() => undefined)
+      navigateByUrl = jest.fn().mockResolvedValue(true)
+      TestBed.overrideProvider(Router, { useValue: { navigateByUrl, navigate: jest.fn() } })
+      TestBed.overrideProvider(CaseTitleStateService, {
+        useValue: { titleOf: jest.fn(() => signal<CaseTitle>({ state: 'known', title: 'Billing migration' })) },
+      })
+      TestBed.overrideComponent(CaseChatComponent, {
+        remove: {
+          imports: [
+            DrawerComponent,
+            ExchangeShellComponent,
+            CaseUsageComponent,
+            KebabMenuComponent,
+            ConfirmDialogComponent,
+            ComposerAttachmentsComponent,
+            VoiceRecorderComponent,
+          ],
+        },
+        add: {
+          imports: [
+            StubDrawerComponent,
+            StubExchangeShellComponent,
+            StubCaseUsageComponent,
+            StubKebabMenuComponent,
+            StubConfirmDialogComponent,
+            StubComposerAttachmentsComponent,
+            StubVoiceRecorderComponent,
+          ],
+        },
+      })
+    })
+
+    afterEach(() => {
+      globalThis.EventSource = originalEventSource
+      jest.restoreAllMocks()
+    })
+
+    /** Renders the chat; the markdown of each message is cached as it is when the stream delivers it. */
+    function render(events: CaseMessageEvent[] = []): { ref: ComponentRef<CaseChatComponent>; host: HTMLElement } {
+      const ref = makeComponent()
+      for (const event of events) {
+        const text = ref.instance['bodyOf'](event) as string
+        ref.instance['messageHtmlCache'].set(event.id, ref.instance['renderMarkdown'](text))
+      }
+      ref.instance['events'].set(events as never)
+      TestBed.inject(ApplicationRef).attachView(ref.hostView)
+      ref.changeDetectorRef.detectChanges()
+      return { ref, host: ref.location.nativeElement as HTMLElement }
+    }
+
+    /** Lets the observer and the effects of the directive settle. */
+    async function settle(ref: ComponentRef<CaseChatComponent>): Promise<void> {
+      ref.changeDetectorRef.detectChanges()
+      await Promise.resolve()
+      await new Promise((resolve) => setTimeout(resolve))
+      ref.changeDetectorRef.detectChanges()
+    }
+
+    const anchorIn = (scope: Element | null): HTMLAnchorElement | null =>
+      scope?.querySelector<HTMLAnchorElement>(`a[data-case-ref="${ID}"]`) ?? null
+    const text = `See agentos://case/${ID} for the details`
+
+    it('labels the reference of an answer of the agent with the title, and keeps its href at the root of the app', async () => {
+      const { ref, host } = render([message('m-agent', ActorRoleEnum.AGENT, text)])
+      try {
+        await settle(ref)
+
+        const anchor = anchorIn(host.querySelector('[data-message-id="m-agent"]'))
+        expect(anchor?.getAttribute('href')).toBe(`/home?case=${ID}`)
+        expect(anchor?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('opens the case in the app on a plain click, and leaves a Ctrl-click to the browser', async () => {
+      const { ref, host } = render([message('m-agent', ActorRoleEnum.AGENT, text)])
+      try {
+        await settle(ref)
+        const anchor = anchorIn(host)!
+
+        const plain = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+        anchor.dispatchEvent(plain)
+        expect(plain.defaultPrevented).toBe(true)
+        expect(navigateByUrl).toHaveBeenCalledWith(`/home?case=${ID}`)
+
+        navigateByUrl.mockClear()
+        const ctrl = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: true })
+        anchor.dispatchEvent(ctrl)
+        expect(ctrl.defaultPrevented).toBe(false)
+        expect(navigateByUrl).not.toHaveBeenCalled()
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of a message of the user too, in its bubble', async () => {
+      const { ref, host } = render([message('m-user', ActorRoleEnum.USER, text)])
+      try {
+        await settle(ref)
+
+        const anchor = anchorIn(host.querySelector('.case-chat__turn--user'))
+        expect(anchor?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of a user message that also carries files, whose text has its own host', async () => {
+      const withFile = message(
+        'm-user',
+        ActorRoleEnum.USER,
+        `${text}\n\n[Files attached to the case exchange: report.pdf]`
+      )
+      const { ref, host } = render([withFile])
+      try {
+        await settle(ref)
+
+        expect(host.querySelector('.case-chat__bubble--with-files')).not.toBeNull()
+        expect(anchorIn(host.querySelector('.case-chat__bubble--with-files'))?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of the streaming answer, again on every chunk', async () => {
+      const { ref, host } = render()
+      try {
+        ref.instance['streamingText'].set(`Looking at agentos://case/${ID}`)
+        await settle(ref)
+        const streaming = (): Element | null => host.querySelector('.case-chat__turn--streaming')
+        expect(anchorIn(streaming())?.textContent).toBe('Billing migration')
+
+        // The stream replaces the whole HTML on each chunk: the new anchor is labelled again.
+        ref.instance['streamingText'].set(`Looking at agentos://case/${ID} and going on`)
+        await settle(ref)
+        expect(anchorIn(streaming())?.textContent).toBe('Billing migration')
+      } finally {
+        ref.destroy()
+      }
+    })
+
+    it('labels the reference of the answer of the /btw aside', async () => {
+      const answer = new Subject<{ answer: string }>()
+      TestBed.overrideProvider(SideQuestionApiService, { useValue: { ask: jest.fn().mockReturnValue(answer) } })
+      const { ref, host } = render()
+      try {
+        ref.instance['sideQuestions'].ask('c-1', 'which case?')
+        answer.next({ answer: `It is agentos://case/${ID}` })
+        await settle(ref)
+
+        expect(anchorIn(host.querySelector('.case-chat__aside-answer'))?.textContent).toBe('Billing migration')
       } finally {
         ref.destroy()
       }
@@ -7621,6 +8494,244 @@ describe('CaseChatComponent — submit with attachments', () => {
       const a = makeComponent()
       const b = makeComponent()
       expect(a.injector.get(VoiceRecorderService)).not.toBe(b.injector.get(VoiceRecorderService))
+    })
+  })
+
+  describe('composer toolbar and status line (#2080)', () => {
+    const invite = (ref: ComponentRef<CaseChatComponent>, ...names: string[]): void =>
+      ref.instance['invitedAgents'].set(names.map((name) => ({ name, description: '' })))
+
+    const beGuest = (ref: ComponentRef<CaseChatComponent>): void => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      ref.instance['memberDirectory'].set([{ id: 'u-0', role: 'MEMBER', guest: true } as MemberItem])
+    }
+
+    describe('placeholder', () => {
+      it('is short in each mode', () => {
+        const solo = makeComponent()
+        expect(solo.instance['placeholder']()).toBe('Reply…')
+
+        const room = makeComponent()
+        invite(room, 'Architect')
+        expect(room.instance['placeholder']()).toBe('Message the room…')
+
+        const team = makeComponent()
+        shareCase(team)
+        expect(team.instance['placeholder']()).toBe('Message the team…')
+
+        const guest = makeComponent()
+        beGuest(guest)
+        expect(guest.instance['placeholder']()).toBe('Message the people of this case…')
+      })
+
+      it('no longer carries the working hint while the agent runs', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+        expect(ref.instance['placeholder']()).toBe('Reply…')
+      })
+    })
+
+    describe('the primary button', () => {
+      it('is Send when idle', () => {
+        const ref = makeComponent()
+        expect(ref.instance['primaryAction']()).toBe('send')
+        expect(ref.instance['primaryTitle']()).toBe('Send')
+      })
+
+      it('is Stop, titled Interrupt, while the agent runs outside a room', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+        ref.instance['inputValue'].set('typed')
+        expect(ref.instance['primaryAction']()).toBe('stop')
+        expect(ref.instance['primaryTitle']()).toBe('Interrupt')
+      })
+
+      it('interrupts the case when it is Stop', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+
+        ref.instance['onPrimaryAction']()
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/interrupt', {})
+      })
+
+      it('in a room that runs is Stop with an empty composer and Send as soon as there is something to send', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['isRunning'].set(true)
+        expect(ref.instance['primaryAction']()).toBe('stop')
+
+        ref.instance['inputValue'].set('hello room')
+        expect(ref.instance['primaryAction']()).toBe('send')
+
+        ref.instance['inputValue'].set('  ')
+        expect(ref.instance['primaryAction']()).toBe('stop')
+      })
+
+      it('is never Stop for a guest', () => {
+        const ref = makeComponent()
+        beGuest(ref)
+        ref.instance['isRunning'].set(true)
+        expect(ref.instance['primaryAction']()).toBe('send')
+      })
+
+      it('sends the typed message when it is Send', async () => {
+        const ref = makeComponent()
+        ref.instance['inputValue'].set('typed')
+
+        ref.instance['onPrimaryAction']()
+        await Promise.resolve()
+
+        expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', { content: 'typed', userId: 'default-user' })
+      })
+    })
+
+    describe('the mic', () => {
+      const withVoice = (): void => {
+        // The public path: the capability endpoint answers available, and the state service loads it.
+        const api = TestBed.inject(VoiceMessageControllerService) as unknown as { capabilityVoiceMessage: jest.Mock }
+        api.capabilityVoiceMessage.mockReturnValue(of({ available: true }))
+        TestBed.inject(VoiceCapabilityStateService).load()
+      }
+
+      it('is absent without voice capability and for a guest', () => {
+        const ref = makeComponent()
+        expect(ref.instance['micControl']()).toBeNull()
+
+        withVoice()
+        expect(ref.instance['micControl']()).toBe('record')
+
+        beGuest(ref)
+        expect(ref.instance['micControl']()).toBeNull()
+      })
+
+      it('becomes Cancel recording while recording, and cancels the recording', () => {
+        withVoice()
+        const ref = makeComponent()
+        const cancel = jest.spyOn(ref.instance['voice'], 'cancel').mockImplementation(() => undefined)
+        ref.instance['voice'].state.set('recording')
+
+        expect(ref.instance['micControl']()).toBe('cancel')
+        expect(ref.instance['primaryTitle']()).toBe('Send voice message')
+        ref.instance['onMicAction']()
+
+        expect(cancel).toHaveBeenCalledTimes(1)
+      })
+
+      it('makes Send available in a room that runs, as there is a recording to send', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['isRunning'].set(true)
+        ref.instance['voice'].state.set('recording')
+        expect(ref.instance['primaryAction']()).toBe('send')
+      })
+    })
+
+    describe('the status line', () => {
+      let consoleError: jest.SpyInstance
+
+      beforeEach(() => {
+        consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+      })
+
+      afterEach(() => consoleError.mockRestore())
+
+      it('shows the agent activity with the /btw hint while the agent runs', () => {
+        const ref = makeComponent()
+        ref.instance['isRunning'].set(true)
+
+        const status = ref.instance['composerStatus']()
+
+        expect(status?.state?.kind).toBe('activity')
+        expect(status?.hint?.parts[0]?.key).toBe('/btw')
+      })
+
+      it('shows no activity once the agent is done', () => {
+        const ref = makeComponent()
+        expect(ref.instance['composerStatus']()?.state?.kind ?? null).not.toBe('activity')
+      })
+
+      it('offers Retry for a failed send, and Retry posts the message again', async () => {
+        const ref = makeComponent()
+        ref.instance['inputValue'].set('typed')
+        http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })))
+
+        await ref.instance['submit']()
+
+        const state = ref.instance['composerStatus']()?.state
+        expect(state?.kind).toBe('error')
+        expect(state?.text).toBe('The message was not sent. Please try again.')
+        expect(state?.retry).toBe(true)
+        // The text is kept, so that Retry has something to send.
+        expect(ref.instance['inputValue']()).toBe('typed')
+
+        ref.instance['onSendClick']()
+        await Promise.resolve()
+
+        expect(http.post).toHaveBeenCalledTimes(2)
+      })
+
+      it('offers no Retry for an error that is not a failed send', () => {
+        const ref = makeComponent()
+        ref.instance['sendError'].set('The hand could not be dismissed. Try again.')
+
+        const state = ref.instance['composerStatus']()?.state
+
+        expect(state?.kind).toBe('error')
+        expect(state?.retry).toBe(false)
+      })
+
+      it('drops Retry when another error replaces the failed send', async () => {
+        const ref = makeComponent()
+        ref.instance['inputValue'].set('typed')
+        http.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })))
+        await ref.instance['submit']()
+        expect(ref.instance['composerStatus']()?.state?.retry).toBe(true)
+
+        ref.instance['sendError'].set('The file could not be deleted.')
+
+        expect(ref.instance['composerStatus']()?.state?.retry).toBe(false)
+      })
+
+      it('warns to wait when an invited agent is addressed while the agent runs, in a room', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['inputValue'].set('@Architect hello')
+        ref.instance['isRunning'].set(true)
+
+        const state = ref.instance['composerStatus']()?.state
+
+        expect(state?.kind).toBe('warning')
+        expect(state?.text).toBe('Wait for the agent to finish')
+      })
+
+      it('hints at @agent in a room and at @ in a team, and says a guest is for people only', () => {
+        const room = makeComponent()
+        invite(room, 'Architect')
+        expect(room.instance['composerStatus']()?.hint?.parts[0]?.key).toBe('@agent')
+
+        const team = makeComponent()
+        shareCase(team)
+        expect(team.instance['composerStatus']()?.hint?.parts[0]?.key).toBe('@')
+
+        const guest = makeComponent()
+        beGuest(guest)
+        expect(guest.instance['composerStatus']()?.state?.kind).toBe('guest')
+      })
+
+      it('names the first raised hand', () => {
+        const ref = makeComponent()
+        invite(ref, 'Architect')
+        ref.instance['handRaises'].set([
+          { agentName: 'Architect', reason: 'r', raisedAt: '2026-01-01T10:00:00Z' },
+          { agentName: 'QA', reason: 'r', raisedAt: '2026-01-01T10:00:01Z' },
+        ])
+        expect(ref.instance['composerStatus']()?.state?.text).toBe('2 hands raised')
+
+        ref.instance['handRaises'].set([{ agentName: 'Architect', reason: 'r', raisedAt: '2026-01-01T10:00:00Z' }])
+        expect(ref.instance['composerStatus']()?.state?.text).toBe('Architect raised a hand')
+      })
     })
   })
 })

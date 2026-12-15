@@ -208,6 +208,75 @@ abstract class AbstractCaseEventPersistenceSpec : StringSpec() {
             repo.findLastMessageTimestamps(emptyList()).values.shouldBeEmpty()
         }
 
+        "searchMessages is a case-insensitive literal match, restricted to the given cases" {
+            val ns = namespaceRepo.save(namespace())
+            val case1 = caseRepo.save(case(ns.id))
+            val case2 = caseRepo.save(case(ns.id))
+            val other = caseRepo.save(case(ns.id))
+            val upper = repo.save(msgEvent(case1.id, "We run on KUBERNETES in prod"))
+            val lower = repo.save(msgEvent(case2.id, "kubernetes is hard"))
+            repo.save(msgEvent(case1.id, "nothing to see"))
+            repo.save(msgEvent(other.id, "kubernetes in another case"))
+
+            val found = repo.searchMessages(listOf(case1.id, case2.id), "Kubernetes", 10)
+
+            found.map { it.id }.toSet() shouldBe setOf(upper.id, lower.id)
+        }
+
+        "searchMessages treats the term literally, not as a pattern" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val dotted = repo.save(msgEvent(case.id, "version 1.2.3 is out"))
+            repo.save(msgEvent(case.id, "version 1x2y3 is out"))
+
+            repo.searchMessages(listOf(case.id), "1.2.3", 10).map { it.id } shouldBe listOf(dotted.id)
+        }
+
+        "searchMessages ignores removed messages and the tool outputs that contain the term" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val kept = repo.save(msgEvent(case.id, "the needle is here"))
+            val removed = repo.save(msgEvent(case.id, "the needle was removed"))
+            repo.delete(removed.id).shouldBeTrue()
+            repo.save(
+                ToolResponseEvent(
+                    metadata = EntityMetadata(),
+                    namespaceId = ns.id,
+                    caseId = case.id,
+                    toolRequestId = "req-1",
+                    toolName = "get_time",
+                    output = MessageContent.Text("a needle in a tool output"),
+                ),
+            )
+
+            repo.searchMessages(listOf(case.id), "needle", 10).map { it.id } shouldBe listOf(kept.id)
+        }
+
+        "searchMessages returns the newest first and respects maxRows" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            val start = Instant.parse("2026-01-01T00:00:00Z")
+            val saved =
+                (1..5).map {
+                    repo.save(msgEvent(case.id, "needle $it").copy(timestamp = start.plusSeconds(it.toLong())))
+                }
+
+            val all = repo.searchMessages(listOf(case.id), "needle", 10)
+            val two = repo.searchMessages(listOf(case.id), "needle", 2)
+
+            all.map { it.id } shouldBe saved.reversed().map { it.id }
+            two.map { it.id } shouldBe saved.reversed().take(2).map { it.id }
+        }
+
+        "searchMessages returns an empty list for no case or a blank term" {
+            val ns = namespaceRepo.save(namespace())
+            val case = caseRepo.save(case(ns.id))
+            repo.save(msgEvent(case.id, "needle"))
+
+            repo.searchMessages(emptyList(), "needle", 10).shouldBeEmpty()
+            repo.searchMessages(listOf(case.id), "  ", 10).shouldBeEmpty()
+        }
+
         "deleteFrom soft-deletes the event and every later one, and keeps the head" {
             val ns = namespaceRepo.save(namespace())
             val case = caseRepo.save(case(ns.id))

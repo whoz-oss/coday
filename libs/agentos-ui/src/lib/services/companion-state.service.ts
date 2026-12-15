@@ -4,6 +4,7 @@ import { Case, CaseControllerService, NotificationsService } from '@whoz-oss/age
 import { EMPTY, Observable, of } from 'rxjs'
 import { catchError, map, mergeMap, switchMap } from 'rxjs/operators'
 import { toCompanionNotification } from '../utils/companion-notification-mapper'
+import type { NotificationContent, NotificationContentKind } from '../utils/notification-content'
 import { CaseStateService } from './case-state.service'
 import { BrowserNotificationService } from './browser-notification.service'
 import { CompanionPipService } from './companion-pip.service'
@@ -17,52 +18,30 @@ import { GlobalStreamService } from './global-stream.service'
  * `id` is the id of the in-app notification: the Companion card and the bell entry are the same record. What clears
  * the card is that record being resolved.
  */
-interface BaseNotification {
+interface CardBase {
   id: string
   caseId: string
   namespaceId: string
 }
 
-export interface ConfirmationNotification extends BaseNotification {
-  kind: 'confirmation'
-  blocking: true
-  /** Id of the pending confirmation event: what an approval or a denial is posted against. */
-  sourceEventId: string
-  toolName: string
-  inputPreview: string
-}
+/** What a card says is the content of the notification, shared with the bell and the browser pop-up. */
+type ContentOf<K extends NotificationContentKind> = Extract<NotificationContent, { kind: K }>
 
-export interface QuestionNotification extends BaseNotification {
-  kind: 'question'
-  blocking: true
-  /** Id of the question event: what an answer is posted against. */
-  sourceEventId: string
-  agentName: string
-  question: string
-  options: string[]
-}
+/**
+ * `sourceEventId` is the id of the pending confirmation event: what an approval or a denial is posted against.
+ */
+export type ConfirmationNotification = CardBase & ContentOf<'confirmation'> & { blocking: true; sourceEventId: string }
 
-export interface FinishedNotification extends BaseNotification {
-  kind: 'finished'
-  blocking: false
-  agentName: string
-}
+/** `sourceEventId` is the id of the question event: what an answer is posted against. */
+export type QuestionNotification = CardBase & ContentOf<'question'> & { blocking: true; sourceEventId: string }
 
-export interface ErrorNotification extends BaseNotification {
-  kind: 'error'
-  blocking: false
-  message: string
-}
+export type FinishedNotification = CardBase & ContentOf<'finished'> & { blocking: false }
+
+/** The agent that stopped on an error, when it is known. */
+export type ErrorNotification = CardBase & ContentOf<'error'> & { blocking: false }
 
 /** A teammate named the user with `@handle` in a message of a shared case. */
-export interface MentionNotification extends BaseNotification {
-  kind: 'mention'
-  blocking: false
-  /** Who wrote the message. */
-  byName: string
-  /** The start of the message. */
-  snippet: string
-}
+export type MentionNotification = CardBase & ContentOf<'mention'> & { blocking: false }
 
 export type CompanionNotification =
   | ConfirmationNotification

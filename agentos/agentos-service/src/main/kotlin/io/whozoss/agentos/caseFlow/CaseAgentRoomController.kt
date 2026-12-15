@@ -105,7 +105,7 @@ class CaseAgentRoomController(
         val updated = caseService.setInvitedAgents(caseId, names)
         handRaiseRegistry.retainAgents(caseId, names.toSet())
         if (names.isEmpty()) roomObserverService.cancel(caseId)
-        logger.info { "Case $caseId: ${names.size} agent(s) invited by $callerId" }
+        logger.debug { "Case $caseId: ${names.size} agent(s) invited by $callerId" }
         return invitedAgents(updated)
     }
 

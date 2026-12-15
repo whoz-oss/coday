@@ -42,8 +42,8 @@ import {
   AnswerEvent,
   Audio as AudioContent,
   Case,
+  CaseDebugExportService,
   CaseEvent,
-  CaseStatusEnum,
   CaseStatusEvent,
   CaseUpdatedEvent,
   Configuration,
@@ -84,8 +84,11 @@ import { OAuthAgentosService } from '../../services/oauth-agentos.service'
 import { questionElementId, QuestionPanelComponent } from '../question-panel/question-panel.component'
 import { ConfigChangeCardComponent } from '../config-change-card/config-change-card.component'
 import { MarkdownRendererService } from '../../services/markdown-renderer.service'
+import { AgentosCaseRefsDirective } from '../case-reference/agentos-case-refs.directive'
+import { caseReference } from '../../services/case-reference.utils'
+import { COPY_FEEDBACK_MS, copyText } from '../../services/clipboard.utils'
+import { downloadBlob } from '../../utils/download-text-file'
 import { DelegationCardComponent } from '../delegation/delegation-card/delegation-card.component'
-import { AgentActivityComponent } from '../agent-activity/agent-activity.component'
 import { AgentActivity, describeAgentActivity, toolActivityLabel } from '../agent-activity/agent-activity.models'
 import { buildDelegations, isCorrelatedDelegateTool } from '../delegation/models/delegation.models'
 import { PromptAutocompleteComponent } from '../prompt-autocomplete/prompt-autocomplete.component'
@@ -95,6 +98,7 @@ import { CaseSettingsComponent } from '../case-settings/case-settings.component'
 import { findModelChoice, ModelChoice, modelChoices, parseModelCommand } from '../composer-autocomplete/model-command'
 import { stripSettingsCommand } from '../composer-autocomplete/settings-command'
 import { AiModelStateService } from '../../services/ai-model-state.service'
+import { EffectiveSettingsStateService } from '../../services/effective-settings-state.service'
 import { chatModelOptions, withEffortSupport } from '../../services/chat-model.utils'
 import { ModelOption } from '../agent-config-form/model-options'
 import { parseBtwCommand } from '../composer-autocomplete/btw-command'
@@ -108,7 +112,14 @@ import {
 } from '../composer-autocomplete/file-mention'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
-import { MOBILE_SHELL_QUERY } from '../../layout/layout-breakpoints'
+import { COARSE_POINTER_QUERY, MOBILE_SHELL_QUERY } from '../../layout/layout-breakpoints'
+import { ComposerStatusComponent } from '../composer-status/composer-status.component'
+import { resolveComposerStatus } from '../composer-status/composer-status.utils'
+import {
+  ComposerMicControl,
+  ComposerPrimaryAction,
+  ComposerToolbarComponent,
+} from '../composer-toolbar/composer-toolbar.component'
 import { ComposerDraftService } from '../../services/composer-draft.service'
 import {
   ExchangeFileRef,
@@ -234,13 +245,15 @@ function hasActiveSelection(): boolean {
     '(document:paste)': 'onDocumentPaste($event)',
   },
   imports: [
-    AgentActivityComponent,
+    AgentosCaseRefsDirective,
     AudioMessageComponent,
     AvatarComponent,
     BlueprintDirective,
     CaseMembersComponent,
     CaseStatusGlyphComponent,
     CaseUsageComponent,
+    ComposerStatusComponent,
+    ComposerToolbarComponent,
     ConfigChangeCardComponent,
     ConfirmDialogComponent,
     CopyButtonComponent,
@@ -294,6 +307,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private awaitedSelectionRequest: string | null = null
 
   private readonly config = inject(Configuration)
+  private readonly debugExport = inject(CaseDebugExportService)
   protected readonly preferences = inject(USER_PREFERENCES_PORT)
   /** Whether the usage strip is shown (user preference; hidden by default on narrow screens). */
   protected readonly showUsage: Signal<boolean> = this.preferences.showUsage
@@ -304,9 +318,17 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       .pipe(map((state) => state.matches)),
     { initialValue: false }
   )
+  /** Whether the primary pointer is a finger (COARSE_POINTER_QUERY): no key hints in the composer status line. */
+  protected readonly isTouch = toSignal(
+    inject(BreakpointObserver)
+      .observe(COARSE_POINTER_QUERY)
+      .pipe(map((state) => state.matches)),
+    { initialValue: false }
+  )
   private readonly caseState = inject(CaseStateService)
   private readonly oauthService = inject(OAuthAgentosService)
   private readonly aiModels = inject(AiModelStateService)
+  private readonly effectiveSettingsState = inject(EffectiveSettingsStateService)
   private readonly userState = inject(UserStateService)
   private readonly memberState = inject(CaseMemberStateService)
   private readonly agentRoom = inject(CaseAgentRoomStateService)
@@ -485,7 +507,12 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected inputValue = signal(this.drafts.load(this.caseId))
   protected isRunning = signal(false)
   /** How many people hold a role on the case (admins and members); 0 until they are loaded. */
-  private readonly memberCount = signal(0)
+  protected readonly memberCount = signal(0)
+
+  /** The tooltip of the Participants button of the header: how many people are on the case, once it is shared. */
+  protected readonly shareTitle = computed(() =>
+    this.memberCount() > 1 ? `Participants · ${this.memberCount()}` : 'Participants'
+  )
 
   /**
    * Team chat is not something the user switches: it holds exactly while the case is shared with at least one other
@@ -505,27 +532,6 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    * Without invited agents and with nobody else, nothing changes: the case is the legacy solo conversation.
    */
   protected readonly roomChat = computed(() => this.teamChat() || this.invitedAgents().length > 0)
-
-  /**
-   * Who the next message reaches, said in the header: `solo` (every message goes to the agent), `team` (the agent
-   * answers only when it is @mentioned) or `room` (alone with invited agents: they listen, and answer when @mentioned).
-   * Null until the members are known, so that a shared case does not flash as solo.
-   */
-  protected readonly conversationMode = computed<'solo' | 'team' | 'room' | null>(() =>
-    this.memberCount() === 0 ? null : this.teamChat() ? 'team' : this.invitedAgents().length > 0 ? 'room' : 'solo'
-  )
-
-  /** What the mode chip of the header says on hover. */
-  protected readonly conversationModeHint = computed(() => {
-    switch (this.conversationMode()) {
-      case 'team':
-        return 'Team conversation: your messages are for the people of the case. @mention an agent to get a reply; @mentioning a person only notifies them.'
-      case 'room':
-        return 'Room conversation: the invited agents listen to your messages and raise their hand when they spot a risk. @mention an agent to get a reply.'
-      default:
-        return 'Solo conversation: every message you send goes straight to the agent.'
-    }
-  })
 
   /** The tooltip of the invited agents chip of the header. */
   protected readonly invitedAgentsTitle = computed(
@@ -604,6 +610,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         .join(', ')}`
   )
   protected readonly sendError = signal('')
+  /** The text of `sendError` when it comes from a failed send: only that error offers Retry. */
+  private readonly retryableError = signal<string | null>(null)
   /** A message is on its way: its comments are already taken, removing one now would not take it out of it. */
   protected readonly sending = signal(false)
   private readonly selectedTeamAgent = signal<string | null>(null)
@@ -685,10 +693,27 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private readonly _sseStatus = signal<string>('')
 
   /**
-   * Effective status driving the header glyph + badge.
+   * Effective status driving the header glyph.
    * Priority: SSE event > stored case status > 'IDLE'.
    */
   protected readonly caseStatus = computed(() => this._sseStatus() || this.activeCase()?.status || 'IDLE')
+
+  /** The status in words, for the tooltip and the accessible label of the header glyph. */
+  protected readonly statusLabel = computed(() => {
+    switch (this.caseStatus()) {
+      case 'RUNNING':
+        return 'Agent at work'
+      case 'PENDING':
+      case 'CREATED':
+        return 'Starting'
+      case 'KILLED':
+        return 'Stopped'
+      case 'ERROR':
+        return 'Ended with an error'
+      default:
+        return 'Waiting for your message'
+    }
+  })
 
   /** Whether the delete confirmation dialog is showing. */
   protected readonly confirmingDelete = signal(false)
@@ -722,9 +747,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * Overflow menu of the case header, in sections joined by separators (never a leading, trailing or doubled one):
-   * - phones only: Files, Share case, favorite, and the conversation mode (opens the Share panel), which the compact
-   *   header no longer shows as buttons;
-   * - every size: Show/Hide usage, then "Continue in…" when the shell offers it (see [canContinue]);
+   * - phones only: Files, Participants (with the member count once shared) and favorite, which the compact header no
+   *   longer shows as buttons;
+   * - every size: Show/Hide usage, then "Continue in a new case…" when the shell offers it (see [canContinue]);
    * - Stop and Delete, the destructive actions, kept out of the always-visible icons. Both ask for a confirmation
    *   dialog rather than acting directly; Continue opens its own dialog, in the shell. Stop is disabled once the case
    *   ended.
@@ -737,26 +762,22 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     if (this.isPhone()) {
       const changed = this.changedFileCount() ?? 0
       const favorite = !!this.activeCase()?.favorite
-      const mode = this.conversationMode()
-      const agents = this.invitedAgents().length
+      const members = this.memberCount()
       const phone: KebabMenuItem[] = [
         { key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'folder' },
       ]
-      if (!guest) phone.push({ key: 'share', label: 'Share case', icon: 'group_add' })
+      if (!guest) {
+        phone.push({
+          key: 'share',
+          label: members > 1 ? `Participants (${members})` : 'Participants',
+          icon: 'group_add',
+        })
+      }
       phone.push({
         key: 'favorite',
         label: favorite ? 'Remove from favorites' : 'Add to favorites',
         icon: favorite ? 'star' : 'star_border',
       })
-      if (mode && !guest) {
-        const modeLabel =
-          mode === 'team' ? 'Team conversation' : mode === 'room' ? 'Room conversation' : 'Solo conversation'
-        phone.push({
-          key: 'mode',
-          label: agents > 0 ? `${modeLabel} · ${agents} agent${agents === 1 ? '' : 's'}` : modeLabel,
-          icon: mode === 'team' ? 'groups' : mode === 'room' ? 'forum' : 'person',
-        })
-      }
       sections.push(phone)
     }
 
@@ -764,9 +785,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       this.showUsage()
         ? { key: 'usage', label: 'Hide usage', icon: 'visibility_off' }
         : { key: 'usage', label: 'Show usage', icon: 'bar_chart' },
+      { key: 'copyId', label: 'Copy case ID', icon: 'content_copy' },
+      this.exportingDebug()
+        ? { key: 'debugExport', label: 'Preparing debug export…', icon: 'bug_report', disabled: true }
+        : { key: 'debugExport', label: 'Download debug export', icon: 'bug_report' },
     ]
     if (this.canContinue() && !guest) {
-      common.push({ key: 'continue', label: 'Continue in…', icon: 'drive_file_move' })
+      common.push({ key: 'continue', label: 'Continue in a new case…', icon: 'drive_file_move' })
     }
     sections.push(common)
 
@@ -786,14 +811,60 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   protected onCaseMenuAction(key: string): void {
     if (key === 'files') this.openFilesPanel()
-    else if (key === 'share' || key === 'mode') {
+    else if (key === 'share') {
       if (!this.isGuest()) this.openMembersPanel()
     } else if (key === 'favorite') {
       this.starToggled.emit({ id: this.caseId, starred: !this.activeCase()?.favorite })
     } else if (key === 'usage') this.preferences.setShowUsage(!this.showUsage())
+    else if (key === 'copyId') this.copyCaseId()
+    else if (key === 'debugExport') this.downloadDebugExport()
     else if (key === 'continue') this.continueRequested.emit(this.caseId)
     else if (key === 'stop' && !this.isTerminal()) this.confirmingKill.set(true)
     else if (key === 'delete') this.confirmingDelete.set(true)
+  }
+
+  /** What the live region says about the last "Copy case ID": empty at rest, cleared after [COPY_FEEDBACK_MS]. */
+  protected readonly copyAnnouncement = signal('')
+  private copyAnnouncementTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** Copies the reference of the case (`agentos://case/<uuid>`), the one an agent or a message turns into a link. */
+  private copyCaseId(): void {
+    void copyText(caseReference(this.caseId)).then((ok) => {
+      this.copyAnnouncement.set(ok ? 'Case ID copied' : 'Copy failed')
+      clearTimeout(this.copyAnnouncementTimer)
+      this.copyAnnouncementTimer = setTimeout(() => this.copyAnnouncement.set(''), COPY_FEEDBACK_MS)
+    })
+  }
+
+  /** Whether the debug export is being prepared: its menu entry waits, so it cannot be asked twice. */
+  protected readonly exportingDebug = signal(false)
+
+  /**
+   * Downloads the debug export of the case: a ZIP with every stored event (tool calls included), the sub-cases the
+   * user may read and the agents that ran, for whoever investigates a failure. A failure is said under the composer.
+   */
+  private downloadDebugExport(): void {
+    if (this.exportingDebug()) return
+    this.exportingDebug.set(true)
+    this.sendError.set('')
+    this.debugExport
+      .download(this.caseId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ blob, fileName }) => {
+          this.exportingDebug.set(false)
+          downloadBlob(blob, fileName)
+        },
+        error: (err: { status?: number } | null) => {
+          this.exportingDebug.set(false)
+          const status = err?.status
+          this.sendError.set(
+            status
+              ? `The debug export could not be prepared (HTTP ${status}). Try again.`
+              : 'The debug export could not be prepared: the server could not be reached. Try again.'
+          )
+        },
+      })
   }
 
   /** The members request in flight, dropped when the chat moves to another case or asks again. */
@@ -1048,8 +1119,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   readonly updateRequested = output<{ id: string; title?: string; runCostThreshold?: number | null }>()
 
   /**
-   * Whether "Continue in…" is offered in the case menu: the shell knows what the user may do on the case and whether
-   * there is another namespace to continue in. Off by default, so that a chat hosted elsewhere shows no dead entry.
+   * Whether "Continue in a new case…" is offered in the case menu: the shell passes whether the user can write the case.
+   * Off by default, so that a chat hosted elsewhere shows no dead entry.
    */
   readonly canContinue = input(false)
 
@@ -1068,11 +1139,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** (+) was clicked: the shell opens the new case composer. */
   readonly createRequested = output<void>()
 
-  /** The user asked to continue this case in another namespace; the shell opens the dialog. Carries the case id. */
+  /** The user asked to continue this case in a new case (same or another namespace); the shell opens the dialog. Carries the case id. */
   readonly continueRequested = output<string>()
 
   /**
-   * The offer to share the case, made right after "Continue in…": the shell passes it only while the case on display is
+   * The offer to share the case, made right after "Continue in a new case…": the shell passes it only while the case on display is
    * the one it was made for, and null otherwise. Never persisted: it lives in the shell, so a reload makes no offer.
    */
   readonly shareOffer = input<{ namespaceName: string } | null>(null)
@@ -1770,6 +1841,76 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     return this.voice.isRecording() || this.canSend
   }
 
+  /** Something is ready to be sent: typed text, staged or referenced files, comments, or a recording. */
+  private readonly hasDraft = computed(
+    () =>
+      !!this.inputValue().trim() ||
+      this.attachments.hasAttachments() ||
+      this.referencedFiles().length > 0 ||
+      this.annotations().length > 0 ||
+      this.voice.isRecording()
+  )
+
+  /**
+   * What the one primary button of the toolbar does. Outside a room nothing but `/btw` (sent with Enter) can be sent
+   * while an agent runs, so it is Stop. In a room the people can still be messaged: it is Send as soon as something is
+   * ready, Stop otherwise. A guest never gets Stop.
+   */
+  protected readonly primaryAction = computed<ComposerPrimaryAction>(() => {
+    if (!this.isRunning() || this.isGuest()) return 'send'
+    return this.roomChat() && this.hasDraft() ? 'send' : 'stop'
+  })
+
+  /** `Interrupt` is the name the stop control has always had. */
+  protected readonly primaryTitle = computed(() =>
+    this.primaryAction() === 'stop' ? 'Interrupt' : this.voice.isRecording() ? 'Send voice message' : 'Send'
+  )
+
+  protected onPrimaryAction(): void {
+    if (this.primaryAction() === 'stop') this.interrupt()
+    else this.onSendClick()
+  }
+
+  /** The mic of the toolbar: absent for a guest or without voice, Cancel while recording. */
+  protected readonly micControl = computed<ComposerMicControl | null>(() => {
+    if (this.isGuest() || !this.voiceCapability.available()) return null
+    return this.voice.isRecording() ? 'cancel' : 'record'
+  })
+
+  protected onMicAction(): void {
+    if (this.voice.isRecording()) this.cancelRecording()
+    else this.startRecording()
+  }
+
+  /** Short placeholders: the hints live in the status line. */
+  protected readonly placeholder = computed(() => {
+    if (this.isGuest()) return 'Message the people of this case…'
+    if (this.teamChat()) return 'Message the team…'
+    if (this.roomChat()) return 'Message the room…'
+    return 'Reply…'
+  })
+
+  /** The single state and hint above the composer. */
+  protected readonly composerStatus = computed(() => {
+    const error = this.sendError()
+    const hands = this.handRaises()
+    const firstHand = hands[0]
+    const running = this.isRunning()
+    return resolveComposerStatus({
+      error: error ? { text: error, retryable: error === this.retryableError() } : null,
+      warning: this.roomChat() && this.addressedAgent() && running ? 'Wait for the agent to finish' : null,
+      recording: this.voice.isRecording() ? { elapsedMs: this.voice.elapsedMs() } : null,
+      activity: running ? this.activity() : null,
+      raisedHand: firstHand ? { agentName: firstHand.agentName, count: hands.length } : null,
+      guest: this.isGuest(),
+      // roomChat includes teamChat: without this the room hint would always hide the team one.
+      room: this.roomChat() && !this.teamChat(),
+      team: this.teamChat(),
+      touch: this.isTouch(),
+      enterKeyBehavior: this.preferences.enterKeyBehavior(),
+    })
+  })
+
   /** The key that sends, for the recording hint: the Enter preference decides whether it needs Ctrl/Cmd. */
   protected get sendKeyLabel(): string {
     return this.preferences.enterKeyBehavior() === 'newline' ? 'Ctrl/Cmd+Enter' : 'Enter'
@@ -1838,6 +1979,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    clearTimeout(this.copyAnnouncementTimer)
     this.drafts.save(this.caseId, this.inputValue())
     if (this.terminalCloseTimer !== null) {
       clearTimeout(this.terminalCloseTimer)
@@ -2389,6 +2531,41 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.settingsAwaitAgent() && !this.isGuest() ? 'Address an agent with @ to change its model or effort' : null
   )
 
+  /** The agent of the last agent selection of the conversation, which a message without mention reaches in a solo case. */
+  private readonly lastSelectedAgent = computed(
+    () =>
+      this.effectiveEvents().findLast((event): event is AgentSelectedEvent => event.type === 'AgentSelectedEvent')
+        ?.agentName ?? null
+  )
+
+  /**
+   * The agent the next message reaches, in the order of the server (`CaseServiceImpl.selectAgent`): in a room or for a
+   * guest the agent addressed, else the one a typed leading `@mention` names, else the last one selected; null when
+   * none is known, which the server reads as the namespace default agent.
+   */
+  private readonly nextAgentName = computed(() =>
+    this.roomChat() || this.isGuest()
+      ? this.addressedAgent()
+      : (leadingMentionOf(this.inputValue()) ?? this.lastSelectedAgent())
+  )
+
+  /**
+   * The model and the effort the next message will run with, as the server resolves them for that agent and the choices
+   * of the case; null while unknown, and where the chip is inert (a shared case waiting for an agent, a guest).
+   */
+  protected readonly effectiveSettings = this.effectiveSettingsState.follow(
+    computed(() => {
+      const activeCase = this.activeCase()
+      if (!activeCase || this.settingsAwaitAgent() || this.isGuest()) return null
+      return {
+        namespaceId: this.namespaceId,
+        agentName: this.nextAgentName(),
+        modelName: activeCase.modelName ?? null,
+        reasoningEffort: activeCase.reasoningEffort ?? null,
+      }
+    })
+  )
+
   protected closeEffortAutocomplete(): void {
     this.autocomplete.effortSuggestions.set([])
   }
@@ -2643,7 +2820,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    * The user asked an agent to act on a selection of an exchange document: send it right away when the
    * composer could send now, so the agent runs on it directly. Otherwise (a turn is running, the case is
    * over, an upload, a recording or a send is in flight) the message is put in the composer, never lost.
-   * The files drawer stays open either way.
+   * The files drawer stays open either way. In a room the message is still sent to an agent, routed by the
+   * mention of the instruction, never by the chat composer.
    */
   protected onSelectionAction(action: ExchangeSelectionAction): void {
     const request = this.selectionRequests.register({
@@ -2663,7 +2841,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       !this.submitting &&
       !this.voice.isBusy()
     ) {
-      this.postMessage(message)
+      // A selection action asks an agent: in a room it must not go as a plain message to the people (#2114).
+      // Routed by the server from its leading @mention, else the last selected agent, else the default one.
+      this.postMessage(message, !this.isGuest())
       return
     }
     const draft = this.inputValue().trim()
@@ -2707,6 +2887,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   private postMessage(content: string, resumeAgent = false, annotations: DraftAnnotation[] = []): Promise<boolean> {
     this.sendError.set('')
+    this.retryableError.set(null)
     // A guest only talks to the people of the case: always a team message, an @agent stays plain text.
     const collaborative = (this.roomChat() || this.isGuest()) && !resumeAgent
     const agentName = collaborative ? this.addressedAgent() : null
@@ -2738,6 +2919,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         this.sendError.set(
           reason ? `The message was not sent: ${reason}` : 'The message was not sent. Please try again.'
         )
+        this.retryableError.set(this.sendError())
         console.error('[CaseChat] Failed to send message', err)
         if (!humanOnly) this.isRunning.set(false)
         return false
@@ -3402,6 +3584,4 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         }
     }
   }
-
-  protected readonly CaseStatusEnum = CaseStatusEnum
 }

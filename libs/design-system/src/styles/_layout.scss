@@ -278,6 +278,42 @@
   }
 }
 
+// A reference to a case in rendered markdown (`agentos://case/<uuid>`): a compact chip that opens the case. Global like
+// .ds-md-table (innerHTML carries no component attribute). Dimmed while its title is not known to the reader, or when
+// they cannot read the case. Written by the markdown renderer of agentos-ui, labelled by its `[agentosCaseRefs]`.
+a.agentos-case-ref {
+  display: inline-block;
+  max-width: 24ch;
+  padding: 0 0.4em;
+  border: 1px solid var(--color-accent-300, var(--color-divider, rgba(29, 31, 32, 0.16)));
+  border-radius: var(--radius-pill, var(--radius-md, 0));
+  background: color-mix(in srgb, var(--color-accent, #416180) 8%, transparent);
+  color: var(--color-accent-800, var(--color-accent, #416180));
+  font-size: 0.9em;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+  text-decoration: none;
+
+  &:hover {
+    background: color-mix(in srgb, var(--color-accent, #416180) 16%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent, #416180);
+    outline-offset: 1px;
+  }
+
+  &.agentos-case-ref--unavailable {
+    border-style: dashed;
+    border-color: var(--color-divider, rgba(29, 31, 32, 0.16));
+    background: transparent;
+    color: var(--color-text-secondary, #5c5c5f);
+  }
+}
+
 .ds-md-code__copy {
   flex: none;
   display: inline-flex;

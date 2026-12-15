@@ -1,26 +1,40 @@
-<ds-copy-button [text]="text()" title="Copy message" />
-@if (editable()) {
-  <ds-icon-button
-    icon="refresh"
-    inputTrack="CaseChat-reloadMessage"
-    [title]="reloadTooltip"
-    (action)="reloadRequested.emit()"
-  />
-  <ds-icon-button icon="edit" inputTrack="CaseChat-editMessage" [title]="editTooltip" (action)="editRequested.emit()" />
-}
-@if (rewindable()) {
-  <ds-icon-button
-    icon="history"
-    inputTrack="CaseChat-rewindMessage"
-    [title]="rewindTooltip"
-    (action)="rewindRequested.emit()"
-  />
-}
-@if (deletable()) {
-  <ds-icon-button
-    icon="delete"
-    inputTrack="CaseChat-deleteMessage"
-    [title]="deleteTooltip"
-    (action)="deleteRequested.emit()"
-  />
+@if (compact()) {
+  <ds-kebab-menu [items]="menuItems()" label="Message actions" (itemSelected)="onMenuAction($event)" />
+  @if (copyState() === 'copied') {
+    <span class="message-actions__feedback" role="status">Copied</span>
+  } @else if (copyState() === 'failed') {
+    <span class="message-actions__feedback" role="status">Copy failed</span>
+  }
+} @else {
+  <ds-copy-button [text]="text()" title="Copy message" />
+  @if (editable()) {
+    <ds-icon-button
+      icon="refresh"
+      inputTrack="CaseChat-reloadMessage"
+      [title]="reloadTooltip"
+      (action)="reloadRequested.emit()"
+    />
+    <ds-icon-button
+      icon="edit"
+      inputTrack="CaseChat-editMessage"
+      [title]="editTooltip"
+      (action)="editRequested.emit()"
+    />
+  }
+  @if (rewindable()) {
+    <ds-icon-button
+      icon="history"
+      inputTrack="CaseChat-rewindMessage"
+      [title]="rewindTooltip"
+      (action)="rewindRequested.emit()"
+    />
+  }
+  @if (deletable()) {
+    <ds-icon-button
+      icon="delete"
+      inputTrack="CaseChat-deleteMessage"
+      [title]="deleteTooltip"
+      (action)="deleteRequested.emit()"
+    />
+  }
 }

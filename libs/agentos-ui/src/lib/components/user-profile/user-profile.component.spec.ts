@@ -2,10 +2,12 @@ import { signal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
 import { PromptCacheTtl, User } from '@whoz-oss/agentos-api-client'
+import { NotificationCatalog, NotificationCategoryPolicyEnum } from '@whoz-oss/agentos-api-client'
 import { of } from 'rxjs'
 import { AiProviderConfigStateService } from '../../services/ai-provider-config-state.service'
 import { AuthSettingConfigStateService } from '../../services/auth-setting-config-state.service'
 import { IntegrationConfigStateService } from '../../services/integration-config-state.service'
+import { NotificationPreferencesStateService } from '../../services/notification-preferences-state.service'
 import { UserStateService } from '../../services/user-state.service'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { UserProfileComponent } from './user-profile.component'
@@ -34,6 +36,13 @@ describe('UserProfileComponent (prompt cache)', () => {
   }
   let fixture: ComponentFixture<UserProfileComponent>
   let component: UserProfileComponent
+  let notificationsStub: {
+    catalog: ReturnType<typeof signal<NotificationCatalog | null>>
+    loading: ReturnType<typeof signal<boolean>>
+    error: ReturnType<typeof signal<string | null>>
+    load: jest.Mock
+    toggle: jest.Mock
+  }
 
   const internals = (): Internals => component as unknown as Internals
 
@@ -67,12 +76,21 @@ describe('UserProfileComponent (prompt cache)', () => {
       setAllNamespacesInSidebar: jest.fn(),
     }
 
+    notificationsStub = {
+      catalog: signal<NotificationCatalog | null>(null),
+      loading: signal(false),
+      error: signal<string | null>(null),
+      load: jest.fn(),
+      toggle: jest.fn(),
+    }
+
     TestBed.configureTestingModule({
       imports: [UserProfileComponent],
       providers: [
         provideRouter([]),
         { provide: UserStateService, useValue: userState },
         { provide: USER_PREFERENCES_PORT, useValue: prefsStub },
+        { provide: NotificationPreferencesStateService, useValue: notificationsStub },
         { provide: IntegrationConfigStateService, useValue: noUserGlobal },
         { provide: AiProviderConfigStateService, useValue: noUserGlobal },
         { provide: AuthSettingConfigStateService, useValue: noUserGlobal },
@@ -145,6 +163,57 @@ describe('UserProfileComponent (prompt cache)', () => {
     expect(userState.updateMe).toHaveBeenCalledWith(
       expect.objectContaining({ promptCacheTtl: PromptCacheTtl.STANDARD })
     )
+  })
+
+  describe('notification preferences', () => {
+    const smallCatalog = (): NotificationCatalog => ({
+      channels: [{ id: 'in-app', title: 'In the app', description: 'd' }],
+      categories: [
+        {
+          id: 'shared-cases',
+          title: 'Shared cases',
+          description: 'Cases other people share with you.',
+          policy: NotificationCategoryPolicyEnum.OPT_OUT,
+          types: [
+            {
+              id: 'case.added',
+              title: 'Added to a case',
+              description: 'Someone added you to a case.',
+              channels: [{ channelId: 'in-app', enabled: true, defaultEnabled: true, overridden: false }],
+            },
+          ],
+        },
+      ],
+    })
+    const notificationSwitch = (element: HTMLElement): HTMLInputElement | null =>
+      element.querySelector('input[aria-label="Added to a case \u2014 In the app"]')
+
+    it('embeds the preferences in the Notifications group, with no link to a separate page', () => {
+      const element = render()
+
+      expect(element.querySelector('agentos-notification-preferences')).not.toBeNull()
+      expect(notificationsStub.load).toHaveBeenCalledTimes(1)
+      expect(element.querySelector('a[href="/notifications"]')).toBeNull()
+    })
+
+    it('shows the switches of the catalog in read mode', () => {
+      notificationsStub.catalog.set(smallCatalog())
+
+      const element = render()
+
+      expect(notificationSwitch(element)?.checked).toBe(true)
+    })
+
+    it('keeps the switches while the profile is being edited', () => {
+      notificationsStub.catalog.set(smallCatalog())
+      render()
+      internals().startEditing()
+
+      const element = render()
+
+      expect(element.querySelector('form')).not.toBeNull()
+      expect(notificationSwitch(element)).not.toBeNull()
+    })
   })
 
   describe('sidebar namespaces', () => {

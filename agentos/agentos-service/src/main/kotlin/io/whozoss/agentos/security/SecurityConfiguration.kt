@@ -1,6 +1,6 @@
 package io.whozoss.agentos.security
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import mu.KLogging
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -30,7 +30,7 @@ class SecurityConfiguration(
                 AuthSecurityService(objectMapper)
             }
             SecurityMode.LOCAL -> {
-                logger.info { "[Security] Mode: local (OS username '${System.getProperty("user.name")}')" }
+                logger.info { "[Security] Mode: local (OS username)" }
                 LocalSecurityService()
             }
         }

@@ -1,10 +1,10 @@
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { compareNamespaceNames } from '../namespace-menu/namespace-menu'
+import { compareNamespaceNames } from '../namespace-visibility'
 
 /**
  * The groups of namespaces shown at once, in display order, empty groups left out: the personal namespace, then the
- * starred ones, then the others. Starred and others are alphabetical. Unlike the namespace menu, nothing is filtered:
- * every namespace appears exactly once.
+ * starred ones, then the others. Starred and others are alphabetical. Every namespace it is given appears exactly once:
+ * which ones are given is decided by `visibleNamespaces`.
  */
 export function buildNamespaceGroups(namespaces: readonly NamespaceListItem[]): NamespaceListItem[][] {
   const personal = namespaces.find((ns) => ns.personal === true) ?? null

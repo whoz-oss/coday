@@ -3,7 +3,6 @@ package io.whozoss.agentos.notification
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.ninjasquad.springmockk.MockkBean
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -25,7 +24,7 @@ import io.whozoss.agentos.user.UserService
 import org.neo4j.driver.Driver
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
@@ -35,6 +34,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 import java.util.UUID
 
@@ -403,7 +403,7 @@ class NotificationAdminControllerIntegrationSpec : StringSpec() {
         // Audit
         // ---------------------------------------------------------------------
 
-        "a change is audited with who, which channel and which fields, and no value" {
+        "a change is audited with who (by id), which channel and which fields, and no value" {
             val logger = LoggerFactory.getLogger("io.whozoss.agentos.notification.admin.NotificationAdminService") as Logger
             val appender = ListAppender<ILoggingEvent>().also { it.start() }
             logger.addAppender(appender)
@@ -417,11 +417,12 @@ class NotificationAdminControllerIntegrationSpec : StringSpec() {
 
             val lines = appender.list.map { it.formattedMessage }
             lines shouldHaveSize 2
-            lines[0] shouldContain admin.externalId
+            lines[0] shouldContain admin.id.toString()
             lines[0] shouldContain "secret-test"
             lines[0] shouldContain "host"
             lines[0] shouldContain "token (secret)"
             lines.forEach {
+                it shouldNotContain admin.externalId
                 it shouldNotContain "audit-secret-value"
                 it shouldNotContain "audit.example.com"
             }

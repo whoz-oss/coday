@@ -1,7 +1,7 @@
 package io.whozoss.agentos.scheduledPrompt
 
-import com.fasterxml.jackson.core.type.TypeReference
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.core.type.TypeReference
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.persistence.OverlayKeyEncoding
 import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerEndType
 import io.whozoss.agentos.util.toSlug
@@ -77,6 +77,7 @@ data class ScheduledPromptNode(
     @LastModifiedBy val modifiedBy: String? = null,
     val removed: Boolean? = null,
     val externalMetadataJson: String? = null,
+    val flowConfigurationJson: String? = null,
 ) {
     fun toDomain(): ScheduledPrompt =
         ScheduledPrompt(
@@ -112,6 +113,7 @@ data class ScheduledPromptNode(
             nextRunAt = nextRunAt,
             lastRunAt = lastRunAt,
             externalMetadata = externalMetadataJson?.let { MAPPER.readValue(it, EXTERNAL_METADATA_TYPE) },
+            flowConfiguration = flowConfigurationJson?.let { MAPPER.readTree(it) },
         )
 
     companion object {
@@ -152,6 +154,7 @@ data class ScheduledPromptNode(
                 modifiedBy = scheduledPrompt.metadata.modifiedBy,
                 removed = scheduledPrompt.metadata.removed.takeIf { it },
                 externalMetadataJson = scheduledPrompt.externalMetadata?.let { MAPPER.writeValueAsString(it) },
+                flowConfigurationJson = scheduledPrompt.flowConfiguration?.let { MAPPER.writeValueAsString(it) },
             )
     }
 }

@@ -70,18 +70,23 @@ class CaseNamingService(
         val model = aiModelService.findAiModel(case.namespaceId)
         val provider = model?.let { runCatching { aiProviderService.getById(it.aiProviderId) }.getOrNull() }
 
+        // The title derives from user content: logs only carry the case id, a length and whether the fallback was used.
+        var usedFallback = false
         val title = when {
             model == null -> {
                 logger.debug { "[CaseNaming] No default model in namespace ${case.namespaceId}, using fallback for case ${case.id}" }
+                usedFallback = true
                 fallbackTitle
             }
             provider == null -> {
                 logger.warn { "[CaseNaming] Provider ${model.aiProviderId} not found for model ${model.alias ?: model.apiModelName}, using fallback for case ${case.id}" }
+                usedFallback = true
                 fallbackTitle
             }
             else -> generateTitle(transcript, case.id, model, provider)
                 ?: fallbackTitle.also {
-                    logger.info { "[CaseNaming] LLM call returned nothing for case ${case.id}, using fallback: \"$it\"" }
+                    usedFallback = true
+                    logger.info { "[CaseNaming] LLM call returned nothing for case ${case.id}, using fallback title (${it.length} chars)" }
                 }
         }
 
@@ -89,7 +94,8 @@ class CaseNamingService(
         // have changed while the LLM call was in flight (status updates, concurrent writes, etc.).
         val fresh = caseRepository.findByIds(setOf(case.id)).firstOrNull() ?: case
         val updated = caseRepository.saveChange(fresh) { it.copy(title = title) }
-        logger.info { "[CaseNaming] Case ${case.id} titled: \"$title\"" }
+        logger.info { "[CaseNaming] Case ${case.id} titled (${title.length} chars, fallback=$usedFallback)" }
+        logger.trace { "[CaseNaming] Case ${case.id} title: \"$title\"" }
 
         emitEvent(
             CaseUpdatedEvent(
@@ -137,7 +143,7 @@ class CaseNamingService(
                 ?.trimEnd('.', '!', '?')
                 ?.take(MAX_TITLE_LENGTH)
                 ?.takeUnless { it.isBlank() }
-                ?.also { logger.debug { "[CaseNaming] LLM generated title for case $caseId: \"$it\"" } }
+                ?.also { logger.debug { "[CaseNaming] LLM generated title for case $caseId (${it.length} chars)" } }
                 ?: run {
                     logger.warn { "[CaseNaming] LLM returned blank title for case $caseId" }
                     null

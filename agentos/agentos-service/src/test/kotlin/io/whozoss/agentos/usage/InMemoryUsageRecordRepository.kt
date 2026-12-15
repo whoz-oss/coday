@@ -44,6 +44,18 @@ class InMemoryUsageRecordRepository : UsageRecordRepository {
         return aggregate(store.values.filter { it.caseId in caseIds && !it.metadata.removed })
     }
 
+    override fun aggregateSlicesByCaseTree(rootCaseId: UUID): List<CaseUsageSlice> = buildList {
+        fun visit(lineage: List<UUID>) {
+            val caseId = lineage.last()
+            val usage = aggregateByCaseId(caseId)
+            if (usage.recordCount > 0) add(CaseUsageSlice(caseId, lineage, usage))
+            if (lineage.size <= 10) {
+                parentToChildren[caseId]?.filterNot { it in lineage }?.forEach { visit(lineage + it) }
+            }
+        }
+        visit(listOf(rootCaseId))
+    }
+
     override fun aggregateByUser(
         userId: UUID,
         namespaceId: UUID,

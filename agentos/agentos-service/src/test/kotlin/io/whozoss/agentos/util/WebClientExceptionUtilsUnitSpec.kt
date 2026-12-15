@@ -90,6 +90,15 @@ class WebClientExceptionUtilsUnitSpec : StringSpec({
         result.message shouldNotContain body
     }
 
+    "finds an HTTP error at element ten but not at element eleven" {
+        val httpError: Throwable = webClientException(HttpStatus.BAD_REQUEST)
+        val tenth = (1..9).fold(httpError) { cause, _ -> RuntimeException("wrapper", cause) }
+        val eleventh = RuntimeException("wrapper", tenth)
+
+        tenth.unwrapToProviderAiException().shouldBeInstanceOf<NonTransientAiException>()
+        eleventh.unwrapToProviderAiException() shouldBe null
+    }
+
     // -----------------------------------------------------------------------
     // 5xx -- becomes TransientAiException
     // -----------------------------------------------------------------------

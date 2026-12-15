@@ -1,11 +1,11 @@
 package io.whozoss.agentos.notification.admin
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.sdk.notification.NotificationChannelId
 import io.whozoss.agentos.sdk.notification.NotificationTypeId
 import org.springframework.data.neo4j.core.schema.Id
 import org.springframework.data.neo4j.core.schema.Node
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 
 /**
@@ -26,8 +26,9 @@ data class NotificationChannelSettingNode(
         NotificationChannelSetting(
             channelId = NotificationChannelId(channelId),
             enabled = enabled,
-            configuration = (runCatching { objectMapper.readTree(configurationJson) }.getOrNull() as? ObjectNode)
-                ?: objectMapper.createObjectNode(),
+            configuration =
+                (runCatching { objectMapper.readTree(configurationJson) }.getOrNull() as? ObjectNode)
+                    ?: objectMapper.createObjectNode(),
             modifiedAt = modifiedAt,
             modifiedBy = modifiedBy,
         )
@@ -50,7 +51,7 @@ data class NotificationTypeSettingNode(
             enabled = enabled,
             defaultByChannel =
                 defaults
-                    ?.fields()
+                    ?.properties()
                     ?.asSequence()
                     ?.filter { it.value.isBoolean }
                     ?.associate { NotificationChannelId(it.key) to it.value.booleanValue() }

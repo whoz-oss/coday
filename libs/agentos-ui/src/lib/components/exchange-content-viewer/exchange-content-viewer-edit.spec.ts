@@ -1,6 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
+import { Router } from '@angular/router'
 import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
 import { Subject } from 'rxjs'
+import { CaseTitleStateService } from '../../services/case-title-state.service'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
 import { AgentStateService } from '../../services/agent-state.service'
 import { PromptStateService } from '../../services/prompt-state.service'
@@ -134,6 +136,54 @@ describe('ExchangeContentViewerComponent in-place editing, composer and proposal
     it('is not editable when read-only', () => {
       create('notes/todo.md', 'hello', false)
       expect(md()!.hasAttribute('contenteditable')).toBe(false)
+    })
+
+    describe('case references', () => {
+      const ID = '0b6f3f5e-3c1a-4a43-9a6e-7d0c5b1f2a11'
+      const REFERENCE = `see agentos://case/${ID} now`
+      const titles = (): { titleOf: jest.Mock } => ({
+        titleOf: jest.fn().mockReturnValue(() => ({ state: 'known', title: 'Billing migration' })),
+      })
+      const link = (): HTMLAnchorElement => md()!.querySelector('a[data-case-ref]') as HTMLAnchorElement
+      const settle = async (): Promise<void> => {
+        fixture.detectChanges()
+        await new Promise((resolve) => setTimeout(resolve))
+        fixture.detectChanges()
+      }
+
+      beforeEach(() => {
+        TestBed.overrideProvider(CaseTitleStateService, { useValue: titles() })
+        TestBed.overrideProvider(Router, { useValue: { navigateByUrl: jest.fn() } })
+      })
+
+      it('never writes a resolved title in the editable document: the label stays the placeholder', async () => {
+        create('notes/todo.md', REFERENCE, true)
+        await settle()
+
+        expect(link().textContent).toBe('Case 0b6f3f5e')
+        expect(link().getAttribute('title')).toBe(`agentos://case/${ID}`)
+      })
+
+      it('labels the reference with the title in the read-only view', async () => {
+        create('notes/todo.md', REFERENCE, false)
+        await settle()
+
+        expect(link().textContent).toBe('Billing migration')
+      })
+
+      it('saves the reference, not the title, after a read-only view was edited: the labels are put back', async () => {
+        mockConvert.mockResolvedValue('saved\n')
+        create('notes/todo.md', REFERENCE, false)
+        await settle()
+        expect(link().textContent).toBe('Billing migration')
+
+        // The file becomes editable (the right to write arrives after the content): the title must not stay in the DOM.
+        fixture.componentRef.setInput('canEdit', true)
+        await settle()
+
+        expect(link().textContent).toBe('Case 0b6f3f5e')
+        expect(link().getAttribute('title')).toBe(`agentos://case/${ID}`)
+      })
     })
 
     it('is clean until the user types, tracked from the input events', () => {

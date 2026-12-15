@@ -33,8 +33,10 @@ describe('isSectionExpanded', () => {
     expect(isSectionExpanded(ns('o', 'Other'), null, { o: true })).toBe(true)
   })
 
-  it('keeps the active namespace expanded whatever the choice', () => {
-    expect(isSectionExpanded(ns('a', 'Alpha'), 'a', { a: false })).toBe(true)
+  it('lets an explicit choice collapse the active namespace, the personal one included', () => {
+    expect(isSectionExpanded(ns('a', 'Alpha'), 'a', { a: false })).toBe(false)
+    expect(isSectionExpanded(ns('me', 'Me', { personal: true }), 'me', { me: false })).toBe(false)
+    expect(isSectionExpanded(ns('a', 'Alpha'), 'a', { a: true })).toBe(true)
   })
 })
 

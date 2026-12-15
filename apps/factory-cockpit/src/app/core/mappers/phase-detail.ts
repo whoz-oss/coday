@@ -7,6 +7,7 @@
 import {
   AgentAttempt,
   HumanInteraction,
+  HumanWait,
   PhaseDetail,
   PhaseSection,
   PhaseSectionItem,
@@ -186,6 +187,49 @@ export interface LaunchRequestDetailInput {
   workflowType?: string
   author?: string
   text?: string
+}
+
+export function buildHumanWaitDetail(wait: HumanWait, frozenOpenWaitEndMs?: number): PhaseDetail {
+  const waiting = wait.state === 'waiting'
+  const answered = wait.state === 'answered'
+  const unconfirmed = waiting && frozenOpenWaitEndMs !== undefined
+  const endMs = waiting ? (frozenOpenWaitEndMs ?? Date.now()) : Date.parse(wait.endedAt ?? '')
+  const attempt = `#${wait.attemptNumber}`
+  const state = unconfirmed
+    ? 'awaiting answer (not confirmed)'
+    : waiting
+      ? 'awaiting answer'
+      : answered
+        ? 'answered'
+        : 'interrupted without answer'
+  return {
+    name: `Awaiting answer · ${wait.agentName}`,
+    stepId: wait.stepId,
+    stepStatus: waiting ? 'waiting_human' : answered ? 'completed' : 'cancelled',
+    status: waiting ? 'running' : 'succeeded',
+    durationSec: Number.isFinite(endMs) ? Math.max(Math.round((endMs - Date.parse(wait.startedAt)) / 1000), 0) : 0,
+    owner: 'engineer',
+    kind: 'human wait',
+    attempt,
+    agentName: wait.agentName,
+    caseId: wait.caseId,
+    sections: [
+      { label: 'Question', body: wait.question || 'No question text recorded.' },
+      {
+        label: 'Wait',
+        items: [
+          { title: 'State', subtitle: state },
+          { title: 'Asked at', subtitle: wait.startedAt },
+          { title: answered ? 'Answered at' : 'Ended at', subtitle: wait.endedAt ?? 'Not recorded' },
+          { title: 'Agent', subtitle: wait.agentName },
+          { title: 'Step', subtitle: wait.stepId },
+          { title: 'Attempt', subtitle: attempt },
+          { title: 'Case', subtitle: wait.caseId },
+          ...(wait.executionId ? [{ title: 'Execution', subtitle: wait.executionId }] : []),
+        ],
+      },
+    ],
+  }
 }
 
 /** Build the real run-creation request detail without borrowing step/attempt data. */

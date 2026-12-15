@@ -31,8 +31,8 @@ function randomUuid(): string {
 }
 
 /**
- * ContinueCaseDialogComponent — the dialog of "Continue in…": the user picks the namespace in which the conversation of
- * a case goes on, and the server creates a new case there.
+ * ContinueCaseDialogComponent — the dialog of "Continue in a new case…": the user picks the namespace in which the
+ * conversation of a case goes on (by default the namespace of the case itself), and the server creates a new case there.
  *
  * Visibility is controlled by the host through [open]; it closes the dialog on [continued] and on [cancelled].
  *
@@ -42,8 +42,11 @@ function randomUuid(): string {
  * it. When the server did answer (a refusal, an error) it created nothing or deleted what it had created, so the next
  * attempt gets a new id: the old one would only be refused as already used.
  *
- * Accessibility: `role="dialog"` and `aria-modal`, labelled by its title and described by its notice; Esc and a click on
- * the backdrop cancel, except while the case is being created; the progress and the error are announced.
+ * Accessibility: `role="dialog"` and `aria-modal`, labelled by its title and described by its lead sentence; Esc and a
+ * click on the backdrop cancel, except while the case is being created; the progress and the error are announced.
+ *
+ * CSS contract: a dialog uses the opaque `--color-modal-bg`, `--color-modal-border` and `--color-modal-shadow` tokens,
+ * never the translucent `--color-bg-secondary` (a glass token meant to sit on a backdrop blur).
  */
 @Component({
   selector: 'agentos-continue-case-dialog',
@@ -64,6 +67,9 @@ export class ContinueCaseDialogComponent {
   /** The namespaces to choose from, in the order to show them: the first one is selected when the dialog opens. */
   readonly targets = input<NamespaceListItem[]>([])
 
+  /** The namespace of the case: marked "(this namespace)", and the only one that needs no warning about admins. */
+  readonly currentNamespaceId = input<string | null>(null)
+
   /** The new case, created. */
   readonly continued = output<Case>()
 
@@ -76,6 +82,12 @@ export class ContinueCaseDialogComponent {
   protected readonly selected = computed<NamespaceListItem | null>(
     () => this.targets().find((target) => target.id === this.selectedId()) ?? this.targets()[0] ?? null
   )
+
+  /** Whether the chosen namespace is not the one of the case: its admins will see the new case. */
+  protected readonly isOtherNamespace = computed(() => {
+    const selected = this.selected()
+    return selected !== null && selected.id !== this.currentNamespaceId()
+  })
 
   /** Whether the files of the case are copied too: checked on every opening. */
   protected readonly includeFiles = signal(true)
@@ -105,6 +117,12 @@ export class ContinueCaseDialogComponent {
 
     // The select is rendered with the dialog: the focus goes to the choice to make.
     effect(() => this.select()?.nativeElement.focus())
+  }
+
+  /** The label of a namespace in the select: the namespace of the case wins over the personal marker. */
+  protected optionLabel(option: NamespaceListItem): string {
+    if (option.id === this.currentNamespaceId()) return `${option.name} (this namespace)`
+    return option.personal ? `${option.name} (personal)` : option.name
   }
 
   private reset(): void {

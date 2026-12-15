@@ -158,5 +158,8 @@ class CaseIntegrationConfigSeederSpec :
             "${name}__ClearContext" shouldBe ClearContextTool.buildToolName(name)
             "${name}__CompactContext" shouldBe CompactContextTool.buildToolName(name)
             "${name}__CurrentCase" shouldBe CurrentCaseTool.buildToolName(name)
+            "${name}__GetCase" shouldBe GetCaseTool.buildToolName(name)
+            "${name}__ListCases" shouldBe ListCasesTool.buildToolName(name)
+            "${name}__SearchCases" shouldBe SearchCasesTool.buildToolName(name)
         }
     })

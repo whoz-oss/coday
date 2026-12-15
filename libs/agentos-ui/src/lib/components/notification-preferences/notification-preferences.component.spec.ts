@@ -90,6 +90,13 @@ describe('NotificationPreferencesComponent', () => {
 
   afterEach(() => TestBed.resetTestingModule())
 
+  it('is a section to embed: it draws no page frame and no page header', () => {
+    render()
+
+    expect(element().querySelector('ds-page')).toBeNull()
+    expect(element().querySelector('ds-section-header')).toBeNull()
+  })
+
   it('loads the catalog when it opens', () => {
     render(null)
 

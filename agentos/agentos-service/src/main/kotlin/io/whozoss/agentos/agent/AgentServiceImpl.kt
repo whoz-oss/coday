@@ -1,11 +1,8 @@
 package io.whozoss.agentos.agent
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.agentConfig.AgentDocumentResolver
-import io.whozoss.agentos.aiModel.AiModelService
-import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.auth.AuthServiceFactory
 import io.whozoss.agentos.auth.OAuthFlowService
 import io.whozoss.agentos.auth.StaticCredentialFactory
@@ -40,7 +37,6 @@ import io.whozoss.agentos.redirect.globToRegex
 import io.whozoss.agentos.sdk.agent.Agent
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
-import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.auth.CredentialProvider
@@ -64,6 +60,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import mu.KLogging
 import org.springframework.stereotype.Service
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
@@ -77,8 +74,8 @@ import java.util.UUID
 class AgentServiceImpl(
     private val chatClientProvider: ChatClientProvider,
     private val toolResolverService: ToolResolverService,
-    private val aiModelService: AiModelService,
-    private val aiProviderService: AiProviderService,
+    /** The model, provider and effort an agent runs with; shared with the composer's effective settings. */
+    private val agentModelResolver: AgentModelResolver,
     private val namespaceService: NamespaceService,
     private val integrationConfigService: IntegrationConfigService,
     private val userService: UserService,
@@ -243,21 +240,21 @@ class AgentServiceImpl(
         resolvedUser: User?,
         subCaseManager: SubCaseManager? = null,
     ): ResolvedAgentDefinition {
-        val baseModel =
-            findCaseModelOverride(agentConfig, context)
-                ?: agentConfig.modelName?.let { aiModelService.findAiModel(context.namespaceId, it) }
-                ?: findDefaultModelConfig(context.namespaceId)
-                ?: throw IllegalArgumentException(
-                    "AgentConfig '${agentConfig.name}' could not resolve an AiModel " +
-                        "(modelName=${agentConfig.modelName}, namespace=${context.namespaceId}).",
-                )
-        val (modelConfig, providerConfig) =
-            applyOverlaysToModel(
-                baseModel = baseModel,
+        val resolvedModel =
+            agentModelResolver.resolve(
+                agentModelName = agentConfig.modelName,
                 namespaceId = context.namespaceId,
                 userId = context.userId,
+                caseModelName = context.modelName,
                 caseReasoningEffort = context.reasoningEffort,
+                caseId = context.caseId,
+                agentName = agentConfig.name,
+            ) ?: throw IllegalArgumentException(
+                "AgentConfig '${agentConfig.name}' could not resolve an AiModel " +
+                    "(modelName=${agentConfig.modelName}, namespace=${context.namespaceId}).",
             )
+        val modelConfig = resolvedModel.model
+        val providerConfig = resolvedModel.provider
         val effectiveIntegrationConfigs =
             runIntegrationCustomizers.fold(
                 integrationConfigService.findEffective(context.namespaceId, context.userId),
@@ -614,65 +611,6 @@ class AgentServiceImpl(
         )
     }
 
-    /**
-     * Resolve the [AiProvider] for a pre-resolved [baseModel].
-     *
-     * When [userId] is non-null, delegates to [AiProviderService.resolveProvider] which
-     * fetches all four overlay layers in a single query and folds them by precedence.
-     * When null, falls back to a direct lookup by id — preserves Epic 4 behaviour.
-     *
-     * A non-null [caseReasoningEffort] replaces the model's reasoning effort, whatever the model has
-     * configured: the level chosen in the case is the one asked. The provider's API type then decides
-     * what is sent ([sentTo]): nothing for Anthropic and Gemini, which the agent's messages show as not
-     * applied. A model that rejects the parameter (gpt-4.x on OpenAI) fails the run with the provider's
-     * error until the case goes back to the default.
-     */
-    private fun applyOverlaysToModel(
-        baseModel: AiModel,
-        namespaceId: UUID,
-        userId: UUID?,
-        caseReasoningEffort: ReasoningEffort? = null,
-    ): Pair<AiModel, AiProvider> {
-        val baseProvider = aiProviderService.getById(baseModel.aiProviderId)
-        val providerConfig =
-            if (userId != null) {
-                aiProviderService.resolveProvider(namespaceId, userId, baseProvider.name)
-            } else {
-                baseProvider
-            }
-        val modelConfig = caseReasoningEffort?.let { baseModel.copy(reasoningEffort = it) } ?: baseModel
-
-        logger.info {
-            "Resolved model '${baseModel.alias ?: baseModel.apiModelName}' " +
-                "-> apiName='${baseModel.apiModelName}' (priority=${baseModel.priority}, " +
-                "reasoningEffort=${modelConfig.reasoningEffort}, " +
-                "provider='${providerConfig.name}', userId=$userId)"
-        }
-        return modelConfig to providerConfig
-    }
-
-    private fun findDefaultModelConfig(namespaceId: UUID): AiModel? = aiModelService.findAiModel(namespaceId)
-
-    /**
-     * The model the case asks every agent to use ([AgentExecutionContext.modelName]), or null when the case has no
-     * override. A name that no longer resolves (model deleted or renamed since it was chosen) is logged and read as
-     * no override, so the run goes on with the agent's own model instead of failing.
-     */
-    private fun findCaseModelOverride(
-        agentConfig: AgentConfig,
-        context: AgentExecutionContext,
-    ): AiModel? {
-        val requested = context.modelName ?: return null
-        val model = aiModelService.findAiModel(context.namespaceId, requested)
-        if (model == null) {
-            logger.warn {
-                "Case ${context.caseId}: model override '$requested' no longer resolves in namespace " +
-                    "${context.namespaceId}, agent '${agentConfig.name}' falls back to its own model"
-            }
-        }
-        return model
-    }
-
     // -------------------------------------------------------------------------
     // Agent instantiation
     // -------------------------------------------------------------------------
@@ -706,7 +644,7 @@ class AgentServiceImpl(
         resolvedTools: Collection<StandardTool<*>>,
         resolvedUser: User?,
         redirectGuideline: String? = null,
-        loopConfig: com.fasterxml.jackson.databind.JsonNode? = null,
+        loopConfig: tools.jackson.databind.JsonNode? = null,
         maxToolRounds: Int? = null,
     ): Agent {
         logger.info { "Creating agent '$agentName' for namespace ${context.namespaceId} (userId=${context.userId}) mode=$executionMode" }
@@ -1238,7 +1176,10 @@ class AgentServiceImpl(
         val canRead =
             root.ownerCaseId == caseId || exchangeCapabilityService.canAccessCase(userId, caseId, root, Action.READ)
         return when {
-            !canRead -> null
+            !canRead -> {
+                null
+            }
+
             else -> {
                 val canWrite =
                     root.ownerCaseId == caseId ||
@@ -1292,7 +1233,10 @@ class AgentServiceImpl(
                 entityId = context.namespaceId.toString(),
             )
         return when {
-            !userCanReadNamespace -> null
+            !userCanReadNamespace -> {
+                null
+            }
+
             else -> {
                 // Read/write for a namespace admin (Namespace WRITE, super-admin included),
                 // read-only for a plain member.

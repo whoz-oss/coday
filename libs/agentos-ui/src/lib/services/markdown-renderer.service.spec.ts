@@ -79,4 +79,67 @@ describe('MarkdownRendererService code blocks', () => {
     await click(document.body)
     expect(writeText).not.toHaveBeenCalled()
   })
+
+  describe('case references', () => {
+    const ID = '0b6f3f5e-3c1a-4a43-9a6e-7d0c5b1f2a11'
+
+    it('renders a bare reference as an internal anchor labelled with the placeholder', () => {
+      const anchor = mount(`See agentos://case/${ID} for details`).querySelector('a') as HTMLAnchorElement
+
+      expect(anchor.getAttribute('href')).toBe(`/home?case=${ID}`)
+      expect(anchor.getAttribute('data-case-ref')).toBe(ID)
+      expect(anchor.getAttribute('data-case-label')).toBe('auto')
+      expect(anchor.getAttribute('title')).toBe(`agentos://case/${ID}`)
+      expect(anchor.classList.contains('agentos-case-ref')).toBe(true)
+      expect(anchor.textContent).toBe('Case 0b6f3f5e')
+      expect(anchor.hasAttribute('target')).toBe(false)
+      expect(anchor.querySelector('.external-link-icon')).toBeNull()
+    })
+
+    it('keeps the label of a markdown link, marked as its own', () => {
+      const anchor = mount(`See [the billing case](agentos://case/${ID})`).querySelector('a') as HTMLAnchorElement
+
+      expect(anchor.getAttribute('href')).toBe(`/home?case=${ID}`)
+      expect(anchor.getAttribute('data-case-ref')).toBe(ID)
+      expect(anchor.getAttribute('data-case-label')).toBe('own')
+      expect(anchor.textContent).toBe('the billing case')
+    })
+
+    it('treats a markdown link whose label is the reference itself as a bare one', () => {
+      const anchor = mount(`[agentos://case/${ID}](agentos://case/${ID})`).querySelector('a') as HTMLAnchorElement
+
+      expect(anchor.getAttribute('data-case-label')).toBe('auto')
+      expect(anchor.textContent).toBe('Case 0b6f3f5e')
+    })
+
+    it('reads the scheme in any case and writes the id in lower case', () => {
+      const anchor = mount(`AGENTOS://CASE/${ID.toUpperCase()}`).querySelector('a') as HTMLAnchorElement
+
+      expect(anchor.getAttribute('data-case-ref')).toBe(ID)
+    })
+
+    it('leaves a reference inside inline code or a fenced block as text', () => {
+      const el = mount(`\`agentos://case/${ID}\`\n\n\`\`\`\nagentos://case/${ID}\n\`\`\``)
+
+      expect(el.querySelector('a')).toBeNull()
+      expect(el.textContent).toContain(`agentos://case/${ID}`)
+    })
+
+    it('leaves an invalid reference as text, without a link', () => {
+      for (const text of ['agentos://case/x', `agentos://case/${ID}/more`, `agentos://namespace/${ID}`]) {
+        const el = mount(`see ${text} here`)
+        expect(el.querySelector('a[data-case-ref]')).toBeNull()
+        expect(el.querySelector('a[href]')).toBeNull()
+      }
+    })
+
+    it('keeps target=_blank on an external link next to a reference', () => {
+      const el = mount(`[docs](https://example.org/x) and agentos://case/${ID}`)
+
+      const external = el.querySelector('a[href="https://example.org/x"]') as HTMLAnchorElement
+      expect(external.getAttribute('target')).toBe('_blank')
+      expect(external.hasAttribute('data-case-ref')).toBe(false)
+      expect(el.querySelector('a[data-case-ref]')?.hasAttribute('target')).toBe(false)
+    })
+  })
 })

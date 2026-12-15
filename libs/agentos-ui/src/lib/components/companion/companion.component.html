@@ -37,23 +37,33 @@
           [class.companion__card--error]="n.kind === 'error'"
           role="article"
         >
+          @let p = n | agentosNotificationPresentation;
+          <div class="companion__card-header">
+            <div
+              class="companion__title"
+              [class.companion__title--success]="n.kind === 'finished'"
+              [class.companion__title--error]="n.kind === 'error'"
+            >
+              {{ p.title }}
+            </div>
+            <button
+              type="button"
+              class="companion__close-btn"
+              title="Dismiss"
+              (click)="dismissOne(group.caseId, n.id, $event)"
+              aria-label="Dismiss"
+            >
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+          @if (p.detail) {
+            <div class="companion__detail">{{ p.detail }}</div>
+          }
+          <!-- The wording is the presenter's; only the actions depend on the kind. -->
           @switch (n.kind) {
             @case ('confirmation') {
-              <div class="companion__card-header">
-                <div class="companion__title">Confirmation needed — {{ n.toolName }}</div>
-                <button
-                  type="button"
-                  class="companion__close-btn"
-                  title="Dismiss"
-                  (click)="dismissOne(group.caseId, n.id, $event)"
-                  aria-label="Dismiss"
-                >
-                  <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                    <path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                  </svg>
-                </button>
-              </div>
-              <div class="companion__detail">{{ n.inputPreview }}</div>
               <div class="companion__actions">
                 <button type="button" class="companion__btn companion__btn--approve" (click)="approve(n)">
                   Approve
@@ -62,21 +72,6 @@
               </div>
             }
             @case ('question') {
-              <div class="companion__card-header">
-                <div class="companion__title">{{ n.agentName }} asks</div>
-                <button
-                  type="button"
-                  class="companion__close-btn"
-                  title="Dismiss"
-                  (click)="dismissOne(group.caseId, n.id, $event)"
-                  aria-label="Dismiss"
-                >
-                  <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                    <path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                  </svg>
-                </button>
-              </div>
-              <div class="companion__detail">{{ n.question }}</div>
               @if (n.options.length) {
                 <div class="companion__actions">
                   @for (opt of n.options; track opt) {
@@ -86,56 +81,6 @@
                   }
                 </div>
               }
-            }
-            @case ('finished') {
-              <div class="companion__card-header">
-                <div class="companion__title companion__title--success">{{ n.agentName }} finished</div>
-                <button
-                  type="button"
-                  class="companion__close-btn"
-                  title="Dismiss"
-                  (click)="dismissOne(group.caseId, n.id, $event)"
-                  aria-label="Dismiss"
-                >
-                  <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                    <path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                  </svg>
-                </button>
-              </div>
-            }
-            @case ('error') {
-              <div class="companion__card-header">
-                <div class="companion__title companion__title--error">Error</div>
-                <button
-                  type="button"
-                  class="companion__close-btn"
-                  title="Dismiss"
-                  (click)="dismissOne(group.caseId, n.id, $event)"
-                  aria-label="Dismiss"
-                >
-                  <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                    <path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                  </svg>
-                </button>
-              </div>
-              <div class="companion__detail">{{ n.message }}</div>
-            }
-            @case ('mention') {
-              <div class="companion__card-header">
-                <div class="companion__title">{{ n.byName }} mentioned you</div>
-                <button
-                  type="button"
-                  class="companion__close-btn"
-                  title="Dismiss"
-                  (click)="dismissOne(group.caseId, n.id, $event)"
-                  aria-label="Dismiss"
-                >
-                  <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                    <path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                  </svg>
-                </button>
-              </div>
-              <div class="companion__detail">{{ n.snippet }}</div>
             }
           }
         </div>

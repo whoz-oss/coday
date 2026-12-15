@@ -12,22 +12,28 @@ import {
   signal,
   untracked,
 } from '@angular/core'
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { AgentConfig, MemberItem, MemberItemRoleEnum, UserMembershipRoleRoleEnum } from '@whoz-oss/agentos-api-client'
 import {
   AutocompleteInputComponent,
   AutocompleteItem,
+  AvatarComponent,
+  ButtonDirective,
   ConfirmDialogComponent,
   CopyButtonComponent,
+  PanelSectionComponent,
+  SidePanelComponent,
 } from '@whoz-oss/design-system'
-import { forkJoin, of } from 'rxjs'
-import { catchError, map, tap } from 'rxjs/operators'
+import { forkJoin, from, of } from 'rxjs'
+import { catchError, map, switchMap, tap } from 'rxjs/operators'
 import { AgentStateService } from '../../services/agent-state.service'
 import { CaseAgentRoomStateService } from '../../services/case-agent-room-state.service'
 import { CaseInvitedAgent, MAX_INVITED_AGENTS } from '../../services/case-agent-room.models'
 import { sameAgentNames } from '../../services/case-agent-room.utils'
 import { CaseMemberUpdateEntry, CaseMemberStateService } from '../../services/case-member-state.service'
+import { gravatarUrl } from '../../services/gravatar.utils'
 import { UserStateService } from '../../services/user-state.service'
+import { avatarUrlsOf, hueOf, initialsOf } from '../case-chat/case-presence'
 import {
   MemberCandidate,
   NamespaceMemberAutocompleteDataSource,
@@ -53,10 +59,14 @@ interface SelectedMember {
   guest: boolean
 }
 
+/** Size of the avatars of the rows, in CSS pixels (Gravatar is requested at twice that). */
+const AVATAR_SIZE = 22
+
 /**
- * CaseMembersComponent — presentational panel to manage a case’s ADMIN/MEMBER roster.
+ * CaseMembersComponent — the Participants panel: manages a case’s ADMIN/MEMBER roster, its guests and its agents.
  *
- * Rendered inside the right-side drawer of CaseChatComponent (alongside ExchangeShell).
+ * Rendered in a `ds-side-panel` (same frame as the Files panel), inside the right-side drawer of CaseChatComponent
+ * (alongside ExchangeShell). Save and Cancel are in the footer of the panel.
  * Receives [caseId] as input; emits (closeRequested) when done or cancelled.
  *
  * The roster is shown in two lists. The Members (people of the case's namespace) are EXCLUSIVE (ADMIN xor MEMBER xor
@@ -76,7 +86,16 @@ interface SelectedMember {
  */
 @Component({
   selector: 'agentos-case-members',
-  imports: [AutocompleteInputComponent, ConfirmDialogComponent, CopyButtonComponent, LowerCasePipe],
+  imports: [
+    AutocompleteInputComponent,
+    AvatarComponent,
+    ButtonDirective,
+    ConfirmDialogComponent,
+    CopyButtonComponent,
+    LowerCasePipe,
+    PanelSectionComponent,
+    SidePanelComponent,
+  ],
   templateUrl: './case-members.component.html',
   styleUrl: './case-members.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -112,6 +131,33 @@ export class CaseMembersComponent {
   /** The people outside the namespace on the case: the Guests list. */
   protected readonly guests = computed(() => this.selectedMembers().filter((m) => m.guest))
   private originalMembers: MemberRoleEntry[] = []
+
+  /** Gravatar of each person of the roster, by user id, where one can be computed: the initials show otherwise. */
+  private readonly avatars = toSignal(
+    toObservable(this.selectedMembers).pipe(
+      switchMap((members) =>
+        from(
+          avatarUrlsOf(
+            members.map((m) => ({ id: m.userId, email: m.email ?? '' })),
+            (email) => gravatarUrl(email, AVATAR_SIZE)
+          )
+        )
+      )
+    ),
+    { initialValue: new Map<string, string>() }
+  )
+
+  protected avatarOf(userId: string): string | null {
+    return this.avatars().get(userId) ?? null
+  }
+
+  protected initials(label: string): string {
+    return initialsOf(label) || '?'
+  }
+
+  protected hue(userId: string): number {
+    return hueOf(userId)
+  }
 
   /** Candidate pool for the autocomplete — the members of the case's namespace. */
   private readonly candidateUsers = signal<MemberCandidate[]>([])
@@ -426,7 +472,9 @@ export class CaseMembersComponent {
 
   private describeAgentError(err: HttpErrorResponse): string {
     if (err.status === 400) {
-      return err.error?.message ?? `These agents cannot be invited (at most ${MAX_INVITED_AGENTS}, all available to you).`
+      return (
+        err.error?.message ?? `These agents cannot be invited (at most ${MAX_INVITED_AGENTS}, all available to you).`
+      )
     }
     if (err.status === 403) {
       return 'Only a case admin can invite agents into this case.'

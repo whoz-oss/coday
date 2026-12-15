@@ -46,11 +46,14 @@ internal object GitWorktreeReader {
             if (line.startsWith("[")) inOrigin = line.replace(" ", "") == "[remote\"origin\"]"
             else if (inOrigin && line.startsWith("url")) {
                 val url = line.substringAfter('=').trim()
-                return@runCatching GITHUB_REMOTE.find(url)?.let { it.groupValues[1] to it.groupValues[2] }
+                return@runCatching parseGithubRemote(url)
             }
         }
         null
     }.getOrNull()
+
+    fun parseGithubRemote(url: String): Pair<String, String>? =
+        GITHUB_REMOTE.find(url.trim())?.let { it.groupValues[1] to it.groupValues[2] }
 
     private fun gitDir(repoRoot: Path): Path {
         val dotGit = repoRoot.toAbsolutePath().normalize().resolve(".git")

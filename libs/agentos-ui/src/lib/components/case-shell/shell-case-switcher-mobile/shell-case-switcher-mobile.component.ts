@@ -1,5 +1,5 @@
 import { WorkspaceView } from '../../../services/case-workspace.service'
-import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, input, model, output, signal } from '@angular/core'
 import { Case, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { AvatarComponent, SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { CaseListMode } from '../../../services/case-state.service'
@@ -7,11 +7,22 @@ import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
+import {
+  NamespaceSectionAction,
+  NamespaceSectionsComponent,
+  NamespaceSectionView,
+} from '../namespace-sections/namespace-sections.component'
+import { ShellUserMenuComponent } from '../shell-user-menu/shell-user-menu.component'
 
 /**
  * ShellCaseSwitcherMobileComponent — full-screen overlay drawer for mobile.
- * Slides in from the left. Contains the namespace picker and the notification bell (the shell's mobile top bar is gone
- * while a case is open, so the drawer carries them), search, the case list and the user menu.
+ * Slides in from the left. Two modes:
+ *
+ * - Menu (default): the namespace picker and the notification bell (the shell's mobile top bar is gone while a case is
+ *   open, so the drawer carries them), search, the case list of the selected namespace and the user menu.
+ * - All at once (`allNamespaces`): no picker and no footer. The header holds the close button, the search through every
+ *   namespace, the bell and the user avatar (with the shared user menu); the body is the collapsible namespace sections
+ *   of the desktop sidebar, in their mobile flavour.
  *
  * The case list is the shared [CaseDrawerComponent], the same one the fixed sidebar renders, so
  * both menus show the same order, groups and nested sub-cases by construction.
@@ -23,7 +34,9 @@ import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.compone
     AvatarComponent,
     SegmentedComponent,
     NamespaceMenuComponent,
+    NamespaceSectionsComponent,
     NotificationBellComponent,
+    ShellUserMenuComponent,
   ],
   templateUrl: './shell-case-switcher-mobile.component.html',
   styleUrl: './shell-case-switcher-mobile.component.scss',
@@ -61,11 +74,33 @@ export class ShellCaseSwitcherMobileComponent {
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
 
+  // ── "All at once" mode (the sections of every namespace instead of the picker and one list) ─────────
+  readonly allNamespaces = input(false)
+  readonly sections = input<NamespaceSectionView[]>([])
+  /** Ids of the namespaces with an unread case, loaded or not: their name is shown in bold. */
+  readonly unreadNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
+  /** The lists of the namespaces a search reaches are still loading. */
+  readonly searching = input(false)
+  /** The namespaces the visibility rule hides, counted on the "Show N more" line. */
+  readonly hiddenNamespaces = input<NamespaceListItem[]>([])
+  /** The list is expanded and above the threshold: the line offers "Show less". */
+  readonly canShowLess = input(false)
+  /** Active theme variant id, for the shared user menu. */
+  readonly themeVariant = input('')
+
+  /**
+   * What the search box holds. Two-way: in "All at once" the shell needs it to load the lists a search reaches. Bound or
+   * not, the Menu mode filters its one list with it as before.
+   */
+  readonly filterQuery = model('')
+
   // ── Internal state ────────────────────────────────────────
-  protected readonly filterQuery = signal('')
   protected readonly userMenuOpen = signal(false)
 
   // ── Outputs ────────────────────────────────────────────
+  readonly sectionAction = output<NamespaceSectionAction>()
+  readonly namespaceListToggled = output<void>()
+  readonly themeVariantChanged = output<string>()
   readonly closed = output<void>()
   readonly listModeChanged = output<CaseListMode>()
   readonly caseSelected = output<string>()
@@ -100,6 +135,11 @@ export class ShellCaseSwitcherMobileComponent {
   protected onMenuThemeToggle(): void {
     this.userMenuOpen.set(false)
     this.themeToggled.emit()
+  }
+
+  protected onMenuThemeVariantChange(variant: string): void {
+    this.userMenuOpen.set(false)
+    this.themeVariantChanged.emit(variant)
   }
 
   protected onMenuToolCallsToggle(): void {

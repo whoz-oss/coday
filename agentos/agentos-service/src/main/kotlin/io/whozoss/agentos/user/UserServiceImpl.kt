@@ -1,5 +1,9 @@
 package io.whozoss.agentos.user
 
+import io.whozoss.agentos.pagination.KeysetPage
+import io.whozoss.agentos.pagination.KeysetPaging
+import io.whozoss.agentos.sdk.api.common.CursorPaged
+import io.whozoss.agentos.sdk.api.user.UsersListFilters
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.SecurityService
 import mu.KLogging
@@ -55,6 +59,20 @@ class UserServiceImpl(
         limit: Int,
     ): List<User> = userRepository.search(query, limit)
 
+    @Transactional(readOnly = true)
+    override fun findPage(
+        filters: UsersListFilters,
+        request: CursorPaged,
+    ): KeysetPage<User> =
+        KeysetPaging.read(
+            request = request,
+            keyOf = User::externalId,
+            fetch = { afterExternalId, size -> userRepository.findPage(filters, afterExternalId, size) },
+        )
+
+    @Transactional(readOnly = true)
+    override fun countMatching(filters: UsersListFilters): Long = userRepository.countMatching(filters)
+
     override fun resolveOrCreateByExternalId(externalId: String): User =
         findByExternalId(externalId) ?: bootstrapLock.withLock {
             // Double-check after acquiring lock to prevent TOCTOU race condition
@@ -62,7 +80,7 @@ class UserServiceImpl(
                 // Check if this is the first user in the system
                 val isFirstUser = userRepository.count() == 0L
 
-                logger.info { "[UserService] Auto-creating user for externalId='$externalId', isAdmin=$isFirstUser" }
+                logger.info { "[UserService] Auto-creating user, isAdmin=$isFirstUser" }
 
                 create(
                     User(
@@ -71,7 +89,7 @@ class UserServiceImpl(
                         email = extractEmailFromExternalId(externalId),
                         isAdmin = isFirstUser, // First user = super-admin
                     ),
-                )
+                ).also { logger.info { "[UserService] Auto-created user ${it.id}" } }
             }
         }
 

@@ -67,6 +67,19 @@ class AgentOsWorkspaceIdentityValidatorTest {
             .hasMessageContaining("not found")
     }
 
+    @Test fun `remote paths are normalized and compared and relative paths refused`() {
+        val remote = temp.resolve("remote/a/../tree")
+        every { proxy.fetchWorkspaceChanges("case", "alice") } returns ready(remote)
+        assertThat(validator.validate("case", remote.normalize(), "alice"))
+            .isEqualTo("${LocalWorktreeResourceIdentityResolver.PREFIX}${remote.normalize()}")
+        every { proxy.fetchWorkspaceChanges("case", "alice") } returns ready(temp.resolve("other"))
+        assertThatThrownBy { validator.validate("case", remote, "alice") }.hasMessageContaining("does not match")
+        every { proxy.fetchWorkspaceChanges("case", "alice") } returns ready(Path.of("relative"))
+        assertThatThrownBy { validator.validate("case", remote, "alice") }.hasMessageContaining("must be absolute")
+        every { proxy.fetchWorkspaceChanges("case", "alice") } returns ready(temp.resolve("missing"))
+        assertThatThrownBy { validator.validate("case", temp, "alice") }.hasMessageContaining("not available locally")
+    }
+
     private fun ready(path: Path): Map<String, Any?> = mapOf(
         "equipped" to true,
         "status" to "READY",

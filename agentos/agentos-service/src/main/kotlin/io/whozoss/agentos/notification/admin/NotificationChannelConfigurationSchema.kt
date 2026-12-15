@@ -1,9 +1,9 @@
 package io.whozoss.agentos.notification.admin
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.sdk.notification.channel.NotificationChannelDescriptor
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 
 /** One invalid field of a channel configuration. [message] is built from the schema, never from the value. */
 data class NotificationFieldError(
@@ -33,11 +33,22 @@ data class NotificationSecretState(
  */
 object NotificationChannelConfigurationSchema {
     private val SCALAR_TYPES = setOf("string", "number", "integer", "boolean")
-    private val SCHEMA_KEYS = setOf("type", "properties", "required", "title", "description", "\$schema", "additionalProperties")
+    private val SCHEMA_KEYS =
+        setOf("type", "properties", "required", "title", "description", "\$schema", "additionalProperties")
     private val PROPERTY_KEYS =
         setOf(
-            "type", "title", "description", "enum", "format", "minLength", "maxLength", "pattern",
-            "minimum", "maximum", "default", "writeOnly",
+            "type",
+            "title",
+            "description",
+            "enum",
+            "format",
+            "minLength",
+            "maxLength",
+            "pattern",
+            "minimum",
+            "maximum",
+            "default",
+            "writeOnly",
         )
     private val mapper = ObjectMapper()
 
@@ -45,6 +56,7 @@ object NotificationChannelConfigurationSchema {
     fun check(descriptor: NotificationChannelDescriptor) {
         val schema = descriptor.configurationSchema ?: return
         val channel = descriptor.id.value
+
         fun fail(
             property: String?,
             reason: String,
@@ -55,7 +67,7 @@ object NotificationChannelConfigurationSchema {
             )
 
         if (!schema.isObject || schema.path("type").asText() != "object") fail(null, "the root must be of type object")
-        schema.fieldNames().forEach { if (it !in SCHEMA_KEYS) fail(null, "unsupported keyword '$it'") }
+        schema.propertyNames().forEach { if (it !in SCHEMA_KEYS) fail(null, "unsupported keyword '$it'") }
         val properties = schema.path("properties")
         if (!schema.has("properties") || !properties.isObject) fail(null, "properties must be an object")
         schema.path("required").takeIf { schema.has("required") }?.let { required ->
@@ -63,9 +75,9 @@ object NotificationChannelConfigurationSchema {
                 fail(null, "required must list declared properties")
             }
         }
-        properties.fields().forEach { (name, property) ->
+        properties.properties().forEach { (name, property) ->
             if (!property.isObject) fail(name, "must be an object")
-            property.fieldNames().forEach { if (it !in PROPERTY_KEYS) fail(name, "unsupported keyword '$it'") }
+            property.propertyNames().forEach { if (it !in PROPERTY_KEYS) fail(name, "unsupported keyword '$it'") }
             val type = property.path("type").asText()
             if (type !in SCALAR_TYPES) fail(name, "type must be one of ${SCALAR_TYPES.joinToString()}")
             if (property.path("writeOnly").asBoolean(false)) {
@@ -81,11 +93,16 @@ object NotificationChannelConfigurationSchema {
         }
     }
 
-    fun secretFields(schema: JsonNode?): Set<String> =
-        properties(schema).filter { it.value.path("writeOnly").asBoolean(false) }.keys
+    fun secretFields(schema: JsonNode?): Set<String> = properties(schema).filter { it.value.path("writeOnly").asBoolean(false) }.keys
 
     fun requiredFields(schema: JsonNode?): Set<String> =
-        schema?.path("required")?.takeIf { it.isArray }?.map { it.asText() }?.toSet().orEmpty()
+        schema
+            ?.path("required")
+            ?.takeIf { it.isArray }
+            ?.toList()
+            ?.map { it.asString() }
+            ?.toSet()
+            .orEmpty()
 
     /**
      * Validates the non-empty submitted [values]. An empty string, or null, on a secret means "keep" and is skipped;
@@ -97,15 +114,25 @@ object NotificationChannelConfigurationSchema {
     ): List<NotificationFieldError> {
         val properties = properties(schema)
         val secrets = secretFields(schema)
-        return values.fields().asSequence().flatMap { (name, value) ->
-            val property = properties[name]
-            when {
-                property == null ->
-                    sequenceOf(NotificationFieldError(name, UNKNOWN_FIELD, "Unknown field"))
-                name in secrets && (value.isNull || (value.isTextual && value.asText().isEmpty())) -> emptySequence()
-                else -> validateValue(name, property, value).asSequence()
-            }
-        }.toList()
+        return values
+            .properties()
+            .asSequence()
+            .flatMap { (name, value) ->
+                val property = properties[name]
+                when {
+                    property == null -> {
+                        sequenceOf(NotificationFieldError(name, UNKNOWN_FIELD, "Unknown field"))
+                    }
+
+                    name in secrets && (value.isNull || (value.isTextual && value.asText().isEmpty())) -> {
+                        emptySequence()
+                    }
+
+                    else -> {
+                        validateValue(name, property, value).asSequence()
+                    }
+                }
+            }.toList()
     }
 
     private fun validateValue(
@@ -175,7 +202,7 @@ object NotificationChannelConfigurationSchema {
     ): ObjectNode {
         val secrets = secretFields(schema)
         val result = mapper.createObjectNode()
-        values.fields().forEach { (name, value) -> if (name !in secrets) result.set<JsonNode>(name, value) }
+        values.properties().forEach { (name, value) -> if (name !in secrets) result.set(name, value) }
         return result
     }
 
@@ -183,14 +210,17 @@ object NotificationChannelConfigurationSchema {
     fun secretStates(
         schema: JsonNode?,
         values: ObjectNode,
-    ): List<NotificationSecretState> =
-        secretFields(schema).sorted().map { NotificationSecretState(it, !isBlank(values.get(it))) }
+    ): List<NotificationSecretState> = secretFields(schema).sorted().map { NotificationSecretState(it, !isBlank(values.get(it))) }
 
-    private fun isBlank(value: JsonNode?): Boolean =
-        value == null || value.isNull || (value.isTextual && value.asText().isEmpty())
+    private fun isBlank(value: JsonNode?): Boolean = value == null || value.isNull || (value.isTextual && value.asText().isEmpty())
 
     private fun properties(schema: JsonNode?): Map<String, JsonNode> =
-        schema?.path("properties")?.takeIf { it.isObject }?.fields()?.asSequence()?.associate { it.key to it.value }.orEmpty()
+        schema
+            ?.path("properties")
+            ?.takeIf { it.isObject }
+            ?.properties()
+            ?.associate { it.key to it.value }
+            .orEmpty()
 
     const val UNKNOWN_FIELD = "UNKNOWN_FIELD"
     const val INVALID_TYPE = "INVALID_TYPE"

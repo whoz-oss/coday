@@ -22,6 +22,8 @@ interface UsageRecordService {
     /** Aggregate usage for a case and all its descendants. */
     fun aggregateByCaseTree(rootCaseId: UUID): UsageAggregate
 
+    fun aggregateSlicesByCaseTree(rootCaseId: UUID): List<CaseUsageSlice>
+
     /** Aggregate usage for a user in a namespace over a time window. */
     fun aggregateByUser(
         userId: UUID,

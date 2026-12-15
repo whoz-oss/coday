@@ -30,15 +30,31 @@ need not claim a composition is execution-ready.
 Destination is mandatory only for activate/return. PASS activate names a direct nonconditional successor and is initially
 redundant with DAG activation: all other successors and all AND prerequisites remain.
 It cannot replace a decision, skip work or bypass an approval. Return is restricted to
-agent steps with a finalized accepted structured FAIL. Technical termination, timeout,
-indeterminate state, validator-rejected PASS and code failure do not
-consume correction budget. Code/human return declarations are rejected, not ignored.
+agent steps with a finalized accepted structured FAIL, human steps for a reviewer Reject (#2116) and the
+`github-pr-checks` code step for a real red CI verdict. Technical termination, timeout,
+indeterminate state, validator-rejected PASS and any other code failure do not
+consume correction budget. Other code return declarations are rejected, not ignored.
+
+Human checkpoints (#2116): a `human` step may declare `checkpoint: {approve?: {label?, comment?}, reject?: {label?, comment?}}`
+(`comment` is `none|optional|required`, default `optional`; `label` is 1-64 characters, default Approve/Reject). It is
+emitted only when declared, so existing definition hashes are byte-identical, and it is refused on any non-human step.
+`CapabilityExecutionService.recordHuman` copies the resolved rules into the interaction payload, so a running gate keeps the
+rules it opened with, and adds a bounded `submission` (accepted summary and markdown artifacts of each direct predecessor,
+plus the gate's mission). `WorkflowService.replyInteraction` enforces the rules (`COMMENT_REQUIRED` /
+`COMMENT_NOT_ALLOWED`, both 400), refuses an answered gate with a 409, saves the plain-text comment on the `human-decision`
+evidence (`facts.comment`, with the historical `decisionTextHash`) and on the interaction `response`, then queues the resume
+through `SessionRunSubmissionService` (`checkpoint-resume:<interactionId>`) in the same transaction and returns: the HTTP
+reply never waits for the next step. While the gate is closed but its step is still `waiting_human`, `workflowActions`
+exposes a read-only `PROCESSING_HUMAN_DECISION` blocker (and no `reply` action); a resume that died shows as
+`ATTEMPT_FAILED` / `CHECKPOINT_RESUME_FAILED` instead. A human step declaring `fail.return` turns a Reject into a send-back:
+`OutcomeTransitionService.humanTrigger` (key `human:<interactionId>`) replays the target region with the comment in
+`correctionContext`, and the repository-neutral instruction asks the agent to address the feedback and update its work.
 
 `needsResearch` (#1929): Factory no longer spawns an implicit `Searcher` agent when a step ends with an accepted
 `NEEDS_RESEARCH` result (`NeedsResearchRouter.route` and its hardcoded `<stepId>--searcher` step are removed). The
 append-only `needs-research` proof is always preserved (`NeedsResearchRouter.preserveProof`) and the step is parked in
 `needs_research`. Without `needsResearch.return` it waits for the governed human `resume_research`; with
-`needsResearch.return` (agent steps only, code/human steps are rejected with `return_requires_agent_result`) the
+`needsResearch.return` (agent steps only, code and human steps are rejected with `return_requires_agent_result`) the
 sequencer replays the target scope like a `fail.return`, sharing the same ledger, `correctionContext` and region
 `maxCycles` budget, and escalates to `waiting_human` (`correction_exhausted`) when the budget is spent. `resume_research`
 is then not advertised for that step, and a `AGENT_NEEDS_RESEARCH` attempt pinned to a previous execution is not a
@@ -130,19 +146,22 @@ Green: `success`, `neutral`, `skipped`, status `success`. HTTP 403/429 rate limi
 `x-ratelimit-reset` (clamped to 30–300 s); any other 401/403/404 is a refusal (`CI_GITHUB_REFUSED`). The step is read-only: it
 does not take the worktree occupancy (a writer holding it never fails a poll).
 
-Token resolution (first non blank wins): `FACTORY_GITHUB_TOKEN` -> `GITHUB_TOKEN` -> `GH_TOKEN` -> `gh auth token`. The last one is
-the developer's local GitHub CLI login, enabled by `factory.ci.github.gh-cli-fallback` (`FACTORY_GITHUB_GH_CLI_FALLBACK`, default
-`true` in `application.yml`, `false` for a hand-built `GitHubChecksProperties`, so unit tests never read the host's `gh`). It runs
-`gh auth token` with a 3 s timeout, only when no token is configured, and the first non blank answer is cached for the life of the
-process (a missing or logged-out `gh` is retried on a later poll). The resolved token is never logged or printed. When nothing
-resolves, the step is refused with `CI_GITHUB_NOT_CONFIGURED`. Use a dedicated token with the allow-list below in shared
-deployments: the `gh` login of the Factory OS user is typically broader than a fine-grained token.
+GitHub credential resolution: Run -> Workstream -> GitHub key. The Factory Admin page manages named GitHub keys (token stored
+encrypted in the Factory database, never returned by the API); a key can serve several workstreams, a workstream has at most one
+key (a change of key is an explicit transfer). At every poll `github-pr-checks` reads the key assigned to the workstream of the run
+(`GitHubCredentialResolver`, no cache), so a replaced token serves the next poll of every workstream using it. There is no global
+or implicit fallback: `FACTORY_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN` and `gh auth token` are NOT read any more (a startup WARN
+names an ignored variable). A workstream without key (never assigned, unassigned or its key deleted) is refused with
+`CI_GITHUB_KEY_MISSING`, a key whose token cannot be decrypted (server `FACTORY_ENCRYPTION_KEY` changed) with
+`CI_GITHUB_KEY_UNREADABLE`, and a key GitHub rejects (401/403/404) with `CI_GITHUB_REFUSED` naming the key; no other key is ever
+tried. The legacy single token is migrated once, at startup, into a key `Historique` per organization assigned to its active and
+paused workstreams (idempotent, existing assignments are never overwritten). The resolved token is never logged or printed.
 
-Token confinement: the resolved token is sent only to URLs with the scheme, host, port and path prefix of
+Token confinement: the key's token is sent only to URLs with the scheme, host, port and path prefix of
 `factory.ci.github.api-base-url`; a `Link` header or any other absolute URL outside it is refused without a request
-(`CI_GITHUB_UNTRUSTED_URL`). The pre-signed log redirect never receives the token and must be https. `GitHubChecksProperties.toString()`
+(`CI_GITHUB_UNTRUSTED_URL`). The pre-signed log redirect never receives the token and must be https. `GitHubCredential.toString()`
 redacts the token. `factory.ci.github.allowed-repositories` (comma separated `owner/repo`, case-insensitive) restricts the
-repositories the token may be used for (`CI_REPOSITORY_NOT_ALLOWED`); when it is empty and `repository` is set, `repository` is the
+repositories the keys may be used for (`CI_REPOSITORY_NOT_ALLOWED`); when it is empty and `repository` is set, `repository` is the
 only allowed one; when both are empty the repository resolved from the worktree `origin` is not restricted (unchanged behaviour,
 set the allow-list in shared deployments). Job logs are streamed into a bounded ring buffer (`max-log-download-bytes`, default
 20 MiB; `log-excerpt-bytes` kept), cut at a line boundary and redacted afterwards by the shared `SecretRedaction`
@@ -150,7 +169,8 @@ set the allow-list in shared deployments). Job logs are streamed into a bounded 
 
 Verification: the checks run by the CI of the pull request (`validate.yml`): `OutboxDelayedWakeIntegrationTest`,
 `ExternalWaitSweeperTest`, `ExternalPollingSessionTest`, `OutcomeTransitionCiTest`, `PullRequestChecksCapabilityTest`,
-`GitHubChecksClientTest`, `CapabilityExecutionInProgressTest`, `SecretRedactionTest`, the cockpit `mappers.spec.ts`. The restart
+`GitHubChecksClientTest`, `GitHubKeyResolutionIntegrationTest`, `GitHubKeyServiceIntegrationTest`, `GitHubKeyMigrationIntegrationTest`,
+`GitHubKeyAdminControllerHttpTest`, `CapabilityExecutionInProgressTest`, `SecretRedactionTest`, the cockpit `mappers.spec.ts`. The restart
 and lost-wake cases are covered by `ExternalWaitSweeperTest` and by the atomic park in `ExternalPollingSessionTest`. Not verified:
 a run against a real GitHub PR, and a real Factory process restart while a step is `waiting_external`.
 

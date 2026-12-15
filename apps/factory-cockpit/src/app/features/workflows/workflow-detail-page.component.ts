@@ -18,6 +18,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { finalize, skip, take } from 'rxjs'
 import { MatDialog } from '@angular/material/dialog'
 import { FactoryApiError } from '../../core/factory-api.service'
+import { provenanceLabel } from '../../core/launch-definitions'
 import { WorkflowDefinitionsStateService } from '../../core/workflow-definitions-state.service'
 import { ConfirmDialogComponent, ConfirmDialogData } from '../admin/confirm-dialog.component'
 import { ShellState } from '../../core/shell-state'
@@ -58,6 +59,14 @@ export class WorkflowDetailPageComponent {
   protected readonly deleteError = signal<string | null>(null)
   /** True when the registry marks this version archived (`DEPRECATED`): read-only, unavailable for new runs. */
   protected readonly archived = computed(() => this.state.definition()?.registryStatus === 'DEPRECATED')
+  /** Archiving is a registry operation: a definition that only lives in a repository file has none. */
+  protected readonly inRegistry = computed(() => {
+    const sources = this.state.definition()?.registrySources
+    return !sources?.length || sources.includes('REGISTRY')
+  })
+  protected readonly provenance = computed(() => provenanceLabel(this.state.definition()?.registrySources))
+  /** The two buttons of a human gate, in display order. */
+  protected readonly checkpointButtons: readonly ('approve' | 'reject')[] = ['approve', 'reject']
 
   protected deleteWorkflow(): void {
     const definition = this.state.definition()
@@ -116,7 +125,7 @@ export class WorkflowDetailPageComponent {
   protected readonly authoredDefinition = computed(() => {
     const definition = this.state.definition()
     if (!definition) return null
-    const { registryStatus: _registryStatus, ...authored } = definition
+    const { registryStatus: _registryStatus, registrySources: _registrySources, ...authored } = definition
     return { ...authored, steps: authored.steps?.map(({ legacyContract: _legacyContract, ...step }) => step) }
   })
   protected readonly legacyAdoption = legacyAdoption
@@ -145,12 +154,14 @@ export class WorkflowDetailPageComponent {
     const creating = snapshot.data?.['create'] === true
     this.workflowType = params.get('type') ?? ''
     this.version = params.get('version') ?? ''
+    // A repository-only definition is read through the destination that holds its file.
+    const namespaceId = snapshot.queryParamMap?.get('namespaceId') || undefined
     inject(ShellState).crumbs.set([
       { label: 'Workflows', link: '/workflows' },
       { label: creating ? 'New workflow' : `${this.workflowType}@${this.version}`, mono: true },
     ])
     if (creating) this.state.startNew()
-    else this.state.load(this.workflowType, this.version)
+    else this.state.load(this.workflowType, this.version, namespaceId)
 
     // Angular reuses this component when only a definition's route parameters change.
     route.paramMap?.pipe(skip(1), takeUntilDestroyed()).subscribe((params) => {
@@ -163,7 +174,7 @@ export class WorkflowDetailPageComponent {
           { label: `${type}@${version}`, mono: true },
         ])
         this.deleteError.set(null)
-        this.state.load(type, version)
+        this.state.load(type, version, route.snapshot.queryParamMap?.get('namespaceId') || undefined)
       }
     })
   }

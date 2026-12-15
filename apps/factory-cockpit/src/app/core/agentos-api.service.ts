@@ -2,6 +2,7 @@ import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http
 import { Injectable, inject } from '@angular/core'
 import { Observable, throwError } from 'rxjs'
 import { catchError } from 'rxjs/operators'
+import { AGENTOS_API_ORIGIN } from './case-event-state.service'
 import { generateCorrelationId } from './factory-api.service'
 
 /**
@@ -28,6 +29,14 @@ export interface CreatedCase {
   status: string
 }
 
+/** Subset of the AgentOS `UserDto` used by the cockpit (identity shown in the user menu). */
+export interface CurrentUser {
+  id?: string
+  email?: string | null
+  firstname?: string | null
+  lastname?: string | null
+}
+
 /** Normalized error surfaced by {@link AgentOsApiService}. */
 export interface AgentOsApiError {
   code: string
@@ -52,6 +61,20 @@ export interface AgentOsApiError {
 @Injectable({ providedIn: 'root' })
 export class AgentOsApiService {
   private readonly http = inject(HttpClient)
+  private readonly origin = inject(AGENTOS_API_ORIGIN)
+
+  /**
+   * GET `/api/agentos/api/users/me` — the signed-in user (the Coday proxy forwards the identity to AgentOS).
+   *
+   * The URL is origin-absolute because of `<base href="/factory/">` (see {@link AGENTOS_API_ORIGIN}).
+   * Throws an {@link AgentOsApiError} on any HTTP or transport failure.
+   */
+  getMe(): Observable<CurrentUser> {
+    const headers = new HttpHeaders().set('X-Correlation-Id', generateCorrelationId())
+    return this.http
+      .get<CurrentUser>(`${this.origin}/api/agentos/api/users/me`, { headers })
+      .pipe(catchError((error: unknown) => throwError(() => normalizeAgentOsError(error))))
+  }
 
   /**
    * POST `/api/cases` — create a new AgentOS case in the given namespace.

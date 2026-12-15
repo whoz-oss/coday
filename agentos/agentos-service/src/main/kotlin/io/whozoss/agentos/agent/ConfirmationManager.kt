@@ -1,6 +1,6 @@
 package io.whozoss.agentos.agent
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import mu.KLogging
 import org.springframework.ai.chat.client.ChatClient
@@ -257,7 +257,7 @@ class ConfirmationManager(
                 logger.warn { "[ConfirmationManager] formulateQuestion returned blank, falling back to label" }
                 fallbackLabel
             } else {
-                logger.info { "[ConfirmationManager] formulated question='$extracted'" }
+                logger.debug { "[ConfirmationManager] formulated question='$extracted'" }
                 extracted
             }
         } catch (e: Exception) {

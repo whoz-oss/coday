@@ -95,12 +95,13 @@ plugin needs it yet. A producer under `caseFlow`, `caseEvent` or `casePlugin` ma
 
 ## 3. What the user gets, with no further work
 
-- A row in the preferences screen (`/notifications`), built from `GET /api/notifications/catalog`: category, optional subgroup, the type
+- A row in the notification preferences of the user settings (`/user`), built from `GET /api/notifications/catalog`: category, optional subgroup, the type
   label and description, one switch per available channel. Nothing in the client names a type.
 - Delivery to the persisted inbox when the in-app channel is on for them, a `notification-created` hint on their stream, and the unread
   count of the bell. When the in-app delivery is accepted, the Companion and the browser pop-up of the user's device show it too: they
-  are presentation surfaces of the same notification, not channels, so a type needs nothing for them. The types the Companion has a card
-  for are the ones of `companion-notification-mapper.ts`.
+  are presentation surfaces of the same notification, not channels, so a type needs nothing for them. A new type is shown in the bell
+  with its catalog `title` until the client gives it a wording in `notification-content.ts` (`presentNotification`, shared by the bell,
+  the Companion and the pop-up); the Companion shows a card only for the kinds of `companion-notification-mapper.ts`.
 - An expiry of 30 days, read or not, and the cleanup that goes with it.
 
 ## 4. What is stored

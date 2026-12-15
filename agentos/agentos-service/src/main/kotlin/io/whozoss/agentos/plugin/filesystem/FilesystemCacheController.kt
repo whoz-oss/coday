@@ -46,7 +46,7 @@ class FilesystemCacheController(
     fun clear(): FilesystemCacheClearResult {
         val cleared = FilesystemYamlCacheRegistry.clearAll()
         logger.info {
-            "[FilesystemCache] ${userService.getCurrentUser().externalId} cleared the filesystem config caches ($cleared directories)"
+            "[FilesystemCache] user ${userService.getCurrentUser().id} cleared the filesystem config caches ($cleared directories)"
         }
         return FilesystemCacheClearResult(cleared)
     }

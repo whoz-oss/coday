@@ -73,12 +73,45 @@ class OutcomeTransitionsTest {
     }
 
     @Test
-    fun `code and human return declarations are explicitly rejected`() {
-        for (kind in listOf(ResponsibilityKind.CODE, ResponsibilityKind.HUMAN)) {
-            val candidate = step("work").copy(responsibility = WorkflowStepResponsibility(kind, "Executor"),
-                outcomeTransitions = returning("work"))
-            assertThat(OutcomeReplayPlan.error(listOf(candidate))).isEqualTo("return_requires_agent_result")
-        }
+    fun `code return declarations are explicitly rejected`() {
+        val candidate = step("work").copy(responsibility = WorkflowStepResponsibility(ResponsibilityKind.CODE, "Executor"),
+            outcomeTransitions = returning("work"))
+        assertThat(OutcomeReplayPlan.error(listOf(candidate))).isEqualTo("return_requires_agent_result")
+    }
+
+    private fun human(id: String, vararg deps: String) = step(id, *deps)
+        .copy(responsibility = WorkflowStepResponsibility(ResponsibilityKind.HUMAN, "Owner"))
+
+    @Test
+    fun `a human step may declare fail return to itself or an ancestor`() {
+        val steps = listOf(step("plan"), human("review", "plan").copy(outcomeTransitions = returning("plan", 3)))
+        assertThat(OutcomeReplayPlan.error(steps)).isNull()
+        assertThat(OutcomeReplayPlan.scope(steps, "plan")).containsExactlyInAnyOrder("plan", "review")
+        assertThat(OutcomeReplayPlan.error(listOf(human("solo").copy(outcomeTransitions = returning("solo"))))).isNull()
+    }
+
+    @Test
+    fun `a human fail return still refuses bad targets and shared rules`() {
+        // Not an ancestor.
+        val unrelated = listOf(step("plan"), step("other"), human("review", "plan").copy(outcomeTransitions = returning("other")))
+        assertThat(OutcomeReplayPlan.error(unrelated)).isEqualTo("return_target_must_be_self_or_ancestor")
+        // Unknown target.
+        val missing = listOf(step("plan"), human("review", "plan").copy(outcomeTransitions = returning("nowhere")))
+        assertThat(OutcomeReplayPlan.error(missing)).isEqualTo("return_target_must_be_self_or_ancestor")
+        // A region that would recreate the work branch is refused for a human gate too.
+        val branch = listOf(step("prepare").copy(responsibility = WorkflowStepResponsibility(ResponsibilityKind.CODE, "prepare-work-branch")),
+            human("review", "prepare").copy(outcomeTransitions = returning("prepare")))
+        assertThat(OutcomeReplayPlan.error(branch)).isEqualTo("return_replays_branch_initialization")
+        // Overlapping regions with a different budget are still refused.
+        val overlapping = listOf(step("a"), step("b", "a").copy(outcomeTransitions = returning("a", 2)),
+            human("c", "b").copy(outcomeTransitions = returning("a", 5)))
+        assertThat(OutcomeReplayPlan.error(overlapping)).isEqualTo("overlapping_return_regions")
+    }
+
+    @Test
+    fun `a human step cannot return on needsResearch`() {
+        val steps = listOf(step("plan"), human("review", "plan").copy(outcomeTransitions = researching("plan")))
+        assertThat(OutcomeReplayPlan.error(steps)).isEqualTo("return_requires_agent_result")
     }
 
     @Test
@@ -91,9 +124,10 @@ class OutcomeTransitionsTest {
         // Any other code step keeps the explicit rejection.
         val build = ci.copy(responsibility = WorkflowStepResponsibility(ResponsibilityKind.CODE, "build"))
         assertThat(OutcomeReplayPlan.error(listOf(step("a"), build))).isEqualTo("return_requires_agent_result")
-        // A human step named like the CI capability is still refused.
+        // A human step named like the CI capability is a plain human step: it returns as a reviewer rejection,
+        // and this does not make it a CI step.
         val human = ci.copy(responsibility = WorkflowStepResponsibility(ResponsibilityKind.HUMAN, "github-pr-checks"))
-        assertThat(OutcomeReplayPlan.error(listOf(step("a"), human))).isEqualTo("return_requires_agent_result")
+        assertThat(OutcomeReplayPlan.error(listOf(step("a"), human))).isNull()
     }
 
     @Test

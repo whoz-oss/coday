@@ -37,6 +37,7 @@ class GradleCompileTool(
         val subproject: String? = null,
         val file: String? = null,
         val timeoutSeconds: Int? = null,
+        val worktree: String? = null,
     )
 
     override val name: String = prefixedToolName(configName, TOOL_NAME)
@@ -55,7 +56,8 @@ Subproject and file targeting:
   - Leave both null to compile the root build. On a composite build (includeBuild), pass 'subproject' to target one of its included builds.
 'timeoutSeconds' is mandatory (1 to ${ToolTimeout.MAX_SECONDS}): the run is killed when it is exceeded.
 
-Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (file, line, column, message)."""
+Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (file, line, column, message).""" +
+            runner.worktreeDescription()
 
     override val version: String = "1.0.0"
 
@@ -84,7 +86,7 @@ Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (f
                             TIMEOUT_PARAM_DESCRIPTION +
                                 "Size it to the scope: about 60 for one module, ${ToolTimeout.MAX_SECONDS} for the whole project.",
                         ),
-                ),
+                ) + runner.worktreeSchemaProperty(),
         )
 
     override fun executeBlocking(
@@ -97,20 +99,28 @@ Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (f
             subproject = params.subproject,
             file = params.file,
             timeoutSeconds = timeoutSeconds,
+            worktree = params.worktree,
         ).toToolExecutionResult()
     }
 
+    /**
+     * @param worktree name of a Git worktree to build instead of the project, only when the integration enables
+     * worktrees (see [GradleRunner.forWorktree]); a relative [file] then resolves against that worktree.
+     */
     fun compile(
         subproject: String? = null,
         file: String? = null,
         timeoutSeconds: Int,
+        worktree: String? = null,
     ): GradleToolResult {
         ToolTimeout.validate(timeoutSeconds)?.let { return GradleToolResult.Error(it) }
+        val buildRunner =
+            runner.selectFor(worktree = worktree).getOrElse { return GradleToolResult.Error("${it.message}") }
         val resolvedSubproject = subproject?.takeIf { it.isNotBlank() }
         val resolvedFile = file?.takeIf { it.isNotBlank() }
 
         val (effectiveSubproject, fileFilter) =
-            resolveTargets(resolvedSubproject, resolvedFile)
+            resolveTargets(resolvedSubproject, resolvedFile, buildRunner)
                 ?: return GradleToolResult.Error(
                     "Could not locate a Gradle module for file '$resolvedFile'. " +
                         "Ensure the file path is inside the project and belongs to a Gradle subproject.",
@@ -118,20 +128,21 @@ Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (f
 
         val gradlew =
             try {
-                runner.resolveGradlew()
+                buildRunner.resolveGradlew()
             } catch (e: GradlewNotFoundException) {
                 return GradleToolResult.Error("${e.message}")
             }
         val command = buildCommand(gradlew, effectiveSubproject)
 
         logger.info {
-            "[GradleCompileTool] dir='${runner.projectDir}' subproject='${effectiveSubproject ?: "<all>"}' " +
+            "[GradleCompileTool] dir='${buildRunner.projectDir}' gradleDir='${buildRunner.gradleDir}' " +
+                "worktree='${worktree ?: "<none>"}' subproject='${effectiveSubproject ?: "<all>"}' " +
                 "file='${resolvedFile ?: "<none>"}' fileFilter='${fileFilter ?: "<none>"}' " +
                 "command='${command.joinToString(" ")}'"
         }
 
         return try {
-            val result = runner.run(command, workDir = runner.workDirFor(gradlew), timeout = timeoutSeconds.seconds)
+            val result = buildRunner.run(command, workDir = buildRunner.workDirFor(gradlew), timeout = timeoutSeconds.seconds)
             if (result.timedOut) {
                 return GradleToolResult.Error(
                     "Compilation timed out after $timeoutSeconds seconds. " +
@@ -140,7 +151,7 @@ Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (f
             }
             val diagnostics = diagnosticParser.parse(result.rawOutput)
             val summary = diagnosticParser.buildSummary(result.exitCode, diagnostics, result.rawOutput, fileFilter)
-            val hint = runner.compositeBuildHint(result.exitCode, effectiveSubproject != null, gradlew, result.rawOutput)
+            val hint = buildRunner.compositeBuildHint(result.exitCode, effectiveSubproject != null, gradlew, result.rawOutput)
             GradleToolResult.ofExit(result.exitCode, if (hint == null) summary else "$summary\n\n$hint")
         } catch (e: InterruptedException) {
             // GradleRunner already killed the process tree and re-set the interrupt flag
@@ -158,10 +169,13 @@ Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (f
      * Returns null if [resolvedFile] is given but no Gradle module can be found for it.
      * Returns (null, null) when both inputs are null (whole-project compile).
      * A file of the root project gives (null, file): the root is compiled and the file filters the diagnostics.
+     *
+     * @param buildRunner the runner the build goes through: this tool's one, or the one re-rooted on a worktree.
      */
     internal fun resolveTargets(
         resolvedSubproject: String?,
         resolvedFile: String?,
+        buildRunner: GradleRunner = runner,
     ): Pair<String?, String?>? {
         if (resolvedSubproject != null) {
             // Subproject wins for compilation scope; file used only for filtering.
@@ -174,9 +188,9 @@ Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (f
         // Detect module from the file path.
         val fileObj =
             File(resolvedFile).let {
-                if (it.isAbsolute) it else runner.projectDir.resolve(it)
+                if (it.isAbsolute) it else buildRunner.projectDir.resolve(it)
             }
-        val module = detectModule(fileObj) ?: return null
+        val module = detectModule(fileObj, buildRunner) ?: return null
         return when (module) {
             is OwningModule.Root -> null to resolvedFile
             is OwningModule.Module -> module.path to resolvedFile
@@ -205,9 +219,14 @@ Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (f
      * removed), and the whole walk runs on those canonical paths: a build reached through a link, a path with `..` or
      * a real path copied from a compiler message all give the same module. A [file] outside the build is refused and
      * the walk never leaves it.
+     *
+     * @param buildRunner the runner the build goes through: this tool's one, or the one re-rooted on a worktree.
      */
-    internal fun detectModule(file: File): OwningModule? {
-        val projectRoot = (resolveProjectRoot() ?: return null).canonicalOrNull() ?: return null
+    internal fun detectModule(
+        file: File,
+        buildRunner: GradleRunner = runner,
+    ): OwningModule? {
+        val projectRoot = (resolveProjectRoot(buildRunner) ?: return null).canonicalOrNull() ?: return null
         val target = file.canonicalOrNull() ?: return null
         val rootPath = projectRoot.toPath()
         if (!target.toPath().startsWith(rootPath)) return null
@@ -230,8 +249,8 @@ Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (f
      * The root of the build: [GradleRunner.gradleDir] when it holds a `settings.gradle(.kts)`, else null.
      * Nothing above it is looked at: put `gradlewDirectory` on the directory that holds the settings file.
      */
-    internal fun resolveProjectRoot(): File? =
-        runner.gradleDir.takeIf { it.resolve("settings.gradle.kts").isFile || it.resolve("settings.gradle").isFile }
+    internal fun resolveProjectRoot(buildRunner: GradleRunner = runner): File? =
+        buildRunner.gradleDir.takeIf { it.resolve("settings.gradle.kts").isFile || it.resolve("settings.gradle").isFile }
 
     private fun File.canonicalOrNull(): File? =
         try {

@@ -10,6 +10,7 @@ import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.util.sendOpenFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -101,7 +102,7 @@ class CaseEventSseController(
         @RequestParam(defaultValue = "true") includePreviousEvents: Boolean = true,
         @RequestParam(defaultValue = "false") collaborative: Boolean = false,
     ): SseEmitter {
-        logger.info { "Client connecting to event stream for case: $caseId" }
+        logger.debug { "Client connecting to event stream for case: $caseId" }
 
         // A case that is gone must be refused, never served as an empty stream: EventSource
         // reads a stream that ended as a transport hiccup and reconnects three seconds later,
@@ -112,6 +113,8 @@ class CaseEventSseController(
             ?: throw ResourceNotFoundException("Case $caseId not found")
 
         val emitter = SseEmitter(0L) // Infinite timeout
+        // History is replayed in the background and may be empty: the headers would wait for a frame (sendOpenFrame).
+        emitter.sendOpenFrame()
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
         startCaseJob(
@@ -147,7 +150,7 @@ class CaseEventSseController(
             scope.cancel()
         }
 
-        logger.info { "SSE connection established for case: $caseId" }
+        logger.debug { "SSE connection established for case: $caseId" }
         return emitter
     }
 

@@ -37,8 +37,9 @@ RUN mkdir -p /workspace/extracted && \
 # Stage 2: Runtime stage
 FROM eclipse-temurin:17-jre-jammy
 
-# Managed repositories/worktrees and safe cleanup require these runtime tools.
-RUN apt-get update && apt-get install -y --no-install-recommends git git-lfs lsof ca-certificates \
+# Managed repositories/worktrees and safe cleanup require these runtime tools; the file plugin's searchFiles
+# uses ripgrep (without it, a slower Java search that does not honour .gitignore).
+RUN apt-get update && apt-get install -y --no-install-recommends git git-lfs lsof ca-certificates ripgrep \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root user for security

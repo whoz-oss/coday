@@ -1,9 +1,10 @@
 package io.whozoss.agentos.agentConfig
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import org.springframework.beans.factory.annotation.Qualifier
 import io.swagger.v3.oas.annotations.Operation
 import io.whozoss.agentos.agent.AgentService
+import io.whozoss.agentos.configFile.agentFileModel
 import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
 import io.whozoss.agentos.exception.ResourceNotFoundException
@@ -14,8 +15,11 @@ import io.whozoss.agentos.sdk.api.agentConfig.AgentConfigDto
 import io.whozoss.agentos.sdk.api.agentConfig.AgentConfigSearchRequest
 import io.whozoss.agentos.sdk.api.agentConfig.AgentDefinitionDto
 import io.whozoss.agentos.skill.toSummaryDto
+import io.whozoss.agentos.sdk.api.agentConfig.LoopConfigGenerationRequest
+import io.whozoss.agentos.sdk.api.agentConfig.LoopConfigGenerationResult
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
+import io.whozoss.agentos.workflow.LoopConfigGenerationService
 import io.whozoss.agentos.sdk.util.StringUtils.nullOrNotBlankItems
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
 import io.whozoss.agentos.user.UserService
@@ -69,6 +73,7 @@ class AgentConfigController(
     private val userService: UserService,
     permissionService: PermissionService,
     @Qualifier("yamlExportMapper") private val yamlExportMapper: ObjectMapper,
+    private val loopConfigGenerationService: LoopConfigGenerationService,
 ) : AgentConfigApi {
     private val crud =
         EntityCrudDelegate(
@@ -159,7 +164,7 @@ class AgentConfigController(
     override fun enable(
         @PathVariable id: UUID,
     ): AgentConfigDto {
-        logger.info { "[AgentConfig] Enabling agent config $id" }
+        logger.debug { "[AgentConfig] Enabling agent config $id" }
         return toDto(agentConfigService.enable(id))
     }
 
@@ -168,7 +173,7 @@ class AgentConfigController(
     override fun disable(
         @PathVariable id: UUID,
     ): AgentConfigDto {
-        logger.info { "[AgentConfig] Disabling agent config $id" }
+        logger.debug { "[AgentConfig] Disabling agent config $id" }
         return toDto(agentConfigService.disable(id))
     }
 
@@ -197,7 +202,7 @@ class AgentConfigController(
         val entity =
             agentConfigService.findById(id)
                 ?: throw ResourceNotFoundException("AgentConfig not found: $id")
-        val yaml = yamlExportMapper.writeValueAsString(toExportModel(entity))
+        val yaml = yamlExportMapper.writeValueAsString(agentFileModel(entity))
         val filename = entity.name.lowercase().replace(Regex("[^a-z0-9]+"), "-") + ".yaml"
         return ResponseEntity
             .ok()
@@ -250,6 +255,70 @@ class AgentConfigController(
             advancedExecution = definition.executionMode == ExecutionMode.ADVANCED,
             namespaceId = definition.namespaceId,
             userId = definition.userId,
+        )
+    }
+
+    /**
+     * POST /api/agent-configs/{id}/loop-config/generate
+     *
+     * Translates a natural-language [LoopConfigGenerationRequest.description] into the
+     * search block `{ "search": { "tool", "params" } }` of a loop configuration. It is a proposal,
+     * not a complete loop configuration: the `act` block is missing and is left to the caller.
+     * The LLM is resolved from the agent's own model configuration.
+     *
+     * Authorization: WRITE on the AgentConfig, declarative. For a namespace-scoped agent it is held by the namespace
+     * ADMINs, the bar of `POST /api/scheduled-prompts/generate`: the call is billed to the namespace's model, and its
+     * output is only useful to someone who can configure a loop there. For a platform agent it is super-admin only.
+     *
+     * The [LoopConfigGenerationRequest.searchToolName] must match a tool available to
+     * this agent. When it does not, the response has `loopConfig = null` and a descriptive
+     * message in `warning`.
+     *
+     * @param id  AgentConfig UUID.
+     * @param namespaceId  Required for platform-level agent configs (namespaceId = null);
+     *   ignored for namespace-scoped ones.
+     */
+    @Operation(
+        summary = "Generate the loop-config search block from a natural-language description",
+        description = "Uses the agent's configured LLM to translate a plain-English description " +
+            "into the `search` block (`tool` and `params`) of a loop configuration. The `act` block is not " +
+            "generated: the result is a proposal to complete, not a complete loop configuration.",
+    )
+    @PostMapping(
+        "/{id}/loop-config/generate",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'WRITE')")
+    @HideOnAccessDenied
+    suspend fun generateLoopConfig(
+        @PathVariable id: UUID,
+        @RequestParam(required = false) namespaceId: UUID?,
+        @Valid @RequestBody request: LoopConfigGenerationRequest,
+    ): LoopConfigGenerationResult {
+        val agentConfig =
+            agentConfigService.findById(id)
+                ?: throw ResourceNotFoundException("AgentConfig not found: $id")
+        val resolvedNamespaceId =
+            agentConfig.namespaceId ?: namespaceId
+                ?: throw ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "namespaceId query parameter is required for platform-level agent configs",
+                )
+        val resolvedUserId = userService.getCurrentUser().metadata.id
+        logger.info {
+            "[AgentConfig] Generating loop config for agent $id in namespace $resolvedNamespaceId " +
+                "(user=$resolvedUserId, tool=${request.searchToolName ?: "<auto>"})"
+        }
+        val definition =
+            agentService.resolveDefinition(
+                agentConfigId = id,
+                namespaceId = resolvedNamespaceId,
+                userId = resolvedUserId,
+            )
+        return loopConfigGenerationService.generate(
+            definition = definition,
+            searchToolName = request.searchToolName,
+            description = request.description,
         )
     }
 
@@ -318,31 +387,3 @@ internal fun toDto(entity: AgentConfig) =
         skillSelectors = entity.skillSelectors,
         loopConfig = entity.loopConfig,
     )
-
-/**
- * Produces the filesystem-ready export model from a persisted [AgentConfig].
- *
- * Scope fields (`id`, `namespaceId`, `enabled`, `advancedExecution`, `externalMetadata`) are
- * intentionally excluded — they are persistence artefacts with no meaning in a YAML file.
- * Only the fields that [FilesystemAgentConfigRepository] reads are included, so the exported
- * file can be dropped directly into the namespace `agents/` directory.
- *
- * The map is built explicitly rather than via a data class so that null, blank and empty top-level
- * values can be omitted without a per-field `@JsonInclude` annotation. Doing it here rather than
- * with a mapper-level inclusion policy is what keeps the filtering out of the `integrations` map,
- * whose entries are kept verbatim: a null value (all tools of the integration) and an empty list
- * (explicit opt-out) are distinct states the re-import must see unchanged.
- */
-private fun toExportModel(entity: AgentConfig): Map<String, Any?> =
-    buildMap {
-        put("name", entity.name)
-        entity.description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
-        entity.instructions?.takeIf { it.isNotBlank() }?.let { put("instructions", it) }
-        entity.modelName?.takeIf { it.isNotBlank() }?.let { put("modelName", it) }
-        entity.integrations?.takeIf { it.isNotEmpty() }?.let { put("integrations", it) }
-        entity.subAgents?.takeIf { it.isNotEmpty() }?.let { put("subAgents", it) }
-        entity.delegationModels?.takeIf { it.isNotEmpty() }?.let { put("delegationModels", it) }
-        entity.delegationTimeoutSeconds?.let { put("delegationTimeoutSeconds", it) }
-        entity.docs?.takeIf { it.isNotEmpty() }?.let { put("docs", it) }
-        entity.skillSelectors?.takeIf { it.isNotEmpty() }?.let { put("skillSelectors", it) }
-    }

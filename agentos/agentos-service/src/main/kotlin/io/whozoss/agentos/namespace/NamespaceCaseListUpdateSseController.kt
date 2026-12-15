@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
+import io.whozoss.agentos.util.sendOpenFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -57,6 +58,8 @@ class NamespaceCaseListUpdateSseController(
     @HideOnAccessDenied
     fun streamCaseListUpdates(@PathVariable namespaceId: UUID): SseEmitter {
         val emitter = SseEmitter(0L)
+        // Nothing else is sent before an update or the first heartbeat: the headers would wait as long (sendOpenFrame).
+        emitter.sendOpenFrame()
         val connectionJob = SupervisorJob(parentScope.coroutineContext[Job])
         val connectionScope = CoroutineScope(parentScope.coroutineContext + connectionJob)
         val cleaned = AtomicBoolean(false)

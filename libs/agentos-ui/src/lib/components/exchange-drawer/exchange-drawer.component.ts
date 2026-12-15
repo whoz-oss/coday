@@ -36,6 +36,8 @@ import {
   IconButtonComponent,
   KebabMenuComponent,
   KebabMenuItem,
+  PanelSectionComponent,
+  SidePanelComponent,
   SpinnerComponent,
 } from '@whoz-oss/design-system'
 import { ExchangeContentViewerComponent } from '../exchange-content-viewer/exchange-content-viewer.component'
@@ -104,6 +106,8 @@ interface ExchangeNameForm {
     ExchangeEnvironmentComponent,
     IconButtonComponent,
     KebabMenuComponent,
+    PanelSectionComponent,
+    SidePanelComponent,
     SpinnerComponent,
     EmptyStateComponent,
     ExchangeFileListComponent,

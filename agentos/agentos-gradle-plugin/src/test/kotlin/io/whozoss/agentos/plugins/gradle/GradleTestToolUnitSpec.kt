@@ -12,6 +12,7 @@ import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolTimeout
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
@@ -66,21 +67,36 @@ class GradleTestToolUnitSpec :
         // --- buildCommand ---
 
         "buildCommand with no subproject runs plain test task" {
-            val cmd = tool.buildCommand(gradlew = "/fake/gradlew", initScript = INIT_SCRIPT, tasks = listOf(TestTask(subproject = null)))
+            val cmd =
+                tool.buildCommand(
+                    gradlew = "/fake/gradlew",
+                    initScript = INIT_SCRIPT,
+                    tasks = listOf(TestTask(subproject = null)),
+                )
 
             cmd shouldContainInOrder listOf("/fake/gradlew", "test")
             cmd.none { it.startsWith("--tests") } shouldBe true
         }
 
         "buildCommand with subproject targets subproject test task" {
-            val cmd = tool.buildCommand(gradlew = "/fake/gradlew", initScript = INIT_SCRIPT, tasks = listOf(TestTask(subproject = "cli")))
+            val cmd =
+                tool.buildCommand(
+                    gradlew = "/fake/gradlew",
+                    initScript = INIT_SCRIPT,
+                    tasks = listOf(TestTask(subproject = "cli")),
+                )
 
             cmd shouldContainInOrder listOf("/fake/gradlew", ":cli:test")
             cmd shouldNotContain "test" // bare 'test' task must not appear
         }
 
         "buildCommand with leading-colon subproject strips and re-adds colon" {
-            val cmd = tool.buildCommand(gradlew = "/fake/gradlew", initScript = INIT_SCRIPT, tasks = listOf(TestTask(subproject = ":cli")))
+            val cmd =
+                tool.buildCommand(
+                    gradlew = "/fake/gradlew",
+                    initScript = INIT_SCRIPT,
+                    tasks = listOf(TestTask(subproject = ":cli")),
+                )
 
             cmd shouldContainInOrder listOf("/fake/gradlew", ":cli:test")
         }
@@ -126,7 +142,8 @@ class GradleTestToolUnitSpec :
         }
 
         "buildCommand passes the init script to Gradle before the tasks" {
-            val cmd = tool.buildCommand(gradlew = "/fake/gradlew", initScript = INIT_SCRIPT, tasks = listOf(TestTask("a")))
+            val cmd =
+                tool.buildCommand(gradlew = "/fake/gradlew", initScript = INIT_SCRIPT, tasks = listOf(TestTask("a")))
 
             cmd shouldContainInOrder listOf("/fake/gradlew", "-I", INIT_SCRIPT, ":a:test")
         }
@@ -211,10 +228,11 @@ class GradleTestToolUnitSpec :
         "tool schema exposes targets and accepts them as JSON" {
             tool.name shouldBe "gradle_tests"
             tool.inputSchema shouldContain "targets"
-            tool.executeWithJson(
-                """{"testFilter":["pkg.A*"],"targets":[{"subproject":"a","testFilter":["pkg.A*"]}],"timeoutSeconds":60}""",
-                ctx,
-            ).output shouldContain "targets"
+            tool
+                .executeWithJson(
+                    """{"testFilter":["pkg.A*"],"targets":[{"subproject":"a","testFilter":["pkg.A*"]}],"timeoutSeconds":60}""",
+                    ctx,
+                ).output shouldContain "targets"
         }
 
         "tool schema marks timeoutSeconds as required so the agent must always provide it" {
@@ -223,13 +241,22 @@ class GradleTestToolUnitSpec :
         }
 
         "tool schema describes targets as an array of objects requiring a subproject" {
-            val schema = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper().readTree(tool.inputSchema)
+            val schema = jacksonObjectMapper().readTree(tool.inputSchema)
             val targets = schema.get("properties").get("targets")
 
-            targets.get("type").asText() shouldBe "array"
-            targets.get("items").get("type").asText() shouldBe "object"
-            targets.get("items").get("required").map { it.asText() } shouldBe listOf("subproject")
-            targets.get("items").get("properties").get("testFilter").get("type").asText() shouldBe "array"
+            targets.get("type").asString() shouldBe "array"
+            targets.get("items").get("type").asString() shouldBe "object"
+            targets
+                .get("items")
+                .get("required")
+                .values()
+                .map { it.asString() } shouldBe listOf("subproject")
+            targets
+                .get("items")
+                .get("properties")
+                .get("testFilter")
+                .get("type")
+                .asString() shouldBe "array"
             schema.get("additionalProperties").asBoolean() shouldBe false
         }
 
@@ -243,7 +270,10 @@ class GradleTestToolUnitSpec :
         }
 
         "a name is prefixed with the config name when there is one" {
-            GradleTestTool(GradleRunner(File("/fake")), configName = "MY_GRADLE").name shouldBe "MY_GRADLE__gradle_tests"
+            GradleTestTool(
+                GradleRunner(File("/fake")),
+                configName = "MY_GRADLE",
+            ).name shouldBe "MY_GRADLE__gradle_tests"
         }
 
         // --- timeoutSeconds ---
@@ -283,7 +313,9 @@ class GradleTestToolUnitSpec :
                     setExecutable(true)
                 }
 
-                GradleTestTool(GradleRunner(root)).runTests(null, timeoutSeconds = ToolTimeout.MAX_SECONDS).successText()
+                GradleTestTool(GradleRunner(root))
+                    .runTests(null, timeoutSeconds = ToolTimeout.MAX_SECONDS)
+                    .successText()
             } finally {
                 root.deleteRecursively()
             }
@@ -299,7 +331,10 @@ class GradleTestToolUnitSpec :
                     setExecutable(true)
                 }
                 var result: GradleToolResult? = null
-                val thread = Thread.ofPlatform().start { result = GradleTestTool(GradleRunner(root)).runTests(null, timeoutSeconds = 60) }
+                val thread =
+                    Thread
+                        .ofPlatform()
+                        .start { result = GradleTestTool(GradleRunner(root)).runTests(null, timeoutSeconds = 60) }
                 Thread.sleep(500)
 
                 thread.interrupt()
@@ -357,7 +392,14 @@ class GradleTestToolUnitSpec :
         "runTests reads the reports of an included build living outside the project directory" {
             withDirs { root, reportsDir ->
                 // the reports dir is not under root, as the dir of an included build (includeBuild("../lib")) is not
-                fakeGradlew(root, writesReport(reportsDir, module = "lib-9f8e") + "\n" + writesReport(reportsDir, module = "root-1a2b"))
+                fakeGradlew(
+                    root,
+                    writesReport(reportsDir, module = "lib-9f8e") + "\n" +
+                        writesReport(
+                            reportsDir,
+                            module = "root-1a2b",
+                        ),
+                )
 
                 val result = toolIn(root, reportsDir).runTests(null, timeoutSeconds = 60).successText()
 
@@ -377,7 +419,10 @@ class GradleTestToolUnitSpec :
 
         "runTests ignores the project own reports of build/test-results" {
             withDirs { root, reportsDir ->
-                fakeGradlew(root, "mkdir -p '${root.path}/build/test-results/test'\necho '$REPORT_XML' > '${root.path}/build/test-results/test/TEST-old.xml'")
+                fakeGradlew(
+                    root,
+                    "mkdir -p '${root.path}/build/test-results/test'\necho '$REPORT_XML' > '${root.path}/build/test-results/test/TEST-old.xml'",
+                )
 
                 val result = toolIn(root, reportsDir).runTests(null, timeoutSeconds = 60).successText()
 
@@ -431,11 +476,12 @@ class GradleTestToolUnitSpec :
                 )
 
                 val result =
-                    toolIn(root, reportsDir).runTests(
-                        testFilter = null,
-                        targets = listOf(TestTarget("a"), TestTarget("b", listOf("pkg.Nothing*"))),
-                        timeoutSeconds = 60,
-                    ).failureText()
+                    toolIn(root, reportsDir)
+                        .runTests(
+                            testFilter = null,
+                            targets = listOf(TestTarget("a"), TestTarget("b", listOf("pkg.Nothing*"))),
+                            timeoutSeconds = 60,
+                        ).failureText()
 
                 result shouldContain "Tests: 1"
                 result shouldContain "No tests found for given includes"
@@ -446,7 +492,9 @@ class GradleTestToolUnitSpec :
             withDirs { root, reportsDir ->
                 fakeGradlew(root, writesReport(reportsDir) + "\necho some gradle noise")
 
-                toolIn(root, reportsDir).runTests(null, timeoutSeconds = 60).successText() shouldNotContain "some gradle noise"
+                toolIn(root, reportsDir)
+                    .runTests(null, timeoutSeconds = 60)
+                    .successText() shouldNotContain "some gradle noise"
             }
         }
 

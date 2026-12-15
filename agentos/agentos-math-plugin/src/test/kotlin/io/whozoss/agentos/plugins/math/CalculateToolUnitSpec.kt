@@ -105,6 +105,35 @@ class CalculateToolUnitSpec :
             tool.description shouldContain "12 significant digits"
         }
 
+        "description should state the default expression length limit" {
+            CalculateTool().description shouldContain "limited to 10000 characters"
+        }
+
+        "should accept an expression of exactly the configured maximum length" {
+            val expression = "1" + "+1".repeat(9) + " "
+            expression.length shouldBe 20
+
+            val result = CalculateTool(maxExpressionLength = 20).execute(CalculateTool.Input(expression = expression), ctx)
+
+            result.success shouldBe true
+            result.output shouldBe "10"
+        }
+
+        "should answer INVALID_EXPRESSION stating the limit when the expression is one character too long" {
+            val expression = "1" + "+1".repeat(9) + "  "
+            expression.length shouldBe 21
+
+            val result = CalculateTool(maxExpressionLength = 20).execute(CalculateTool.Input(expression = expression), ctx)
+
+            result.success shouldBe false
+            result.errorType shouldBe "INVALID_EXPRESSION"
+            result.output shouldContain "max 20"
+        }
+
+        "description should state the configured expression length limit" {
+            CalculateTool(maxExpressionLength = 20).description shouldContain "limited to 20 characters"
+        }
+
         "executeWithJson should deserialize the expression" {
             val result = CalculateTool().executeWithJson("{\"expression\":\"2+2\"}", ctx)
 

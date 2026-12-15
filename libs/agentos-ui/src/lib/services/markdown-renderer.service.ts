@@ -1,11 +1,50 @@
 import { inject, Injectable } from '@angular/core'
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
 import DOMPurify from 'dompurify'
-import { marked, Renderer } from 'marked'
+import { Marked, Renderer, TokenizerExtension } from 'marked'
 import { COPY_FEEDBACK_MS, copyText } from './clipboard.utils'
+import { CASE_REFERENCE_SOURCE, caseLink, caseReference, parseCaseReference } from './case-reference.utils'
 
 const CODE_CLASS = 'ds-md-code'
 const COPY_BUTTON_CLASS = 'ds-md-code__copy'
+
+/** Class of the anchor of a case reference, and the attributes the labelling directive reads. */
+export const CASE_REF_CLASS = 'agentos-case-ref'
+export const CASE_REF_ATTRIBUTE = 'data-case-ref'
+export const CASE_REF_LABEL_ATTRIBUTE = 'data-case-label'
+
+/** The placeholder label of a case whose title is not (or not yet) known: `Case <first 8 characters>`. */
+export function caseRefPlaceholder(caseId: string): string {
+  return `Case ${caseId.slice(0, 8)}`
+}
+
+/**
+ * Inline extension: a bare `agentos://case/<uuid>` in a text is a link token, which `renderer.link` then renders as the
+ * anchor of a case reference. Going through marked leaves code spans and fenced blocks alone by construction, and a
+ * reference that is not exactly a UUID (an extra path, a non-UUID) is not tokenized, so it stays text.
+ */
+const caseReferenceExtension: TokenizerExtension = {
+  name: 'agentosCaseReference',
+  level: 'inline',
+  start: (src: string) => src.search(/agentos:\/\//i),
+  tokenizer(src: string) {
+    if (this.lexer.state.inLink) return undefined
+    const match = new RegExp(`^${CASE_REFERENCE_SOURCE}(?![\\w/-])`, 'i').exec(src)
+    if (!match) return undefined
+    const raw = match[0]
+    return {
+      type: 'link',
+      raw,
+      href: raw,
+      title: null,
+      text: raw,
+      tokens: [{ type: 'text', raw, text: raw, escaped: true }],
+    }
+  },
+}
+
+// A dedicated instance: the extension must not leak into the global `marked` that other code may use.
+const markdown = new Marked({ extensions: [caseReferenceExtension] })
 
 export interface MarkdownRenderOptions {
   /** Offer a copy button on fenced code blocks (default true). */
@@ -37,6 +76,17 @@ function buildRenderer(copyButton: boolean): Renderer {
   // The wrapper scrolls a wide table sideways instead of squeezing its columns or clipping it (styled by .ds-md-table).
   renderer.table = (token): string => `<div class="ds-md-table">${table(token)}</div>`
   renderer.link = (token): string => {
+    const caseId = parseCaseReference(token.href)
+    if (caseId) {
+      // A bare reference (its label is the reference itself) is labelled by the directive with the title the reader may
+      // see; a markdown link keeps the label its author wrote, and only gets the title as a tooltip.
+      const auto = parseCaseReference(token.text) === caseId || !token.text.trim()
+      const label = auto ? caseRefPlaceholder(caseId) : renderer.parser.parseInline(token.tokens ?? [])
+      return (
+        `<a href="${caseLink(caseId)}" class="${CASE_REF_CLASS}" ${CASE_REF_ATTRIBUTE}="${caseId}" ` +
+        `${CASE_REF_LABEL_ATTRIBUTE}="${auto ? 'auto' : 'own'}" title="${caseReference(caseId)}">${label}</a>`
+      )
+    }
     let html = link(token)
     if (isExternal(token.href))
       html = html
@@ -84,10 +134,10 @@ export function renderSanitizedMarkdown(text: string, { copyButton = true }: Mar
   if (!text) return ''
   if (copyButton) ensureCopyListener()
   const renderer = copyButton ? renderers.withCopy : renderers.withoutCopy
-  const html = marked.parse(text, { renderer, breaks: true, gfm: true, async: false }) as string
+  const html = markdown.parse(text, { renderer, breaks: true, gfm: true, async: false }) as string
   return DOMPurify.sanitize(html, {
     ADD_TAGS: ['span'],
-    ADD_ATTR: ['aria-hidden', 'aria-label', 'target', 'rel'],
+    ADD_ATTR: ['aria-hidden', 'aria-label', 'target', 'rel', CASE_REF_ATTRIBUTE, CASE_REF_LABEL_ATTRIBUTE],
     ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
   })
 }

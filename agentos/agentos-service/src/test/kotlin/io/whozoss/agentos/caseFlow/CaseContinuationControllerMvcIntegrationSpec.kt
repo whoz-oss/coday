@@ -22,7 +22,7 @@ import io.whozoss.agentos.user.UserService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
@@ -132,7 +132,7 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andReturn()
                 .response.contentAsString.let {
                     it shouldContain "Where do we stand?"
-                    it shouldContain "/agentos/home?ns=${source.id}"
+                    it shouldContain "(agentos://case/${case.id})"
                     it shouldNotContain "SECRET-OUTPUT"
                 }
 
@@ -184,13 +184,36 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(status().isNotFound)
         }
 
-        "the namespace of the case itself is a 400" {
-            val source = namespace("continue-400-source")
+        "the namespace of the case itself gets a new case" {
+            val source = namespace("continue-same-source")
             val case = sourceCase(source)
+            val eventsBefore = caseEventService.findByParent(case.id).size
+            val statusBefore = caseService.getById(case.id).status
 
+            val newId =
+                idOf(
+                    mockMvc
+                        .perform(post("/api/cases/${case.id}/continue").contentType(MediaType.APPLICATION_JSON).content(continueBody(source.id)))
+                        .andExpect(status().isOk)
+                        .andExpect(jsonPath("$.namespaceId").value(source.id.toString()))
+                        .andExpect(jsonPath("$.role").value("ADMIN"))
+                        .andReturn()
+                        .response.contentAsString,
+                )
+
+            newId shouldNotBe case.id
+            // The runtime of the new case settles in the background, and each of its status saves rewrites the case
+            // node: list once it is no longer starting or running, as the test of a target without agent does.
+            withTimeout(10_000) {
+                while (caseService.getById(newId).status in setOf(CaseStatus.PENDING, CaseStatus.RUNNING)) delay(50)
+            }
             mockMvc
-                .perform(post("/api/cases/${case.id}/continue").contentType(MediaType.APPLICATION_JSON).content(continueBody(source.id)))
-                .andExpect(status().isBadRequest)
+                .perform(get("/api/cases/by-parentId/${source.id}"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize<Any>(2)))
+            caseService.getById(case.id).title shouldBe "Billing migration"
+            caseService.getById(case.id).status shouldBe statusBefore
+            caseEventService.findByParent(case.id).size shouldBe eventsBefore
         }
 
         "a body without targetNamespaceId is a 400" {
@@ -201,7 +224,7 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                 .andExpect(status().isBadRequest)
         }
 
-        "a second POST with the same caseId returns the same case, and the target holds one case only" {
+        "a second POST with the same caseId returns the same case, and creates only one continuation" {
             val source = namespace("continue-idem-source")
             val target = namespace("continue-idem-target")
             val case = sourceCase(source)
@@ -219,10 +242,8 @@ class CaseContinuationControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
 
             idOf(first) shouldBe requested
             idOf(second) shouldBe requested
-            mockMvc
-                .perform(get("/api/cases/by-parentId/${target.id}"))
-                .andExpect(status().isOk)
-                .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize<Any>(1)))
+            caseService.findByParent(target.id)
+                .count { it.continuedFromCaseId == case.id } shouldBe 1
             caseEventService.findByParent(requested).filterIsInstance<MessageEvent>().first().actor.role shouldBe ActorRole.USER
             caseEventService.findByParent(requested).filterIsInstance<MessageEvent>().count { it.actor.role == ActorRole.USER } shouldBe 1
         }

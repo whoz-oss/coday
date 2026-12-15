@@ -1,11 +1,11 @@
 package io.whozoss.agentos.notification
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.sdk.notification.NotificationChannelId
 import io.whozoss.agentos.sdk.notification.NotificationEntityReference
 import io.whozoss.agentos.sdk.notification.NotificationTypeId
 import org.springframework.data.neo4j.core.schema.Id
 import org.springframework.data.neo4j.core.schema.Node
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 import java.util.UUID
 

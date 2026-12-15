@@ -1,0 +1,34 @@
+# OPENAPI_SPEC_GENERATION: the only local command Builder may run (#2058).
+#
+# One fixed tool per repository service that exposes the Nx target `generate-openapi-spec`. Each tool runs exactly
+# `nx run <service>:generate-openapi-spec` from the repository root and nothing else: no parameter, so no other target,
+# flag or chained command can go through it. The Gradle call inside the target (and the `assemble` it depends on for
+# agentos-service) is part of the generation; it is not a permission to run Gradle or a build on its own.
+#
+# A new service exposing `generate-openapi-spec` gets its own tool here. Never replace these tools by a parameterised
+# command: PARAMETERS is substituted as raw text into a bash script.
+#
+# {{NAMESPACE_CONFIG_PATH}} is resolved for each run to the repository root of the case worktree.
+name: "OPENAPI_SPEC_GENERATION"
+integrationType: "BASH"
+description: "Regenerates the committed OpenAPI spec of one service through its Nx target generate-openapi-spec."
+parameters:
+  workingDirectory: "{{NAMESPACE_CONFIG_PATH}}"
+  defaultTimeoutSeconds: 900
+  tools:
+    - name: "agentos_service_generate_openapi_spec"
+      description: |
+        Runs `nx run agentos-service:generate-openapi-spec` from the repository root. It regenerates
+        agentos/openapi/agentos-openapi.yaml from the Kotlin controllers (springdoc). Use it only after changing an
+        AgentOS endpoint, DTO or OpenAPI annotation, then commit the regenerated spec with the change. It does not
+        regenerate the TypeScript client and runs no test. Takes no input.
+      command: "NX_TUI=false pnpm nx run agentos-service:generate-openapi-spec"
+      timeoutSeconds: 900
+    - name: "factory_service_generate_openapi_spec"
+      description: |
+        Runs `nx run factory-service:generate-openapi-spec` from the repository root. It regenerates
+        factory/factory-service/openapi/factory-openapi.yaml from the Kotlin controllers (springdoc). Use it only after
+        changing a Factory endpoint, DTO or OpenAPI annotation, then commit the regenerated spec with the change. It runs
+        no test. Takes no input.
+      command: "NX_TUI=false pnpm nx run factory-service:generate-openapi-spec"
+      timeoutSeconds: 900

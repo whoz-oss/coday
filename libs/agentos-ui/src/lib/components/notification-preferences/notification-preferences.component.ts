@@ -17,8 +17,9 @@ function definitionOf(description: string): string {
 }
 
 /**
- * The notification preferences screen: one table per category, one row per type, one column per channel.
+ * The notification preferences: one table per category, one row per type, one column per channel.
  * A category heading carries its definition on the same line ("Shared cases: cases other people share with you").
+ * Embedded in the user settings page (`UserProfileComponent`); it has no page or route of its own (#2016).
  *
  * Built from the catalog the server describes and nothing else: it names no type, no category and no channel, so a type
  * added on the server (by the service or by a plugin) appears here with its default, with no change on this side.

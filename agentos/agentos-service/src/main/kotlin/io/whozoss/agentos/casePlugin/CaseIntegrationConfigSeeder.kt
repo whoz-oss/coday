@@ -25,10 +25,12 @@ import java.util.UUID
  * An agent then names `CASE` in its `integrations`, optionally narrowing it to one tool
  * (`CASE: [ReadCase]`). Tools are named `CASE__ReadCase`, `CASE__FreeCaseStarter` (for the current user),
  * `CASE__FreeCaseStarterForUser` (for a user the caller names, ADMIN of the namespace only) and `CASE__ShareCase`
- * (gives users of the namespace access to a case), `CASE__ClearContext` and `CASE__CompactContext` (stop sending the
+ * (gives users of the namespace, or guests after a confirmation, access to a case), `CASE__ClearContext` and `CASE__CompactContext` (stop sending the
  * earlier turns of the current case to the LLM, the second one replacing them by a summary) and `CASE__CurrentCase`
- * (gives the ids of the current case and of its namespace).
- * Together, seven tools.
+ * (gives the ids of the current case and of its namespace), `CASE__GetCase` (gives the card of a case from its
+ * reference `agentos://case/<uuid>`), `CASE__ListCases` and `CASE__SearchCases` (list the past
+ * cases of the user in the namespace, and search their messages, to find a conversation without knowing its id).
+ * Together, ten tools.
  *
  * ## Parameters
  *
@@ -136,10 +138,11 @@ class CaseIntegrationConfigSeeder(
         const val DEFAULT_CONFIG_NAME = "CASE"
 
         private const val DEFAULT_DESCRIPTION =
-            "Lets an agent read the transcript of another case (ReadCase), start a new case with another " +
-                "agent (FreeCaseStarter) and share a case with other members of the namespace (ShareCase). It can also clear " +
-                "(ClearContext) or compact (CompactContext) the context of its own case, and get the ids of the current case and " +
-                "namespace (CurrentCase). " +
+            "Lets an agent read a bounded passage of another case (ReadCase), start a new case with another " +
+                "agent (FreeCaseStarter) and share a case with other members of the namespace, or with guests after the user confirms a warning (ShareCase). It can also clear " +
+                "(ClearContext) or compact (CompactContext) the context of its own case, get the ids of the current case and " +
+                "namespace (CurrentCase), get a case from its reference agentos://case/<uuid> (GetCase), and list (ListCases) and search (SearchCases) the past cases of the user in the " +
+                "namespace. " +
                 "Created automatically from agentos.case-plugin.enabled-by-default; " +
                 "override it for a namespace with a configuration of the same name."
     }

@@ -59,6 +59,7 @@ import io.whozoss.factory.workflow.domain.WorkflowEvidenceItem
 import io.whozoss.factory.workflow.domain.WorkflowInstanceRecord
 import io.whozoss.factory.workflow.domain.WorkflowStepDefinition
 import io.whozoss.factory.workflow.domain.WorkflowStepResponsibility
+import io.whozoss.factory.workflow.domain.resolveCheckpoint
 import io.whozoss.factory.workflow.persistence.EvidenceAppendResult
 import io.whozoss.factory.workflow.persistence.HumanInteractionRepository
 import io.whozoss.factory.workflow.persistence.WorkflowEvidenceRepository
@@ -415,10 +416,11 @@ class CapabilityExecutionService(
         repoRoot: Path,
     ): CapabilityExecution {
         val instance = workflowRepository.findInstance(scope, namespaceId, workflowId)
+        val effectiveStep = resolveDynamicCodeVerificationStep(scope, namespaceId, workflowId, step)
         val parentRunId = parentRunIdOf(instance)
         // The CI check only reads `.git` files and calls GitHub: it never writes the worktree, so it must not take
         // the exclusive occupancy (a writer holding it would otherwise fail every poll).
-        val readOnlyCiCheck = step.responsibility.name == GITHUB_PR_CHECKS
+        val readOnlyCiCheck = effectiveStep.responsibility.name == GITHUB_PR_CHECKS
         val occupancyService = if (!readOnlyCiCheck && (parentRunId != null || hasAdoptedStandaloneWorkspace(scope, instance))) {
             worktreeExecutionOccupancyService
                 ?: error("Worktree execution occupancy service is required for parent Run code fragments")
@@ -474,7 +476,6 @@ class CapabilityExecutionService(
         }
 
         val modifiedFiles = acceptedFrontendModifiedFiles(scope, namespaceId, workflowId, step)
-        val effectiveStep = resolveDynamicCodeVerificationStep(scope, namespaceId, workflowId, step)
         val outcome = resolver.resolve(
             step = effectiveStep,
             repoRoot = repoRoot,
@@ -483,6 +484,7 @@ class CapabilityExecutionService(
             modifiedFiles = modifiedFiles,
             trustedTicket = trustedWorkflowTicket(scope, namespaceId, workflowId),
             tenantScope = scope,
+            ciContext = if (readOnlyCiCheck) io.whozoss.factory.ci.PullRequestChecksContext(namespaceId, instance?.rootCaseId, resolveExternalUserId(scope, instance), scope.organizationId, scope.workstreamId) else null,
         )
         val execution = when (outcome) {
             is CapabilityOutcome.CodeExecuted -> newTransaction { recordCode(scope, namespaceId, workflowId, step, outcome) }
@@ -518,6 +520,10 @@ class CapabilityExecutionService(
      * The resolved verification name is still strictly validated against the
      * target repository's `factory/verification.json` whitelist by [CapabilityResolver].
      */
+    /** The verification name actually dispatched after fragment input overrides. */
+    fun effectiveCodeVerificationName(scope: TenantScope, namespaceId: String, workflowId: String, step: WorkflowStepDefinition): String? =
+        resolveDynamicCodeVerificationStep(scope, namespaceId, workflowId, step).responsibility.name
+
     private fun resolveDynamicCodeVerificationStep(
         scope: TenantScope,
         namespaceId: String,
@@ -1446,6 +1452,7 @@ class CapabilityExecutionService(
         outcome: CapabilityOutcome.HumanCheckpointRequired,
     ): CapabilityExecution {
         val interactionId = UUID.randomUUID().toString()
+        val submission = checkpointSubmission(scope, namespaceId, workflowId, step)
         interactionRepository.insert(
             scope,
             HumanInteractionRecord(
@@ -1456,15 +1463,13 @@ class CapabilityExecutionService(
                 interactionType = "checkpoint",
                 status = "waiting",
                 revision = 1,
-                payload = linkedMapOf(
+                payload = linkedMapOf<String, Any?>(
                     "stepId" to step.id,
                     "executionId" to currentExecution(scope, namespaceId, workflowId, step.id)?.get("executionId"),
                     "role" to outcome.role,
-                    "actions" to listOf(
-                        mapOf("id" to "approve", "label" to "Approuver"),
-                        mapOf("id" to "reject", "label" to "Rejeter"),
-                    ),
-                ),
+                    // The rules are copied here so a running gate keeps the rules it opened with.
+                    "actions" to resolveCheckpoint(step.checkpoint).map { it.toJson() },
+                ).apply { if (submission.isNotEmpty()) put("submission", submission) },
             ),
         )
         interactionRepository.appendEvent(
@@ -1480,6 +1485,56 @@ class CapabilityExecutionService(
             ),
         )
         return CapabilityExecution(outcome, interactionId = interactionId)
+    }
+
+    /**
+     * What the reviewer is asked to judge: the accepted summary and markdown artifacts of each direct predecessor,
+     * plus the gate's own mission as reviewer instructions. Only what the workflow declares is used (step ids and
+     * the mission), so the result does not depend on any agent name or Git host. Bounded to [MAX_SUBMISSION_BYTES].
+     */
+    private fun checkpointSubmission(
+        scope: TenantScope,
+        namespaceId: String,
+        workflowId: String,
+        step: WorkflowStepDefinition,
+    ): Map<String, Any?> {
+        var budget = MAX_SUBMISSION_BYTES
+        fun bounded(text: String): String {
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            val kept = if (bytes.size <= budget) text else String(bytes, 0, budget, Charsets.UTF_8).trimEnd('\uFFFD')
+            budget -= kept.toByteArray(Charsets.UTF_8).size
+            return kept
+        }
+        val evidence = applicableEvidence(scope, namespaceId, workflowId)
+        val items = step.dependsOn.mapNotNull { dependency ->
+            val facts = evidence.lastOrNull {
+                it.stepId == dependency && it.kind == AGENT_RESULT_EVIDENCE_KIND && it.outcome == "pass"
+            }?.facts ?: return@mapNotNull null
+            val attemptId = (facts["attemptId"] as? String)?.takeIf { it.isNotBlank() }
+            val caseId = attemptId?.let {
+                durableAgentAttemptService.find(scope, namespaceId, workflowId, dependency, it)?.caseId
+            }
+            val outputs = facts["outputs"] as? Map<*, *> ?: facts
+            val summary = (outputs["summary"] as? String ?: facts["summary"] as? String)?.takeIf { it.isNotBlank() }
+            val artifacts = (outputs["artifacts"] as? List<*>).orEmpty().mapNotNull { raw ->
+                val artifact = raw as? Map<*, *> ?: return@mapNotNull null
+                val content = (artifact["content"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                if (artifact["encoding"] != "markdown") return@mapNotNull null
+                linkedMapOf<String, Any?>("kind" to artifact["kind"], "content" to bounded(content))
+            }
+            if (summary == null && artifacts.isEmpty()) return@mapNotNull null
+            linkedMapOf<String, Any?>("stepId" to dependency, "summary" to summary?.let(::bounded), "artifacts" to artifacts)
+                .apply {
+                    // Lets the reviewer open the agent conversation that produced this work.
+                    attemptId?.let { put("attemptId", it) }
+                    caseId?.let { put("caseId", it) }
+                }
+        }
+        val instructions = step.contract?.mission?.takeIf { it.isNotBlank() }
+        return buildMap {
+            if (items.isNotEmpty()) put("items", items)
+            instructions?.let { put("instructions", it) }
+        }
     }
 
     /**
@@ -3118,6 +3173,8 @@ class CapabilityExecutionService(
         const val AGENT_RESULT_EVIDENCE_KIND = "agent-result"
         /** Evidence kind of the deterministic GitHub PR checks step. */
         const val CI_CHECKS_EVIDENCE_KIND = "ci-checks"
+        /** Same 256 KiB bound as the worker result artifacts, shared by everything shown on a human gate. */
+        private const val MAX_SUBMISSION_BYTES = 262_144
         private const val MAX_CI_CHECKS = 100
 
         /** Failure code of an agent attempt closed by an accepted IN_PROGRESS result (not a failure: a poll). */
@@ -3189,6 +3246,7 @@ class CapabilityExecutionService(
 
         /** Resolver codes produced only while loading/validating the target manifest, before execute(). */
         private val PRE_SPAWN_CODE_REFUSALS = setOf(
+            CODE_WORKSPACE_NOT_MOUNTED,
             VERIFICATION_MANIFEST_MISSING,
             VERIFICATION_MANIFEST_INVALID,
             VERIFICATION_NOT_DECLARED,

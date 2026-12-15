@@ -8,6 +8,7 @@ import {
   inject,
   input,
   output,
+  signal,
   viewChild,
 } from '@angular/core'
 import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
@@ -15,6 +16,7 @@ import { IconButtonComponent } from '@whoz-oss/design-system'
 import { getFileIcon } from '../../services/exchange-content.utils'
 import { ExchangeFileRef } from '../../services/exchange-state.service'
 import { FileChipComponent } from '../file-chip/file-chip.component'
+import { ImageLightboxComponent } from '../image-lightbox/image-lightbox.component'
 import { isImageFile, kindLabel, middleTruncate, PendingAttachment } from './composer-attachments.utils'
 
 /**
@@ -22,7 +24,8 @@ import { isImageFile, kindLabel, middleTruncate, PendingAttachment } from './com
  * message (ChatGPT-style): one chip per attachment (kind icon, middle-truncated name,
  * extension label, remove button), a per-chip error line, the attachment-limit message,
  * and the always-rendered hidden file input the host's "+" button opens via [openPicker].
- * Image attachments (e.g. pasted screenshots) show a small thumbnail instead of the kind icon.
+ * Image attachments (e.g. pasted screenshots) show a small thumbnail instead of the kind icon; it opens the image
+ * full size in an <agentos-image-lightbox> (one at a time).
  *
  * Exchange files picked in the file drawer ([references]) get the same chips (<agentos-file-chip>, removable), ahead
  * of the staged uploads: they
@@ -30,7 +33,7 @@ import { isImageFile, kindLabel, middleTruncate, PendingAttachment } from './com
  */
 @Component({
   selector: 'agentos-composer-attachments',
-  imports: [IconButtonComponent, FileChipComponent],
+  imports: [IconButtonComponent, FileChipComponent, ImageLightboxComponent],
   templateUrl: './composer-attachments.component.html',
   styleUrl: './composer-attachments.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -78,6 +81,21 @@ export class ComposerAttachmentsComponent {
     return new Map(this.previewUrls)
   })
 
+  /** Id of the image attachment shown full size, if any. */
+  protected readonly openedId = signal<string | null>(null)
+
+  /**
+   * The image shown full size, with the object URL already created for its thumbnail. Turns null as soon as the
+   * attachment leaves the list (its URL is revoked in [previews]), which closes the lightbox.
+   */
+  protected readonly openedImage = computed(() => {
+    const id = this.openedId()
+    if (!id) return null
+    const attachment = this.attachments().find((a) => a.id === id)
+    const url = attachment ? this.previews().get(attachment.id) : undefined
+    return attachment && url ? { url, name: attachment.file.name } : null
+  })
+
   constructor() {
     // Keeps [previews] evaluated even when the template stops reading it (no chip left), so
     // the object URLs of removed attachments are revoked right away.
@@ -93,6 +111,14 @@ export class ComposerAttachmentsComponent {
   /** Thumbnail shown in place of the icon, except while the upload spinner is displayed. */
   protected thumbnail(attachment: PendingAttachment): string | undefined {
     return attachment.status === 'uploading' ? undefined : this.previews().get(attachment.id)
+  }
+
+  protected openImage(attachment: PendingAttachment): void {
+    this.openedId.set(attachment.id)
+  }
+
+  protected closeImage(): void {
+    this.openedId.set(null)
   }
 
   protected readonly kindLabel = kindLabel

@@ -53,7 +53,7 @@ class UserSessionContextResolver(
             }.getOrElse { e ->
                 logger.warn(e) {
                     "[UserSessionContextResolver] UserContextProvider threw unexpectedly" +
-                        " for user='$userExternalId' namespace=$namespaceId" +
+                        " for namespace=$namespaceId" +
                         " — treating as transient failure"
                 }
                 UserContextResult.TransientFailure(e.message ?: "Unexpected exception")

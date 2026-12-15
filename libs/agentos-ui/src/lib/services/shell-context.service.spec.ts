@@ -86,6 +86,18 @@ describe('backTarget', () => {
   })
 })
 
+describe('nameOf', () => {
+  it('is null until the namespace name is remembered', () => {
+    const { service } = setup()
+
+    expect(service.nameOf('a')).toBeNull()
+    service.rememberNamespaceNames([{ id: 'a', name: 'Alpha' }])
+
+    expect(service.nameOf('a')).toBe('Alpha')
+    expect(service.nameOf('b')).toBeNull()
+  })
+})
+
 describe('workQueryParams', () => {
   it('restores the open case only for its own namespace', () => {
     const { service } = setup()

@@ -21,6 +21,7 @@ import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.web.AuthenticatedUser
 import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.ControllerRequestInput
+import io.whozoss.factory.workflow.domain.HumanWaitsResponseDto
 import io.whozoss.factory.workflow.domain.WorkflowActionsResponseDto
 import io.whozoss.factory.workflow.domain.WorkflowErrorCodes
 import io.whozoss.factory.workflow.domain.WorkflowIdentifiers
@@ -34,6 +35,7 @@ import io.whozoss.factory.workflow.service.RelaunchWorkflowRunService
 import io.whozoss.factory.workflow.service.SessionRunService
 import io.whozoss.factory.workflow.service.SessionRunSubmissionService
 import io.whozoss.factory.workflow.service.WorkflowHttpResult
+import io.whozoss.factory.workflow.service.HumanWaitProjectionService
 import io.whozoss.factory.workflow.service.WorkflowService
 import io.whozoss.factory.workstream.WorkstreamService
 import io.whozoss.factory.workstream.domain.WorkstreamStatus
@@ -99,6 +101,7 @@ class WorkflowController(
      * otherwise.
      */
     private val bridgeCancellationService: BridgeCancellationService? = null,
+    private val humanWaitProjectionService: HumanWaitProjectionService? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -1084,6 +1087,7 @@ class WorkflowController(
         @PathVariable workflowId: String,
         @RequestParam(name = "namespaceId", required = false) namespaceId: String?,
         @RequestParam(name = "scope", required = false) scope: String?,
+        @RequestParam(name = "includeCaseCosts", required = false) includeCaseCosts: Boolean?,
         @Parameter(hidden = true) user: AuthenticatedUser,
     ): WorkflowDataEnvelope<Map<String, Any?>> {
         val caller = resolveWorkflowCaller(user, namespaceId, workstreamService = workstreamService)
@@ -1091,7 +1095,9 @@ class WorkflowController(
         if (resolvedScope !in setOf("self", "descendants")) {
             throw workflowException("INVALID_METRICS_SCOPE", "scope must be self or descendants.")
         }
-        return WorkflowDataEnvelope(service.metrics(caller.scope, caller.namespaceId, workflowId, resolvedScope, caller.actorId))
+        return WorkflowDataEnvelope(
+            service.metrics(caller.scope, caller.namespaceId, workflowId, resolvedScope, caller.actorId, includeCaseCosts == true),
+        )
     }
 
     // ----- evidence ------------------------------------------------------
@@ -1136,6 +1142,25 @@ class WorkflowController(
     ): WorkflowDataEnvelope<List<Map<String, Any?>>> {
         val caller = resolveWorkflowCaller(user, namespaceId, workstreamService = workstreamService)
         return WorkflowDataEnvelope(service.listAgentQuestions(caller.scope, caller.namespaceId, workflowId))
+    }
+
+    @GetMapping(path = ["/{workflowId}/human-waits"], produces = [MediaType.APPLICATION_JSON_VALUE])
+    @Operation(summary = "List the human-answer waits (AgentOS queryUser questions and their answers) of a workflow, for timeline observability.")
+    @ApiResponse(responseCode = "200", description = "OK")
+    @ApiResponse(
+        responseCode = "503",
+        description = "HUMAN_WAITS_UNAVAILABLE: AgentOS case history could not be read",
+        content = [Content(schema = Schema(implementation = ErrorResponse::class))],
+    )
+    fun listHumanWaits(
+        @PathVariable workflowId: String,
+        @RequestParam(name = "namespaceId", required = false) namespaceId: String?,
+        @Parameter(hidden = true) user: AuthenticatedUser,
+    ): WorkflowDataEnvelope<HumanWaitsResponseDto> {
+        val caller = resolveWorkflowCaller(user, namespaceId, workstreamService = workstreamService)
+        val projection = humanWaitProjectionService
+            ?: throw workflowException(WorkflowErrorCodes.HUMAN_WAITS_UNAVAILABLE, "The human-wait projection is unavailable.")
+        return WorkflowDataEnvelope(projection.listHumanWaits(caller.scope, caller.namespaceId, workflowId, caller.actorId))
     }
 
     @PostMapping(path = ["/{workflowId}/agent-questions/{questionEventId}/answer"], produces = [MediaType.APPLICATION_JSON_VALUE])

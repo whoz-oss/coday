@@ -36,7 +36,9 @@ export interface AgentosSpecInput extends CommonInput {
   expressPort: number
   /**
    * Port of the managed Factory. When set (and the managed Factory is not disabled), AgentOS learns where the
-   * Factory is through `FACTORY_URL`, which integrations reference as the `{{FACTORY_URL}}` token.
+   * Factory is through `FACTORY_URL`, which integrations reference as the `{{FACTORY_URL}}` token: the Express
+   * port in the `unmanaged` profile (its /api/factory proxy adds the caller identity the `auth` Factory requires),
+   * this port in the `managed` profile.
    */
   factoryPort?: number
   /** Bootstrap admin (unmanaged profile). */
@@ -68,8 +70,12 @@ export function buildAgentosSpec(input: AgentosSpecInput): ServiceSpec {
   }
   // The Factory URL AgentOS resolves `{{FACTORY_URL}}` to (agentos.integrations.environment-tokens). An explicit
   // value wins (external Factory, reverse proxy); none is invented when the managed Factory is left out.
+  // Unmanaged profile: the managed Factory runs in `auth` mode and only Express adds the caller identity
+  // (X-External-User-Id, the wizard email) on its /api/factory proxy, so AgentOS goes through Express.
+  // Managed profile: the Factory runs in `local` mode (identity headers ignored): AgentOS calls it directly.
   if (!baseEnv.FACTORY_URL && input.factoryPort && !isManagedFactoryDisabled(baseEnv)) {
-    env.FACTORY_URL = `http://${LOOPBACK}:${input.factoryPort}`
+    const factoryUrlPort = profile === 'unmanaged' ? expressPort : input.factoryPort
+    env.FACTORY_URL = `http://${LOOPBACK}:${factoryUrlPort}`
   }
   const args = ['-jar', agentosJarPath(configDir, input.version), `--server.port=${port}`]
 

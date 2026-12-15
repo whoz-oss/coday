@@ -84,11 +84,11 @@ describe('default model', () => {
 })
 
 describe('transcription model', () => {
-  it('is whisper-1 for OpenAI, openai/whisper-1 for Requesty, and absent for Anthropic', () => {
+  it('is whisper-1 for OpenAI, the EU-hosted Whisper for Requesty, and absent for Anthropic', () => {
     expect(MODEL_CATALOGUE.openai.transcription).toMatchObject({ alias: 'WHISPER', apiModelName: 'whisper-1' })
     expect(MODEL_CATALOGUE.requesty.transcription).toMatchObject({
       alias: 'WHISPER',
-      apiModelName: 'openai/whisper-1',
+      apiModelName: 'scaleway/whisper-large-v3',
     })
     expect(MODEL_CATALOGUE.anthropic.transcription).toBeUndefined()
   })

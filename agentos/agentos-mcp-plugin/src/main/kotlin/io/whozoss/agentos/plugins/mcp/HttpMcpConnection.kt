@@ -91,6 +91,7 @@ class HttpMcpConnection(
 
         client = McpClient
             .sync(transport)
+            .jsonSchemaValidator(McpJsonMapperFactory.schemaValidator)
             .requestTimeout(Duration.ofSeconds(clientTimeout))
             .build()
 

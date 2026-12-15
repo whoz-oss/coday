@@ -36,6 +36,8 @@ Posting a `HUMAN` message requires Case READ (a direct ADMIN or MEMBER relation 
 
 A case can be shared with a user who holds no role on its namespace (`POST /api/cases/{caseId}/guests`, after an explicit acknowledgement of the namespace risk). That user is a *guest*: computed, not stored (no relation on the namespace, and not a super-admin; `MemberItem.guest`). A guest is always a case MEMBER, never ADMIN, so they never hold Case WRITE: they can read the conversation and the case files and post `HUMAN` messages, but cannot start an agent turn, answer an agent question, re-run, rewind, upload, or ask a side question (`/btw`, refused with 403). Namespace files stay out of reach (Namespace READ is required). Anything the agents took from the namespace files and wrote into the conversation or the case files is visible to a guest: this is the risk the invitation warns about.
 
+An agent can invite a guest with the `ShareCase` tool of the `CASE` integration. The tool shares nothing at first: it suspends the run on a question to the requesting user, written by the server, that names the case and the guest and states the same risk. Only that user's "Share with guest" answer, followed by the agent's identical call (within 30 minutes and before the user's next message), grants the MEMBER role.
+
 ## Compatibility limits
 
 Collaboration is request/SSE opt-in rather than a persistent case-wide flag. A legacy client can still explicitly use its historical auto-agent path on the same case. Multi-server cross-process SSE distribution is not added; the existing runtime/event architecture remains process-local. Agent invocation does not expand `/prompt` aliases in explicit AGENT mode; use the legacy path for prompt workflows.

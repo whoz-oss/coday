@@ -8,8 +8,33 @@
 // native <button> element in the DOM and is matched by the global stylesheet rule
 // we add in styles.scss (see apps/client/src/styles.scss).
 //
+@use '../../../styles/interactive' as i;
+
 // Local styles (scoped to this component's own host element):
 :host {
   display: inline-flex;
   align-items: center;
+}
+
+// `inline` appearance: same tile as the ds.action-btn row actions (star, stop, delete).
+// Size and icon size can be set by the consumer through --ds-kebab-size / --ds-kebab-icon-size.
+.ds-kebab__inline {
+  @include i.action-btn(var(--ds-kebab-size, 24px));
+
+  .mat-icon {
+    width: var(--ds-kebab-icon-size, 16px);
+    height: var(--ds-kebab-icon-size, 16px);
+    font-size: var(--ds-kebab-icon-size, 16px);
+    line-height: 1;
+  }
+
+  // Pressed while the menu is open (matMenuTrigger sets aria-expanded on the button)
+  &[aria-expanded='true'] {
+    color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  }
+
+  &:focus-visible {
+    @include i.focus-ring;
+  }
 }

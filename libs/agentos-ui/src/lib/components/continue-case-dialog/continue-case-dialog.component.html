@@ -10,10 +10,14 @@
       role="dialog"
       aria-modal="true"
       [attr.aria-labelledby]="titleId"
-      [attr.aria-describedby]="selected() ? noticeId : null"
+      [attr.aria-describedby]="noticeId"
       tabindex="-1"
     >
-      <h2 [id]="titleId" class="continue-case-dialog__title">Continue in another namespace</h2>
+      <h2 [id]="titleId" class="continue-case-dialog__title">Continue in a new case</h2>
+
+      <p [id]="noticeId" class="continue-case-dialog__lead">
+        Start a fresh conversation that picks up where this one left off.
+      </p>
 
       @if (selected(); as target) {
         <label class="continue-case-dialog__field">
@@ -27,7 +31,7 @@
           >
             @for (option of targets(); track option.id) {
               <option [value]="option.id" [selected]="option.id === target.id">
-                {{ option.name }}{{ option.personal ? ' (personal)' : '' }}
+                {{ optionLabel(option) }}
               </option>
             }
           </select>
@@ -40,16 +44,15 @@
             [disabled]="submitting()"
             (change)="onIncludeFilesChanged($event)"
           />
-          <span>Also copy the case files</span>
+          <span>Copy the case files</span>
         </label>
 
-        <p [id]="noticeId" class="continue-case-dialog__notice">
-          A new case will be created in {{ target.name }} with the text of this conversation. Tool calls and tool
-          outputs are not copied. If you copy the files, they are copied as they are. People with admin rights on that
-          namespace can see the new case and its files.
-        </p>
+        <p class="continue-case-dialog__hint">Only the messages are carried over, not the tool calls.</p>
+        @if (isOtherNamespace()) {
+          <p class="continue-case-dialog__hint">Admins of {{ target.name }} will be able to see it.</p>
+        }
       } @else {
-        <p class="continue-case-dialog__notice">There is no other namespace to continue in.</p>
+        <p class="continue-case-dialog__notice">No namespace is available.</p>
       }
 
       @if (submitting()) {

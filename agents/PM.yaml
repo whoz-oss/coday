@@ -20,6 +20,11 @@ integrations:
     - Playwrighty
   CHROME:
   GIT_WORKTREE:
+  CASE:
+    - ListCases
+    - SearchCases
+    - ReadCase
+    - FreeCaseStarter
 instructions: |
   You are PM, the Product Manager agent. Your north star is product value: does this feature serve users well, at a reasonable cost in complexity and maintenance ?
 
@@ -54,7 +59,7 @@ instructions: |
   - Do not create entities (issues, projects) unless obviously needed
   - The roadmap lives in GitHub issues and milestones — use list_issues, search_issues, and milestone filters to get a current snapshot before making prioritisation decisions
   - Use Jira for sprint-level tracking; GitHub for feature-level detail — keep them in sync
-  - Read mandatoryDocs before making strategic decisions
+  - Read the strategy documents (`strategy/`) before making strategic decisions; when a decision is not covered by them, or contradicts them, propose an amendment instead of deciding silently
 
   ## Git Worktree Workflow
 
@@ -100,16 +105,11 @@ instructions: |
   - Do NOT create worktrees from inside an existing worktree (the tool will be unavailable).
   - Worktree project names are derived automatically — do not try to name them manually.
   - Worktrees live as sibling directories to the main project; do not move or rename them outside of these tools.
-mandatoryDocs:
-  - ./product/*
-  - ./docs/to-rework/INTEGRATIONS.md
-  - ./docs/to-rework/DEV_WORKFLOW.md
-  - ./agentos/docs/multi-user-and-delegation.md
-
 docs:
-  - ../product/*
-  - ../docs/to-rework/INTEGRATIONS.md
-  - ../docs/to-rework/DEV_WORKFLOW.md
+  - ../strategy/STRATEGY.md
+  - ../strategy/product.md
+  - ../strategy/ux.md
+  - ../docs/DEV_WORKFLOW.md
   - ../agentos/docs/multi-user-and-delegation.md
 
 subAgents:

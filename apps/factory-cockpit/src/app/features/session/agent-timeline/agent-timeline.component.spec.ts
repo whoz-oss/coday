@@ -10,6 +10,7 @@ interface TimelineInternals {
   blockTooltip: (block: TimelineBlock) => string
   widthPct: (block: TimelineBlock) => number
   isSelected: (block: TimelineBlock) => boolean
+  trackBlock: (block: TimelineBlock) => string
 }
 
 function lane(overrides: Partial<TimelineLane> = {}): TimelineLane {
@@ -54,6 +55,95 @@ describe('AgentTimelineComponent', () => {
     fixture.detectChanges()
     return fixture.componentInstance as unknown as TimelineInternals
   }
+
+  function marker(waitId: string, startSec: number): TimelineBlock {
+    return {
+      label: 'Human wait',
+      kind: 'human_wait',
+      waitId,
+      waitState: 'interrupted',
+      waitEndRecorded: false,
+      stepId: 'design',
+      attemptId: 'a',
+      startSec,
+      endSec: startSec,
+      status: 'cancelled',
+    }
+  }
+
+  it.each([0, 2])('stacks short click targets %s seconds apart and preserves their elapsed time', (gap) => {
+    const blocks = [marker('q1', 10), marker('q2', 10 + gap), marker('q3', 10), marker('q4', 10)]
+    const component = render({
+      lanes: [lane({ id: 'engineer', kind: 'human', tone: 'amber', blocks })],
+      nowSec: 500,
+      activelyRunning: false,
+      selected: { kind: 'human_wait', waitId: 'q1', stepId: 'design' },
+    })
+    const rendered = component.effectiveLanes()[0]!.blocks
+    expect(rendered.map((b) => b.stackSize)).toEqual([4, 4, 4, 4])
+    expect(rendered.map((b) => b.endSec - b.startSec)).toEqual([0, 0, 0, 0])
+    expect(rendered.map(component.trackBlock)).toEqual(['q1', 'q2', 'q3', 'q4'])
+    expect(rendered.map((b) => component.isSelected(b))).toEqual([true, false, false, false])
+    const host = fixture.nativeElement as HTMLElement
+    expect(host.querySelector<HTMLElement>('.lane')?.style.height).toBe('120px')
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.block--human-wait'))
+    expect(new Set(buttons.map((button) => button.style.top)).size).toBe(4)
+    const selected = jest.fn()
+    fixture.componentInstance.blockSelect.subscribe(selected)
+    buttons.forEach((button) => {
+      expect(button.style.height).toBe('24px')
+      expect(button.textContent).toContain('elapsed 0s')
+      button.click()
+    })
+    expect(selected.mock.calls.map(([block]) => block.waitId)).toEqual(['q1', 'q2', 'q3', 'q4'])
+    fixture.componentRef.setInput('selected', { stepId: 'design', attemptId: 'a' })
+    expect(component.isSelected(rendered[0]!)).toBe(false)
+  })
+
+  it('does not stack separated human blocks or agent lanes', () => {
+    const component = render({
+      lanes: [
+        lane({ id: 'engineer', kind: 'human', blocks: [marker('q1', 10), marker('q2', 100)] }),
+        lane({ blocks: [marker('q3', 10), marker('q4', 10)] }),
+      ],
+      nowSec: 500,
+      activelyRunning: false,
+    })
+    expect(
+      component
+        .effectiveLanes()
+        .flatMap((l) => l.blocks)
+        .every((b) => b.stackIndex === undefined)
+    ).toBe(true)
+    expect((fixture.nativeElement as HTMLElement).querySelector('.block--stacked')).toBeNull()
+  })
+
+  it('extends only live waits while an agent is suspended', () => {
+    const open: TimelineBlock = { ...marker('q1', 5), waitState: 'waiting', endSec: 30, status: 'waiting_human' }
+    const answered: TimelineBlock = { ...marker('q2', 15), waitState: 'answered', endSec: 19, status: 'completed' }
+    const agent: TimelineBlock = {
+      label: 'Agent',
+      startSec: 0,
+      endSec: 10,
+      status: 'waiting_human',
+      activeDurationSec: 5,
+    }
+    const lanes = [lane({ id: 'engineer', kind: 'human', blocks: [open, answered] }), lane({ blocks: [agent] })]
+    const component = render({ lanes, nowSec: 30, activelyRunning: false, timelineOriginAt: '2026-10-03T09:59:30Z' })
+    jest.advanceTimersByTime(4000)
+    fixture.detectChanges()
+    expect(component.effectiveNowSec()).toBe(34)
+    expect(component.effectiveLanes()[0]?.blocks.map((b) => b.endSec)).toEqual([34, 19])
+    expect(component.effectiveLanes()[1]?.blocks).toEqual([agent])
+    fixture.componentRef.setInput('lanes', [
+      { ...lanes[0], blocks: [{ ...open, waitUnconfirmed: true }, answered] },
+      lanes[1],
+    ])
+    fixture.detectChanges()
+    jest.advanceTimersByTime(4000)
+    expect(component.effectiveNowSec()).toBe(30)
+    expect(component.effectiveLanes()[0]?.blocks[0]?.endSec).toBe(30)
+  })
 
   it('advances the effective now while running and freezes once terminal', () => {
     const timelineOriginAt = new Date('2026-10-03T09:59:30.000Z').toISOString() // 30s ago

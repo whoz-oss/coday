@@ -4,8 +4,10 @@ import {
   extractAllowedActions,
   extractAttempts,
   extractBlockers,
+  extractHumanWaits,
   extractInteractions,
   extractRealCost,
+  extractCaseCosts,
   filterEventsForSelection,
   mapProjectionToFactoryRun,
   mapSnapshotToRelaunchContext,
@@ -21,6 +23,13 @@ import {
 } from './mappers'
 
 const startedAt = '2026-09-30T16:00:00.000Z'
+
+/** Browser-local HH:mm:ss of an instant, via Date getters: stable whatever timezone the runner uses. */
+function localClock(iso: string): string {
+  const date = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
 
 function isoOffset(seconds: number): string {
   return new Date(Date.parse(startedAt) + seconds * 1000).toISOString()
@@ -91,6 +100,87 @@ const snapshotWithControllerRequest = {
 }
 
 describe('mappers', () => {
+  describe('human wait projection', () => {
+    const createdAt = '2027-02-01T10:00:00Z'
+    const startedAt = '2027-02-01T10:00:01Z'
+    const fetchedAt = '2027-02-01T10:00:04Z'
+    const wait = {
+      questionEventId: 'q',
+      caseId: 'case',
+      attemptId: 'a',
+      attemptNumber: 1,
+      stepId: 'design',
+      agentName: 'Architect',
+      questionType: 'FREE_TEXT',
+      question: 'Choose',
+      startedAt,
+      state: 'waiting' as const,
+    }
+    const findWait = (lanes: ReturnType<typeof mapProjectionToLanes>) =>
+      lanes.find((lane) => lane.id === 'engineer')?.blocks.find((block) => block.waitId === 'q')
+
+    it('accepts the envelope and drops invalid questions and unreadable case entries', () => {
+      expect(
+        extractHumanWaits({
+          data: {
+            waits: [wait, { ...wait, startedAt: 'bad' }, { ...wait, state: '?' }],
+            unreadableCaseIds: ['hidden', null],
+          },
+        })
+      ).toEqual({ waits: [wait], unreadableCaseIds: ['hidden'] })
+      expect(extractHumanWaits({ waits: [wait] })).toEqual({ waits: [wait], unreadableCaseIds: [] })
+    })
+
+    it('projects answered and interrupted waits using only recorded business times', () => {
+      const snapshot = { createdAt, projection: { steps: [] } }
+      const answered = mapProjectionToLanes(
+        snapshot,
+        undefined,
+        undefined,
+        [],
+        [{ ...wait, state: 'answered', endedAt: fetchedAt }]
+      )
+      expect(findWait(answered)).toMatchObject({ kind: 'human_wait', startSec: 1, endSec: 4, status: 'completed' })
+      expect(findWait(answered)?.stackIndex).toBeUndefined()
+      expect(answered[0]?.request).toEqual(mapProjectionToLanes(snapshot)[0]?.request)
+      expect(mapProjectionToLanes(snapshot, undefined, undefined, [], [])).toEqual(mapProjectionToLanes(snapshot))
+      expect(
+        findWait(mapProjectionToLanes(snapshot, undefined, undefined, [], [{ ...wait, state: 'interrupted' }]))
+      ).toMatchObject({ startSec: 1, endSec: 1, status: 'cancelled' })
+    })
+
+    it('advances a confirmed wait without changing run counters and freezes stale or terminal waits', () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-02-01T10:00:15Z'))
+      try {
+        const session = (status: string, stale = false) =>
+          mapProjectionToSessionDetail(
+            { createdAt, projection: { status, steps: [] } },
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            { waits: [wait], fetchedAt, unreadableCaseIds: [] },
+            stale
+          )
+        const live = session('waiting_human')
+        expect(live).toMatchObject({ nowSec: 15, activelyRunning: false, durationSec: 0 })
+        expect(findWait(live.lanes)).toMatchObject({ endSec: 15 })
+        expect(live.phaseByWaitId?.get('q')).toMatchObject({ agentName: 'Architect', stepId: 'design', caseId: 'case' })
+        for (const frozen of [session('waiting_human', true), session('completed')]) {
+          expect(frozen.nowSec).toBe(4)
+          expect(findWait(frozen.lanes)).toMatchObject({ endSec: 4, waitUnconfirmed: true })
+          expect(frozen.phaseByWaitId?.get('q')?.durationSec).toBe(3)
+        }
+      } finally {
+        now.mockRestore()
+      }
+    })
+  })
+
   describe('classification', () => {
     it('prefers the explicit lane then the responsibility kind', () => {
       expect(classifyActorKind({ lane: 'code', responsibility: { kind: 'agent' } })).toBe('code')
@@ -305,6 +395,16 @@ describe('mappers', () => {
     it('does not inject a user request segment when there is no controllerRequest', () => {
       const run = mapProjectionToRunSummary(snapshot)
       expect(run.phases.map((p) => p.key)).toEqual(['request', 'plan', 'build'])
+    })
+  })
+
+  it('maps absent, unavailable, empty and partial case-cost payloads', () => {
+    expect(extractCaseCosts({})).toBeUndefined()
+    expect(extractCaseCosts({ caseCosts: null })).toBeNull()
+    expect(extractCaseCosts({ caseCosts: [] })).toBeNull()
+    expect(extractCaseCosts({ caseCosts: {} })).toEqual({})
+    expect(extractCaseCosts({ caseCosts: { a: { cost: 0, unknownCostCount: 1 } } })).toEqual({
+      a: { cost: 0, unknownCostCount: 1, totalTokens: null },
     })
   })
 
@@ -981,6 +1081,48 @@ describe('mappers', () => {
       expect(extractInteractions({ data: [{ interactionId: 'b' }] }).map((i) => i.interactionId)).toEqual(['b'])
     })
 
+    it('reads the submission of the real API shape: top-level, no payload', () => {
+      const [gate] = extractInteractions({
+        items: [
+          {
+            interactionId: 'g-1',
+            workflowId: 'wf-1',
+            stepId: 'human-plan-review',
+            interactionType: 'checkpoint',
+            status: 'waiting',
+            revision: 1,
+            actions: [{ id: 'approve', label: 'Approve', comment: 'optional' }],
+            prompt: null,
+            submission: {
+              instructions: 'Review the plan.',
+              items: [
+                {
+                  stepId: 'architect-plan',
+                  attemptId: 'attempt-1',
+                  caseId: 'case-1',
+                  summary: 'Plan: https://example.com/plan',
+                  artifacts: [{ kind: 'notes', content: 'Details' }],
+                },
+              ],
+            },
+          },
+        ],
+      })
+
+      expect(gate?.submission).toEqual({
+        instructions: 'Review the plan.',
+        items: [
+          {
+            stepId: 'architect-plan',
+            attemptId: 'attempt-1',
+            caseId: 'case-1',
+            summary: 'Plan: https://example.com/plan',
+            artifacts: [{ kind: 'notes', content: 'Details' }],
+          },
+        ],
+      })
+    })
+
     it('degrades gracefully on empty and malformed payloads', () => {
       expect(extractInteractions(undefined)).toEqual([])
       expect(extractInteractions(null)).toEqual([])
@@ -1496,7 +1638,7 @@ describe('mappers', () => {
 
       const interactionEvents = session.events.filter((event) => event.text.includes('Approve the deploy?'))
       expect(interactionEvents).toHaveLength(1)
-      expect(interactionEvents[0]).toMatchObject({ time: '16:00:00', type: 'agent_message' })
+      expect(interactionEvents[0]).toMatchObject({ time: localClock(startedAt), type: 'agent_message' })
       expect(interactionEvents[0]?.text).toContain('Human validation')
       // The interaction event is additive: the projection step events survive.
       expect(session.events.some((event) => event.type === 'phase_start')).toBe(true)
@@ -2048,8 +2190,8 @@ describe('mappers', () => {
 
     it('returns all events when no stepId is provided (global view)', () => {
       const allEvents = [
-        { time: '16:00:00', type: 'tool_call' as const, text: 'plan.md' },
-        { time: '16:00:01', type: 'tool_call' as const, text: 'npm test' },
+        { time: localClock(startedAt), type: 'tool_call' as const, text: 'plan.md' },
+        { time: localClock(isoOffset(1)), type: 'tool_call' as const, text: 'npm test' },
       ]
       const result = filterEventsForSelection(allEvents, evidenceItems, [], [], undefined, undefined)
       expect(result).toBe(allEvents)

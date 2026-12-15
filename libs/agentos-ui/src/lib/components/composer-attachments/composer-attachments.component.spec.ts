@@ -179,6 +179,87 @@ describe('ComposerAttachmentsComponent — image thumbnails', () => {
     expect(host.querySelector('.composer-attachments__thumbnail')).toBeNull()
     expect(host.querySelector('.composer-attachments__icon')?.textContent).toContain('progress_activity')
   })
+
+  describe('full size', () => {
+    const hostOf = (ref: ComponentRef<ComposerAttachmentsComponent>) => ref.location.nativeElement as HTMLElement
+    const openButton = (ref: ComponentRef<ComposerAttachmentsComponent>, index = 0) =>
+      hostOf(ref).querySelectorAll<HTMLButtonElement>('.composer-attachments__thumbnail-btn')[index]!
+    const lightboxes = (ref: ComponentRef<ComposerAttachmentsComponent>) =>
+      hostOf(ref).querySelectorAll('agentos-image-lightbox')
+
+    it('opens the image full size with the object URL of the thumbnail, without creating another one', () => {
+      const ref = makeComponent([image('shot')])
+      const button = openButton(ref)
+      expect(button.getAttribute('aria-label')).toBe('Open image shot.png')
+      expect(lightboxes(ref)).toHaveLength(0)
+
+      button.click()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(lightboxes(ref)).toHaveLength(1)
+      expect(hostOf(ref).querySelector('.image-lightbox__full')?.getAttribute('src')).toBe('blob:preview-0')
+      expect(create).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not emit removed when the thumbnail is clicked', () => {
+      const ref = makeComponent([image('shot')])
+      const removed = jest.fn()
+      ref.instance.removed.subscribe(removed)
+
+      openButton(ref).click()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(removed).not.toHaveBeenCalled()
+    })
+
+    it('closes with Escape and with the backdrop', () => {
+      const ref = makeComponent([image('shot')])
+      openButton(ref).click()
+      ref.changeDetectorRef.detectChanges()
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      ref.changeDetectorRef.detectChanges()
+      expect(lightboxes(ref)).toHaveLength(0)
+
+      openButton(ref).click()
+      ref.changeDetectorRef.detectChanges()
+      hostOf(ref).querySelector<HTMLButtonElement>('.image-lightbox__backdrop')!.click()
+      ref.changeDetectorRef.detectChanges()
+      expect(lightboxes(ref)).toHaveLength(0)
+    })
+
+    it('has no open button while uploading', () => {
+      const ref = makeComponent([image('shot', 'uploading')])
+
+      expect(hostOf(ref).querySelector('.composer-attachments__thumbnail-btn')).toBeNull()
+    })
+
+    it('closes when its attachment leaves the list, and the URL is revoked', () => {
+      const ref = makeComponent([image('shot')])
+      openButton(ref).click()
+      ref.changeDetectorRef.detectChanges()
+      expect(lightboxes(ref)).toHaveLength(1)
+
+      ref.setInput('attachments', [])
+      ref.changeDetectorRef.detectChanges()
+
+      expect(lightboxes(ref)).toHaveLength(0)
+      expect(revoke).toHaveBeenCalledWith('blob:preview-0')
+    })
+
+    it('shows one image at a time', () => {
+      const ref = makeComponent([image('one'), image('two')])
+      openButton(ref, 0).click()
+      ref.changeDetectorRef.detectChanges()
+
+      // The lightbox is modal: a programmatic click stands for the opening of another image.
+      openButton(ref, 1).click()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(lightboxes(ref)).toHaveLength(1)
+      expect(hostOf(ref).querySelector('.image-lightbox__full')?.getAttribute('src')).toBe('blob:preview-1')
+    })
+  })
 })
 
 describe('ComposerAttachmentsComponent — referenced exchange files', () => {

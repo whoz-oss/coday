@@ -103,7 +103,7 @@ test('TC-012 - a writer reaches the Files page from the settings, creates a fold
   const section = page.locator('[data-track="ExchangeDrawer-namespaceSection"]')
   await expect(section).toBeVisible()
   await expect(page.locator('[data-track="ExchangeDrawer-caseSection"]')).toHaveCount(0)
-  await expect(page.locator('.exchange-drawer__header')).toHaveCount(0)
+  await expect(page.locator('.ds-side-panel__header')).toHaveCount(0)
 
   // New folder, from the section menu: it shows in the list right away.
   await page.locator('[data-track="ExchangeDrawer-namespaceMenu"]').click()

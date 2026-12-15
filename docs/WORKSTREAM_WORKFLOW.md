@@ -44,7 +44,10 @@ One developer's (or agent's) branch for one issue, within the initiative.
 - Retains Coday's standard issue-number naming convention, prefixed with `work/<slug>/`.
   No base suffix — the workstream parent determines the base.
 - On a passing PR validation, the PR is **automatically merged** into the workstream branch
-  (`automerge-to-target` in `validate.yml`). The resulting push builds the artifacts.
+  **only if it carries the `automerge` label** (opt-in). The label may be added before, during
+  or after validation: `automerge-to-target` in `validate.yml` reads it live after `merge-gate`,
+  and `automerge-on-label.yml` handles a label added after a green validation. The resulting
+  push builds the artifacts. Without the label, the PR is validated but left for a manual merge.
 
 > **Work branches are not auto-synced.** Unlike the upstream design this was adapted from,
 > Coday does not push workstream updates into active work branches automatically. Coday's
@@ -59,7 +62,8 @@ One developer's (or agent's) branch for one issue, within the initiative.
 | Workflow | Trigger | Responsibility |
 |---|---|---|
 | `workstream-sync.yml` | push to `master` | Merge `master` into every `workstream/*/master` |
-| `validate.yml` *(extended)* | PR into `master`, `hotfix/*`, `workstream/**` | Existing validation + `automerge-to-target` |
+| `validate.yml` *(extended)* | PR into `master`, `hotfix/*`, `workstream/**` | Existing validation + `automerge-to-target` (merges if labelled `automerge`) |
+| `automerge-on-label.yml` | PR labelled `automerge` into `workstream/**` | Merge if `merge-gate` is already green on the head SHA |
 | `workstream-build.yml` | push to `workstream/**` | Version, build, publish prerelease artifacts |
 
 ### Build trigger
@@ -84,9 +88,12 @@ sequenceDiagram
 
     Dev->>work: push commits
 
-    Note over work,int: validate.yml (PR work -> workstream)
+    Note over work,ws: validate.yml (PR work -> workstream)
     work->>work: validate-ts / validate-jvm / merge-gate
-    work->>ws: automerge-to-target (on success, RELEASE_PAT)
+    work->>ws: automerge-to-target (if labelled automerge, RELEASE_PAT)
+
+    Note over work,ws: automerge-on-label.yml
+    work->>ws: automerge-on-label (label added after green merge-gate, RELEASE_PAT)
 
     Note over ws,art: workstream-build.yml (push to workstream)
     ws->>art: JARs (GitHub prerelease), then npm (dist-tag) last
@@ -334,6 +341,7 @@ unavailable to it. The actual groups are:
 | Workflow | Expression | Resolves to (slug `forge`) |
 |---|---|---|
 | `validate.yml` (automerge) | `workstream-${{ github.base_ref }}` | `workstream-workstream/forge/master` |
+| `automerge-on-label.yml` | `workstream-${{ github.base_ref }}` | `workstream-workstream/forge/master` |
 | `workstream-build.yml` | `workstream-build-${{ github.ref_name }}` | `workstream-build-workstream/forge/master` |
 
 The build group is **deliberately different** from the automerge group: with the same string,
@@ -527,6 +535,24 @@ and `publishPackages(releaseGraph, versionData, distTag, dryRun, options?)`. `st
 
 ### Automerge job specifics
 
+- **Opt-in by label**: a PR is merged only if it carries the `automerge` label. There is no
+  opt-out label. Two entry points converge on the shared script
+  `.github/scripts/automerge-to-workstream.sh`, which reads the **live** labels, state and head
+  SHA (the event payload is a snapshot taken when the run started) and does nothing, successfully,
+  when the label is missing, the PR is merged, closed or draft, or the head moved since
+  validation.
+  - `automerge-to-target` (`validate.yml`) runs after `merge-gate` and covers a label added
+    before or during validation. Its job-level `if` must **not** filter on the label: the payload
+    snapshot would miss a label added during validation. The script decides.
+  - `automerge-on-label.yml` (`labeled` on `workstream/**`, only for the `automerge` label) covers a
+    label added after a green validation. It looks up the latest `merge-gate` check run on the
+    head SHA and runs the script only if it is `completed/success`; otherwise it exits green
+    without merging (a running validation merges by itself, a red or skipped one is rerun by the
+    next push or by `ready_for_review`).
+  - `labeled` is deliberately **not** a trigger of `validate.yml`: it would rerun validation and
+    create `skipped` check runs on the same SHA, which Factory counts as green and which could
+    mask a red check. `automerge-on-label.yml` defines no job named like a validation job.
+  - Removing the label after the merge was requested cancels nothing.
 - Slug comes from `github.base_ref`; cross-check it against the slug in `github.head_ref` and fail
   with a PR comment on mismatch (a `work/foo/*` PR targeting `workstream/bar/master` is a user
   error).
@@ -555,9 +581,10 @@ preserve the `<artifactId>-<version>.jar` contract consumers rely on.
 
 **Working an issue**
 1. Branch `work/<slug>/issue-XXXX-description` from the workstream branch.
-2. Open a PR targeting `workstream/<slug>/master`.
-3. On green CI, the PR is automerged into the workstream, which triggers a build of the new
-   workstream state.
+2. Open a PR targeting `workstream/<slug>/master`. Add the `automerge` label to have it merged
+   when validation is green (before, during or after validation).
+3. On green CI, a PR labelled `automerge` is merged into the workstream, which triggers a build
+   of the new workstream state. A PR without the label is validated but left for a manual merge.
 
 **Closing an initiative**
 1. Open a PR from `workstream/<slug>/master` to `master`.

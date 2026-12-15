@@ -62,24 +62,27 @@ class RootCaseWorkspaceAdoption(
                         throw TerminalWorkspaceAdoptionException("Root workspace path is invalid")
                     }
                     invariant(local.isAbsolute) { "Root workspace path must be absolute" }
+                    val mounted = Files.isDirectory(local)
                     val identity = LocalWorktreeResourceIdentityResolver().resolve(local)
-                    val canonical = local.toRealPath()
-                    val head = if (inspectGit) {
+                    val canonical = if (mounted) local.toRealPath() else local.normalize()
+                    val gitInspection = inspectGit && mounted
+                    val head = if (gitInspection) {
                         invariant(Files.exists(canonical.resolve(".git"))) { "Root workspace is not an exact Git root" }
                         invariant(Path.of(read(canonical, listOf("rev-parse", "--show-toplevel"))).toRealPath() == canonical) { "Root workspace Git root mismatch" }
                         read(canonical, listOf("rev-parse", "--verify", "HEAD")).also { invariant(SHA.matches(it)) { "Root workspace HEAD is invalid" } }
                     } else null
                     val observedBase = (raw["changes"] as? Map<*, *>)?.get("base") as? String
                     invariant(observedBase == null || SHA.matches(observedBase)) { "Root workspace baseline is invalid" }
+                    if (inspectGit && !mounted) available(observedBase != null) { "Root workspace baseline unavailable from AgentOS" }
                     val baseline = observedBase ?: head
-                    if (inspectGit && baseline != null) {
+                    if (gitInspection && baseline != null) {
                         ancestor(canonical, baseline, head!!, "Root workspace baseline does not precede HEAD")
                     }
-                    val branch = if (inspectGit) git.run(canonical, listOf("symbolic-ref", "--quiet", "--short", "HEAD"))
+                    val branch = if (gitInspection) git.run(canonical, listOf("symbolic-ref", "--quiet", "--short", "HEAD"))
                         .let { it.stdout.trim().takeIf { name -> it.exitCode == 0 && name.isNotBlank() } }
                     else (raw["branch"] as? String)?.takeIf { it.isNotBlank() }
                     // The persisted baseline is a reference point; an existing branch may have forked earlier.
-                    if (inspectGit && reserved.baseCommit != null) {
+                    if (gitInspection && reserved.baseCommit != null) {
                         sharesHistory(canonical, reserved.baseCommit, head!!, "Root workspace HEAD diverged from adopted baseline")
                     }
                     return transaction.execute {

@@ -69,6 +69,15 @@ class ProviderErrorClassifierUnitSpec : StringSpec({
         ProviderErrorClassifier.classify(response(503, "down").unwrapToProviderAiException(false)!!) shouldBe
             ProviderErrorClassification(ErrorEventCodes.PROVIDER_SERVER_ERROR, 503)
     }
+    "classifies an HTTP response at element ten but not at element eleven" {
+        val httpError: Throwable = response(400, "prompt is too long")
+        val chain = (1..8).fold(httpError) { cause, _ -> RuntimeException("wrapper", cause) }
+        val tenth = NonTransientAiException("rejected", chain)
+        val eleventh = NonTransientAiException("rejected", RuntimeException("wrapper", chain))
+
+        ProviderErrorClassifier.classify(tenth) shouldBe ProviderErrorClassification(ErrorEventCodes.CONTEXT_TOO_LARGE, 400)
+        ProviderErrorClassifier.classify(eleventh) shouldBe ProviderErrorClassification(ErrorEventCodes.PROVIDER_CLIENT_ERROR, null)
+    }
     "blocking exception messages and unknown status are classified" {
         ProviderErrorClassifier.classify(NonTransientAiException("400 - exceeds the model's maximum")) shouldBe
             ProviderErrorClassification(ErrorEventCodes.PROVIDER_CLIENT_ERROR, 400)

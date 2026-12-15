@@ -3,6 +3,7 @@ package io.whozoss.agentos.caseEvent
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -33,6 +34,7 @@ import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.declarative.AgentOsAuthentication
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.util.bufferedFrames
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -40,9 +42,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import org.springframework.security.core.Authentication
 import org.springframework.security.core.context.SecurityContextHolder
-import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -73,7 +75,20 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
         every { events } returns flow
     }
 
+    /**
+     * Controllers built by the current test. Shut down after it: an emitter never bound to a request does not
+     * fire its completion callbacks, so `emitter.complete()` alone leaves the 20 ms reconciliation loop polling
+     * the mocks for the rest of the test JVM — and logging a stack trace per tick once `clearAllMocks` ran.
+     */
+    private val controllers = mutableListOf<GlobalCaseEventSseController>()
+
+    private fun track(controller: GlobalCaseEventSseController) = controller.also { controllers += it }
+
     init {
+        afterTest {
+            controllers.forEach { it.shutdown() }
+            controllers.clear()
+        }
         // -------------------------------------------------------------------------
         // resolveVisibleActiveRuntimes — pure function, no mocks
         // -------------------------------------------------------------------------
@@ -202,7 +217,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
                     permissionService = permissionServiceGrantingNothing(),
                     caseListUpdateBroadcaster = NamespaceCaseListUpdateBroadcaster(),
                 )
-            val emitter = controller.streamMyEvents()
+            val emitter = track(controller).streamMyEvents()
 
             subA.first { it >= 1 }
             subB.first { it >= 1 }
@@ -211,8 +226,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
             (auth is AgentOsAuthentication) shouldBe true
             auth?.name shouldBe userId.toString()
 
-            // Without this, the reconciliation loop (delay=20ms) keeps calling these
-            // mocks forever in the background, long after the test returns.
+            // Closes the stream; afterTest shuts the controller down, which is what stops its loops.
             emitter.complete()
         }
 
@@ -246,7 +260,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
                     permissionService = permissionServiceGrantingNothing(),
                     caseListUpdateBroadcaster = NamespaceCaseListUpdateBroadcaster(),
                 )
-            val emitter = controller.streamMyEvents()
+            val emitter = track(controller).streamMyEvents()
 
             // Both subscribed initially.
             subA.first { it >= 1 }
@@ -262,6 +276,42 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
             emitter.complete()
         }
 
+        "shutdown stops the reconciliation loop of a stream whose emitter never completed" {
+            val userId = UUID.randomUUID()
+            val user = User(metadata = EntityMetadata(id = userId), externalId = "u1")
+            val polls = AtomicInteger(0)
+            val caseService =
+                mockk<CaseService> {
+                    every { findConcerningUser(userId) } answers {
+                        polls.incrementAndGet()
+                        emptyList()
+                    }
+                    every { getAllActiveCases() } returns emptyList()
+                }
+            val controller =
+                track(
+                    GlobalCaseEventSseController(
+                        caseService = caseService,
+                        userService = mockk { every { getCurrentUser() } returns user },
+                        caseConfig = CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE, globalEventsPollIntervalMs = 20L),
+                        activeCompanionSessionRegistry = ActiveCompanionSessionRegistry(),
+                        permissionService = permissionServiceGrantingNothing(),
+                        caseListUpdateBroadcaster = NamespaceCaseListUpdateBroadcaster(),
+                    ),
+                )
+
+            // The emitter is deliberately never completed: only the controller's shutdown can end the loop.
+            controller.streamMyEvents()
+            withTimeout(2000) { while (polls.get() < 2) delay(10) }
+
+            controller.shutdown()
+            delay(100) // lets a tick already past its delay finish
+            val pollsAfterShutdown = polls.get()
+            delay(200) // ten poll intervals
+
+            polls.get() shouldBe pollsAfterShutdown
+        }
+
         // -------------------------------------------------------------------------
         // Notification wake-up hints
         // -------------------------------------------------------------------------
@@ -271,38 +321,40 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
             notifications: NotificationBroadcaster,
         ): GlobalCaseEventSseController {
             val user = User(metadata = EntityMetadata(id = userId), externalId = "u1")
-            return GlobalCaseEventSseController(
-                caseService =
-                    mockk {
-                        every { findConcerningUser(userId) } returns emptyList()
-                        every { getAllActiveCases() } returns emptyList()
-                    },
-                userService = mockk { every { getCurrentUser() } returns user },
-                caseConfig = CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE, globalEventsPollIntervalMs = 20L),
-                activeCompanionSessionRegistry = ActiveCompanionSessionRegistry(),
-                permissionService = permissionServiceGrantingNothing(),
-                caseListUpdateBroadcaster = NamespaceCaseListUpdateBroadcaster(),
-                notificationBroadcaster = notifications,
+            return track(
+                GlobalCaseEventSseController(
+                    caseService =
+                        mockk {
+                            every { findConcerningUser(userId) } returns emptyList()
+                            every { getAllActiveCases() } returns emptyList()
+                        },
+                    userService = mockk { every { getCurrentUser() } returns user },
+                    caseConfig = CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE, globalEventsPollIntervalMs = 20L),
+                    activeCompanionSessionRegistry = ActiveCompanionSessionRegistry(),
+                    permissionService = permissionServiceGrantingNothing(),
+                    caseListUpdateBroadcaster = NamespaceCaseListUpdateBroadcaster(),
+                    notificationBroadcaster = notifications,
+                ),
             )
-        }
-
-        /** What was written to an emitter no client is attached to yet: Spring buffers it, in order. */
-        fun SseEmitter.written(): String {
-            val field = ResponseBodyEmitter::class.java.getDeclaredField("earlySendAttempts").apply { isAccessible = true }
-            return (field.get(this) as Collection<*>)
-                .joinToString("") { (it as ResponseBodyEmitter.DataWithMediaType).data.toString() }
         }
 
         /** Waits until what the emitter holds contains [marker]; fails after two seconds. */
         suspend fun SseEmitter.writtenWith(marker: String): String =
             withTimeout(2000) {
-                var text = written()
+                var text = bufferedFrames()
                 while (marker !in text) {
                     delay(10)
-                    text = written()
+                    text = bufferedFrames()
                 }
                 text
             }
+
+        "the stream writes a frame before the handler returns, so that its response headers leave at once" {
+            val emitter = controllerWith(UUID.randomUUID(), NotificationBroadcaster()).streamMyEvents()
+
+            emitter.bufferedFrames() shouldStartWith ":open"
+            emitter.complete()
+        }
 
         "the notification channels are the stable notification-created and notification-updated frames" {
             GlobalCaseEventSseController.NOTIFICATION_CREATED_CHANNEL shouldBe "notification-created"
@@ -403,7 +455,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
                     permissionService = permissionServiceGrantingNothing(),
                     caseListUpdateBroadcaster = broadcaster,
                 )
-            val emitter = controller.streamMyEvents()
+            val emitter = track(controller).streamMyEvents()
 
             // Read at once, without waiting. The flow replays nothing and the client reloads its list as
             // soon as the stream opens: a subscription taken on a later dispatch, on another thread,
@@ -442,7 +494,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
                     permissionService = permissionService,
                     caseListUpdateBroadcaster = broadcaster,
                 )
-            val emitter = controller.streamMyEvents()
+            val emitter = track(controller).streamMyEvents()
 
             broadcaster.publishCaseCreated(laterNamespaceId)
 
@@ -481,7 +533,7 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
                     permissionService = permissionService,
                     caseListUpdateBroadcaster = broadcaster,
                 )
-            val emitter = controller.streamMyEvents()
+            val emitter = track(controller).streamMyEvents()
 
             broadcaster.publishCaseCreated(failingNamespaceId)
             broadcaster.publishCaseCreated(namespaceId)

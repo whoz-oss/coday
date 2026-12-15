@@ -9,6 +9,11 @@
 # gradlewDirectory is the directory that contains gradlew, relative to projectDirectory
 # (leave it out when gradlew is at the root). For several Gradle builds in a repository,
 # declare one integration per build (e.g. GRADLE_BACKEND with gradlewDirectory: backend).
+#
+# Optional opt-in, OFF here: building the Git worktrees of the project. Uncomment to let the tools
+# accept a 'worktree' parameter naming a direct subdirectory of this directory (never a path); the
+# directory is relative to projectDirectory, must stay inside it, and a worktree must hold a .git entry.
+#   worktreesDirectory: ".worktrees"
 name: "GRADLE"
 integrationType: "GRADLE"
 parameters:

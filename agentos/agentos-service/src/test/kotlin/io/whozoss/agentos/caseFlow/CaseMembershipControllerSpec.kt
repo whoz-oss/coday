@@ -522,7 +522,7 @@ class CaseMembershipControllerSpec :
                     caseService,
                     userService,
                     permissionService,
-                    CaseAddedNotifier({ error("inbox down") }, com.fasterxml.jackson.databind.ObjectMapper()),
+                    CaseAddedNotifier({ error("inbox down") }, tools.jackson.databind.ObjectMapper()),
                 )
             every { caseService.getById(caseId) } returns caseEntity
             every { userService.getCurrentUser() } returns caller

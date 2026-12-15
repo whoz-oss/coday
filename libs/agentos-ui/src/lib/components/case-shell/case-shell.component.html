@@ -11,6 +11,8 @@
       [nsMenuOpen]="nsMenuOpen()"
       [canConfigureNamespace]="canConfigureNamespace()"
       [newCaseDisabled]="isOnNewCaseComposer()"
+      [allNamespaces]="allNamespacesMode()"
+      [navUnread]="hasUnreadNotifications()"
       (drawerToggled)="toggleMobileDrawer()"
       (createRequested)="onMobileCreateCase()"
       (namespaceSelected)="onNamespaceSelected($event)"
@@ -41,6 +43,14 @@
     [canSwitchListMode]="canSwitchListMode()"
     [listMode]="effectiveListMode()"
     [unreadCaseIds]="unreadCaseIds()"
+    [allNamespaces]="allNamespacesMode()"
+    [sections]="sections()"
+    [unreadNamespaceIds]="unreadNamespaceIds()"
+    [searching]="searchLoading()"
+    [hiddenNamespaces]="hiddenNamespaces()"
+    [canShowLess]="canShowLessNamespaces()"
+    [themeVariant]="themeVariant()"
+    [(filterQuery)]="mobileFilter"
     (closed)="mobileDrawerOpen.set(false)"
     (namespaceSelected)="onNamespaceSelected($event)"
     (namespaceStarToggled)="onNamespaceStarToggled($event)"
@@ -57,6 +67,9 @@
     (navigateTo)="onMenuNavigate($event)"
     (themeToggled)="onMenuToggleTheme()"
     (toolCallsToggled)="onMenuToggleToolCalls()"
+    (sectionAction)="onMobileSectionAction($event)"
+    (namespaceListToggled)="onNamespaceListToggled()"
+    (themeVariantChanged)="onMenuThemeVariantChanged($event)"
   />
 
   <!-- ═══ DESKTOP SIDEBAR ═══ -->
@@ -68,6 +81,9 @@
     [showNsPicker]="showNsPicker()"
     [allNamespaces]="allNamespacesMode()"
     [sections]="sections()"
+    [hiddenNamespaces]="hiddenNamespaces()"
+    [canShowLessNamespaces]="canShowLessNamespaces()"
+    (namespaceListToggled)="onNamespaceListToggled()"
     [unreadCaseIds]="unreadCaseIds()"
     [unreadNamespaceIds]="unreadNamespaceIds()"
     [searching]="searchLoading()"
@@ -114,7 +130,55 @@
     (toolCallsToggled)="onMenuToggleToolCalls()"
   />
 
-  <!-- ═══ USER MENU, top right of the screen ("All at once" only: the sidebar has no bottom bar there) ═══ -->
+  <!-- Resize handle (hidden when sidebar is collapsed) -->
+  @if (sidebarOpen()) {
+    <div
+      class="case-shell__resize-handle"
+      role="separator"
+      tabindex="-1"
+      aria-label="Resize sidebar"
+      (mousedown)="onResizeStart($event)"
+    ></div>
+  }
+
+  <!-- Expand button — floats top-left when sidebar is collapsed -->
+  @if (!sidebarOpen()) {
+    <button class="case-shell__expand-btn" type="button" title="Open sidebar" (click)="expandSidebar()">
+      <span class="material-icons">menu</span>
+    </button>
+  }
+
+  <!-- ═══ MAIN ═══ -->
+  <main class="case-shell__main">
+    @if (activeCaseId()) {
+      <agentos-case-workspace [caseId]="activeCaseId()!" [canWrite]="canWriteActiveCase()" />
+      <!-- Keyed on the namespace: the chat reads ?ns once (autocomplete, /model, # files, members), so a case of
+           another namespace ("Continue in…") needs a new instance. A case switch inside one namespace reuses it. -->
+      @for (chatNamespace of [namespaceId()]; track chatNamespace) {
+        <agentos-case-chat
+          [showToolCallsOverride]="showToolCalls()"
+          [canContinue]="canWriteActiveCase()"
+          [compactNav]="true"
+          [navUnread]="hasUnreadNotifications()"
+          [shareOffer]="activeShareOffer()"
+          (navRequested)="toggleMobileDrawer()"
+          (createRequested)="onMobileCreateCase()"
+          (shareOfferClosed)="onShareOfferClosed()"
+          (starToggled)="onStarToggled($event)"
+          (deleteRequested)="onDeleteRequested($event)"
+          (continueRequested)="continueSourceId.set($event)"
+          (updateRequested)="onCaseUpdateRequested($event)"
+        />
+      }
+    } @else {
+      <agentos-case-home [namespaceName]="selectedNamespace()?.name ?? null" />
+    }
+  </main>
+
+  <!-- ═══ USER MENU, top right of the screen ("All at once" only: the sidebar has no bottom bar there) ═══
+       Rendered after the main area on purpose. The desktop app applies its window drag regions in document order, a
+       later region covering an earlier one whatever the z-index: placed before <main>, the avatar's no-drag box was
+       covered by the drag region of the case header and swallowed every click with a case open. Do not move it up. -->
   @if (allNamespacesMode()) {
     <div class="case-shell__user">
       <button
@@ -145,55 +209,11 @@
     </div>
   }
 
-  <!-- Resize handle (hidden when sidebar is collapsed) -->
-  @if (sidebarOpen()) {
-    <div
-      class="case-shell__resize-handle"
-      role="separator"
-      tabindex="-1"
-      aria-label="Resize sidebar"
-      (mousedown)="onResizeStart($event)"
-    ></div>
-  }
-
-  <!-- Expand button — floats top-left when sidebar is collapsed -->
-  @if (!sidebarOpen()) {
-    <button class="case-shell__expand-btn" type="button" title="Open sidebar" (click)="expandSidebar()">
-      <span class="material-icons">menu</span>
-    </button>
-  }
-
-  <!-- ═══ MAIN ═══ -->
-  <main class="case-shell__main">
-    @if (activeCaseId()) {
-      <agentos-case-workspace [caseId]="activeCaseId()!" [canWrite]="canWriteActiveCase()" />
-      <!-- Keyed on the namespace: the chat reads ?ns once (autocomplete, /model, # files, members), so a case of
-           another namespace ("Continue in…") needs a new instance. A case switch inside one namespace reuses it. -->
-      @for (chatNamespace of [namespaceId()]; track chatNamespace) {
-        <agentos-case-chat
-          [showToolCallsOverride]="showToolCalls()"
-          [canContinue]="canContinueActiveCase()"
-          [compactNav]="true"
-          [navUnread]="hasUnreadNotifications()"
-          [shareOffer]="activeShareOffer()"
-          (navRequested)="toggleMobileDrawer()"
-          (createRequested)="onMobileCreateCase()"
-          (shareOfferClosed)="onShareOfferClosed()"
-          (starToggled)="onStarToggled($event)"
-          (deleteRequested)="onDeleteRequested($event)"
-          (continueRequested)="continueSourceId.set($event)"
-          (updateRequested)="onCaseUpdateRequested($event)"
-        />
-      }
-    } @else {
-      <agentos-case-home [namespaceName]="selectedNamespace()?.name ?? null" />
-    }
-  </main>
-
   <agentos-continue-case-dialog
     [open]="continueSourceId() !== null"
     [caseId]="continueSourceId()"
     [targets]="continueTargets()"
+    [currentNamespaceId]="namespaceId()"
     (continued)="onCaseContinued($event)"
     (cancelled)="continueSourceId.set(null)"
   />

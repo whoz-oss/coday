@@ -53,6 +53,11 @@ export class ShellContextService {
     this.namespaceNames.set(next)
   }
 
+  /** The remembered display name of a namespace, or null when unknown. Reads a signal: reactive in a computed(). */
+  nameOf(namespaceId: string): string | null {
+    return this.namespaceNames()[namespaceId] ?? null
+  }
+
   /**
    * Make sure `backTarget` gets resolved when nothing was visited yet (a settings page opened directly, or reached
    * before the cases view): load the namespaces once, name them all and take the first as default, like the cases

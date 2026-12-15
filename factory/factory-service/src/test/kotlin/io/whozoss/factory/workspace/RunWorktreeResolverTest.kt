@@ -140,6 +140,21 @@ class RunWorktreeResolverTest {
         assertThat(waiter.awaitWorkspaceReady(scope, "run")?.worktreePath).isEqualTo(snapshot.worktreePath)
         assertThat(polls).isEqualTo(2)
     }
+    @Test fun `unmounted worktree binds remotely only for read only checks`() {
+        val path = temp.resolve("missing/tree")
+        val snapshot = WorkspaceSnapshot(WorkspaceStatus.READY, path.toString(), environmentId = "env", namespaceId = "ns", caseId = "case")
+        val port = object : WorkspaceStatePort { override fun latestForWorkflow(scope: TenantScope, workflowId: String) = snapshot }
+        val remoteResolver = RunWorktreeResolver(WorkspaceStateWaiter(port), GitCommandRunner { _, _ -> error("git must not run") })
+        val binding = remoteResolver.resolveBinding(scope, "wf", temp, "ns", expectedCaseId = "case", allowUnmountedWorktree = true)
+        assertThat(binding.provenance).isEqualTo(RunWorktreeResolver.REMOTE_PROVENANCE)
+        assertThat(binding.root).isEqualTo(path)
+        assertThat(binding.branch).isNull()
+        assertThat(binding.head).isNull()
+        assertThatThrownBy { remoteResolver.resolveBinding(scope, "wf", temp) }.hasMessageContaining("CODE_WORKSPACE_INVALID")
+        assertThatThrownBy { remoteResolver.resolveBinding(scope, "wf", temp, "other", allowUnmountedWorktree = true) }.hasMessageContaining("namespace mismatch")
+        val mounted = ready()
+        assertThat(resolver(mounted).resolveBinding(scope, "wf", temp, allowUnmountedWorktree = true).branch).isEqualTo("factory/ticket")
+    }
     @Test fun `failed workspace never falls back`() {
         assertThatThrownBy { resolver(WorkspaceSnapshot(WorkspaceStatus.FAILED)).resolve(scope, "run", temp) }
             .isInstanceOf(WorkspaceProvisioningException::class.java)

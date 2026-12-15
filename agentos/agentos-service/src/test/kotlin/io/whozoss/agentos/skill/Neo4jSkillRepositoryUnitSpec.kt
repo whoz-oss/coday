@@ -12,6 +12,7 @@ import io.mockk.verify
 import io.whozoss.agentos.persistence.Neo4jChildLinkService
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import org.springframework.data.repository.findByIdOrNull
+import java.util.Optional
 import java.util.UUID
 
 class Neo4jSkillRepositoryUnitSpec : StringSpec({
@@ -24,6 +25,8 @@ class Neo4jSkillRepositoryUnitSpec : StringSpec({
 
     beforeEach {
         clearMocks(neo4jRepository, childLinkService)
+        // A save without version first looks for a removed node of the same id (a deleted copy of a file skill).
+        every { neo4jRepository.findById(any()) } returns Optional.empty()
     }
 
     // -------------------------------------------------------------------------

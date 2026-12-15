@@ -35,7 +35,7 @@ class CaseTranscriptMarkdownUnitSpec :
     StringSpec({
         val namespaceId = UUID.randomUUID()
         val caseId = UUID.randomUUID()
-        val link = "/agentos/home?ns=$namespaceId&case=$caseId"
+        val link = "agentos://case/$caseId"
         val createdAt = Instant.parse("2026-01-02T03:04:05Z")
         val generatedAt = Instant.parse("2026-02-03T04:05:06Z")
 

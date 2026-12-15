@@ -31,7 +31,7 @@ class CumulativeUsageControllerSpec :
 
             init {
                 every { users.getCurrentUser() } returns user
-                every { costs.cumulativeUsage(any()) } returns usage
+                every { costs.cumulativeUsage(any(), any()) } returns usage
             }
         }
 
@@ -58,8 +58,16 @@ class CumulativeUsageControllerSpec :
             val denied = UUID.randomUUID()
             every { f.permissions.hasPermission(any(), EntityType.CASE, readable.toString(), Action.READ) } returns true
             every { f.permissions.hasPermission(any(), EntityType.CASE, denied.toString(), Action.READ) } returns false
-            shouldThrow<AccessDeniedException> { f.controller.cumulativeUsage(listOf(readable, denied)) }
-            verify(exactly = 0) { f.costs.cumulativeUsage(any()) }
+            shouldThrow<AccessDeniedException> { f.controller.cumulativeUsage(listOf(readable, denied), includeBreakdown = true) }
+            verify(exactly = 0) { f.costs.cumulativeUsage(any(), any()) }
+        }
+
+        "a permitted breakdown request forwards the opt-in flag" {
+            val f = Fixture(reader())
+            val ids = listOf(UUID.randomUUID())
+            every { f.permissions.hasPermission(f.user.id.toString(), EntityType.CASE, any(), Action.READ) } returns true
+            f.controller.cumulativeUsage(ids, includeBreakdown = true) shouldBe usage
+            verify(exactly = 1) { f.costs.cumulativeUsage(ids, true) }
         }
 
         "an admin is served without any per-case permission lookup" {

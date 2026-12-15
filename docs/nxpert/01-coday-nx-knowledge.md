@@ -2,9 +2,9 @@
 
 ## Workspace Overview
 
-- **Polyglot monorepo**: Angular frontend (`apps/client`), Node.js server (`apps/server`),
-  Electron desktop apps (`apps/desktop`, `apps/desktop-twin`), web bundle (`apps/web`),
-  TypeScript libs (`libs/`), Kotlin/Gradle sub-workspace (`agentos/`)
+- **Polyglot monorepo**: Angular frontends (`apps/client`, `apps/factory-cockpit`), Node.js launcher and proxy server
+  (`apps/server`, `apps/web`), Electron desktop app (`apps/desktop`), Angular and desktop libs (`libs/`),
+  Kotlin/Gradle sub-workspaces (`agentos/`, `factory/`)
 - **Package manager**: pnpm with centralized version catalog in `pnpm-workspace.yaml` —
   dep version changes go there, not in individual `package.json`
 - **`defaultBase` branch**: `master` — affects all `nx affected` commands and CI
@@ -45,13 +45,8 @@ Key patterns:
 
 ## TypeScript Library Architecture
 
-~30 TypeScript libs under `libs/` with two import namespaces:
-- `@coday/*` — core Coday framework libs (e.g. `@coday/core`, `@coday/model`, `@coday/mcp`)
-- `@whoz-oss/*` — AgentOS UI libs (`@whoz-oss/agentos-ui`, `@whoz-oss/agentos-dataflow`,
-  `@whoz-oss/design-system`, `@whoz-oss/agentos-api-client`)
-
-Nested libs exist under `libs/handlers/` (`config`, `load`, `looper`, `memory`, `openai`, `stats`),
-each with their own `project.json`. Import paths follow the pattern `@coday/handlers-<name>`.
+A few TypeScript libs under `libs/`, imported as `@whoz-oss/*`: `agentos-ui`, `agentos-dataflow`, `design-system`,
+`agentos-api-client` (generated from the AgentOS OpenAPI spec). `libs/desktop-core` serves the Electron app.
 
 ## Tag & Module Boundary Conventions
 
@@ -70,18 +65,19 @@ Boundary rules enforced in root `eslint.config.js`:
 ## CI Architecture
 
 Two GitHub Actions workflows in `.github/workflows/`:
-- **`validate.yml`**: PR validation — runs `nx affected --target="lint,test"` + `check-openapi-spec`.
+- **`validate.yml`**: PR validation — runs `nx affected --target="lint,test"`, builds the affected `platform:npm` packages, + `check-openapi-spec`.
   JVM projects are handled separately: affected names are resolved via
   `nx show projects --affected --projects="tag:platform:jvm-agentos"` and
   `nx show projects --affected --projects="tag:platform:jvm-factory"` independently,
   then `nx run-many` is called with explicit names (tag filter can't be forwarded to
   Gradle executors directly).
-- **`release.yml`**: Push to master — 5 jobs in sequence:
-  1. `check-release` — detects releasable commits since last tag
-  2. `release` — runs `nx release` (version bump, changelog, GitHub release, npm publish for Node projects)
-  3. `desktop-release` — macOS runner, signs and packages `.pkg` for `tag:platform:npm` desktop apps, uploads to GitHub Release
-  4. `compute-agentos-projects` / `compute-factory-projects` — resolve `tag:platform:jvm-agentos` and `tag:platform:jvm-factory` projects in parallel
-  5. `publish-agentos-artifacts` / `publish-factory-artifacts` — independent matrix jobs per platform, publish each JVM project to GitHub Packages
+- **`release.yml`**: Push to master — 4 jobs:
+  1. `release` — runs `nx release` (version bump, changelog, GitHub release, npm publish for `platform:npm` projects)
+  2. `upload-agentos-jars` — builds AgentOS JARs and uploads them to the GitHub Release
+  3. `compute-agentos-projects` / `compute-factory-projects` — resolve `tag:platform:jvm-agentos` and `tag:platform:jvm-factory` projects in parallel
+  4. `publish-agentos-artifacts` / `publish-factory-artifacts` — independent matrix jobs per platform, publish each JVM project to GitHub Packages
+
+  The desktop `.pkg` job was removed. `desktop` and `desktop-twin` no longer carry `platform:npm`, so they are not part of `nx release`.
 
 ## Release System
 

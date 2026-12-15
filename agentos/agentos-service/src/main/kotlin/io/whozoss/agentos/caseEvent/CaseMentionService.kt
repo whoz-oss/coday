@@ -1,6 +1,5 @@
 package io.whozoss.agentos.caseEvent
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.membership.resolveMembers
 import io.whozoss.agentos.notification.NotificationIds
@@ -15,6 +14,7 @@ import io.whozoss.agentos.sdk.notification.NotificationEventPublisher
 import io.whozoss.agentos.user.UserService
 import mu.KLogging
 import org.springframework.stereotype.Component
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 import java.util.UUID
 
@@ -56,14 +56,22 @@ class CaseMentionService(
         val handles = mentionedHandles(text) - setOfNotNull(ignoring?.lowercase())
         if (handles.isNotEmpty()) {
             runCatching {
-                val caseTitle = caseRepository.findByIds(listOf(caseId)).firstOrNull()?.title.orEmpty()
+                val caseTitle =
+                    caseRepository
+                        .findByIds(listOf(caseId))
+                        .firstOrNull()
+                        ?.title
+                        .orEmpty()
                 val snippet = snippetOf(text)
                 val byName = author.displayName.ifBlank { author.id }
                 // One id per call: two messages naming the same person are two notifications.
                 val operationId = UUID.randomUUID()
                 resolveMembers(caseId, EntityType.CASE, permissionService, userService)
-                    .filter { !it.id.toString().equals(author.id, ignoreCase = true) && mentionHandleOf(it).lowercase() in handles }
-                    .forEach { member ->
+                    .filter {
+                        !it.id
+                            .toString()
+                            .equals(author.id, ignoreCase = true) && mentionHandleOf(it).lowercase() in handles
+                    }.forEach { member ->
                         notify(member.id, caseId, namespaceId, caseTitle, author, byName, snippet, operationId)
                     }
             }.onFailure { logger.warn(it) { "Could not resolve the mentions of a message of case $caseId" } }
@@ -145,5 +153,4 @@ internal fun mentionHandleOf(member: MemberItem): String {
     return raw.replace(WHITESPACE_OR_AT, "").ifBlank { member.id.toString() }
 }
 
-private fun snippetOf(text: String): String =
-    text.trim().replace(Regex("\\s+"), " ").take(CaseMentionService.MAX_SNIPPET_LENGTH)
+private fun snippetOf(text: String): String = text.trim().replace(Regex("\\s+"), " ").take(CaseMentionService.MAX_SNIPPET_LENGTH)

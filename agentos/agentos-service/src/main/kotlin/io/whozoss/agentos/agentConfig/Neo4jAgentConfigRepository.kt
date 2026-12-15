@@ -17,7 +17,7 @@ open class Neo4jAgentConfigRepository(
 ) : AgentConfigRepository {
     override fun save(entity: AgentConfig): AgentConfig =
         neo4jRepository
-            .save(AgentConfigNode.fromDomain(entity))
+            .save(AgentConfigNode.fromDomain(entity).overRemovedNode())
             .also { node ->
                 // Platform agents (namespaceId = null) have no namespace edge.
                 entity.namespaceId?.let { childLinkService.link("AgentConfig", node.id, "Namespace", it.toString()) }
@@ -76,6 +76,27 @@ open class Neo4jAgentConfigRepository(
         logger.debug { "[Neo4jAgentConfigRepository] Soft-deleted ${active.size} agent configs under $scope" }
         return active.size
     }
+
+    /**
+     * A node without a version is created, and Spring Data refuses to create a node whose id already
+     * exists ("An entity with the required version does not exist"). That happens to an agent file
+     * saved again once its database copy is deleted: the id of a file agent is derived from its
+     * namespace and name (see `filesystemEntityId`), so the copy took it, and a deletion only marks the
+     * node as removed. The save then goes over that removed node, with its version: the copy comes back.
+     *
+     * Only a removed node of the same namespace is taken over. A create can carry its own id, and must
+     * not take a config deleted in another namespace: that node keeps its link to its namespace.
+     */
+    private fun AgentConfigNode.overRemovedNode(): AgentConfigNode =
+        if (version != null) {
+            this
+        } else {
+            neo4jRepository
+                .findByIdOrNull(id)
+                ?.takeIf { it.removed == true && it.namespaceId == namespaceId }
+                ?.let { copy(version = it.version) }
+                ?: this
+        }
 
     private fun findByNamespaceId(
         namespaceId: UUID?,

@@ -1,13 +1,18 @@
+export interface UsageFigures { cost: number; unknownCostCount: number; totalTokens: number; inputTokens: number; outputTokens: number }
+export interface WorkflowUsage extends UsageFigures { removed: boolean; status: string }
+export interface UsageSummary { namespaceId: string; observedAt: string; total: UsageFigures; byWorkflow: Record<string, WorkflowUsage>; unavailableWorkflowIds: string[]; workflowStates: Record<string, { status: string; lifecycle: 'active' | 'removed' }> }
+export type FrozenUsage = ({ kind: 'entry'; usage: WorkflowUsage } | { kind: 'unavailable' }) & { lifecycle: 'active' | 'removed' }
+
 export type SandboxStatus = 'working' | 'idle' | 'failed' | 'blocked' | 'waiting_human' | 'destroyed'
 export type RunStatus = 'running' | 'succeeded' | 'failed' | 'queued'
 export type Tone = 'violet' | 'cyan' | 'amber' | 'green' | 'blue' | 'red' | 'neutral'
 
-/** Segment de la barre de phases (request · plan · code · build…) */
+/** One segment of the phase bar (request · plan · code · build…) */
 export interface PhaseSegment {
   key: string
-  /** Nom lisible de la step (name du backend quand il diffère de l'id, ou libellé synthétique). */
+  /** Readable step name (the backend `name` when it differs from the id, or a synthetic label). */
   label?: string
-  ratio: number // part de la durée totale (0–1)
+  ratio: number // share of the total duration (0–1)
   tone: Tone
   status:
     | 'done'
@@ -75,6 +80,7 @@ export interface RunSummary {
 export interface FactoryRun {
   /** Unique run identity (workflow id). */
   id: string
+  unknownCostCount?: number | null
   /** Workflow type (e.g. `adw_simple_sdlc`), when known. */
   workflowType?: string
   governed: boolean
@@ -121,7 +127,6 @@ export interface FactoryRun {
    * run root case (entry agent step attempt case). Absent until the first agent step is dispatched.
    */
   mainCaseId?: string
-  finalCostUsd?: number // destroyed runs (only set when a real teardown exists)
   /** Full run summary (status, current phase, goal…). */
   run?: RunSummary
 }
@@ -151,22 +156,9 @@ export interface RecentTask {
 }
 
 export interface CostSummary {
-  /** Number of active workflows (= number of derived sandbox cards). */
-  active: number
-  /** Sum of real workflow costs; null when any active run is unavailable. */
-  workflowsUsd: number | null
-  /** Real total: currently equal to `workflowsUsd` (no other real source). */
-  totalUsd: number | null
-  /** @deprecated no real source: was a mocked Archay orchestrator cost. */
-  archayUsd?: number
-  /** @deprecated no real source: was a mocked destroyed-sandbox total. */
-  destroyedUsd?: number
-  /**
-   * Sum of the {@link RunSummary.unknownCostCount} of the active runs. When
-   * > 0 the aggregated `workflowsUsd`/`totalUsd` are lower bounds; null means
-   * completeness cannot be established because analytics are unavailable.
-   */
-  unknownCostCount?: number | null
+  inProgress: number
+  costUsd: number | null
+  unknownCostCount: number | null
   /** Sum of the known run token totals; null when no active run has known tokens. */
   totalTokens: number | null
   /**
@@ -200,8 +192,15 @@ export type TimelineStepStatus =
 export interface TimelineBlock {
   label: string
   subCase?: boolean
-  /** Identifies the real run-creation request independently from workflow steps. */
-  kind?: 'launch_request'
+  /** Identifies an observability block independently from workflow steps. */
+  kind?: 'launch_request' | 'human_wait'
+  waitId?: string
+  waitState?: HumanWaitState
+  waitUnconfirmed?: boolean
+  waitEndRecorded?: boolean
+  question?: string
+  stackIndex?: number
+  stackSize?: number
   /**
    * Stable step id (source step, not the attempt-suffixed composite id).
    * Used as the selection key so clicking any attempt of the same step
@@ -212,7 +211,7 @@ export interface TimelineBlock {
   startSec: number
   endSec: number
   status: TimelineStepStatus
-  ticksSec?: number[] // instants d'événements (petits traits)
+  ticksSec?: number[] // instants of events (small ticks)
   errorTicksSec?: number[]
   /** Agent name of the attempt that produced this block, when known. */
   agentName?: string
@@ -238,11 +237,11 @@ export interface TimelineBlock {
 export interface TimelineLane {
   id: string
   label: string
-  subtitle: string // rôle ou modèle
+  subtitle: string // role or model
   kind: 'human' | 'workspace' | 'agent'
   tone: Tone
   contextPct?: number
-  request?: TimelineBlock // bloc placé dans la colonne « request »
+  request?: TimelineBlock // block placed in the "request" column
   blocks: TimelineBlock[]
 }
 
@@ -347,8 +346,9 @@ export interface CorrectionCycle {
  * user clicked an older retry bar.
  */
 export interface BlockSelection {
-  /** Distinguishes the run-creation request from workflow step selections. */
-  kind?: 'launch_request'
+  /** Distinguishes observability selections from workflow step selections. */
+  kind?: 'launch_request' | 'human_wait'
+  waitId?: string
   /** Stable selection id — used as the panel key and SSE-refresh anchor. */
   stepId: string
   /** Specific attempt id of the clicked block, when known. */
@@ -415,6 +415,30 @@ export interface PhaseDetail {
   sections: PhaseSection[]
 }
 
+export type HumanWaitState = 'waiting' | 'answered' | 'interrupted'
+
+export interface HumanWait {
+  questionEventId: string
+  caseId: string
+  attemptId: string
+  attemptNumber: number
+  stepId: string
+  executionId?: string
+  agentName: string
+  questionType: string
+  question: string
+  startedAt: string
+  endedAt?: string
+  state: HumanWaitState
+  answerEventId?: string
+}
+
+export interface HumanWaitsResult {
+  waits: HumanWait[]
+  unreadableCaseIds: string[]
+  fetchedAt: string
+}
+
 export type AgentQuestionType = 'FREE_TEXT' | 'SINGLE_CHOICE' | 'OPEN_CHOICE' | string
 
 export interface AgentQuestion {
@@ -462,13 +486,42 @@ export interface HumanInteraction {
   prompt?: string
   questionType?: AgentQuestionType
   options?: string[]
-  actions?: Array<{ id: string; label: string }>
+  actions?: HumanInteractionAction[]
   recipient?: string
   recipientRole?: string
   namespaceId?: string
   /** Backend-pinned execution generation for outcome-managed checkpoints. */
   executionId?: string
   createdAt?: string
+  /** What the reviewer is asked to judge, copied from the steps before the gate when it opened. */
+  submission?: CheckpointSubmission
+}
+
+/** Whether a checkpoint button asks for a reviewer comment. */
+export type CheckpointCommentRule = 'none' | 'optional' | 'required'
+
+/** One button of a human gate. `comment` is absent on a gate opened before comment rules existed (optional). */
+export interface HumanInteractionAction {
+  id: string
+  label: string
+  comment?: CheckpointCommentRule
+}
+
+/** The summary and links of the work submitted to a human gate. */
+export interface CheckpointSubmission {
+  items: CheckpointSubmissionItem[]
+  /** The mission of the gate step, shown as reviewer instructions. */
+  instructions?: string
+}
+
+/** The accepted summary and markdown artifacts of one step before the gate. */
+export interface CheckpointSubmissionItem {
+  stepId: string
+  /** The attempt that produced this work, and its AgentOS case (to open the agent conversation). */
+  attemptId?: string
+  caseId?: string
+  summary?: string
+  artifacts: Array<{ kind?: string; content: string }>
 }
 
 /* ───── Governed actions & blockers (backend authority) ───── */
@@ -524,6 +577,7 @@ export type BlockerCode =
   | 'UNKNOWN_RUNTIME'
   | 'AGENT_KILL_UNCONFIRMED'
   | 'WORKSPACE_PRECHECK_FAILED'
+  | 'PROCESSING_HUMAN_DECISION'
 
 /**
  * Outcome of the last Stop of a run, when it was refused, not confirmed or failed. A Stop that AgentOS refuses
@@ -536,6 +590,16 @@ export interface StopFeedback {
   message: string
 }
 
+/** A human checkpoint decision that is recorded and being applied by the run. */
+export interface BlockerDecision {
+  /** `approve` or `reject`. */
+  actionId: string
+  actorId?: string
+  decidedAt?: string
+  /** The step the work is sent back to (a Reject of a step declaring `fail.return`). */
+  targetStepId?: string
+}
+
 /** One active blocker preventing a workflow from progressing unattended. */
 export interface WorkflowBlocker {
   code: BlockerCode
@@ -544,6 +608,8 @@ export interface WorkflowBlocker {
   stepId?: string
   message?: string
   details?: string
+  /** Only on `PROCESSING_HUMAN_DECISION`. */
+  decision?: BlockerDecision
 }
 
 /** Normalized payload of `GET /api/factory/workflows/:id/actions`. */
@@ -609,7 +675,15 @@ export interface ParentRunDetail {
   activeEscalation?: ParentRunEscalation | null
 }
 
+export interface CaseCost {
+  cost: number | null
+  unknownCostCount: number | null
+  totalTokens: number | null
+}
+
 export interface SessionDetail {
+  /** Undefined before the detail read; null when unavailable. */
+  caseCostsByCaseId?: Record<string, CaseCost> | null
   /** Authoritative routing diagram including inactive never-executed steps. */
   routingSteps?: import('./factory-api.service').FullWorkflowStep[]
   id: string
@@ -697,6 +771,9 @@ export interface SessionDetail {
   blockers?: WorkflowBlocker[]
   /** Active durable AgentOS queryUser questions projected for this workflow. */
   agentQuestions?: AgentQuestion[]
+  humanWaits?: HumanWait[]
+  humanWaitsUnreadableCaseIds?: string[]
+  phaseByWaitId?: Map<string, PhaseDetail>
   /** Read failure of the question projection; case metadata enables a safe fallback link. */
   agentQuestionsError?: {
     code: string

@@ -3,9 +3,10 @@ import { HttpClient, HttpHeaders } from '@angular/common/http'
 import { BehaviorSubject, EMPTY, Observable, Subscription, catchError, switchMap, tap } from 'rxjs'
 import { RunEvent } from './models'
 import { generateCorrelationId } from './factory-api.service'
+import { formatClock } from './mappers/utils'
 
 /**
- * Origin used to prefix AgentOS API calls (`/api/agentos/api/case-events/*`, `/api/cases/*`).
+ * Origin used to prefix AgentOS API calls (`/api/agentos/api/case-events/*`, `/api/agentos/api/cases/*`).
  *
  * The factory-cockpit is deployed under `<base href="/factory/">`. Angular's
  * `HttpClient` uses the fetch API, which resolves relative URLs against
@@ -20,7 +21,7 @@ import { generateCorrelationId } from './factory-api.service'
  *
  * - **Production / dev-server**: `window.location.origin` (e.g.
  *   `https://host` or `http://localhost:4300`).  The gateway and dev proxy both
- *   route `/api/agentos/api/case-events/*` and `/api/cases/*` from the root origin.
+ *   route `/api/agentos/api/case-events/*` and `/api/agentos/api/cases/*` from the root origin.
  * - **Tests** (jsdom): the token is overridden with `''` so that
  *   `HttpTestingController` can match bare paths like
  *   `/api/agentos/api/case-events/by-parentId/{caseId}` without an origin prefix.
@@ -72,27 +73,6 @@ export interface AgentOsCaseEvent {
   success?: boolean
   /** ErrorEvent / WarnEvent */
   message?: string
-}
-
-/**
- * Format an ISO-8601 timestamp as HH:mm:ss in UTC.
- *
- * UTC is used deliberately: AgentOS timestamps are always UTC ISO-8601 strings,
- * and using local time would produce runner-dependent values in tests.
- * Returns `'--:--:--'` for invalid or absent values.
- */
-function formatClock(iso: string | undefined): string {
-  if (!iso) return '--:--:--'
-  try {
-    const d = new Date(iso)
-    if (isNaN(d.getTime())) return '--:--:--'
-    const hh = String(d.getUTCHours()).padStart(2, '0')
-    const mm = String(d.getUTCMinutes()).padStart(2, '0')
-    const ss = String(d.getUTCSeconds()).padStart(2, '0')
-    return `${hh}:${mm}:${ss}`
-  } catch {
-    return '--:--:--'
-  }
 }
 
 /**
@@ -295,7 +275,7 @@ export class CaseEventStateService implements OnDestroy {
   }
 
   private openSse(caseId: string): Observable<AgentOsCaseEvent> {
-    const url = this.agentOsUrl(`/api/cases/${encodeURIComponent(caseId)}/events`)
+    const url = this.agentOsUrl(`/api/agentos/api/cases/${encodeURIComponent(caseId)}/events`)
     return new Observable<AgentOsCaseEvent>((subscriber) => {
       const source = this.zone.runOutsideAngular(() => new EventSource(url))
 

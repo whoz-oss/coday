@@ -1,26 +1,26 @@
 package io.whozoss.agentos.skill
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
+import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.persistence.neo4j.EmbeddedNeo4jTestConfiguration
 import io.whozoss.agentos.plugin.filesystem.FilesystemEntityKind
 import io.whozoss.agentos.plugin.filesystem.filesystemEntityId
-import io.whozoss.agentos.security.SuperAdminCallerSpec
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.security.SuperAdminCallerSpec
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.MvcResult
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
-import org.springframework.test.web.servlet.MvcResult
-import io.kotest.matchers.shouldBe
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.dataformat.yaml.YAMLMapper
 import java.util.UUID
 import kotlin.io.path.writeText
 
@@ -35,16 +35,18 @@ import kotlin.io.path.writeText
 @ActiveProfiles("test", "embedded-neo4j")
 @Import(EmbeddedNeo4jTestConfiguration::class)
 class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
+    @Autowired
+    lateinit var mockMvc: MockMvc
 
-    @Autowired lateinit var mockMvc: MockMvc
+    @Autowired
+    lateinit var skillService: SkillService
 
-    @Autowired lateinit var skillService: SkillService
-
-    @Autowired lateinit var namespaceService: NamespaceService
+    @Autowired
+    lateinit var namespaceService: NamespaceService
 
     private val namespaceId = UUID.randomUUID()
 
-    private val plainReader = ObjectMapper(YAMLFactory())
+    private val plainReader: ObjectMapper = YAMLMapper.builder().build()
 
     init {
         "GET /api/skills/{id}/export returns an attachment named after the skill, as YAML" {
@@ -87,7 +89,11 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
 
             val body = exportBody(created.id)
 
-            plainReader.readTree(body).get("resources").get("references/guide.md").asText() shouldBe "# Guide"
+            plainReader
+                .readTree(body)
+                .get("resources")
+                .get("references/guide.md")
+                .asText() shouldBe "# Guide"
         }
 
         "export of a skill without resources has no resources key" {
@@ -106,9 +112,12 @@ class SkillControllerExportIntegrationSpec : SuperAdminCallerSpec() {
         }
 
         "export of a filesystem-backed skill returns its YAML descriptor" {
-            val configRoot = java.nio.file.Files.createTempDirectory("skill-fs-export-test")
+            val configRoot =
+                java.nio.file.Files
+                    .createTempDirectory("skill-fs-export-test")
             val skillDir = configRoot.resolve("skills").resolve("fs-export")
-            java.nio.file.Files.createDirectories(skillDir)
+            java.nio.file.Files
+                .createDirectories(skillDir)
             skillDir.resolve("SKILL.md").writeText(
                 """
                 ---

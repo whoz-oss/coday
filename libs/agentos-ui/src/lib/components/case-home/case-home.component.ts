@@ -13,7 +13,8 @@ import {
   viewChild,
   ChangeDetectionStrategy,
 } from '@angular/core'
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
+import { BreakpointObserver } from '@angular/cdk/layout'
 import {
   catchError,
   combineLatest,
@@ -60,6 +61,10 @@ import {
   withoutFileReferences,
 } from '../composer-autocomplete/file-mention'
 import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
+import { COARSE_POINTER_QUERY } from '../../layout/layout-breakpoints'
+import { ComposerStatusComponent } from '../composer-status/composer-status.component'
+import { resolveComposerStatus } from '../composer-status/composer-status.utils'
+import { ComposerMicControl, ComposerToolbarComponent } from '../composer-toolbar/composer-toolbar.component'
 import { UnsentDraftService } from '../../services/unsent-draft.service'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
 import { ExchangeFileRef, ExchangeStateService } from '../../services/exchange-state.service'
@@ -80,6 +85,7 @@ import { VoiceRecorderService } from '../voice-recorder/voice-recorder.service'
 import { VoiceCapabilityStateService } from '../../services/voice-capability-state.service'
 import { AiModelStateService } from '../../services/ai-model-state.service'
 import { DefaultAgentStateService } from '../../services/default-agent-state.service'
+import { EffectiveSettingsStateService } from '../../services/effective-settings-state.service'
 import { chatModelOptions, withEffortSupport } from '../../services/chat-model.utils'
 import { ModelOption } from '../agent-config-form/model-options'
 
@@ -124,6 +130,8 @@ const GENERIC_PLACEHOLDER = 'Describe your task or ask a question…'
   },
   imports: [
     BlueprintDirective,
+    ComposerStatusComponent,
+    ComposerToolbarComponent,
     DrawerComponent,
     ExchangeShellComponent,
     IconButtonComponent,
@@ -146,6 +154,7 @@ export class CaseHomeComponent implements OnInit {
   private readonly integrationTypeApi = inject(IntegrationTypeControllerService)
   private readonly aiModels = inject(AiModelStateService)
   private readonly defaultAgents = inject(DefaultAgentStateService)
+  private readonly effectiveSettingsState = inject(EffectiveSettingsStateService)
   private readonly router = inject(Router)
   private readonly route = inject(ActivatedRoute)
   private readonly caseState = inject(CaseStateService)
@@ -173,6 +182,8 @@ export class CaseHomeComponent implements OnInit {
   private readonly modelAutocompleteRef = computed(() => this.settings()?.modelPicker())
 
   protected namespaceId = this.route.snapshot.queryParams['ns'] as string
+  /** [namespaceId] as a signal, for what follows it (the effective settings of the chip). */
+  private readonly namespaceIdSignal = signal(this.namespaceId)
   protected readonly parentCaseId = signal<string | null>(this.route.snapshot.queryParams['parentCase'] ?? null)
   protected readonly parentCaseTitle = computed(() => {
     const parentId = this.parentCaseId()
@@ -190,6 +201,13 @@ export class CaseHomeComponent implements OnInit {
   protected readonly referencedFiles = signal<ExchangeFileRef[]>([])
   protected readonly isCreating = signal(false)
   protected readonly submitError = signal('')
+  /** Whether the primary pointer is a finger (COARSE_POINTER_QUERY): no key hints in the composer status line. */
+  protected readonly isTouch = toSignal(
+    inject(BreakpointObserver)
+      .observe(COARSE_POINTER_QUERY)
+      .pipe(map((state) => state.matches)),
+    { initialValue: false }
+  )
 
   /** Case created by a previous failed submit — reused on retry, never duplicated. */
   protected readonly pendingCaseId = signal<string | null>(null)
@@ -207,6 +225,18 @@ export class CaseHomeComponent implements OnInit {
   /** The reasoning effort chosen for the new case, held here until it is created; null keeps the models' own. */
   protected readonly reasoningEffort = signal<ReasoningEffort | null>(null)
   private readonly modelNamespace = new Subject<string>()
+  /**
+   * The model and the effort the first message will run with, as the server resolves them for the default agent
+   * with what is chosen here (null while unknown). An `@mention` typed in the first message is not followed: the
+   * chip shows the settings of the namespace default agent.
+   */
+  protected readonly effectiveSettings = this.effectiveSettingsState.follow(
+    computed(() => ({
+      namespaceId: this.namespaceIdSignal(),
+      modelName: this.modelName(),
+      reasoningEffort: this.reasoningEffort(),
+    }))
+  )
   /** The models of the namespace as loaded, and the providers they run on: what tells whether the effort applies. */
   private readonly aiModelList = signal<AiModel[]>([])
   private readonly modelProviders = signal<AiProvider[]>([])
@@ -263,6 +293,7 @@ export class CaseHomeComponent implements OnInit {
         this.creationChanged.next()
         this.voice.reset()
         this.namespaceId = newNs
+        this.namespaceIdSignal.set(newNs)
         this.parentCaseId.set(newParent)
         this.autocomplete.init(newNs)
         this.autocomplete.reset()
@@ -469,6 +500,28 @@ export class CaseHomeComponent implements OnInit {
       void this.submit()
     }
   }
+
+  /** The mic of the toolbar: Cancel while recording, Record when the instance can transcribe, else absent. */
+  protected readonly micControl = computed<ComposerMicControl | null>(() => {
+    if (this.voice.isRecording()) return 'cancel'
+    return this.voiceCapability.available() ? 'record' : null
+  })
+
+  protected onMicAction(): void {
+    if (this.voice.isRecording()) this.cancelRecording()
+    else this.startRecording()
+  }
+
+  /** The single state and hint above the composer: a failed first message (with Retry), or the recording. */
+  protected readonly composerStatus = computed(() => {
+    const error = this.submitError()
+    return resolveComposerStatus({
+      error: error ? { text: error, retryable: true } : null,
+      recording: this.voice.isRecording() ? { elapsedMs: this.voice.elapsedMs() } : null,
+      touch: this.isTouch(),
+      enterKeyBehavior: this.preferences.enterKeyBehavior(),
+    })
+  })
 
   /** A recording can be sent as soon as it runs; the typed message follows the usual rules. */
   protected get canSendNow(): boolean {

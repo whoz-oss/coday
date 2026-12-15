@@ -1,0 +1,5 @@
+<dialog #dialog class="image-lightbox" [attr.aria-label]="name()" (cancel)="onCancel($event)">
+  <button type="button" class="image-lightbox__backdrop" aria-label="Close image" (click)="close()"></button>
+  <img class="image-lightbox__full" [src]="src()" [alt]="name()" />
+  <ds-icon-button class="image-lightbox__close" icon="close" title="Close (Esc)" (action)="close()" />
+</dialog>

@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms'
-import { RouterLink } from '@angular/router'
 import { DisclosureComponent, DS_PAGE_KIT, SegmentedComponent } from '@whoz-oss/design-system'
 import { PromptCacheTtl } from '@whoz-oss/agentos-api-client'
 import { combineLatest, map } from 'rxjs'
@@ -19,6 +18,7 @@ import {
 } from '../../services/theme.service'
 import { EnterKeyBehavior, USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { UserStateService } from '../../services/user-state.service'
+import { NotificationPreferencesComponent } from '../notification-preferences/notification-preferences.component'
 
 interface UserGlobalEntry {
   category: 'integration' | 'aiProvider' | 'authSetting'
@@ -46,10 +46,18 @@ interface UserGlobalRecap {
  * The section is collapsable and discreet, and each entry exposes a
  * delete action — edit navigation requires a namespace context which `/me` doesn't have, so
  * users edit overrides from the namespace pages where they were created.
+ *
+ * The Notifications group embeds the notification preferences (#2016).
  */
 @Component({
   selector: 'agentos-user-profile',
-  imports: [ReactiveFormsModule, DS_PAGE_KIT, SegmentedComponent, DisclosureComponent, RouterLink],
+  imports: [
+    ReactiveFormsModule,
+    DS_PAGE_KIT,
+    SegmentedComponent,
+    DisclosureComponent,
+    NotificationPreferencesComponent,
+  ],
   templateUrl: './user-profile.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
