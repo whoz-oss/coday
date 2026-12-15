@@ -111,7 +111,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    [CaseService.addMessage]. The Executor resolves content itself rather than using
  *    a `/slash-command` because PromptCommandParser requires the text to start with `/`,
  *    which is incompatible with the leading `@mention`. A [ScheduledPrompt.flowConfiguration] is handed over in the
- *    sessionContext of the message, with the untranslated prompt content as its `act.prompt`
+ *    sessionContext of the message, with the untranslated prompt content as its `act.prompt` when it has an `act`
  *    (see [io.whozoss.agentos.agent.AgentLoop]); it is for a LOOP agent only, any other agent fails the UserRun.
  * 5. Await the Case launch: inspect the runtime's [CaseRuntime.statusFlow] current value,
  *    then observe future transitions for up to [SchedulerProperties.launchTimeoutSeconds]
@@ -798,15 +798,17 @@ class ScheduledPromptExecutor(
     }
 
     /**
-     * The stored flowConfiguration with [prompt] as its `act.prompt`, as a plain map (what a persisted message
-     * context holds). The content is not parsed here: a malformed one is left to AgentLoop, which aborts the run.
+     * The stored flowConfiguration with [prompt] as the `act.prompt` of its `act` block, as a plain map (what a
+     * persisted message context holds). Without an `act` object (absent or null) nothing is added: the loop then
+     * only runs its search tool, and there is no prompt to inject. The content is not parsed here: a malformed one
+     * is left to AgentLoop, which aborts the run.
      */
     private fun flowConfigurationFor(
         stored: JsonNode,
         prompt: String,
     ): Map<String, Any?> {
         val copy = (stored as? ObjectNode)?.deepCopy() ?: error("flowConfiguration must be a JSON object")
-        (copy.get("act") as? ObjectNode ?: copy.putObject("act")).put("prompt", prompt)
+        (copy.get("act") as? ObjectNode)?.put("prompt", prompt)
         return objectMapper.convertValue(copy, MAP_TYPE)
     }
 
