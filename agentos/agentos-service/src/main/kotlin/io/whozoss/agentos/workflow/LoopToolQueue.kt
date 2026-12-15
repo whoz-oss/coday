@@ -24,8 +24,18 @@ class LoopToolQueue(
         calls: List<ToolRequestEvent>,
         context: LoopRunContext,
         shouldContinue: () -> Boolean,
+    ): Map<String, ToolExecutionResult> =
+        if (calls.isEmpty() || !shouldContinue()) {
+            emptyMap()
+        } else {
+            submitAndAwait(calls, context, shouldContinue)
+        }
+
+    private suspend fun submitAndAwait(
+        calls: List<ToolRequestEvent>,
+        context: LoopRunContext,
+        shouldContinue: () -> Boolean,
     ): Map<String, ToolExecutionResult> {
-        if (calls.isEmpty() || !shouldContinue()) return emptyMap()
         currentCoroutineContext().ensureActive()
 
         // Mutable because the `finally` below cancels whatever is still pending, even after a cancellation.
@@ -33,9 +43,10 @@ class LoopToolQueue(
         val results = mutableMapOf<String, ToolExecutionResult>()
 
         fun receive(response: ToolResponseEvent) {
-            if (pending.remove(response.toolRequestId) == null) return
-            context.publishEvent(response)
-            results[response.toolRequestId] = response.toToolExecutionResult()
+            pending.remove(response.toolRequestId)?.let {
+                context.publishEvent(response)
+                results[response.toolRequestId] = response.toToolExecutionResult()
+            }
         }
 
         try {

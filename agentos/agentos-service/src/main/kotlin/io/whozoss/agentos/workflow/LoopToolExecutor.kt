@@ -125,9 +125,9 @@ class LoopToolExecutor(
     private suspend fun process(claim: ClaimedLoopToolRequest) {
         if (claim.executionStarted) {
             loopToolRequestRepository.complete(claim, LoopToolRequestRepository.uncertainResult())
-            return
+        } else {
+            executeWithinLease(claim)
         }
-        executeWithinLease(claim)
     }
 
     /** Runs the claimed tool while renewing its lease, and persists the result, or the timeout, before returning. */
