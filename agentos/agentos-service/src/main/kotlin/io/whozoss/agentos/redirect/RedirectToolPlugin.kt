@@ -3,6 +3,7 @@ package io.whozoss.agentos.redirect
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.agentConfig.AgentConfig
+import io.whozoss.agentos.agentConfig.shadowedAgentConfigs
 import io.whozoss.agentos.handoff.ReachableAgent
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -90,8 +91,9 @@ class RedirectToolPlugin(
         val userId = context.userId
         val callingAgentName = context.agentName
         val candidates = agentResolver(namespaceId, userId, patterns)
+        // A namespace agent shadows a platform agent of the same name: keep the one a redirection to that name runs.
         val eligibleAgents =
-            candidates
+            shadowedAgentConfigs(candidates)
                 .filter { agentConfig ->
                     agentConfig.name != callingAgentName &&
                         agentConfig.name.lowercase() !in deniedAgents

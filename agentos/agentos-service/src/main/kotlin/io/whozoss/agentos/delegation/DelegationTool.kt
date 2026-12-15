@@ -4,6 +4,7 @@ import io.whozoss.agentos.caseFlow.CaseRuntime
 import io.whozoss.agentos.handoff.AgentCatalogRenderer
 import io.whozoss.agentos.handoff.AgentHandoffTool
 import io.whozoss.agentos.handoff.ReachableAgent
+import io.whozoss.agentos.handoff.named
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -101,7 +102,8 @@ class DelegationTool(
     /**
      * A single delegation within the batch.
      *
-     * @param agentName  Name of the sub-agent to delegate to (must be in [allowedAgents]).
+     * @param agentName  Name of the sub-agent to delegate to: an allowed agent's name, which a name differing only in
+     *                   case resolves to.
      * @param task       Full, self-contained task description for the sub-agent.
      * @param subCaseId  Optional UUID of an existing IDLE sub-case to resume instead of
      *                   creating a new one.
@@ -216,7 +218,10 @@ class DelegationTool(
             )
         }
 
-        val invalidAgents = input.delegations.map { it.agentName }.filter { it !in allowedAgents }
+        // A name the model wrote with other case resolves to the agent's exact name: the schema no longer enumerates
+        // them, and the sub-case, the result and a later resume all carry the exact one.
+        val resolved = input.delegations.map { delegation -> delegation to reachableAgents.named(delegation.agentName) }
+        val invalidAgents = resolved.filter { (_, agent) -> agent == null }.map { (delegation, _) -> delegation.agentName }
         if (invalidAgents.isNotEmpty()) {
             return ToolExecutionResult.error(
                 output =
@@ -227,8 +232,10 @@ class DelegationTool(
                 errorType = "UNAUTHORIZED_AGENT",
             )
         }
+        val delegations =
+            resolved.mapNotNull { (delegation, agent) -> agent?.let { delegation.copy(agentName = it.name) } }
 
-        val invalidModels = input.delegations.filter { delegation ->
+        val invalidModels = delegations.filter { delegation ->
             delegation.subCaseId == null && delegation.model != null &&
                 models.none { it.equals(delegation.model.trim(), ignoreCase = true) }
         }
@@ -253,7 +260,7 @@ class DelegationTool(
                 )
 
         logger.info {
-            "[DelegationTool] Launching ${input.delegations.size} delegation(s) in parallel " +
+            "[DelegationTool] Launching ${delegations.size} delegation(s) in parallel " +
                 "from parent case $parentCaseId (timeout=${timeoutMs}ms)"
         }
 
@@ -262,7 +269,7 @@ class DelegationTool(
         // preserved and only the timed-out ones are reported as failures.
         val results: List<DelegationResult> =
             coroutineScope {
-                input.delegations
+                delegations
                     .map { delegation ->
                         async { runSingleDelegation(delegation, userId, toolRequestId) }
                     }.awaitAll()

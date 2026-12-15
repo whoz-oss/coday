@@ -96,6 +96,18 @@ class RedirectToolPluginSpec : StringSpec({
     // Eligible agents
     // -------------------------------------------------------------------------
 
+    "provideTools keeps the namespace agent that shadows a platform agent of the same name, once" {
+        val agents = listOf(
+            agentConfig("Searcher", "Platform searcher.").copy(namespaceId = null),
+            agentConfig("searcher", "Namespace searcher."),
+            agentConfig("Reviewer", "Reviews."),
+        )
+        val tool = pluginWithAgents(agents).provideTools(config = null, context = context(userId = userId)).single() as RedirectTool
+
+        tool.eligibleAgents.map { it.name to it.description } shouldBe
+            listOf("searcher" to "Namespace searcher.", "Reviewer" to "Reviews.")
+    }
+
     "provideTools returns a RedirectTool with eligible agents from resolver" {
         val agents = listOf(
             agentConfig("AgentA", "Does A"),

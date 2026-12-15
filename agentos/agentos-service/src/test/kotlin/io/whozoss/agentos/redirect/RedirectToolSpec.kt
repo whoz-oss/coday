@@ -101,15 +101,28 @@ class RedirectToolSpec : StringSpec({
         result.success shouldBe false
     }
 
-    "execute returns error when agent name differs by case" {
-        // Agent name matching is exact (case-sensitive): 'agenta' != 'AgentA'
+    "execute redirects to the agent a name written with other case stands for, under its exact name" {
+        // The schema no longer enumerates the names, so a slip in case resolves instead of costing a round trip.
         val tool = RedirectTool(
             configName = null,
-            eligibleAgents = makeEligible("AgentA"),
+            eligibleAgents = makeEligible("AgentA", "AgentB"),
         )
-        val result = tool.execute(RedirectTool.Input("agenta"), CONTEXT)
-        result.output shouldBe "Agent 'agenta' does not exist. Agents you can redirect to: AgentA."
+        val ex = shouldThrow<AgentInterrupt.Redirect> {
+            tool.execute(RedirectTool.Input("agenta"), CONTEXT)
+        }
+        ex.targetAgentName shouldBe "AgentA"
+    }
+
+    "execute refuses a name that only matches ignoring case and matches several agents" {
+        val tool = RedirectTool(
+            configName = null,
+            eligibleAgents = makeEligible("AgentA", "agentA"),
+        )
+        val result = tool.execute(RedirectTool.Input("AGENTA"), CONTEXT)
+        result.output shouldBe "Agent 'AGENTA' does not exist. Agents you can redirect to: AgentA, agentA."
         result.success shouldBe false
+        shouldThrow<AgentInterrupt.Redirect> { tool.execute(RedirectTool.Input("agentA"), CONTEXT) }
+            .targetAgentName shouldBe "agentA"
     }
 
     // -------------------------------------------------------------------------

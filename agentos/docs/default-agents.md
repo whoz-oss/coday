@@ -62,13 +62,20 @@ prompt prefix):
 - The description is the agent's `description`, on one line, cut after a whole word beyond 1,536 characters. Write a
   useful one, a sentence or two that says what the agent does and when to use it, on any agent that others may
   delegate or redirect to: it is sent on every model call of those agents.
-- The integrations say what the agent can use, with the tools when the agent is restricted to some of them.
+- The integrations are those the agent's configuration names, with the tools when the agent is restricted to some of
+  them. Those every agent gets (auto-granted integrations, the default file exchange) are not repeated on each line,
+  so an agent that names none shows none.
 - The delegating agent itself is marked `(you)` when its selectors reach it: delegating to itself starts a copy that
   does not see the conversation.
 - When both tools are granted, an agent only one of them reaches says which (`[only via DELEGATE__delegate]`).
+- A namespace agent shadows a platform agent of the same name, as when it runs: the line describes the namespace one.
 
-The tools keep no list of their own and their schemas name no agent, so editing an agent's description changes the
-instructions but not the tool definitions, which come first in the provider's prompt cache. A name outside the tool's
-agents is refused with the names it accepts. Neither the agents' tools nor their skills reach the delegating agent:
-a sub-agent resolves its own instructions, skills and tools when its sub-case starts. Above 60,000 characters (about
-15,000 tokens) the section is logged as a warning, and nothing is cut.
+The tools still hold their agents, to check the name a call gives, but their descriptions and schemas name none, so
+editing an agent's description changes the instructions but not the tool definitions, which come first in the
+provider's prompt cache. A name that differs from an agent's only in case resolves to that agent; any other name
+outside the tool's agents is refused with the names it accepts. Neither the agents' tools nor their skills reach the
+delegating agent: a sub-agent resolves its own instructions, skills and tools when its sub-case starts. Above 60,000
+characters (about 15,000 tokens) the section is logged as a warning, and nothing is cut.
+
+A `Coday` created before this section existed keeps the sentence of its instructions that sends the model to the
+delegation tool for the list; the tool's description points on to the section.

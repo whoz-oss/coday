@@ -3,6 +3,7 @@ package io.whozoss.agentos.agent
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.agentConfig.AgentDocumentResolver
+import io.whozoss.agentos.agentConfig.shadowedAgentConfigs
 import io.whozoss.agentos.auth.AuthServiceFactory
 import io.whozoss.agentos.auth.OAuthFlowService
 import io.whozoss.agentos.auth.StaticCredentialFactory
@@ -464,7 +465,7 @@ class AgentServiceImpl(
         val instructions =
             IntegrationLoadFailureNotice.appendTo(
                 instructions =
-                    listOfNotNull(baseInstructions.takeUnless { it.isBlank() }, agentCatalogBlock).joinToString("\n"),
+                    listOfNotNull(baseInstructions.takeUnless { it.isBlank() }, agentCatalogBlock).joinToString("\n\n"),
                 failedIntegrationNames = toolResolution.failedIntegrations,
             )
         val redirectGuideline = resolveRedirectGuideline(agentConfig, effectiveIntegrationConfigs)
@@ -941,17 +942,21 @@ class AgentServiceImpl(
         val patterns = config.subAgents?.filter { it.isNotBlank() }
         if (patterns.isNullOrEmpty() || context.caseId == null) return null
 
+        // A namespace agent shadows a platform agent of the same name, both being returned: keep the one a delegation
+        // to that name runs, so the catalog describes it and its integrations.
         val accessibleConfigs =
-            if (context.userId != null) {
-                agentConfigService
-                    .findDeployedByNamespaceIdAndUserIdAndName(
-                        namespaceId = context.namespaceId,
-                        userId = context.userId,
-                        agentName = null,
-                    )
-            } else {
-                agentConfigService.findByNamespace(context.namespaceId, withDisabled = false)
-            }
+            shadowedAgentConfigs(
+                if (context.userId != null) {
+                    agentConfigService
+                        .findDeployedByNamespaceIdAndUserIdAndName(
+                            namespaceId = context.namespaceId,
+                            userId = context.userId,
+                            agentName = null,
+                        )
+                } else {
+                    agentConfigService.findByNamespace(context.namespaceId, withDisabled = false)
+                },
+            )
         val accessibleNames = accessibleConfigs.map { it.name }
 
         val regexes = patterns.map { globToRegex(it) }

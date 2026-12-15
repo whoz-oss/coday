@@ -26,11 +26,20 @@ interface AgentHandoffTool {
 }
 
 /**
+ * The agent the model means by [requested]: the one with that exact name, otherwise the only one with that name
+ * ignoring case. Null when none matches, or when several match only ignoring case. The schemas of the handoff tools
+ * do not enumerate the names, so a slip in case is resolved here rather than refused.
+ */
+fun List<ReachableAgent>.named(requested: String): ReachableAgent? =
+    firstOrNull { it.name == requested } ?: singleOrNull { it.name.equals(requested, ignoreCase = true) }
+
+/**
  * An agent an [AgentHandoffTool] can reach, as the catalog describes it to the model.
  *
  * @param name Exact agent name, as the tool expects it.
  * @param description What the agent does and when to use it; the catalog lists the agent by name only without it.
- * @param integrations What the agent can use, in the order its configuration declares them.
+ * @param integrations The integrations the agent's configuration names, in the order it declares them. The agent may
+ *   get more: the integrations granted to every agent and the default file exchange.
  */
 data class ReachableAgent(
     val name: String,

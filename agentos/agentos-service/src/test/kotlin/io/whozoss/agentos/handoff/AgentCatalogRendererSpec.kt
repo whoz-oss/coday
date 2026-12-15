@@ -22,7 +22,7 @@ class AgentCatalogRendererSpec :
             AgentCatalogRenderer.buildBlock(listOf(tool("DELEGATE__delegate")), "Main") shouldBe null
         }
 
-        "lists each agent on one line, sorted by name, with what it can use" {
+        "lists each agent on one line, sorted by name, with the integrations it declares" {
             val block =
                 AgentCatalogRenderer.buildBlock(
                     listOf(
@@ -46,11 +46,11 @@ class AgentCatalogRendererSpec :
                     "Main",
                 )
 
-            block shouldBe "\n" +
+            block shouldBe
                 """
                 ## Available Agents
 
-                Agents you can hand work to, with what each one does and what it can use.
+                Agents you can hand work to, with what each one does and the integrations it declares (integrations every agent gets are not listed).
                 `DELEGATE__delegate` runs one of them on a task in a sub-case and returns its report.
 
                 - blank
@@ -78,6 +78,19 @@ class AgentCatalogRendererSpec :
             val longLine = lines.single { it.startsWith("- long") }
             longLine shouldEndWith "word…"
             (longLine.length <= "- long: ".length + AgentCatalogRenderer.MAX_DESCRIPTION_CHARS + 1) shouldBe true
+        }
+
+        "never cuts a description with no space between the two halves of a character" {
+            // An emoji straddles the limit: its high surrogate is the last char a cut at the limit would keep.
+            val description = "x".repeat(AgentCatalogRenderer.MAX_DESCRIPTION_CHARS - 1) + "😀" + "y".repeat(10)
+            val block =
+                AgentCatalogRenderer.buildBlock(
+                    listOf(tool("DELEGATE__delegate", ReachableAgent("emoji", description))),
+                    "Main",
+                )!!
+            val line = block.lines().last()
+            line shouldBe "- emoji: " + "x".repeat(AgentCatalogRenderer.MAX_DESCRIPTION_CHARS - 1) + "…"
+            line.none { Character.isSurrogate(it) } shouldBe true
         }
 
         "marks the calling agent, which a delegation reaches as a fresh copy" {

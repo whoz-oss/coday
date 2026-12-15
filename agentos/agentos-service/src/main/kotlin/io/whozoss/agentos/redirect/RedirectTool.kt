@@ -4,6 +4,7 @@ import io.whozoss.agentos.agent.AgentInterrupt
 import io.whozoss.agentos.handoff.AgentCatalogRenderer
 import io.whozoss.agentos.handoff.AgentHandoffTool
 import io.whozoss.agentos.handoff.ReachableAgent
+import io.whozoss.agentos.handoff.named
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
@@ -13,8 +14,9 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
  *
  * The LLM names a target agent among [eligibleAgents], resolved for the current namespace and whitelist patterns. As
  * an [AgentHandoffTool], the tool does not list them in its description: the run's instructions do, in their
- * [AgentCatalogRenderer.SECTION_TITLE] section, and the description points there. A name outside [eligibleAgents]
- * is refused with the names the tool accepts.
+ * [AgentCatalogRenderer.SECTION_TITLE] section, and the description points there. A name that differs from an
+ * agent's only in case redirects to that agent; a name outside [eligibleAgents] is refused with the names the tool
+ * accepts.
  *
  * ## Execution contract
  *
@@ -85,10 +87,11 @@ class RedirectTool(
      */
     override suspend fun execute(input: Input?, context: ToolContext): ToolExecutionResult {
         val target = input?.agentName
+        val agent = target?.let(eligibleAgents::named)
         return when {
             target == null -> ToolExecutionResult.error("Agent name is required.", errorType = "MISSING_INPUT")
-            eligibleAgents.none { it.name == target } -> ToolExecutionResult.error(unknownAgentMessage(target), errorType = "NOT_FOUND")
-            else -> throw AgentInterrupt.Redirect(target)
+            agent == null -> ToolExecutionResult.error(unknownAgentMessage(target), errorType = "NOT_FOUND")
+            else -> throw AgentInterrupt.Redirect(agent.name)
         }
     }
 

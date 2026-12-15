@@ -209,6 +209,19 @@ class DelegationToolUnitSpec :
             tree[0].get("subCaseId").asText() shouldBe subCaseId.toString()
         }
 
+        "runs the agent a name written with other case stands for, under its exact name" {
+            val launcher = mockk<SubCaseManager>()
+            every { launcher.isCostPaused(any()) } returns false
+            val tool = makeTool(launcher, listOf(agentMessage("the result")))
+            every { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId) } returns idleRuntime()
+
+            val result = tool.execute(singleDelegation(agentName = "Sub-Agent"), toolContext)
+
+            result.success shouldBe true
+            jacksonObjectMapper().readTree(result.output)[0].get("agentName").asText() shouldBe "sub-agent"
+            verify(exactly = 1) { launcher.startSubCase(parentCaseId, namespaceId, "sub-agent", "do X", userId) }
+        }
+
         "picks the last agent message when history contains multiple" {
             val launcher = mockk<SubCaseManager>()
             every { launcher.isCostPaused(any()) } returns false

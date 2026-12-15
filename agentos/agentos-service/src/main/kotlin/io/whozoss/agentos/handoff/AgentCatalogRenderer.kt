@@ -25,13 +25,14 @@ object AgentCatalogRenderer : KLogging() {
     internal const val WARNING_CHARS = 60_000
 
     /**
-     * Builds the section for [tools], or null when they reach no agent.
+     * Builds the section for [tools], or null when they reach no agent. The section starts with its title: whoever
+     * appends it to other instructions separates them.
      *
      * One line per agent, sorted by name so the prompt prefix stays stable:
-     * `- name: description (integrations: A, B [tool1, tool2])`. The integrations say what the agent can use, an
-     * integration restricted to some tools lists them. [callingAgentName] is marked `(you)`: delegating to oneself
-     * starts a copy that does not see this conversation. When several tools reach agents, an agent only some of
-     * them reach names those tools.
+     * `- name: description (integrations: A, B [tool1, tool2])`. The integrations are those the agent's configuration
+     * names, an integration restricted to some tools lists them; those every agent gets are not repeated on each line.
+     * [callingAgentName] is marked `(you)`: delegating to oneself starts a copy that does not see this conversation.
+     * When several tools reach agents, an agent only some of them reach names those tools.
      */
     fun buildBlock(
         tools: List<AgentHandoffTool>,
@@ -50,10 +51,12 @@ object AgentCatalogRenderer : KLogging() {
 
             else -> {
                 buildString {
-                    appendLine()
                     appendLine(SECTION_TITLE)
                     appendLine()
-                    appendLine("Agents you can hand work to, with what each one does and what it can use.")
+                    appendLine(
+                        "Agents you can hand work to, with what each one does and the integrations it declares " +
+                            "(integrations every agent gets are not listed).",
+                    )
                     handoffTools.forEach { tool -> appendLine("`${tool.name}` ${tool.catalogUsage}.") }
                     appendLine()
                     agents.forEach { agent -> appendLine(line(agent, callingAgentName, handoffTools)) }
@@ -92,7 +95,11 @@ object AgentCatalogRenderer : KLogging() {
         return "- ${agent.name}$self$description$integrations$onlyVia"
     }
 
-    /** On one line, and cut after a whole word with an ellipsis when longer than [MAX_DESCRIPTION_CHARS]. */
+    /**
+     * On one line, and cut after a whole word with an ellipsis when longer than [MAX_DESCRIPTION_CHARS]. A text with
+     * no space to cut at is cut at the limit, never between the two halves of a character: a lone surrogate makes
+     * the provider refuse the whole request.
+     */
     private fun normalizedDescription(description: String): String? {
         val flat = description.replace(WHITESPACE, " ").trim()
         return when {
@@ -105,11 +112,22 @@ object AgentCatalogRenderer : KLogging() {
             }
 
             else -> {
-                val cut = flat.lastIndexOf(' ', MAX_DESCRIPTION_CHARS).takeIf { it > 0 } ?: MAX_DESCRIPTION_CHARS
+                val cut =
+                    flat.lastIndexOf(' ', MAX_DESCRIPTION_CHARS).takeIf { it > 0 }
+                        ?: characterBoundaryAtOrBefore(flat, MAX_DESCRIPTION_CHARS)
                 flat.substring(0, cut).trimEnd() + "…"
             }
         }
     }
+
+    private fun characterBoundaryAtOrBefore(
+        text: String,
+        index: Int,
+    ): Int =
+        when {
+            Character.isHighSurrogate(text[index - 1]) -> index - 1
+            else -> index
+        }
 
     private fun warnIfLarge(
         block: String,
