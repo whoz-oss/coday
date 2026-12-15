@@ -30,6 +30,7 @@ class CasePluginConfigurationUnitSpec :
                 mockk<CaseStarterService>(),
                 mockk<CaseSharingService>(),
                 mockk<CaseHistoryService>(),
+                mockk<CaseMessagingService>(),
             )
 
         "ReadCase reads through the CaseToolService, with the namespace and the user of the ToolContext" {
@@ -83,6 +84,7 @@ class CasePluginConfigurationUnitSpec :
                     mockk<CaseStarterService>(),
                     caseSharingService,
                     mockk<CaseHistoryService>(),
+                    mockk<CaseMessagingService>(),
                 ).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId)
             val shareCase = plugin.provideTools(config = null, context = ctx).filterIsInstance<ShareCaseTool>().single()
@@ -106,6 +108,7 @@ class CasePluginConfigurationUnitSpec :
                     mockk<CaseStarterService>(),
                     mockk<CaseSharingService>(),
                     caseHistoryService,
+                    mockk<CaseMessagingService>(),
                 ).caseToolPlugin() as CaseToolPlugin
             val ctx = context(userId)
             val listCases = plugin.provideTools(config = null, context = ctx).filterIsInstance<ListCasesTool>().single()
@@ -129,7 +132,7 @@ class CasePluginConfigurationUnitSpec :
             verify(exactly = 1) { caseToolService.findCaseCard(caseId, namespaceId, userId, any()) }
         }
 
-        "the plugin it produces is the CASE integration, with its ten tools" {
+        "the plugin it produces is the CASE integration, with its eleven tools" {
             val plugin = configuration(mockk<CaseToolService>()).caseToolPlugin()
 
             plugin.integrationType shouldBe CaseToolPlugin.INTEGRATION_TYPE
@@ -145,6 +148,7 @@ class CasePluginConfigurationUnitSpec :
                     "GetCase",
                     "ListCases",
                     "SearchCases",
+                    "SendCaseMessage",
                 )
         }
     })

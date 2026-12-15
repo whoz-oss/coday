@@ -90,7 +90,7 @@ class CaseToolService(
         namespaceId: UUID,
         userId: UUID?,
     ): List<CaseEvent>? =
-        readableCase(caseId, namespaceId, userId)?.let { caseEventService.findByParent(caseId).effectiveConversation() }
+        findReadableCase(caseId, namespaceId, userId)?.let { caseEventService.findByParent(caseId).effectiveConversation() }
 
     /**
      * The card of [caseId], or null when the case is not readable: same gate, in the same order, as
@@ -109,7 +109,7 @@ class CaseToolService(
         userId: UUID?,
         currentCaseId: UUID?,
     ): CaseCard? =
-        readableCase(caseId, namespaceId, userId)?.let { case ->
+        findReadableCase(caseId, namespaceId, userId)?.let { case ->
             val chain = collectAncestors(case.parentCaseId, setOf(case.id), emptyList())
             val parent = chain.firstOrNull()?.takeIf { isReadable(it, namespaceId, userId) }
             val root = chain.lastOrNull()?.takeIf { it.id != parent?.id && isReadable(it, namespaceId, userId) }
@@ -134,10 +134,11 @@ class CaseToolService(
         }
 
     /**
-     * [caseId] when [userId] holds Case READ on it, it exists and it belongs to [namespaceId]; null otherwise. The
-     * permission is checked before the repository is read.
+     * The case [caseId] when [userId] holds Case READ on it, it exists, is not deleted and belongs to [namespaceId];
+     * null otherwise. The permission is checked before the repository is read. This is the one place where the read
+     * tools and the message tool decide that a case may be reached.
      */
-    private fun readableCase(
+    fun findReadableCase(
         caseId: UUID,
         namespaceId: UUID,
         userId: UUID?,

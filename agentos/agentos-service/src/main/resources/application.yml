@@ -288,8 +288,10 @@ agentos:
     # and ShareCase (gives users of the namespace, or guests after a confirmation, access to a case), ClearContext and CompactContext (stop
     # sending the earlier turns of the current case to the LLM, the second one replacing them by a summary) and
     # CurrentCase (gives the ids of the current case and of its namespace), GetCase (gives the card of a case from its
-    # reference agentos://case/<uuid>), and ListCases and SearchCases
-    # (list the past cases of the user in the namespace and search their messages).
+    # reference agentos://case/<uuid>), ListCases and SearchCases
+    # (list the cases the user can read in the namespace and search their messages), and SendCaseMessage
+    # (writes in another case the user can read: a note, or a message an agent of that case works on when the
+    # user may write in it).
     #
     # Unlike QUERY_USER, the seeded configuration is NOT auto-granted: the starter tools start work,
     # possibly as another user, so each agent opts in explicitly (and may narrow it to some of the

@@ -603,6 +603,28 @@ class CaseControllerSpec :
         //   no namespace-admin transitivity). Every returned case is starrable.
         // -------------------------------------------------------------------------
 
+        "addMessage never passes on the origin key of a message of another case, which only SendCaseMessage writes" {
+            val caseId = UUID.randomUUID()
+            every { userService.getCurrentUser() } returns caller
+            every { permissionService.hasPermission(callerId.toString(), EntityType.CASE, caseId.toString(), Action.READ) } returns true
+            val posted = mutableListOf<Map<String, Any?>?>()
+            every { caseService.addMessage(caseId, any(), any(), any(), any(), any(), any(), any()) } answers {
+                posted.add(arg(4))
+                Unit
+            }
+
+            controller.addMessage(
+                caseId,
+                io.whozoss.agentos.sdk.api.case.AddMessageRequest(
+                    content = "hello",
+                    mode = io.whozoss.agentos.sdk.api.case.CaseMessageMode.HUMAN,
+                    sessionContext = mapOf(SessionContextKeys.FROM_CASE to mapOf("caseId" to "forged"), "locale" to "fr"),
+                ),
+            )
+
+            posted shouldBe listOf(mapOf("locale" to "fr"))
+        }
+
         "listMineByParent delegates to findConcerningUserInNamespace for the current user" {
             val mine1 = caseEntity(title = "mine 1")
             val mine2 = caseEntity(title = "mine 2")

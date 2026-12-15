@@ -49,6 +49,14 @@ object SessionContextKeys {
     const val HAND_RAISE = "handRaise"
 
     /**
+     * Written by agentos on a message that an agent of another case posted with `SendCaseMessage`: a map with
+     * `caseId` and `caseTitle` of the case it came from. Shown to the LLM with the rest of the context, so that the
+     * agent that reads the message knows it was written by an agent and not typed by the user. A turn that starts
+     * from such a message cannot send a new one: that is what stops two cases from answering each other without end.
+     */
+    const val FROM_CASE = "fromCase"
+
+    /**
      * The loop payload a LOOP agent runs. Unlike the other keys it drives execution, see
      * [io.whozoss.agentos.agent.AgentLoop] for how it is used.
      */
