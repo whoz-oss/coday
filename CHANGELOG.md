@@ -1,3 +1,21 @@
+## 3.55.0 (2026-12-15)
+
+### 🚀 Features
+
+- #2052 agent loop search follows pagination ([#2052](https://github.com/whoz-oss/coday/issues/2052))
+- wz-35376 - better logs ([7fd0a1e0f](https://github.com/whoz-oss/coday/commit/7fd0a1e0f))
+- #2052 agent loop search follows pagination ([#2067](https://github.com/whoz-oss/coday/pull/2067), [#2052](https://github.com/whoz-oss/coday/issues/2052))
+
+### 🩹 Fixes
+
+- #2052 address review: dedupe entities, report search stop reason ([#2052](https://github.com/whoz-oss/coday/issues/2052))
+- #2052 address review: keep pages on later page failure, fix limits indent, trim SearchStep ([#2052](https://github.com/whoz-oss/coday/issues/2052))
+
+### ❤️ Thank You
+
+- thomas-martin-whoz @thomas-martin-whoz
+- thomas.martin @thomas-martin-whoz
+
 ## 3.54.0 (2026-12-15)
 
 ### 🚀 Features
