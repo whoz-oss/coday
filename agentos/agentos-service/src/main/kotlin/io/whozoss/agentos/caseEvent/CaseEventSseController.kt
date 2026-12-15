@@ -10,6 +10,7 @@ import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.util.sendOpenFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -112,6 +113,8 @@ class CaseEventSseController(
             ?: throw ResourceNotFoundException("Case $caseId not found")
 
         val emitter = SseEmitter(0L) // Infinite timeout
+        // History is replayed in the background and may be empty: the headers would wait for a frame (sendOpenFrame).
+        emitter.sendOpenFrame()
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
         startCaseJob(

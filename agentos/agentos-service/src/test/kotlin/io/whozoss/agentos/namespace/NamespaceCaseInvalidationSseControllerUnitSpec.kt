@@ -2,7 +2,9 @@ package io.whozoss.agentos.namespace
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldStartWith
 import io.whozoss.agentos.caseFlow.CaseConfigProperties
+import io.whozoss.agentos.util.bufferedFrames
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -68,5 +70,16 @@ class NamespaceCaseInvalidationSseControllerUnitSpec : StringSpec({
         withTimeout(2_000) {
             broadcaster.events(namespaceId).subscriptionCount.first { it == 1 }
         }
+    }
+
+    "the stream writes a frame before the handler returns, so that its response headers leave at once" {
+        val emitter =
+            NamespaceCaseInvalidationSseController(
+                NamespaceCaseInvalidationBroadcaster(),
+                CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE),
+            ).streamCaseInvalidations(UUID.randomUUID())
+
+        emitter.bufferedFrames() shouldStartWith ":open"
+        emitter.complete()
     }
 })
