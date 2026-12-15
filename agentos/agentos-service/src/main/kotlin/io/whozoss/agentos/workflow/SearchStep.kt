@@ -47,7 +47,8 @@ enum class SearchStop(
 
     /** The run was interrupted between two pages. */
     INTERRUPTED(hasMorePages = true) {
-        override fun summaryLine(outcome: LoopRunOutcome.Completed): String = "Interrupted during the search, before all pages were fetched."
+        override fun summaryLine(outcome: LoopRunOutcome.Completed): String =
+            "Interrupted during the search, before all pages were fetched."
     },
     ;
 
@@ -144,7 +145,7 @@ internal class SearchStep(
         val searchTool = matches.singleOrNull()
         val params = search.params
         return when {
-            searchTool == null ->
+            searchTool == null -> {
                 SearchStepOutcome.Failure(
                     if (matches.isEmpty()) {
                         "Search tool '$toolName' is not available to agent '${context.agentName}' " +
@@ -153,11 +154,15 @@ internal class SearchStep(
                         "Search tool '$toolName' is ambiguous: ${matches.map { it.name }}. Use its prefixed name."
                     },
                 )
+            }
+
             // Checked up front: no point fetching a first page we could not follow.
-            !params.isAbsent() && params !is ObjectNode ->
+            !params.isAbsent() && params !is ObjectNode -> {
                 SearchStepOutcome.Failure(
                     "Search params of '$toolName' must be a JSON object to follow pagination, got ${params?.nodeType}.",
                 )
+            }
+
             else -> {
                 val tool: StandardTool<*> = searchTool
 
@@ -169,24 +174,42 @@ internal class SearchStep(
                 ): SearchStepOutcome =
                     when (
                         val page =
-                            fetchPage(tool, toolName, pageStep(state.pages), pageParamsJson(params, cursor), callTool, context)
+                            fetchPage(
+                                tool,
+                                toolName,
+                                pageStep(state.pages),
+                                pageParamsJson(params, cursor),
+                                callTool,
+                                context,
+                            )
                     ) {
                         // Interrupted while waiting for the page: keep what was fetched, if anything.
-                        PageOutcome.Interrupted ->
+                        PageOutcome.Interrupted -> {
                             if (state.pages == 0) {
                                 SearchStepOutcome.Failure("Search tool '$toolName' was interrupted.")
                             } else {
                                 SearchStepOutcome.Success(state, SearchStop.INTERRUPTED)
                             }
-                        is PageOutcome.Failure ->
+                        }
+
+                        is PageOutcome.Failure -> {
                             if (state.pages == 0) {
                                 SearchStepOutcome.Failure(page.reason)
                             } else {
-                                SearchStepOutcome.Success(state, SearchStop.PAGE_FAILED, failure = "Page ${state.pages + 1}: ${page.reason}")
+                                SearchStepOutcome.Success(
+                                    state,
+                                    SearchStop.PAGE_FAILED,
+                                    failure = "Page ${state.pages + 1}: ${page.reason}",
+                                )
                             }
+                        }
+
                         is PageOutcome.Success -> {
                             val updated = state.withPage(page.result, followedCursor = cursor)
-                            val next = page.result.metadata?.next?.takeIf { it.isNotBlank() }
+                            val next =
+                                page.result.metadata
+                                    ?.next
+                                    ?.takeIf { it.isNotBlank() }
                             stopReason(updated, next, shouldContinue)
                                 ?.let { SearchStepOutcome.Success(updated, it) }
                                 ?: collect(updated, next)
@@ -222,16 +245,22 @@ internal class SearchStep(
     ) {
         val pages = outcome.search.pages
         when (outcome.stop) {
-            SearchStop.REPEATED_CURSOR ->
+            SearchStop.REPEATED_CURSOR -> {
                 logger.warn {
                     "[SearchStep] Search tool '$toolName' returned a cursor twice, stopping after $pages page(s) (caseId=${context.caseId})"
                 }
-            SearchStop.PAGE_FAILED ->
+            }
+
+            SearchStop.PAGE_FAILED -> {
                 logger.warn {
                     "[SearchStep] Search tool '$toolName' failed after $pages page(s), processing them: ${outcome.failure} " +
                         "(caseId=${context.caseId})"
                 }
-            else -> Unit
+            }
+
+            else -> {
+                Unit
+            }
         }
         if (outcome.search.duplicates > 0) {
             logger.warn {
@@ -250,7 +279,10 @@ internal class SearchStep(
             if (cursor == null) {
                 params
             } else {
-                ((params as? ObjectNode)?.deepCopy() ?: objectMapper.createObjectNode()).put(SearchResult.NEXT_PARAM, cursor)
+                ((params as? ObjectNode)?.deepCopy() ?: objectMapper.createObjectNode()).put(
+                    SearchResult.NEXT_PARAM,
+                    cursor,
+                )
             },
         )
 
@@ -269,6 +301,7 @@ internal class SearchStep(
         callTool: LoopToolCall,
         context: LoopRunContext,
     ): PageOutcome {
+        logger.info { "[SearchStep] Fetching '$toolName' ($step) for case ${context.caseId}" }
         logger.debug { "[SearchStep] Search params JSON ($step): $paramsJson" }
         return coRunCatching { callTool(searchTool, step, paramsJson) }
             .fold(
@@ -287,14 +320,18 @@ internal class SearchStep(
     ): PageOutcome {
         val structured = result.structuredOutput
         return when {
-            !result.success -> PageOutcome.Failure("Search tool '$toolName' returned a failure: ${result.output}")
+            !result.success -> {
+                PageOutcome.Failure("Search tool '$toolName' returned a failure: ${result.output}")
+            }
+
             structured == null -> {
                 logger.warn { "[SearchStep] Search tool '$toolName' returned no structured output. Raw output: ${result.output}" }
                 PageOutcome.Failure(
                     "Search tool '$toolName' returned no structured output. Check the tool's outputSchema(). Raw output: ${result.output}",
                 )
             }
-            else ->
+
+            else -> {
                 runCatching { objectMapper.treeToValue(structured, SearchResult::class.java) }
                     .fold(
                         onSuccess = { PageOutcome.Success(it) },
@@ -303,6 +340,7 @@ internal class SearchStep(
                             PageOutcome.Failure("Search tool '$toolName' output does not match the expected format: ${e.message}")
                         },
                     )
+            }
         }
     }
 

@@ -173,6 +173,10 @@ class LoopWorkflowRunnerService(
                     }
                 }
             }
+        logger.info {
+            "[LoopWorkflowRunner] ACT on ${calls.size} entity/entities with '${payload.act.agentName}' " +
+                "(collected=${items.size}, unknownUser=$unknownUser, caseId=${context.caseId})"
+        }
         val results = toolQueue.execute(calls.map { it.second }, context, shouldContinue)
         val outcomes =
             calls.mapNotNull { (item, request) ->

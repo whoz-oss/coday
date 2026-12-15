@@ -44,7 +44,8 @@ class LoopWorkflowRunnerUnitSpec :
         val objectMapper = ObjectMapper().registerKotlinModule()
         val namespaceId: UUID = UUID.randomUUID()
         val caseId: UUID = UUID.randomUUID()
-        val prompt = "This talent has not completed their profile. As their manager, I need you to help me review and improve it."
+        val prompt =
+            "This talent has not completed their profile. As their manager, I need you to help me review and improve it."
 
         val triggerUser =
             User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "ext-trigger", email = "t@example.com")
@@ -82,6 +83,7 @@ class LoopWorkflowRunnerUnitSpec :
             objectMapper: ObjectMapper,
             maxItems: Int = 50,
             maxPages: Int = 20,
+            pageSize: Int? = null,
         ) {
             val userService = mockk<UserService>()
             val toolQueue = mockk<LoopToolQueue>()
@@ -106,7 +108,8 @@ class LoopWorkflowRunnerUnitSpec :
                 LoopWorkflowRunnerService(
                     objectMapper = objectMapper,
                     userService = userService,
-                    limitsConfig = LimitsConfigProperties(agentLoopMaxItems = maxItems, agentLoopMaxPages = maxPages),
+                    limitsConfig =
+                        LimitsConfigProperties(agentLoopMaxItems = maxItems, agentLoopMaxPages = maxPages),
                     toolQueue = toolQueue,
                 )
 
@@ -118,12 +121,13 @@ class LoopWorkflowRunnerUnitSpec :
                     requests.associate { request ->
                         val tool = run.tools.single { it.name == request.toolName }
                         // coRunCatching: a cancellation propagates, as it does out of the real queue.
-                        val result = coRunCatching {
-                            tool.executeWithJson(
-                                request.args,
-                                ToolContext(run.namespaceId, user.id, user.externalId, caseEvents, run.agentName),
-                            )
-                        }.getOrElse { ToolExecutionResult.error(it.message.orEmpty()) }
+                        val result =
+                            coRunCatching {
+                                tool.executeWithJson(
+                                    request.args,
+                                    ToolContext(run.namespaceId, user.id, user.externalId, caseEvents, run.agentName),
+                                )
+                            }.getOrElse { ToolExecutionResult.error(it.message.orEmpty()) }
                         request.toolRequestId to result
                     }
                 }
@@ -295,6 +299,7 @@ class LoopWorkflowRunnerUnitSpec :
         "aborts, without executing any tool, when FreeCaseStarterForUser is ambiguous" {
             val f = Fixture(objectMapper)
             val search = searchTool(listOf("a"))
+
             fun starter(name: String) = mockk<StandardTool<*>>().also { every { it.name } returns name }
             val first = starter("CASE_A__FreeCaseStarterForUser")
             val second = starter("CASE_B__FreeCaseStarterForUser")
@@ -347,6 +352,7 @@ class LoopWorkflowRunnerUnitSpec :
 
         "aborts, without executing any tool, when the search tool is ambiguous" {
             val f = Fixture(objectMapper)
+
             fun prefixed(name: String) = mockk<StandardTool<*>>().also { every { it.name } returns name }
             val first = prefixed("USER_GROUP_A__SearchTalents")
             val second = prefixed("USER_GROUP_B__SearchTalents")
@@ -471,7 +477,10 @@ class LoopWorkflowRunnerUnitSpec :
 
             f.run(searchTool(listOf("ext-trigger")))
 
-            f.calls.single().input["userId"].asText() shouldBe triggerUser.metadata.id.toString()
+            f.calls
+                .single()
+                .input["userId"]
+                .asText() shouldBe triggerUser.metadata.id.toString()
         }
 
         "rows without entityType and with unknown fields are still processed" {
@@ -654,7 +663,8 @@ class LoopWorkflowRunnerUnitSpec :
         "reports that more pages exist when the page limit stops the search" {
             val f = Fixture(objectMapper, maxPages = 1)
 
-            val outcome = f.run(searchTool(emptyList(), next = "cursor-2")).shouldBeInstanceOf<LoopRunOutcome.Completed>()
+            val outcome =
+                f.run(searchTool(emptyList(), next = "cursor-2")).shouldBeInstanceOf<LoopRunOutcome.Completed>()
 
             outcome.hasMorePages shouldBe true
             outcome.searchStop shouldBe SearchStop.MAX_PAGES
@@ -787,7 +797,14 @@ class LoopWorkflowRunnerUnitSpec :
             val tool =
                 pagedSearchTool(received) {
                     // the dataset shifted between the two calls: "b" is on both pages
-                    if (it == null) pageResult(listOf("a", "b"), next = "c1") else pageResult(listOf("b", "c"), next = null)
+                    if (it == null) {
+                        pageResult(listOf("a", "b"), next = "c1")
+                    } else {
+                        pageResult(
+                            listOf("b", "c"),
+                            next = null,
+                        )
+                    }
                 }
 
             val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
@@ -822,7 +839,11 @@ class LoopWorkflowRunnerUnitSpec :
             val tool = pagedSearchTool(received) { pageResult(listOf("a"), next = "start") }
             val withCursor =
                 AgentLoopPayload(
-                    search = AgentLoopSearch(tool = "SearchTalents", params = objectMapper.readTree("""{"next": "start"}""")),
+                    search =
+                        AgentLoopSearch(
+                            tool = "SearchTalents",
+                            params = objectMapper.readTree("""{"next": "start"}"""),
+                        ),
                     act = payload.act,
                 )
 
@@ -878,7 +899,14 @@ class LoopWorkflowRunnerUnitSpec :
             val received = mutableListOf<JsonNode>()
             val tool =
                 pagedSearchTool(received) {
-                    if (it == null) pageResult(listOf("a"), next = "c1") else throw IllegalStateException("backend down")
+                    if (it == null) {
+                        pageResult(
+                            listOf("a"),
+                            next = "c1",
+                        )
+                    } else {
+                        throw IllegalStateException("backend down")
+                    }
                 }
 
             val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
@@ -928,7 +956,8 @@ class LoopWorkflowRunnerUnitSpec :
                 pagedSearchTool(received) {
                     if (it == null) pageResult(listOf("a"), next = "c1") else pageResult(listOf("b"), next = null)
                 }
-            val nullParams = AgentLoopPayload(search = AgentLoopSearch(tool = "SearchTalents", params = null), act = payload.act)
+            val nullParams =
+                AgentLoopPayload(search = AgentLoopSearch(tool = "SearchTalents", params = null), act = payload.act)
 
             val outcome =
                 f.runner
