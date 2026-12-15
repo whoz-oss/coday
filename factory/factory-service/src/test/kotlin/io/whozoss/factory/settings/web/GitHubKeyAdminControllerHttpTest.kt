@@ -140,8 +140,41 @@ class GitHubKeyAdminControllerHttpTest {
     }
 
     @Test
+    fun `PUT workstreams passes namespaceIds through and keeps the service refusals`() {
+        val namespace = "3f2b8c1e-0d4a-4b6e-9a7c-5e1d2f3a4b5c"
+        val result = GitHubKeyAssignmentResultDto(key, listOf(workstream), emptyList(), emptyList())
+        every { service.assign(organization, "k1", emptyList(), false, "alice", listOf(namespace)) } returns result
+        every { service.assign(organization, "k1", listOf("ws1"), false, "alice", emptyList()) } returns result
+        every { service.assign(organization, "k1", emptyList(), false, "alice", listOf("ghost-ns")) } throws FactoryHttpException(
+            404, "NAMESPACE_NOT_FOUND", "unknown", mapOf("namespaceIds" to listOf("ghost-ns")),
+        )
+        every { service.assign(organization, "k1", emptyList(), false, "alice", listOf("down-ns")) } throws
+            io.whozoss.factory.proxy.AgentOsUnavailableException("AgentOS is down")
+
+        mvc.perform(put("$url/k1/workstreams").contentType(json).content("""{"workstreamIds":[],"namespaceIds":["$namespace"]}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.key.keyId").value("k1"))
+        // Absent or null namespaceIds is the former contract.
+        mvc.perform(put("$url/k1/workstreams").contentType(json).content("""{"workstreamIds":["ws1"]}"""))
+            .andExpect(status().isOk)
+        mvc.perform(put("$url/k1/workstreams").contentType(json).content("""{"workstreamIds":["ws1"],"namespaceIds":null}"""))
+            .andExpect(status().isOk)
+        mvc.perform(put("$url/k1/workstreams").contentType(json).content("""{"workstreamIds":[],"namespaceIds":["ghost-ns"]}"""))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.error.code").value("NAMESPACE_NOT_FOUND"))
+            .andExpect(jsonPath("$.error.details.namespaceIds[0]").value("ghost-ns"))
+        mvc.perform(put("$url/k1/workstreams").contentType(json).content("""{"workstreamIds":[],"namespaceIds":["down-ns"]}"""))
+            .andExpect(status().isBadGateway)
+            .andExpect(jsonPath("$.error.code").value("AGENTOS_UNAVAILABLE"))
+    }
+
+    @Test
     fun `PUT workstreams with a malformed body is a 400`() {
-        listOf("""{}""", """{"workstreamIds":"ws1"}""", """{"workstreamIds":[1]}""", """{"workstreamIds":[],"transfer":"yes"}""").forEach { body ->
+        listOf(
+            """{}""", """{"workstreamIds":"ws1"}""", """{"workstreamIds":[1]}""", """{"workstreamIds":[],"transfer":"yes"}""",
+            """{"workstreamIds":[],"namespaceIds":"ns"}""", """{"workstreamIds":[],"namespaceIds":[1]}""",
+            """{"workstreamIds":[],"namespaceIds":{"a":"b"}}""",
+        ).forEach { body ->
             mvc.perform(put("$url/k1/workstreams").contentType(json).content(body))
                 .andExpect(status().isBadRequest)
                 .andExpect(jsonPath("$.error.code").value("BAD_REQUEST"))

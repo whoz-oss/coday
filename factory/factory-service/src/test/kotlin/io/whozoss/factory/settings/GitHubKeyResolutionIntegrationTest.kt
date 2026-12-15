@@ -6,6 +6,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import io.mockk.every
+import io.mockk.mockk
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.capability.CapabilityOutcome
 import io.whozoss.factory.ci.GitHubChecksClient
@@ -13,6 +15,7 @@ import io.whozoss.factory.ci.GitHubChecksProperties
 import io.whozoss.factory.ci.PullRequestChecksCapability
 import io.whozoss.factory.ci.PullRequestChecksContext
 import io.whozoss.factory.persistence.TenantScope
+import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.workstream.WorkstreamService
 import io.whozoss.factory.workstream.web.CreateWorkstreamRequest
 import java.net.InetSocketAddress
@@ -93,7 +96,13 @@ class GitHubKeyResolutionIntegrationTest : Neo4jDomainIntegrationTest() {
 
     private fun newStore(key: String = cipherKey) = GitHubKeyStore(neo4jClient, SecretCipher(key, cipherSalt))
 
-    private fun service() = GitHubKeyService(newStore(), GitHubChecksClient(properties), workstreams, transactionManager)
+    private fun service() = GitHubKeyService(newStore(), GitHubChecksClient(properties), workstreams, transactionManager, agentOs)
+
+    /** AgentOS lets the caller read any namespace in this suite. */
+    private val agentOs =
+        mockk<AgentOsProxyClient>().also {
+            every { it.fetchNamespace(any(), any()) } answers { mapOf("id" to firstArg<String>()) }
+        }
 
     private fun newCapability(from: GitHubKeyStore = newStore()) =
         PullRequestChecksCapability(properties, GitHubChecksClient(properties), from)
@@ -194,6 +203,28 @@ class GitHubKeyResolutionIntegrationTest : Neo4jDomainIntegrationTest() {
         assertThat(outcome.code).isEqualTo("CI_GITHUB_KEY_UNREADABLE")
         assertThat(outcome.message).contains("'Key A'")
         assertThat(pullsAuthorizations).isEmpty()
+    }
+
+    @Test
+    fun `a namespace configured before any workstream or run is served by the same workstream and key at its first run`() {
+        val namespace = UUID.randomUUID().toString()
+        assertThat(workstreams.findByNamespace(org, namespace)).isNull()
+        val service = service()
+        val keyA = service.create(org, "Key A", "tok-a", "alice")
+        val keyB = service.create(org, "Key B", "tok-b", "alice")
+
+        val assigned = service.assign(org, keyA.keyId, emptyList(), false, "alice", listOf(namespace))
+
+        val configured = assigned.key.workstreamIds.single()
+        // Exactly what WorkflowController.createRun and WorkstreamServiceController.startWorkflow do at the first run.
+        val firstRun = workstreams.findOrInitializeForNamespace(org, namespace)
+        assertThat(firstRun.workstreamId).isEqualTo(configured)
+        check(firstRun.workstreamId)
+        assertThat(pullsAuthorizations).containsExactly("Bearer tok-a")
+        // The key of another namespace is not used for it.
+        service.assign(org, keyB.keyId, emptyList(), false, "alice", listOf(UUID.randomUUID().toString()))
+        check(firstRun.workstreamId)
+        assertThat(pullsAuthorizations).containsExactly("Bearer tok-a", "Bearer tok-a")
     }
 
     @Test
