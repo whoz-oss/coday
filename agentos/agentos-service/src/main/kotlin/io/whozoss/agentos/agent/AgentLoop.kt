@@ -2,6 +2,7 @@ package io.whozoss.agentos.agent
 
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.caseFlow.SessionContextKeys
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -38,16 +39,21 @@ import java.util.UUID
  *
  * ## Which payload runs
  *
- * The triggering message *content* is never read. The payload is, in this order:
+ * The payload is, in this order:
  * 1. the `flowConfiguration` of the session context of the last user message
  *    ([SessionContextKeys.FLOW_CONFIGURATION]), set by whoever starts the run: the scheduler, the UI launch page,
- *    any API client. The loop does not know who started it;
- * 2. else [loopConfig], the default persisted on the agent;
- * 3. else the run is aborted with a [WarnEvent].
+ *    any API client. It is a complete payload and wins over everything else, the content of the message included.
+ *    The loop does not know who started it;
+ * 2. else the content of the last user message when it is a JSON object (a leading `@agentName` mention is ignored):
+ *    - with a `search.tool`, it is the complete payload;
+ *    - without a `search` and with a [loopConfig], its fields override those of the `search.params` of [loopConfig];
+ * 3. else [loopConfig], the default persisted on the agent;
+ * 4. else the run is aborted with a [WarnEvent].
  *
- * An invalid `flowConfiguration` aborts the run, it never falls back to [loopConfig] (that would run something the
- * caller did not ask for). A blank `search.tool` or `act.agentName` is invalid. Providing a `flowConfiguration`
- * grants nothing: the run is bounded by the integrations of the loop agent, not by where its payload comes from.
+ * An invalid `flowConfiguration` aborts the run, it never falls back to the message content nor to [loopConfig]
+ * (that would run something the caller did not ask for). A blank `search.tool` or `act.agentName` is invalid; `act`
+ * itself is optional, without it the loop only runs its search tool. Providing a `flowConfiguration` grants nothing:
+ * the run is bounded by the integrations of the loop agent, not by where its payload comes from.
  *
  * ## Payload format
  *
@@ -189,52 +195,10 @@ class AgentLoop(
     )
 
     /**
-     * Resolves the [AgentLoopPayload]: the triggering user message first, then [loopConfig].
+     * Resolves the payload to run, see the class KDoc.
      *
-     * @throws InvalidLoopPayloadException when no valid payload can be built.
+     * @throws InvalidLoopPayloadException when there is none, or the one that applies is invalid.
      */
-    private fun resolvePayload(events: List<CaseEvent>): AgentLoopPayload {
-        val messageJson = triggeringMessageJson(events)
-        val fromMessage =
-            messageJson?.let { json ->
-                val search = json.get("search")
-                when {
-                    search != null && search.isObject && !search.path("tool").asText("").isBlank() -> {
-                        parse(json, "user message")
-                    }
-
-                    loopConfig != null && search == null -> {
-                        parse(withParamsOverride(loopConfig, json), "loopConfig + user message")
-                    }
-
-                    else -> {
-                        null
-                    }
-                }
-            }
-        val payload =
-            fromMessage
-                ?: loopConfig?.let { parse(it, "loopConfig") }
-                ?: throw InvalidLoopPayloadException(
-                    "No loopConfig is configured on this agent and the triggering message carries no payload.",
-                )
-        if (payload.search.tool.isBlank()) throw InvalidLoopPayloadException("The payload has a blank 'search.tool' field.")
-        if (payload.act != null && payload.act.agentName.isBlank()) {
-            throw InvalidLoopPayloadException("The payload has a blank 'act.agentName' field.")
-        }
-        logger.info {
-            "[AgentLoop] '$name': payload resolved (tool=${payload.search.tool}, fromMessage=${fromMessage != null})"
-        }
-        return payload
-    }
-
-    private fun parse(
-        node: JsonNode,
-        source: String,
-    ): AgentLoopPayload =
-        try {
-            objectMapper.treeToValue(node, AgentLoopPayload::class.java)
-    /** Resolves the payload to run, see the class KDoc; throws [InvalidLoopPayloadException] when there is none or it is invalid. */
     private fun resolvePayload(events: List<CaseEvent>): AgentLoopPayload {
         val fromContext =
             events
@@ -242,29 +206,57 @@ class AgentLoop(
                 .lastOrNull { it.actor.role == ActorRole.USER }
                 ?.sessionContext
                 ?.get(SessionContextKeys.FLOW_CONFIGURATION)
-        val (source, node) =
+        // A complete payload that excludes any other source: when invalid it aborts the run, it does not fall back.
+        if (fromContext != null) {
+            return parse(objectMapper.valueToTree<JsonNode>(fromContext), "flowConfiguration of the triggering message")
+        }
+
+        val messageJson = triggeringMessageJson(events)
+        val search = messageJson?.get("search")
+        val fromMessage =
             when {
-                fromContext != null -> "flowConfiguration of the triggering message" to objectMapper.valueToTree<JsonNode>(fromContext)
-                loopConfig != null -> "loopConfig" to loopConfig
-                else ->
-                    throw InvalidLoopPayloadException(
-                        "No flowConfiguration in the context of the triggering message and no loopConfig on this agent.",
-                    )
+                messageJson == null -> {
+                    null
+                }
+
+                search != null && search.isObject && !search.path("tool").asString("").isBlank() -> {
+                    parse(messageJson, "user message")
+                }
+
+                loopConfig != null && search == null -> {
+                    parse(withParamsOverride(loopConfig, messageJson), "loopConfig + user message")
+                }
+
+                else -> {
+                    null
+                }
             }
-        return try {
+        return fromMessage
+            ?: loopConfig?.let { parse(it, "loopConfig") }
+            ?: throw InvalidLoopPayloadException(
+                "No flowConfiguration in the context of the triggering message, no payload in its content " +
+                    "and no loopConfig on this agent.",
+            )
+    }
+
+    /** [node] as a payload, which [source] names in the errors; a blank `search.tool` or `act.agentName` is invalid. */
+    private fun parse(
+        node: JsonNode,
+        source: String,
+    ): AgentLoopPayload =
+        try {
             val payload = objectMapper.treeToValue(node, AgentLoopPayload::class.java)
             if (payload.search.tool.isBlank()) throw InvalidLoopPayloadException("The $source has a blank 'search.tool' field.")
-            if (payload.act.agentName.isBlank()) throw InvalidLoopPayloadException("The $source has a blank 'act.agentName' field.")
+            val act = payload.act
+            if (act != null && act.agentName.isBlank()) {
+                throw InvalidLoopPayloadException("The $source has a blank 'act.agentName' field.")
+            }
             logger.info { "[AgentLoop] '$name': payload resolved from $source (tool=${payload.search.tool})" }
             payload
         } catch (e: InvalidLoopPayloadException) {
             throw e
         } catch (e: Exception) {
-            throw InvalidLoopPayloadException(
-                "The $source could not be parsed as a valid AgentLoopPayload: ${e.message}",
-                e,
-            )
-            throw InvalidLoopPayloadException("$source could not be parsed as a valid AgentLoopPayload: ${e.message}", e)
+            throw InvalidLoopPayloadException("The $source could not be parsed as a valid AgentLoopPayload: ${e.message}", e)
         }
 
     /** [base] with [override]'s fields merged (shallow) into its `search.params`. */
@@ -272,10 +264,10 @@ class AgentLoop(
         base: JsonNode,
         override: JsonNode,
     ): JsonNode {
-        val merged = base.deepCopy<JsonNode>()
+        val merged = base.deepCopy()
         val search = merged.get("search") as? ObjectNode ?: return merged
-        val params = search.get("params") as? ObjectNode ?: objectMapper.createObjectNode().also { search.set<JsonNode>("params", it) }
-        params.setAll<ObjectNode>(override as ObjectNode)
+        val params = search.get("params") as? ObjectNode ?: objectMapper.createObjectNode().also { search.set("params", it) }
+        params.setAll(override as ObjectNode)
         return merged
     }
 

@@ -274,7 +274,7 @@ class CaseStarterService(
     }
 
     /**
-     * Creates the case, tracing the calling one as its origin and inheriting its scheduled prompt.
+     * Creates the case, tracing the calling one as its origin and inheriting its scheduled prompt and its project.
      *
      * The [Case.scheduledPromptId] is copied unconditionally from the calling case. There is no risk of
      * unintended propagation across multiple levels: the start depth rule ([isInStartedCase]) already
@@ -287,18 +287,13 @@ class CaseStarterService(
         request: CaseStarterRequest,
         callerCase: Case,
     ): Case =
-    /** Creates the case, tracing the calling one as its origin and keeping its project. */
-    private fun createCase(
-        request: CaseStarterRequest,
-        projectId: UUID?,
-    ): Case =
         caseService.create(
             Case(
                 namespaceId = request.callerNamespaceId,
                 title = (request.title?.takeIf { it.isNotBlank() } ?: request.prompt).take(MAX_TITLE_LENGTH),
                 originCaseId = request.callerCaseId,
                 scheduledPromptId = callerCase.scheduledPromptId,
-                projectId = projectId,
+                projectId = callerCase.projectId,
             ),
         )
 

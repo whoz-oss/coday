@@ -1305,6 +1305,71 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
                 stored["act"]["prompt"].asText() shouldBe "stored prompt"
             }
 
+        "Phase B: a flowConfiguration without a usable act block is sent as stored, without creating an act or injecting the prompt" {
+            forAll(
+                row(
+                    """{"search": {"tool": "searchAgentUsers"}}""",
+                    mapOf<String, Any?>("search" to mapOf("tool" to "searchAgentUsers")),
+                ),
+                row(
+                    """{"search": {"tool": "searchAgentUsers"}, "act": null}""",
+                    mapOf<String, Any?>("search" to mapOf("tool" to "searchAgentUsers"), "act" to null),
+                ),
+            ) { stored, expected ->
+                val sp = makeScheduledPrompt().copy(flowConfiguration = ObjectMapper().readTree(stored))
+                val run = makeRun(sp).copy(status = RunStatus.RUNNING)
+                val runRepo = InMemoryScheduledPromptRunRepository().also { it.insert(run) }
+                val userRunRepo =
+                    makeUserRunRepo(setOf(userId1)).also {
+                        it.materialize(run.id, agentId, namespaceId)
+                    }
+                val userRun = userRunRepo.claimBatch(java.time.Duration.ofMinutes(30), 10).first()
+
+                val promptService =
+                    mockk<PromptService>().also {
+                        every { it.findById(promptTemplateId) } returns makePromptTemplate()
+                    }
+                val agentConfigService =
+                    mockk<AgentConfigService>().also {
+                        every { it.findById(agentId) } returns makeAgentConfig().copy(executionMode = ExecutionMode.LOOP)
+                        it.stubDeployedAccess()
+                    }
+                val userService =
+                    mockk<UserService>().also {
+                        every { it.findById(userId1) } returns user1
+                    }
+                val createdCase = Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId)
+                val caseService =
+                    mockk<CaseService>(relaxed = true).also {
+                        every { it.create(any(), any()) } returns createdCase
+                        every { it.findActiveRuntime(caseId) } returns null
+                        every { it.findById(caseId) } returns createdCase.copy(status = CaseStatus.IDLE)
+                    }
+
+                executor(
+                    spRepo = makeSpRepo(sp),
+                    runRepo = runRepo,
+                    userRunRepo = userRunRepo,
+                    promptService = promptService,
+                    agentConfigService = agentConfigService,
+                    caseService = caseService,
+                    permissionService = mockk(relaxed = true),
+                    userService = userService,
+                ).processUserRun(userRun)
+
+                val sessionContextSlot = slot<Map<String, Any?>>()
+                verify(exactly = 1) {
+                    caseService.addMessage(
+                        caseId = caseId,
+                        actor = any(),
+                        content = any(),
+                        sessionContext = capture(sessionContextSlot),
+                    )
+                }
+                sessionContextSlot.captured["flowConfiguration"] shouldBe expected
+            }
+        }
+
         "Phase B: a flowConfiguration whose agent is no longer LOOP fails the UserRun, with no Case and no message" {
             val flowConfiguration =
                 ObjectMapper().readTree(

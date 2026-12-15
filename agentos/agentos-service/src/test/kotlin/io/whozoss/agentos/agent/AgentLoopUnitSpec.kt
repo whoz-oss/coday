@@ -38,8 +38,9 @@ import java.util.UUID
  * Unit tests for [AgentLoop].
  *
  * AgentLoop reads its payload from the `flowConfiguration` of the last user message's session context when there
- * is one, and from [AgentLoop.loopConfig] (set at construction from [AgentConfig.loopConfig]) otherwise.
- * Message content is ignored for payload resolution.
+ * is one. Otherwise it reads the content of that message when it is a JSON object (a complete payload, or an
+ * override of the `search.params` of the loopConfig), then [AgentLoop.loopConfig] (set at construction from
+ * [AgentConfig.loopConfig]).
  * These tests cover payload resolution and the mapping of [LoopRunOutcome] to case events.
  * The workflow itself is covered by [LoopWorkflowRunnerUnitSpec].
  */
@@ -391,7 +392,61 @@ class AgentLoopUnitSpec :
 
             agent(runner = runner).run(listOf(older, agentMessage("ok"), last)).toList()
 
-            coVerify(exactly = 1) { runner.run(match { it.act.agentName == "Last" }, any(), any()) }
+            coVerify(exactly = 1) { runner.run(match { it.act?.agentName == "Last" }, any(), any()) }
+        }
+
+        "flowConfiguration wins over a complete payload in the message content" {
+            val runner = runnerReturning(completed)
+            val payloadSlot = slot<AgentLoopPayload>()
+            val context = mapOf(SessionContextKeys.FLOW_CONFIGURATION to contextPayload())
+            val message = """@loop-agent {"search": {"tool": "T", "params": {"watchId": "w1"}}}"""
+
+            agent(runner = runner).run(listOf(userMessage(message, context))).toList()
+
+            coVerify { runner.run(capture(payloadSlot), any(), any()) }
+            payloadSlot.captured.search.tool shouldBe "searchAgentUsers"
+            payloadSlot.captured.search.params shouldBe objectMapper.readTree("""{"agentConfigId": "abc"}""")
+            payloadSlot.captured.act shouldBe AgentLoopAct("ContextAgent", "Hello from the context")
+        }
+
+        "flowConfiguration wins over a message that only overrides the search params of the loopConfig" {
+            val runner = runnerReturning(completed)
+            val payloadSlot = slot<AgentLoopPayload>()
+            val context = mapOf(SessionContextKeys.FLOW_CONFIGURATION to contextPayload())
+
+            agent(runner = runner).run(listOf(userMessage("""@loop-agent {"watchId": "w2"}""", context))).toList()
+
+            coVerify { runner.run(capture(payloadSlot), any(), any()) }
+            payloadSlot.captured.search.tool shouldBe "searchAgentUsers"
+            payloadSlot.captured.search.params shouldBe objectMapper.readTree("""{"agentConfigId": "abc"}""")
+        }
+
+        "an invalid flowConfiguration does not fall back on a valid message payload nor on the loopConfig" {
+            val runner = runnerReturning(completed)
+            val context = mapOf(SessionContextKeys.FLOW_CONFIGURATION to mapOf("note" to "not a payload"))
+
+            forAll(
+                row("""{"search": {"tool": "T"}}"""),
+                row("""{"watchId": "w2"}"""),
+                row("start"),
+            ) { message ->
+                val emitted = agent(runner = runner).run(listOf(userMessage(message, context))).toList()
+
+                emitted shouldHaveSize 3
+                emitted.warnMessage() shouldContain "flowConfiguration of the triggering message"
+            }
+
+            coVerify(exactly = 0) { runner.run(any(), any(), any()) }
+        }
+
+        "a flowConfiguration without act runs the search tool only, whatever the loopConfig has" {
+            val runner = runnerReturning(LoopRunOutcome.ToolExecuted("T", "ok"))
+            val context = mapOf(SessionContextKeys.FLOW_CONFIGURATION to mapOf("search" to mapOf("tool" to "T")))
+
+            val emitted = agent(runner = runner).run(listOf(userMessage(sessionContext = context))).toList()
+
+            emitted.filterIsInstance<WarnEvent>() shouldHaveSize 0
+            coVerify(exactly = 1) { runner.run(match { it.search.tool == "T" && it.act == null }, any(), any()) }
         }
 
         // -------------------------------------------------------------------------
