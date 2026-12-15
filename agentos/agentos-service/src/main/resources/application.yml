@@ -290,8 +290,8 @@ agentos:
     # CurrentCase (gives the ids of the current case and of its namespace), GetCase (gives the card of a case from its
     # reference agentos://case/<uuid>), ListCases and SearchCases
     # (list the cases of the user in the namespace, their own and the shared ones, and search their messages), and SendCaseMessage
-    # (writes in another case the user can read: a note, or a message an agent of that case works on when the
-    # user may write in it).
+    # (writes in another case of the user: a note, or a message an agent of that case works on when the
+    # user is an administrator of it).
     #
     # Unlike QUERY_USER, the seeded configuration is NOT auto-granted: the starter tools start work,
     # possibly as another user, so each agent opts in explicitly (and may narrow it to some of the

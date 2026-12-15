@@ -15,6 +15,7 @@ import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.CaseEventServiceImpl
 import io.whozoss.agentos.caseEvent.InMemoryCaseEventRepository
 import io.whozoss.agentos.caseFlow.Case
+import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.caseFlow.CaseService
 import io.whozoss.agentos.caseFlow.InMemoryCaseRepository
 import io.whozoss.agentos.caseFlow.SessionContextKeys
@@ -69,6 +70,8 @@ class CaseMessagingServiceUnitSpec :
         class Setup(
             readable: List<Case> = emptyList(),
             canWrite: Boolean = false,
+            /** The cases the user belongs to (their own list); null: all the readable ones. */
+            own: Set<UUID>? = null,
         ) {
             val caseService = mockk<CaseService>(relaxed = true)
             val toolService = mockk<CaseToolService>()
@@ -76,7 +79,15 @@ class CaseMessagingServiceUnitSpec :
             val users = mockk<UserService>()
             val cases = InMemoryCaseRepository()
             val events: CaseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
-            val service = CaseMessagingService(caseService, toolService, cases, events, permissions, users)
+            private val ownIds = own ?: readable.map { it.id }.toSet()
+            private val repository: CaseRepository =
+                object : CaseRepository by cases {
+                    override fun findConcerningUserInNamespace(
+                        userId: UUID,
+                        namespaceId: UUID,
+                    ): List<Case> = cases.findByParent(namespaceId).filter { it.id in ownIds }
+                }
+            val service = CaseMessagingService(caseService, toolService, repository, events, permissions, users)
 
             init {
                 val byId = readable.associateBy { it.id }
@@ -200,6 +211,26 @@ class CaseMessagingServiceUnitSpec :
 
             verify(exactly = 0) { anyAddMessage(setup) }
             verify(exactly = 0) { setup.permissions.hasPermission(any(), any(), any(), Action.WRITE) }
+        }
+
+        "a case the user may read but does not belong to is refused as not found, note or agent, and nothing is written" {
+            // What an administrator of the namespace holds on the case of someone else: Case READ and Case WRITE, no edge.
+            val someoneElses = case(title = "someone else's")
+            val setup = Setup(readable = listOf(someoneElses), canWrite = true, own = emptySet())
+
+            refusal { setup.send(someoneElses.id) } shouldBe CaseMessageRefusal.NOT_FOUND
+            refusal { setup.send(someoneElses.id, agent = "Historian") } shouldBe CaseMessageRefusal.NOT_FOUND
+
+            verify(exactly = 0) { anyAddMessage(setup) }
+            verify(exactly = 0) { setup.permissions.hasPermission(any(), any(), any(), Action.WRITE) }
+        }
+
+        "a case shared with the user is one of theirs: a note goes through, an agent needs the right to write" {
+            val shared = case(title = "shared with me")
+            val reader = Setup(readable = listOf(shared), canWrite = false, own = setOf(shared.id))
+
+            reader.send(shared.id)
+            refusal { reader.send(shared.id, agent = "Historian") } shouldBe CaseMessageRefusal.FORBIDDEN
         }
 
         "the readable test is asked for the namespace and the user of the caller" {

@@ -10,9 +10,10 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
  * `ReadCase` workflow. It is a tool of its own, not a mode of another one, so that its schema stays fixed and an agent
  * is granted it by a separate decision (`CASE: [ReadCase, SendCaseMessage]`).
  *
- * Without [Input.agentName] it leaves a **note**: a message for the people of that case, which starts no agent and
- * needs only the right to read the case. With it, the named agent of that case works on the message, which needs the
- * right to write in it, as in the UI. Who is asking comes from the [ToolContext], never from what the LLM sent. The rules
+ * It acts only on the cases of the user (the list of `ListCases`), for everyone alike. Without [Input.agentName] it
+ * leaves a **note**: a message for the people of that case, which starts no agent and needs only the right to read the
+ * case. With it, the named agent of that case works on the message, which needs the right to write in it (to be an
+ * administrator of the case), as in the UI. Who is asking comes from the [ToolContext], never from what the LLM sent. The rules
  * (rights, the namespace, no message to the current case, no chain of messages) are owned by [CaseMessagingService];
  * the tool validates its input and reports.
  *
@@ -41,7 +42,8 @@ class SendCaseMessageTool(
     override val inputSchema: String = INPUT_SCHEMA
 
     override val description: String =
-        "Write a message in another case of the current namespace that the user can read: step 4 of ls -> grep -> sed, " +
+        "Write a message in another case of the user in the current namespace (their own and the ones shared with " +
+            "them, the cases ListCases lists): step 4 of ls -> grep -> sed, " +
             "after ListCases, SearchCases and ReadCase. Without agentName it leaves a note for the people of that " +
             "case and starts no agent. With agentName, that agent of the case works on the message, which needs the " +
             "right to write in the case (a case admin); nothing is returned from it, read the case later with " +

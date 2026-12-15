@@ -75,8 +75,10 @@ class CaseMessageRefusedException(
  * `ReadCase`.
  *
  * It applies the rules of `POST /api/cases/{id}/messages` for the **user the agent works for**, never more:
- * - the case must be reachable for that user, by the one rule of the read tools ([CaseToolService.findReadableCase]:
- *   Case READ, the same namespace, not deleted), and a case that is not gives the same refusal whatever the reason;
+ * - the agent acts only on the cases of the user, the same list as `ListCases` and `SearchCases`: the cases the user is
+ *   directly ADMIN or MEMBER of, an administrator of the namespace and a super-admin included. A case must also pass the
+ *   rule of the read tools ([CaseToolService.findReadableCase]: Case READ, the same namespace, not deleted). A case that
+ *   fails either gives the same refusal, whatever the reason;
  * - a **note** (no agent named) is a `HUMAN` message: it needs Case READ and starts no agent, so that a member or a
  *   guest of a case can leave a message for the people of it;
  * - addressing an **agent** needs Case WRITE, like the UI: a reader is refused with [CaseMessageRefusal.FORBIDDEN];
@@ -122,8 +124,12 @@ class CaseMessagingService(
                     "Answer in this case; the user can ask for more.",
             )
         }
+        // The agent acts on the cases of the user, as it lists and searches them: their own and the ones shared with them,
+        // for everyone alike. A case the user may read through another role (administrator of the namespace) is not one.
         val target =
-            caseToolService.findReadableCase(request.targetCaseId, request.callerNamespaceId, request.callerUserId)
+            caseToolService
+                .findReadableCase(request.targetCaseId, request.callerNamespaceId, request.callerUserId)
+                ?.takeIf { isOneOfTheUsersCases(request.callerUserId, request.callerNamespaceId, it.id) }
                 ?: refuse(CaseMessageRefusal.NOT_FOUND, "Case '${CaseReference.of(request.targetCaseId)}' not found or is not accessible")
         if (target.id == request.callerCaseId) {
             refuse(CaseMessageRefusal.SELF, "The target is the current case: write in it directly.")
@@ -195,6 +201,13 @@ class CaseMessagingService(
         }
         return false
     }
+
+    /** Whether [caseId] is in the own list of [userId]: the cases the user is directly ADMIN or MEMBER of. */
+    private fun isOneOfTheUsersCases(
+        userId: UUID,
+        namespaceId: UUID,
+        caseId: UUID,
+    ): Boolean = caseRepository.findConcerningUserInNamespace(userId, namespaceId).any { it.id == caseId }
 
     private fun canWrite(
         userId: UUID,
