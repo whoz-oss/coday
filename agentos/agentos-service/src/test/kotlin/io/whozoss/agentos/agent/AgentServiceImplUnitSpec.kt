@@ -394,6 +394,40 @@ class AgentServiceImplUnitSpec : StringSpec() {
             }
         }
 
+        "lists the agents a delegating agent can reach once, in its instructions, not in the delegation tool" {
+            val config =
+                agentConfig(name = "catalog-parent", instructions = "Base instructions").copy(
+                    subAgents = listOf("*"),
+                    description = "Coordinates the others.",
+                )
+            val child =
+                agentConfig(name = "child").copy(
+                    description = "Reads the files\nof the case.",
+                    integrations = mapOf("FILES" to listOf("readFile"), "QUERY_USER" to emptyList()),
+                )
+            val model = modelConfig(alias = "sonnet")
+            val provider = providerConfig()
+            every { agentConfigService.findByName(namespaceId, "catalog-parent") } returns config
+            every { agentConfigService.findByNamespace(namespaceId, withDisabled = false) } returns listOf(child, config)
+            every { aiModelService.findAiModel(namespaceId, "sonnet") } returns model
+            every { aiProviderService.getById(aiProviderId) } returns provider
+            every { chatClientProvider.getChatClient(model, provider, any(), promptCacheTtl = any()) } returns mockk(relaxed = true)
+
+            val agent = agentService.findAgentByName("catalog-parent", context, mockk<SubCaseManager>(relaxed = true)) as AgentSimple
+
+            val instructions = agent.instructions.orEmpty()
+            // The catalog comes after the agent's own instructions (the relaxed docs mock adds an empty block between).
+            (instructions.indexOf("Base instructions") < instructions.indexOf("\n## Available Agents\n")) shouldBe true
+            instructions shouldContain "`DELEGATE__delegate` runs one of them on a task in a sub-case and returns its report."
+            instructions shouldContain
+                "- catalog-parent (you): Coordinates the others.\n" +
+                "- child: Reads the files of the case. (integrations: FILES [readFile])"
+            val field = AgentSimple::class.java.getDeclaredField("tools").apply { isAccessible = true }
+            val tool = (field.get(agent) as Collection<*>).filterIsInstance<DelegationTool>().single()
+            tool.description shouldNotContain "child"
+            tool.reachableAgents.map { it.name } shouldBe listOf("child", "catalog-parent")
+        }
+
         "findAgentByName resolves from AgentConfig when one exists with matching name" {
             val config = agentConfig(name = "my-agent", instructions = "Be helpful.", modelName = "sonnet")
             val model = modelConfig(alias = "sonnet")

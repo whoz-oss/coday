@@ -3,6 +3,7 @@ package io.whozoss.agentos.delegation
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.handoff.ReachableAgent
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
@@ -172,7 +173,7 @@ class DelegationToolRuntimeSpec :
                 subCaseManager = subCase,
                 parentCaseId = parentCaseId,
                 namespaceId = namespaceId,
-                allowedAgents = listOf(agentName),
+                agents = listOf(ReachableAgent(agentName, null)),
                 loadCaseEvents = { subCase.stored.toList() },
                 timeoutMs = 1_000,
             )

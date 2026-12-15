@@ -45,6 +45,7 @@ import io.whozoss.agentos.git.GitCaseLaunchGate
 import io.whozoss.agentos.git.GitMetadataEntries
 import io.whozoss.agentos.git.InMemoryCaseResourceBindingService
 import io.whozoss.agentos.git.WorkspaceLifecycleLocks
+import io.whozoss.agentos.handoff.ReachableAgent
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -4665,7 +4666,7 @@ class CaseServiceImplSpec :
             subCaseManager = service,
             parentCaseId = parentCaseId,
             namespaceId = namespaceId,
-            allowedAgents = listOf(agentName),
+            agents = listOf(ReachableAgent(agentName, null)),
             loadCaseEvents = { events.findByParent(it) },
             timeoutMs = timeoutMs,
         )

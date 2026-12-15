@@ -3,20 +3,24 @@ package io.whozoss.agentos.redirect
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.mockk
 import io.whozoss.agentos.agent.AgentInterrupt
+import io.whozoss.agentos.handoff.ReachableAgent
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import tools.jackson.module.kotlin.jacksonObjectMapper
 
 private val CONTEXT = mockk<ToolContext>(relaxed = true)
 
 class RedirectToolSpec : StringSpec({
 
     fun makeEligible(vararg names: String) =
-        names.map { RedirectTool.EligibleAgent(name = it, description = "Agent $it") }
+        names.map { ReachableAgent(name = it, description = "Agent $it") }
 
     // -------------------------------------------------------------------------
-    // description - integration rendering
+    // description - the agents are in the catalog, not here
     // -------------------------------------------------------------------------
 
     "description is the no-agents warning when eligible agents list is empty" {
@@ -25,115 +29,40 @@ class RedirectToolSpec : StringSpec({
             "No other agents are currently available for redirection. Do not attempt to delegate — handle the request yourself or inform the user that no other agent can address it."
     }
 
-    "description includes relevance instructions and agent list when agents are available" {
-        val tool = RedirectTool(
-            configName = null,
-            eligibleAgents = listOf(RedirectTool.EligibleAgent(name = "AgentA", description = "Does A")),
-        )
-        tool.description shouldBe """
-            Route the current request to another agent.
-            Only use this tool if at least one of the available agents below is clearly relevant to the user's request.
-            If no available agent is relevant, do NOT call this tool — instead, respond directly to the user explaining that no agent can handle the request.
-            Available agents:<AvailableAgents>
-              - AgentA: Does A
-            </AvailableAgents>
-        """.trimIndent()
-    }
-
-    "description includes integration names when agent has integrations" {
+    "description points to the catalog section instead of listing the agents" {
         val tool = RedirectTool(
             configName = null,
             eligibleAgents = listOf(
-                RedirectTool.EligibleAgent(
+                ReachableAgent(
                     name = "AgentA",
                     description = "Does A",
-                    integrations = listOf(
-                        RedirectTool.Integration(name = "JIRA", allowedTools = null),
-                        RedirectTool.Integration(name = "FILES", allowedTools = null),
-                    ),
+                    integrations = listOf(ReachableAgent.Integration(name = "JIRA", allowedTools = listOf("GetIssue"))),
                 ),
             ),
         )
         tool.description shouldBe """
             Route the current request to another agent.
-            Only use this tool if at least one of the available agents below is clearly relevant to the user's request.
+            The agents you can redirect to are listed in the "## Available Agents" section of your instructions.
+            Only use this tool if at least one of them is clearly relevant to the user's request.
             If no available agent is relevant, do NOT call this tool — instead, respond directly to the user explaining that no agent can handle the request.
-            Available agents:<AvailableAgents>
-              - AgentA: Does A
-                Integrations:
-                  - JIRA
-                  - FILES
-            </AvailableAgents>
         """.trimIndent()
+        tool.description shouldNotContain "AgentA"
+        tool.description shouldNotContain "JIRA"
     }
 
-    "description includes allowed tools when integration has a whitelist" {
-        val tool = RedirectTool(
-            configName = null,
-            eligibleAgents = listOf(
-                RedirectTool.EligibleAgent(
-                    name = "AgentA",
-                    description = "Does A",
-                    integrations = listOf(
-                        RedirectTool.Integration(name = "JIRA", allowedTools = listOf("GetIssue", "PostComment")),
-                    ),
-                ),
-            ),
-        )
-        tool.description shouldBe """
-            Route the current request to another agent.
-            Only use this tool if at least one of the available agents below is clearly relevant to the user's request.
-            If no available agent is relevant, do NOT call this tool — instead, respond directly to the user explaining that no agent can handle the request.
-            Available agents:<AvailableAgents>
-              - AgentA: Does A
-                Integrations:
-                  - JIRA: GetIssue, PostComment
-            </AvailableAgents>
-        """.trimIndent()
+    "schema names no agent, so that adding or editing one leaves the tool definition unchanged" {
+        val schema = jacksonObjectMapper().readTree(RedirectTool(configName = "R", eligibleAgents = makeEligible("AgentA")).inputSchema)
+        schema["properties"]["agentName"].has("enum") shouldBe false
+        schema["properties"]["agentName"]["description"].asText() shouldContain "## Available Agents"
+        schema["required"].values().map { it.asText() } shouldBe listOf("agentName")
     }
 
-    "description omits integrations section when agent has no integrations" {
-        val tool = RedirectTool(
-            configName = null,
-            eligibleAgents = listOf(
-                RedirectTool.EligibleAgent(name = "AgentA", description = "Does A"),
-            ),
-        )
-        tool.description shouldBe """
-            Route the current request to another agent.
-            Only use this tool if at least one of the available agents below is clearly relevant to the user's request.
-            If no available agent is relevant, do NOT call this tool — instead, respond directly to the user explaining that no agent can handle the request.
-            Available agents:<AvailableAgents>
-              - AgentA: Does A
-            </AvailableAgents>
-        """.trimIndent()
-    }
-
-    "description mixes agents with and without integrations" {
-        val tool = RedirectTool(
-            configName = null,
-            eligibleAgents = listOf(
-                RedirectTool.EligibleAgent(
-                    name = "AgentA",
-                    description = "Does A",
-                    integrations = listOf(
-                        RedirectTool.Integration(name = "JIRA", allowedTools = listOf("GetIssue")),
-                    ),
-                ),
-                RedirectTool.EligibleAgent(name = "AgentB", description = "Does B"),
-            ),
-        )
-        tool.description shouldBe """
-            Route the current request to another agent.
-            Only use this tool if at least one of the available agents below is clearly relevant to the user's request.
-            If no available agent is relevant, do NOT call this tool — instead, respond directly to the user explaining that no agent can handle the request.
-            Available agents:<AvailableAgents>
-              - AgentA: Does A
-                Integrations:
-                  - JIRA: GetIssue
-              - AgentB: Does B
-            </AvailableAgents>
-        """.trimIndent()
+    "hands its eligible agents to the catalog, with what a call does with them" {
+        val eligible = makeEligible("AgentA", "AgentB")
+        val tool = RedirectTool(configName = "Delegation", eligibleAgents = eligible)
+        tool.name shouldBe "Delegation__redirect"
+        tool.reachableAgents shouldBe eligible
+        tool.catalogUsage shouldBe "hands this conversation over to one of them"
     }
 
     // -------------------------------------------------------------------------
@@ -152,7 +81,7 @@ class RedirectToolSpec : StringSpec({
     // -------------------------------------------------------------------------
     // execute - unknown agent
     // WZ-31894: previously threw error("...") exposing a raw enum list to the LLM
-    // now returns a human-readable string so the LLM can surface it gracefully
+    // now returns a human-readable string naming the agents it accepts, so the LLM can correct its call
     // -------------------------------------------------------------------------
 
     "execute returns a human-readable string for an unknown agent name instead of throwing" {
@@ -161,14 +90,14 @@ class RedirectToolSpec : StringSpec({
             eligibleAgents = makeEligible("AgentA", "AgentB"),
         )
         val result = tool.execute(RedirectTool.Input("UnknownAgent"), CONTEXT)
-        result.output shouldBe "Agent does not exist."
+        result.output shouldBe "Agent 'UnknownAgent' does not exist. Agents you can redirect to: AgentA, AgentB."
         result.success shouldBe false
     }
 
     "execute returns error even when eligible agents list is empty" {
         val tool = RedirectTool(configName = null, eligibleAgents = emptyList())
         val result = tool.execute(RedirectTool.Input("AnyAgent"), CONTEXT)
-        result.output shouldBe "Agent does not exist."
+        result.output shouldBe "Agent 'AnyAgent' does not exist: no agent is available for redirection."
         result.success shouldBe false
     }
 
@@ -179,7 +108,7 @@ class RedirectToolSpec : StringSpec({
             eligibleAgents = makeEligible("AgentA"),
         )
         val result = tool.execute(RedirectTool.Input("agenta"), CONTEXT)
-        result.output shouldBe "Agent does not exist."
+        result.output shouldBe "Agent 'agenta' does not exist. Agents you can redirect to: AgentA."
         result.success shouldBe false
     }
 

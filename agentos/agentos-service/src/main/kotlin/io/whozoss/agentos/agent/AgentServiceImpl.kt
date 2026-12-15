@@ -26,6 +26,9 @@ import io.whozoss.agentos.exchange.ExchangeScopeGuidance
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.exchange.ExchangeToolGrantService
 import io.whozoss.agentos.exchange.ExchangeTransferTool
+import io.whozoss.agentos.handoff.AgentCatalogRenderer
+import io.whozoss.agentos.handoff.AgentHandoffTool
+import io.whozoss.agentos.handoff.ReachableAgent
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.metrics.ToolMetricsService
@@ -409,13 +412,6 @@ class AgentServiceImpl(
                 credentialProviderFactory = credentialProviderFactory,
             )
         val baseTools = toolResolution.tools
-        // Only names circulate from here on, never the plugin's exception, so a secret in its message cannot
-        // reach the model (instructions) or the case (WarnEvent) by construction. The full error is in the logs.
-        val instructions =
-            IntegrationLoadFailureNotice.appendTo(
-                instructions = baseInstructions,
-                failedIntegrationNames = toolResolution.failedIntegrations,
-            )
         warnCaseOfFailedIntegrations(
             failedIntegrationNames = toolResolution.failedIntegrations,
             context = context,
@@ -456,6 +452,20 @@ class AgentServiceImpl(
                     ) +
                     exchangeTools +
                     skillTools,
+            )
+        // The agents the run can hand work to are listed once, here, rather than in each handoff tool's description.
+        val agentCatalogBlock =
+            AgentCatalogRenderer.buildBlock(
+                tools = tools.filterIsInstance<AgentHandoffTool>(),
+                callingAgentName = agentConfig.name,
+            )
+        // Only names circulate from here on, never the plugin's exception, so a secret in its message cannot
+        // reach the model (instructions) or the case (WarnEvent) by construction. The full error is in the logs.
+        val instructions =
+            IntegrationLoadFailureNotice.appendTo(
+                instructions =
+                    listOfNotNull(baseInstructions.takeUnless { it.isBlank() }, agentCatalogBlock).joinToString("\n"),
+                failedIntegrationNames = toolResolution.failedIntegrations,
             )
         val redirectGuideline = resolveRedirectGuideline(agentConfig, effectiveIntegrationConfigs)
 
@@ -974,9 +984,8 @@ class AgentServiceImpl(
             subCaseManager = subCaseManager,
             parentCaseId = context.caseId,
             namespaceId = context.namespaceId,
-            allowedAgents = allowedAgents,
+            agents = accessibleConfigs.filter { it.name in allowedAgents }.map(ReachableAgent::of),
             allowedModels = config.delegationModels.nullOrNotBlankItems().orEmpty(),
-            agentDescriptions = accessibleConfigs.associate { it.name to it.description },
             loadCaseEvents = { caseId -> caseEventService.findByParent(caseId).effectiveConversation() },
             timeoutMs =
                 (

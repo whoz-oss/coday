@@ -3,6 +3,7 @@ package io.whozoss.agentos.redirect
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.agentConfig.AgentConfig
+import io.whozoss.agentos.handoff.ReachableAgent
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolPlugin
@@ -95,18 +96,7 @@ class RedirectToolPlugin(
                     agentConfig.name != callingAgentName &&
                         agentConfig.name.lowercase() !in deniedAgents
                 }
-                .map { agentConfig ->
-                    RedirectTool.EligibleAgent(
-                        name = agentConfig.name,
-                        description = agentConfig.description,
-                        integrations =
-                            agentConfig.integrations
-                                ?.map { (integrationName, allowedTools) ->
-                                    RedirectTool.Integration(name = integrationName, allowedTools = allowedTools)
-                                }
-                                ?: emptyList(),
-                    )
-                }
+                .map(ReachableAgent::of)
 
         if (eligibleAgents.isEmpty()) {
             logger.warn { "[RedirectToolPlugin] No eligible agents found for namespace $namespaceId with patterns $patterns" }

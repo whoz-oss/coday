@@ -15,6 +15,7 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.whozoss.agentos.caseEvent.CONTEXT_RESET_METADATA_KEY
 import io.whozoss.agentos.caseEvent.ContextResetKind
+import io.whozoss.agentos.handoff.ReachableAgent
 import io.whozoss.agentos.metrics.ToolMetricsService
 import io.whozoss.agentos.redirect.RedirectTool
 import io.whozoss.agentos.sdk.actor.Actor
@@ -362,7 +363,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val redirectTool =
                 RedirectTool(
                     configName = "REDIRECT",
-                    eligibleAgents = listOf(RedirectTool.EligibleAgent("TargetAgent", "does stuff")),
+                    eligibleAgents = listOf(ReachableAgent("TargetAgent", "does stuff")),
                 )
 
             val mockChatClient = mockk<ChatClient>(relaxed = true)
@@ -511,7 +512,7 @@ class AgentSimpleToolCallbackUnitSpec :
             val redirectTool =
                 RedirectTool(
                     configName = "REDIRECT",
-                    eligibleAgents = listOf(RedirectTool.EligibleAgent("TargetAgent", "does stuff")),
+                    eligibleAgents = listOf(ReachableAgent("TargetAgent", "does stuff")),
                 )
             val events =
                 runInterruptedAfterText(

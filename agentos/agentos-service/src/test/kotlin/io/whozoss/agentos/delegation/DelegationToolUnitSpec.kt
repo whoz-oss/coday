@@ -1,5 +1,6 @@
 package io.whozoss.agentos.delegation
 
+import io.whozoss.agentos.handoff.ReachableAgent
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -79,7 +80,7 @@ class DelegationToolUnitSpec :
             },
             parentCaseId = parentCaseId,
             namespaceId = namespaceId,
-            allowedAgents = allowedAgents,
+            agents = allowedAgents.map { ReachableAgent(it, null) },
             loadCaseEvents = loadCaseEvents,
             timeoutMs = timeoutMs,
             eventLoadTimeoutMs = eventLoadTimeoutMs,
@@ -144,22 +145,35 @@ class DelegationToolUnitSpec :
         // Tool description
         // -------------------------------------------------------------------------
 
-        "lists each allowed agent with its description, sorted by name" {
+        "points to the catalog section instead of listing the agents, and hands them to it" {
+            val agents = listOf(ReachableAgent("researcher", "Finds files"), ReachableAgent("Sub-agent", "Does things"))
             val tool =
                 DelegationTool(
                     subCaseManager = mockk(),
                     parentCaseId = parentCaseId,
                     namespaceId = namespaceId,
-                    allowedAgents = listOf("researcher", "Sub-agent", "mute"),
+                    agents = agents + ReachableAgent("researcher", "Duplicate"),
                     loadCaseEvents = { emptyList() },
                     timeoutMs = 1_000,
-                    agentDescriptions = mapOf("researcher" to "Finds files", "Sub-agent" to "  Does things  ", "mute" to " "),
                 )
-            val lines = tool.description.lines()
-            lines.indexOf("- mute") shouldBe lines.indexOf("Available agents:") + 1
-            lines.contains("- researcher: Finds files") shouldBe true
-            lines.contains("- Sub-agent: Does things") shouldBe true
-            (lines.indexOf("- researcher: Finds files") < lines.indexOf("- Sub-agent: Does things")) shouldBe true
+            tool.description shouldContain "listed in the \"## Available Agents\" section of your instructions"
+            tool.description shouldNotContain "researcher"
+            tool.description shouldNotContain "Finds files"
+            tool.reachableAgents shouldBe agents
+            tool.catalogUsage shouldBe "runs one of them on a task in a sub-case and returns its report"
+        }
+
+        "schema names no agent, so that adding or editing one leaves the tool definition unchanged" {
+            val schema = jacksonObjectMapper().readTree(makeTool(mockk()).inputSchema)
+            val agentName = schema["properties"]["delegations"]["items"]["properties"]["agentName"]
+            agentName.has("enum") shouldBe false
+            agentName["description"].asText() shouldContain "## Available Agents"
+        }
+
+        "names the allowed agents when a call names another one" {
+            val result = makeTool(mockk()).execute(singleDelegation(agentName = "unknown-agent"), toolContext)
+            result.errorType shouldBe "UNAUTHORIZED_AGENT"
+            result.output shouldContain "Allowed agents: sub-agent, researcher."
         }
 
         "teaches how to write a task, when to fan out, when to resume, and to check the result" {
@@ -169,11 +183,6 @@ class DelegationToolUnitSpec :
             description shouldContain "faster done yourself"
             description shouldContain "resume its subCaseId"
             description shouldContain "check the actual changes"
-        }
-
-        "lists agents by name only when no description is known" {
-            val tool = makeTool(mockk())
-            tool.description shouldContain "- researcher\n- sub-agent"
         }
 
         // -------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.whozoss.agentos.handoff.ReachableAgent
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.agentConfig.AgentConfig
@@ -113,7 +114,7 @@ class RedirectToolPluginSpec : StringSpec({
     // Integration propagation
     // -------------------------------------------------------------------------
 
-    "provideTools maps AgentConfig.integrations to EligibleAgent.integrations" {
+    "provideTools maps AgentConfig.integrations to ReachableAgent.integrations" {
         val agents = listOf(
             AgentConfig(
                 metadata = EntityMetadata(id = UUID.randomUUID()),
@@ -132,8 +133,8 @@ class RedirectToolPluginSpec : StringSpec({
         val eligible = tool.eligibleAgents.first()
 
         eligible.integrations shouldBe listOf(
-            RedirectTool.Integration(name = "JIRA", allowedTools = listOf("GetIssue", "PostComment")),
-            RedirectTool.Integration(name = "FILES", allowedTools = null),
+            ReachableAgent.Integration(name = "JIRA", allowedTools = listOf("GetIssue", "PostComment")),
+            ReachableAgent.Integration(name = "FILES", allowedTools = null),
         )
     }
 

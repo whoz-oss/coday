@@ -1,6 +1,9 @@
 package io.whozoss.agentos.delegation
 
 import io.whozoss.agentos.caseFlow.CaseRuntime
+import io.whozoss.agentos.handoff.AgentCatalogRenderer
+import io.whozoss.agentos.handoff.AgentHandoffTool
+import io.whozoss.agentos.handoff.ReachableAgent
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -62,13 +65,14 @@ import java.util.UUID
  * [io.whozoss.agentos.agent.AgentServiceImpl] only when
  * [io.whozoss.agentos.agentConfig.AgentConfig.subAgents] is non-empty.
  *
+ * As an [AgentHandoffTool], it does not list its agents: the run's instructions do, in their
+ * [AgentCatalogRenderer.SECTION_TITLE] section, and the description points there.
+ *
  * @param subCaseManager  Used to create, resume, and observe sub-cases.
  * @param parentCaseId     Case id of the delegating agent's case.
  * @param namespaceId      Namespace both cases belong to.
- * @param allowedAgents    Allowlist of agent names this tool may delegate to.
- * @param agentDescriptions Description of each allowed agent by name, listed in the tool description so the
- *                         model can pick the right delegate without guessing from the name. Missing or blank
- *                         entries are listed by name only.
+ * @param agents           The agents this tool may delegate to: their names are the allowlist, the rest is what the
+ *                         catalog says of them.
  * @param loadCaseEvents   Lambda that loads persisted events for a case id.
  * @param timeoutMs        Max time a delegation waits without activity from its sub-case or nested delegations,
  *                         excluding cost confirmation.
@@ -77,15 +81,22 @@ class DelegationTool(
     private val subCaseManager: SubCaseManager,
     private val parentCaseId: UUID,
     private val namespaceId: UUID,
-    private val allowedAgents: List<String>,
+    agents: List<ReachableAgent>,
     private val loadCaseEvents: suspend (UUID) -> List<CaseEvent>,
     private val timeoutMs: Long,
     private val eventLoadTimeoutMs: Long = EVENT_LOAD_TIMEOUT_MS,
-    private val agentDescriptions: Map<String, String?> = emptyMap(),
     allowedModels: List<String> = emptyList(),
-) : StandardTool<DelegationTool.Args> {
+) : StandardTool<DelegationTool.Args>,
+    AgentHandoffTool {
     private val models = allowedModels.map { it.trim() }.filter { it.isNotEmpty() }
         .distinctBy { it.lowercase(java.util.Locale.ROOT) }
+
+    override val reachableAgents: List<ReachableAgent> = agents.distinctBy { it.name }
+
+    /** Allowlist of agent names this tool may delegate to. */
+    private val allowedAgents: List<String> = reachableAgents.map { it.name }
+
+    override val catalogUsage: String = "runs one of them on a task in a sub-case and returns its report"
 
     /**
      * A single delegation within the batch.
@@ -129,20 +140,13 @@ class DelegationTool(
                 Several delegations at once suit independent reads and searches. A small question that takes a few reads is faster done yourself, and changes to the same files should go one delegation at a time. 
                 To continue work a sub-agent has already started, resume its subCaseId: it keeps the files it read. Start a new delegation when the old context would mislead, for example for an independent review of work another agent just did. 
                 A sub-agent's result says what it meant to do, not always what it did: check the actual changes before telling the user that work is done.
-                Available agents:
-                """.trimIndent() + "\n" + agentList() +
+                The agents you can delegate to are listed in the "${AgentCatalogRenderer.SECTION_TITLE}" section of your instructions.
+                """.trimIndent() +
                     if (models.isNotEmpty()) "\nModels you may choose for a new sub-case: ${models.joinToString(", ")}." else ""
             }
         }
     override val version = "1.0.0"
     override val paramType: Class<Args> = Args::class.java
-
-    /** One line per allowed agent, `- name: description`, sorted by name so the prompt prefix stays stable. */
-    private fun agentList(): String =
-        allowedAgents.sortedBy { it.lowercase() }.joinToString("\n") { name ->
-            val description = agentDescriptions[name]?.trim()?.takeIf { it.isNotEmpty() }
-            if (description == null) "- $name" else "- $name: ${description.take(MAX_AGENT_DESCRIPTION_CHARS)}"
-        }
 
     override val inputSchema: String =
         objectMapper
@@ -158,8 +162,11 @@ class DelegationTool(
                             putObject("properties").apply {
                                 putObject("agentName").apply {
                                     put("type", "string")
-                                    put("description", "Name of the sub-agent to delegate to.")
-                                    putArray("enum").also { arr -> allowedAgents.forEach(arr::add) }
+                                    put(
+                                        "description",
+                                        "Exact name of the sub-agent, as listed in the " +
+                                            "\"${AgentCatalogRenderer.SECTION_TITLE}\" section of your instructions.",
+                                    )
                                 }
                                 putObject("task").apply {
                                     put("type", "string")
@@ -530,8 +537,6 @@ class DelegationTool(
 
         /** Most delegations one call may fan out; the parent splits larger batches. */
         internal const val MAX_PARALLEL_DELEGATIONS = 10
-
-        private const val MAX_AGENT_DESCRIPTION_CHARS = 200
 
         /** Upper bound on the wait for a stopped sub-case to settle; a Stop cancels its turn at once. */
         private const val STOP_SETTLE_TIMEOUT_MS = 10_000L
