@@ -5,6 +5,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Files
 
@@ -102,6 +103,35 @@ class GradleToolProviderUnitSpec :
                     json("""{"projectDirectory": "$dir", "gradlewDirectory": "backend"}"""),
                     "TEST",
                 ) shouldHaveSize 3
+            }
+        }
+
+        "configSchema should declare the optional worktreesDirectory, never required" {
+            val properties = provider.configSchema.get("properties")
+
+            properties.has("worktreesDirectory") shouldBe true
+            properties.get("worktreesDirectory").get("description").asText() shouldContain "relative to the project directory"
+            provider.configSchema.get("required").toString() shouldBe """["projectDirectory"]"""
+        }
+
+        "a worktreesDirectory that climbs out of the project directory should return an empty tool list" {
+            withTempProject { dir ->
+                provider
+                    .provideTools(
+                        json("""{"projectDirectory": "$dir", "worktreesDirectory": "../elsewhere"}"""),
+                        "TEST",
+                    ).shouldBeEmpty()
+            }
+        }
+
+        "tools mention the worktree parameter only when worktreesDirectory is configured" {
+            withTempProject { dir ->
+                val without = provider.provideTools(json("""{"projectDirectory": "$dir"}"""), null)
+                val with = provider.provideTools(json("""{"projectDirectory": "$dir", "worktreesDirectory": ".worktrees"}"""), null)
+
+                with shouldHaveSize 3
+                without.forEach { it.inputSchema shouldNotContain "worktree" }
+                with.forEach { it.inputSchema shouldContain "\"worktree\"" }
             }
         }
 

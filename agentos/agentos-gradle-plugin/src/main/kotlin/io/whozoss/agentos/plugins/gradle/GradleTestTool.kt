@@ -34,6 +34,7 @@ class GradleTestTool(
         val subproject: String? = null,
         val targets: List<TestTarget>? = null,
         val timeoutSeconds: Int? = null,
+        val worktree: String? = null,
     )
 
     override val name: String = prefixedToolName(configName, TOOL_NAME)
@@ -61,7 +62,7 @@ and for each failure: class, method, exception type, message, relevant stacktrac
 (the last 'Caused by:' with its frames). Nothing more exists to find: no hidden detail in build/ files.
 This result is the ONLY source of truth. It is complete: NEVER look for test results elsewhere
 (build/ directory, XML or HTML reports, logs): this tool leaves no report behind, anything you find there is stale.
-To check again, re-run this tool."""
+To check again, re-run this tool.""" + runner.worktreeDescription()
 
     override val version: String = "1.0.0"
 
@@ -113,7 +114,7 @@ To check again, re-run this tool."""
                                 "Size it to the scope: about 60 for one suite, 180 for one module, " +
                                 "${ToolTimeout.MAX_SECONDS} for the whole project.",
                         ),
-                ),
+                ) + runner.worktreeSchemaProperty(),
         )
 
     override fun executeBlocking(
@@ -127,16 +128,24 @@ To check again, re-run this tool."""
             subproject = params.subproject,
             targets = params.targets,
             timeoutSeconds = timeoutSeconds,
+            worktree = params.worktree,
         ).toToolExecutionResult()
     }
 
+    /**
+     * @param worktree name of a Git worktree to test instead of the project, only when the integration enables
+     * worktrees (see [GradleRunner.forWorktree]).
+     */
     fun runTests(
         testFilter: List<String>?,
         subproject: String? = null,
         targets: List<TestTarget>? = null,
         timeoutSeconds: Int,
+        worktree: String? = null,
     ): GradleToolResult {
         ToolTimeout.validate(timeoutSeconds)?.let { return GradleToolResult.Error(it) }
+        val buildRunner =
+            runner.selectFor(worktree = worktree).getOrElse { return GradleToolResult.Error("${it.message}") }
         val tasks =
             try {
                 resolveTasks(testFilter, subproject, targets)
@@ -145,7 +154,7 @@ To check again, re-run this tool."""
             }
         val gradlew =
             try {
-                runner.resolveGradlew()
+                buildRunner.resolveGradlew()
             } catch (e: GradlewNotFoundException) {
                 return GradleToolResult.Error("${e.message}")
             }
@@ -153,13 +162,14 @@ To check again, re-run this tool."""
         val initScript = TestReportsInitScript.create(reportsDir)
         val command = buildCommand(gradlew, initScript.absolutePath, tasks)
         logger.info {
-            "[GradleTestTool] projectDir='${runner.projectDir}' " +
+            "[GradleTestTool] projectDir='${buildRunner.projectDir}' gradleDir='${buildRunner.gradleDir}' " +
+                "worktree='${worktree ?: "<none>"}' " +
                 "tasks='${tasks.joinToString { "${it.subproject ?: "<all>"}${it.filters}" }}' " +
                 "command='${command.joinToString(" ")}'"
         }
 
         return try {
-            val result = runner.run(command, workDir = runner.workDirFor(gradlew), timeout = timeoutSeconds.seconds)
+            val result = buildRunner.run(command, workDir = buildRunner.workDirFor(gradlew), timeout = timeoutSeconds.seconds)
 
             if (result.timedOut) {
                 return GradleToolResult.Error(
@@ -168,7 +178,7 @@ To check again, re-run this tool."""
                 )
             }
 
-            val hint = runner.compositeBuildHint(result.exitCode, tasks.any { it.subproject != null }, gradlew, result.rawOutput)
+            val hint = buildRunner.compositeBuildHint(result.exitCode, tasks.any { it.subproject != null }, gradlew, result.rawOutput)
             val xmlReports = parser.collect(reportsDir)
             logger.info { "[GradleTestTool] xml reports found: ${xmlReports.size}" }
 
