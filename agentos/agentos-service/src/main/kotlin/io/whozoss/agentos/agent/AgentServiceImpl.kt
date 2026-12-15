@@ -265,7 +265,9 @@ class AgentServiceImpl(
                 val provider: CredentialProvider = {
                     val setting = scopedAuthService.resolveAuthSetting(authSettingName)
                     logger.debug { "CredentialProvider for '$authSettingName': resolved authType=${setting.authType}" }
-                    if (setting.authType in OAUTH_AUTH_TYPES && context.caseId != null && context.emitEvent != null) {
+                    if (setting.authType in OAUTH_AUTH_TYPES && context.caseId != null &&
+                        (context.emitEvent != null || context.deferredToolExecution)
+                    ) {
                         // OAuth types: delegate to OAuthFlowService for full lifecycle
                         // (check existing -> refresh -> interactive via QuestionEvent).
                         logger.debug { "CredentialProvider for '$authSettingName': using OAuth flow (authType=${setting.authType})" }
@@ -552,6 +554,7 @@ class AgentServiceImpl(
                     resolvedTools = resolvedTools,
                     triggerUser = resolvedUser,
                     loopConfig = loopConfig,
+                    publishSavedEvent = context.publishSavedEvent,
                 )
             }
 

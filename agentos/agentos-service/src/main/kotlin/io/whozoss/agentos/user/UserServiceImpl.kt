@@ -60,6 +60,8 @@ class UserServiceImpl(
     @Transactional(readOnly = true)
     override fun countMatching(filters: UsersListFilters): Long = userRepository.countMatching(filters)
 
+    override fun findActiveByEmail(email: String): List<User> = userRepository.findActiveByEmail(email)
+
     override fun resolveOrCreateByExternalId(externalId: String): User =
         findByExternalId(externalId) ?: bootstrapLock.withLock {
             // Double-check after acquiring lock to prevent TOCTOU race condition

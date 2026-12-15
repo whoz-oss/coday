@@ -61,7 +61,7 @@ data class UserNode(
             UserNode(
                 id = user.id.toString(),
                 externalId = user.externalId,
-                email = user.email,
+                email = user.email.trim().lowercase(),
                 firstname = user.firstname,
                 lastname = user.lastname,
                 bio = user.bio,

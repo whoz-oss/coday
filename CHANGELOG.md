@@ -1,3 +1,24 @@
+## 3.54.0 (2026-12-15)
+
+### 🚀 Features
+
+- **agentos-service:** distribute AgentLoop tool execution ([#1818](https://github.com/whoz-oss/coday/pull/1818))
+
+### ❤️ Thank You
+
+- Vincent Couturier - Whoz @vincent-couturier-whoz
+- vincent-audibert-whoz
+
+## 3.53.0 (2026-12-14)
+
+### 🚀 Features
+
+- **agentos-service:** create chat bridge endpoint #36494 ([#2151](https://github.com/whoz-oss/coday/pull/2151), [#36494](https://github.com/whoz-oss/coday/issues/36494))
+
+### ❤️ Thank You
+
+- Vincent Couturier - Whoz @vincent-couturier-whoz
+
 ## 3.52.0 (2026-12-02)
 
 ### 🚀 Features

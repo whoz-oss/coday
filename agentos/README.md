@@ -447,6 +447,7 @@ Check that:
 
 - [AgentOS SDK README.md](agentos-sdk/README.md) - How to develop plugins using AgentOS SDK
 - [Quick Start](QUICKSTART.md) - Get started quickly
+- [Chat bridge](docs/chat-bridge.md) - Let users talk to an agent from a chat platform (Slack, Teams, Google Chat) through a third-party bridge
 
 ## License
 

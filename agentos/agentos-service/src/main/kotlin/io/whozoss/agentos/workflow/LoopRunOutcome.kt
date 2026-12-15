@@ -38,6 +38,7 @@ sealed interface LoopRunOutcome {
         val targetAgent: String,
         val interrupted: Boolean,
         val searchFailure: String? = null,
+        val unknownOutcome: Int = 0,
     ) : LoopRunOutcome {
         val started: Int get() = startedCaseIds.size
 
@@ -54,6 +55,7 @@ sealed interface LoopRunOutcome {
                 if (noAgentAccess > 0) append("\n- Refused, user cannot access '$targetAgent': $noAgentAccess")
                 if (failed > 0) append("\n- Failed to start: $failed")
                 if (duplicates > 0) append("\n- Ignored, returned more than once by the search: $duplicates")
+                if (unknownOutcome > 0) append("\n- Could not determine whether a case was started: $unknownOutcome")
                 if (overLimit > 0) append("\n- Not processed, over the limit of $maxItems per run: $overLimit")
                 searchStop.summaryLine(this@Completed)?.let { append("\n- ").append(it) }
                 if (interrupted && searchStop != SearchStop.INTERRUPTED) append("\n- Interrupted before all entities were processed.")

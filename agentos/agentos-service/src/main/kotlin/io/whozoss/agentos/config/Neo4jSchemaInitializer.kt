@@ -62,6 +62,13 @@ class Neo4jSchemaInitializer(
             ).run()
         logger.info { "[Neo4jSchemaInitializer] Index user_externalId_text_index created" }
 
+        // Not unique: a duplicated email must stay representable, the chat bridge refuses to guess between users.
+        neo4jClient
+            .query(
+                "CREATE INDEX user_email IF NOT EXISTS FOR (u:User) ON (u.email)",
+            ).run()
+        logger.info { "[Neo4jSchemaInitializer] Index user_email created" }
+
         // Index on MessageEvent.caseId
         // queries to sort conversations by last-message date without scanning all events.
         neo4jClient
@@ -77,6 +84,22 @@ class Neo4jSchemaInitializer(
                 "CREATE INDEX case_event_case_id IF NOT EXISTS FOR (e:CaseEvent) ON (e.caseId)",
             ).run()
         logger.info { "[Neo4jSchemaInitializer] Index case_event_case_id created" }
+
+        // AgentLoop tool queue: one LoopToolExecution node per queued ToolRequestEvent. The uniqueness
+        // constraint keeps the concurrent MERGE of an enqueue safe; the index serves the claim scan.
+        neo4jClient
+            .query(
+                "CREATE CONSTRAINT loop_tool_execution_request_id_unique IF NOT EXISTS " +
+                    "FOR (x:LoopToolExecution) REQUIRE x.requestId IS UNIQUE",
+            ).run()
+        logger.info { "[Neo4jSchemaInitializer] Constraint loop_tool_execution_request_id_unique ensured" }
+
+        neo4jClient
+            .query(
+                "CREATE INDEX loop_tool_execution_available IF NOT EXISTS " +
+                    "FOR (x:LoopToolExecution) ON (x.status, x.availableAt)",
+            ).run()
+        logger.info { "[Neo4jSchemaInitializer] Index loop_tool_execution_available created" }
 
         neo4jClient
             .query(

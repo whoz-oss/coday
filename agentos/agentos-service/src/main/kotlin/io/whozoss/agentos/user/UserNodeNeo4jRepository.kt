@@ -57,6 +57,20 @@ interface UserNodeNeo4jRepository : Neo4jRepository<UserNode, String> {
     fun findActiveByExternalIds(externalIds: Collection<String>): List<UserNode>
 
     /**
+     * Non-removed users whose stored email equals [email], which must be trimmed, lower-cased and non-blank like the stored
+     * ones ([UserNode.fromDomain]); at most 2. No `toLower` here: it would keep the `user_email` index from being used.
+     */
+    @Query(
+        $$"""
+            MATCH (u:User)
+            WHERE (u.removed IS NULL OR u.removed = false)
+              AND u.email = $email
+            RETURN u LIMIT 2
+            """,
+    )
+    fun findActiveByEmail(email: String): List<UserNode>
+
+    /**
      * Count all non-removed users.
      * Used to determine if this is the first user in the system.
      */

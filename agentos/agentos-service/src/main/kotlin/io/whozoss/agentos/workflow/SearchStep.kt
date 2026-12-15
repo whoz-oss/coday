@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.sdk.tool.StandardTool
-import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.util.coRunCatching
 import mu.KLogging
@@ -104,8 +103,17 @@ internal sealed interface SearchStepOutcome {
 }
 
 /**
+ * Executes one call of a loop tool, as the named step of the run (see [LoopWorkflowRunnerService]: through the
+ * [LoopToolQueue]). Returns null when the run was interrupted before the call produced a result.
+ */
+internal typealias LoopToolCall = suspend (tool: StandardTool<*>, step: String, args: String) -> ToolExecutionResult?
+
+/**
  * The SEARCH step of an [io.whozoss.agentos.agent.AgentLoop] run: a self-contained step that drains the pages of the
  * search tool and hands ONE complete list to the next step, which is blind to pagination.
+ *
+ * - Each page is one call made through [LoopToolCall], under its own step name ([pageStep]): the step does not know
+ *   how tools are executed, only that a page may come back empty-handed when the run is interrupted.
  *
  * - The tool is found with [lookupTool]: a bare name works whatever the integration config providing it; when several
  *   tools match, the search is refused as ambiguous.
@@ -128,7 +136,7 @@ internal class SearchStep(
     suspend fun run(
         search: AgentLoopSearch,
         context: LoopRunContext,
-        toolContext: ToolContext,
+        callTool: LoopToolCall,
         shouldContinue: () -> Boolean,
     ): SearchStepOutcome {
         val toolName = search.tool
@@ -159,7 +167,17 @@ internal class SearchStep(
                     state: SearchState,
                     cursor: String?,
                 ): SearchStepOutcome =
-                    when (val page = fetchPage(tool, toolName, pageParamsJson(params, cursor), toolContext, context)) {
+                    when (
+                        val page =
+                            fetchPage(tool, toolName, pageStep(state.pages), pageParamsJson(params, cursor), callTool, context)
+                    ) {
+                        // Interrupted while waiting for the page: keep what was fetched, if anything.
+                        PageOutcome.Interrupted ->
+                            if (state.pages == 0) {
+                                SearchStepOutcome.Failure("Search tool '$toolName' was interrupted.")
+                            } else {
+                                SearchStepOutcome.Success(state, SearchStop.INTERRUPTED)
+                            }
                         is PageOutcome.Failure ->
                             if (state.pages == 0) {
                                 SearchStepOutcome.Failure(page.reason)
@@ -236,18 +254,25 @@ internal class SearchStep(
             },
         )
 
+    /**
+     * The step name of the page after [fetchedPages] pages. The first page keeps the plain `search` name, the one a
+     * single-page run always used, so that runs enqueued before pagination are rehydrated onto the same request.
+     */
+    private fun pageStep(fetchedPages: Int): String = if (fetchedPages == 0) SEARCH_STEP else "$SEARCH_STEP:${fetchedPages + 1}"
+
     /** One call of the search tool, its output parsed as a [SearchResult]. */
     private suspend fun fetchPage(
         searchTool: StandardTool<*>,
         toolName: String,
+        step: String,
         paramsJson: String,
-        toolContext: ToolContext,
+        callTool: LoopToolCall,
         context: LoopRunContext,
     ): PageOutcome {
-        logger.debug { "[SearchStep] Search params JSON: $paramsJson" }
-        return coRunCatching { searchTool.executeWithJson(paramsJson, toolContext) }
+        logger.debug { "[SearchStep] Search params JSON ($step): $paramsJson" }
+        return coRunCatching { callTool(searchTool, step, paramsJson) }
             .fold(
-                onSuccess = { parsePage(it, toolName, context) },
+                onSuccess = { result -> result?.let { parsePage(it, toolName, context) } ?: PageOutcome.Interrupted },
                 onFailure = { e ->
                     logger.error(e) { "[SearchStep] Search tool '$toolName' threw (caseId=${context.caseId})" }
                     PageOutcome.Failure("Search tool '$toolName' failed: ${e.message}")
@@ -282,6 +307,9 @@ internal class SearchStep(
     }
 
     private sealed interface PageOutcome {
+        /** The run stopped before the page came back. */
+        data object Interrupted : PageOutcome
+
         data class Success(
             val result: SearchResult,
         ) : PageOutcome
@@ -291,7 +319,9 @@ internal class SearchStep(
         ) : PageOutcome
     }
 
-    companion object : KLogging()
+    companion object : KLogging() {
+        private const val SEARCH_STEP = "search"
+    }
 }
 
 /** Params left out of the payload: the first page is then requested without any. */

@@ -17,6 +17,7 @@ import io.mockk.verify
 import io.whozoss.agentos.casePlugin.CaseStarterOutput
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
+import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.tool.StandardTool
@@ -24,6 +25,7 @@ import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.util.coRunCatching
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
@@ -82,6 +84,7 @@ class LoopWorkflowRunnerUnitSpec :
             maxPages: Int = 20,
         ) {
             val userService = mockk<UserService>()
+            val toolQueue = mockk<LoopToolQueue>()
             val calls = mutableListOf<Call>()
             val startedIds = mutableListOf<UUID>()
 
@@ -104,7 +107,29 @@ class LoopWorkflowRunnerUnitSpec :
                     objectMapper = objectMapper,
                     userService = userService,
                     limitsConfig = LimitsConfigProperties(agentLoopMaxItems = maxItems, agentLoopMaxPages = maxPages),
+                    toolQueue = toolQueue,
                 )
+
+            init {
+                coEvery { toolQueue.execute(any(), any(), any()) } coAnswers {
+                    val requests = firstArg<List<ToolRequestEvent>>()
+                    val run = secondArg<LoopRunContext>()
+                    val user = checkNotNull(run.triggerUser)
+                    requests.associate { request ->
+                        val tool = run.tools.single { it.name == request.toolName }
+                        // coRunCatching: a cancellation propagates, as it does out of the real queue.
+                        val result = coRunCatching {
+                            tool.executeWithJson(
+                                request.args,
+                                ToolContext(run.namespaceId, user.id, user.externalId, caseEvents, run.agentName),
+                            )
+                        }.getOrElse { ToolExecutionResult.error(it.message.orEmpty()) }
+                        request.toolRequestId to result
+                    }
+                }
+            }
+
+            var caseEvents: List<CaseEvent> = emptyList()
 
             fun success(id: UUID): ToolExecutionResult =
                 ToolExecutionResult.success(
@@ -207,14 +232,15 @@ class LoopWorkflowRunnerUnitSpec :
         fun context(
             tools: Collection<StandardTool<*>>,
             user: User? = triggerUser,
-            caseEvents: List<CaseEvent> = emptyList(),
         ) = LoopRunContext(
             namespaceId = namespaceId,
             caseId = caseId,
             agentName = "loop-agent",
             triggerUser = user,
             tools = tools,
-            caseEvents = caseEvents,
+            agentId = UUID.randomUUID(),
+            runId = UUID.randomUUID(),
+            publishEvent = {},
         )
 
         /** Runs with the search tool and the `FreeCaseStarter` stand-in both available, as a configured loop is. */
@@ -406,12 +432,29 @@ class LoopWorkflowRunnerUnitSpec :
             }
         }
 
+        "submits independent ACT calls as one batch with stable IDs for the same turn" {
+            val f = Fixture(objectMapper)
+            f.knownUser("alice")
+            f.knownUser("bob")
+            val runContext = context(listOf(searchTool(listOf("alice", "bob")), f.starterTool))
+            val batches = mutableListOf<List<ToolRequestEvent>>()
+
+            repeat(2) { f.runner.run(payload, runContext) { true } }
+            coVerify(exactly = 4) { f.toolQueue.execute(capture(batches), runContext, any()) }
+
+            batches.map { it.size } shouldBe listOf(1, 2, 1, 2)
+            val ids = batches.take(2).flatten().map { it.id }
+            ids.toSet().size shouldBe 3
+            batches.drop(2).flatten().map { it.id } shouldBe ids
+        }
+
         "FreeCaseStarter is called as the triggering user, in the loop's namespace and with the loop's case events" {
             val f = Fixture(objectMapper)
             f.knownUser("alice")
             val loopEvents = listOf<CaseEvent>(WarnEvent(namespaceId = namespaceId, caseId = caseId, message = "x"))
+            f.caseEvents = loopEvents
 
-            f.runner.run(payload, context(listOf(searchTool(listOf("alice")), f.starterTool), caseEvents = loopEvents)) { true }
+            f.runner.run(payload, context(listOf(searchTool(listOf("alice")), f.starterTool))) { true }
 
             f.calls.single().toolContext.also {
                 it.userId shouldBe triggerUser.metadata.id

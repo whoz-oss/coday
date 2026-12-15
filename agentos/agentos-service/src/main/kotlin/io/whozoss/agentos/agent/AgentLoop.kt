@@ -2,6 +2,7 @@ package io.whozoss.agentos.agent
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.whozoss.agentos.caseEvent.startsAgentTurn
 import io.whozoss.agentos.caseFlow.SessionContextKeys
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -69,6 +70,7 @@ class AgentLoop(
     private val resolvedTools: Collection<StandardTool<*>> = emptyList(),
     private val triggerUser: User? = null,
     private val loopConfig: JsonNode? = null,
+    private val publishSavedEvent: (CaseEvent) -> Unit = {},
 ) : Agent {
     /**
      * AgentLoop does not call any LLM — these fields satisfy the [Agent] contract
@@ -76,6 +78,10 @@ class AgentLoop(
      */
     override val llmProvider: String = PROVIDER_NAME
     override val llmModel: String = MODEL_NAME
+
+    internal val triggerUserExternalId: String? get() = triggerUser?.externalId
+
+    internal fun findTool(name: String): StandardTool<*>? = resolvedTools.singleOrNull { it.name == name }
 
     override fun run(
         events: List<CaseEvent>,
@@ -123,7 +129,10 @@ class AgentLoop(
                                 agentName = name,
                                 triggerUser = triggerUser,
                                 tools = resolvedTools,
-                                caseEvents = events,
+                                agentId = id,
+                                // On rehydration the same turn start generates the same request IDs.
+                                runId = (events.lastOrNull { it.startsAgentTurn() } ?: events.last()).id,
+                                publishEvent = publishSavedEvent,
                             ),
                         shouldContinue = shouldContinue,
                     )
