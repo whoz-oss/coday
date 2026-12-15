@@ -13,7 +13,8 @@ data class OutcomeAction(val action: String, val target: String? = null, val max
  * Definition-owned routing of the outcome of a step.
  *
  *  - [pass]: `continue` or `activate` a direct successor;
- *  - [fail]: `block` or `return` (accepted agent FAIL, a human Reject, or the real red CI verdict of `github-pr-checks`);
+ *  - [fail]: `block` or `return` (accepted agent FAIL, a human Reject, or the real red CI verdict or confirmed merge
+ *    conflict of `github-pr-checks`);
  *  - [needsResearch]: `block` or `return` (accepted agent `NEEDS_RESEARCH` only, so `return` is valid on agent steps only).
  *    Omitting it parks the step in `needs_research` for the governed human `resume_research`.
  *
@@ -64,7 +65,7 @@ data class OutcomeTransitions(
 object OutcomeReplayPlan {
     /**
      * The only code step (by `responsibility.name`) that may declare `fail.return`: the deterministic GitHub PR
-     * checks step, and only for a real red CI verdict. Duplicated from the capability package on purpose, to keep the
+     * checks step, and only for a real red CI verdict or a confirmed merge conflict. Duplicated from the capability package on purpose, to keep the
      * domain free of it; a test asserts both constants are equal.
      */
     const val CI_RETURN_CAPABLE = "github-pr-checks"
@@ -96,8 +97,8 @@ object OutcomeReplayPlan {
                     // NEEDS_RESEARCH is only ever produced by an agent result: code and human steps never emit it.
                     if (step.responsibility.kind != ResponsibilityKind.AGENT) return "return_requires_agent_result"
                 } else {
-                    // Eligible fail triggers: an accepted structured agent FAIL, a human Reject, or a real red CI verdict of
-                    // the CI-check code step. Every other code failure (and a CI timeout or refusal) blocks.
+                    // Eligible fail triggers: an accepted structured agent FAIL, a human Reject, or a real red CI verdict or a
+                    // confirmed merge conflict of the CI-check code step. Every other code failure (and a CI timeout or refusal) blocks.
                     val ciReturnCapable = step.responsibility.kind == ResponsibilityKind.CODE && step.responsibility.name == CI_RETURN_CAPABLE
                     if (step.responsibility.kind == ResponsibilityKind.CODE && !ciReturnCapable) return "return_requires_agent_result"
                 }

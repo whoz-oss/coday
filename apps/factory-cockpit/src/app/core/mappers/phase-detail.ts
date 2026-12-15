@@ -55,8 +55,35 @@ function evidenceToItems(evidenceItems: unknown[]): PhaseSectionItem[] {
 const CI_CHECKS_KIND = 'ci-checks'
 const SHORT_SHA = 8
 const MAX_CI_FAILED_NAMES = 20
+const MERGE_CONFLICT_CATEGORY = 'merge_conflict'
 
-/** Verdict, PR and failed check names of a `ci-checks` evidence. The log excerpts are never read here. */
+/**
+ * Machine-readable wait / verdict categories produced by the `github-pr-checks` step (WZ-36790),
+ * with the label the cockpit displays. An unknown code is displayed raw.
+ */
+export const WAIT_CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  merge_conflict: 'Merge conflicts to resolve',
+  ci_failed: 'CI checks failed',
+  approval_required: 'Approval awaited',
+  github_computing: 'GitHub state being computed',
+  ci_running: 'CI checks running',
+  github_unavailable: 'GitHub temporarily unavailable',
+}
+
+export function waitCategoryLabel(code: string): string {
+  // Own keys only: a code such as `constructor` must be displayed raw.
+  return Object.entries(WAIT_CATEGORY_LABELS).find(([key]) => key === code)?.[1] ?? code
+}
+
+function stringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return value.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+}
+
+/**
+ * Verdict, PR, wait category, failure reasons, conflict refs and failed check names of a `ci-checks` evidence.
+ * The log excerpts are never read here.
+ */
 function ciChecksFacts(obj: Record<string, unknown>, facts: Record<string, unknown>) {
   const verdict = getString(facts, 'verdict') ?? getString(obj, 'outcome') ?? 'pending'
   const prNumber = typeof facts['prNumber'] === 'number' ? facts['prNumber'] : undefined
@@ -66,29 +93,63 @@ function ciChecksFacts(obj: Record<string, unknown>, facts: Record<string, unkno
     .filter((check): check is Record<string, unknown> => check !== undefined && getString(check, 'name') !== undefined)
     .slice(0, MAX_CI_FAILED_NAMES)
     .map((check) => ({ name: getString(check, 'name') ?? '', conclusion: getString(check, 'conclusion') }))
-  return { verdict, prNumber, headSha, failed }
+  const category = getString(facts, 'category')
+  // Legacy evidence carries no `failureReasons`: a failed verdict then means a red CI, shown exactly as before.
+  const recordedReasons = verdict === 'failed' ? stringList(facts['failureReasons']) : undefined
+  const failureReasons = recordedReasons ?? (verdict === 'failed' ? ['ci_failed'] : [])
+  const conflictFacts = asObject(facts['conflict'])
+  const conflict = {
+    headRef: getString(conflictFacts, 'headRef'),
+    baseRef: getString(conflictFacts, 'baseRef'),
+    baseSha: getString(conflictFacts, 'baseSha'),
+  }
+  return { verdict, prNumber, headSha, failed, category, recordedReasons, failureReasons, conflict }
+}
+
+function mergeConflictLine(conflict: { headRef?: string; baseRef?: string; baseSha?: string }): string {
+  const label = waitCategoryLabel(MERGE_CONFLICT_CATEGORY)
+  if (!conflict.headRef || !conflict.baseRef) return label
+  const base = conflict.baseSha ? ` (${conflict.baseSha.slice(0, SHORT_SHA)})` : ''
+  return `${label}: ${conflict.headRef} ← ${conflict.baseRef}${base}`
 }
 
 function ciChecksToItem(obj: Record<string, unknown>, facts: Record<string, unknown>): PhaseSectionItem {
-  const { verdict, prNumber, headSha, failed } = ciChecksFacts(obj, facts)
+  const { verdict, prNumber, headSha, failed, category, recordedReasons, failureReasons, conflict } = ciChecksFacts(
+    obj,
+    facts
+  )
   const item: PhaseSectionItem = { title: 'CI checks', status: verdict }
-  const subtitle = [prNumber !== undefined ? `PR #${prNumber}` : undefined, headSha?.slice(0, SHORT_SHA)]
+  const waitLabel =
+    verdict === 'failed'
+      ? recordedReasons?.map(waitCategoryLabel).join(', ')
+      : category
+        ? waitCategoryLabel(category)
+        : undefined
+  const subtitle = [
+    prNumber !== undefined ? `PR #${prNumber}` : undefined,
+    headSha?.slice(0, SHORT_SHA),
+    waitLabel || undefined,
+  ]
     .filter((part): part is string => part !== undefined)
     .join(' · ')
   if (subtitle) item.subtitle = subtitle
-  if (failed.length > 0) {
-    item.details = failed
-      .map((check) => (check.conclusion ? `${check.name}: ${check.conclusion}` : check.name))
-      .join('\n')
-  }
+  const lines = failed.map((check) => (check.conclusion ? `${check.name}: ${check.conclusion}` : check.name))
+  if (failureReasons.includes(MERGE_CONFLICT_CATEGORY)) lines.unshift(mergeConflictLine(conflict))
+  if (lines.length > 0) item.details = lines.join('\n')
   return item
 }
 
 /** One short line per `ci-checks` evidence; the failure log excerpts are deliberately not inlined. */
 function ciChecksEventText(obj: Record<string, unknown>, facts: Record<string, unknown>): string {
-  const { verdict, prNumber, failed } = ciChecksFacts(obj, facts)
+  const { verdict, prNumber, failed, category, failureReasons } = ciChecksFacts(obj, facts)
   const head = `CI checks ${verdict}${prNumber !== undefined ? ` on PR #${prNumber}` : ''}`
-  return failed.length > 0 ? `${head}: ${failed.map((check) => check.name).join(', ')}` : head
+  const names = failed.map((check) => check.name).join(', ')
+  if (verdict === 'failed' && failureReasons.includes(MERGE_CONFLICT_CATEGORY)) {
+    const reason = waitCategoryLabel(MERGE_CONFLICT_CATEGORY)
+    return `${head}: ${reason}${names ? `; ${names}` : ''}`
+  }
+  if (verdict !== 'failed' && category) return `${head}: ${waitCategoryLabel(category)}`
+  return names ? `${head}: ${names}` : head
 }
 
 /** Polling state of a step parked in `waiting_external` (CI checks, agent IN_PROGRESS). */
@@ -104,6 +165,8 @@ export function buildExternalWaitSection(obj: Record<string, unknown>): PhaseSec
   if (nextPollAt) items.push({ title: 'Next check', subtitle: nextPollAt })
   const deadlineAt = getString(poll, 'deadlineAt')
   if (deadlineAt) items.push({ title: 'Deadline', subtitle: deadlineAt })
+  const category = getString(poll, 'category')
+  if (category) items.push({ title: 'Waiting on', subtitle: waitCategoryLabel(category) })
   const reason = getString(poll, 'reason')
   if (reason) items.push({ title: 'Reason', subtitle: reason })
   const source = getString(poll, 'source')

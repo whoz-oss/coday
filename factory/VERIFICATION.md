@@ -174,6 +174,46 @@ Verification: the checks run by the CI of the pull request (`validate.yml`): `Ou
 and lost-wake cases are covered by `ExternalWaitSweeperTest` and by the atomic park in `ExternalPollingSessionTest`. Not verified:
 a run against a real GitHub PR, and a real Factory process restart while a step is `waiting_external`.
 
+## PR conflicts and required approvals (WZ-36790)
+
+`github-pr-checks` also reads the mergeability and the required approvals of the pull request. Mergeability: REST
+`GET /repos/{o}/{r}/pulls/{n}` (`mergeable`, `mergeable_state`, head/base refs and SHAs; the read also makes GitHub recompute the
+state, so every poll re-observes the base branch). Approvals: GraphQL `pullRequest.reviewDecision` (`APPROVED`,
+`CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or null when no review is required), read only when it can decide. The GraphQL URL is derived
+from `factory.ci.github.api-base-url` (`/api/v3` -> `/api/graphql`, otherwise `<base>/graphql`); the token is sent only there and to
+the REST base. A GraphQL error is never read as "no review required": missing permission is refused (`CI_GITHUB_REFUSED`), anything
+else is transient.
+
+Decision (in this order, after the merged / draft / head-not-pushed / no-PR / auth handling, unchanged). A conflict is
+`mergeable=false` and `mergeable_state=dirty` only.
+
+| Observation | Outcome | reason | category |
+| --- | --- | --- | --- |
+| detail head SHA differs from the list head SHA | pending | `PR_HEAD_CHANGED` | `github_computing` |
+| conflict confirmed, whatever the checks (green, red, running, none) | failed verdict (`failureReasons` `merge_conflict`, plus `ci_failed` when checks are settled and red), routed by `fail.return` | `PR_MERGE_CONFLICT` | `merge_conflict` |
+| checks running / none / not conclusive | pending | `CI_CHECKS_PENDING` / `CI_CHECKS_NOT_CONCLUSIVE` | `ci_running` |
+| checks red | failed verdict (`ci_failed`) | `CI_CHECKS_FAILED` | `ci_failed` |
+| checks green, mergeability unknown (`mergeable` null or `unknown`) | pending | `PR_MERGEABILITY_UNKNOWN` | `github_computing` |
+| checks green, `REVIEW_REQUIRED` | pending | `PR_APPROVAL_REQUIRED` | `approval_required` |
+| checks green, `CHANGES_REQUESTED` | pending | `PR_CHANGES_REQUESTED` | `approval_required` |
+| checks green, `APPROVED` or null, any other state (`clean`, `blocked`, `behind`, `unstable`, `has_hooks`) | passed | - | - |
+
+`blocked`, `behind`, `unstable` with `mergeable=true` are never a conflict nor a wait: the Factory gate is CI + conflict +
+required approvals. Transient GitHub errors use the `github_unavailable` category.
+
+Evidence (additive keys, no DTO change): `ci-checks` pending evidence carries `category`, and `mergeable`, `mergeableState`,
+`reviewDecision` when observed; a failed one carries `failureReasons` (absent on legacy evidence = `ci_failed`), `conflict`
+(`repository`, `prNumber`, `prUrl`, `baseRef`, `baseSha`, `headRef`, `headSha`, `mergeableState`) and the observed state. The step
+`poll` carries `category`; the `POLL_TIMEOUT_EXCEEDED` evidence carries `lastWaitCategory` and a message ending with
+`(last wait: <category or reason>)`. Manual retry of `PR_MERGE_CONFLICT` under `fail.return` is refused like `CI_CHECKS_FAILED`.
+The conflict replay needs the workflow version `coday-ticket-delivery@1.1.0` (1.0.0 is pinned by existing runs and unchanged).
+
+Unchanged: polling interval (60 s default), window (1 800 s per step execution, `factory.polling.max-wait-seconds`, never reset by
+a category change), `POLL_TIMEOUT_EXCEEDED` as a technical failure without return, and the correction budgets (`maxCycles`; polls
+never consume them; exhaustion keeps the `waiting_human` gate). Verified by `GitHubChecksClientTest`, `PullRequestChecksCapabilityTest`,
+`OutcomeTransitionCiTest`, `ExternalPollingSessionTest`, `WorkflowActionsServiceTest`, `CodayTicketDeliveryDefinitionTest` and the cockpit
+`mappers.spec.ts`. Not verified: a real GitHub PR in conflict or with required reviews (to be checked manually).
+
 ## Workspace contract
 
 With `factory.workspace.enabled=true` (default), **every code step**, including
