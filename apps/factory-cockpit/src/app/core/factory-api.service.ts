@@ -132,6 +132,8 @@ export interface GitHubKeyTransferConflict {
   workstreamName: string
   currentKeyId: string
   currentKeyName: string
+  /** AgentOS namespace of the workstream, so the UI can show its real name. Absent on an older backend. */
+  namespaceId?: string | null
 }
 
 /** Where a workflow definition lives: the organization registry and/or the repository of a destination. */
@@ -997,15 +999,22 @@ export class FactoryApiService {
    * PUT `/api/factory/admin/github-keys/:keyId/workstreams` — sets exactly the workstreams of the key. A workstream that
    * holds another key is refused with 409 `GITHUB_KEY_TRANSFER_REQUIRED` (`details.conflicts`) unless `transfer` is true;
    * workstreams left out of the list stay without a key.
+   *
+   * `namespaceIds` targets namespaces by id, even when they never had a run: the server checks that the caller can read
+   * each one in AgentOS, initializes its workstream if it has none (the same idempotent call the first run makes, without
+   * creating or starting any run) and assigns the key. An unknown or inaccessible namespace is refused with 404
+   * `NAMESPACE_NOT_FOUND` and an unreachable AgentOS with 502 `AGENTOS_UNAVAILABLE`, nothing being written. The field is
+   * only sent when non-empty, so an older backend keeps receiving the body it knows.
    */
   assignGitHubKeyWorkstreams(
     keyId: string,
     workstreamIds: string[],
-    transfer: boolean
+    transfer: boolean,
+    namespaceIds: string[] = []
   ): Observable<GitHubKeyAssignmentResult> {
     return this.put<GitHubKeyAssignmentResult>(
       `/api/factory/admin/github-keys/${encodeURIComponent(keyId)}/workstreams`,
-      { workstreamIds, transfer }
+      namespaceIds.length > 0 ? { workstreamIds, namespaceIds, transfer } : { workstreamIds, transfer }
     )
   }
 
