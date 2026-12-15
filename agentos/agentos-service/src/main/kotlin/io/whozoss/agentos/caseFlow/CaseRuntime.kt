@@ -357,6 +357,10 @@ class CaseRuntime(
         emit(event)
     }
 
+    /** Adds an event persisted outside the runtime (e.g. by the loop tool queue) and emits it, once. */
+    fun publishPersisted(event: CaseEvent): Boolean =
+        eventList.addIfAbsent(event).also { added -> if (added) emit(event) }
+
     // -------------------------------------------------------------------------
     // User message entry point
     // -------------------------------------------------------------------------

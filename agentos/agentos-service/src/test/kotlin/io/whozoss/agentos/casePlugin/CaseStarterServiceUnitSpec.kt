@@ -172,7 +172,8 @@ class CaseStarterServiceUnitSpec :
         )
 
         /** Runs [start] and returns the refusal it throws; fails if it does not refuse. */
-        fun refusalOf(start: () -> StartedCase): CaseStarterRefusedException = shouldThrow<CaseStarterRefusedException> { start() }
+        suspend fun refusalOf(start: suspend () -> StartedCase): CaseStarterRefusedException =
+            shouldThrow<CaseStarterRefusedException> { start() }
 
         /** A provider answering [answer] for any user; the calls it received are recorded in [asked]. */
         fun provider(

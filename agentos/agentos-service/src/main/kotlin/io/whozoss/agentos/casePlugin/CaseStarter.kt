@@ -38,7 +38,7 @@ internal class CaseStarter(
      * Starts the case, for [targetUserId] or, when it is null, for the caller. The arguments have been validated
      * by the tool that received them.
      */
-    fun start(
+    suspend fun start(
         context: ToolContext,
         agentName: String,
         prompt: String,

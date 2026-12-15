@@ -8,10 +8,10 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
-import io.mockk.every
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.slot
-import io.mockk.verify
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -43,13 +43,14 @@ class FreeCaseStarterToolUnitSpec :
 
         fun started(agentName: String = "Reporter") = StartedCase(caseId = newCaseId, userId = userId, agentName = agentName)
 
-        fun service(started: StartedCase = started()) = mockk<CaseStarterService> { every { start(any()) } returns started }
+        fun service(started: StartedCase = started()) =
+            mockk<CaseStarterService> { coEvery { start(any()) } returns started }
 
         /** A service that refuses every start with [reason]. */
         fun refusingService(
             reason: CaseStarterRefusal,
             message: String = "No.",
-        ) = mockk<CaseStarterService> { every { start(any()) } throws CaseStarterRefusedException(reason, message) }
+        ) = mockk<CaseStarterService> { coEvery { start(any()) } throws CaseStarterRefusedException(reason, message) }
 
         fun tool(
             starter: CaseStarterService = service(),
@@ -85,7 +86,7 @@ class FreeCaseStarterToolUnitSpec :
 
             t.execute(FreeCaseStarterTool.Input(agentName = " ", prompt = "x"), context()).errorType shouldBe "MISSING_INPUT"
             t.execute(FreeCaseStarterTool.Input(agentName = "Reporter", prompt = ""), context()).errorType shouldBe "MISSING_INPUT"
-            verify(exactly = 0) { starter.start(any()) }
+            coVerify(exactly = 0) { starter.start(any()) }
         }
 
         "a run without a user is refused before anything is started" {
@@ -94,7 +95,7 @@ class FreeCaseStarterToolUnitSpec :
             val result = tool(starter).execute(FreeCaseStarterTool.Input("Reporter", "prompt"), context(user = null))
 
             result.errorType shouldBe "MISSING_USER_CONTEXT"
-            verify(exactly = 0) { starter.start(any()) }
+            coVerify(exactly = 0) { starter.start(any()) }
         }
 
         "a run whose case cannot be identified, with no case events, is refused: the origin would be unknown" {
@@ -103,12 +104,12 @@ class FreeCaseStarterToolUnitSpec :
             val result = tool(starter).execute(FreeCaseStarterTool.Input("Reporter", "prompt"), context(events = emptyList()))
 
             result.errorType shouldBe "MISSING_CASE_CONTEXT"
-            verify(exactly = 0) { starter.start(any()) }
+            coVerify(exactly = 0) { starter.start(any()) }
         }
 
         "the calling case is the one of the case events of the ToolContext, never an input of the LLM" {
             val request = slot<CaseStarterRequest>()
-            val starter = mockk<CaseStarterService> { every { start(capture(request)) } returns started() }
+            val starter = mockk<CaseStarterService> { coEvery { start(capture(request)) } returns started() }
             val forged = UUID.randomUUID()
 
             tool(starter).executeWithJson(
@@ -121,7 +122,7 @@ class FreeCaseStarterToolUnitSpec :
 
         "unknown fields in the LLM's JSON are ignored, and never read as identity" {
             val request = slot<CaseStarterRequest>()
-            val starter = mockk<CaseStarterService> { every { start(capture(request)) } returns started() }
+            val starter = mockk<CaseStarterService> { coEvery { start(capture(request)) } returns started() }
 
             val result =
                 tool(starter).executeWithJson(
@@ -143,7 +144,7 @@ class FreeCaseStarterToolUnitSpec :
             val t = tool(starter, allowedAgents = listOf("Profile*"))
 
             t.execute(FreeCaseStarterTool.Input("Reporter", "prompt"), context()).errorType shouldBe "UNAUTHORIZED_AGENT"
-            verify(exactly = 0) { starter.start(any()) }
+            coVerify(exactly = 0) { starter.start(any()) }
         }
 
         "an agent matching a pattern is started, whatever its casing" {
@@ -154,7 +155,7 @@ class FreeCaseStarterToolUnitSpec :
                     .execute(FreeCaseStarterTool.Input("ProfileCaretaker", "prompt"), context())
 
             result.success shouldBe true
-            verify(exactly = 1) { starter.start(any()) }
+            coVerify(exactly = 1) { starter.start(any()) }
         }
 
         "a denied agent is refused even when an allowed pattern matches it" {
@@ -162,7 +163,7 @@ class FreeCaseStarterToolUnitSpec :
             val t = tool(starter, allowedAgents = listOf("*"), deniedAgents = setOf("reporter"))
 
             t.execute(FreeCaseStarterTool.Input("Reporter", "prompt"), context()).errorType shouldBe "UNAUTHORIZED_AGENT"
-            verify(exactly = 0) { starter.start(any()) }
+            coVerify(exactly = 0) { starter.start(any()) }
         }
 
         // -------------------------------------------------------------------------
@@ -171,7 +172,7 @@ class FreeCaseStarterToolUnitSpec :
 
         "a userId the LLM sends anyway is ignored: the case runs for the caller" {
             val request = slot<CaseStarterRequest>()
-            val starter = mockk<CaseStarterService> { every { start(capture(request)) } returns started() }
+            val starter = mockk<CaseStarterService> { coEvery { start(capture(request)) } returns started() }
 
             val result =
                 tool(starter).executeWithJson(
@@ -189,7 +190,7 @@ class FreeCaseStarterToolUnitSpec :
 
         "identity, namespace and the calling case come from the ToolContext, the prompt is the first message" {
             val request = slot<CaseStarterRequest>()
-            val starter = mockk<CaseStarterService> { every { start(capture(request)) } returns started() }
+            val starter = mockk<CaseStarterService> { coEvery { start(capture(request)) } returns started() }
 
             tool(starter).execute(FreeCaseStarterTool.Input("Reporter", "Summarise"), context())
 
@@ -207,7 +208,7 @@ class FreeCaseStarterToolUnitSpec :
 
         "the title and the session context are handed over" {
             val request = slot<CaseStarterRequest>()
-            val starter = mockk<CaseStarterService> { every { start(capture(request)) } returns started() }
+            val starter = mockk<CaseStarterService> { coEvery { start(capture(request)) } returns started() }
             val ctx = mapOf("activeContext" to listOf(mapOf("type" to "TALENT", "data" to mapOf("id" to "t42"))))
 
             tool(starter).execute(
@@ -268,7 +269,7 @@ class FreeCaseStarterToolUnitSpec :
 
         "a failure of the service is not caught by the tool: it is left to the agent layer" {
             val starter =
-                mockk<CaseStarterService> { every { start(any()) } throws IllegalStateException("Neo4j unavailable") }
+                mockk<CaseStarterService> { coEvery { start(any()) } throws IllegalStateException("Neo4j unavailable") }
 
             shouldThrow<IllegalStateException> {
                 tool(starter).execute(FreeCaseStarterTool.Input("Reporter", "prompt"), context())
