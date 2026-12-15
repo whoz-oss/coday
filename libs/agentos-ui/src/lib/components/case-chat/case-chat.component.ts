@@ -317,8 +317,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   private readonly markdown = inject(MarkdownRendererService)
   private readonly exchangeState = inject(ExchangeStateService)
   private readonly selectionRequests = inject(ExchangeSelectionRequestService)
-  /** Id of the selection request whose message was posted, while its first agent answer is awaited. */
+  /** Id of the selection request whose message was posted, while the answer of the agent is awaited. */
   private awaitedSelectionRequest: string | null = null
+  /** The last text of the agent since, given as the answer when it finishes without a proposal. */
+  private awaitedSelectionAnswer: string | null = null
 
   private readonly config = inject(Configuration)
   private readonly debugExport = inject(CaseDebugExportService)
@@ -377,6 +379,19 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   })
   /** The messages written to the agent while it works, until it reads them (component-scoped, see providers). */
   protected readonly steering = inject(CaseSteeringStateService)
+  /** A text the agent did not take is in the composer: said to screen readers, the composer shows it to the others. */
+  private readonly steeringReturned = signal(false)
+  /** The text a run that was ending refused (409): it goes as a new message, never to the agent again. */
+  private readonly refusedText = signal('')
+  private readonly refusedInComposer = computed(
+    () => !!this.refusedText() && this.refusedText() === this.inputValue().trim()
+  )
+  /** What a screen reader is told of the messages to the agent at work. */
+  protected readonly steeringAnnouncement = computed(() => {
+    const count = this.steering.messages().length
+    if (this.steeringReturned()) return 'The agent did not take your message: it is in the composer.'
+    return count ? `${count} message${count > 1 ? 's' : ''} waiting for the agent` : ''
+  })
   /** Voice messages: the recorder is component-scoped (microphone released with the host), the capability is app-wide. */
   protected readonly voice = inject(VoiceRecorderService)
   protected readonly voiceCapability = inject(VoiceCapabilityStateService)
@@ -1288,7 +1303,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     // Waits for the send in flight, whose text is still in the composer.
     effect(() => {
       const events = this.events()
-      if (this.steering.messages().length > 0 && !this.sending()) untracked(() => this.settleSteering(events))
+      if (!this.sending()) untracked(() => this.settleSteering(events))
     })
     this.autocomplete.init(this.namespaceId)
     this.autocomplete.enableEffortCommand(() => this.canChangeEffort())
@@ -1827,19 +1842,23 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   )
 
   /** The composer holds something an agent at work cannot be handed: another agent, files, comments. */
-  private readonly mustWait = computed(
-    () =>
-      this.isRunning() &&
-      !this.sending() &&
-      (!!this.addressedAgent() ||
-        (this.steerable() &&
-          (this.attachments.hasAttachments() || this.referencedFiles().length > 0 || this.annotations().length > 0)))
-  )
+  private readonly mustWait = computed(() => {
+    if (!this.isRunning() || this.sending()) return false
+    if (!this.steerable()) return !!this.addressedAgent()
+    // A leading mention routes the message to that agent, as the server reads it.
+    const mention = leadingMentionOf(this.inputValue())
+    return (
+      (!!mention && mention !== this.lastSelectedAgent()) ||
+      this.attachments.hasAttachments() ||
+      this.referencedFiles().length > 0 ||
+      this.annotations().length > 0
+    )
+  })
 
   /** The text typed can be written to the agent at work. A `/command` cannot; a path (`/usr/bin`) is text. */
   private readonly canSteer = computed(() => {
     const text = this.inputValue().trim()
-    return this.steerable() && !this.mustWait() && !!text && !/^\/[^\s/]*(\s|$)/.test(text)
+    return this.steerable() && !this.mustWait() && !!text && !this.refusedInComposer() && !/^\/[^\s/]*(\s|$)/.test(text)
   })
 
   /** The mic is usable under the conditions that enable the textarea, and while no recording is under way. */
@@ -1956,7 +1975,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     const running = this.isRunning()
     return resolveComposerStatus({
       error: error ? { text: error, retryable: error === this.retryableError() } : null,
-      warning: this.mustWait() ? 'Wait for the agent to finish' : null,
+      warning: this.mustWait()
+        ? 'Wait for the agent to finish'
+        : this.refusedInComposer()
+          ? 'The agent has just finished: press Enter to send this as a new message.'
+          : null,
       recording: this.voice.isRecording() ? { elapsedMs: this.voice.elapsedMs() } : null,
       activity: running ? this.activity() : null,
       raisedHand: firstHand ? { agentName: firstHand.agentName, count: hands.length } : null,
@@ -2705,6 +2728,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     // The draft of the case on display: the one of the new case on a switch, the same one on a reopen.
     this.inputValue.set(this.drafts.load(this.caseId))
     this.steering.bind(this.caseId)
+    this.steeringReturned.set(false)
+    this.refusedText.set('')
     this.isRunning.set(false)
     // isTerminal is now computed; clearing _sseStatus is sufficient.
     this._sseStatus.set('')
@@ -2864,19 +2889,26 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     }
   }
 
-  /** Writes [content] to the agent at work: the text leaves the composer once the server has answered. */
+  /**
+   * Writes [content] to the agent at work: the text leaves the composer once the server has taken it. A run that is
+   * over or ending takes nothing (409): the text stays, to be sent as the next message.
+   */
   private steer(content: string): Promise<void> {
     const caseId = this.caseId
     this.sendError.set('')
     this.retryableError.set(null)
     return this.exclusively(async () => {
       try {
-        await this.steering.send(caseId, content, this.events())
+        const taken = await this.steering.send(caseId, content, this.events())
+        if (this.caseId === caseId) this.steeringReturned.set(!taken)
+        if (!taken && this.caseId === caseId) this.refusedText.set(content)
+        if (!taken) return
       } catch (err) {
         console.error('[CaseChat] Failed to send a message to the agent', err)
         if (this.caseId !== caseId) return
-        this.sendError.set(MESSAGE_NOT_SENT)
-        this.retryableError.set(MESSAGE_NOT_SENT)
+        const forbidden = err instanceof HttpErrorResponse && err.status === 403
+        this.sendError.set(forbidden ? 'Only the person who started this run can write to it.' : MESSAGE_NOT_SENT)
+        this.retryableError.set(forbidden ? null : MESSAGE_NOT_SENT)
         return
       }
       this.editDraft(caseId, (draft) => withoutSent(content, draft))
@@ -2891,8 +2923,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     return this.exclusively(async () => {
       try {
         const withdrawn = await this.steering.withdraw(caseId, message)
-        // Without a run nobody holds it any more (the server restarted): the text is given back all the same.
-        if (!withdrawn && (this.caseId !== caseId || this.isRunningPerLog())) return
+        // Neither read nor held by a run (the server restarted): the text is given back all the same.
+        const read = this.events().some((event) => event.id === message.id)
+        if (!withdrawn && (this.caseId !== caseId || this.isRunningPerLog() || read)) return
       } catch (err) {
         console.error('[CaseChat] Failed to take a message back', err)
         if (this.caseId === caseId) this.sendError.set('The message could not be taken back. Try again.')
@@ -2912,10 +2945,11 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /** Once the run is over, sends what is to be sent as one message and puts the rest back in the composer. */
   private settleSteering(events: CaseEvent[]): void {
-    const { toSend, toReturn } = this.steering.settle(events)
+    const { toSend, toReturn, resume } = this.steering.settle(events)
     const caseId = this.caseId
     if (toSend.length === 0 || this.isRunning() || this.submitting || this.roomChat()) {
       this.returnToComposer(caseId, [...toReturn, ...toSend])
+      if (resume) this.continueAfterLimit()
       return
     }
     this.returnToComposer(caseId, toReturn)
@@ -2927,6 +2961,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   private returnToComposer(caseId: string, messages: SteeringMessage[]): void {
     if (messages.length === 0) return
+    if (this.caseId === caseId) this.steeringReturned.set(true)
     this.steering.remove(caseId, messages)
     this.editDraft(caseId, (draft) => beforeDraft(textOf(messages), draft))
   }
@@ -3003,24 +3038,34 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * Ties the answer of an agent to the selection request it belongs to, from the event stream: the USER message
-   * that carries the request marker starts the wait, and the FIRST agent message after it settles the request (the
-   * agent hand-offs and delegation details that follow are not looked at). An error, or a case that is killed,
+   * that carries the request marker starts the wait, and the first agent message with a proposal settles it, else
+   * the last agent message when that agent finishes (the agent may write before, when the user writes to it at work;
+   * the hand-offs and delegation details that follow are not looked at). An error, or a case that is killed,
    * fails it. A marker unknown to the service (replayed history after a page reload) is ignored.
    */
   private trackSelectionRequest(event: CaseEvent): void {
+    const id = this.awaitedSelectionRequest
     if (event.type === 'MessageEvent') {
       const message = event as CaseMessageEvent
       const text = this.extractText(message)
       if (message.actor.role === 'USER') {
-        const id = /\[selection-request:([\w-]+)\]/.exec(text)?.[1]
-        if (id && this.selectionRequests.get(id)?.status === 'waiting') this.awaitedSelectionRequest = id
-      } else if (message.actor.role === 'AGENT' && this.awaitedSelectionRequest) {
-        const id = this.awaitedSelectionRequest
-        this.awaitedSelectionRequest = null
+        const marked = /\[selection-request:([\w-]+)\]/.exec(text)?.[1]
+        if (marked && this.selectionRequests.get(marked)?.status === 'waiting') {
+          this.awaitedSelectionRequest = marked
+          this.awaitedSelectionAnswer = null
+        }
+      } else if (message.actor.role === 'AGENT' && id) {
         const { explanation, proposal } = parseProposal(text)
-        if (proposal !== null) this.selectionRequests.propose(id, proposal, explanation)
-        else this.selectionRequests.answer(id, text.trim())
+        if (proposal === null) {
+          this.awaitedSelectionAnswer = text.trim()
+          return
+        }
+        this.awaitedSelectionRequest = null
+        this.selectionRequests.propose(id, proposal, explanation)
       }
+    } else if (event.type === 'AgentFinishedEvent' && id && this.awaitedSelectionAnswer !== null) {
+      this.awaitedSelectionRequest = null
+      this.selectionRequests.answer(id, this.awaitedSelectionAnswer)
     } else if (event.type === 'ErrorEvent') {
       this.failSelectionRequests((event as ErrorEvent).message || 'The agent failed')
     } else if (event.type === 'CaseStatusEvent') {
@@ -3036,6 +3081,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   private postMessage(content: string, resumeAgent = false, annotations: DraftAnnotation[] = []): Promise<boolean> {
+    this.refusedText.set('')
     this.sendError.set('')
     this.retryableError.set(null)
     // A guest only talks to the people of the case: always a team message, an @agent stays plain text.
@@ -3092,7 +3138,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       this.activeEditId() === null &&
       this.pendingRerun() === null &&
       isAuthorOf(message.actor, this.currentUserId()) &&
-      !this.isTeamMessage(message) &&
+      !this.hasTeamLook(message) &&
       !this.isHandoffMessage(message)
     )
   }
@@ -3235,7 +3281,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     return (
       message.actor.role === 'USER' &&
       !this.isTeammate(message.actor) &&
-      !this.isTeamMessage(message) &&
+      !this.hasTeamLook(message) &&
       !this.isHandoffMessage(message) &&
       this.canRewind()
     )

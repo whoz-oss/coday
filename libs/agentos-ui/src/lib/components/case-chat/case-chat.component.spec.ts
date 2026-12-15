@@ -4046,10 +4046,22 @@ describe('CaseChatComponent — submit with attachments', () => {
         )
       })
 
-      it('moves it to answered, with the text, when the agent gives no proposal block', () => {
+      it('moves it to answered, with the last text, when the agent finishes with no proposal block', () => {
         emit('MessageEvent', message('m-1', 'USER', postedMarker()))
-        emit('MessageEvent', message('m-2', 'AGENT', 'Nothing to change here.'))
+        emit('MessageEvent', message('m-2', 'AGENT', 'Let me read it.'))
+        emit('MessageEvent', message('m-3', 'AGENT', 'Nothing to change here.'))
+        expect(current().status).toBe('waiting')
+
+        emit('AgentFinishedEvent', { id: 'f-1', caseId: 'c-1', metadata, timestamp: '', agentName: 'Writer' })
+
         expect(current()).toEqual(expect.objectContaining({ status: 'answered', answer: 'Nothing to change here.' }))
+      })
+
+      it('takes the proposal of a later message, as when the user wrote to the agent at work', () => {
+        emit('MessageEvent', message('m-1', 'USER', postedMarker()))
+        emit('MessageEvent', message('m-2', 'AGENT', 'Let me read it.'))
+        emit('MessageEvent', message('m-3', 'AGENT', '```proposal\nshort\n```'))
+        expect(current()).toEqual(expect.objectContaining({ status: 'proposed', proposal: 'short' }))
       })
 
       it('only settles it with the first agent message, not the hand-offs that follow', () => {
@@ -6800,6 +6812,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
       userState.currentUser.set({ id: 'u-1' } as User)
       const ref = makeComponent()
+      shareCase(ref, 2)
       const from = (id: string, role: ActorRoleEnum, startsAgentTurn?: boolean) =>
         ({
           id: 'm',

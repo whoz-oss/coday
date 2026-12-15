@@ -177,7 +177,7 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
             ? { ...message('USER', 'read'), id: value }
             : kind === 'agent'
               ? message('AGENT', value)
-              : { type: kind, chunk: 'working', question: '?', message: 'failed' }
+              : { type: kind, chunk: 'working', question: '?', message: 'failed', agentName: 'Writer' }
       const data = JSON.stringify({ id: `e-${++ids}`, caseId: 'c-1', timestamp: '2026-01-01T00:00:00Z', ...fields })
       source.dispatchEvent(new MessageEvent('case-event', { data }))
     }
@@ -295,9 +295,23 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
       expect(waiting()).toEqual(['hello'])
     })
 
+    it("says why without Retry when the run is not the user's (403)", async () => {
+      api.sendSteeringMessageCaseSteering.mockReturnValueOnce(refusal(403))
+      await open('status:RUNNING')
+
+      await write('hello')
+
+      expect(textarea().value).toBe('hello')
+      expect(root().querySelector('[role="alert"]')?.textContent).toContain(
+        'Only the person who started this run can write to it.'
+      )
+      expect(root().querySelector('.composer-status__retry')).toBeNull()
+    })
+
     it.each<[string, string, () => void]>([
       ['a /command', '/fix the tests', () => undefined],
       ['an addressed agent', '@Other do it', () => fixture.componentInstance['selectedTeamAgent'].set('Other')],
+      ['another agent named by hand', '@Other do it', () => undefined],
       [
         'a comment on a passage',
         'and this',
@@ -316,6 +330,14 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
       expect(http.post).not.toHaveBeenCalled()
       expect(textarea().value).toBe(text)
       expect(button('Send')!.disabled).toBe(true)
+    })
+
+    it('hands the agent at work a message that names it', async () => {
+      await open('status:RUNNING', 'AgentSelectedEvent')
+
+      await write('@Writer and the title')
+
+      expect(waiting()).toEqual(['@Writer and the title'])
     })
 
     it('takes a path for text, and /btw for a side question', async () => {
@@ -346,8 +368,9 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
   it('replaces the waiting message with the real one, which looks like the other messages of the user', async () => {
     await open('status:RUNNING', 'TextChunkEvent')
     await write('change of plan')
+    const id = `s-${ids}`
 
-    await tell('agent:working', `user:s-${ids}`)
+    await tell('agent:working', `user:${id}`)
 
     expect(waiting()).toEqual([])
     // The streamed text is stored: it shows once.
@@ -356,6 +379,10 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
     expect(root().querySelector('.case-chat__turn--team')).toBeNull()
     await tell('status:IDLE')
     expect(textarea().value).toBe('')
+    // Like the others, it can be edited, re-run and rewound to.
+    const read = fixture.componentInstance['events']().find((event) => event.id === id) as never
+    expect(fixture.componentInstance['canEditMessage'](read)).toBe(true)
+    expect(fixture.componentInstance['canRewindMessage'](read)).toBe(true)
   })
 
   it('leaves nothing waiting when the event comes before the answer of the request', async () => {
@@ -368,6 +395,26 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
 
     expect(waiting()).toEqual([])
     expect(textarea().value).toBe('')
+  })
+
+  it('tells screen readers what waits, and what comes back to the composer', async () => {
+    const announced = () =>
+      Array.from(root().querySelectorAll('.case-chat__sr-only[aria-live]'))
+        .map((region) => region.textContent?.trim())
+        .filter(Boolean)
+        .join(' ')
+    const back = 'The agent did not take your message: it is in the composer.'
+    api.sendSteeringMessageCaseSteering.mockReturnValueOnce(refusal(409))
+    await open('status:RUNNING')
+
+    await write('one')
+    expect(announced()).toBe(back)
+
+    await write('two')
+    expect(announced()).toBe('1 message waiting for the agent')
+
+    await tell('ErrorEvent', 'status:ERROR')
+    expect(announced()).toBe(back)
   })
 
   describe('taking a message back', () => {
@@ -396,6 +443,20 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
       expect(waiting()).toEqual(['first'])
       expect(textarea().value).toBe('')
       expect(root().querySelector('[role="alert"]') !== null).toBe(says)
+    })
+
+    it('leaves alone a message the agent read meanwhile, also once the run is over', async () => {
+      await open('status:RUNNING')
+      await write('first')
+      const id = `s-${ids}`
+      const request = held(api.takeBackSteeringMessageCaseSteering)
+      await click('Take back and edit')
+      await tell(`user:${id}`, 'agent:ok', 'AgentFinishedEvent', 'status:IDLE')
+
+      await request.answer(refusal(409))
+
+      expect(waiting()).toEqual([])
+      expect(textarea().value).toBe('')
     })
 
     it('puts it in the draft of its case when the chat moved on meanwhile', async () => {
@@ -468,28 +529,47 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
     })
   })
 
-  describe('when the run takes no message (409)', () => {
-    beforeEach(() => api.sendSteeringMessageCaseSteering.mockReturnValue(refusal(409)))
-
-    it('keeps it waiting like the others, then sends all as one message once the run has ended well', async () => {
+  describe('when no turn runs any more (409)', () => {
+    it('keeps the text in the composer, and never sends it on its own', async () => {
+      api.sendSteeringMessageCaseSteering.mockReturnValueOnce(refusal(409))
       await open('status:RUNNING')
-      await write('one', 'two')
-      expect(waiting()).toEqual(['one', 'two'])
-      expect(root().querySelector('[role="alert"]')).toBeNull()
-      type('draft')
 
-      await tell('AgentFinishedEvent')
-      expect(plainPosts()).toEqual([])
-      await tell('status:IDLE')
-      await tell('status:RUNNING', 'status:IDLE')
+      await write('make it red')
+      await tell('AgentFinishedEvent', 'status:IDLE')
 
-      expect(plainPosts()).toEqual(['/api/cases/c-1/messages one\n\ntwo'])
       expect(waiting()).toEqual([])
-      expect(textarea().value).toBe('draft')
-      expect(localStorage.getItem('agentos.composer-draft.c-1')).toBe('draft')
+      expect(textarea().value).toBe('make it red')
+      expect(plainPosts()).toEqual([])
     })
 
-    it('sends it at once when the run was just ending', async () => {
+    it('says that Enter sends it as a new message, which it does once the case is idle', async () => {
+      const status = () => root().querySelector('agentos-composer-status')?.textContent ?? ''
+      api.sendSteeringMessageCaseSteering.mockReturnValueOnce(refusal(409))
+      await open('status:RUNNING')
+      await write('make it red')
+      expect(status()).toContain('The agent has just finished: press Enter to send this as a new message.')
+      expect(root().querySelector('.composer-status__retry')).toBeNull()
+
+      await write('make it red')
+      await tell('status:IDLE')
+      await write('make it red')
+
+      expect(api.sendSteeringMessageCaseSteering).toHaveBeenCalledTimes(1)
+      expect(plainPosts()).toEqual(['/api/cases/c-1/messages make it red'])
+      expect(status()).not.toContain('The agent has just finished')
+    })
+
+    it('stops saying it once the text is edited', async () => {
+      api.sendSteeringMessageCaseSteering.mockReturnValueOnce(refusal(409))
+      await open('status:RUNNING')
+      await write('make it red')
+
+      type('make it blue')
+
+      expect(root().querySelector('agentos-composer-status')?.textContent ?? '').not.toContain('just finished')
+    })
+
+    it('keeps it when the run ended while it was on its way', async () => {
       await open('status:RUNNING')
       const request = held(api.sendSteeringMessageCaseSteering)
       await write('late')
@@ -497,64 +577,24 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
 
       await request.answer(refusal(409))
 
-      expect(plainPosts()).toEqual(['/api/cases/c-1/messages late'])
+      expect(textarea().value).toBe('late')
+      expect(plainPosts()).toEqual([])
+    })
+
+    it('lets nothing written later reach the agent before it', async () => {
+      api.sendSteeringMessageCaseSteering.mockReturnValueOnce(refusal(409))
+      await open('status:RUNNING')
+      await write('make it red')
+
+      await write('make it red, no, blue')
+      await tell(`user:s-${ids}`, 'agent:done in blue', 'AgentFinishedEvent', 'status:IDLE')
+
+      expect(api.sendSteeringMessageCaseSteering.mock.calls.map(([, body]) => body.content)).toEqual([
+        'make it red',
+        'make it red, no, blue',
+      ])
+      expect(plainPosts()).toEqual([])
       expect(textarea().value).toBe('')
-    })
-
-    it.each<[string, () => Promise<void>, string[]]>([
-      ['Stop', () => click('Interrupt'), ['status:IDLE']],
-      ['an error', settle, ['ErrorEvent', 'status:IDLE']],
-      ['a killed case', settle, ['status:KILLED']],
-      ['a question', settle, ['QuestionEvent', 'status:IDLE']],
-      ['a reload', () => (fixture.destroy(), open('status:CREATED')), []],
-      ['another case shown meanwhile', async () => (await goTo('c-2'), await goTo('c-1')), []],
-    ])('puts it back in the composer instead after %s', async (_, before, end) => {
-      await open('status:RUNNING')
-      const start = `e-${ids}`
-      await write('one')
-      await before()
-      if (end.length === 0) await replayedEnd(start)
-      await tell(...end)
-
-      expect(plainPosts()).toEqual([])
-      expect(waiting()).toEqual([])
-      expect(textarea().value).toBe('one')
-    })
-
-    it('does not send what Stop overtook on its way', async () => {
-      await open('status:RUNNING')
-      const request = held(api.sendSteeringMessageCaseSteering)
-      await write('one')
-      await click('Interrupt')
-      await request.answer(refusal(409))
-
-      await tell('status:IDLE')
-
-      expect(plainPosts()).toEqual([])
-      expect(textarea().value).toBe('one')
-    })
-
-    it('is taken back without asking the server', async () => {
-      await open('status:RUNNING')
-      await write('one')
-
-      await click('Take back and edit')
-
-      expect(api.takeBackSteeringMessageCaseSteering).not.toHaveBeenCalled()
-      expect(textarea().value).toBe('one')
-      await tell('status:IDLE')
-      expect(plainPosts()).toEqual([])
-    })
-
-    it('puts it back in the composer when the send at the end of the run fails', async () => {
-      await open('status:RUNNING')
-      await write('one')
-      http.post.mockReturnValueOnce(refusal(500))
-
-      await tell('status:IDLE')
-
-      expect(textarea().value).toBe('one')
-      expect(waiting()).toEqual([])
     })
   })
 
@@ -572,6 +612,54 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
     expect(textarea().value).toBe('')
   })
 
+  it('"Interrupt and send now" has the agent answer a message it read just before it stopped', async () => {
+    await open('status:RUNNING')
+    await write('do it now')
+    const id = `s-${ids}`
+    await click('Interrupt and send now')
+
+    await tell(`user:${id}`, 'AgentFinishedEvent', 'status:IDLE')
+
+    expect(plainPosts()).toEqual(['/api/cases/c-1/messages Continue'])
+    expect(textarea().value).toBe('')
+  })
+
+  describe('"Interrupt and send now" when the run does not end well', () => {
+    it.each<[string, () => Promise<void>, string[]]>([
+      ['Stop', () => click('Interrupt'), ['status:IDLE']],
+      ['an error', settle, ['ErrorEvent', 'status:IDLE']],
+      ['a killed case', settle, ['status:KILLED']],
+      ['a question', settle, ['QuestionEvent', 'status:IDLE']],
+      ['a failure', settle, ['WarnEvent', 'AgentFinishedEvent', 'status:IDLE']],
+      ['a reload', () => (fixture.destroy(), open('status:CREATED')), []],
+      ['another case shown meanwhile', async () => (await goTo('c-2'), await goTo('c-1')), []],
+    ])('puts the text back in the composer instead after %s', async (_, before, end) => {
+      await open('status:RUNNING')
+      const start = `e-${ids}`
+      await write('one')
+      await click('Interrupt and send now')
+      await before()
+      if (end.length === 0) await replayedEnd(start)
+      await tell(...end)
+
+      expect(plainPosts()).toEqual([])
+      expect(waiting()).toEqual([])
+      expect(textarea().value).toBe('one')
+    })
+
+    it('puts it back in the composer when the send fails', async () => {
+      await open('status:RUNNING')
+      await write('one')
+      await click('Interrupt and send now')
+      http.post.mockReturnValueOnce(refusal(500))
+
+      await tell('status:IDLE')
+
+      expect(textarea().value).toBe('one')
+      expect(waiting()).toEqual([])
+    })
+  })
+
   describe('when the page is reloaded or another case shown', () => {
     it('shows the message again, and follows the end of its own run, not of an earlier one', async () => {
       await open('status:RUNNING')
@@ -586,6 +674,17 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
       await replayedEnd(start)
       expect(waiting()).toEqual([])
       expect(textarea().value).toBe('keep me')
+    })
+
+    it('forgets a message that another tab took back', async () => {
+      await open('status:RUNNING')
+      await write('one')
+
+      window.dispatchEvent(new StorageEvent('storage', { key: `agentos.steering.c-1.s-${ids}`, newValue: null }))
+      await tell('status:IDLE')
+
+      expect(waiting()).toEqual([])
+      expect(textarea().value).toBe('')
     })
 
     it('keeps the messages of two cases apart, also when the answer comes after the switch', async () => {
@@ -616,22 +715,6 @@ describe('CaseChatComponent — writing to the agent while it works (rendered)',
 
       expect(waiting()).toEqual(['cheaper please'])
       expect(http.post).not.toHaveBeenCalled()
-    })
-
-    it('puts a message the run did not take back in the composer when the card stops the run', async () => {
-      api.sendSteeringMessageCaseSteering.mockReturnValue(refusal(409))
-      await open('status:RUNNING')
-      paused.set(true)
-      await settle()
-      await write('one')
-
-      root().querySelector('agentos-cost-pause-card')!.dispatchEvent(new Event('stopRequested'))
-      await tell('status:IDLE')
-
-      expect(plainPosts()).toEqual([])
-      paused.set(false)
-      await settle()
-      expect(textarea().value).toBe('one')
     })
   })
 

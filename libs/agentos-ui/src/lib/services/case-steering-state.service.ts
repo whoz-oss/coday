@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http'
-import { inject, Injectable, signal } from '@angular/core'
+import { DestroyRef, inject, Injectable, signal } from '@angular/core'
 import { CaseEvent, CaseSteeringControllerService } from '@whoz-oss/agentos-api-client'
 import { firstValueFrom } from 'rxjs'
 import { runningAfter } from '../components/case-chat/case-chat.utils'
@@ -9,15 +9,13 @@ export const STEERING_KEY_PREFIX = 'agentos.steering.'
 
 /** A message written to the agent while it works, that the agent has not read yet. */
 export interface SteeringMessage {
-  /** The id its message event will have in the case, or a local one when it is [held]. */
+  /** The id its message event will have in the case. */
   id: string
   text: string
   /** When it was sent, ISO. */
   sentAt: string
   /** Id of the last status event of the case when it was sent: the run it was written to ends after this event. */
   after: string | null
-  /** The run did not take it (409): the server does not know it. */
-  held: boolean
 }
 
 /** [text] in front of what is being typed, apart from it by a blank line. */
@@ -49,7 +47,7 @@ function endedWell(run: CaseEvent[]): boolean {
   return (
     last?.type === 'CaseStatusEvent' &&
     last.status === 'IDLE' &&
-    !run.some((event) => ['ErrorEvent', 'QuestionEvent', 'PendingConfirmationEvent'].includes(event.type))
+    !run.some((event) => ['ErrorEvent', 'WarnEvent', 'QuestionEvent', 'PendingConfirmationEvent'].includes(event.type))
   )
 }
 
@@ -74,8 +72,20 @@ export class CaseSteeringStateService {
    * back to the composer instead, so that none is sent twice or long after it was written.
    */
   private readonly toSend = new Set<string>()
-  /** Changes with every decision on what to send at the end of the run: a send in flight obeys the latest. */
-  private decision = 0
+  /** A message to send now that the agent read just before it was stopped: it is to go on once the run is over. */
+  private readBeforeStop: SteeringMessage | null = null
+
+  constructor() {
+    // Read, taken back or given back in another tab: it no longer waits here.
+    const forget = (event: StorageEvent) => {
+      if (event.newValue !== null || !event.key?.startsWith(STEERING_KEY_PREFIX)) return
+      this.messages.update((messages) =>
+        messages.filter((message) => event.key !== `${STEERING_KEY_PREFIX}${this.caseId}.${message.id}`)
+      )
+    }
+    window.addEventListener('storage', forget)
+    inject(DestroyRef).onDestroy(() => window.removeEventListener('storage', forget))
+  }
 
   bind(caseId: string): void {
     this.caseId = caseId
@@ -83,11 +93,10 @@ export class CaseSteeringStateService {
     this.messages.set(this.load(caseId))
   }
 
-  /** Sends [text] to the agent at work; a run that takes no message (409) leaves it here, to be sent at its end. */
-  async send(caseId: string, text: string, events: CaseEvent[]): Promise<void> {
+  /** Sends [text] to the agent at work. False when no turn runs any more (409): the server did not take it. */
+  async send(caseId: string, text: string, events: CaseEvent[]): Promise<boolean> {
     const after = events.findLast((event) => event.type === 'CaseStatusEvent')?.id ?? null
     const sentAt = new Date().toISOString()
-    const decision = this.decision
     const id = await firstValueFrom(this.api.sendSteeringMessageCaseSteering(caseId, { content: text })).then(
       (message) => message.id,
       (err: unknown) => {
@@ -95,20 +104,19 @@ export class CaseSteeringStateService {
         throw err
       }
     )
-    const message = { id: id ?? `held-${sentAt}`, text, sentAt, after, held: id === null }
+    if (id === null) return false
+    const message = { id, text, sentAt, after }
     try {
       localStorage.setItem(`${STEERING_KEY_PREFIX}${caseId}.${message.id}`, JSON.stringify(message))
     } catch {
       // localStorage may be unavailable (e.g. private mode): the message then lives only in the chat.
     }
-    if (caseId !== this.caseId) return
-    if (message.held && decision === this.decision) this.toSend.add(message.id)
-    this.messages.update((messages) => [...messages, message])
+    if (caseId === this.caseId) this.messages.update((messages) => [...messages, message])
+    return true
   }
 
   /** Takes [message] back from the server. False when the agent has it already (409). */
   async withdraw(caseId: string, message: SteeringMessage): Promise<boolean> {
-    if (message.held) return true
     return firstValueFrom(this.api.takeBackSteeringMessageCaseSteering(caseId, message.id)).then(
       () => true,
       (err: unknown) => {
@@ -130,25 +138,29 @@ export class CaseSteeringStateService {
 
   /** Everything that waits is to be sent when the run ends ([send] true), or nothing: it goes back to the composer. */
   atRunEnd(send: boolean): void {
-    this.decision++
     this.toSend.clear()
+    this.readBeforeStop = null
     if (send) this.messages().forEach((message) => this.toSend.add(message.id))
   }
 
   /**
    * Drops the messages that [events] say the agent has read, and gives the ones whose run ended without it: those to
-   * send now, and those to put back in the composer. They stay in the list until [remove].
+   * send now, and those to put back in the composer. They stay in the list until [remove]. [resume] tells that the
+   * agent read a message to send now and was stopped before it could answer.
    */
-  settle(events: CaseEvent[]): { toSend: SteeringMessage[]; toReturn: SteeringMessage[] } {
+  settle(events: CaseEvent[]): { toSend: SteeringMessage[]; toReturn: SteeringMessage[]; resume: boolean } {
     const read = this.messages().filter((message) => events.some((event) => event.id === message.id))
     if (read.length > 0) this.remove(this.caseId, read)
+    this.readBeforeStop = read.find((message) => this.toSend.has(message.id)) ?? this.readBeforeStop
     const toSend: SteeringMessage[] = []
     const toReturn: SteeringMessage[] = []
     for (const message of this.messages()) {
       const run = endedRun(events, message.after)
       if (run) (this.toSend.has(message.id) && endedWell(run) ? toSend : toReturn).push(message)
     }
-    return { toSend, toReturn }
+    const stopped = this.readBeforeStop && endedRun(events, this.readBeforeStop.after)
+    if (stopped) this.readBeforeStop = null
+    return { toSend, toReturn, resume: !!stopped && endedWell(stopped) }
   }
 
   private load(caseId: string): SteeringMessage[] {

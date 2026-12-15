@@ -178,6 +178,7 @@
     </header>
     <!-- Announces the result of "Copy case ID" to assistive technologies. -->
     <span class="case-chat__sr-only" role="status" aria-live="polite">{{ copyAnnouncement() }}</span>
+    <span class="case-chat__sr-only" role="status" aria-live="polite">{{ steeringAnnouncement() }}</span>
     @if (caseId && showUsage()) {
       <agentos-case-usage [context]="contextUsage()" />
     }
@@ -758,7 +759,7 @@
         @if (runCostPaused()) {
           <!-- A run stopped at its cost threshold asks its decision here, like a question to the user. A message can
                still be written to the agent meanwhile: it does not make the run go on. -->
-          <agentos-cost-pause-card (stopRequested)="steering.atRunEnd(false)" />
+          <agentos-cost-pause-card />
         }
         @if (!runCostPaused() || isRunning()) {
           @if (autocomplete.atSuggestions().length > 0 || autocomplete.memberSuggestions().length > 0) {
