@@ -2,11 +2,16 @@ package io.whozoss.factory.settings
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.ci.GitHubChecksClient
 import io.whozoss.factory.ci.GitHubChecksProperties
 import io.whozoss.factory.error.FactoryException
 import io.whozoss.factory.persistence.TenantScope
+import io.whozoss.factory.proxy.AgentOsProxyClient
+import io.whozoss.factory.proxy.AgentOsUnavailableException
 import io.whozoss.factory.workstream.WorkstreamService
 import io.whozoss.factory.workstream.web.CreateWorkstreamRequest
 import java.net.InetSocketAddress
@@ -37,8 +42,16 @@ class GitHubKeyServiceIntegrationTest : Neo4jDomainIntegrationTest() {
     private val cipherKey = "a-strong-key-for-tests"
     private val cipherSalt = "0123456789abcdef"
 
+    /** Namespaces AgentOS lets the caller read; every other id answers 404 (null), like AgentOS does. */
+    private val readableNamespaces = mutableSetOf<String>()
+    private val agentOs = mockk<AgentOsProxyClient>()
+
     @BeforeEach
     fun start() {
+        every { agentOs.fetchNamespace(any(), any()) } answers {
+            val namespaceId = firstArg<String>()
+            if (namespaceId in readableNamespaces) mapOf("id" to namespaceId, "name" to "Name of $namespaceId") else null
+        }
         github = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         github.createContext("/") { exchange ->
             val body = if (exchange.requestURI.path == "/user") {
@@ -60,7 +73,7 @@ class GitHubKeyServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         val properties = GitHubChecksProperties(apiBaseUrl = "http://127.0.0.1:${github.address.port}", requestTimeoutMs = 3_000)
         return GitHubKeyService(
             GitHubKeyStore(neo4jClient, SecretCipher(cipherKey, cipherSalt)),
-            GitHubChecksClient(properties), workstreams, transactionManager,
+            GitHubChecksClient(properties), workstreams, transactionManager, agentOs,
         )
     }
 
@@ -76,6 +89,16 @@ class GitHubKeyServiceIntegrationTest : Neo4jDomainIntegrationTest() {
             .bindAll(mapOf("org" to ORGANIZATION_ID, "ws" to workstreamId)).fetch().one().get()["n"] as Long
 
     private fun failure(block: () -> Unit): FactoryException = catchThrowable { block() } as FactoryException
+
+    /** A fresh namespace id that AgentOS lets the caller read but that has never had a workstream. */
+    private fun readableNamespace(): String = UUID.randomUUID().toString().also { readableNamespaces += it }
+
+    private fun count(label: String): Long =
+        neo4jClient.query("MATCH (n:$label) RETURN count(n) AS n").fetch().one().get()["n"] as Long
+
+    private fun workstreamsOfNamespace(namespaceId: String, organizationId: String = ORGANIZATION_ID): List<String> =
+        neo4jClient.query("MATCH (w:Workstream {organizationId: \$org, namespaceId: \$ns}) RETURN w.workstreamId AS id")
+            .bindAll(mapOf("org" to organizationId, "ns" to namespaceId)).fetch().all().map { it["id"] as String }
 
     private val org = ORGANIZATION_ID
 
@@ -286,5 +309,190 @@ class GitHubKeyServiceIntegrationTest : Neo4jDomainIntegrationTest() {
         // A token sealed by another server key cannot be tested.
         userStatus = 200
         assertThat(service("another-key").test(org, key.keyId).status).isEqualTo("invalid")
+    }
+
+    @Test
+    fun `reading the overview initializes no workstream and starts no run for an accessible namespace without workstream`() {
+        readableNamespace()
+        val service = service()
+        service.create(org, "A", "tok-a", "alice")
+        val workstreamsBefore = count("Workstream")
+        val instancesBefore = count("WorkflowInstance")
+
+        service.overview(org)
+        service.overview(org)
+
+        assertThat(count("Workstream")).isEqualTo(workstreamsBefore)
+        assertThat(count("WorkflowInstance")).isEqualTo(instancesBefore)
+        verify(exactly = 0) { agentOs.fetchNamespace(any(), any()) }
+    }
+
+    @Test
+    fun `assigning a namespace without workstream initializes its workstream and the key without any run`() {
+        val namespace = readableNamespace()
+        val service = service()
+        val a = service.create(org, "A", "tok-a", "alice")
+
+        val result = service.assign(org, a.keyId, emptyList(), false, "alice", listOf(namespace.uppercase()))
+
+        val initialized = workstreamsOfNamespace(namespace).single()
+        assertThat(initialized).isEqualTo("namespace-$namespace")
+        assertThat(result.key.workstreamIds).containsExactly(initialized)
+        val row = result.workstreams.single { it.workstreamId == initialized }
+        assertThat(row.status).isEqualTo("active")
+        assertThat(row.namespaceId).isEqualTo(namespace)
+        assertThat(row.githubKeyId).isEqualTo(a.keyId)
+        assertThat(count("WorkflowInstance")).isZero()
+        assertThat(assignmentNodes(initialized)).isEqualTo(1)
+        // The caller identity is the one AgentOS authorizes.
+        verify { agentOs.fetchNamespace(namespace, "alice") }
+
+        // Saving the same destination again is idempotent.
+        service.assign(org, a.keyId, emptyList(), false, "alice", listOf(namespace))
+        assertThat(workstreamsOfNamespace(namespace)).containsExactly(initialized)
+        assertThat(assignmentNodes(initialized)).isEqualTo(1)
+    }
+
+    @Test
+    fun `a namespace that already has a workstream resolves to it and leaves its identity, status and settings untouched`() {
+        val namespace = readableNamespace()
+        workstreams.create(
+            TenantScope(org, "custom-ws"),
+            CreateWorkstreamRequest(
+                slug = "custom-ws", name = "Custom name", status = "paused", namespaceId = namespace,
+                allowedWorkflowTypes = listOf("ticket-delivery"), governancePolicyRef = "policy-1",
+            ),
+        )
+        val before = workstreams.listByOrganization(org).single { it["workstreamId"] == "custom-ws" }
+        val service = service()
+        val a = service.create(org, "A", "tok-a", "alice")
+
+        val result = service.assign(org, a.keyId, emptyList(), false, "alice", listOf(namespace))
+
+        assertThat(result.key.workstreamIds).containsExactly("custom-ws")
+        assertThat(workstreamsOfNamespace(namespace)).containsExactly("custom-ws")
+        assertThat(workstreams.listByOrganization(org).single { it["workstreamId"] == "custom-ws" }).isEqualTo(before)
+        assertThat(result.workstreams.single().status).isEqualTo("paused")
+    }
+
+    @Test
+    fun `an unknown or unauthorized namespace is a 404 and nothing is written, even next to a valid one`() {
+        val allowed = readableNamespace()
+        val refused = UUID.randomUUID().toString()
+        workstream("ws1")
+        val service = service()
+        val a = service.create(org, "A", "tok-a", "alice")
+        service.assign(org, a.keyId, listOf("ws1"), false, "alice")
+        val workstreamsBefore = count("Workstream")
+
+        val error = failure { service.assign(org, a.keyId, emptyList(), false, "alice", listOf(allowed, refused)) }
+
+        assertThat(error.statusCode).isEqualTo(404)
+        assertThat(error.errorCode).isEqualTo("NAMESPACE_NOT_FOUND")
+        assertThat((error.details as Map<*, *>)["namespaceIds"]).isEqualTo(listOf(refused))
+        assertThat(count("Workstream")).isEqualTo(workstreamsBefore)
+        assertThat(workstreamsOfNamespace(allowed)).isEmpty()
+        assertThat(service.overview(org).keys.single().workstreamIds).containsExactly("ws1")
+        assertThat(assignmentNodes("ws1")).isEqualTo(1)
+    }
+
+    @Test
+    fun `a namespace id that is not a UUID is a 400 and nothing is written`() {
+        val allowed = readableNamespace()
+        val service = service()
+        val a = service.create(org, "A", "tok-a", "alice")
+        val workstreamsBefore = count("Workstream")
+
+        val error = failure { service.assign(org, a.keyId, emptyList(), false, "alice", listOf(allowed, "not-a-uuid")) }
+
+        assertThat(error.statusCode).isEqualTo(400)
+        assertThat(error.errorCode).isEqualTo("INVALID_WORKSTREAM_NAMESPACE")
+        assertThat(count("Workstream")).isEqualTo(workstreamsBefore)
+        assertThat(service.overview(org).keys.single().workstreamIds).isEmpty()
+    }
+
+    @Test
+    fun `an unreachable AgentOS is a 502 and nothing is written`() {
+        val namespace = readableNamespace()
+        every { agentOs.fetchNamespace(any(), any()) } throws AgentOsUnavailableException("AgentOS is down")
+        val service = service()
+        val a = service.create(org, "A", "tok-a", "alice")
+
+        val error = failure { service.assign(org, a.keyId, emptyList(), false, "alice", listOf(namespace)) }
+
+        assertThat(error.statusCode).isEqualTo(502)
+        assertThat(error.errorCode).isEqualTo("AGENTOS_UNAVAILABLE")
+        assertThat(count("Workstream")).isZero()
+        assertThat(service.overview(org).keys.single().workstreamIds).isEmpty()
+    }
+
+    @Test
+    fun `a namespace whose workstream holds another key needs an explicit transfer that carries the namespace id`() {
+        val namespace = readableNamespace()
+        val service = service()
+        val a = service.create(org, "A", "tok-a", "alice")
+        val b = service.create(org, "B", "tok-b", "alice")
+        val held = service.assign(org, a.keyId, emptyList(), false, "alice", listOf(namespace)).key.workstreamIds.single()
+
+        val refused = failure { service.assign(org, b.keyId, emptyList(), false, "alice", listOf(namespace)) }
+
+        assertThat(refused.statusCode).isEqualTo(409)
+        assertThat(refused.errorCode).isEqualTo("GITHUB_KEY_TRANSFER_REQUIRED")
+        val conflict = ((refused.details as Map<*, *>)["conflicts"] as List<*>).single() as Map<*, *>
+        assertThat(conflict["workstreamId"]).isEqualTo(held)
+        assertThat(conflict["namespaceId"]).isEqualTo(namespace)
+        assertThat(conflict["currentKeyName"]).isEqualTo("A")
+        assertThat(service.overview(org).workstreams.single().githubKeyId).isEqualTo(a.keyId)
+
+        val moved = service.assign(org, b.keyId, emptyList(), true, "alice", listOf(namespace))
+
+        assertThat(moved.transferredWorkstreamIds).containsExactly(held)
+        assertThat(service.overview(org).workstreams.single().githubKeyId).isEqualTo(b.keyId)
+        assertThat(assignmentNodes(held)).isEqualTo(1)
+    }
+
+    @Test
+    fun `concurrent assignments of one fresh namespace converge to one workstream and one assignment`() {
+        val namespace = readableNamespace()
+        val service = service()
+        val a = service.create(org, "A", "tok-a", "alice")
+        val b = service.create(org, "B", "tok-b", "alice")
+        val threads = 8
+        val pool = Executors.newFixedThreadPool(threads)
+        val ready = CountDownLatch(threads)
+        val go = CountDownLatch(1)
+        val futures = (0 until threads).map { index ->
+            pool.submit {
+                ready.countDown()
+                go.await()
+                service.assign(org, if (index % 2 == 0) a.keyId else b.keyId, emptyList(), true, "alice", listOf(namespace))
+            }
+        }
+        ready.await()
+        go.countDown()
+        futures.forEach { it.get(60, TimeUnit.SECONDS) }
+        pool.shutdown()
+
+        val initialized = workstreamsOfNamespace(namespace).single()
+        assertThat(assignmentNodes(initialized)).isEqualTo(1)
+        assertThat(service.overview(org).keys.filter { initialized in it.workstreamIds }).hasSize(1)
+        assertThat(count("WorkflowInstance")).isZero()
+    }
+
+    @Test
+    fun `the same namespace id in another organization initializes that organization's own workstream`() {
+        val namespace = readableNamespace()
+        val service = service()
+        val a = service.create(org, "A", "tok-a", "alice")
+        val own = service.create(other, "Own", "tok-own", "mallory")
+        service.assign(org, a.keyId, emptyList(), false, "alice", listOf(namespace))
+
+        val result = service.assign(other, own.keyId, emptyList(), false, "mallory", listOf(namespace))
+
+        assertThat(workstreamsOfNamespace(namespace, org)).hasSize(1)
+        assertThat(workstreamsOfNamespace(namespace, other)).hasSize(1)
+        assertThat(result.key.workstreamIds).containsExactly(workstreamsOfNamespace(namespace, other).single())
+        assertThat(service.overview(org).keys.single().workstreamIds).containsExactly(workstreamsOfNamespace(namespace, org).single())
+        assertThat(service.overview(other).workstreams.single().githubKeyId).isEqualTo(own.keyId)
     }
 }

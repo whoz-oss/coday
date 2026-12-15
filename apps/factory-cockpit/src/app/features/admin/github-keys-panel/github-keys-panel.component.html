@@ -19,8 +19,9 @@
     }
   </div>
   <p class="sf-muted hint">
-    A key is a GitHub token shared by the workstreams assigned to it. The “GitHub PR checks” step of a run uses only
-    the key of its workstream: a workstream without a key has its PR checks refused.
+    A key is a GitHub token shared by the namespaces assigned to it. The “GitHub PR checks” step of a run uses only the
+    key of its namespace: a namespace without a key has its PR checks refused. A namespace can be given a key before its
+    first run.
   </p>
 
   @if (loadError(); as message) {
@@ -35,8 +36,20 @@
       <span class="sf-muted">Loading the GitHub keys…</span>
     </div>
   } @else {
+    @if (namespacesError(); as message) {
+      <div class="banner banner--warn" role="alert" data-namespaces-error>
+        <mat-icon aria-hidden="true">cloud_off</mat-icon>
+        <span>
+          The namespaces could not be listed: {{ message }}. Namespaces without a workstream cannot be selected until the
+          list loads; the keys and the existing assignments stay manageable.
+        </span>
+        <button mat-stroked-button class="sf-secondary" type="button" (click)="reload()" data-namespaces-retry>
+          Retry
+        </button>
+      </div>
+    }
     @if (rows().length === 0) {
-      <p class="empty" data-keys-empty>No GitHub key yet. Workstreams without a key cannot run GitHub PR checks.</p>
+      <p class="empty" data-keys-empty>No GitHub key yet. Namespaces without a key cannot run GitHub PR checks.</p>
     } @else {
       <div class="table-wrap">
         <table class="keys" data-keys-table>
@@ -46,7 +59,7 @@
               <th scope="col">Status</th>
               <th scope="col">Token</th>
               <th scope="col">Account</th>
-              <th scope="col">Workstreams</th>
+              <th scope="col">Namespaces</th>
               <th scope="col"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
@@ -116,10 +129,10 @@
       <div class="banner banner--warn" role="status" data-keyless>
         <mat-icon aria-hidden="true">key_off</mat-icon>
         <div>
-          <p class="keyless__title">Workstreams without a key</p>
+          <p class="keyless__title">Namespaces without a key</p>
           <p class="keyless__list" data-keyless-list>
-            @for (workstream of keyless(); track workstream.workstreamId; let last = $last) {
-              <span data-keyless-item>{{ workstream.name }}{{ last ? '' : ', ' }}</span>
+            @for (target of keyless(); track target.key; let last = $last) {
+              <span data-keyless-item>{{ target.label }}{{ last ? '' : ', ' }}</span>
             }
           </p>
           <p class="keyless__note">Their GitHub PR checks are refused until a key is assigned.</p>
@@ -177,29 +190,34 @@
           </div>
           <p class="sf-muted">
             The token is checked against GitHub before it is stored encrypted, and never shown again. Replacing it applies
-            to the next operation of every workstream of this key.
+            to the next operation of every namespace of this key.
           </p>
         </div>
 
         <fieldset class="field workstreams" data-key-workstreams-field>
-          <legend>Workstreams</legend>
-          @for (workstream of selectableWorkstreams(); track workstream.workstreamId) {
+          <legend>Namespaces</legend>
+          @for (target of selectableTargets(); track target.key) {
             <label class="workstream" data-key-workstream-option>
               <input
                 type="checkbox"
-                [name]="'ws-' + workstream.workstreamId"
-                [checked]="selectedWorkstreamIds().includes(workstream.workstreamId)"
+                [name]="'target-' + target.key"
+                [checked]="selectedTargetKeys().includes(target.key)"
                 [disabled]="busy()"
-                (change)="toggleWorkstream(workstream.workstreamId, $any($event.target).checked)"
-                [attr.data-workstream-id]="workstream.workstreamId"
+                (change)="toggleTarget(target.key, $any($event.target).checked)"
+                [attr.data-target-key]="target.key"
+                [attr.data-workstream-id]="target.workstreamId"
+                [attr.data-namespace-id]="target.namespaceId"
               />
-              <span>{{ workstream.name }}</span>
-              <span class="sf-muted" data-key-workstream-hint>{{ workstreamHint(workstream) }}</span>
+              <span>{{ target.label }}</span>
+              <span class="sf-muted" data-key-workstream-hint>{{ targetHint(target) }}</span>
             </label>
           } @empty {
-            <p class="sf-muted">This organization has no workstream yet.</p>
+            <p class="sf-muted">No namespace available.</p>
           }
-          <p class="sf-muted">A workstream has at most one key. Picking one that uses another key transfers it.</p>
+          <p class="sf-muted">
+            A namespace has at most one key. Picking one that uses another key transfers it. A namespace that never ran is
+            prepared when you save; no run is started.
+          </p>
         </fieldset>
 
         @if (formError(); as message) {

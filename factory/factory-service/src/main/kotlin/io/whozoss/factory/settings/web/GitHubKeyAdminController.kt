@@ -56,8 +56,11 @@ class GitHubKeyAdminController(
         )
 
     /**
-     * Makes the given workstreams exactly the workstreams of the key. A workstream held by another key needs
-     * `transfer: true`, else 409 `GITHUB_KEY_TRANSFER_REQUIRED` and nothing is written.
+     * Makes the given workstreams, plus the workstreams of the optional `namespaceIds`, exactly the workstreams of the
+     * key. A namespace without workstream gets its workstream initialized (no run is created or started); a namespace
+     * the caller cannot read in AgentOS is 404 `NAMESPACE_NOT_FOUND` and an unreachable AgentOS is 502, both before any
+     * write. A workstream held by another key needs `transfer: true`, else 409 `GITHUB_KEY_TRANSFER_REQUIRED` and
+     * nothing is written.
      */
     @PutMapping("/{keyId}/workstreams", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     fun assign(
@@ -67,13 +70,19 @@ class GitHubKeyAdminController(
     ): Map<String, Any?> {
         val raw = body?.get("workstreamIds") as? List<*> ?: throw BadRequestException("workstreamIds must be an array of workstream ids")
         val workstreamIds = raw.map { it as? String ?: throw BadRequestException("workstreamIds must be an array of workstream ids") }
+        val namespaceIds =
+            when (val value = body["namespaceIds"]) {
+                null -> emptyList()
+                is List<*> -> value.map { it as? String ?: throw BadRequestException("namespaceIds must be an array of namespace ids") }
+                else -> throw BadRequestException("namespaceIds must be an array of namespace ids")
+            }
         val transfer =
             when (val value = body["transfer"]) {
                 null -> false
                 is Boolean -> value
                 else -> throw BadRequestException("transfer must be a boolean")
             }
-        return mapOf("data" to service.assign(user.organizationId, keyId, workstreamIds, transfer, user.userId))
+        return mapOf("data" to service.assign(user.organizationId, keyId, workstreamIds, transfer, user.userId, namespaceIds))
     }
 
     /** Deletes the key; its workstreams have no key until one is assigned (there is no fallback). */

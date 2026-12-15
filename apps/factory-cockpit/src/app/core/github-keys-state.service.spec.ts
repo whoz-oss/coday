@@ -24,23 +24,109 @@ const overview: GitHubKeysOverview = {
   workstreams: [{ workstreamId: 'ws-1', name: 'One', status: 'active', githubKeyId: 'k1' }],
 }
 const refreshed: GitHubKeysOverview = { keys: [], workstreams: [] }
+const catalogPayload = [
+  { id: 'ns-b', name: 'Beta' },
+  { id: 'ns-a', name: 'Alpha' },
+]
+
+function apiError(code: string, status: number): FactoryApiError {
+  return { code, message: code, status, raw: null }
+}
 
 describe('GitHubKeysStateService', () => {
   function setup(api: Partial<Record<keyof FactoryApiService, jest.Mock>>): GitHubKeysStateService {
     TestBed.configureTestingModule({
-      providers: [GitHubKeysStateService, { provide: FactoryApiService, useValue: api }],
+      providers: [
+        GitHubKeysStateService,
+        {
+          provide: FactoryApiService,
+          useValue: { getNamespaces: jest.fn().mockReturnValue(of(catalogPayload)), ...api },
+        },
+      ],
     })
     return TestBed.inject(GitHubKeysStateService)
   }
 
-  it('loads the overview', () => {
+  it('loads the overview and the namespace catalog, sorted by name', () => {
     const state = setup({ getGitHubKeys: jest.fn().mockReturnValue(of(overview)) })
 
     state.load()
 
     expect(state.overview()).toEqual(overview)
+    expect(state.namespaces()).toEqual([
+      { id: 'ns-a', name: 'Alpha' },
+      { id: 'ns-b', name: 'Beta' },
+    ])
     expect(state.loading()).toBe(false)
     expect(state.error()).toBeNull()
+    expect(state.namespacesError()).toBeNull()
+  })
+
+  it('reads only: load() never calls a write method', () => {
+    const api = {
+      getGitHubKeys: jest.fn().mockReturnValue(of(overview)),
+      createGitHubKey: jest.fn(),
+      updateGitHubKey: jest.fn(),
+      assignGitHubKeyWorkstreams: jest.fn(),
+      deleteGitHubKey: jest.fn(),
+      testGitHubKey: jest.fn(),
+    }
+    const state = setup(api)
+
+    state.load()
+    state.load()
+
+    expect(api.createGitHubKey).not.toHaveBeenCalled()
+    expect(api.updateGitHubKey).not.toHaveBeenCalled()
+    expect(api.assignGitHubKeyWorkstreams).not.toHaveBeenCalled()
+    expect(api.deleteGitHubKey).not.toHaveBeenCalled()
+    expect(api.testGitHubKey).not.toHaveBeenCalled()
+  })
+
+  it('a catalog failure is an explicit error, never an empty list, and the overview stays loaded', () => {
+    const failure = apiError('HTTP_502', 502)
+    const state = setup({
+      getGitHubKeys: jest.fn().mockReturnValue(of(overview)),
+      getNamespaces: jest.fn().mockReturnValue(throwError(() => failure)),
+    })
+
+    state.load()
+
+    expect(state.namespaces()).toBeNull()
+    expect(state.namespacesError()).toEqual(failure)
+    expect(state.overview()).toEqual(overview)
+    expect(state.error()).toBeNull()
+    expect(state.loading()).toBe(false)
+  })
+
+  it('keeps the previous catalog when a refresh fails, and clears the error when it succeeds again', () => {
+    const failure = apiError('HTTP_502', 502)
+    const getNamespaces = jest
+      .fn()
+      .mockReturnValueOnce(of(catalogPayload))
+      .mockReturnValueOnce(throwError(() => failure))
+      .mockReturnValue(of(catalogPayload))
+    const state = setup({ getGitHubKeys: jest.fn().mockReturnValue(of(overview)), getNamespaces })
+
+    state.load()
+    state.load()
+    expect(state.namespaces()).toHaveLength(2)
+    expect(state.namespacesError()).toEqual(failure)
+
+    state.load()
+    expect(state.namespacesError()).toBeNull()
+  })
+
+  it('an overview failure is reported while the catalog is still loaded', () => {
+    const error = apiError('HTTP_503', 503)
+    const state = setup({ getGitHubKeys: jest.fn().mockReturnValue(throwError(() => error)) })
+
+    state.load()
+
+    expect(state.overview()).toBeNull()
+    expect(state.error()).toEqual(error)
+    expect(state.namespaces()).toHaveLength(2)
+    expect(state.loading()).toBe(false)
   })
 
   it('exposes a load failure and keeps no overview', () => {
@@ -71,8 +157,8 @@ describe('GitHubKeysStateService', () => {
     expect(api.createGitHubKey).toHaveBeenCalledWith('Team A', 'ghp_secret')
     state.update('k1', { name: 'Renamed' }).subscribe((value) => results.push(value))
     expect(api.updateGitHubKey).toHaveBeenCalledWith('k1', { name: 'Renamed' })
-    state.assign('k1', ['ws-1'], true).subscribe((value) => results.push(value))
-    expect(api.assignGitHubKeyWorkstreams).toHaveBeenCalledWith('k1', ['ws-1'], true)
+    state.assign('k1', ['ws-1'], ['ns-9'], true).subscribe((value) => results.push(value))
+    expect(api.assignGitHubKeyWorkstreams).toHaveBeenCalledWith('k1', ['ws-1'], true, ['ns-9'])
     state.remove('k1').subscribe((value) => results.push(value))
     expect(api.deleteGitHubKey).toHaveBeenCalledWith('k1')
     state.test('k1').subscribe((value) => results.push(value))
