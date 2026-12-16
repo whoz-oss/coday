@@ -1,3 +1,15 @@
+## 3.56.0 (2026-12-16)
+
+### 🚀 Features
+
+- wz-36305 - better prompting for scheduler config generation ([fbf23f574](https://github.com/whoz-oss/coday/commit/fbf23f574))
+- wz-36305 - better prompting for scheduler config generation ([#2215](https://github.com/whoz-oss/coday/pull/2215))
+
+### ❤️ Thank You
+
+- thomas-martin-whoz @thomas-martin-whoz
+- thomas.martin @thomas-martin-whoz
+
 ## 3.55.0 (2026-12-15)
 
 ### 🚀 Features
