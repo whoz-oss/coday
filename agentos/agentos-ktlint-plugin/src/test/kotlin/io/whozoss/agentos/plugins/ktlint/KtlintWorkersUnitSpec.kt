@@ -44,7 +44,7 @@ class KtlintWorkersUnitSpec :
             withProject { projectDir ->
                 projectDir.writeFile(relativePath = "Sample.kt", content = WILDCARD_IMPORT_SOURCE)
                 val tool = KtlintCheckTool(projectRoot = projectDir)
-                tool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText() shouldContain "no-wildcard-imports"
+                tool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText() shouldContain "no-wildcard-imports"
                 val engineBefore =
                     tool.bounded.runner
                         .shouldBeInstanceOf<KtlintRunner>()
@@ -53,7 +53,7 @@ class KtlintWorkersUnitSpec :
                 KtlintPlugin().stop()
                 KtlintPlugin().start()
 
-                tool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText() shouldContain "no-wildcard-imports"
+                tool.check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText() shouldContain "no-wildcard-imports"
                 // the engine was dropped by the stop and created again, not kept
                 (
                     tool.bounded.runner
