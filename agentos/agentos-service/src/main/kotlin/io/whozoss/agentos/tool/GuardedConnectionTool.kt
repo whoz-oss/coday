@@ -2,6 +2,8 @@ package io.whozoss.agentos.tool
 
 import io.whozoss.agentos.audit.AuditLog
 import io.whozoss.agentos.auth.ConnectionPolicyRegistry
+import io.whozoss.agentos.sdk.auth.ConnectionPolicyDeniedException
+import io.whozoss.agentos.sdk.tool.EnrichmentResult
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
@@ -22,7 +24,8 @@ internal class GuardedConnectionTool<T>(
     private val details: () -> Map<String, String?> = { emptyMap() },
 ) : StandardTool<T> by delegate {
     private fun checked(context: ToolContext): ToolContext {
-        check(context.namespaceId == bound.namespaceId && context.userId == bound.userId) { ConnectionPolicyRegistry.DENIED }
+        ConnectionPolicyRegistry.requireAllowed(context.namespaceId == bound.namespaceId && context.userId == bound.userId,
+            "the tool is called for another namespace or user than the one it was resolved for")
         bound.connectionCapability!!.requireActive()
         return context.copy(credentialProvider = bound.credentialProvider, authSettingName = bound.authSettingName,
             connectionCapability = bound.connectionCapability)
@@ -31,19 +34,19 @@ internal class GuardedConnectionTool<T>(
         guarded(context, objectIdsOf(input)) { delegate.execute(input, checked(context)) }
     override suspend fun executeWithJson(json: String?, context: ToolContext): ToolExecutionResult =
         guarded(context, objectIdsOf(json)) { delegate.executeWithJson(json, checked(context)) }
-    override suspend fun enrich(phaseIndex: Int, phaseParametersJson: String, context: ToolContext): io.whozoss.agentos.sdk.tool.EnrichmentResult =
+    override suspend fun enrich(phaseIndex: Int, phaseParametersJson: String, context: ToolContext): EnrichmentResult =
         delegate.enrich(phaseIndex, phaseParametersJson, checked(context))
 
+    /**
+     * A refusal of the policy is the answer of the tool, with its reason: the agent and the administrator learn which
+     * rule refused. Any other exception is not a policy decision, whatever its message: it is audited and rethrown.
+     */
     private suspend fun guarded(context: ToolContext, objectIds: String?, call: suspend () -> ToolExecutionResult): ToolExecutionResult {
         val result = try {
             call()
-        } catch (e: IllegalStateException) {
-            if (e.message?.startsWith(ConnectionPolicyRegistry.DENIED) != true) {
-                audit(context, objectIds, "ERROR")
-                throw e
-            }
-            ToolExecutionResult(output = ConnectionPolicyRegistry.DENIED, success = false,
-                errorType = ConnectionPolicyRegistry.DENIED, errorMessage = ConnectionPolicyRegistry.DENIED)
+        } catch (e: ConnectionPolicyDeniedException) {
+            val message = e.message ?: ConnectionPolicyDeniedException.CODE
+            ToolExecutionResult(output = message, success = false, errorType = ConnectionPolicyDeniedException.CODE, errorMessage = message)
         } catch (e: Exception) {
             audit(context, objectIds, "ERROR")
             throw e

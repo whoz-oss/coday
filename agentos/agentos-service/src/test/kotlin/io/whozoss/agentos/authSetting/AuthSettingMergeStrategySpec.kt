@@ -19,7 +19,7 @@ private val AuthSetting.data: Map<String, String> get() = toDataMap()
 class AuthSettingMergeStrategySpec :
     StringSpec({
 
-        val strategy = AuthSettingMergeStrategy()
+        val strategy = AuthSettingMergeStrategy(io.whozoss.agentos.auth.ConnectionPolicyFixtures.none())
 
         val nsId = UUID.randomUUID()
         val userId = UUID.randomUUID()

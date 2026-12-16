@@ -1,8 +1,9 @@
 package io.whozoss.agentos.tool
 
+import io.whozoss.agentos.auth.ConnectionPolicyRegistry
+import io.whozoss.agentos.authSetting.AuthSettingService
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationTypeConstraints
-import io.whozoss.agentos.authSetting.toDataMap
 import io.whozoss.agentos.sdk.auth.CredentialProvider
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -10,11 +11,16 @@ import io.whozoss.agentos.sdk.tool.ToolPlugin
 import mu.KLogging
 import org.springframework.stereotype.Service
 
+/**
+ * Resolves the tools of a run. An integration bound to an Auth Setting always goes through its
+ * [GovernedConnection]: the connection policies and the Auth Settings are required, so no wiring can resolve tools
+ * without the guardrails.
+ */
 @Service
 class ToolResolverService(
     private val toolRegistryService: ToolRegistryService,
-    private val connectionPolicies: io.whozoss.agentos.auth.ConnectionPolicyRegistry = io.whozoss.agentos.auth.ConnectionPolicyRegistry(),
-    private val authSettingService: io.whozoss.agentos.authSetting.AuthSettingService? = null,
+    private val connectionPolicies: ConnectionPolicyRegistry,
+    private val authSettingService: AuthSettingService,
 ) {
     /**
      * Resolves the tool set for an agent run from the already-merged [allIntegrationConfigs]
@@ -147,69 +153,21 @@ class ToolResolverService(
         credentialProviderFactory: (String) -> CredentialProvider?,
         onFailure: () -> Unit,
     ): List<StandardTool<*>>? {
+        // The plugin never sees the caller's credential material: only what the governed connection hands it.
         var boundContext = context.copy(credentialProvider = null, authSettingName = null, connectionCapability = null)
-        // What the audit adds about the connection; stays empty unless a governed Auth Setting is pinned below.
-        var auditDetails: () -> Map<String, String?> = { emptyMap() }
+        var connection: GovernedConnection? = null
         val tools =
             try {
-                val name = config.authSettingName
-                if (name != null) {
-                    var pinned: io.whozoss.agentos.authSetting.AuthSetting? = null
-                    fun setting(): io.whozoss.agentos.authSetting.AuthSetting {
-                        val user = context.userId ?: error(io.whozoss.agentos.auth.ConnectionPolicyRegistry.DENIED)
-                        val current = checkNotNull(authSettingService).resolveAuthSetting(context.namespaceId, user, name)
-                        pinned?.let { base ->
-                            val old = base.toDataMap()
-                            val fresh = current.toDataMap()
-                            check(current.metadata.id == base.metadata.id && current.authType == base.authType &&
-                                listOf("authorizationUrl", "tokenUrl", "discoveryUrl", "resourceUrl").all { old[it] == fresh[it] }) { io.whozoss.agentos.auth.ConnectionPolicyRegistry.DENIED }
-                        }
-                        return current
-                    }
-                    // Legacy unit callers without a service keep their old factory contract. The real
-                    // Spring runtime always injects AuthSettingService, including direct execution.
-                    if (authSettingService != null) connectionPolicies.requireIntegration(setting(), config.integrationType)
-                    if (authSettingService != null) setting().takeIf { connectionPolicies.isGoverned(it) }?.let { pinned = it }
-                    auditDetails = {
-                        pinned?.let {
-                            mapOf("authSettingId" to it.metadata.id.toString(), "policyId" to connectionPolicies.policyIds(it).sorted().joinToString(","))
-                        } ?: emptyMap()
-                    }
-                    val original = credentialProviderFactory(name)
-                    val guarded: CredentialProvider? = when {
-                        authSettingService == null -> original
-                        else -> original?.let { supplier -> {
-                            setting().also { connectionPolicies.requireIntegration(it, config.integrationType) }
-                            val credential = supplier()
-                            if (credential != null) connectionPolicies.requireGrant(setting(), credential, context.userId!!)
-                            credential
-                        } }
-                    }
-                    val capability = if (authSettingService != null) object : io.whozoss.agentos.sdk.auth.ConnectionCapability {
-                        override fun requireActive() { connectionPolicies.requireIntegration(setting(), config.integrationType) }
-                        override fun isGoverned(): Boolean = connectionPolicies.isGoverned(setting())
-                        override fun allowedServiceScopes(): Map<String, Set<String>> = connectionPolicies.serviceScopes(setting())
-                        override fun allowedResourceOrigins(): Set<String> = connectionPolicies.resourceOrigins(setting())
-                        override fun allowedServiceEndpoints(): Map<String, String> = connectionPolicies.serviceEndpoints(setting())
-                        override fun authorize(destination: String): io.whozoss.agentos.sdk.credential.Credential? {
-                            val before = setting()
-                            connectionPolicies.requireResource(before, config.integrationType, destination)
-                            val credential = guarded?.invoke()
-                            val after = setting()
-                            check(after.metadata.id == before.metadata.id) { io.whozoss.agentos.auth.ConnectionPolicyRegistry.DENIED }
-                            connectionPolicies.requireResource(after, config.integrationType, destination)
-                            if (credential != null) connectionPolicies.requireGrant(after, credential, context.userId!!)
-                            check(credential != null || !connectionPolicies.isGoverned(after)) { io.whozoss.agentos.auth.ConnectionPolicyRegistry.DENIED }
-                            return credential
-                        }
-                    } else null
-                    boundContext = context.copy(credentialProvider = guarded, authSettingName = name.takeIf { guarded != null || capability != null }, connectionCapability = capability)
+                config.authSettingName?.let { name ->
+                    // Refused here, before the factory and the plugin, when the policy does not allow this integration.
+                    val opened = GovernedConnection.open(connectionPolicies, authSettingService, context, name, config.integrationType)
+                    connection = opened
+                    boundContext = opened.bind(context, credentialProviderFactory(name))
                 }
-                val enrichedContext = boundContext
                 plugin.provideTools(
                     config = config.parameters,
                     configName = config.name,
-                    context = enrichedContext,
+                    context = boundContext,
                 )
             } catch (e: Exception) {
                 logger.error(e) {
@@ -225,8 +183,9 @@ class ToolResolverService(
                     tools.joinToString(", ") { it.name }
                 }"
         }
+        val bound = connection
         return tools
-            .map { tool -> boundContext.connectionCapability?.let { GuardedConnectionTool(tool, boundContext, config.name, config.integrationType, auditDetails) } ?: tool }
+            .map { tool -> bound?.let { GuardedConnectionTool(tool, boundContext, config.name, config.integrationType, it::auditDetails) } ?: tool }
             .filter { tool ->
                 isToolAllowed(
                     toolName = tool.name,

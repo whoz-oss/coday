@@ -34,8 +34,8 @@ class AuthSettingServiceImpl(
     private val mergeStrategy: AuthSettingMergeStrategy,
     private val permissionService: PermissionService,
     private val userService: UserService,
-    /** Decides which settings are governed, so that changing one is audited. */
-    private val connectionPolicies: ConnectionPolicyRegistry = ConnectionPolicyRegistry(),
+    /** Decides which settings are governed, so that changing one is audited. Required: no wiring skips the audit. */
+    private val connectionPolicies: ConnectionPolicyRegistry,
 ) : AuthSettingService {
     override fun create(entity: AuthSetting): AuthSetting {
         findByTriple(entity.namespaceId, entity.userId, entity.name)?.let {

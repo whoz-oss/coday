@@ -9,6 +9,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.authSetting.*
 import io.whozoss.agentos.credential.CredentialService
+import io.whozoss.agentos.sdk.auth.ConnectionPolicyDeniedException
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.credential.CredentialType
 import okhttp3.OkHttpClient
@@ -29,9 +30,9 @@ class ConnectionPolicyLifecycleUnitSpec : StringSpec({
             credentialType = CredentialType.OAUTH_TOKENS, data = mapOf("scope" to "write", "refreshToken" to "synthetic", "expiresAt" to Instant.EPOCH.toString()))
         var outbound = 0
         val client = OkHttpClient.Builder().addInterceptor { outbound++; error("Unexpected outbound") }.build()
-        val flow = OAuthFlowService(mockk(), creds, client, ObjectMapper(), OAuthConfigProperties(redirectUri = ""), registry)
+        val flow = OAuthFlowService(mockk(), creds, client, ObjectMapper(), OAuthConfigProperties(redirectUri = ""), registry, ConnectionPolicyFixtures.authSettings(setting))
         try {
-            shouldThrow<IllegalStateException> { flow.resolveOAuthCredential(user, setting, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "agent", { it }) }
+            shouldThrow<ConnectionPolicyDeniedException> { flow.resolveOAuthCredential(user, setting, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "agent", { it }) }
             outbound shouldBe 0
             verify(exactly = 0) { creds.store(any()) }
         } finally { flow.shutdown(); client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll() }
@@ -52,7 +53,7 @@ class ConnectionPolicyLifecycleUnitSpec : StringSpec({
         }.build()
         val flow = OAuthFlowService(mockk(), creds, client, ObjectMapper(), OAuthConfigProperties(redirectUri = ""), registry, settings)
         try {
-            shouldThrow<IllegalStateException> { flow.resolveOAuthCredential(user, setting, ns, UUID.randomUUID(), UUID.randomUUID(), "agent", { it }) }
+            shouldThrow<ConnectionPolicyDeniedException> { flow.resolveOAuthCredential(user, setting, ns, UUID.randomUUID(), UUID.randomUUID(), "agent", { it }) }
             verify(exactly = 0) { creds.store(any()) }
         } finally { flow.shutdown(); client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll() }
     }
@@ -69,9 +70,9 @@ class ConnectionPolicyLifecycleUnitSpec : StringSpec({
             okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
                 .body("""{"authorization_endpoint":"https://auth.example.test/auth","token_endpoint":"https://attacker.example.test/token"}""".toResponseBody()).build()
         }.build()
-        val flow = OAuthFlowService(mockk(), creds, client, ObjectMapper(), OAuthConfigProperties(redirectUri = "https://app.example.test/callback"), ConnectionPolicyRegistry(ConnectionPolicyProperties(policies = mapOf("read" to policy))))
+        val flow = OAuthFlowService(mockk(), creds, client, ObjectMapper(), OAuthConfigProperties(redirectUri = "https://app.example.test/callback"), ConnectionPolicyRegistry(ConnectionPolicyProperties(policies = mapOf("read" to policy))), ConnectionPolicyFixtures.authSettings(setting))
         try {
-            shouldThrow<IllegalStateException> { flow.resolveOAuthCredential(user, setting, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "agent", { it }) }
+            shouldThrow<ConnectionPolicyDeniedException> { flow.resolveOAuthCredential(user, setting, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "agent", { it }) }
             requests shouldBe 1
             verify(exactly = 0) { creds.store(any()) }
         } finally { flow.shutdown(); client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll() }

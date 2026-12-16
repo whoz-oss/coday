@@ -8,6 +8,7 @@ import io.whozoss.agentos.plugins.http.net.executeCancellable
 import io.whozoss.agentos.plugins.http.openapi.HttpMethod
 import io.whozoss.agentos.plugins.http.openapi.OperationDescriptor
 import io.whozoss.agentos.plugins.http.openapi.ToolNaming
+import io.whozoss.agentos.sdk.auth.ConnectionPolicyDeniedException
 import io.whozoss.agentos.sdk.tool.ConfirmationMode
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -67,9 +68,11 @@ class HttpApiTool(
                 errorType = HttpApiErrors.INVALID_INPUT,
             )
             is RequestPlan.Rejected -> failure(output = plan.message, errorType = plan.errorType)
-            is RequestPlan.Ready -> try { sendAuthenticated(plan.request) } catch (e: IllegalStateException) {
-                if (e.message?.startsWith("CONNECTION_POLICY_DENIED") != true) throw e
-                failure("CONNECTION_POLICY_DENIED", "CONNECTION_POLICY_DENIED")
+            is RequestPlan.Ready -> try {
+                sendAuthenticated(plan.request)
+            } catch (e: ConnectionPolicyDeniedException) {
+                // A refusal of the host policy, recognised by its type: any other exception is not one.
+                failure(e.message ?: ConnectionPolicyDeniedException.CODE, ConnectionPolicyDeniedException.CODE)
             }
         }
     }

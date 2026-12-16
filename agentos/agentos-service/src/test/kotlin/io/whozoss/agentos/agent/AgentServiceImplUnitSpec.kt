@@ -171,7 +171,8 @@ class AgentServiceImplUnitSpec : StringSpec() {
     /** An [AgentServiceImpl] wired like [agentService] but with the REAL [ToolResolverService] over [toolRegistryService]. */
     private fun realToolResolverAgentService(
         oauth: OAuthFlowService = oAuthFlowService,
-        resolver: ToolResolverService = ToolResolverService(toolRegistryService),
+        resolver: ToolResolverService = ToolResolverService(toolRegistryService, io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
+            io.whozoss.agentos.auth.ConnectionPolicyFixtures.noAuthSettings()),
     ): AgentServiceImpl =
         AgentServiceImpl(
             chatClientProvider = chatClientProvider,
@@ -2385,7 +2386,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                     val flow = OAuthFlowService(mockk(), creds, client, testObjectMapper,
                         io.whozoss.agentos.auth.OAuthConfigProperties(redirectUri = ""),
                         io.whozoss.agentos.auth.ConnectionPolicyRegistry(io.whozoss.agentos.auth.ConnectionPolicyProperties(
-                            policies = mapOf("google" to googlePolicy))))
+                            policies = mapOf("google" to googlePolicy))), io.whozoss.agentos.auth.ConnectionPolicyFixtures.authSettings(setting))
                     val auth = mockk<AuthService>()
                     every { auth.resolveAuthSetting("GOOGLE") } returns setting
                     every { auth.resolveCredential(setting.metadata.id) } returns saved
@@ -2394,7 +2395,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                         "governed-agent", flow, listOf(IntegrationConfig(name = "GW", integrationType = "GOOGLE_WORKSPACE", authSettingName = "GOOGLE")))
                     var resources = 0
                     try {
-                        shouldThrow<IllegalStateException> { factory("GOOGLE")!!.invoke(); resources++ }
+                        shouldThrow<io.whozoss.agentos.sdk.auth.ConnectionPolicyDeniedException> { factory("GOOGLE")!!.invoke(); resources++ }
                             .message shouldContain "CONNECTION_POLICY_DENIED"
                         requests shouldBe 0
                         resources shouldBe 0

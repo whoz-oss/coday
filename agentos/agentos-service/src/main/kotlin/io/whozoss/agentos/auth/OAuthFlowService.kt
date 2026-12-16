@@ -3,6 +3,7 @@ package io.whozoss.agentos.auth
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import io.whozoss.agentos.authSetting.AuthSetting
+import io.whozoss.agentos.authSetting.AuthSettingService
 import io.whozoss.agentos.authSetting.toDataMap
 import io.whozoss.agentos.authSetting.OAuthCustomAuthSetting
 import io.whozoss.agentos.authSetting.OAuthDiscoverableAuthSetting
@@ -47,8 +48,10 @@ class OAuthFlowService(
     private val httpClient: OkHttpClient,
     private val objectMapper: ObjectMapper,
     private val config: OAuthConfigProperties,
-    private val connectionPolicies: ConnectionPolicyRegistry = ConnectionPolicyRegistry(),
-    private val authSettingService: io.whozoss.agentos.authSetting.AuthSettingService? = null,
+    /** Required: the OAuth flow of a governed setting is always judged against the policies, never skipped. */
+    private val connectionPolicies: ConnectionPolicyRegistry,
+    /** Required: a governed setting is re-read before each step, so a change made during the flow is refused. */
+    private val authSettingService: AuthSettingService,
 ) {
     private val redirectUri: String get() = config.redirectUri
 
@@ -356,14 +359,17 @@ class OAuthFlowService(
         }
 
     private fun requireCurrent(setting: AuthSetting, user: UUID, namespace: UUID?) {
-        if (connectionPolicies.isGoverned(setting) && authSettingService != null) {
+        if (connectionPolicies.isGoverned(setting)) {
             val current = when (namespace) {
                 null -> authSettingService.findById(setting.metadata.id)
                 else -> authSettingService.resolveAuthSetting(namespace, user, setting.name)
             }
-            check(current != null && current.metadata.id == setting.metadata.id && current.authType == setting.authType &&
-                current.toDataMap() == setting.toDataMap()) { ConnectionPolicyRegistry.DENIED }
-            connectionPolicies.requireSetting(current)
+            ConnectionPolicyRegistry.requireAllowed(
+                current != null && current.metadata.id == setting.metadata.id && current.authType == setting.authType &&
+                    current.toDataMap() == setting.toDataMap(),
+                "the Auth Setting changed during the OAuth flow",
+            )
+            connectionPolicies.requireSetting(current!!)
         }
     }
 

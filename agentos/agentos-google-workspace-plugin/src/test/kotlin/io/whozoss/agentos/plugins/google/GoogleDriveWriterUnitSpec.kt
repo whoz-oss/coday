@@ -135,6 +135,19 @@ class GoogleDriveWriterUnitSpec : StringSpec({
         call("drive_upload", config(), """{"name":"x.txt","source":"nothing-here.txt"}""", responder = created).errorType shouldBe "NOT_FOUND"
         requests.size shouldBe 0
     }
+    "every sensitive file of the SDK list is refused, in any folder and through a link, and nothing is sent" {
+        val sensitive = listOf("id_rsa", "id_ed25519", "cert.p12", "store.PFX", "credentials.json", "token.json", "tls.pem", "server.key")
+        Files.createDirectories(exchange.resolve("keys"))
+        sensitive.forEach { name -> Files.writeString(exchange.resolve("keys").resolve(name), "SECRET") }
+        // A harmless name that links to a sensitive file: the name the link resolves to is checked too.
+        Files.createSymbolicLink(exchange.resolve("notes.txt"), exchange.resolve("keys").resolve("id_rsa"))
+        (sensitive.map { "keys/$it" } + "notes.txt").forEach { source ->
+            val result = call("drive_upload", config(), """{"name":"x.txt","source":"$source"}""", responder = created)
+            result.errorType shouldBe "INVALID_INPUT"
+            result.output shouldNotContain "SECRET"
+        }
+        requests.size shouldBe 0
+    }
     "source and content together, or neither, is refused" {
         call("drive_upload", config(), """{"name":"x.txt","content":"a","source":"a.txt"}""", responder = created).errorType shouldBe "INVALID_INPUT"
         call("drive_upload", config(), """{"name":"x.txt"}""", responder = created).errorType shouldBe "INVALID_INPUT"

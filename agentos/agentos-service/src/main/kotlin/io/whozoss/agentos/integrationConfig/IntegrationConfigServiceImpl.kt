@@ -54,8 +54,8 @@ class IntegrationConfigServiceImpl(
     private val namespaceService: NamespaceService,
     private val scopePolicy: IntegrationConfigScopePolicy,
     private val scopedAccessPolicy: ScopedAccessPolicy,
-    /** Decides which integration types are governed, so that changing their configuration is audited. */
-    private val connectionPolicies: ConnectionPolicyRegistry = ConnectionPolicyRegistry(),
+    /** Decides which integration types are governed, so that changing their configuration is audited. Required. */
+    private val connectionPolicies: ConnectionPolicyRegistry,
 ) : IntegrationConfigService {
     override fun create(entity: IntegrationConfig): IntegrationConfig = withSavePolicies(entity) {
         findByTriple(entity.namespaceId, entity.userId, entity.name)?.let {

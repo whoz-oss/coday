@@ -5,6 +5,7 @@ import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.drive.DriveFile
 import io.whozoss.agentos.plugins.google.drive.DriveReader
 import io.whozoss.agentos.plugins.google.drive.RestDriveGateway
+import io.whozoss.agentos.sdk.util.SensitiveFileDetector
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -42,9 +43,10 @@ internal class GoogleDriveWriter(
         const val MAX_SOURCE_CHARS = 1024
         private const val OCTET_STREAM = "application/octet-stream"
         private const val FILE_FIELDS = "id,name,mimeType,driveId,webViewLink"
-        /** Key files are never uploaded, even from the case exchange, as the file plugin refuses to read them. */
-        private val SENSITIVE = listOf(".key", ".pem")
         private const val EDIT_RULE = "only files uploaded by this integration, in a drive it may write to, can be updated"
+
+        /** Upload refusal of a sensitive file: the same files the file tools refuse to read are never sent to Google. */
+        private const val SENSITIVE_RULE = "source is a sensitive file (key, certificate or credentials): it is never uploaded"
 
         /** The mark of the files an integration uploads: its namespace and its name (unique within a namespace). */
         fun marker(namespaceId: UUID, integrationName: String): String = "$namespaceId/$integrationName"
@@ -83,16 +85,18 @@ internal class GoogleDriveWriter(
 
     /**
      * A file of the case exchange, by its relative path. The path stays under the exchange root once normalized and
-     * once links are resolved; no segment may be hidden (`.env`, `.git`...), and key files are refused.
+     * once links are resolved; no segment may be hidden (`.env`, `.git`...), and no segment may be a sensitive file
+     * (keys, certificates, credentials): the list is the SDK's [SensitiveFileDetector], the one the file tools refuse to
+     * read, so the two never drift apart. The link-resolved name is checked too: a link to `id_rsa` is refused.
      */
     private fun sourceFile(source: String): Payload {
         val root = policy.downloadDirectory?.let { runCatching { Path.of(it) }.getOrNull() }
         requireGoverned(root != null && root.isAbsolute, "UNSUPPORTED",
             reason = "source needs the case exchange: set drive.downloadDirectory to {{CASE_EXCHANGE}}, or give content")
         val segments = source.split('/')
-        requireGoverned(!source.startsWith("/") && '\\' !in source && ':' !in source && segments.none { it.isEmpty() || it.startsWith(".") } &&
-            SENSITIVE.none { source.lowercase().endsWith(it) }, "INVALID_INPUT",
-            reason = "source must be a relative path of the case exchange, such as reports/q3.docx, without hidden files")
+        requireGoverned(!source.startsWith("/") && '\\' !in source && ':' !in source && segments.none { it.isEmpty() || it.startsWith(".") },
+            "INVALID_INPUT", reason = "source must be a relative path of the case exchange, such as reports/q3.docx, without hidden files")
+        requireGoverned(segments.none { SensitiveFileDetector.isSensitive(it) }, "INVALID_INPUT", reason = SENSITIVE_RULE)
         val base = root!!.normalize()
         val target = base.resolve(source).normalize()
         requireGoverned(target.startsWith(base) && target != base, "INVALID_INPUT", reason = "source must stay in the case exchange")
@@ -102,6 +106,8 @@ internal class GoogleDriveWriter(
             throw Refusal("NOT_FOUND", reason = "no such file in the case exchange")
         }
         requireGoverned(real.startsWith(base.toRealPath()) && Files.isRegularFile(real), "INVALID_INPUT", reason = "source must be a file of the case exchange")
+        requireGoverned(base.toRealPath().relativize(real).none { SensitiveFileDetector.isSensitive(it.toString()) }, "INVALID_INPUT",
+            reason = SENSITIVE_RULE)
         requireGoverned(Files.size(real) <= policy.maxUploadBytes, "LIMIT_EXCEEDED",
             reason = "the file is larger than driveWrite.maxUploadBytes (${policy.maxUploadBytes} bytes)")
         return Payload(Files.readAllBytes(real), real.fileName.toString())

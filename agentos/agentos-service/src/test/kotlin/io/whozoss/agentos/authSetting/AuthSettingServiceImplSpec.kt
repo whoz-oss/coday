@@ -8,6 +8,7 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.whozoss.agentos.auth.ConnectionPolicyFixtures
 import io.whozoss.agentos.exception.ConfigNotFoundException
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -35,9 +36,10 @@ class AuthSettingServiceImplSpec : StringSpec() {
     private fun newService(repository: AuthSettingRepository) =
         AuthSettingServiceImpl(
             repository,
-            AuthSettingMergeStrategy(),
+            AuthSettingMergeStrategy(ConnectionPolicyFixtures.none()),
             mockk<PermissionService>(relaxed = true),
             mockk<UserService>(relaxed = true),
+            ConnectionPolicyFixtures.none(),
         )
 
     /** A repository stub with no pre-existing layer anywhere — every create/update in a test using this passes the guards untouched unless a specific `every` is overridden below. */

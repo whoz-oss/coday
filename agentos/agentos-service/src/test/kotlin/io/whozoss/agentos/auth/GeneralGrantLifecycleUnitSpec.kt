@@ -10,6 +10,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.whozoss.agentos.authSetting.OAuthRegisteredAuthSetting
 import io.whozoss.agentos.credential.CredentialService
+import io.whozoss.agentos.sdk.auth.ConnectionPolicyDeniedException
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.credential.CredentialType
 import okhttp3.OkHttpClient
@@ -25,6 +26,7 @@ class GeneralGrantLifecycleUnitSpec : StringSpec({
         allowedAuthTypes = setOf(io.whozoss.agentos.authSetting.AuthType.OAUTH_REGISTERED),
         authorizationUrls = setOf("https://auth.example.test/auth"), tokenUrls = setOf("https://auth.example.test/token"),
         allowedScopes = setOf("read")))))
+    val settings = ConnectionPolicyFixtures.noAuthSettings()
     "governed saved read-only grant returns without refresh" {
         val user = UUID.randomUUID()
         val setting = OAuthRegisteredAuthSetting(name = "GOOGLE", clientId = "synthetic-client",
@@ -34,7 +36,7 @@ class GeneralGrantLifecycleUnitSpec : StringSpec({
         val creds = mockk<CredentialService>()
         every { creds.resolve(user, setting.metadata.id) } returns saved
         val client = OkHttpClient.Builder().addInterceptor { error("Unexpected outbound request") }.build()
-        val flow = OAuthFlowService(mockk(), creds, client, ObjectMapper(), OAuthConfigProperties(redirectUri = ""), policies)
+        val flow = OAuthFlowService(mockk(), creds, client, ObjectMapper(), OAuthConfigProperties(redirectUri = ""), policies, ConnectionPolicyFixtures.authSettings(setting))
         try {
             flow.resolveOAuthCredential(user, setting, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "agent", { it }) shouldBe saved
             verify(exactly = 0) { creds.store(any()) }
@@ -59,9 +61,9 @@ class GeneralGrantLifecycleUnitSpec : StringSpec({
                     .body("""{"access_token":"synthetic-new","expires_in":3600$scopeJson}""".toResponseBody()).build()
             }.build()
             val flow = OAuthFlowService(registry, creds, client, ObjectMapper(),
-                OAuthConfigProperties(redirectUri = "https://app.example.test/callback"), policies)
+                OAuthConfigProperties(redirectUri = "https://app.example.test/callback"), policies, ConnectionPolicyFixtures.authSettings(setting))
             try {
-                shouldThrow<IllegalStateException> {
+                shouldThrow<ConnectionPolicyDeniedException> {
                     flow.resolveOAuthCredential(user, setting, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "agent", { it })
                 }
                 verify(exactly = 0) { creds.store(any()) }
@@ -100,7 +102,7 @@ class GeneralGrantLifecycleUnitSpec : StringSpec({
                 Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                     .body("""{"access_token":"synthetic-new","expires_in":3600$scopeJson}""".toResponseBody()).build()
             }.build()
-            val flow = OAuthFlowService(mockk(), creds, client, ObjectMapper(), OAuthConfigProperties(redirectUri = ""), policies)
+            val flow = OAuthFlowService(mockk(), creds, client, ObjectMapper(), OAuthConfigProperties(redirectUri = ""), policies, ConnectionPolicyFixtures.authSettings(setting))
             suspend fun resolve() = flow.resolveOAuthCredential(user, setting, UUID.randomUUID(),
                 UUID.randomUUID(), UUID.randomUUID(), "agent", { it })
             try {
@@ -111,7 +113,7 @@ class GeneralGrantLifecycleUnitSpec : StringSpec({
                     result.data["refreshToken"] shouldBe "synthetic-refresh"
                     verify(exactly = 1) { creds.store(any()) }
                 } else {
-                    shouldThrow<IllegalStateException> { resolve() }
+                    shouldThrow<ConnectionPolicyDeniedException> { resolve() }
                     verify(exactly = 0) { creds.store(any()) }
                 }
                 requests shouldBe 1

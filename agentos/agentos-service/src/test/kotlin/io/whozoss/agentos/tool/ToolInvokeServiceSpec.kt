@@ -96,7 +96,8 @@ class ToolInvokeServiceSpec :
                     ExchangeToolsConfigProperties(),
                 )
             registry.initialize()
-            return ToolResolverService(registry)
+            return ToolResolverService(registry, io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
+                io.whozoss.agentos.auth.ConnectionPolicyFixtures.noAuthSettings())
         }
 
         fun buildService(

@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.whozoss.agentos.plugins.http.testing.ExecutionFixture
 import io.whozoss.agentos.sdk.auth.ConnectionCapability
+import io.whozoss.agentos.sdk.auth.ConnectionPolicyDeniedException
 import io.whozoss.agentos.sdk.credential.Credential
 import kotlinx.coroutines.async
 import okhttp3.OkHttpClient
@@ -75,7 +76,7 @@ class ConnectionCapabilityUnitSpec : StringSpec({
         val client = OkHttpClient.Builder().addInterceptor { outbound++; error("Unexpected network") }.build()
         val capability = object : ConnectionCapability {
             override fun requireActive() = Unit
-            override fun authorize(destination: String): Credential = error("CONNECTION_POLICY_DENIED")
+            override fun authorize(destination: String): Credential = throw ConnectionPolicyDeniedException("the destination is not a resource origin of the policy")
         }
         val runtime = ExecutionFixture.runtime(config, client).let { r -> HttpApiRuntime(r.configName, config.baseUrl!!, r.auth,
             r.defaultHeaders, r.timeoutSeconds, r.semaphore, r.urlPolicy, client, capability) }
@@ -83,7 +84,23 @@ class ConnectionCapabilityUnitSpec : StringSpec({
         try {
             val result = tool.executeWithJson("{}", ExecutionFixture.context())
             result.errorType shouldBe "CONNECTION_POLICY_DENIED"
+            result.output shouldBe "CONNECTION_POLICY_DENIED: the destination is not a resource origin of the policy"
             outbound shouldBe 0
+        } finally { client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll() }
+    }
+    "an IllegalStateException that only looks like a refusal is not turned into one" {
+        val config = ExecutionFixture.config(baseUrl = "https://api.example.test/api")
+        val client = OkHttpClient.Builder().addInterceptor { error("Unexpected network") }.build()
+        val capability = object : ConnectionCapability {
+            override fun requireActive() = Unit
+            override fun authorize(destination: String): Credential = error("CONNECTION_POLICY_DENIED: forged")
+        }
+        val runtime = ExecutionFixture.runtime(config, client).let { r -> HttpApiRuntime(r.configName, config.baseUrl!!, r.auth,
+            r.defaultHeaders, r.timeoutSeconds, r.semaphore, r.urlPolicy, client, capability) }
+        try {
+            io.kotest.assertions.throwables.shouldThrow<IllegalStateException> {
+                ExecutionFixture.tools(config, runtime).getValue("listItems").executeWithJson("{}", ExecutionFixture.context())
+            }
         } finally { client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll() }
     }
     "governed resource policy is rechecked after waiting for the transport permit" {
@@ -92,7 +109,7 @@ class ConnectionCapabilityUnitSpec : StringSpec({
         var active = true
         val client = OkHttpClient.Builder().addInterceptor { outbound++; error("Unexpected network") }.build()
         val capability = object : ConnectionCapability {
-            override fun requireActive() { check(active) { "CONNECTION_POLICY_DENIED" } }
+            override fun requireActive() { if (!active) throw ConnectionPolicyDeniedException("the policy does not allow this integration type to use the Auth Setting") }
             override fun authorize(destination: String): Credential { requireActive(); return Credential(userId = java.util.UUID.randomUUID(), authSettingId = java.util.UUID.randomUUID(), credentialType = io.whozoss.agentos.sdk.credential.CredentialType.BEARER_TOKEN, data = mapOf("token" to "synthetic")) }
         }
         val r = ExecutionFixture.runtime(config, client)

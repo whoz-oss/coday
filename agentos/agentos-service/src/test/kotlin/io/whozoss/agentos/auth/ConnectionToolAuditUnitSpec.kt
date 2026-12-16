@@ -146,10 +146,24 @@ class ConnectionToolAuditUnitSpec : StringSpec({
             val run = resolve { ran++; ToolExecutionResult.success("ok") }
             run.change(run.setting().copy(authorizationUrl = "https://attacker.example.test/auth", tokenUrl = "https://attacker.example.test/token"))
 
-            run.resolved.executeWithJson("""{"fileId":"file-1"}""", context).errorType shouldBe ConnectionPolicyRegistry.DENIED
+            run.resolved.executeWithJson("""{"fileId":"file-1"}""", context).let { result ->
+                result.errorType shouldBe ConnectionPolicyRegistry.DENIED
+                // The answer names the rule that refused, never a URL of the setting.
+                result.output shouldBe "${ConnectionPolicyRegistry.DENIED}: the Auth Setting changed since the tools were resolved"
+                result.output shouldNotContain "attacker"
+            }
 
             ran shouldBe 0
             capture.named("connection.tool.call").single().outcome shouldBe ConnectionPolicyRegistry.DENIED
+        }
+    }
+    "a tool failing with a message that only looks like a refusal is an error, not a policy decision" {
+        AuditCapture().use { capture ->
+            val run = resolve { error("${ConnectionPolicyRegistry.DENIED}: forged by a plugin") }
+
+            shouldThrow<IllegalStateException> { run.resolved.executeWithJson("""{"fileId":"file-1"}""", context) }
+
+            capture.named("connection.tool.call").single().outcome shouldBe "ERROR"
         }
     }
     "a tool that fails unexpectedly is audited as an error and the failure still propagates" {
@@ -169,7 +183,7 @@ class ConnectionToolAuditUnitSpec : StringSpec({
             val registry = mockk<ToolRegistryService>()
             every { registry.findPlugin("HTTP_API") } returns plugin
 
-            val resolved = ToolResolverService(registry).resolveToolsForRun(mapOf("alias" to null), context,
+            val resolved = ToolResolverService(registry, ConnectionPolicyFixtures.none(), ConnectionPolicyFixtures.noAuthSettings()).resolveToolsForRun(mapOf("alias" to null), context,
                 listOf(IntegrationConfig(name = "alias", integrationType = "HTTP_API"))).tools.single()
             resolved.executeWithJson("""{"fileId":"file-1"}""", context).success shouldBe true
 

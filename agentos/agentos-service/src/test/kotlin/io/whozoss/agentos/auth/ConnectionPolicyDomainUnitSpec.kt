@@ -11,6 +11,7 @@ import io.whozoss.agentos.authSetting.AuthType
 import io.whozoss.agentos.authSetting.OAuthDiscoverableAuthSetting
 import io.whozoss.agentos.authSetting.OAuthMcpDiscoverableAuthSetting
 import io.whozoss.agentos.authSetting.OAuthRegisteredAuthSetting
+import io.whozoss.agentos.sdk.auth.ConnectionPolicyDeniedException
 
 class ConnectionPolicyDomainUnitSpec : StringSpec({
     val auth = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -30,7 +31,7 @@ class ConnectionPolicyDomainUnitSpec : StringSpec({
         registry.isGoverned(setting) shouldBe true
         registry.policyIds(setting) shouldBe setOf("google-workspace")
         listOf("HTTP_API", "MCP_HTTP", "GOOGLE_WORKSPACE").forEach { type ->
-            shouldThrow<IllegalStateException> { registry.requireIntegration(setting, type) }.message!! shouldStartWith ConnectionPolicyRegistry.DENIED
+            shouldThrow<ConnectionPolicyDeniedException> { registry.requireIntegration(setting, type) }.message!! shouldStartWith ConnectionPolicyRegistry.DENIED
         }
     }
     fun ungoverned(setting: AuthSetting) {
@@ -41,7 +42,7 @@ class ConnectionPolicyDomainUnitSpec : StringSpec({
     "the legitimate Google setting stays usable by GOOGLE_WORKSPACE only, whatever its name" {
         registry.isGoverned(legit) shouldBe true
         registry.requireIntegration(legit, "GOOGLE_WORKSPACE")
-        shouldThrow<IllegalStateException> { registry.requireIntegration(legit, "HTTP_API") }
+        shouldThrow<ConnectionPolicyDeniedException> { registry.requireIntegration(legit, "HTTP_API") }
     }
     "the legacy Google endpoints are governed by domain, hence refused" { refused(legacy) }
     "the exact v2 endpoints with an extra query parameter are refused" {
@@ -83,11 +84,12 @@ class ConnectionPolicyDomainUnitSpec : StringSpec({
         registry.requireEndpointOwner(legit, token)
         registry.requireEndpointOwner(atlassian, "https://auth.atlassian.com/oauth/token")
         listOf(token, "https://OAUTH2.GOOGLEAPIS.COM./token", auth).forEach { url ->
-            shouldThrow<IllegalStateException> { registry.requireEndpointOwner(atlassian, url) }.message shouldBe ConnectionPolicyRegistry.DENIED
+            shouldThrow<ConnectionPolicyDeniedException> { registry.requireEndpointOwner(atlassian, url) }.reason shouldBe
+                "the endpoint is on the domain of a provider whose policy does not govern this Auth Setting"
         }
     }
     "a base governed by domain freezes its endpoints in overlays" {
-        shouldThrow<IllegalStateException> {
+        shouldThrow<ConnectionPolicyDeniedException> {
             AuthSettingMergeStrategy(registry).merge(legacy, legacy.copy(authorizationUrl = "https://idp.example.test/auth"))
         }
     }

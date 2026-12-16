@@ -66,6 +66,7 @@ class GitRepositoryConfigPolicySpec :
                 namespaceService = mockk(relaxed = true),
                 scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
                 scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
+                connectionPolicies = io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
             )
 
         val namespaceId = UUID.randomUUID()
@@ -141,6 +142,7 @@ class GitRepositoryConfigPolicySpec :
                 namespaceService = mockk(relaxed = true),
                 scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
                 scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
+                connectionPolicies = io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
             )
             val dedicatedNamespace = UUID.randomUUID()
             val namespaces = mockk<NamespaceService> {
@@ -181,6 +183,7 @@ class GitRepositoryConfigPolicySpec :
                     namespaceService = mockk(relaxed = true),
                     scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
                     scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
+                    connectionPolicies = io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
                 )
                 val value = if (updating) service.create(config(validParameters())) else config(validParameters())
                 clearMocks(provisioner, answers = false)
@@ -301,6 +304,7 @@ class GitRepositoryConfigPolicySpec :
                 namespaceService = mockk(relaxed = true),
                 scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
                 scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
+                connectionPolicies = io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
             )
             val saved = service.create(config(validParameters()))
             val failed = checkoutStore.markStatus(checkoutStore.findByNamespaceId(namespaceId)!!.id, RepositoryCheckoutStatus.FAILED, "first clone failed")

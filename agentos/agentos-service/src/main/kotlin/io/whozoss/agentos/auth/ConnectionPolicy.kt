@@ -2,6 +2,7 @@ package io.whozoss.agentos.auth
 
 import io.whozoss.agentos.audit.AuditLog
 import io.whozoss.agentos.authSetting.*
+import io.whozoss.agentos.sdk.auth.ConnectionPolicyDeniedException
 import io.whozoss.agentos.sdk.credential.Credential
 import io.whozoss.agentos.sdk.credential.CredentialType
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -53,38 +54,65 @@ data class ConnectionPolicy(
     val serviceEndpoints: Map<String, String> = emptyMap(),
 )
 
-/** Immutable startup snapshot; all matching bindings intersect, never override. */
+/**
+ * Immutable startup snapshot; all matching bindings intersect, never override.
+ *
+ * The configuration is required: a registry is only ever built from the server's [ConnectionPolicyProperties], so a
+ * component cannot end up with an empty registry (nothing governed) by default. An empty configuration is legitimate,
+ * but it has to be written.
+ *
+ * A configuration error fails startup with an [IllegalStateException] naming the policy and the rule broken. A refusal
+ * at runtime is a [ConnectionPolicyDeniedException] carrying the rule that refused, never a value.
+ */
 @Component
-class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPolicyProperties()) {
+class ConnectionPolicyRegistry(config: ConnectionPolicyProperties) {
     private val mode = config.mode
-    private val policies = config.policies.mapValues { (_, p) -> p.copy(
-        allowedAuthTypes = p.allowedAuthTypes.toSet(), authorizationUrls = p.authorizationUrls.map(::endpoint).toSet(),
-        tokenUrls = p.tokenUrls.map(::endpoint).toSet(), discoveryUrls = p.discoveryUrls.map(::endpoint).toSet(),
-        registrationUrls = p.registrationUrls.map(::endpoint).toSet(),
+    private val policies = config.policies.mapValues { (id, p) -> p.copy(
+        allowedAuthTypes = p.allowedAuthTypes.toSet(),
+        authorizationUrls = p.authorizationUrls.map { configuredEndpoint(id, "authorization-urls", it) }.toSet(),
+        tokenUrls = p.tokenUrls.map { configuredEndpoint(id, "token-urls", it) }.toSet(),
+        discoveryUrls = p.discoveryUrls.map { configuredEndpoint(id, "discovery-urls", it) }.toSet(),
+        registrationUrls = p.registrationUrls.map { configuredEndpoint(id, "registration-urls", it) }.toSet(),
         allowedScopes = (p.allowedScopes + p.serviceScopes.values.flatten()).toSet(),
         serviceScopes = p.serviceScopes.mapValues { it.value.toSet() },
         providerDomains = p.providerDomains.map { it.lowercase().trimEnd('.') }.toSet(),
-        allowedIntegrationTypes = p.allowedIntegrationTypes.toSet(), resourceOrigins = p.resourceOrigins.map { origin(it, true) }.toSet(),
-        serviceEndpoints = p.serviceEndpoints.mapValues { serviceEndpoint(it.value) },
+        allowedIntegrationTypes = p.allowedIntegrationTypes.toSet(),
+        resourceOrigins = p.resourceOrigins.map { configuredOrigin(id, it) }.toSet(),
+        serviceEndpoints = p.serviceEndpoints.mapValues { (service, url) -> configuredServiceEndpoint(id, service, url) },
     ) }
     private val names = config.authSettingNames.mapValues { it.value.toSet() }
     private val ids = config.authSettingIds.mapValues { it.value.toSet() }
 
     init {
-        check(policies.keys.all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*")) }) { DENIED }
-        check((names.values + ids.values).all { binding -> binding.isNotEmpty() && binding.all { it in policies } }) { DENIED }
-        check(policies.values.all { p -> p.serviceScopes.all { (service, scopes) ->
-            service.matches(Regex("[A-Za-z][A-Za-z0-9_]*")) && scopes.isNotEmpty() && scopes.all { it.isNotBlank() && it.none(Char::isWhitespace) }
-        } }) { DENIED }
-        // A provider domain is a bare DNS name: no wildcard, scheme, path, port or userinfo.
-        check(policies.values.all { p -> p.providerDomains.all { DOMAIN.matches(it) } }) { DENIED }
-        // A service endpoint is named like a service and stays on the provider's domains.
-        check(policies.values.all { p -> p.serviceEndpoints.all { (service, url) ->
-            service.matches(Regex("[A-Za-z][A-Za-z0-9_]*")) && (p.providerDomains.isEmpty() || owned(url, p.providerDomains))
-        } }) { DENIED }
+        policies.keys.forEach { id -> requireConfig(POLICY_ID.matches(id), id, "a policy id is letters, digits, '.', '_' or '-', starting with a letter or digit") }
+        (names + ids.mapKeys { it.key.toString() }).forEach { (setting, binding) ->
+            requireConfig(binding.isNotEmpty() && binding.all { it in policies }, "auth-setting binding '$setting'",
+                "must name at least one policy, and only policies that are configured")
+        }
+        policies.forEach { (id, p) ->
+            p.serviceScopes.forEach { (service, scopes) ->
+                requireConfig(SERVICE_NAME.matches(service), id, "service '$service' must be named with letters, digits and '_'")
+                requireConfig(scopes.isNotEmpty() && scopes.all { it.isNotBlank() && it.none(Char::isWhitespace) }, id,
+                    "service '$service' must list at least one scope, each without blanks")
+            }
+            // A provider domain is a bare DNS name: no wildcard, scheme, path, port or userinfo.
+            p.providerDomains.forEach { domain ->
+                requireConfig(DOMAIN.matches(domain), id, "provider domain '$domain' must be a bare lower-case DNS name such as example.com")
+            }
+            // A service endpoint is named like a service and stays on the provider's domains.
+            p.serviceEndpoints.forEach { (service, url) ->
+                requireConfig(SERVICE_NAME.matches(service), id, "service endpoint '$service' must be named with letters, digits and '_'")
+                requireConfig(p.providerDomains.isEmpty() || owned(url, p.providerDomains), id,
+                    "service endpoint '$service' must be on one of the provider domains")
+            }
+        }
         // One provider, one policy: overlapping domains would make two policies intersect and both become unusable.
         val declared = policies.flatMap { (id, p) -> p.providerDomains.map { id to it } }
-        check(declared.none { (a, da) -> declared.any { (b, db) -> a != b && (inDomains(da, setOf(db)) || inDomains(db, setOf(da))) } }) { DENIED }
+        declared.forEach { (a, da) ->
+            declared.firstOrNull { (b, db) -> a != b && (inDomains(da, setOf(db)) || inDomains(db, setOf(da))) }?.let { (b, _) ->
+                requireConfig(false, a, "its provider domains overlap those of policy '$b': one provider, one policy")
+            }
+        }
         // The server-owned ceilings are what every governed connection is judged against: record what was loaded.
         if (policies.isNotEmpty()) {
             AuditLog.record("connection.policy.loaded", "SUCCESS", mapOf(
@@ -151,7 +179,8 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
     /** Whether any policy lets [integrationType] use a governed connection: its configuration is then audited. */
     fun governsIntegrationType(integrationType: String): Boolean = policies.values.any { integrationType in it.allowedIntegrationTypes }
 
-    private fun selected(setting: AuthSetting): List<ConnectionPolicy> = selectedIds(setting).map { policies[it] ?: error(DENIED) }
+    private fun selected(setting: AuthSetting): List<ConnectionPolicy> =
+        selectedIds(setting).map { policies[it] ?: deny("the Auth Setting is bound to a policy that is not configured") }
 
     private fun selectedIds(setting: AuthSetting): Set<String> {
         val data = setting.toDataMap()
@@ -161,7 +190,7 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
         val classified = policies.filterValues { p ->
             listOf("authorizationUrl" to p.authorizationUrls, "tokenUrl" to p.tokenUrls,
                 "discoveryUrl" to p.discoveryUrls).any { (key, allowed) ->
-                data[key]?.let { url -> runCatching { endpoint(url) in allowed }.getOrDefault(false) } == true
+                data[key]?.let { url -> endpointOrNull(url) in allowed } == true
             }
         }.keys
         // Domain classification catches what exact URLs miss: any endpoint on a provider domain binds its policy.
@@ -179,39 +208,44 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
         val owners = policies.filterValues { it.providerDomains.isNotEmpty() && owned(url, it.providerDomains) }.keys
         if (owners.isEmpty()) return
         val selected = selectedIds(setting)
-        check(owners.all { it in selected }) { DENIED }
+        requireAllowed(owners.all { it in selected }, "the endpoint is on the domain of a provider whose policy does not govern this Auth Setting")
     }
 
     fun requireSetting(setting: AuthSetting) {
         val selected = selected(setting)
-        check(selected.isNotEmpty() || mode == ConnectionPolicyMode.COMPATIBILITY) { DENIED }
+        requireAllowed(selected.isNotEmpty() || mode == ConnectionPolicyMode.COMPATIBILITY,
+            "strict mode: the Auth Setting is governed by no connection policy")
         val data = setting.toDataMap()
         selected.forEach { p ->
-            check(setting.authType in p.allowedAuthTypes) { DENIED }
+            requireAllowed(setting.authType in p.allowedAuthTypes, "the policy does not allow this authentication type")
             when (setting) {
                 is OAuthRegisteredAuthSetting, is OAuthCustomAuthSetting -> {
-                    requireEndpoint(data["authorizationUrl"].orEmpty(), p.authorizationUrls)
-                    requireEndpoint(data["tokenUrl"].orEmpty(), p.tokenUrls)
+                    requireEndpoint(data["authorizationUrl"].orEmpty(), p.authorizationUrls, "authorization")
+                    requireEndpoint(data["tokenUrl"].orEmpty(), p.tokenUrls, "token")
                 }
-                is OAuthDiscoverableAuthSetting -> requireEndpoint(setting.discoveryUrl, p.discoveryUrls)
-                is OAuthMcpDiscoverableAuthSetting -> error("$DENIED: MCP discovery is not supported for governed connections")
+                is OAuthDiscoverableAuthSetting -> requireEndpoint(setting.discoveryUrl, p.discoveryUrls, "discovery")
+                is OAuthMcpDiscoverableAuthSetting -> deny("MCP discovery is not supported for governed connections")
                 else -> Unit
             }
             if (setting.authType in OAUTH_TYPES) {
                 val requested = scopes(data["scopes"])
-                check(requested.isNotEmpty() && p.allowedScopes.containsAll(requested)) { DENIED }
+                requireAllowed(requested.isNotEmpty(), "a governed OAuth Auth Setting must request scopes")
+                requireAllowed(p.allowedScopes.containsAll(requested), "the Auth Setting requests a scope the policy does not allow")
             }
         }
     }
 
     fun requireIntegration(setting: AuthSetting, integrationType: String) {
         requireSetting(setting)
-        selected(setting).forEach { check(integrationType in it.allowedIntegrationTypes) { DENIED } }
+        selected(setting).forEach {
+            requireAllowed(integrationType in it.allowedIntegrationTypes, "the policy does not allow this integration type to use the Auth Setting")
+        }
     }
 
     fun requireResource(setting: AuthSetting, integrationType: String, destination: String) {
         requireIntegration(setting, integrationType)
-        selected(setting).forEach { check(origin(destination) in it.resourceOrigins) { DENIED } }
+        val target = originOrNull(destination) ?: deny("the destination is not a plain HTTPS URL")
+        selected(setting).forEach { requireAllowed(target in it.resourceOrigins, "the destination is not a resource origin of the policy") }
     }
 
     fun requireEndpoint(setting: AuthSetting, kind: String, url: String) {
@@ -221,34 +255,54 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
             "token" -> p.tokenUrls
             "discovery" -> p.discoveryUrls
             "registration" -> p.registrationUrls
-            else -> error(DENIED)
-        }) }
+            else -> deny("unknown OAuth endpoint kind")
+        }, kind) }
     }
 
     fun requireGrant(setting: AuthSetting, credential: Credential, userId: UUID) {
         requireSetting(setting)
         if (isGoverned(setting)) {
-            check(credential.userId == userId && credential.authSettingId == setting.metadata.id) { DENIED }
+            requireAllowed(credential.userId == userId && credential.authSettingId == setting.metadata.id,
+                "the credential belongs to another user or Auth Setting")
             val expected = when (setting.authType) {
                 AuthType.API_KEY -> CredentialType.API_KEY
                 AuthType.BEARER_TOKEN -> CredentialType.BEARER_TOKEN
                 AuthType.BASIC_AUTH -> CredentialType.BASIC_AUTH
                 else -> CredentialType.OAUTH_TOKENS
             }
-            check(credential.credentialType == expected) { DENIED }
+            requireAllowed(credential.credentialType == expected, "the credential type does not match the Auth Setting")
             if (expected == CredentialType.OAUTH_TOKENS) {
                 val actual = scopes(credential.data["scope"])
-                check(actual.isNotEmpty() && scopes(setting.toDataMap()["scopes"]).containsAll(actual) &&
-                    selected(setting).all { it.allowedScopes.containsAll(actual) }) { "$DENIED: unknown or disallowed OAuth grant; reconnect" }
+                requireAllowed(actual.isNotEmpty() && scopes(setting.toDataMap()["scopes"]).containsAll(actual) &&
+                    selected(setting).all { it.allowedScopes.containsAll(actual) }, "unknown or disallowed OAuth grant; reconnect")
             }
         }
     }
 
     companion object {
-        const val DENIED = "CONNECTION_POLICY_DENIED"
+        /** The stable error code of a refusal, the same as [ConnectionPolicyDeniedException.CODE]. */
+        const val DENIED = ConnectionPolicyDeniedException.CODE
 
         /** The Auth Setting fields that hold an endpoint URL, for every OAuth type. */
         val ENDPOINT_KEYS = listOf("authorizationUrl", "tokenUrl", "discoveryUrl", "resourceUrl")
+
+        /** Refuses with [reason]: constant text naming the rule, never a value of the configuration or the caller. */
+        fun deny(reason: String): Nothing = throw ConnectionPolicyDeniedException(reason)
+
+        fun requireAllowed(condition: Boolean, reason: String) {
+            if (!condition) deny(reason)
+        }
+
+        /** A server configuration error: startup fails, naming the policy and the rule, so an administrator can fix it. */
+        private fun requireConfig(condition: Boolean, policy: String, rule: String) {
+            check(condition) { "Invalid connection policy configuration ($policy): $rule" }
+        }
+
+        private val POLICY_ID = Regex("[A-Za-z0-9][A-Za-z0-9._-]*")
+        private val SERVICE_NAME = Regex("[A-Za-z][A-Za-z0-9_]*")
+        private val WHITESPACE = Regex("\\s+")
+        /** Ambiguous dot segments and encoded path separators: refused rather than repaired. */
+        private val AMBIGUOUS_PATH = Regex("(?i)%2e|%2f|%5c|(?:^|/)\\.\\.?(?:/|$)")
 
         /** A bare lower-case DNS name of at least two labels (same rule as GooglePolicy.DOMAIN, copied: no plugin dependency). */
         private val DOMAIN = Regex("(?=.{1,253}\$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
@@ -265,30 +319,46 @@ class ConnectionPolicyRegistry(config: ConnectionPolicyProperties = ConnectionPo
             else -> inDomains(host, domains)
         }
         private val OAUTH_TYPES = setOf(AuthType.OAUTH_REGISTERED, AuthType.OAUTH_CUSTOM, AuthType.OAUTH_DISCOVERABLE, AuthType.OAUTH_MCP_DISCOVERABLE)
-        private fun scopes(value: String?) = value?.trim()?.takeIf { it.isNotEmpty() }?.split(Regex("\\s+"))?.toSet().orEmpty()
-        private fun endpoint(raw: String): String {
-            val url = raw.toHttpUrlOrNull()
-            check(url != null && url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
-                url.fragment == null && raw == raw.trim() && !raw.contains('\\')) { DENIED }
-            // Reject ambiguous dot segments and encoded path separators rather than repairing them.
-            // A URL OkHttp accepts but java.net.URI does not (non-ASCII host, for instance) is refused, never thrown as is.
-            check(runCatching { !Regex("(?i)%2e|%2f|%5c|(?:^|/)\\.\\.?(?:/|$)").containsMatchIn(java.net.URI(raw).rawPath.orEmpty()) }
-                .getOrDefault(false)) { DENIED }
-            return url.toString()
+        private fun scopes(value: String?) = value?.trim()?.takeIf { it.isNotEmpty() }?.split(WHITESPACE)?.toSet().orEmpty()
+
+        /**
+         * The normalized form of an exact HTTPS endpoint, or null when [raw] is not one: no userinfo, fragment, padding,
+         * backslash, ambiguous dot segment nor encoded separator. A URL OkHttp accepts but java.net.URI does not
+         * (non-ASCII host, for instance) is not one either.
+         */
+        private fun endpointOrNull(raw: String): String? {
+            val url = raw.toHttpUrlOrNull() ?: return null
+            val plain = url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
+                url.fragment == null && raw == raw.trim() && !raw.contains('\\')
+            val unambiguous = runCatching { !AMBIGUOUS_PATH.containsMatchIn(java.net.URI(raw).rawPath.orEmpty()) }.getOrDefault(false)
+            return url.toString().takeIf { plain && unambiguous }
         }
-        private fun origin(raw: String, configured: Boolean = false): String {
-            val url = endpoint(raw).toHttpUrlOrNull()!!
-            check(!configured || (url.encodedPath == "/" && url.query == null)) { DENIED }
-            return "https://${url.host}:${url.port}"
+
+        private fun originOrNull(raw: String): String? =
+            endpointOrNull(raw)?.toHttpUrlOrNull()?.let { "https://${it.host}:${it.port}" }
+
+        private fun requireEndpoint(raw: String, allowed: Set<String>, kind: String) {
+            requireAllowed(endpointOrNull(raw)?.let { it in allowed } == true, "the $kind endpoint is not one the policy allows")
         }
-        private fun requireEndpoint(raw: String, allowed: Set<String>) { check(endpoint(raw) in allowed) { DENIED } }
+
+        private fun configuredEndpoint(policy: String, field: String, raw: String): String =
+            endpointOrNull(raw) ?: error("Invalid connection policy configuration ($policy): every entry of $field must be an exact HTTPS URL")
+
+        /** A resource origin: `https://host[:port]`, no path, no query. */
+        private fun configuredOrigin(policy: String, raw: String): String {
+            val url = endpointOrNull(raw)?.toHttpUrlOrNull()
+            requireConfig(url != null && url.encodedPath == "/" && url.query == null, policy,
+                "every resource origin must be https://host[:port], without path or query")
+            return "https://${url!!.host}:${url.port}"
+        }
 
         /** A service endpoint: an exact HTTPS URL with a path (an MCP endpoint is not an origin) and no query. */
-        private fun serviceEndpoint(raw: String): String {
-            val normalized = endpoint(raw)
-            val url = normalized.toHttpUrlOrNull()!!
-            check(url.encodedPath != "/" && url.query == null) { DENIED }
-            return normalized
+        private fun configuredServiceEndpoint(policy: String, service: String, raw: String): String {
+            val normalized = endpointOrNull(raw)
+            val url = normalized?.toHttpUrlOrNull()
+            requireConfig(url != null && url.encodedPath != "/" && url.query == null, policy,
+                "service endpoint '$service' must be an exact HTTPS URL with a path and no query")
+            return normalized!!
         }
     }
 }

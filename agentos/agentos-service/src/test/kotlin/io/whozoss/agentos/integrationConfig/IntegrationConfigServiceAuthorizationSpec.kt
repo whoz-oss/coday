@@ -70,6 +70,7 @@ class IntegrationConfigServiceAuthorizationSpec : StringSpec({
             namespaceService = namespaceService,
             scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
             scopedAccessPolicy = scopedAccessPolicy,
+            connectionPolicies = io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
         )
 
         init {

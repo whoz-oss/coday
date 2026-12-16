@@ -14,6 +14,7 @@ import io.whozoss.agentos.authSetting.AuthType
 import io.whozoss.agentos.authSetting.OAuthDiscoverableAuthSetting
 import io.whozoss.agentos.authSetting.OAuthRegisteredAuthSetting
 import io.whozoss.agentos.credential.CredentialService
+import io.whozoss.agentos.sdk.auth.ConnectionPolicyDeniedException
 import io.whozoss.agentos.sdk.credential.Credential
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -50,11 +51,11 @@ class OAuthProviderDomainUnitSpec : StringSpec({
                 """{"authorization_endpoint":"https://accounts.owned.test/auth","token_endpoint":"https://accounts.owned.test/token"}"""
                     .toResponseBody()).build()
         }.build()
-        val flow = OAuthFlowService(pending, creds, client, ObjectMapper(), config, registry)
+        val flow = OAuthFlowService(pending, creds, client, ObjectMapper(), config, registry, ConnectionPolicyFixtures.noAuthSettings())
         try {
-            shouldThrow<IllegalStateException> {
+            shouldThrow<ConnectionPolicyDeniedException> {
                 flow.resolveOAuthCredential(user, setting, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "agent", { it })
-            }.message shouldBe ConnectionPolicyRegistry.DENIED
+            }.message shouldBe "${ConnectionPolicyRegistry.DENIED}: the endpoint is on the domain of a provider whose policy does not govern this Auth Setting"
             requests shouldBe listOf(setting.discoveryUrl)
             verify(exactly = 0) { pending.register(any(), any()) }
             verify(exactly = 0) { creds.store(any()) }
@@ -94,7 +95,7 @@ class OAuthProviderDomainUnitSpec : StringSpec({
                 override fun lookup(hostname: String) =
                     if (hostname.endsWith(".test")) listOf(InetAddress.getLoopbackAddress()) else Dns.SYSTEM.lookup(hostname)
             }).build()
-            val flow = OAuthFlowService(pending, creds, client, ObjectMapper(), config, registry)
+            val flow = OAuthFlowService(pending, creds, client, ObjectMapper(), config, registry, ConnectionPolicyFixtures.noAuthSettings())
             try {
                 val result: Credential? =
                     flow.resolveOAuthCredential(user, setting, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "agent", { it })
