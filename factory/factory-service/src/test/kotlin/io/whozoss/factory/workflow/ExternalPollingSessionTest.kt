@@ -80,8 +80,8 @@ class ExternalPollingSessionTest : Neo4jDomainIntegrationTest() {
         assertThat(result.status).isEqualTo(201)
     }
 
-    private fun pending(reason: String = "CI_CHECKS_PENDING", retryAfter: Int? = null) = CapabilityExecution(
-        CapabilityOutcome.ExternalPending("ci", "ci-checks", reason, "2 checks running", retryAfter),
+    private fun pending(reason: String = "CI_CHECKS_PENDING", retryAfter: Int? = null, category: String? = null) = CapabilityExecution(
+        CapabilityOutcome.ExternalPending("ci", "ci-checks", reason, "2 checks running", retryAfter, category = category),
     )
 
     private fun green(stepId: String) = CapabilityExecution(
@@ -214,6 +214,81 @@ class ExternalPollingSessionTest : Neo4jDomainIntegrationTest() {
         assertThat(failure.facts["pollCount"]).isEqualTo(1)
         // The capability is not called again once the window is over.
         verify(exactly = 1) { f.capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `the wait category is carried by the poll and a category change never resets the window`() {
+        val id = "poll-category"
+        start(id)
+        val f = fixture()
+        var calls = 0
+        every { f.capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) } answers {
+            if (++calls == 1) pending("PR_APPROVAL_REQUIRED", category = "approval_required")
+            else pending("PR_MERGEABILITY_UNKNOWN", category = "github_computing")
+        }
+        f.service.runSession(scope, namespace, id, repoRoot)
+        val first = pollOf(id, "ci")
+        assertThat(first["category"]).isEqualTo("approval_required")
+
+        f.clock.now = f.clock.now.plusSeconds(61)
+        f.service.runSession(scope, namespace, id, repoRoot)
+        val second = pollOf(id, "ci")
+
+        assertThat(second["category"]).isEqualTo("github_computing")
+        assertThat(second["reason"]).isEqualTo("PR_MERGEABILITY_UNKNOWN")
+        assertThat(second["firstPollStartedAt"]).isEqualTo(first["firstPollStartedAt"])
+        assertThat(second["deadlineAt"]).isEqualTo(first["deadlineAt"])
+        assertThat(second["pollCount"]).isEqualTo(2)
+    }
+
+    @Test
+    fun `a pending wait without category has no category in the poll`() {
+        val id = "poll-no-category"
+        start(id)
+        val f = fixture()
+        every { f.capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) } returns pending()
+        f.service.runSession(scope, namespace, id, repoRoot)
+        assertThat(pollOf(id, "ci").containsKey("category")).isFalse()
+    }
+
+    @Test
+    fun `the timeout keeps the last wait category readable and stays a failure without return`() {
+        val id = "poll-timeout-category"
+        start(id)
+        val f = fixture()
+        every { f.capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) } returns
+            pending("PR_APPROVAL_REQUIRED", category = "approval_required")
+        f.service.runSession(scope, namespace, id, repoRoot)
+        val polls = pollOf(id, "ci")
+
+        // The wake past the deadline fails the step: the sweeper path reads the category from the stored poll.
+        f.clock.now = Instant.parse(polls["deadlineAt"] as String).plusSeconds(1)
+        val result = f.service.runSession(scope, namespace, id, repoRoot)
+
+        assertThat(result.status).isEqualTo(WorkflowStatuses.FAILED)
+        val failure = evidenceRepository.list(scope, namespace, id, "ci").last { it.outcome == WorkflowStatuses.FAILED }
+        assertThat(failure.facts["code"]).isEqualTo("POLL_TIMEOUT_EXCEEDED")
+        assertThat(failure.facts["lastWaitCategory"]).isEqualTo("approval_required")
+        assertThat(failure.facts["message"])
+            .isEqualTo("The external condition was still pending after 1800 seconds (last wait: approval_required).")
+        assertThat(workflowRepository.findInstance(scope, namespace, id)!!.projection).doesNotContainKeys("correctionCounts", "correction")
+    }
+
+    @Test
+    fun `the timeout message names the raw reason when the wait has no category`() {
+        val id = "poll-timeout-reason"
+        start(id)
+        val f = fixture()
+        every { f.capability.resolveAndRecord(any(), any(), any(), any(), any(), any(), any()) } returns pending()
+        f.service.runSession(scope, namespace, id, repoRoot)
+
+        f.clock.now = Instant.parse(pollOf(id, "ci")["deadlineAt"] as String).plusSeconds(1)
+        f.service.runSession(scope, namespace, id, repoRoot)
+
+        val failure = evidenceRepository.list(scope, namespace, id, "ci").last { it.outcome == WorkflowStatuses.FAILED }
+        assertThat(failure.facts).doesNotContainKey("lastWaitCategory")
+        assertThat(failure.facts["message"])
+            .isEqualTo("The external condition was still pending after 1800 seconds (last wait: CI_CHECKS_PENDING).")
     }
 
     @Test

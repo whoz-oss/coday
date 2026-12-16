@@ -1185,11 +1185,11 @@ class SessionRunService(
         ticket: String?,
     ): String {
         val now = clock.instant()
-        val (source, reason, requestedInterval, attemptId) = when (val outcome = execution.outcome) {
+        val (source, reason, requestedInterval, attemptId, category) = when (val outcome = execution.outcome) {
             is CapabilityOutcome.ExternalPending ->
-                PendingWait(outcome.source, outcome.reason, outcome.retryAfterSeconds, execution.attemptId)
+                PendingWait(outcome.source, outcome.reason, outcome.retryAfterSeconds, execution.attemptId, outcome.category)
             is CapabilityOutcome.AgentInProgress ->
-                PendingWait("agent", outcome.summary, outcome.retryAfterSeconds, outcome.attemptId ?: execution.attemptId)
+                PendingWait("agent", outcome.summary, outcome.retryAfterSeconds, outcome.attemptId ?: execution.attemptId, null)
             else -> error("Not a pending outcome")
         }
         val previous = statuses.polls[step.id]
@@ -1201,6 +1201,7 @@ class SessionRunService(
             recordPollTimeout(
                 scope, namespaceId, workflowId, step, statuses, expectedRevision,
                 pollCount = pollCount, firstPollStartedAt = firstPollStartedAt, deadline = deadline, lastReason = reason,
+                lastCategory = category,
             )
             return WorkflowStatuses.FAILED
         }
@@ -1216,6 +1217,7 @@ class SessionRunService(
             "pollCount" to pollCount,
             "intervalSeconds" to interval,
             "reason" to reason.take(MAX_POLL_REASON_CHARS),
+            "category" to category,
             "attemptId" to attemptId,
         ).filterValues { it != null }
         val park = {
@@ -1243,7 +1245,13 @@ class SessionRunService(
     private class ExternalWaitSchedulingException(cause: Throwable) :
         RuntimeException("EXTERNAL_WAIT_SCHEDULING_FAILED: ${cause.message ?: cause.javaClass.simpleName}", cause)
 
-    private data class PendingWait(val source: String, val reason: String, val retryAfterSeconds: Int?, val attemptId: String?)
+    private data class PendingWait(
+        val source: String,
+        val reason: String,
+        val retryAfterSeconds: Int?,
+        val attemptId: String?,
+        val category: String?,
+    )
 
     /** The first parked step whose next poll is due (a parked step without poll state is polled at once). */
     private fun dueExternalWait(steps: List<WorkflowStepDefinition>, statuses: SessionProgress): String? {
@@ -1274,7 +1282,7 @@ class SessionRunService(
                 scope, namespaceId, workflowId, step, statuses, expectedRevision,
                 pollCount = (poll["pollCount"] as? Number)?.toInt() ?: 0,
                 firstPollStartedAt = (poll["firstPollStartedAt"] as? String)?.let(Instant::parse),
-                deadline = deadline, lastReason = poll["reason"] as? String,
+                deadline = deadline, lastReason = poll["reason"] as? String, lastCategory = poll["category"] as? String,
             )
             failed = true
         }
@@ -1297,6 +1305,7 @@ class SessionRunService(
         firstPollStartedAt: Instant?,
         deadline: Instant,
         lastReason: String?,
+        lastCategory: String? = null,
     ) {
         val executionId = statuses.executions[step.id]?.get("executionId") as? String
         val evidenceKey = "poll-timeout:$workflowId:${step.id}:${executionId ?: "legacy"}:${firstPollStartedAt ?: deadline}"
@@ -1316,8 +1325,10 @@ class SessionRunService(
                         "firstPollStartedAt" to firstPollStartedAt?.toString(),
                         "deadlineAt" to deadline.toString(),
                         "lastReason" to lastReason,
+                        "lastWaitCategory" to lastCategory,
                         "executionId" to executionId,
-                        "message" to "The external condition was still pending after ${pollingProperties.effectiveMaxWaitSeconds} seconds.",
+                        "message" to "The external condition was still pending after ${pollingProperties.effectiveMaxWaitSeconds} seconds" +
+                            ((lastCategory ?: lastReason?.take(MAX_POLL_REASON_CHARS))?.let { " (last wait: $it)" } ?: "") + ".",
                     ).filterValues { it != null },
                     idempotencyKey = evidenceKey,
                     createdAt = null,

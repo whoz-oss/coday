@@ -2070,8 +2070,8 @@ class WorkflowService(
         val code = retryFailureCode(failure)
         return when {
             code == null -> WorkflowErrorCodes.ACTION_NOT_ALLOWED to "A step failed by an automatic oracle cannot be retried on its own."
-            code == "CI_CHECKS_FAILED" && step.outcomeTransitions?.fail?.action == "return" ->
-                WorkflowErrorCodes.ACTION_NOT_ALLOWED to "A red CI verdict routed by fail.return is never retried manually."
+            (code == "CI_CHECKS_FAILED" || code == "PR_MERGE_CONFLICT") && step.outcomeTransitions?.fail?.action == "return" ->
+                WorkflowErrorCodes.ACTION_NOT_ALLOWED to "A red CI or conflict verdict routed by fail.return is never retried manually."
             else -> null
         }
     }

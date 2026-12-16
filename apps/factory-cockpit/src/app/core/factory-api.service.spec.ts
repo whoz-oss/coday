@@ -832,6 +832,44 @@ describe('FactoryApiService', () => {
       expect(result).toEqual(payload)
     })
 
+    it('assignGitHubKeyWorkstreams sends namespaceIds only when some are given', () => {
+      service.assignGitHubKeyWorkstreams('k1', ['ws-1'], false, []).subscribe()
+      const without = http.expectOne(`${url}/k1/workstreams`)
+      expect(without.request.body).toEqual({ workstreamIds: ['ws-1'], transfer: false })
+      expect('namespaceIds' in (without.request.body as object)).toBe(false)
+      without.flush({ data: {} })
+
+      service.assignGitHubKeyWorkstreams('k1', ['ws-1'], true, ['ns-9']).subscribe()
+      const withNamespaces = http.expectOne(`${url}/k1/workstreams`)
+      expect(withNamespaces.request.method).toBe('PUT')
+      expect(withNamespaces.request.body).toEqual({ workstreamIds: ['ws-1'], namespaceIds: ['ns-9'], transfer: true })
+      withNamespaces.flush({ data: {} })
+    })
+
+    it('assignGitHubKeyWorkstreams keeps the 404 NAMESPACE_NOT_FOUND refusal and its namespace ids', () => {
+      let error: FactoryApiError | undefined
+      service
+        .assignGitHubKeyWorkstreams('k1', [], false, ['ns-9'])
+        .subscribe({ error: (e: FactoryApiError) => (error = e) })
+
+      http
+        .expectOne(`${url}/k1/workstreams`)
+        .flush(
+          {
+            error: {
+              code: 'NAMESPACE_NOT_FOUND',
+              message: 'Unknown or inaccessible',
+              details: { namespaceIds: ['ns-9'] },
+            },
+          },
+          { status: 404, statusText: 'Not Found' }
+        )
+
+      expect(error).toEqual(
+        expect.objectContaining({ code: 'NAMESPACE_NOT_FOUND', status: 404, details: { namespaceIds: ['ns-9'] } })
+      )
+    })
+
     it('assignGitHubKeyWorkstreams keeps the 409 GITHUB_KEY_TRANSFER_REQUIRED conflicts in the details', () => {
       let error: FactoryApiError | undefined
       service

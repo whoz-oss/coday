@@ -25,6 +25,7 @@ interface ApiStub {
   getRunConcurrency: jest.Mock
   updateRunConcurrency: jest.Mock
   getGitHubKeys: jest.Mock
+  getNamespaces: jest.Mock
 }
 
 function createApi(overrides: Partial<ApiStub> = {}): ApiStub {
@@ -32,6 +33,7 @@ function createApi(overrides: Partial<ApiStub> = {}): ApiStub {
     getRunConcurrency: jest.fn().mockReturnValue(of(settings)),
     updateRunConcurrency: jest.fn().mockReturnValue(of({ ...settings, maxParallelRuns: 7, updatedBy: 'alice' })),
     getGitHubKeys: jest.fn().mockReturnValue(of(noKeys)),
+    getNamespaces: jest.fn().mockReturnValue(of([])),
     ...overrides,
   }
 }

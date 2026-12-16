@@ -4,11 +4,14 @@ import { MatButtonModule } from '@angular/material/button'
 import { MatIconModule } from '@angular/material/icon'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
 import { MatSlideToggleModule } from '@angular/material/slide-toggle'
-import { WorkflowDefinition } from '../../core/factory-api.service'
+import { WorkflowDefinition, WorkflowDefinitionDiagnostic } from '../../core/factory-api.service'
 import { FactoryStore } from '../../core/factory.store'
 import { provenanceLabel } from '../../core/launch-definitions'
 import { ShellState } from '../../core/shell-state'
 import { WorkflowDefinitionsStateService } from '../../core/workflow-definitions-state.service'
+
+/** Source-level diagnostic: the repository of a namespace could not be read at all. Informational, not a file problem. */
+const REPOSITORY_UNAVAILABLE = 'WORKFLOW_REPOSITORY_UNAVAILABLE'
 
 /**
  * Read-only catalog of workflow definitions, from the organization registry and from the repository files of the
@@ -17,6 +20,9 @@ import { WorkflowDefinitionsStateService } from '../../core/workflow-definitions
  * Each card is a router link navigating to the detail page
  * (`/workflows/:type/:version`) with a dependency diagram and per-step instructions editor.
  * There is no in-place expansion: the list stays flat and stable.
+ *
+ * Unavailable repository sources are shown as information (they do not block the loaded workflows); only genuine
+ * file and definition problems are shown as warnings.
  */
 @Component({
   selector: 'sf-workflows-page',
@@ -32,6 +38,12 @@ export class WorkflowsPageComponent {
 
   protected readonly definitions = this.state.definitions
   protected readonly diagnostics = this.state.diagnostics
+  /** Genuine repository file / definition problems, shown as a warning. */
+  protected readonly problems = computed(() => this.diagnostics().filter((d) => d.code !== REPOSITORY_UNAVAILABLE))
+  /** Namespaces whose repository could not be loaded, shown as information. */
+  protected readonly unavailableSources = computed(() =>
+    this.diagnostics().filter((d) => d.code === REPOSITORY_UNAVAILABLE)
+  )
   protected readonly loading = this.state.loading
   protected readonly showArchived = this.state.showArchived
   protected readonly error = computed(
@@ -45,6 +57,19 @@ export class WorkflowsPageComponent {
       const namespaceId = this.store.selectedNamespaceId()
       untracked(() => this.state.load(namespaceId))
     })
+  }
+
+  /**
+   * Names the namespace of an unavailable repository source: readable name when known, its id otherwise, and an honest
+   * generic text when the backend sent no namespace.
+   */
+  protected unavailableSourceLabel(diagnostic: WorkflowDefinitionDiagnostic): string {
+    const id = diagnostic.namespaceId?.trim()
+    if (!id) return 'Namespace not identified'
+    const names = this.store.namespaces()
+    // The global backend view lower-cases ids while the store keeps them as AgentOS sent them.
+    const name = names.get(id) ?? [...names.entries()].find(([key]) => key.toLowerCase() === id.toLowerCase())?.[1]
+    return name && name !== id ? `${name} (${id})` : `Namespace ${id}`
   }
 
   /** Reload the catalog of the current workstream (or the global view). */

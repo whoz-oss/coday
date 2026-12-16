@@ -13,6 +13,8 @@ import kotlin.time.Duration
  * - the Gradle specifics of a launch: a minimal environment (see [isInheritedVariable]), optional JAVA_HOME,
  *   bounded output, `--quiet` noise filtering
  * - the hint to give when a run that targeted no module fails on a composite build ([compositeBuildHint])
+ * - the opt-in build of a Git worktree of the project ([forWorktree]): the agent only names a direct subdirectory of
+ *   the `worktreesDirectory` of the integration, and gets a runner re-rooted on it that reuses every rule above
  *
  * Timeout, process tree kill (also on interruption) and bounded output drain are done by [ProcessLauncher],
  * shared with every tool of the plugin that launches a process.
@@ -37,9 +39,130 @@ class GradleRunner(
     private val inheritedEnvironment: Set<String> = emptySet(),
     /** The directory that contains `gradlew`, inside [projectDir]. Null means [projectDir] itself. */
     gradlewDirectory: File? = null,
+    /**
+     * The `worktreesDirectory` of the integration, which holds the Git worktrees of the project, one direct
+     * subdirectory each. Null (the default) turns [forWorktree] off. A runner derived by [forWorktree] has none.
+     */
+    private val worktreesDirectory: File? = null,
 ) {
     /** The directory that contains `gradlew`, where the Gradle build starts. */
     val gradleDir: File = gradlewDirectory ?: projectDir
+
+    /** True when the integration allows building a worktree: the tools then offer their `worktree` parameter. */
+    val worktreesEnabled: Boolean = worktreesDirectory != null
+
+    /**
+     * A runner re-rooted on the Git worktree named [name], so that everything else (`gradlew` resolution, module
+     * detection, relative file paths, test reports, environment, JDK) applies to the worktree unchanged.
+     *
+     * [name] is never a path: it must be one plain directory name (`[A-Za-z0-9][A-Za-z0-9._-]*`, no `..`) of a direct
+     * subdirectory of the `worktreesDirectory`. That directory must itself be inside [projectDir], the worktree must
+     * be a directory that stays under it once symbolic links are resolved, and it must hold a `.git` entry (file or
+     * directory), so a random directory is not taken for a worktree. The derived runner runs the `gradlew` found in
+     * the same place relative to the worktree as [gradleDir] is relative to [projectDir], and refuses any `gradlew`
+     * that resolves outside the worktree.
+     *
+     * @param name the name of the worktree directory, e.g. `pagination` (a branch `feature/x/issue-1` has its worktree
+     * directory named `feature-x-issue-1`).
+     * @throws WorktreeResolutionException when the feature is off or the worktree cannot be used. The message says why
+     * and is meant for the agent.
+     */
+    fun forWorktree(name: String): GradleRunner {
+        val worktreesRoot = worktreesDirectory ?: throw WorktreeResolutionException(WORKTREES_NOT_ENABLED)
+        if (!isPlainWorktreeName(name)) {
+            throw WorktreeResolutionException(
+                "Invalid worktree name '$name': give the name of one directory of the worktrees directory, " +
+                    "made of letters, digits, '.', '_' and '-', starting with a letter or a digit, never a path.",
+            )
+        }
+        if (!worktreesRoot.isDirectory) {
+            throw WorktreeResolutionException(
+                "The worktreesDirectory '$worktreesRoot' does not exist: there is no worktree to build. " +
+                    "This is a configuration issue, not something to retry.",
+            )
+        }
+        if (!isStrictlyUnder(child = worktreesRoot, parent = projectDir)) {
+            throw WorktreeResolutionException(
+                "The worktreesDirectory '$worktreesRoot' resolves outside the project directory '$projectDir': refused.",
+            )
+        }
+        val worktreeRoot = File(worktreesRoot, name)
+        when {
+            !worktreeRoot.exists() -> {
+                throw WorktreeResolutionException(
+                    "Worktree '$name' not found in the worktreesDirectory '$worktreesRoot'. ${availableWorktrees(worktreesRoot)}",
+                )
+            }
+
+            !worktreeRoot.isDirectory -> {
+                throw WorktreeResolutionException("'$name' in the worktreesDirectory '$worktreesRoot' is not a directory: refused.")
+            }
+
+            !isStrictlyUnder(child = worktreeRoot, parent = worktreesRoot) -> {
+                throw WorktreeResolutionException(
+                    "Worktree '$name' resolves outside the worktreesDirectory '$worktreesRoot': refused.",
+                )
+            }
+
+            !File(worktreeRoot, GIT_ENTRY).exists() -> {
+                throw WorktreeResolutionException(
+                    "'$name' in the worktreesDirectory '$worktreesRoot' is not a Git worktree: it has no $GIT_ENTRY entry.",
+                )
+            }
+        }
+        return GradleRunner(
+            projectDir = worktreeRoot,
+            drainGrace = drainGrace,
+            javaHome = javaHome,
+            inheritedEnvironment = inheritedEnvironment,
+            gradlewDirectory = gradlewDirectoryIn(worktreeRoot),
+        )
+    }
+
+    /** [gradleDir] moved from [projectDir] to [worktreeRoot]: same relative path, so `backend` stays `backend`. */
+    private fun gradlewDirectoryIn(worktreeRoot: File): File {
+        val projectPath = projectDir.absoluteFile.toPath().normalize()
+        val gradlePath = gradleDir.absoluteFile.toPath().normalize()
+        if (!gradlePath.startsWith(projectPath)) {
+            throw WorktreeResolutionException(
+                "'gradlewDirectory' ('$gradleDir') resolves outside the project directory '$projectDir': refused.",
+            )
+        }
+        return worktreeRoot.toPath().resolve(projectPath.relativize(gradlePath)).toFile()
+    }
+
+    /** The worktrees that exist, to tell the agent what it can ask for. Bounded, since the directory is not ours. */
+    private fun availableWorktrees(worktreesRoot: File): String {
+        val names =
+            worktreesRoot
+                .listFiles { f -> f.isDirectory && File(f, GIT_ENTRY).exists() && isPlainWorktreeName(f.name) }
+                .orEmpty()
+                .map { it.name }
+                .sorted()
+        return when {
+            names.isEmpty() -> {
+                "There is no worktree there."
+            }
+
+            else -> {
+                "Available worktrees: ${names.take(MAX_LISTED_WORKTREES).joinToString(", ")}" +
+                    (if (names.size > MAX_LISTED_WORKTREES) ", ... (${names.size - MAX_LISTED_WORKTREES} more)" else "") + "."
+            }
+        }
+    }
+
+    /** True when [child] is under [parent] and not [parent] itself, both with symbolic links resolved. */
+    private fun isStrictlyUnder(
+        child: File,
+        parent: File,
+    ): Boolean =
+        try {
+            val canonicalChild = child.canonicalFile.toPath()
+            val canonicalParent = parent.canonicalFile.toPath()
+            canonicalChild.startsWith(canonicalParent) && canonicalChild != canonicalParent
+        } catch (e: IOException) {
+            false
+        }
 
     /**
      * Resolves the `gradlew` executable: the file named `gradlew` in [gradleDir]. Both the directory and the file must
@@ -112,7 +235,11 @@ class GradleRunner(
             } catch (e: IOException) {
                 return emptyList()
             }
-        return INCLUDE_BUILD.findAll(text).map { File(it.groupValues[1]).name }.distinct().toList()
+        return INCLUDE_BUILD
+            .findAll(text)
+            .map { File(it.groupValues[1]).name }
+            .distinct()
+            .toList()
     }
 
     /**
@@ -197,6 +324,19 @@ class GradleRunner(
 
         private const val GRADLEW = "gradlew"
 
+        private const val GIT_ENTRY = ".git"
+
+        private const val MAX_LISTED_WORKTREES = 20
+
+        /** What the agent is told when it names a worktree but the integration did not opt in. */
+        const val WORKTREES_NOT_ENABLED =
+            "worktrees are not enabled in this GRADLE integration: set worktreesDirectory"
+
+        /** One plain directory name: no separator, no leading dot or dash, so never a path nor a hidden entry. */
+        private val WORKTREE_NAME = Regex("""[A-Za-z0-9][A-Za-z0-9._-]*""")
+
+        private fun isPlainWorktreeName(name: String): Boolean = WORKTREE_NAME.matches(name) && !name.contains("..")
+
         private val SETTINGS_FILES = listOf("settings.gradle.kts", "settings.gradle")
 
         /** `includeBuild("x")` (Kotlin DSL) and `includeBuild 'x'` / `includeBuild('x')` (Groovy DSL). */
@@ -216,12 +356,32 @@ class GradleRunner(
          */
         private val INHERITED_NAMES =
             setOf(
-                "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "TZ",
-                "LANG", "LANGUAGE", "TERM", "JAVA_HOME",
-                "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
-                "http_proxy", "https_proxy", "no_proxy", "all_proxy",
-                "SSL_CERT_FILE", "SSL_CERT_DIR",
-                "GRADLE_USER_HOME", "GRADLE_OPTS", "GRADLE_RO_DEP_CACHE",
+                "PATH",
+                "HOME",
+                "USER",
+                "LOGNAME",
+                "SHELL",
+                "TMPDIR",
+                "TMP",
+                "TEMP",
+                "TZ",
+                "LANG",
+                "LANGUAGE",
+                "TERM",
+                "JAVA_HOME",
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "NO_PROXY",
+                "ALL_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "no_proxy",
+                "all_proxy",
+                "SSL_CERT_FILE",
+                "SSL_CERT_DIR",
+                "GRADLE_USER_HOME",
+                "GRADLE_OPTS",
+                "GRADLE_RO_DEP_CACHE",
             )
 
         /** Locale variables (`LC_ALL`, `LC_CTYPE`...). */
@@ -249,5 +409,14 @@ class GradleRunner(
  * The message tells that it is a configuration issue: the agent cannot fix it by retrying.
  */
 class GradlewNotFoundException(
+    message: String,
+) : RuntimeException(message)
+
+/**
+ * Raised by [GradleRunner.forWorktree] when the worktree asked for cannot be used: the feature is off, the name is not
+ * a plain directory name, or the directory is missing, escapes the worktrees directory or is not a Git worktree.
+ * The message is written for the agent.
+ */
+class WorktreeResolutionException(
     message: String,
 ) : RuntimeException(message)

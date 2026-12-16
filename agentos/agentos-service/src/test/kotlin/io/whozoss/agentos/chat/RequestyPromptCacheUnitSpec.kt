@@ -19,6 +19,7 @@ class RequestyPromptCacheUnitSpec :
         fun json(json: String): JsonNode = mapper.readTree(json)
 
         val oneHour = json("""{"type":"ephemeral","ttl":"1h"}""")
+        val cacheSteps = listOf(RequestyPromptCache.step(PromptCacheTtl.EXTENDED))
 
         fun ObjectNode.message(index: Int): JsonNode = get("messages").get(index)
 
@@ -27,8 +28,7 @@ class RequestyPromptCacheUnitSpec :
             withClue("expected $expected but was $this") { (this == expected) shouldBe true }
         }
 
-        fun JsonNode.cacheControlCount(): Int =
-            (if (has("cache_control")) 1 else 0) + values().sumOf { it.cacheControlCount() }
+        fun JsonNode.cacheControlCount(): Int = (if (has("cache_control")) 1 else 0) + values().sumOf { it.cacheControlCount() }
 
         /** The body after a pass that must have placed markers. */
         fun marked(json: String): ObjectNode {
@@ -327,10 +327,10 @@ class RequestyPromptCacheUnitSpec :
         "unicode content survives the rewrite" {
             val text = "Café 日本語 🎉 « quotes »"
             val rewritten =
-                RequestyPromptCache.rewriteChatCompletionsBody(
+                RequestyRequestRewriter.rewriteChatCompletionsBody(
                     "/v1/chat/completions",
                     mapper.writeValueAsBytes(mapOf("messages" to listOf(mapOf("role" to "user", "content" to text)))),
-                    PromptCacheTtl.EXTENDED,
+                    cacheSteps,
                 )
 
             mapper
@@ -400,10 +400,10 @@ class RequestyPromptCacheUnitSpec :
 
         "the raw body of a chat completions call is rewritten, numbers kept as written" {
             val rewritten =
-                RequestyPromptCache.rewriteChatCompletionsBody(
+                RequestyRequestRewriter.rewriteChatCompletionsBody(
                     "/v1/chat/completions",
                     chatBytes,
-                    PromptCacheTtl.EXTENDED,
+                    cacheSteps,
                 )
 
             val text = String(rewritten)
@@ -416,16 +416,16 @@ class RequestyPromptCacheUnitSpec :
         }
 
         "the raw body of another endpoint is returned as is" {
-            RequestyPromptCache.rewriteChatCompletionsBody(
+            RequestyRequestRewriter.rewriteChatCompletionsBody(
                 "/v1/embeddings",
                 chatBytes,
-                PromptCacheTtl.EXTENDED,
+                cacheSteps,
             ) shouldBeSameInstanceAs
                 chatBytes
-            RequestyPromptCache.rewriteChatCompletionsBody(
+            RequestyRequestRewriter.rewriteChatCompletionsBody(
                 null,
                 chatBytes,
-                PromptCacheTtl.EXTENDED,
+                cacheSteps,
             ) shouldBeSameInstanceAs chatBytes
         }
 
@@ -434,33 +434,33 @@ class RequestyPromptCacheUnitSpec :
             val array = "[1,2]".toByteArray()
             val empty = ByteArray(0)
 
-            RequestyPromptCache.rewriteChatCompletionsBody(
+            RequestyRequestRewriter.rewriteChatCompletionsBody(
                 "/v1/chat/completions",
                 garbage,
-                PromptCacheTtl.EXTENDED,
+                cacheSteps,
             ) shouldBeSameInstanceAs
                 garbage
-            RequestyPromptCache.rewriteChatCompletionsBody(
+            RequestyRequestRewriter.rewriteChatCompletionsBody(
                 "/v1/chat/completions",
                 array,
-                PromptCacheTtl.EXTENDED,
+                cacheSteps,
             ) shouldBeSameInstanceAs
                 array
-            RequestyPromptCache.rewriteChatCompletionsBody(
+            RequestyRequestRewriter.rewriteChatCompletionsBody(
                 "/v1/chat/completions",
                 empty,
-                PromptCacheTtl.EXTENDED,
+                cacheSteps,
             ) shouldBeSameInstanceAs
                 empty
         }
 
         "a raw body above the size cap is returned as is" {
-            val huge = RequestyPromptCacheTestBodies.chatBody(RequestyPromptCache.MAX_REWRITE_BYTES.toInt() + 1)
+            val huge = RequestyPromptCacheTestBodies.chatBody(RequestyRequestRewriter.MAX_REWRITE_BYTES.toInt() + 1)
 
-            RequestyPromptCache.rewriteChatCompletionsBody(
+            RequestyRequestRewriter.rewriteChatCompletionsBody(
                 "/v1/chat/completions",
                 huge,
-                PromptCacheTtl.EXTENDED,
+                cacheSteps,
             ) shouldBeSameInstanceAs
                 huge
         }

@@ -4,8 +4,10 @@ import io.whozoss.factory.ci.GitHubChecksClient
 import io.whozoss.factory.ci.GitHubTokenVerification
 import io.whozoss.factory.error.BadRequestException
 import io.whozoss.factory.persistence.Neo4jTransientRetry
+import io.whozoss.factory.proxy.AgentOsProxyClient
 import io.whozoss.factory.web.FactoryHttpException
 import io.whozoss.factory.workstream.WorkstreamService
+import io.whozoss.factory.workstream.domain.WorkstreamNamespace
 import mu.KotlinLogging
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
@@ -57,6 +59,11 @@ data class GitHubKeyDeletionDto(
 /**
  * Administration of the named GitHub keys and of their assignment to workstreams.
  *
+ * An assignment may also target namespaces that have no workstream yet (before their first run): each namespace is
+ * authorized against AgentOS as the caller, then its workstream is initialized idempotently with the very same call the
+ * first run makes ([WorkstreamService.findOrInitializeForNamespace]). That never creates or starts a run, and reads
+ * ([overview]) never initialize anything nor call AgentOS.
+ *
  * Every method is scoped to the caller's organization: a key or a workstream of another organization answers 404, as
  * if it did not exist. A workstream has at most one key (see [GitHubKeyStore]); moving a workstream from a key to
  * another is an explicit transfer. Changing the key of a workstream never touches a workflow, and replacing a token
@@ -72,6 +79,7 @@ class GitHubKeyService(
     private val client: GitHubChecksClient,
     private val workstreams: WorkstreamService,
     transactionManager: PlatformTransactionManager,
+    private val agentOs: AgentOsProxyClient,
 ) {
     private val logger = KotlinLogging.logger {}
     private val transactions = Neo4jTransientRetry(transactionManager)
@@ -143,6 +151,11 @@ class GitHubKeyService(
      * A requested workstream currently held by ANOTHER key is a transfer: without [transfer] the whole call is refused
      * (409 `GITHUB_KEY_TRANSFER_REQUIRED`, nothing written). Workstreams of the key that are not requested lose it and
      * stay without key: there is no fallback.
+     *
+     * [namespaceIds] designates destinations by AgentOS namespace; the effective target set is [workstreamIds] plus the
+     * workstream of each namespace, initialized when it has none. Everything is checked before anything is written: an
+     * invalid id is a 400, a namespace the caller cannot read in AgentOS (unknown or unauthorized, indistinguishable on
+     * purpose) is a 404 `NAMESPACE_NOT_FOUND`, an unreachable AgentOS is a 502.
      */
     fun assign(
         organizationId: String,
@@ -150,17 +163,16 @@ class GitHubKeyService(
         workstreamIds: List<String>,
         transfer: Boolean,
         actorId: String,
+        namespaceIds: List<String> = emptyList(),
     ): GitHubKeyAssignmentResultDto {
         requireKey(organizationId, keyId)
-        // Sorted so that concurrent calls take their locks in the same order.
-        val requested =
+        val requestedWorkstreams =
             workstreamIds
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
-                .sorted()
         val known = workstreams.listByOrganization(organizationId).map { it["workstreamId"] as String }.toSet()
-        val unknown = requested.filterNot { it in known }
+        val unknown = requestedWorkstreams.filterNot { it in known }
         if (unknown.isNotEmpty()) {
             throw FactoryHttpException(
                 404,
@@ -169,6 +181,12 @@ class GitHubKeyService(
                 mapOf("workstreamIds" to unknown),
             )
         }
+        val namespaces = authorizedNamespaces(namespaceIds, actorId)
+        // Idempotent and race-safe (same call as the first run), kept outside the transaction below because it resolves
+        // its own constraint race and must not run in a transaction that could be poisoned.
+        val resolved = namespaces.map { workstreams.findOrInitializeForNamespace(organizationId, it).workstreamId }
+        // Sorted so that concurrent calls take their locks in the same order.
+        val requested = (requestedWorkstreams + resolved).distinct().sorted()
         val (transferred, unassigned) =
             transactions.inTransaction {
                 if (!store.lockKey(organizationId, keyId)) throw keyNotFound(keyId)
@@ -182,10 +200,12 @@ class GitHubKeyService(
                         store.reassign(organizationId, workstreamId, keyId, actorId, now)
                         moved += workstreamId
                     } else {
+                        val view = workstreamView(organizationId, workstreamId)
                         conflicts +=
                             mapOf(
                                 "workstreamId" to workstreamId,
-                                "workstreamName" to workstreamName(organizationId, workstreamId),
+                                "workstreamName" to view?.get("name") as? String,
+                                "namespaceId" to view?.get("namespaceId") as? String,
                                 "currentKeyId" to holder,
                                 "currentKeyName" to store.findKey(organizationId, holder)?.name,
                             )
@@ -204,7 +224,7 @@ class GitHubKeyService(
             }
         logger.info {
             "GitHub key $keyId assigned to ${requested.size} workstream(s) by $actorId " +
-                "(transferred ${transferred.size}, unassigned ${unassigned.size})"
+                "(${namespaces.size} namespace(s) resolved, transferred ${transferred.size}, unassigned ${unassigned.size})"
         }
         val current = snapshot(organizationId)
         return GitHubKeyAssignmentResultDto(
@@ -271,10 +291,50 @@ class GitHubKeyService(
             .sorted()
     }
 
-    private fun workstreamName(
+    private fun workstreamView(
         organizationId: String,
         workstreamId: String,
-    ): String? = workstreams.listByOrganization(organizationId).firstOrNull { it["workstreamId"] == workstreamId }?.get("name") as? String
+    ): Map<String, Any?>? = workstreams.listByOrganization(organizationId).firstOrNull { it["workstreamId"] == workstreamId }
+
+    /**
+     * Normalizes [namespaceIds] (400 when one is not a namespace UUID) and checks that the caller can read each in
+     * AgentOS (404 otherwise). An unreachable AgentOS propagates its own 502.
+     */
+    private fun authorizedNamespaces(
+        namespaceIds: List<String>,
+        actorId: String,
+    ): List<String> {
+        val normalized =
+            namespaceIds
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map(::requireNamespaceUuid)
+                .distinct()
+                .sorted()
+        val refused = normalized.filter { agentOs.fetchNamespace(it, actorId) == null }
+        if (refused.isNotEmpty()) {
+            throw FactoryHttpException(
+                404,
+                "NAMESPACE_NOT_FOUND",
+                "Unknown or inaccessible namespace(s): ${refused.joinToString()}",
+                mapOf("namespaceIds" to refused),
+            )
+        }
+        return normalized
+    }
+
+    private fun requireNamespaceUuid(raw: String): String =
+        try {
+            WorkstreamNamespace.require(raw)
+        } catch (invalid: BadRequestException) {
+            throw FactoryHttpException(
+                400,
+                "INVALID_WORKSTREAM_NAMESPACE",
+                "'$raw' is not a namespace UUID",
+                mapOf("namespaceIds" to listOf(raw)),
+                invalid,
+            )
+        }
 
     private fun requireKey(
         organizationId: String,

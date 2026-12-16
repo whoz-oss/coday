@@ -134,8 +134,9 @@ components:
         FAIL return requires a finalized accepted agent FAIL or a human Reject (a `human` step declaring `fail.return`
         sends the work back to the target with the reviewer comment), never runtime failure, code refusal, timeout,
         NEEDS_RESEARCH. The only code step allowed to declare it is responsibility.name
-        "github-pr-checks", and only a real red CI verdict of its current execution triggers it (a poll timeout,
-        a missing token, a draft PR or any other refusal blocks instead). Polls never consume maxCycles. Target is self or ancestor; replay invalidates target and all descendants.
+        "github-pr-checks", and only a real red CI verdict or a confirmed merge conflict of its current execution triggers it
+        (a poll timeout, a missing token, a draft PR or any other refusal blocks instead; a missing required approval or a
+        mergeability GitHub is still computing is a poll, never a return). Polls never consume maxCycles. Target is self or ancestor; replay invalidates target and all descendants.
         NEEDS_RESEARCH is routed by the optional needsResearch entry: return is valid on agent steps only (code and human
         steps never produce NEEDS_RESEARCH) and is triggered by a finalized accepted NEEDS_RESEARCH result of the current
         execution; it shares the replay ledger, correction context and region budget (maxCycles) with FAIL return. Omitting
