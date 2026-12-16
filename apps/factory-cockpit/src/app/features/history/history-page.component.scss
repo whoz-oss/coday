@@ -160,7 +160,7 @@ sf-phase-bar {
   border-radius: var(--radius-sm, 0);
   background: var(--color-neutral-500);
 }
-.sw--active {
+.sw--running {
   background: var(--color-accent);
 }
 
@@ -194,13 +194,13 @@ sf-phase-bar {
 .bar-val {
   text-align: right;
 }
-.bar-row.active .bar-name {
+.bar-row.running .bar-name {
   color: var(--sf-text);
 }
-.bar-row.active .bar-fill {
+.bar-row.running .bar-fill {
   background: var(--color-accent);
 }
-.bar-row.active .bar-val {
+.bar-row.running .bar-val {
   color: var(--color-accent-700);
 }
 
