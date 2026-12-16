@@ -10,8 +10,8 @@ import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.node.ObjectNode
 
 /**
- * Request metadata of [RequestyMetadata] (case id, tools just called), alone and chained with the cache markers by
- * [RequestyRequestRewriter].
+ * Request metadata of [RequestyMetadata] (case id, tools just called as `extra.TOOL` and as `tool:<name>` tags), alone
+ * and chained with the cache markers by [RequestyRequestRewriter].
  */
 class RequestyMetadataUnitSpec :
     StringSpec({
@@ -75,33 +75,44 @@ class RequestyMetadataUnitSpec :
         }
 
         // ---------------------------------------------------------------------------------------------
-        // extra.tool
+        // extra.TOOL and tool:<name> tags
         // ---------------------------------------------------------------------------------------------
 
-        "a request following one tool call gets that tool in extra.tool, and the requesty object is created" {
+        "a request following one tool call gets that tool in extra.TOOL and as a tag, and the requesty object is created" {
             val result = withMetadata(afterToolRound("get_weather"))
 
-            result.get("requesty") shouldBeJson json("""{"extra":{"tool":"get_weather"}}""")
+            result.get("requesty") shouldBeJson
+                json("""{"tags":["tool:get_weather"],"extra":{"TOOL":"get_weather"}}""")
         }
 
-        "several tools of the round are distinct, sorted alphabetically and joined by a comma" {
+        "several tools of the round: extra.TOOL is distinct, sorted and comma-joined, the tags follow the order of the calls" {
             val result = withMetadata(afterToolRound("zeta", "alpha", "mid"))
 
-            result.get("requesty") shouldBeJson json("""{"extra":{"tool":"alpha,mid,zeta"}}""")
+            result.get("requesty") shouldBeJson
+                json("""{"tags":["tool:zeta","tool:alpha","tool:mid"],"extra":{"TOOL":"alpha,mid,zeta"}}""")
         }
 
-        "a tool called several times in the round is named once" {
+        "a tool called several times in the round is named once, in extra.TOOL and in the tags" {
             val result = withMetadata(afterToolRound("read", "write", "read"))
 
-            result.get("requesty") shouldBeJson json("""{"extra":{"tool":"read,write"}}""")
+            result.get("requesty") shouldBeJson
+                json("""{"tags":["tool:read","tool:write"],"extra":{"TOOL":"read,write"}}""")
         }
 
-        "the same combination of tools gives the same value whatever the order of the calls" {
+        "the same combination of tools gives the same extra.TOOL whatever the order of the calls" {
             val first = withMetadata(afterToolRound("readFile", "searchFiles"))
             val second = withMetadata(afterToolRound("searchFiles", "readFile"))
 
-            first.get("requesty") shouldBeJson json("""{"extra":{"tool":"readFile,searchFiles"}}""")
-            second.get("requesty") shouldBeJson first.get("requesty")
+            first.get("requesty").get("extra") shouldBeJson json("""{"TOOL":"readFile,searchFiles"}""")
+            second.get("requesty").get("extra") shouldBeJson first.get("requesty").get("extra")
+            second.get("requesty").get("tags") shouldBeJson json("""["tool:searchFiles","tool:readFile"]""")
+        }
+
+        "the key is TOOL in upper case: a lowercase extra.tool is another key, kept as it is" {
+            val result = withMetadata(afterToolRound("read", requesty = """{"extra":{"tool":"mine"}}"""))
+
+            result.get("requesty") shouldBeJson
+                json("""{"tags":["tool:read"],"extra":{"tool":"mine","TOOL":"read"}}""")
         }
 
         "only the latest round counts, not the tools called in earlier rounds" {
@@ -112,15 +123,19 @@ class RequestyMetadataUnitSpec :
                     ${assistantCalling("new_tool")},${toolResult(0)}]}""",
                 )
 
-            result.get("requesty") shouldBeJson json("""{"extra":{"tool":"new_tool"}}""")
+            result.get("requesty") shouldBeJson
+                json("""{"tags":["tool:new_tool"],"extra":{"TOOL":"new_tool"}}""")
         }
 
-        "the first request of a run, with no tool call yet, gets no extra.tool" {
+        "the first request of a run, with no tool call yet, gets no extra.TOOL and no tag" {
             assertUntouched(firstRequest())
-            withMetadata(firstRequest(), caseId = "case-1").get("requesty").get("extra").has("tool") shouldBe false
+            val requesty = withMetadata(firstRequest(), caseId = "case-1").get("requesty")
+
+            requesty.get("extra").has("TOOL") shouldBe false
+            requesty.has("tags") shouldBe false
         }
 
-        "a request whose last message is not a tool message gets no extra.tool, even after a tool round" {
+        "a request whose last message is not a tool message gets no extra.TOOL and no tag, even after a tool round" {
             assertUntouched(
                 """{"messages":[{"role":"user","content":"Question"},
                 ${assistantCalling("get_weather")},${toolResult(0)},
@@ -128,7 +143,7 @@ class RequestyMetadataUnitSpec :
             )
         }
 
-        "tool messages not preceded by an assistant message with tool calls get no extra.tool" {
+        "tool messages not preceded by an assistant message with tool calls get no extra.TOOL and no tag" {
             assertUntouched(
                 """{"messages":[{"role":"user","content":"Question"},
                 {"role":"assistant","content":"No call here"},${toolResult(0)}]}""",
@@ -162,7 +177,10 @@ class RequestyMetadataUnitSpec :
             val result = withMetadata(afterToolRound("get_weather"), caseId = "case-1")
 
             result.get("requesty") shouldBeJson
-                json("""{"trace_id":"case-1","extra":{"case_id":"case-1","tool":"get_weather"}}""")
+                json(
+                    """{"trace_id":"case-1","tags":["tool:get_weather"],
+                    "extra":{"case_id":"case-1","TOOL":"get_weather"}}""",
+                )
         }
 
         "a null, empty or blank case id adds no case metadata" {
@@ -170,7 +188,7 @@ class RequestyMetadataUnitSpec :
                 assertUntouched(firstRequest(), caseId = caseId)
             }
             withMetadata(afterToolRound("read"), caseId = " ").get("requesty") shouldBeJson
-                json("""{"extra":{"tool":"read"}}""")
+                json("""{"tags":["tool:read"],"extra":{"TOOL":"read"}}""")
         }
 
         // ---------------------------------------------------------------------------------------------
@@ -189,8 +207,8 @@ class RequestyMetadataUnitSpec :
 
             result.get("requesty") shouldBeJson
                 json(
-                    """{"auto_cache":false,"user_id":"u-1","trace_id":"case-1",
-                    "extra":{"team":"blue","case_id":"case-1","tool":"get_weather"}}""",
+                    """{"auto_cache":false,"user_id":"u-1","trace_id":"case-1","tags":["tool:get_weather"],
+                    "extra":{"team":"blue","case_id":"case-1","TOOL":"get_weather"}}""",
                 )
         }
 
@@ -199,13 +217,16 @@ class RequestyMetadataUnitSpec :
                 withMetadata(
                     afterToolRound(
                         "get_weather",
-                        requesty = """{"trace_id":"mine","extra":{"tool":"mine-tool"}}""",
+                        requesty = """{"trace_id":"mine","extra":{"TOOL":"mine-tool"}}""",
                     ),
                     caseId = "case-1",
                 )
 
             result.get("requesty") shouldBeJson
-                json("""{"trace_id":"mine","extra":{"tool":"mine-tool","case_id":"case-1"}}""")
+                json(
+                    """{"trace_id":"mine","tags":["tool:get_weather"],
+                    "extra":{"TOOL":"mine-tool","case_id":"case-1"}}""",
+                )
             withMetadata(firstRequest(requesty = """{"extra":{"case_id":"mine-case"}}"""), caseId = "case-1")
                 .get("requesty") shouldBeJson json("""{"trace_id":"case-1","extra":{"case_id":"mine-case"}}""")
         }
@@ -214,17 +235,19 @@ class RequestyMetadataUnitSpec :
             assertUntouched(
                 afterToolRound(
                     "read",
-                    requesty = """{"trace_id":"t","extra":{"case_id":"c","tool":"x"}}""",
+                    requesty = """{"trace_id":"t","tags":["tool:read"],"extra":{"case_id":"c","TOOL":"x"}}""",
                 ),
                 caseId = "case-1",
             )
         }
 
-        "null requesty and null extra are treated as absent" {
+        "null requesty, null extra and null tags are treated as absent" {
             withMetadata(afterToolRound("read", requesty = "null"), caseId = "c").get("requesty") shouldBeJson
-                json("""{"trace_id":"c","extra":{"case_id":"c","tool":"read"}}""")
+                json("""{"trace_id":"c","tags":["tool:read"],"extra":{"case_id":"c","TOOL":"read"}}""")
             withMetadata(afterToolRound("read", requesty = """{"extra":null}""")).get("requesty") shouldBeJson
-                json("""{"extra":{"tool":"read"}}""")
+                json("""{"tags":["tool:read"],"extra":{"TOOL":"read"}}""")
+            withMetadata(afterToolRound("read", requesty = """{"tags":null}""")).get("requesty") shouldBeJson
+                json("""{"tags":["tool:read"],"extra":{"TOOL":"read"}}""")
         }
 
         "a requesty or extra field that is not an object leaves the body unchanged" {
@@ -234,13 +257,48 @@ class RequestyMetadataUnitSpec :
             assertUntouched(afterToolRound("read", requesty = """{"extra":[1]}"""))
         }
 
-        "no tags are produced and the tags of a caller are not touched" {
+        "existing tags are kept, the tool tags come after them" {
             val result =
                 withMetadata(afterToolRound("read", requesty = """{"tags":["agentos"]}"""), caseId = "case-1")
 
             result.get("requesty") shouldBeJson
-                json("""{"tags":["agentos"],"trace_id":"case-1","extra":{"case_id":"case-1","tool":"read"}}""")
-            withMetadata(afterToolRound("read"), caseId = "case-1").get("requesty").has("tags") shouldBe false
+                json(
+                    """{"tags":["agentos","tool:read"],"trace_id":"case-1",
+                    "extra":{"case_id":"case-1","TOOL":"read"}}""",
+                )
+        }
+
+        "a tag already present is not duplicated" {
+            val result =
+                withMetadata(afterToolRound("read", "write", requesty = """{"tags":["tool:read","agentos"]}"""))
+
+            result.get("requesty") shouldBeJson
+                json("""{"tags":["tool:read","agentos","tool:write"],"extra":{"TOOL":"read,write"}}""")
+        }
+
+        "a first request keeps the tags of a caller and gets none of its own" {
+            val result = withMetadata(firstRequest(requesty = """{"tags":["agentos"]}"""), caseId = "case-1")
+
+            result.get("requesty") shouldBeJson
+                json("""{"tags":["agentos"],"trace_id":"case-1","extra":{"case_id":"case-1"}}""")
+        }
+
+        "a tags field that is not an array skips only the tags, the other metadata is still added" {
+            withMetadata(
+                afterToolRound("read", requesty = """{"tags":"agentos","user_id":"u-1"}"""),
+                caseId = "case-1",
+            ).get("requesty") shouldBeJson
+                json(
+                    """{"tags":"agentos","user_id":"u-1","trace_id":"case-1",
+                    "extra":{"case_id":"case-1","TOOL":"read"}}""",
+                )
+            withMetadata(afterToolRound("read", requesty = """{"tags":{"a":1}}""")).get("requesty") shouldBeJson
+                json("""{"tags":{"a":1},"extra":{"TOOL":"read"}}""")
+        }
+
+        "a tags field that is not an array leaves the body as is when nothing else can be added" {
+            assertUntouched(afterToolRound("read", requesty = """{"tags":"agentos","extra":{"TOOL":"mine"}}"""))
+            assertUntouched(firstRequest(requesty = """{"tags":"agentos"}"""))
         }
 
         // ---------------------------------------------------------------------------------------------
@@ -264,8 +322,8 @@ class RequestyMetadataUnitSpec :
             val result = mapper.readTree(rewritten)
             result.get("requesty") shouldBeJson
                 json(
-                    """{"auto_cache":false,"user_id":"u-1","trace_id":"case-1",
-                    "extra":{"case_id":"case-1","tool":"get_weather"}}""",
+                    """{"auto_cache":false,"user_id":"u-1","trace_id":"case-1","tags":["tool:get_weather"],
+                    "extra":{"case_id":"case-1","TOOL":"get_weather"}}""",
                 )
             result
                 .get("messages")
@@ -285,12 +343,15 @@ class RequestyMetadataUnitSpec :
 
             val text = String(rewritten)
             mapper.readTree(text).get("requesty") shouldBeJson
-                json("""{"trace_id":"case-1","extra":{"case_id":"case-1","tool":"get_weather"}}""")
+                json(
+                    """{"trace_id":"case-1","tags":["tool:get_weather"],
+                    "extra":{"case_id":"case-1","TOOL":"get_weather"}}""",
+                )
             text.contains("cache_control") shouldBe false
             text.contains("auto_cache") shouldBe false
         }
 
-        "a first request gets the cache markers and the case metadata, but no tool" {
+        "a first request gets the cache markers and the case metadata, but no TOOL and no tag" {
             val rewritten =
                 RequestyRequestRewriter.rewriteChatCompletionsBody(
                     path = path,

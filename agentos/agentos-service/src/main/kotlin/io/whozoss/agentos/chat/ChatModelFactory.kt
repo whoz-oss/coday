@@ -57,7 +57,7 @@ data class AnthropicProperties(
  * deprecated for removal), and Gemini and Ollama, whose constructors require one, get [DEFINITIONS_ONLY].
  *
  * [requestyPromptCache] tells which models get the explicit prompt cache markers through Requesty; every model
- * reached through Requesty also gets the case and tool metadata of [RequestyMetadata].
+ * reached through Requesty also gets the case id, the tool tags and `extra.TOOL` metadata of [RequestyMetadata].
  * [isRequestyBaseUrl] tells whether a base URL is the Requesty router. Spring always uses the public constructor,
  * which matches on the host ([RequestyPromptCache.isRequesty]); the internal one lets the wire tests stand a
  * loopback stub in for Requesty.
@@ -229,8 +229,8 @@ class ChatModelFactory internal constructor(
 
     /**
      * The edits of the request body for [baseUrl], [model] and [caseId]: none outside Requesty; through Requesty the
-     * request metadata always ([RequestyMetadata]: the case id and the tools just called, which the Requesty dashboard
-     * groups by), preceded by the explicit cache markers when the model matches
+     * request metadata always ([RequestyMetadata]: the case id and the tools just called, as `extra.TOOL` and as tags,
+     * which the Requesty dashboard groups and filters by), preceded by the explicit cache markers when the model matches
      * [RequestyPromptCacheProperties.modelPattern]. The cache step runs first, so the metadata is merged into the
      * `requesty` object it prepared.
      */

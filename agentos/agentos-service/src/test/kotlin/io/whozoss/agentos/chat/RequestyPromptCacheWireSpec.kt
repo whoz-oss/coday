@@ -311,7 +311,7 @@ class RequestyPromptCacheWireSpec :
                 assertOneHourMarkers(sent.body, model = policy)
             }
 
-            "$mode, a non-Claude model on Requesty with 1h: no cache marker, only the case and tool metadata are added" {
+            "$mode, a non-Claude model on Requesty with 1h: no cache marker, only the case id, tags and extra.TOOL are added" {
                 val gpt = "openai/gpt-5"
                 val baseline = send(originalChatClient(gpt), streaming)
                 val otherModel =
@@ -324,7 +324,12 @@ class RequestyPromptCacheWireSpec :
                 otherModel.body.contains("auto_cache") shouldBe false
                 // Same request as before the setting, plus the metadata of the case and of the tool round it follows.
                 val expected = mapper.readTree(baseline.body) as ObjectNode
-                expected.set("requesty", mapper.readTree("""{"trace_id":"case-1","extra":{"case_id":"case-1","tool":"get_weather"}}"""))
+                expected.set(
+                    "requesty",
+                    mapper.readTree(
+                        """{"trace_id":"case-1","tags":["tool:get_weather"],"extra":{"case_id":"case-1","TOOL":"get_weather"}}""",
+                    ),
+                )
                 (mapper.readTree(otherModel.body) == expected) shouldBe true
             }
 
@@ -350,7 +355,7 @@ class RequestyPromptCacheWireSpec :
                 otherModel.body.contains("requesty") shouldBe false
             }
 
-            "$mode, a non-Claude model on Requesty, first request of a run: only the case metadata is added, no tool" {
+            "$mode, a non-Claude model on Requesty, first request of a run: only the case metadata is added, no TOOL and no tag" {
                 val gpt = "openai/gpt-5"
                 val firstRequest = Prompt(listOf(SystemMessage("System"), UserMessage("What is the weather in Paris?")))
                 val baseline = send(originalChatClient(gpt), streaming, firstRequest)
@@ -367,28 +372,29 @@ class RequestyPromptCacheWireSpec :
                 otherModel.body.contains("cache_control") shouldBe false
             }
 
-            "$mode, Requesty with 1h after a tool call: the body carries the case id and the tool next to the cache options" {
+            "$mode, Requesty with 1h after a tool call: the body carries the case id, the tags and extra.TOOL next to the cache options" {
                 val sent = send(chatClient(PromptCacheTtl.EXTENDED, requesty = true), streaming)
 
                 assertOneHourMarkers(sent.body)
                 (
                     mapper.readTree(sent.body).get("requesty") ==
                         mapper.readTree(
-                            """{"auto_cache":false,"trace_id":"case-1","extra":{"case_id":"case-1","tool":"get_weather"}}""",
+                            """{"auto_cache":false,"trace_id":"case-1","tags":["tool:get_weather"],
+                            "extra":{"case_id":"case-1","TOOL":"get_weather"}}""",
                         )
                 ) shouldBe true
             }
 
-            "$mode, Requesty with 1h without case id after a tool call: the tool is there, no case id" {
+            "$mode, Requesty with 1h without case id after a tool call: the tool is there as tag and extra.TOOL, no case id" {
                 val sent = send(chatClient(PromptCacheTtl.EXTENDED, requesty = true, caseId = null), streaming)
 
                 (
                     mapper.readTree(sent.body).get("requesty") ==
-                        mapper.readTree("""{"auto_cache":false,"extra":{"tool":"get_weather"}}""")
+                        mapper.readTree("""{"auto_cache":false,"tags":["tool:get_weather"],"extra":{"TOOL":"get_weather"}}""")
                 ) shouldBe true
             }
 
-            "$mode, Requesty, first request of a run: the cache markers and the case id are there but no tool" {
+            "$mode, Requesty, first request of a run: the cache markers and the case id are there but no TOOL and no tag" {
                 val firstRequest = Prompt(listOf(SystemMessage("System"), UserMessage("What is the weather in Paris?")))
                 val sent = send(chatClient(PromptCacheTtl.EXTENDED, requesty = true), streaming, firstRequest)
 
