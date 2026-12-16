@@ -923,8 +923,8 @@ class AgentServiceImpl(
      * 1. Nothing when [config.subAgents] is null/empty, or outside a live case ([context.caseId]
      *    null, e.g. the definition inspection endpoint).
      * 2. No [subCaseManager] in a live case means the case disables delegation
-     *    ([io.whozoss.agentos.caseFlow.Case.delegation]): no tool, and a notice so the agent does the
-     *    work itself instead of answering that it cannot.
+     *    ([io.whozoss.agentos.caseFlow.Case.delegation]): no tool, and a notice that keeps the agent to its
+     *    own scope, without taking over what its sub-agents would have done.
      * 3. Fetch the agents accessible to the current user in the namespace.
      * 4. Filter them by matching each accessible agent name against the [config.subAgents]
      *    glob patterns via [globToRegex] (anchored, case-insensitive, `*` = any sequence).
@@ -1297,10 +1297,15 @@ class AgentServiceImpl(
         /** Enough reachable names to correct a selector by hand; a large namespace must not flood the log. */
         private const val DELEGATION_CANDIDATES_LOGGED = 20
 
-        /** Appended to the instructions of an agent with `subAgents` that runs in a case without delegation. */
+        /**
+         * Appended to the instructions of an agent with `subAgents` that runs in a case without delegation. The limit
+         * is deliberate, to keep the agent on its core work: it must not take over what its sub-agents would have done.
+         */
         internal const val DELEGATION_DISABLED_NOTICE =
             "\n## Delegation disabled\n" +
-                "Delegation to sub-agents is disabled in this case: you have no delegation tool. " +
-                "Do the work yourself with your own tools, including what your instructions would hand to a sub-agent."
+                "Delegation to sub-agents is disabled in this case, on purpose: it keeps your work to your own scope. " +
+                "Stay within your own role and expertise. Do not take over, imitate or work around what you would " +
+                "have delegated: leave that work undone, and say in your answer which part is out of your scope and " +
+                "which agent or role it belongs to."
     }
 }

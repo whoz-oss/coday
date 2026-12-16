@@ -113,7 +113,7 @@ A case is never summarized twice at once. When the summary is stored, the namesp
 
 ## Case without delegation
 
-`Case.delegation` (`delegation` on `POST /api/cases`, create only, default `true`) decides whether the agents of a case may delegate. With `false`, `CaseServiceImpl.runAgent` passes no `SubCaseManager` to agent resolution, and `AgentServiceImpl.buildDelegationTools` then builds no `DelegationTool` for any agent of the case, whatever its `subAgents`; for an agent whose `subAgents` is not empty it returns instead a short *Delegation disabled* block for the instructions, so the agent does the work itself instead of answering that it cannot. `true` grants nothing beyond each agent's own `subAgents`.
+`Case.delegation` (`delegation` on `POST /api/cases`, create only, default `true`) decides whether the agents of a case may delegate. With `false`, `CaseServiceImpl.runAgent` passes no `SubCaseManager` to agent resolution, and `AgentServiceImpl.buildDelegationTools` then builds no `DelegationTool` for any agent of the case, whatever its `subAgents`; for an agent whose `subAgents` is not empty it returns instead a short *Delegation disabled* block for the instructions: the limit is deliberate, so the agent stays within its own scope and does not take over, imitate or work around what its sub-agents would have done; it says instead which part is out of its scope. `true` grants nothing beyond each agent's own `subAgents`.
 
 - Read at the start of each agent run, like `modelName` and `reasoningEffort`. It cannot be changed after creation: `PUT /api/cases/{id}` ignores it.
 - Sub-cases do not inherit it: a case without delegation starts none through the delegation tool.
