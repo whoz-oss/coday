@@ -79,6 +79,7 @@ class DefaultAgentOsExecutionAdapterTest {
             .andExpect(headerDoesNotExist("X-External-Context-Secret"))
             .andExpect(headerDoesNotExist("X-External-Context-Agent-Name"))
             .andExpect(jsonPath("$.id").value("case-1"))
+            .andExpect(jsonPath("$.delegation").value(false))
             .andExpect(jsonPath("$.attemptId").doesNotExist())
             .andExpect(jsonPath("$.capabilityToken").doesNotExist())
             .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))

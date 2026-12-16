@@ -1124,6 +1124,7 @@ class CaseServiceImpl(
                 // Read at every agent run, so a change applies from the next run on, never during one.
                 reasoningEffort = storedCase?.reasoningEffort,
                 modelName = storedCase?.modelName,
+                delegation = storedCase?.delegation ?: true,
             )
         // Resolve the agent before registering so resolution failures cannot leave a live cost session.
         val agentResolutionStartedAtNanos = if (logger.isDebugEnabled) System.nanoTime() else 0L

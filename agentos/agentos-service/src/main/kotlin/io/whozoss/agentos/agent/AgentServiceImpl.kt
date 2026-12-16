@@ -412,9 +412,14 @@ class AgentServiceImpl(
         // Only names circulate from here on, never the plugin's exception, so a secret in its message cannot
         // reach the model (instructions) or the case (WarnEvent) by construction. The full error is in the logs.
         val instructions =
-            IntegrationLoadFailureNotice.appendTo(
-                instructions = baseInstructions,
-                failedIntegrationNames = toolResolution.failedIntegrations,
+            DelegationDisabledNotice.appendTo(
+                instructions =
+                    IntegrationLoadFailureNotice.appendTo(
+                        instructions = baseInstructions,
+                        failedIntegrationNames = toolResolution.failedIntegrations,
+                    ),
+                // Only an agent that would have delegated is told: the others never knew of the tool.
+                applies = !context.delegation && agentConfig.subAgents.orEmpty().any { it.isNotBlank() },
             )
         warnCaseOfFailedIntegrations(
             failedIntegrationNames = toolResolution.failedIntegrations,
@@ -446,7 +451,7 @@ class AgentServiceImpl(
                 configTools +
                     baseTools +
                     listOfNotNull(
-                        subCaseManager?.let {
+                        subCaseManager?.takeIf { context.delegation }?.let {
                             buildDelegationTools(
                                 config = agentConfig,
                                 context = context,
@@ -915,7 +920,8 @@ class AgentServiceImpl(
      *
      * Resolution steps:
      * 1. Skip entirely when [subCaseManager] is null (no delegation support in this call
-     *    path) or [config.subAgents] is null/empty.
+     *    path), when the case disables delegation ([AgentExecutionContext.delegation], checked by the
+     *    caller) or when [config.subAgents] is null/empty.
      * 2. Fetch the agents accessible to the current user in the namespace.
      * 3. Filter them by matching each accessible agent name against the [config.subAgents]
      *    glob patterns via [globToRegex] (anchored, case-insensitive, `*` = any sequence).

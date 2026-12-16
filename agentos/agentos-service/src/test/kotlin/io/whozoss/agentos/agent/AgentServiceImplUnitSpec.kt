@@ -394,6 +394,35 @@ class AgentServiceImplUnitSpec : StringSpec() {
             }
         }
 
+        "a case without delegation withholds the delegation tool and tells an agent that had sub-agents" {
+            for ((delegation, subAgents) in listOf(true to listOf("child"), false to listOf("child"), false to null)) {
+                val name = "deleg-$delegation-${subAgents != null}"
+                val config = agentConfig(name = name, instructions = "Delegate when useful.").copy(subAgents = subAgents)
+                val model = modelConfig(alias = "sonnet")
+                val provider = providerConfig()
+                every { agentConfigService.findByName(namespaceId, name) } returns config
+                every { agentConfigService.findByNamespace(namespaceId, withDisabled = false) } returns
+                    listOf(agentConfig(name = "child"))
+                every { aiModelService.findAiModel(namespaceId, "sonnet") } returns model
+                every { aiProviderService.getById(aiProviderId) } returns provider
+                every { chatClientProvider.getChatClient(model, provider, any(), promptCacheTtl = any()) } returns
+                    mockk(relaxed = true)
+
+                val agent =
+                    agentService.findAgentByName(
+                        name,
+                        context.copy(delegation = delegation),
+                        mockk<SubCaseManager>(relaxed = true),
+                    ) as AgentSimple
+                val field = AgentSimple::class.java.getDeclaredField("tools").apply { isAccessible = true }
+                val delegationTools = (field.get(agent) as Collection<*>).filterIsInstance<DelegationTool>()
+
+                delegationTools.size shouldBe if (delegation && subAgents != null) 1 else 0
+                val told = (agent.instructions ?: "").contains("Delegation disabled")
+                told shouldBe (!delegation && subAgents != null)
+            }
+        }
+
         "findAgentByName resolves from AgentConfig when one exists with matching name" {
             val config = agentConfig(name = "my-agent", instructions = "Be helpful.", modelName = "sonnet")
             val model = modelConfig(alias = "sonnet")

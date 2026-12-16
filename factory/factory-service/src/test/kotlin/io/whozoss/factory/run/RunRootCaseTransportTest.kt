@@ -13,14 +13,14 @@ import org.springframework.web.client.RestClient
 
 class RunRootCaseTransportTest {
     @Test
-    fun `creates exact root with required worktree and no message`() {
+    fun `creates exact root with required worktree, no delegation and no message`() {
         val builder = RestClient.builder()
         val server = MockRestServiceServer.bindTo(builder).build()
         val client = HttpAgentOsProxyClient(builder, "http://agentos")
         server.expect(requestTo("http://agentos/api/cases/root")).andExpect(method(HttpMethod.GET))
             .andExpect(header("X-External-User-Id", "alice")).andRespond(withStatus(HttpStatus.NOT_FOUND))
         server.expect(requestTo("http://agentos/api/cases")).andExpect(method(HttpMethod.POST))
-            .andExpect(content().json("""{"id":"root","namespaceId":"ns","title":"Run","worktree":true}""", true))
+            .andExpect(content().json("""{"id":"root","namespaceId":"ns","title":"Run","worktree":true,"delegation":false}""", true))
             .andRespond(withSuccess("""{"id":"root","namespaceId":"ns"}""", MediaType.APPLICATION_JSON))
         client.ensureRunRootCase("root", "ns", "Run", "alice")
         server.verify()
@@ -34,7 +34,7 @@ class RunRootCaseTransportTest {
         server.expect(requestTo("http://agentos/api/cases/root"))
             .andExpect(method(HttpMethod.GET)).andRespond(withStatus(HttpStatus.NOT_FOUND))
         server.expect(requestTo("http://agentos/api/cases")).andExpect(method(HttpMethod.POST))
-            .andExpect(content().json("""{"id":"root","namespaceId":"ns","title":"Run","worktree":true,"modelName":"small"}""", true))
+            .andExpect(content().json("""{"id":"root","namespaceId":"ns","title":"Run","worktree":true,"modelName":"small","delegation":false}""", true))
             .andRespond(withSuccess("""{"id":"root","namespaceId":"ns"}""", MediaType.APPLICATION_JSON))
         client.ensureRunRootCase("root", "ns", "Run", "alice", modelName = "small")
         server.verify()
