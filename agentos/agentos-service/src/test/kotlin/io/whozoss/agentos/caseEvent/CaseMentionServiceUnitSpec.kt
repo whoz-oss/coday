@@ -244,6 +244,89 @@ class CaseMentionServiceUnitSpec :
             publisher.events.map { it.recipientUserId } shouldBe listOf(carol.id)
         }
 
+        // ----- @all: the reserved handle that names every member but the author ------------------------------
+
+        "@all notifies every member of the case but the author" {
+            val carol = member("carol@example.com")
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, carol), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@all the report is ready")))
+
+            publisher.events.map { it.recipientUserId }.toSet() shouldBe setOf(bob.id, carol.id)
+            publisher.events.size shouldBe 2
+        }
+
+        "a member named in addition to @all is notified once" {
+            val carol = member("carol@example.com")
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, carol), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@all @bob please start")))
+
+            publisher.events.map { it.recipientUserId }.toSet() shouldBe setOf(bob.id, carol.id)
+            publisher.events.size shouldBe 2
+        }
+
+        "@all is case-insensitive" {
+            val carol = member("carol@example.com")
+
+            for (text in listOf("@All hello", "@ALL hello")) {
+                val publisher = FakePublisher()
+
+                service(listOf(alice, bob, carol), publisher)
+                    .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text(text)))
+
+                publisher.events.map { it.recipientUserId }.toSet() shouldBe setOf(bob.id, carol.id)
+                publisher.events.size shouldBe 2
+            }
+        }
+
+        "@all still notifies the members when the message is addressed to an agent" {
+            val carol = member("carol@example.com")
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, carol), publisher)
+                .notifyMentions(
+                    caseId,
+                    namespaceId,
+                    author,
+                    listOf(MessageContent.Text("@Architect @all look")),
+                    ignoring = "Architect",
+                )
+
+            publisher.events.map { it.recipientUserId }.toSet() shouldBe setOf(bob.id, carol.id)
+            publisher.events.size shouldBe 2
+        }
+
+        "@all notifies a guest of the case" {
+            val guest = member("guest@example.com").copy(guest = true)
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, guest), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@all welcome")))
+
+            publisher.events.map { it.recipientUserId }.toSet() shouldBe setOf(bob.id, guest.id)
+        }
+
+        "a word that only starts like all does not broadcast" {
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@allison are you there")))
+
+            publisher.events shouldBe emptyList()
+        }
+
+        "@all followed by the punctuation of a sentence broadcasts" {
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("thanks @all.")))
+
+            publisher.events.map { it.recipientUserId } shouldBe listOf(bob.id)
+        }
+
         "a failure to resolve the members never fails the message" {
             val permissions =
                 mockk<PermissionService> {

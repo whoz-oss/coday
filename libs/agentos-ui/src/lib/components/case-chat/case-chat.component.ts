@@ -76,7 +76,12 @@ import { CaseMemberStateService } from '../../services/case-member-state.service
 import { CaseAgentRoomStateService } from '../../services/case-agent-room-state.service'
 import { CaseHandRaise, CaseInvitedAgent } from '../../services/case-agent-room.models'
 import { leadingMentionOf, yieldFloorErrorMessage } from '../../services/case-agent-room.utils'
-import { MemberMention, memberMentions } from '../composer-autocomplete/member-mention'
+import {
+  everyoneMention,
+  MemberMention,
+  memberMentions,
+  mentionsEveryone,
+} from '../composer-autocomplete/member-mention'
 import { memberLabel } from '../namespace-members/namespace-members.util'
 import { avatarUrlsOf, hueOf, initialsOf, PresentMember, presentMembers } from './case-presence'
 import { gravatarUrl } from '../../services/gravatar.utils'
@@ -601,6 +606,12 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     ),
     { initialValue: new Map<string, string>() }
   )
+
+  /**
+   * Everyone `@all` notifies: the other members of a shared case, with their avatars. Null outside a shared case and
+   * below two people, where the `@all` row is not offered.
+   */
+  protected readonly everyone = computed(() => everyoneMention(this.mentionableMembers(), this.memberAvatars()))
 
   /** Tooltip of the avatars: who is here. */
   protected readonly presenceTitle = computed(
@@ -1280,6 +1291,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.autocomplete.enableFileMentions(() => ({ namespaceId: this.namespaceId, caseId: this.caseId }))
     // `@` also lists the people of a shared case: mentioning one is text for the team, not a call to an agent.
     this.autocomplete.enableMemberMentions(() => this.mentionableMembers())
+    // `@all` heads the people of that list: it notifies every other member of the case.
+    this.autocomplete.enableEveryoneMention(() => this.everyone())
 
     // Restore focus to the composer whenever we return to an interactive state,
     // but only when the user has no active text selection (avoid clearing copy intent)
@@ -1896,10 +1909,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     const hands = this.handRaises()
     const firstHand = hands[0]
     const running = this.isRunning()
+    const everyone = this.everyone()
     return resolveComposerStatus({
       error: error ? { text: error, retryable: error === this.retryableError() } : null,
       warning: this.roomChat() && this.addressedAgent() && running ? 'Wait for the agent to finish' : null,
       recording: this.voice.isRecording() ? { elapsedMs: this.voice.elapsedMs() } : null,
+      // Informative only: the notice never blocks the send.
+      broadcast: everyone && mentionsEveryone(this.inputValue()) ? { count: everyone.people.length } : null,
       activity: running ? this.activity() : null,
       raisedHand: firstHand ? { agentName: firstHand.agentName, count: hands.length } : null,
       guest: this.isGuest(),
@@ -2615,6 +2631,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected closeAtAutocomplete(): void {
     this.autocomplete.atSuggestions.set([])
     this.autocomplete.memberSuggestions.set([])
+    this.autocomplete.everyoneSuggestion.set(null)
   }
 
   /**

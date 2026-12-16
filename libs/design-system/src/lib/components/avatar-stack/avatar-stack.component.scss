@@ -1,0 +1,32 @@
+:host {
+  --ds-avatar-stack-size: 20px;
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.ds-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ds-avatar-stack__item {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--ds-avatar-stack-size);
+  height: var(--ds-avatar-stack-size);
+  margin-left: -6px;
+  border-radius: 50%;
+  overflow: hidden;
+  // The ring separates each avatar from the one it overlaps.
+  box-shadow: 0 0 0 2px var(--color-surface);
+  background: var(--color-surface-muted);
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+
+  &:first-child {
+    margin-left: 0;
+  }
+}

@@ -472,6 +472,23 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(ref.instance['mentionableMembers']()).toEqual([])
     })
 
+    it('offers @all to the other people of a shared case, from two of them, and to nobody otherwise', () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set(people(3))
+
+      shareCase(ref, 3)
+      expect(ref.instance['everyone']()?.people.map((person) => person.id)).toEqual(['u-1', 'u-2'])
+
+      ref.instance['memberDirectory'].set(people(2))
+      expect(ref.instance['everyone']()).toBeNull()
+
+      ref.instance['memberDirectory'].set(people(3))
+      shareCase(ref, 1)
+      expect(ref.instance['everyone']()).toBeNull()
+    })
+
     it('mentions a person without calling an agent: the message stays a message to the team', async () => {
       const ref = makeComponent()
       shareCase(ref)
@@ -8731,6 +8748,48 @@ describe('CaseChatComponent — submit with attachments', () => {
 
         ref.instance['handRaises'].set([{ agentName: 'Architect', reason: 'r', raisedAt: '2026-01-01T10:00:00Z' }])
         expect(ref.instance['composerStatus']()?.state?.text).toBe('Architect raised a hand')
+      })
+
+      describe('the @all broadcast notice', () => {
+        /** A shared case of [count] members, the current user (u-0) included. */
+        function shareWith(count: number): ComponentRef<CaseChatComponent> {
+          const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+          userState.currentUser.set({ id: 'u-0' } as User)
+          const ref = makeComponent()
+          ref.instance['memberDirectory'].set(
+            Array.from({ length: count }, (_, i) => ({ id: `u-${i}`, email: `user${i}@example.com` }) as MemberItem)
+          )
+          shareCase(ref, count)
+          return ref
+        }
+
+        it('warns that @all notifies a large number of people, and still lets the message be sent', async () => {
+          const ref = shareWith(12)
+          ref.instance['inputValue'].set('@all hi')
+
+          const status = ref.instance['composerStatus']()
+
+          expect(status?.state).toEqual({ kind: 'broadcast', text: '@all will notify a large number of people (11)' })
+          expect(status?.hint?.parts[0]?.key).toBe('@')
+
+          await ref.instance['submit']()
+
+          expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+            content: '@all hi',
+            userId: 'default-user',
+            mode: 'HUMAN',
+          })
+        })
+
+        it('does not warn at ten people, nor without @all in the draft', () => {
+          const ref = shareWith(11)
+          ref.instance['inputValue'].set('@all hi')
+          expect(ref.instance['composerStatus']()?.state).toBeNull()
+
+          const large = shareWith(12)
+          large.instance['inputValue'].set('hi @bob')
+          expect(large.instance['composerStatus']()?.state).toBeNull()
+        })
       })
     })
   })

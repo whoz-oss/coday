@@ -76,5 +76,12 @@
     @include ds.text-secondary;
     line-height: 1.3;
     padding: 0 16px 0 0;
+
+    // The `@all` row: the text, then the avatars of the people it notifies, in the same cell.
+    &--everyone {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
   }
 }
