@@ -132,6 +132,7 @@ class ChatModelFactory internal constructor(
                             headers = headers,
                             reasoningEffort = reasoningEffort,
                             providerCost = providerCost,
+                            caseId = caseId,
                         )
                     }
 
@@ -223,6 +224,7 @@ class ChatModelFactory internal constructor(
         headers: Map<String, String>,
         reasoningEffort: ReasoningEffort?,
         providerCost: ProviderReportedCost?,
+        caseId: String?,
     ): ChatModel {
         val options =
             OpenAiResponsesChatOptions
@@ -243,7 +245,13 @@ class ChatModelFactory internal constructor(
                 .options(options)
                 .observationRegistry(observationRegistry)
                 .httpClientBuilderCustomizers(
-                    openAiHooks(http, ResponsesItems.withoutIds, providerCost?.let(ProviderCostCapture::okHttpInterceptor)),
+                    openAiHooks(
+                        http,
+                        ResponsesItems.withoutIds,
+                        // The case id and the tools just called, as on chat completions; the cache markers are not for it.
+                        RequestyRequestRewriter.okHttpInterceptor(listOf(RequestyMetadata.step(caseId))).takeIf { isRequestyBaseUrl(baseUrl) },
+                        providerCost?.let(ProviderCostCapture::okHttpInterceptor),
+                    ),
                 ).build()
         return ReasoningFallbackChatModel(SdkChatModel(model, http, ModelApi.RESPONSES))
     }
