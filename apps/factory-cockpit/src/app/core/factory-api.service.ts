@@ -160,6 +160,11 @@ export interface WorkflowDefinition {
   conflict?: boolean
   /** On a conflict, the hash of the repository file (`definitionHash` is the registry one). */
   repoDefinitionHash?: string | null
+  /**
+   * On a repository-only row whose type and version also exist in the registry with other content (active or
+   * archived), the hash of that registry copy (`definitionHash` is the repository one). Absent on an older backend.
+   */
+  registryDefinitionHash?: string | null
   /** Absent means launchable. */
   launchable?: boolean
   blockedReason?: string | null
