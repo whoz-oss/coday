@@ -339,6 +339,7 @@ class RunDrivingLoopIntegrationTest : Neo4jDomainIntegrationTest() {
         ))).toString()
         val provisioningProxy = mockk<AgentOsProxyClient>(relaxed = true)
         every { provisioningProxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
+        every { provisioningProxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         every { provisioningProxy.fetchWorkspaceChanges(any(), any()) } returns mapOf(
             "equipped" to true, "status" to "READY", "path" to sharedWorktreeRoot.toString(),
             "branch" to "factory/test",

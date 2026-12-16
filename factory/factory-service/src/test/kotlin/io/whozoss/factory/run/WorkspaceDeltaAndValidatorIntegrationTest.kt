@@ -211,6 +211,7 @@ class WorkspaceDeltaAndValidatorIntegrationTest : Neo4jDomainIntegrationTest() {
         Files.createDirectories(worktreeRoot)
         val preflightProxy = mockk<AgentOsProxyClient>(relaxed = true)
         every { preflightProxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
+        every { preflightProxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         every { preflightProxy.fetchWorkspaceChanges(any(), any()) } returns mapOf(
             "equipped" to true,
             "status" to "READY",

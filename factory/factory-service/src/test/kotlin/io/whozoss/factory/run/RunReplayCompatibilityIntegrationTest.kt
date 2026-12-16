@@ -53,6 +53,7 @@ class RunReplayCompatibilityIntegrationTest : Neo4jDomainIntegrationTest() {
     private fun provisioning(): ParentRunWorkspaceProvisioningService {
         val proxy = mockk<AgentOsProxyClient>(relaxed = true)
         every { proxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
         return ParentRunWorkspaceProvisioningService(runRepository, environments, intents, proxy, objectMapper, transactions)
     }

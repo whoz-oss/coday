@@ -43,6 +43,7 @@ class StandaloneWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTes
         git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
         val proxy = mockk<AgentOsProxyClient>()
         every { proxy.ensureRunRootCase("case", "ns", "Title", "alice") } returns Unit
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         every { proxy.fetchWorkspaceChanges("case", "alice") } answers {
             when (status()) {
                 "ABSENT" -> null
@@ -297,6 +298,7 @@ class StandaloneWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTes
         val head = git("rev-parse", "HEAD")
         val proxy = mockk<AgentOsProxyClient>()
         every { proxy.ensureRunRootCase("case", "ns", "Title", "alice") } returns Unit
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         var reads = 0
         every { proxy.fetchWorkspaceChanges("case", "alice") } answers {
             if (reads++ == 0) mapOf("equipped" to true, "status" to "PREPARING")
@@ -335,6 +337,7 @@ class StandaloneWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTes
         git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "advance")
         val base = git("rev-parse", "HEAD")
         val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         every { proxy.ensureRunRootCase("case", "ns", "Title", "alice") } returns Unit
         every { proxy.fetchWorkspaceChanges("case", "alice") } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
         val timing = object : RunProvisioningTiming(1000, 1) {
@@ -381,6 +384,7 @@ class StandaloneWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTes
         val remote = root.resolve("remote/worktree")
         val base = "a".repeat(40)
         val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         var response: Map<String, Any?> = mapOf("equipped" to true, "status" to "READY", "path" to remote.toString(), "branch" to "work/x", "changes" to mapOf("base" to base))
         every { proxy.fetchWorkspaceChanges("case", "alice") } answers { response }
         val reserved = environments.insert(scope, WorkEnvironment(scope.organizationId, scope.workstreamId,
@@ -456,6 +460,7 @@ class StandaloneWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTes
             "intent", "wf", "wf", "ns", "case", "", "", null, "", createdBy = "alice"))
         val foreign = environments.updateState(scope, reserved.copy(parentCaseId = "foreign-root"), reserved.revision, Instant.now())
         val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         every { proxy.fetchWorkspaceChanges("case", "alice") } returns mapOf("equipped" to true,
             "status" to "READY", "path" to root.toString())
         assertThatThrownBy {
@@ -555,10 +560,55 @@ class StandaloneWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTes
         assertThat(environments.findLatestByWorkflowId(scope, "workflow")!!.provisioningFailure).isNull()
     }
 
+    @Test fun `adoption freezes the namespace main branch on the environment and READY replay keeps it`() {
+        git("init", "-b", "main")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
+        val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.ensureRunRootCase("case", "ns", "Title", "alice") } returns Unit
+        every { proxy.fetchWorkspaceChanges("case", "alice") } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
+        var namespaceGit: Map<String, Any?>? = mapOf("associated" to true, "mainBranch" to "develop")
+        every { proxy.fetchNamespaceGit("ns", "alice") } answers { namespaceGit }
+        val service = StandaloneWorkspaceProvisioningService(environments, proxy, transactions, RunProvisioningTiming(0, 1), WorkspaceProperties())
+        service.ensureReady(scope, "ns", "workflow", "case", "Title", "alice")
+        val adopted = environments.findLatestByWorkflowId(scope, "workflow")!!
+        assertThat(adopted.lifecycleState).isEqualTo(WorkEnvironmentState.READY)
+        assertThat(adopted.integrationBranch).isEqualTo("develop")
+
+        namespaceGit = mapOf("associated" to true, "mainBranch" to "other")
+        service.ensureReady(scope, "ns", "workflow", "case", "Title", "alice")
+        assertThat(environments.findLatestByWorkflowId(scope, "workflow")!!.integrationBranch).isEqualTo("develop")
+        verify(exactly = 1) { proxy.fetchNamespaceGit(any(), any()) }
+    }
+
+    @Test fun `unreadable namespace main branch refuses the launch with a terminal reason and no READY environment`() {
+        git("init", "-b", "main")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
+        val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
+        every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
+        val service = StandaloneWorkspaceProvisioningService(environments, proxy, transactions, RunProvisioningTiming(0, 1), WorkspaceProperties())
+        val unusable = mapOf<String, Map<String, Any?>?>(
+            "no-git" to null,
+            "no-main-branch" to mapOf("associated" to true),
+            "blank-main-branch" to mapOf("associated" to true, "mainBranch" to "  "),
+        )
+        unusable.forEach { (workflowId, response) ->
+            every { proxy.fetchNamespaceGit(any(), any()) } returns response
+            assertThatThrownBy { service.ensureReady(scope, "ns", workflowId, "case", "Title", "alice") }
+                .isInstanceOf(TerminalWorkspaceAdoptionException::class.java)
+                .hasMessageContaining("NAMESPACE_MAIN_BRANCH_UNAVAILABLE")
+            val refused = environments.findLatestByWorkflowId(scope, workflowId)!!
+            assertThat(refused.provisioningFailure).isEqualTo("ROOT_WORKSPACE_ADOPTION_FAILED")
+            assertThat(refused.lifecycleState).isEqualTo(WorkEnvironmentState.PROVISIONING)
+            assertThat(refused.integrationBranch).isEmpty()
+        }
+    }
+
     @Test fun `failed intent refuses replay even when AgentOS later becomes ready`() {
         val proxy = mockk<AgentOsProxyClient>()
         every { proxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
         every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "FAILED")
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         val service = StandaloneWorkspaceProvisioningService(environments, proxy, transactions, RunProvisioningTiming(0, 1), WorkspaceProperties())
         assertThatThrownBy { service.ensureReady(scope, "ns", "workflow", "case", "Title", "alice") }
             .hasMessageContaining("preparation failed")

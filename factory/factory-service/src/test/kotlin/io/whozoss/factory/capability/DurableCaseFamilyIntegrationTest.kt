@@ -9,6 +9,8 @@ import io.whozoss.factory.agentattempt.domain.AgentAttemptStatus
 import io.whozoss.factory.agentattempt.domain.DurableAgentAttempt
 import io.whozoss.factory.agentattempt.persistence.AgentStepAttemptRepository
 import io.whozoss.factory.agentattempt.service.DurableAgentAttemptService
+import io.whozoss.factory.environment.domain.WorkEnvironment
+import io.whozoss.factory.environment.persistence.WorkEnvironmentRepository
 import io.whozoss.factory.workflow.domain.ControllerExecutionInput
 import io.whozoss.factory.workflow.domain.ResponsibilityKind
 import io.whozoss.factory.workflow.domain.WorkflowDefinitionRecord
@@ -79,6 +81,9 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
     @Autowired
     private lateinit var transactionManager: PlatformTransactionManager
 
+    @Autowired
+    private lateinit var workEnvironments: WorkEnvironmentRepository
+
     @TempDir
     lateinit var repoRoot: Path
 
@@ -125,7 +130,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
         )
     }
 
-    private fun service(adapter: AgentOsExecutionAdapter): CapabilityExecutionService =
+    private fun service(adapter: AgentOsExecutionAdapter, environments: WorkEnvironmentRepository? = null): CapabilityExecutionService =
         CapabilityExecutionService(
             CapabilityResolver(),
             workflowRepository,
@@ -135,6 +140,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
             durableAgentAttemptService = durableAgentAttemptService,
             agentOsExecutionAdapter = adapter,
             transactionManager = transactionManager,
+            workEnvironmentRepository = environments,
         )
 
     private fun rootCaseOf(workflowId: String): String? =
@@ -383,6 +389,30 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
         val briefWithout = attempt(withoutId, "A", CapabilityExecutionService.stableAttemptId(withoutId, "A"))!!.brief!!
         assertThat(briefWith).contains("\"launchInputs\":{\"area\":\"billing\"}")
         assertThat(briefWithout).doesNotContain("launchInputs")
+    }
+
+    @Test
+    fun `the agent brief carries the frozen base branch only when the run environment has one`() {
+        val withBranch = isolatedWorkflowId("wf-brief-base")
+        val legacy = isolatedWorkflowId("wf-brief-legacy")
+        val noEnvironment = isolatedWorkflowId("wf-brief-no-env")
+        listOf(withBranch, legacy, noEnvironment).forEach {
+            startSession("brief-base-$it", it, listOf(stepJson("A", "agent", "architect", emptyList())))
+        }
+        fun environment(workflowId: String, integrationBranch: String) = workEnvironments.insert(scope,
+            WorkEnvironment(scope.organizationId, scope.workstreamId, "env-$workflowId", workflowId, workflowId, namespace,
+                "root", repoRoot.toString(), integrationBranch, null, repoRoot.toString(), createdBy = "alice"))
+        environment(withBranch, "develop")
+        environment(legacy, "")
+
+        listOf(withBranch, legacy, noEnvironment).forEach {
+            service(CaseFamilyAdapter(), workEnvironments).resolveAndRecord(scope, namespace, it, agentStep("A"), repoRoot)
+        }
+
+        fun briefOf(workflowId: String) = attempt(workflowId, "A", CapabilityExecutionService.stableAttemptId(workflowId, "A"))!!.brief!!
+        assertThat(briefOf(withBranch)).contains("\"baseBranch\":\"develop\"")
+        assertThat(briefOf(legacy)).doesNotContain("baseBranch")
+        assertThat(briefOf(noEnvironment)).doesNotContain("baseBranch")
     }
 
     // ----- 2. Crash after reservation ⇒ same root case, no recreation -----

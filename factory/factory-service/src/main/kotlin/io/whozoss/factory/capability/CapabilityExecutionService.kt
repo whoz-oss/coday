@@ -738,6 +738,10 @@ class CapabilityExecutionService(
         if (launchInputs.isNotEmpty()) {
             inputs["launchInputs"] = launchInputs
         }
+        // Namespace main branch frozen on the run environment at launch (#2202). Absent for older runs: their brief is unchanged.
+        workEnvironmentRepository?.findLatestByWorkflowId(scope, parentRunIdOf(workflowInstance) ?: workflowId)
+            ?.integrationBranch?.takeIf { it.isNotBlank() }
+            ?.let { inputs["baseBranch"] = it }
 
         val (a11yReviewScope, a11yScopeFailure) = if (step.responsibility.name == A11Y_REVIEWER_AGENT) {
             when (val resolved = pullRequestReviewScopeResolver?.resolve(scope, workflowId)) {

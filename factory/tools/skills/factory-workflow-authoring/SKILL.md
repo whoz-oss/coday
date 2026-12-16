@@ -139,6 +139,12 @@ The input named `ticket` keeps its special meaning: its value is the run ticket 
 "inputs": [{"name": "ticket", "label": "GitHub issue", "type": "integer", "required": true, "help": "Issue number, e.g. 1912."}]
 ```
 
+## Base branch
+
+Factory reads the main branch of the namespace (namespace Git settings) once, when the run workspace is adopted, and keeps it for the whole run, even if the setting changes later. Every agent step gets it as `baseBranch` in the `Inputs:` line of its brief, on every attempt (retries and corrections included). Do not hard-code a branch name in a definition: tell the agent to branch from, and open its pull request towards, `baseBranch`.
+
+If the main branch cannot be read, the launch is refused with `NAMESPACE_MAIN_BRANCH_UNAVAILABLE` and no agent starts. A run that adopts no workspace (no `code` step and no parent Run) has no `baseBranch`.
+
 ## Validation, registration and launch
 
 Before registration, show the agreed human-readable flow with roles, key pre/post-actions, dependencies and any remaining assumptions. For a design-only or ambiguous request, provide the draft and ask whether to register; never interpret “design” as permission to save. When registration is already explicitly authorized and the summary reflects the agreed choices, complete it without another redundant confirmation. Material changes still need user validation. Tool confirmation gates remain separate and must be respected.

@@ -85,6 +85,10 @@ class RootCaseWorkspaceAdoption(
                     if (gitInspection && reserved.baseCommit != null) {
                         sharesHistory(canonical, reserved.baseCommit, head!!, "Root workspace HEAD diverged from adopted baseline")
                     }
+                    // Read once, outside the transaction, only when the environment becomes READY (#2202).
+                    val mainBranch = if (reserved.lifecycleState == WorkEnvironmentState.PROVISIONING && reserved.integrationBranch.isBlank()) {
+                        namespaceMainBranch(reserved.namespaceId, actorId)
+                    } else null
                     return transaction.execute {
                         val current = environments.findByEnvironmentId(scope, reserved.environmentId) ?: error("Provisioning intent disappeared")
                         invariant(current.workflowId == reserved.workflowId && current.namespaceId == reserved.namespaceId &&
@@ -100,6 +104,7 @@ class RootCaseWorkspaceAdoption(
                                 worktreePath = canonical.toString(), repoRoot = canonical.toString(),
                                 branch = branch,
                                 baseCommit = baseline,
+                                integrationBranch = mainBranch ?: current.integrationBranch,
                                 lifecycleState = WorkEnvironmentState.READY,
                             ), current.revision, Instant.now())
                             else -> throw TerminalWorkspaceAdoptionException("Root workspace environment is busy or decommissioned")
@@ -122,6 +127,16 @@ class RootCaseWorkspaceAdoption(
 
     private fun available(valid: Boolean, message: () -> String) {
         if (!valid) throw WorkspaceAdoptionUnavailableException(message())
+    }
+
+    /** Namespace main branch read once, at adoption. Missing or unusable is a terminal launch refusal (#2202). */
+    private fun namespaceMainBranch(namespaceId: String, actorId: String): String {
+        val value = (proxy.fetchNamespaceGit(namespaceId, actorId)?.get("mainBranch") as? String)?.trim()
+        invariant(!value.isNullOrEmpty() && value.length <= 255 && value.none { it.isWhitespace() || it.isISOControl() }) {
+            "NAMESPACE_MAIN_BRANCH_UNAVAILABLE: the main branch of namespace '$namespaceId' cannot be read; " +
+                "set it in the namespace Git settings"
+        }
+        return value!!
     }
 
     private fun invariant(valid: Boolean, message: () -> String) {

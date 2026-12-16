@@ -540,6 +540,8 @@ class SessionSequencerIntegrationTest : Neo4jDomainIntegrationTest() {
         adapter: AgentOsExecutionAdapter,
         afterPreparation: () -> Unit = {},
     ): SessionRunService {
+        // Adoption reads the namespace main branch when the workspace becomes READY (#2202).
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         val provisioning = io.whozoss.factory.workspace.StandaloneWorkspaceProvisioningService(environments, proxy,
             transactions, io.whozoss.factory.run.service.RunProvisioningTiming(0, 1), io.whozoss.factory.workspace.WorkspaceProperties())
         val capability = io.mockk.spyk(CapabilityExecutionService(CapabilityResolver(), workflowRepository, evidenceRepository,

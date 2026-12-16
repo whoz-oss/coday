@@ -40,6 +40,7 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
     @Test
     fun `startRun resumes failed provisioning before single decision fragment and durable outbox`() {
         val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         val command = RunStartCommand("vertical-provision", "test", "Vertical")
         val selector = object : io.whozoss.factory.sdk.spi.FactoryFlowSelector {
             override fun runTypes() = setOf("test")
@@ -115,6 +116,7 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
     @Test
     fun `intent commits before HTTP and READY replay preserves environment revision`() {
         val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.fetchNamespaceGit("ns", "alice") } returns mapOf("associated" to true, "mainBranch" to "develop")
         val command = RunStartCommand("run-provision", "test", "Title", initialDomainState = linkedMapOf("b" to 2, "a" to linkedMapOf("z" to 3, "x" to 1)))
         val run = RunRecord("ns", command.runId, command.runType, "1", command.title, rootCaseId = java.util.UUID.randomUUID().toString())
         every { proxy.ensureRunRootCase(any(), any(), any(), any()) } answers {
@@ -134,6 +136,7 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
         assertThat(ready.parentCaseId).isEqualTo(run.rootCaseId)
         assertThat(ready.branch).isNull()
         assertThat(ready.baseCommit).isNull()
+        assertThat(ready.integrationBranch).isEqualTo("develop")
         service.ensureReady(scope, run, command.copy(initialDomainState = linkedMapOf("a" to linkedMapOf("x" to 1, "z" to 3), "b" to 2)), null, "alice")
         assertThat(environments.findLatestByWorkflowId(scope, command.runId)!!.revision).isEqualTo(ready.revision)
         assertThatThrownBy { service.ensureReady(scope, run, command.copy(title = "different"), null, "alice") }
@@ -146,6 +149,7 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
     fun `legacy provisioning intent accepts replay with explicit title marker`() {
         //given
         val proxy = mockk<AgentOsProxyClient>(relaxed = true)
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         val command = RunStartCommand("legacy-title-intent", "test", "Legacy title")
         val run = RunRecord("ns", command.runId, command.runType, "1", command.title, rootCaseId = java.util.UUID.randomUUID().toString())
         every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
@@ -165,6 +169,7 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
     @Test
     fun `root title prefixes the explicit run title with the Jira key`() {
         val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         val command = RunStartCommand("jira-run", "test", "Short title", ticket = "https://whoz.atlassian.net/browse/WZ-35428")
         val run = RunRecord("ns", command.runId, command.runType, "1", command.title, ticket = command.ticket, rootCaseId = java.util.UUID.randomUUID().toString())
         every { proxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
@@ -179,6 +184,7 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
     @Test
     fun `root title prefixes the explicit run title with a GitHub issue reference`() {
         val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         val command = RunStartCommand("github-run", "test", "Short title", ticket = "#1731")
         val run = RunRecord("ns", command.runId, command.runType, "1", command.title, ticket = command.ticket, rootCaseId = java.util.UUID.randomUUID().toString())
         every { proxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
@@ -195,6 +201,7 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
         val proxy = mockk<AgentOsProxyClient>()
         every { proxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
         every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         val service = ParentRunWorkspaceProvisioningService(runs, environments, intents, proxy, mapper, transactions)
 
         listOf(
@@ -222,6 +229,7 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
         val proxy = mockk<AgentOsProxyClient>()
         every { proxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
         every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         val command = RunStartCommand("concurrent", "test", "Concurrent")
         val run = RunRecord("ns", command.runId, command.runType, "1", command.title, rootCaseId = java.util.UUID.randomUUID().toString())
         val barrier = java.util.concurrent.CyclicBarrier(2)
@@ -258,6 +266,7 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
         val proxy = mockk<AgentOsProxyClient>()
         every { proxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
         every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         val command = RunStartCommand("ready-crash", "test", "Crash")
         val run = RunRecord("ns", command.runId, command.runType, "1", command.title, rootCaseId = java.util.UUID.randomUUID().toString())
         var fail = true
@@ -282,6 +291,22 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
             .ensureReady(scope, run, command, null, "alice")
         assertThat(environments.findLatestByWorkflowId(scope, command.runId)).isEqualTo(ready)
         assertThat(intents.count()).isEqualTo(1L)
+    }
+
+    @Test
+    fun `unreadable namespace main branch refuses the Run launch and leaves the environment not READY`() {
+        val proxy = mockk<AgentOsProxyClient>()
+        val command = RunStartCommand("no-main-branch", "test", "Title")
+        val run = RunRecord("ns", command.runId, command.runType, "1", command.title, rootCaseId = java.util.UUID.randomUUID().toString())
+        every { proxy.ensureRunRootCase(any(), any(), any(), any()) } returns Unit
+        every { proxy.fetchWorkspaceChanges(any(), any()) } returns mapOf("equipped" to true, "status" to "READY", "path" to root.toString())
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true)
+        val service = ParentRunWorkspaceProvisioningService(runs, environments, intents, proxy, mapper, transactions)
+        assertThatThrownBy { service.ensureReady(scope, run, command, null, "alice") }
+            .hasMessageContaining("NAMESPACE_MAIN_BRANCH_UNAVAILABLE")
+        val environment = environments.findLatestByWorkflowId(scope, command.runId)!!
+        assertThat(environment.lifecycleState).isEqualTo(WorkEnvironmentState.PROVISIONING)
+        assertThat(environment.integrationBranch).isEmpty()
     }
 
     @Test
@@ -362,6 +387,7 @@ class ParentRunWorkspaceProvisioningIntegrationTest : Neo4jDomainIntegrationTest
     @Test
     fun `remote failure leaves committed intent and replay adopts same root without READY seed`() {
         val proxy = mockk<AgentOsProxyClient>()
+        every { proxy.fetchNamespaceGit(any(), any()) } returns mapOf("associated" to true, "mainBranch" to "main")
         val command = RunStartCommand("run-crash", "test", "Title")
         val run = RunRecord("ns", command.runId, command.runType, "1", command.title, rootCaseId = java.util.UUID.randomUUID().toString())
         every { proxy.ensureRunRootCase(any(), any(), any(), any()) } throws IllegalStateException("lost response")
