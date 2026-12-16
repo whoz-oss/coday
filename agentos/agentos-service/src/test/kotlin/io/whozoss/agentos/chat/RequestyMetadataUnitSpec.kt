@@ -144,6 +144,22 @@ class RequestyMetadataUnitSpec :
                 json("""{"trace_id":"case-7","extra":{"case_id":"case-7","TOOL":"editFiles,readFile"},"tags":["tool:readFile","tool:editFiles"]}""")
         }
 
+        "Messages API: the tool_use blocks answered by the tool_result blocks of the last message are the tools" {
+            val body =
+                withMetadata(
+                    """{"messages":[{"role":"user","content":"Question"},
+                        {"role":"assistant","content":[{"type":"tool_use","id":"t-1","name":"searchFiles","input":{}}]},
+                        {"role":"user","content":[{"type":"tool_result","tool_use_id":"t-1","content":"found"}]},
+                        {"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"Reading."},
+                            {"type":"tool_use","id":"t-2","name":"readFile","input":{}},{"type":"tool_use","id":"t-3","name":"editFiles","input":{}}]},
+                        {"role":"user","content":[{"type":"tool_result","tool_use_id":"t-2","content":"a"},
+                            {"type":"tool_result","tool_use_id":"t-3","content":"b"},{"type":"text","text":"Also check the tests."}]}]}""",
+                    caseId = "case-7",
+                )
+            body.get("requesty") shouldBeJson
+                json("""{"trace_id":"case-7","extra":{"case_id":"case-7","TOOL":"editFiles,readFile"},"tags":["tool:readFile","tool:editFiles"]}""")
+        }
+
         "Responses API: a first request gets the case id only" {
             withMetadata("""{"input":[{"role":"user","content":"Hello"}]}""", caseId = "case-7").get("requesty") shouldBeJson
                 json("""{"trace_id":"case-7","extra":{"case_id":"case-7"}}""")

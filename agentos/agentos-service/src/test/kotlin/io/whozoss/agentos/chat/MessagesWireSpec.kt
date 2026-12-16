@@ -158,7 +158,8 @@ class MessagesWireSpec :
                 headers["x-gateway"] shouldBe "stub"
                 headers["x-session-id"] shouldBe null
                 val marker = """"cache_control":{"type":"ephemeral","ttl":"1h"}"""
-                val requesty = if (host.startsWith("Requesty")) ""","requesty":{"auto_cache":false}""" else ""
+                val requesty =
+                    if (host.startsWith("Requesty")) ""","requesty":{"auto_cache":false,"trace_id":"case-1","extra":{"case_id":"case-1"}}""" else ""
                 requests().single() shouldBe
                     mapper.readTree(
                         """{"model":"policy/claude-opus","max_tokens":1024,"stream":true,

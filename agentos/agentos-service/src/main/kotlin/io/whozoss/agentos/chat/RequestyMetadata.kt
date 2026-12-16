@@ -7,8 +7,8 @@ import tools.jackson.databind.node.ObjectNode
 
 /**
  * Request metadata for the Requesty dashboard, which groups requests by `extra` fields and by metadata, and filters
- * them by tag. Requesty reads its options from the top-level `requesty` object of the body, on chat completions and on
- * the Responses API; a request gets, there:
+ * them by tag. Requesty reads its options from the top-level `requesty` object of the body, on chat completions, the
+ * Responses API and the Messages API; a request gets, there:
  * - `trace_id` and `extra.case_id`: the id of the case (conversation) of the request, on every request of the case,
  *   the first of a run included;
  * - `extra.TOOL` (upper case, the key the dashboard already groups by) and `tags`: the tool(s) just called, on a
@@ -118,7 +118,9 @@ internal object RequestyMetadata : KLogging() {
     /**
      * Distinct names of the tool calls the last items of the request answer, in call order; empty when none. A Responses
      * request has its calls and results as `function_call` and `function_call_output` items of `input`, matched by
-     * `call_id`; a chat completions one has them as an assistant message with `tool_calls` and trailing `tool` messages.
+     * `call_id`; a Messages one as `tool_use` blocks of the assistant answered by the `tool_result` blocks of the last
+     * message, matched by id; a chat completions one as an assistant message with `tool_calls` and trailing `tool`
+     * messages.
      */
     private fun toolNamesOfLastRound(body: ObjectNode): List<String> {
         val input = body.get("input")
@@ -132,6 +134,15 @@ internal object RequestyMetadata : KLogging() {
                 .distinct()
         }
         val all = (body.get("messages") as? ArrayNode)?.values()?.toList().orEmpty()
+        val answered = all.lastOrNull()?.get("content")?.values()?.filter { it.type() == "tool_result" }?.map { it.get("tool_use_id") }
+        if (!answered.isNullOrEmpty()) {
+            return all
+                .flatMap { it.get("content")?.values().orEmpty() }
+                .filter { it.type() == "tool_use" && it.get("id") in answered }
+                .mapNotNull { it.get("name")?.takeIf { name -> name.isString }?.asString() }
+                .filter { it.isNotBlank() }
+                .distinct()
+        }
         val trailingToolMessages = all.asReversed().takeWhile { it.role() == TOOL_ROLE }.size
         val callingMessage = all.getOrNull(all.size - trailingToolMessages - 1)
         return when {

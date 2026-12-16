@@ -152,6 +152,7 @@ class ChatModelFactory internal constructor(
                             reasoningEffort = reasoningEffort,
                             promptCacheTtl = promptCacheTtl,
                             providerCost = providerCost,
+                            caseId = caseId,
                         )
                     }
 
@@ -288,6 +289,7 @@ class ChatModelFactory internal constructor(
         reasoningEffort: ReasoningEffort?,
         promptCacheTtl: PromptCacheTtl,
         providerCost: ProviderReportedCost?,
+        caseId: String?,
     ): ChatModel {
         val ttl = if (promptCacheTtl == PromptCacheTtl.EXTENDED) AnthropicCacheTtl.ONE_HOUR else AnthropicCacheTtl.FIVE_MINUTES
         val options =
@@ -314,7 +316,13 @@ class ChatModelFactory internal constructor(
                 .build()
         val http = InFlightCall()
         val messagesBody = MessagesBody(requesty = isRequestyBaseUrl(baseUrl))
-        val hooks = listOfNotNull(http, messagesBody, providerCost?.let(ProviderCostCapture::okHttpInterceptor))
+        val hooks =
+            listOfNotNull(
+                http,
+                messagesBody,
+                RequestyRequestRewriter.okHttpInterceptor(listOf(RequestyMetadata.step(caseId))).takeIf { isRequestyBaseUrl(baseUrl) },
+                providerCost?.let(ProviderCostCapture::okHttpInterceptor),
+            )
         val chatModel =
             AnthropicChatModel
                 .builder()
