@@ -783,6 +783,15 @@
     flex: none;
   }
 
+  // Under a message the agent has not read yet.
+  &__steering-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--color-text-secondary);
+  }
+
   // Why a re-run was refused, under the message it concerns.
   &__rerun-error {
     margin: 0;
@@ -1692,12 +1701,16 @@
       border-color: color-mix(in srgb, var(--color-text) 25%, var(--color-divider));
     }
 
-    // A run waiting for its cost decision: the card replaces the composer, which carries the warning on its own
+    // A run waiting for its cost decision: the composer carries the warning on its own
     // rounded frame (focus included: the focused button shows its own outline).
     &--paused,
     &--paused:focus-within {
       border-color: color-mix(in srgb, var(--color-warning) 60%, var(--color-divider));
       background: color-mix(in srgb, var(--color-warning) 8%, var(--color-bg));
+    }
+
+    &--paused .case-chat__input {
+      border-top: 1px solid var(--color-divider);
     }
   }
 

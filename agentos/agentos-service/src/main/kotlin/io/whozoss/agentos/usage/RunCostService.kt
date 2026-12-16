@@ -343,7 +343,7 @@ class RunCostService(
             events
                 .findByParent(case.id)
                 .filterIsInstance<MessageEvent>()
-                .lastOrNull { it.actor.role == ActorRole.USER }
+                .lastOrNull { it.actor.role == ActorRole.USER && it.startsAgentTurn }
                 ?.timestamp ?: case.metadata.created
         var historyUnavailable = false
         val total = try {

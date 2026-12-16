@@ -334,6 +334,21 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
     expect(document.activeElement).toBe(continueButton())
   })
 
+  it('keeps the composer of a case that runs, with the focus: a key typed there must not press Continue', async () => {
+    // A running case polls every two seconds.
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] })
+    await openChat(true)
+    await respond(notPaused())
+    const composer = root().querySelector<HTMLTextAreaElement>('.case-chat__composer textarea')!
+    composer.focus()
+
+    await refreshAfterAnswer('answer-1')
+    await respond(paused())
+
+    expect(continueButton()).toBeDefined()
+    expect(document.activeElement).toBe(composer)
+  })
+
   it('leaves the focus alone when the user is typing in another field', async () => {
     await openChat()
     await respond(notPaused())

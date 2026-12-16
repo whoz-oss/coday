@@ -23,6 +23,7 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolRequestEvent
 import io.whozoss.agentos.sdk.caseEvent.ToolResponseEvent
+import io.whozoss.agentos.sdk.caseEvent.TransientCaseEvent
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
@@ -62,6 +63,7 @@ class AgentSimpleCostStopSpec :
                     every { records.sumCostByCaseTreeSince(any(), any()) } returns null
                     val costs = RunCostService(cases, caseEvents, mockk<NamespaceService>(), records, UsageConfigProperties(enabled = true))
                     val usage = UsageAccumulator()
+                    val inbox = SteeringInbox(UUID.randomUUID())
                     val registration = costs.register(case.id, usage)
                     val calls = AtomicInteger()
                     val executions = AtomicInteger()
@@ -131,6 +133,7 @@ class AgentSimpleCostStopSpec :
                             tools = listOf(tool),
                             llmProvider = "test",
                             llmModel = "test",
+                            steeringInbox = inbox,
                         )
                     val input =
                         MessageEvent(
@@ -144,6 +147,7 @@ class AgentSimpleCostStopSpec :
                         eventually(5.seconds) { costs.state(case.id).paused shouldBe true }
                         executions.get() shouldBe 1
                         calls.get() shouldBe 2
+                        inbox.offer(input.copy(startsAgentTurn = false)) shouldBe true
                         if (stop) costs.stop(case.id) else costs.continueRun(case.id, 10.0)
                         val events = withTimeout(5.seconds) { run.await() }
                         val expectedTools = if (stop) 1 else 2
@@ -156,6 +160,11 @@ class AgentSimpleCostStopSpec :
                         requests.zip(responses).forEach { (request, response) ->
                             (events.indexOf(request) < events.indexOf(response)) shouldBe true
                         }
+                        // The message sent during the pause comes after the tools the pause held back.
+                        val durable = events.filter { it !is TransientCaseEvent }
+                        val message = durable.indexOfFirst { it is MessageEvent && !it.startsAgentTurn }
+                        message shouldBe if (stop) -1 else durable.indexOf(responses.last()) + 1
+                        inbox.take().size shouldBe if (stop) 1 else 0
                         events.last()::class shouldBe AgentFinishedEvent::class
                         usage.failed shouldBe false
                     } finally {

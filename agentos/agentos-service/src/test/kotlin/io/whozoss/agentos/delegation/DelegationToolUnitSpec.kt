@@ -51,6 +51,17 @@ class DelegationToolUnitSpec :
                 content = listOf(MessageContent.Text(text)),
             )
 
+        fun userMessage(
+            text: String,
+            startsAgentTurn: Boolean = true,
+        ) = MessageEvent(
+            namespaceId = namespaceId,
+            caseId = subCaseId,
+            actor = Actor(id = userId.toString(), displayName = "Ann", role = ActorRole.USER),
+            content = listOf(MessageContent.Text(text)),
+            startsAgentTurn = startsAgentTurn,
+        )
+
         fun questionEvent(
             question: String,
             options: List<String>? = null,
@@ -204,7 +215,7 @@ class DelegationToolUnitSpec :
             val launcher = mockk<SubCaseManager>()
             every { launcher.isCostPaused(any()) } returns false
             val runtime = idleRuntime()
-            val events = listOf(agentMessage("first answer"), agentMessage("final answer"))
+            val events = listOf(agentMessage("first answer"), userMessage("Again"), agentMessage("final answer"))
             val tool = makeTool(launcher, events)
 
             every { launcher.startSubCase(any(), any(), any(), any(), any()) } returns runtime
@@ -213,6 +224,24 @@ class DelegationToolUnitSpec :
 
             val tree = jacksonObjectMapper().readTree(result.output)
             tree[0].get("result").asText() shouldBe "final answer"
+        }
+
+        "returns the whole answer of the last turn, written around the messages the user sent while the agent worked" {
+            val launcher = mockk<SubCaseManager>()
+            every { launcher.isCostPaused(any()) } returns false
+            val events =
+                listOf(
+                    userMessage("Investigate"),
+                    agentMessage("Full report."),
+                    userMessage("Also add the date", startsAgentTurn = false),
+                    agentMessage("Date added."),
+                )
+            val tool = makeTool(launcher, events)
+            every { launcher.startSubCase(any(), any(), any(), any(), any()) } returns idleRuntime()
+
+            val tree = jacksonObjectMapper().readTree(tool.execute(singleDelegation(), toolContext).output)
+
+            tree[0].get("result").asText() shouldBe "Full report.\n\nDate added."
         }
 
         "returns fallback message when sub-case produces no agent message" {
@@ -237,7 +266,7 @@ class DelegationToolUnitSpec :
                 AgentFinishedEvent(namespaceId = namespaceId, caseId = subCaseId, agentId = UUID.randomUUID(),
                     agentName = "sub-agent", maxIterationsReached = limit)
             // An earlier turn stopped at the limit too: only the latest run counts.
-            val events = listOf(agentMessage("old summary"), finished(20), agentMessage("summary so far"), finished(20))
+            val events = listOf(agentMessage("old summary"), finished(20), userMessage("Go on"), agentMessage("summary so far"), finished(20))
             val tool = makeTool(launcher, events)
             every { launcher.startSubCase(any(), any(), any(), any(), any()) } returns idleRuntime()
 

@@ -255,7 +255,7 @@ data class MessageEvent(
      * null, the level was not applied: the provider takes no effort (Anthropic, Gemini).
      */
     val requestedReasoningEffort: ReasoningEffort? = null,
-    /** False for passive human discussion; legacy messages start an agent turn. */
+    /** False for passive human discussion and for a message sent to an agent at work; legacy messages start an agent turn. */
     val startsAgentTurn: Boolean = true,
     /**
      * Id of the user [MessageEvent] this message re-runs, null for a regular message.

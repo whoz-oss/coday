@@ -829,7 +829,7 @@ class CaseServiceImpl(
                     rerunOf,
                 )
                 resolvedCommands.drop(1).forEach { cmd ->
-                    runtime.enqueueCommand(listOf(MessageContent.Text(resolvedText(cmd))))
+                    runtime.enqueueCommand(listOf(MessageContent.Text(resolvedText(cmd))), actor)
                 }
             }
         }
@@ -1124,6 +1124,7 @@ class CaseServiceImpl(
                 // Read at every agent run, so a change applies from the next run on, never during one.
                 reasoningEffort = storedCase?.reasoningEffort,
                 modelName = storedCase?.modelName,
+                steeringInbox = runtime.steeringInbox,
             )
         // Resolve the agent before registering so resolution failures cannot leave a live cost session.
         val agentResolutionStartedAtNanos = if (logger.isDebugEnabled) System.nanoTime() else 0L
@@ -1173,6 +1174,8 @@ class CaseServiceImpl(
                 .run(events, shouldContinue)
                 .catch { error ->
                     outcome = UsageOutcome.FAILED
+                    // A failed run drops what waits: the chat gives the text back.
+                    runtime.steeringInbox?.close()
                     logger.error(error) { "Error in agent $agentName for case $caseId" }
                     storeEvent(
                         WarnEvent(

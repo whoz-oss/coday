@@ -9,7 +9,7 @@ export type ComposerMicControl = 'record' | 'cancel'
  * then the mic and the primary action on the right.
  *
  * The row never wraps. There is ONE primary button: its icon and title switch between Send and Stop, so both share
- * position, size and colour.
+ * position, size and colour. A host that can do both at once also gets a quiet Stop before it ([stoppable]).
  *
  * Usage:
  *   <agentos-composer-toolbar primary="send" primaryTitle="Send" (primaryAction)="send()">
@@ -33,6 +33,10 @@ export class ComposerToolbarComponent {
   readonly mic = input<ComposerMicControl | null>(null)
   readonly micDisabled = input(false)
 
+  /** Shows Stop next to a primary Send. */
+  readonly stoppable = input(false)
+
   readonly primaryAction = output<void>()
   readonly micAction = output<void>()
+  readonly stopAction = output<void>()
 }

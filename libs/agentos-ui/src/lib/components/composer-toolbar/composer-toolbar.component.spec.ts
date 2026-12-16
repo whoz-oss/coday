@@ -11,8 +11,10 @@ import { ComposerMicControl, ComposerPrimaryAction, ComposerToolbarComponent } f
       [primaryDisabled]="primaryDisabled()"
       [mic]="mic()"
       [micDisabled]="micDisabled()"
+      [stoppable]="stoppable()"
       (primaryAction)="primaryCount = primaryCount + 1"
       (micAction)="micCount = micCount + 1"
+      (stopAction)="stopCount = stopCount + 1"
     >
       <button type="button" class="projected">attach</button>
     </agentos-composer-toolbar>
@@ -24,8 +26,10 @@ class HostComponent {
   readonly primaryDisabled = signal(false)
   readonly mic = signal<ComposerMicControl | null>('record')
   readonly micDisabled = signal(false)
+  readonly stoppable = signal(false)
   primaryCount = 0
   micCount = 0
+  stopCount = 0
 }
 
 describe('ComposerToolbarComponent', () => {
@@ -85,6 +89,19 @@ describe('ComposerToolbarComponent', () => {
 
     update({ primary: 'stop' })
     expect(primaryButton().disabled).toBe(false)
+  })
+
+  it('shows a Stop of its own just before Send when the host can do both', () => {
+    update({ mic: null, primaryDisabled: true })
+    host.stoppable.set(true)
+    fixture.detectChanges()
+
+    const [stop, primary] = buttons().slice(-2)
+    expect(primary).toBe(primaryButton())
+    expect(stop!.title).toBe('Interrupt')
+    stop!.click()
+    expect(host.stopCount).toBe(1)
+    expect(host.primaryCount).toBe(0)
   })
 
   it('emits the primary action', () => {

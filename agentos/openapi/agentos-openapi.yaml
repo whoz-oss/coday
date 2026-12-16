@@ -2240,6 +2240,65 @@ paths:
       summary: Ask a side question about a case
       tags:
       - case-side-question-controller
+  /api/cases/{caseId}/steering-messages:
+    post:
+      description: "Accepted from the start of the turn to its end. An agent of the\
+        \ turn receives it once the tool calls of its current step are done, or instead\
+        \ of finishing; one that no agent read becomes the next turn of the case.\
+        \ Answers the id the message will have in the case. It is dropped when the\
+        \ turn is stopped, an agent fails or asks the user a question first. 400 for\
+        \ a blank or too long message, 403 for an unknown case or a user other than\
+        \ the one who started the turn, 409 when no turn runs or 20 messages already\
+        \ wait."
+      operationId: sendSteeringMessageCaseSteering
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SteeringMessageRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SteeringMessageResponse"
+          description: OK
+      summary: Send a message to the running agent
+      tags:
+      - case-steering-controller
+  /api/cases/{caseId}/steering-messages/{messageId}:
+    delete:
+      description: "204 when the message was still waiting, 409 when an agent already\
+        \ has it or the turn is over, 403 for an unknown case or a user other than\
+        \ the one who started the turn."
+      operationId: takeBackSteeringMessageCaseSteering
+      parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: messageId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+      summary: Take back a message sent to the running agent
+      tags:
+      - case-steering-controller
   /api/cases/{caseId}/voice-messages:
     post:
       operationId: postVoiceMessage
@@ -9802,6 +9861,27 @@ components:
       - id
       - name
       - readOnly
+    SteeringMessageRequest:
+      type: object
+      properties:
+        content:
+          type: string
+          description: "The message for the running agent. Not blank, at most 100000\
+            \ characters."
+          maxLength: 100000
+          minLength: 1
+      required:
+      - content
+    SteeringMessageResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: "Id of the message: the one it has in the case once the agent\
+            \ has taken it."
+      required:
+      - id
     SubCaseFinishedEvent:
       allOf:
       - $ref: "#/components/schemas/CaseEvent"
