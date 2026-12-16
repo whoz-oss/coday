@@ -203,7 +203,8 @@ One Auth Setting per level of risk, never one for everything:
 A service is offered only when the bound setting requests all of its scopes, so a read-only setting can never receive
 a write service.
 
-- **Other URL or scope:** the setting is refused (`CONNECTION_POLICY_DENIED`).
+- **Other URL or scope:** the setting is refused (`CONNECTION_POLICY_DENIED`, followed by the rule that refused, such as
+  `the Auth Setting requests a scope the policy does not allow`).
 
 ### D.2 Integrations
 
