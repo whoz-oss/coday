@@ -122,25 +122,40 @@ agentos:
         # The only place the Google scopes and origin are written: the plugin reads them from the host, per service.
         # A scope listed here is allowed; the Auth Setting bound to the integration can only narrow it, and a
         # service is offered to the agent only when the setting requests all of its scopes.
-        # Read-only by default: the platform offers only the three read services. The write services (GMAIL_DRAFTS,
-        # CALENDAR_WRITE, DRIVE_WRITE) are opt-in at deployment, by activating the 'google-workspace-write' profile
-        # (application-google-workspace-write.yml), which adds them to this policy. Without it, no Auth Setting can
-        # request a write scope (refused), and the plugin's write tools fail to load (SERVICE_UNAVAILABLE).
+        # The policy allows read and write services. An Auth Setting that requests only the read-only scopes never
+        # receives the write ones, so a read-only integration stays read-only.
+        # GMAIL_DRAFTS needs gmail.compose, which also lets an application SEND mail at Google's side: the plugin has
+        # no send route, but bind an Auth Setting requesting it only to agents with no other network access (HTTP_API,
+        # MCP, BASH...), and use a separate Auth Setting from the read-only one.
+        # DRIVE_WRITE needs drive.file: Google lets it create files and change only the files this application created,
+        # never a file written by a person; the plugin narrows it to the writable drives and to the files the same
+        # integration uploaded. Bind it with drive.readonly in an Auth Setting of its own (e.g. GOOGLE_DRIVE_RW).
         service-scopes:
           DRIVE: ["https://www.googleapis.com/auth/drive.readonly"]
           CALENDAR: ["https://www.googleapis.com/auth/calendar.readonly"]
           GMAIL: ["https://www.googleapis.com/auth/gmail.readonly"]
+          GMAIL_DRAFTS: ["https://www.googleapis.com/auth/gmail.compose"]
+          CALENDAR_WRITE: ["https://www.googleapis.com/auth/calendar.events"]
+          DRIVE_WRITE: ["https://www.googleapis.com/auth/drive.file"]
         resource-origins:
           - "https://www.googleapis.com"
         # Google Workspace MCP servers, one endpoint per service: a service listed here is called through its MCP server
-        # (the /mcp/v1self endpoints: no approval by a person, so lists leave out what Google would ask a person to approve:
-        # a list read through MCP may be incomplete), the others through the REST APIs of resource-origins.
+        # (the /mcp/v1self endpoints: no approval by a person, so lists leave out what Google would ask a person to approve),
+        # the others through the REST APIs of resource-origins.
         # Requires, in the Google Cloud project of the OAuth client: the MCP services enabled (drivemcp, calendarmcp,
         # gmailmcp) and the client marked "Use this client for an AI-powered agent" (otherwise HTTP 401).
+        # Every service goes through MCP but DRIVE_WRITE and CALENDAR_WRITE. DRIVE_WRITE has no MCP route: the Drive MCP
+        # server cannot mark nor tell the files an integration uploaded, which is what lets drive_update change only those
+        # files. CALENDAR_WRITE stays on REST for now: the Calendar MCP server asks a person to approve create_event
+        # (MCP -32021, form elicitation, which the plugin does not implement) unless the Google Admin console allows it
+        # (Agents > Agent access management > User review for external agents > Internal collaboration: Allow).
+        # To move it to MCP once that is decided: CALENDAR_WRITE: "https://calendarmcp.googleapis.com/mcp/v1self".
+        # gmailDrafts.connectedAccountDomains reads the address of the account from the Gmail REST profile (gmail.compose).
         service-endpoints:
           DRIVE: "https://drivemcp.googleapis.com/mcp/v1self"
           CALENDAR: "https://calendarmcp.googleapis.com/mcp/v1self"
           GMAIL: "https://gmailmcp.googleapis.com/mcp/v1self"
+          GMAIL_DRAFTS: "https://gmailmcp.googleapis.com/mcp/v1self"
   usage:
     # LLM usage accounting, analytical records and the run-cost guard (the live usage panel of a case, the
     # run-cost threshold and its confirmation). Enabled by default in every profile, including Whoz.
