@@ -2,17 +2,9 @@ package io.whozoss.agentos.chat
 
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import mu.KLogging
-import okhttp3.Interceptor
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
-import okio.Buffer
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.bind.DefaultValue
-import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.ObjectMapper
-import tools.jackson.databind.cfg.JsonNodeFeature
-import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
@@ -25,31 +17,19 @@ import java.net.URI
  * that request is billed in full and writes nothing, even when the same system prompt and tools were cached a
  * minute earlier, and only the second request writes the prefix. Explicit `cache_control` markers make the
  * first request write it and the next run's first request read it. Spring AI cannot express them on OpenAI
- * messages: [okHttpInterceptor], on the OkHttp transport of the OpenAI SDK behind Spring AI 2 (blocking and
- * streaming calls alike), rewrites the outgoing `/chat/completions` JSON body with [addCacheControl] instead.
+ * messages: the [step] rewrites the outgoing `/chat/completions` JSON body with [addCacheControl] instead, through
+ * the OkHttp hook of [RequestyRequestRewriter] (blocking and streaming calls alike).
  * The markers last 5 minutes for [PromptCacheTtl.STANDARD] and one hour for [PromptCacheTtl.EXTENDED].
  *
- * [ChatModelFactory] only installs the hook when the base URL [isRequesty] and the model matches
- * [RequestyPromptCacheProperties.modelPattern]. Otherwise nothing is installed and the request stays the one
- * Spring AI builds.
+ * [ChatModelFactory] only adds the [step] when the base URL [isRequesty] and the model matches
+ * [RequestyPromptCacheProperties.modelPattern]. Otherwise the request stays the one Spring AI builds, or only
+ * carries the other Requesty steps.
  *
- * Every rewrite failure leaves the body as it was: the call is never failed for caching. Bodies larger than
- * [MAX_REWRITE_BYTES] are sent as they are.
+ * The size cap, the path check and the "any failure leaves the body as it was" guarantee are those of
+ * [RequestyRequestRewriter]: the call is never failed for caching.
  */
 internal object RequestyPromptCache : KLogging() {
-    /** Above this size a request body is sent unchanged: neither copied, parsed nor rewritten. */
-    const val MAX_REWRITE_BYTES = 8L * 1024 * 1024
-
     private const val REQUESTY_DOMAIN = "requesty.ai"
-    private const val CHAT_COMPLETIONS_PATH = "/chat/completions"
-
-    /** Exact numbers, so a re-serialized body keeps the values Spring AI wrote (e.g. temperature). */
-    private val mapper: ObjectMapper =
-        JsonMapper
-            .builder()
-            .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
-            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-            .build()
 
     private val nodes = JsonNodeFactory.instance
 
@@ -65,74 +45,8 @@ internal object RequestyPromptCache : KLogging() {
         return host == REQUESTY_DOMAIN || host.endsWith(".$REQUESTY_DOMAIN")
     }
 
-    /**
-     * OkHttp hook, the transport of the OpenAI SDK behind Spring AI 2: one interceptor for blocking and streaming
-     * calls. Rewrites the body of `/chat/completions` requests; a body that is not changed is sent as the very
-     * request the SDK built (same body, same framing), unless the SDK body can only be written once.
-     */
-    fun okHttpInterceptor(ttl: PromptCacheTtl): Interceptor =
-        object : Interceptor {
-            override fun intercept(chain: Interceptor.Chain): Response {
-                val request = chain.request()
-                val body = request.body
-                val path = request.url.encodedPath
-                if (body == null || !isChatCompletions(path)) return chain.proceed(request)
-                if (body.contentLength() > MAX_REWRITE_BYTES) {
-                    logger.debug {
-                        "Requesty 1h cache: body of $path is ${body.contentLength()} bytes, above $MAX_REWRITE_BYTES, sent unchanged"
-                    }
-                    return chain.proceed(request)
-                }
-                val bytes = Buffer().also { body.writeTo(it) }.readByteArray()
-                val rewritten =
-                    rewriteChatCompletionsBody(
-                        path = path,
-                        body = bytes,
-                        ttl = ttl,
-                    )
-                if (rewritten === bytes && !body.isOneShot()) return chain.proceed(request)
-                // A new body of known size: OkHttp sends it with its exact Content-Length.
-                return chain.proceed(
-                    request.newBuilder().method(request.method, rewritten.toRequestBody(body.contentType())).build(),
-                )
-            }
-        }
-
-    /**
-     * [body] with [ttl] cache markers when [path] is a chat completions endpoint, the body is at most
-     * [MAX_REWRITE_BYTES] and [addCacheControl] placed a marker; the very same array otherwise.
-     */
-    fun rewriteChatCompletionsBody(
-        path: String?,
-        body: ByteArray,
-        ttl: PromptCacheTtl,
-    ): ByteArray {
-        if (!isChatCompletions(path)) return body
-        if (body.size > MAX_REWRITE_BYTES) {
-            logger.debug { "Requesty cache: body of $path is ${body.size} bytes, above $MAX_REWRITE_BYTES, sent unchanged" }
-            return body
-        }
-        return try {
-            val tree = mapper.readTree(body) as? ObjectNode
-            when {
-                tree == null -> {
-                    logger.debug { "Requesty cache: body of $path is not a JSON object, sent unchanged" }
-                    body
-                }
-
-                addCacheControl(tree, ttl) -> {
-                    mapper.writeValueAsBytes(tree)
-                }
-
-                else -> {
-                    body
-                }
-            }
-        } catch (e: Exception) {
-            logger.debug(e) { "Requesty cache: could not rewrite the body of $path, sent unchanged" }
-            body
-        }
-    }
+    /** The [RequestyBodyStep] placing [ttl] cache markers with [addCacheControl]. */
+    fun step(ttl: PromptCacheTtl): RequestyBodyStep = RequestyBodyStep { body -> addCacheControl(body = body, ttl = ttl) }
 
     /**
      * Asks Requesty for explicit caching by editing the OpenAI chat completions [body] in place:
@@ -181,8 +95,6 @@ internal object RequestyPromptCache : KLogging() {
         (body.get("requesty") as? ObjectNode ?: body.putObject("requesty")).put("auto_cache", false)
         return true
     }
-
-    private fun isChatCompletions(path: String?): Boolean = path?.endsWith(CHAT_COMPLETIONS_PATH) == true
 
     /** Anthropic's default lifetime is 5 minutes, so [PromptCacheTtl.STANDARD] sends no `ttl`. */
     private fun cacheControl(ttl: PromptCacheTtl): ObjectNode =

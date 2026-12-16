@@ -9,6 +9,7 @@ import jakarta.validation.constraints.AssertTrue
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Positive
+import tools.jackson.databind.JsonNode
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -31,8 +32,10 @@ enum class SchedulerUnit { MINUTE, HOUR, DAY, WEEK, MONTH }
 enum class SchedulerEndType {
     /** Runs indefinitely. */
     NEVER,
+
     /** Stops before [PlanningDto.endDate] (exclusive). The run scheduled on endDate itself does NOT fire. Must be strictly after [PlanningDto.startDate]. */
     ON_DATE,
+
     /** Stops after [PlanningDto.maxOccurrenceCount] executions. */
     OCCURRENCES,
 }
@@ -188,4 +191,17 @@ data class ScheduledPromptDto(
      * External consumers store their own metadata here (e.g. `isStandard`).
      */
     val externalMetadata: Map<String, Any?>? = null,
+    /**
+     * What a LOOP agent runs for this scheduled prompt, as an opaque JSON object, like
+     * [io.whozoss.agentos.sdk.api.agentConfig.AgentConfigDto.loopConfig] (rejected with 422 for any other agent).
+     * Replaced as a whole on PUT: null clears it. See `io.whozoss.agentos.agent.AgentLoop`.
+     *
+     * The explicit `ref` in the [Schema] below keeps this property's description beside the `$ref`, instead of letting
+     * it be written into the shared `JsonNode` component, where it would show on every other JsonNode field of the API.
+     */
+    @field:Schema(
+        description = "Loop payload run by a LOOP agent for this scheduled prompt, overriding the agent's loopConfig.",
+        ref = "#/components/schemas/JsonNode",
+    )
+    val flowConfiguration: JsonNode? = null,
 )

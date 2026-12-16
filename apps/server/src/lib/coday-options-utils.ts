@@ -48,7 +48,7 @@ export interface CodayOptions {
  * Parse command line arguments and return Coday options
  *
  * For complete documentation of all command line options, see:
- * docs/02-getting-started/launching.md
+ * docs/02-getting-started/launching.md and apps/web/README.md
  *
  * @returns CodayOptions object
  */

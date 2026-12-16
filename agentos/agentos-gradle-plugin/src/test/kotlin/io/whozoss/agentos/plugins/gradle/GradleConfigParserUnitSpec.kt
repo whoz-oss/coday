@@ -6,6 +6,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.File
+import java.nio.file.Files
 
 class GradleConfigParserUnitSpec :
     StringSpec({
@@ -115,6 +116,88 @@ class GradleConfigParserUnitSpec :
                     GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "gradlewDirectory": "/tmp/p-other"}"""))
                 }
             ex.message shouldContain "gradlewDirectory"
+        }
+
+        "worktreesDirectory is optional: the feature is off by default" {
+            val config = GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p"}"""))
+
+            config.worktreesDirectory shouldBe null
+            config.worktreesDirectoryFile shouldBe null
+        }
+
+        "a relative worktreesDirectory is resolved against the project directory" {
+            val config = GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "worktreesDirectory": ".worktrees"}"""))
+
+            config.worktreesDirectory shouldBe ".worktrees"
+            config.worktreesDirectoryFile shouldBe File("/tmp/p/.worktrees")
+        }
+
+        "an absolute worktreesDirectory inside the project directory is accepted" {
+            val config = GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "worktreesDirectory": "/tmp/p/.worktrees"}"""))
+
+            config.worktreesDirectoryFile shouldBe File("/tmp/p/.worktrees")
+        }
+
+        "JSON null or blank worktreesDirectory means the feature is off" {
+            GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "worktreesDirectory": null}""")).worktreesDirectory shouldBe
+                null
+            GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "worktreesDirectory": "  "}""")).worktreesDirectory shouldBe
+                null
+        }
+
+        "a worktreesDirectory that climbs out of the project directory should throw" {
+            listOf("..", "../other", ".worktrees/../../other", "/etc", "/tmp/p-other", ".").forEach { directory ->
+                val ex =
+                    shouldThrow<IllegalArgumentException> {
+                        GradleConfigParser.parse(json("""{"projectDirectory": "/tmp/p", "worktreesDirectory": "$directory"}"""))
+                    }
+                ex.message shouldContain "worktreesDirectory"
+            }
+        }
+
+        "a worktreesDirectory that is a link out of the project directory should throw" {
+            val base = Files.createTempDirectory("agentos-config-worktrees").toFile()
+            try {
+                val project = base.resolve("project").also { it.mkdirs() }
+                val outside = base.resolve("outside").also { it.mkdirs() }
+                Files.createSymbolicLink(project.resolve(".worktrees").toPath(), outside.toPath())
+
+                val ex =
+                    shouldThrow<IllegalArgumentException> {
+                        GradleConfigParser.parse(json("""{"projectDirectory": "${project.path}", "worktreesDirectory": ".worktrees"}"""))
+                    }
+                ex.message shouldContain "worktreesDirectory"
+            } finally {
+                base.deleteRecursively()
+            }
+        }
+
+        "a worktreesDirectory under a link out of the project directory should throw" {
+            val base = Files.createTempDirectory("agentos-config-worktrees-under").toFile()
+            try {
+                val project = base.resolve("project").also { it.mkdirs() }
+                val outside = base.resolve("outside").also { it.mkdirs() }
+                Files.createSymbolicLink(project.resolve("tmp").toPath(), outside.toPath())
+
+                shouldThrow<IllegalArgumentException> {
+                    GradleConfigParser.parse(json("""{"projectDirectory": "${project.path}", "worktreesDirectory": "tmp/worktrees"}"""))
+                }.message shouldContain "worktreesDirectory"
+            } finally {
+                base.deleteRecursively()
+            }
+        }
+
+        "a worktreesDirectory that does not exist yet is accepted: worktrees are created later" {
+            val project = Files.createTempDirectory("agentos-config-worktrees-missing").toFile()
+            try {
+                GradleConfigParser
+                    .parse(
+                        json("""{"projectDirectory": "${project.path}", "worktreesDirectory": ".worktrees"}"""),
+                    ).worktreesDirectory shouldBe
+                    ".worktrees"
+            } finally {
+                project.deleteRecursively()
+            }
         }
 
         "inheritEnvironment is empty by default" {

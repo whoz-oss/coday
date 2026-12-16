@@ -19,7 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * fails on a file, the answer names it and lists the files rewritten before it.
  *
  * The business logic ([format]) is blocking and returns a [KtlintToolResult]; [executeBlocking] maps it to a
- * [ToolExecutionResult] (`KTLINT_FAILURE` / `KTLINT_ERROR` error types). Running it interruptibly on the IO
+ * [ToolExecutionResult] (success, or the `KTLINT_ERROR` error type). Running it interruptibly on the IO
  * dispatcher, so that cancelling the case releases the caller and the worker, is the job of [BlockingTool].
  */
 class KtlintFormatTool internal constructor(
@@ -48,8 +48,8 @@ the files already rewritten stay modified and are listed.
 Returns how many violations were fixed, which files were modified,
 and the violations ktlint cannot autocorrect, which must be fixed by hand.
 At most $MAX_REPORTED_VIOLATIONS remaining violations are listed, the rest is counted.
-A run that leaves violations is answered as a KTLINT_FAILURE whose text is the report (the files it fixed are still rewritten);
-KTLINT_ERROR means the formatting itself could not run."""
+A run that formatted the files is a success, even when violations remain: they are listed in the report, the files are already rewritten.
+KTLINT_ERROR means the formatting itself could not run or stopped early (invalid input, timeout, failure)."""
 
     override val version: String = "1.0.0"
 
@@ -77,9 +77,9 @@ KTLINT_ERROR means the formatting itself could not run."""
     /**
      * Autocorrects [files] in place and reports what was fixed, which files were modified and what remains.
      *
-     * @return [KtlintToolResult.Success] when nothing is left to fix by hand, [KtlintToolResult.Failure] with the
-     * report when violations remain, [KtlintToolResult.Error] when the formatting could not run (invalid timeout or
-     * files, timeout, failure).
+     * @return [KtlintToolResult.Success] with the report when the formatting ran, whether or not violations remain
+     * to fix by hand, [KtlintToolResult.Error] when the formatting could not run (invalid timeout or files, timeout,
+     * failure).
      */
     fun format(
         files: List<String>,
@@ -111,7 +111,7 @@ KTLINT_ERROR means the formatting itself could not run."""
                 modifiedFiles.forEach { append("\n  modified: $it") }
                 if (remaining.isNotEmpty()) append("\n${remaining.describeCapped()}")
             }
-        return KtlintToolResult.ofViolations(remaining = remaining.size, text = text)
+        return KtlintToolResult.Success(text = text)
     }
 
     /**

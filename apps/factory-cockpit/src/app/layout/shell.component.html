@@ -28,7 +28,11 @@
   <span class="sf-spacer"></span>
 
   @let c = store.costs();
-  <div class="cost-pill" aria-label="Cost summary">
+  <div
+    class="cost-pill"
+    aria-label="Cost summary"
+    [attr.title]="store.usageUnavailable() ? 'Cost summary unavailable for some workstreams' : null"
+  >
     <span class="live-dot" aria-hidden="true"></span>
     <span class="strong" data-cost-scope>{{ store.costScopeLabel() }}</span>
     <span>&middot;</span>

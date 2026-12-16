@@ -14,7 +14,8 @@ import java.io.File
  *
  * Exposes three tools sharing one [GradleRunner] on the configured project: [GradleTestTool] (`gradle_tests`),
  * [GradleCompileTool] (`gradle_compile`) and [GradleDependencyInsightTool] (`gradle_dependency_insight`). The build
- * runs through the `gradlew` of the configured `gradlewDirectory`, inside the `projectDirectory`.
+ * runs through the `gradlew` of the configured `gradlewDirectory`, inside the `projectDirectory`. When the optional
+ * `worktreesDirectory` is set, the tools also accept the name of a Git worktree held there (see [GradleRunner.forWorktree]).
  *
  * Config is validated by [GradleConfigParser] on every [provideTools] call. A missing or invalid
  * config logs and returns an empty list rather than crashing the service.
@@ -49,6 +50,7 @@ class GradleToolProvider : ToolPlugin {
                 javaHome = integrationConfig.javaHome,
                 inheritedEnvironment = integrationConfig.inheritEnvironment,
                 gradlewDirectory = integrationConfig.gradleDirectory,
+                worktreesDirectory = integrationConfig.worktreesDirectoryFile,
             )
         return listOf(
             GradleTestTool(runner, configName = configName),
@@ -88,6 +90,11 @@ class GradleToolProvider : ToolPlugin {
                             "title": "Inherited Environment Variables",
                             "description": "Names of environment variables of the AgentOS service to pass to Gradle on top of the default set. Gradle runs with a minimal environment (PATH, HOME, JAVA_HOME, locale, proxies, certificates, GRADLE_USER_HOME, GRADLE_OPTS) so that the secrets of the service (LLM keys, tokens) are not visible to the build nor to its tests: list here the ones a build really needs, e.g. ORG_GRADLE_PROJECT_githubToken.",
                             "items": { "type": "string" }
+                        },
+                        "worktreesDirectory": {
+                            "type": "string",
+                            "title": "Worktrees Directory",
+                            "description": "Optional opt-in to building Git worktrees of the project: the directory that holds them, one direct subdirectory per worktree (e.g. '.worktrees'), relative to the project directory or absolute, and strictly inside it (symbolic links are resolved). The tools then accept a 'worktree' parameter naming one of these subdirectories (never a path); the build runs in that worktree, with the gradlew found at the same place relative to it as gradlewDirectory is relative to the project directory. A worktree must hold a .git entry. Leave empty to build only the project itself."
                         }
                     },
                     "required": ["projectDirectory"],

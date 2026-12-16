@@ -129,6 +129,7 @@ class ChatClientUsageSwitchSpec :
                                         any(),
                                         any(),
                                         any(),
+                                        any(),
                                     )
                                 } returns
                                     nativeModel

@@ -62,6 +62,7 @@ parameters:
   gradlewDirectory: backend                       # directory that contains gradlew, inside projectDirectory (default: projectDirectory)
   javaHome: /path/to/jdk                          # optional, passed as JAVA_HOME
   inheritEnvironment: [ORG_GRADLE_PROJECT_token]  # optional, see below
+  # worktreesDirectory: .worktrees                # optional opt-in, see "Building a Git worktree"
 ```
 
 What is executed is decided by the configuration, never by the agent: the tools have no path parameter.
@@ -80,6 +81,43 @@ The tools run the build of the repository (`gradlew`, `build.gradle.kts`, `build
 URL, init scripts) with the rights of the AgentOS service. An agent that can write to the repository can
 therefore get code executed through them, as with the `BASH` integration: the confinement and the environment
 filter reduce the blast radius, they are not a sandbox. Give the integration only to agents you trust with that.
+
+#### Building a Git worktree
+
+By default the tools only build the project itself. An administrator can opt in to building the Git worktrees of
+the project (one per branch being worked on) with the optional `worktreesDirectory`: the directory that holds them,
+one direct subdirectory per worktree, relative to `projectDirectory` (for example `.worktrees`). Absent, nothing
+changes, byte for byte: the tools do not even mention worktrees.
+
+When it is set, each tool accepts an optional `worktree` parameter: the **name** of a direct subdirectory of
+`worktreesDirectory` (`pagination`; a branch `feature/x/issue-1` has its directory named `feature-x-issue-1`). The
+build then runs exactly as on the project, re-rooted on that worktree: the `gradlew` is the one found at the same
+place relative to the worktree as `gradlewDirectory` is relative to `projectDirectory` (`backend` gives
+`<worktreesDirectory>/<name>/backend`), a relative `file` of `gradle_compile` resolves against the worktree and a file
+of the main checkout is refused, the environment filter, `javaHome`, the timeout rules and the composite-build note
+are unchanged. The `worktree` parameter appears in the schema and the description of the tools only when the feature
+is on; an agent that sends it anyway while it is off gets the error `worktrees are not enabled in this GRADLE
+integration: set worktreesDirectory`.
+
+The rule that the configuration decides what is executed still holds: there is no free path or working directory
+parameter. The agent can only pick a name under a directory the administrator chose, and the plugin checks, before
+running anything, that:
+
+- the name is one plain directory name (`[A-Za-z0-9][A-Za-z0-9._-]*`, no `..`): no `/`, `\`, absolute path, empty
+  name or leading dot;
+- `worktreesDirectory` is strictly inside `projectDirectory`, checked when the configuration is saved and again at
+  each call, symbolic links resolved (an invalid value makes the whole integration invalid: no tool, error logged);
+- the worktree exists, is a directory, and its real path (symbolic links resolved) is strictly under the real
+  `worktreesDirectory`: a link in it that points elsewhere, the main checkout included, is refused;
+- it holds a `.git` entry (a file for a linked worktree, or a directory), so that a random directory is not taken
+  for a worktree;
+- its `gradlew` resolves inside the worktree, like the one of the project resolves inside `projectDirectory`.
+
+Every refusal is an error answer with an actionable message, not an exception. The directories must exist on the
+host running AgentOS and be created by whoever works on the branch (the GRADLE integration never creates, updates or
+removes a worktree). A worktree runs the build of its branch with the rights of the AgentOS service, which is the
+same trust as for the project itself. `GRADLE` stays in `agentos.integrations.user-scope-denied-types`: the
+parameter can only be set at platform or namespace-shared scope.
 
 ## Ktlint Plugin
 
@@ -102,8 +140,9 @@ parameters:
 
 Both tools take files only (directories are refused), every path must stay under `projectDirectory`, and
 `timeoutSeconds` (1 to 270) is mandatory. A report lists at most 200 violations, then says how many were left out
-(`... N more violation(s) not shown (X total)`), the counts of its header staying the real totals. A run that leaves violations is answered as a `KTLINT_FAILURE` whose text
-is the report; `KTLINT_ERROR` means the tool itself could not run (bad path, timeout, interruption). The `.editorconfig`
+(`... N more violation(s) not shown (X total)`), the counts of its header staying the real totals. A `ktlint_check` that finds violations and a `ktlint_format` that ran
+are both a success, whose report lists the violations found or left (they are an answer, not a failure of the tool; the files
+of a format are already rewritten); `KTLINT_ERROR` means the tool itself could not run (bad path, timeout, interruption). The `.editorconfig`
 of the target project applies. A missing,
 relative or nonexistent `projectDirectory` registers no tool and logs an error.
 

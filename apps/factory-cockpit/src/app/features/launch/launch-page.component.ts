@@ -1,4 +1,13 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core'
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core'
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import {
   AbstractControl,
@@ -19,7 +28,7 @@ import { MatSelectModule } from '@angular/material/select'
 import { FactoryApiError, WorkflowInputDefinition } from '../../core/factory-api.service'
 import { LaunchStateService } from '../../core/launch-state.service'
 import { FactoryStore } from '../../core/factory.store'
-import { INTEGER_PATTERN, TICKET_PATTERN, declaredInputs } from '../../core/launch-definitions'
+import { INTEGER_PATTERN, TICKET_PATTERN, declaredInputs, provenanceLabel } from '../../core/launch-definitions'
 import { ShellState } from '../../core/shell-state'
 
 /** Human-readable, non-fabricated launch error message. */
@@ -63,6 +72,8 @@ function inputValidators(input: WorkflowInputDefinition, legacy: boolean): Valid
  * secondary control. The workstream comes from the Workstreams selector (remembered across visits) and is only
  * asked for when there is no usable context. The form renders exactly the inputs the selected definition declares.
  * The cockpit still submits the exact `definitionVersion` + `definitionHash` of the chosen definition.
+ * The workflow catalog (registry + repository files) belongs to a destination: it is loaded when a workstream is
+ * chosen and reloaded when it changes, and no workflow is offered before that.
  * A backend failure keeps the form visible and surfaces a readable banner.
  */
 @Component({
@@ -93,12 +104,14 @@ export class LaunchPageComponent {
   protected readonly submitting = this.launchState.submitting
   protected readonly successMessage = signal<string | null>(null)
   protected readonly errorMessage = signal<string | null>(null)
-  protected readonly definitionsLoading = this.launchState.loading
+  protected readonly definitionsLoading = this.launchState.definitionsLoading
   protected readonly definitionsError = computed(() => this.launchState.definitionsError()?.message ?? null)
   protected readonly launchTargetsLoading = this.launchState.loading
   protected readonly launchTargetsError = computed(() => this.launchState.namespacesError()?.message ?? null)
   /** The version selector is secondary: hidden until the user asks to change the version. */
   protected readonly showVersions = signal(false)
+
+  protected readonly provenanceLabel = provenanceLabel
 
   protected readonly form = inject(NonNullableFormBuilder).group({
     workflowType: ['', Validators.required],
@@ -113,6 +126,9 @@ export class LaunchPageComponent {
   })
   private readonly selectedVersion = toSignal(this.form.controls.version.valueChanges, {
     initialValue: this.form.controls.version.value,
+  })
+  private readonly selectedNamespace = toSignal(this.form.controls.namespaceId.valueChanges, {
+    initialValue: this.form.controls.namespaceId.value,
   })
 
   protected readonly selectedWorkflow = computed(
@@ -132,7 +148,8 @@ export class LaunchPageComponent {
     const definition = this.selectedDefinition()
     const latest = this.selectedWorkflow()?.versions[0]
     if (!definition) return ''
-    return definition === latest ? `Latest version ${definition.version}` : `Version ${definition.version}`
+    const summary = definition === latest ? `Latest version ${definition.version}` : `Version ${definition.version}`
+    return `${summary} · ${provenanceLabel(definition.sources)}`
   })
   protected readonly canChangeVersion = computed(() => (this.selectedWorkflow()?.versions.length ?? 0) > 1)
 
@@ -148,6 +165,14 @@ export class LaunchPageComponent {
   })
   protected readonly showNamespaceField = computed(
     () => !this.launchTargetsLoading() && this.targetNamespaceId() === null && this.namespaces().length > 1
+  )
+  /** The destination whose catalog is offered: the contextual workstream, else the one picked in the form. */
+  private readonly destinationNamespaceId = computed(
+    () => this.targetNamespaceId() ?? (this.selectedNamespace() || null)
+  )
+  /** The workflows depend on the destination: they cannot be picked while the user still has to choose one. */
+  protected readonly awaitingWorkstream = computed(
+    () => this.showNamespaceField() && this.destinationNamespaceId() === null
   )
 
   /** One control per declared input, rebuilt when the selected definition changes (same-named values are kept). */
@@ -174,15 +199,42 @@ export class LaunchPageComponent {
     inject(ShellState).crumbs.set([{ label: 'Workstreams', link: '/workstreams' }, { label: 'Launch a run' }])
     this.launchState.loadOptions()
     effect(() => {
-      // A single launchable workflow is preselected.
-      const workflows = this.workflows()
-      if (workflows.length === 1 && !this.form.controls.workflowType.value) {
-        this.form.controls.workflowType.setValue(workflows[0]?.workflowType ?? '')
-      }
-    })
-    effect(() => {
       const target = this.targetNamespaceId()
       if (target) this.form.controls.namespaceId.setValue(target)
+    })
+    effect(() => {
+      // The catalog is per destination: reload it whenever the destination changes.
+      const namespaceId = this.destinationNamespaceId()
+      untracked(() =>
+        namespaceId ? this.launchState.loadDefinitions(namespaceId) : this.launchState.clearDefinitions()
+      )
+    })
+    effect(() => {
+      // Keeps the selection coherent with the catalog on offer: a workflow (or version) the destination does not
+      // offer is dropped, and a single launchable workflow is preselected.
+      const workflows = this.workflows()
+      if (this.definitionsLoading()) return
+      untracked(() => {
+        const { workflowType, version } = this.form.getRawValue()
+        const selected = workflows.find((workflow) => workflow.workflowType === workflowType)
+        if (workflowType && !selected) {
+          this.form.patchValue({ workflowType: '', version: '' })
+          this.showVersions.set(false)
+        } else if (version && !selected?.versions.some((item) => item.version === version)) {
+          this.form.controls.version.setValue('')
+        }
+        if (workflows.length === 1 && !this.form.controls.workflowType.value) {
+          this.form.controls.workflowType.setValue(workflows[0]?.workflowType ?? '')
+        }
+      })
+    })
+    effect(() => {
+      const locked = this.awaitingWorkstream()
+      untracked(() => {
+        const control = this.form.controls.workflowType
+        if (locked && control.enabled) control.disable()
+        else if (!locked && control.disabled) control.enable()
+      })
     })
   }
 

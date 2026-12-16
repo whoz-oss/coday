@@ -55,14 +55,10 @@ instructions: |
   - do not use git tools to fake running a test
   - do not write tests outside of the established patterns on the project. If unable to run or make a test pass after some efforts, say so.
 
-mandatoryDocs:
-  - ./docs/to-rework/ARCHITECTURE.md
-  - ./docs/to-rework/DEV_WORKFLOW.md
-  - ./docs/to-rework/HANDLER_DESIGN.md
-
 docs:
-  - ../docs/to-rework/ARCHITECTURE.md
-  - ../docs/to-rework/DEV_WORKFLOW.md
-  - ../docs/to-rework/HANDLER_DESIGN.md
+  - ../strategy/STRATEGY.md
+  - ../strategy/product.md
+  - ../strategy/code.md
+  - ../docs/DEV_WORKFLOW.md
 
 subAgents: []

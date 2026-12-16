@@ -12,7 +12,7 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Field encryption of the secrets Factory persists (today: the GitHub token set from the Admin page).
+ * Field encryption of the secrets Factory persists (today: the tokens of the GitHub keys of the Admin page).
  *
  * It uses the `factory.encryption.key` / `factory.encryption.salt` settings (`FACTORY_ENCRYPTION_KEY` /
  * `FACTORY_ENCRYPTION_SALT`), JDK classes only: PBKDF2WithHmacSHA256 derives an AES-256 key, AES/GCM seals each value

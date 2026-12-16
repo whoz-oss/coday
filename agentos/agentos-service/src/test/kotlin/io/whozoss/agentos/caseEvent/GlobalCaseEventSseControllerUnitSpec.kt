@@ -3,6 +3,7 @@ package io.whozoss.agentos.caseEvent
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -33,6 +34,7 @@ import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.declarative.AgentOsAuthentication
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.util.bufferedFrames
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -40,7 +42,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import org.springframework.security.core.Authentication
 import org.springframework.security.core.context.SecurityContextHolder
-import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -337,23 +338,23 @@ class GlobalCaseEventSseControllerUnitSpec : StringSpec() {
             )
         }
 
-        /** What was written to an emitter no client is attached to yet: Spring buffers it, in order. */
-        fun SseEmitter.written(): String {
-            val field = ResponseBodyEmitter::class.java.getDeclaredField("earlySendAttempts").apply { isAccessible = true }
-            return (field.get(this) as Collection<*>)
-                .joinToString("") { (it as ResponseBodyEmitter.DataWithMediaType).data.toString() }
-        }
-
         /** Waits until what the emitter holds contains [marker]; fails after two seconds. */
         suspend fun SseEmitter.writtenWith(marker: String): String =
             withTimeout(2000) {
-                var text = written()
+                var text = bufferedFrames()
                 while (marker !in text) {
                     delay(10)
-                    text = written()
+                    text = bufferedFrames()
                 }
                 text
             }
+
+        "the stream writes a frame before the handler returns, so that its response headers leave at once" {
+            val emitter = controllerWith(UUID.randomUUID(), NotificationBroadcaster()).streamMyEvents()
+
+            emitter.bufferedFrames() shouldStartWith ":open"
+            emitter.complete()
+        }
 
         "the notification channels are the stable notification-created and notification-updated frames" {
             GlobalCaseEventSseController.NOTIFICATION_CREATED_CHANNEL shouldBe "notification-created"

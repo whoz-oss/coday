@@ -1,19 +1,28 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core'
+import { ChangeDetectionStrategy, Component, computed, effect, inject, untracked } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import { MatButtonModule } from '@angular/material/button'
 import { MatIconModule } from '@angular/material/icon'
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
 import { MatSlideToggleModule } from '@angular/material/slide-toggle'
-import { WorkflowDefinition } from '../../core/factory-api.service'
+import { WorkflowDefinition, WorkflowDefinitionDiagnostic } from '../../core/factory-api.service'
+import { FactoryStore } from '../../core/factory.store'
+import { provenanceLabel } from '../../core/launch-definitions'
 import { ShellState } from '../../core/shell-state'
 import { WorkflowDefinitionsStateService } from '../../core/workflow-definitions-state.service'
 
+/** Source-level diagnostic: the repository of a namespace could not be read at all. Informational, not a file problem. */
+const REPOSITORY_UNAVAILABLE = 'WORKFLOW_REPOSITORY_UNAVAILABLE'
+
 /**
- * Read-only list of registered workflow definitions.
+ * Read-only catalog of workflow definitions, from the organization registry and from the repository files of the
+ * selected workstream (the global view when none is selected).
  *
  * Each card is a router link navigating to the detail page
  * (`/workflows/:type/:version`) with a dependency diagram and per-step instructions editor.
  * There is no in-place expansion: the list stays flat and stable.
+ *
+ * Unavailable repository sources are shown as information (they do not block the loaded workflows); only genuine
+ * file and definition problems are shown as warnings.
  */
 @Component({
   selector: 'sf-workflows-page',
@@ -25,8 +34,16 @@ import { WorkflowDefinitionsStateService } from '../../core/workflow-definitions
 })
 export class WorkflowsPageComponent {
   private readonly state = inject(WorkflowDefinitionsStateService)
+  private readonly store = inject(FactoryStore)
 
   protected readonly definitions = this.state.definitions
+  protected readonly diagnostics = this.state.diagnostics
+  /** Genuine repository file / definition problems, shown as a warning. */
+  protected readonly problems = computed(() => this.diagnostics().filter((d) => d.code !== REPOSITORY_UNAVAILABLE))
+  /** Namespaces whose repository could not be loaded, shown as information. */
+  protected readonly unavailableSources = computed(() =>
+    this.diagnostics().filter((d) => d.code === REPOSITORY_UNAVAILABLE)
+  )
   protected readonly loading = this.state.loading
   protected readonly showArchived = this.state.showArchived
   protected readonly error = computed(
@@ -35,10 +52,27 @@ export class WorkflowsPageComponent {
 
   constructor() {
     inject(ShellState).crumbs.set([{ label: 'Workflows' }])
-    this.load()
+    // The catalog follows the selected workstream; no selection is the global view.
+    effect(() => {
+      const namespaceId = this.store.selectedNamespaceId()
+      untracked(() => this.state.load(namespaceId))
+    })
   }
 
-  /** Load the registry of workflow definitions. */
+  /**
+   * Names the namespace of an unavailable repository source: readable name when known, its id otherwise, and an honest
+   * generic text when the backend sent no namespace.
+   */
+  protected unavailableSourceLabel(diagnostic: WorkflowDefinitionDiagnostic): string {
+    const id = diagnostic.namespaceId?.trim()
+    if (!id) return 'Namespace not identified'
+    const names = this.store.namespaces()
+    // The global backend view lower-cases ids while the store keeps them as AgentOS sent them.
+    const name = names.get(id) ?? [...names.entries()].find(([key]) => key.toLowerCase() === id.toLowerCase())?.[1]
+    return name && name !== id ? `${name} (${id})` : `Namespace ${id}`
+  }
+
+  /** Reload the catalog of the current workstream (or the global view). */
   protected load(): void {
     this.state.load()
   }
@@ -50,6 +84,20 @@ export class WorkflowsPageComponent {
 
   protected isArchived(definition: WorkflowDefinition): boolean {
     return definition.status === 'DEPRECATED'
+  }
+
+  protected provenance(definition: WorkflowDefinition): string {
+    return provenanceLabel(definition.sources)
+  }
+
+  protected isConflict(definition: WorkflowDefinition): boolean {
+    return definition.conflict === true
+  }
+
+  /** Tooltip of the conflict chip: both hashes, shortened. */
+  protected conflictHint(definition: WorkflowDefinition): string {
+    const short = (hash: unknown): string => (typeof hash === 'string' && hash ? hash.slice(0, 12) : 'unknown')
+    return `Registry and repository hold different content for this version. Registry ${short(definition.definitionHash)}, repository ${short(definition.repoDefinitionHash)}.`
   }
 
   protected definitionKey(definition: WorkflowDefinition): string {
@@ -73,5 +121,12 @@ export class WorkflowsPageComponent {
   protected detailLink(definition: WorkflowDefinition): string[] {
     // Angular's RouterLink encodes each segment automatically -- raw values only.
     return ['/workflows', String(definition.workflowType ?? ''), String(definition.version ?? '')]
+  }
+
+  /** A definition that only lives in a repository is read through the destination that holds the file. */
+  protected detailQueryParams(definition: WorkflowDefinition): { namespaceId: string } | null {
+    const registry = !definition.sources?.length || definition.sources.includes('REGISTRY')
+    const namespaceId = definition.namespaceIds?.[0]
+    return !registry && namespaceId ? { namespaceId } : null
   }
 }

@@ -771,6 +771,7 @@ class OutcomeTransitionService(
         val ci: Boolean = false,
         val needsResearch: Boolean = false,
         val human: Boolean = false,
+        val conflict: Boolean = false,
     )
 
     /** Corrective instruction handed to the replayed target step, tailored to what triggered the return. */
@@ -784,8 +785,13 @@ class OutcomeTransitionService(
                 "without starting over, and do not initialize a new branch or duplicate the PR. " +
                 "Missing or inconsistent provenance requires human clarification, not reset."
         } else {
+            val ciSuffix = if (trigger.ci) " The CI of the pull request failed; analyse the attached failed checks and logs and correct the plan." else ""
+            val conflictSuffix = if (trigger.conflict) {
+                " The pull request conflicts with its base branch; merge the base branch into the pull request branch, " +
+                    "resolve the conflicts and push (no force push). Factory does not merge."
+            } else ""
             "Correct the rejected work in the existing worktree/branch/PR. Read the referenced review and workspace evidence, verify reviewed HEAD against current HEAD, retain the frozen base. Do not initialize a new branch or duplicate the PR. Missing or inconsistent provenance requires human clarification, not reset." +
-                if (trigger.ci) " The CI of the pull request failed; analyse the attached failed checks and logs and correct the plan." else ""
+                ciSuffix + conflictSuffix
         }
 
     /**
@@ -879,6 +885,11 @@ class OutcomeTransitionService(
             (raw as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
         }
         val names = failed.mapNotNull { it["name"] as? String }
+        // Evidence written before WZ-36790 has no failureReasons: it is a red CI.
+        val reasons = (verdict.facts["failureReasons"] as? List<*>)?.mapNotNull { it as? String } ?: listOf("ci_failed")
+        val conflict = "merge_conflict" in reasons
+        val ciFailed = "ci_failed" in reasons || !conflict
+        val conflictFacts = (verdict.facts["conflict"] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }.orEmpty()
         val logs = failed.joinToString("\n\n") { check ->
             buildString {
                 appendLine("## ${check["name"]} (${check["conclusion"]})")
@@ -892,14 +903,57 @@ class OutcomeTransitionService(
             }
         }
         val artifact = boundedArtifact(logs)
+        val prNumber = verdict.facts["prNumber"]
+        val headSha8 = (verdict.facts["headSha"] as? String)?.take(8)
+        val ciSummary = "CI failed on PR #$prNumber ($headSha8): ${names.joinToString()}"
+        val ciFindings: List<Map<String, String>> = if (ciFailed) {
+            failed.map { check ->
+                mapOf("severity" to "error", "code" to "CI_CHECK_FAILED", "summary" to "${check["name"]}: ${check["conclusion"]}")
+            }
+        } else {
+            emptyList()
+        }
+        val ciArtifacts: List<Map<String, String>> = if (artifact.isEmpty() || !ciFailed) {
+            emptyList()
+        } else {
+            listOf(mapOf("kind" to "ci-failure-logs", "encoding" to "markdown", "content" to artifact))
+        }
+        if (!conflict) {
+            return Trigger(
+                key = "ci:${verdict.evidenceId}", attemptId = null, resultEvidenceId = verdict.evidenceId, completedAt = null,
+                summary = ciSummary, findings = ciFindings, artifacts = ciArtifacts,
+                claims = emptyMap<String, Any?>(), ci = true,
+            )
+        }
+        val baseRef = conflictFacts["baseRef"]
+        val headRef = conflictFacts["headRef"]
+        val conflictSummary = "PR #$prNumber ($headRef@$headSha8) conflicts with $baseRef@${(conflictFacts["baseSha"] as? String)?.take(8)}"
         return Trigger(
             key = "ci:${verdict.evidenceId}", attemptId = null, resultEvidenceId = verdict.evidenceId, completedAt = null,
-            summary = "CI failed on PR #${verdict.facts["prNumber"]} (${(verdict.facts["headSha"] as? String)?.take(8)}): ${names.joinToString()}",
-            findings = failed.map { check ->
-                mapOf("severity" to "error", "code" to "CI_CHECK_FAILED", "summary" to "${check["name"]}: ${check["conclusion"]}")
-            },
-            artifacts = if (artifact.isEmpty()) emptyList() else listOf(mapOf("kind" to "ci-failure-logs", "encoding" to "markdown", "content" to artifact)),
-            claims = emptyMap<String, Any?>(), ci = true,
+            summary = "Merge conflict on PR #$prNumber with $baseRef" + if (ciFailed && names.isNotEmpty()) "; CI failed: ${names.joinToString()}" else "",
+            findings = listOf(
+                mapOf("severity" to "error", "code" to "PR_MERGE_CONFLICT", "summary" to conflictSummary.take(MAX_FINDING_SUMMARY)),
+            ) + ciFindings,
+            artifacts = listOf(
+                mapOf("kind" to "pr-merge-conflict", "encoding" to "markdown", "content" to conflictArtifact(conflictFacts, verdict.facts)),
+            ) + ciArtifacts,
+            claims = mapOf("conflict" to conflictFacts), ci = ciFailed, conflict = true,
+        )
+    }
+
+    /** The references the architect needs to merge the base branch into the PR branch, as markdown. */
+    private fun conflictArtifact(conflict: Map<String, Any?>, verdictFacts: Map<String, Any?>): String = buildString {
+        appendLine("# Merge conflict")
+        appendLine()
+        appendLine("- Repository: ${conflict["repository"]}")
+        appendLine("- Pull request: #${conflict["prNumber"] ?: verdictFacts["prNumber"]} ${conflict["prUrl"] ?: verdictFacts["prUrl"] ?: ""}".trimEnd())
+        appendLine("- Pull request branch: ${conflict["headRef"]} (head ${conflict["headSha"]})")
+        appendLine("- Base branch: ${conflict["baseRef"]} (head ${conflict["baseSha"]})")
+        appendLine("- GitHub mergeable state: ${conflict["mergeableState"]}")
+        appendLine()
+        appendLine(
+            "Merge `origin/${conflict["baseRef"]}` into `${conflict["headRef"]}`, resolve the conflicts and push without force. " +
+                "Factory does not merge.",
         )
     }
 

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { summarizeRuns } from '../../core/cost-aggregation'
@@ -112,9 +112,6 @@ export class WorkstreamsPageComponent {
     this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const namespaceId = params.get('namespaceId')?.trim()
       if (namespaceId && namespaceId !== this.store.selectedNamespaceId()) this.store.selectNamespace(namespaceId)
-    })
-    effect(() => {
-      if (this.store.showDestroyed() && this.store.destroyedRuns().length > 0) this.store.enrichRemovedRunsUsage()
     })
   }
 
