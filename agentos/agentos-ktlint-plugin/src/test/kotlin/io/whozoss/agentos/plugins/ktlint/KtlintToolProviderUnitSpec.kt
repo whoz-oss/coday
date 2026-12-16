@@ -169,7 +169,7 @@ class KtlintToolProviderUnitSpec :
 
                 check
                     .check(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS)
-                    .failureText() shouldContain "no-wildcard-imports"
+                    .successText() shouldContain "no-wildcard-imports"
             }
         }
     })

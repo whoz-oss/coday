@@ -3,18 +3,14 @@ package io.whozoss.agentos.plugins.ktlint
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.sdk.tool.ToolTimeout
 
-/** Error type of a ktlint check that found violations (never answered by the formatting, whose remaining violations are a success). */
-internal const val KTLINT_FAILURE = "KTLINT_FAILURE"
-
 /** Error type of a ktlint tool call that could not do its job. */
 internal const val KTLINT_ERROR = "KTLINT_ERROR"
 
 /**
  * Outcome of a ktlint tool call, decided where it is known and never guessed back from the text.
  *
- * - [Success]: ktlint ran and did its job: the code is clean, or the formatting rewrote the files and [text] lists
- *   the violations left to fix by hand.
- * - [Failure]: a check ran and found violations: [text] is its report, the answer the agent needs.
+ * - [Success]: ktlint ran and did its job. Violations are an answer, not a failure of the tool: [text] is the check
+ *   report, or the formatting report listing the violations left to fix by hand.
  * - [Error]: the tool could not do its job (bad input, path refused, timeout, interruption): [text] says why.
  */
 sealed interface KtlintToolResult {
@@ -24,20 +20,15 @@ sealed interface KtlintToolResult {
         override val text: String,
     ) : KtlintToolResult
 
-    data class Failure(
-        override val text: String,
-    ) : KtlintToolResult
-
     data class Error(
         override val text: String,
     ) : KtlintToolResult
 }
 
-/** `Success` -> success, `Failure` -> `KTLINT_FAILURE`, `Error` -> `KTLINT_ERROR` (its text is prefixed with `ERROR: `). */
+/** `Success` -> success, `Error` -> `KTLINT_ERROR` (its text is prefixed with `ERROR: `). */
 internal fun KtlintToolResult.toToolExecutionResult(): ToolExecutionResult =
     when (this) {
         is KtlintToolResult.Success -> ToolExecutionResult.success(output = text)
-        is KtlintToolResult.Failure -> ToolExecutionResult.error(output = text, errorType = KTLINT_FAILURE)
         is KtlintToolResult.Error -> ToolExecutionResult.error(output = "ERROR: $text", errorType = KTLINT_ERROR)
     }
 

@@ -13,14 +13,6 @@ class KtlintToolResultUnitSpec :
             result.output shouldBe "all good"
         }
 
-        "a Failure maps to a KTLINT_FAILURE with its text untouched" {
-            val result = KtlintToolResult.Failure(text = "Checked 1 file(s): 1 violation(s)").toToolExecutionResult()
-
-            result.success shouldBe false
-            result.errorType shouldBe "KTLINT_FAILURE"
-            result.output shouldBe "Checked 1 file(s): 1 violation(s)"
-        }
-
         "an Error maps to a KTLINT_ERROR and the agent reads it prefixed with ERROR" {
             val result = KtlintToolResult.Error(text = "Path not found: A.kt").toToolExecutionResult()
 

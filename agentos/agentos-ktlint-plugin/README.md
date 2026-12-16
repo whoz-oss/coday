@@ -39,15 +39,15 @@ directories met, until the plugin stops.
 
 ## Results
 
-The outcome of a call is decided where it is known (`KtlintToolResult`), never guessed from the text. `ktlint_format` never
-answers a `KTLINT_FAILURE`: violations it cannot autocorrect do not make the run a failure, since the files were rewritten.
-The `remaining` count of its report tells whether something is left to fix by hand:
+The outcome of a call is decided where it is known (`KtlintToolResult`), never guessed from the text. Finding violations is
+not a failure of the tool: `ktlint_check` answers a success whose report lists them, and `ktlint_format` answers a success
+whose report lists those it cannot autocorrect (the files were rewritten). The error type only tells that the tool itself
+could not do its job.
 
-| Outcome   | Error type       | Meaning                                                                         |
-|-----------|------------------|---------------------------------------------------------------------------------|
-| `Success` | none             | ktlint ran: `ktlint_check` found nothing, or `ktlint_format` did its job (files rewritten), possibly with violations left to fix by hand, listed in the report |
-| `Failure` | `KTLINT_FAILURE` | `ktlint_check` only: ktlint ran and found violations, the text is the report, the answer the agent needs |
-| `Error`   | `KTLINT_ERROR`   | the tool could not do its job (bad input, path refused, timeout, interruption)  |
+| Outcome   | Error type     | Meaning                                                                                  |
+|-----------|----------------|------------------------------------------------------------------------------------------|
+| `Success` | none           | ktlint ran: the text is the report, with the violations found or left (`N violation(s)`, `K remaining`) |
+| `Error`   | `KTLINT_ERROR` | the tool could not do its job (bad input, path refused, timeout, interruption)            |
 
 ## Packaging
 
