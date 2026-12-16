@@ -52,7 +52,7 @@ data class ChatBridgeEvent(
         @JsonFormat(with = [JsonFormat.Feature.READ_UNKNOWN_ENUM_VALUES_AS_NULL])
         val type: InputType? = null,
         val text: String? = null,
-        /** The id of the message in the chat: for Slack `<conversationId>/<ts>`. Only read to name a Slack message's own conversation. */
+        /** The id of the message in the chat, `<conversationId>/<messageRef>`. Only read to name the own conversation of a message. */
         val messageId: String? = null,
     )
 

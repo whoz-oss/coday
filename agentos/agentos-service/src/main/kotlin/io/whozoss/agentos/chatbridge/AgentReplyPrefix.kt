@@ -3,27 +3,10 @@ package io.whozoss.agentos.chatbridge
 import java.text.Normalizer
 
 /**
- * The `[AgentName] ` that opens a reply an agent wrote, so that the chat user sees who answered. Pure, and the ONLY place a
- * prefix is built: [ChatBridgeTexts.render] calls it, nothing else concatenates one. Never applied to a text AgentOS writes
- * itself.
- *
- * The name is the real name of the agent, configured by an admin, and ends up in a Markdown renderer and in Slack or Teams. It
- * is sanitised by a whitelist, so that it keeps what a name legitimately contains and cannot open a link, a mention, emphasis
- * or a second prefix:
- * - NFC-normalised first, so that `Cafe` + combining accent and `Café` give the same result;
- * - **kept:** letters of any script, digits, combining marks (Mn, Mc, Me) that follow a kept letter, digit or mark, spaces, and
- *   `- _ . ( ) & ' + , ! ? # % =`;
- * - **removed**, leaving no gap (`x](y)` must not become `x (y)`): `[ ] < > * ` ~ \ : / | @ ^ { } $ ; "`, every control, format
- *   or invisible character (zero-width, bidi overrides, byte-order mark, variation selectors), emoji and any other symbol, and the
- *   invisible Hangul fillers (letters, but they draw nothing); a combining mark with no kept base before it;
- * - a run of `_` becomes one (the bridge renders `__x__` as bold); whitespace runs become one space; the result is trimmed and
- *   bounded to [MAX_NAME_LENGTH] code points, never splitting a surrogate pair nor a letter from its marks.
- *
- * A name that is missing or sanitises to nothing gives NO prefix, never `[]`. A name made of letters and dots, such as `evil.com`,
- * is kept as written and a chat client may auto-link it: names are set by admins, so this is accepted.
- *
- * Idempotent: a text that already starts with the same bracketed name, followed by a space, a tab, a line break or the end of the
- * text, is returned as it is (compared after sanitising, case-sensitive). The text itself is never touched.
+ * The `[AgentName] ` that opens a reply an agent wrote. Pure, the ONLY place a prefix is built; never applied to a text AgentOS
+ * writes itself. The admin-set name is sanitised by a whitelist so that it cannot open a link, a mention, emphasis or a second
+ * prefix; a missing or empty result gives NO prefix. Idempotent: a text already starting with the same `[name]` is returned as is.
+ * Rules: `agentos/docs/chat-bridge.md`, "Agent name prefix".
  */
 object AgentReplyPrefix {
     const val MAX_NAME_LENGTH = 64

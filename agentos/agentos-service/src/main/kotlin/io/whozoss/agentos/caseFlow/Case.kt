@@ -57,23 +57,11 @@ data class Case(
      *   any platform or namespace configuration that may change later.
      */
     val runCostThreshold: Double? = null,
-    /**
-     * INTERNAL key of the chat conversation this case continues (`chat-bridge:<CHANNEL>[:<thread>]`, see
-     * [io.whozoss.agentos.chatbridge.ChatBridgeThreadKey]). Null for every other case. Never part of
-     * [io.whozoss.agentos.sdk.api.case.CaseDto]: the web can neither read nor set it, and a web edit keeps it because it
-     * copies the stored case.
-     */
+    /** INTERNAL key of the chat conversation this case continues (`chat-bridge:<CHANNEL>[:<thread>]`, see [io.whozoss.agentos.chatbridge.ChatBridgeThreadKey]); never in [io.whozoss.agentos.sdk.api.case.CaseDto]. */
     val externalThreadId: String? = null,
     /**
-     * INTERNAL key (`chat-bridge:SLACK:<ts>`) of the message the BOT posted for this case, so that a thread reply under that message
-     * finds the case again. Null when unknown. Same isolation and same copy rules as [externalThreadId]; never in
-     * [io.whozoss.agentos.sdk.api.case.CaseDto].
-     *
-     * It is WRITTEN by [CaseRepository.setExternalReplyThreadId], a narrow `SET` of this property only, and PRESERVED by the full saves
-     * of an up-to-date object (a web edit, a status change). One window exists: a full save of a case that was read BEFORE the narrow
-     * write and saved AFTER it (a status change or the case naming, a few milliseconds between a read and its save) writes the old null
-     * back. Accepted: the lazy search of a reply can heal it when the case is among its 5 candidates, else a reply under the bot message
-     * starts a new case.
+     * INTERNAL key of the message the BOT posted for this case, so that a thread reply under it finds the case; same rules as
+     * [externalThreadId]. Written by [CaseRepository.setExternalReplyThreadId] only; a full save of a stale copy can erase it (accepted).
      */
     val externalReplyThreadId: String? = null,
 ) : Entity

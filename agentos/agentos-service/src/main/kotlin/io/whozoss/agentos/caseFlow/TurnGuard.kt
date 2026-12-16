@@ -12,14 +12,9 @@ import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import java.util.UUID
 
 /**
- * What a message from a channel that cannot show buttons or confirmations may do to a case, from its WHOLE log. Pure.
- *
- * - an unresolved [PendingConfirmationEvent], an unanswered choice question or an unanswered OAuth question: [Blocked],
- *   it can only be settled on the web;
- * - an unanswered free-text question addressed to ANOTHER user: [Blocked];
- * - an unanswered free-text question addressed to [userId] or to nobody (the latest one): the message is its [AnswerTo];
- * - otherwise [Open]: the message is a new turn. A question already answered (on the web) is no obstacle: the runtime resumes
- *   it as it does for any message.
+ * What a chat bridge message may do to a case, from its WHOLE log. Pure. [Blocked]: an unresolved confirmation, an unanswered
+ * choice or OAuth question, or a free-text question addressed to ANOTHER user (settled on the web only). [AnswerTo]: the latest
+ * unanswered free-text question for [userId] or nobody. Otherwise [Open]: a new turn.
  */
 object TurnGuard {
     sealed interface Verdict
@@ -31,11 +26,7 @@ object TurnGuard {
         val question: QuestionEvent,
     ) : Verdict
 
-    /**
-     * Nothing may be added. [text] is what to show the user: the question, or the wording of the confirmation; null when none.
-     * [agentName] is the author of that text (the asking agent, or the agent message that words a confirmation); null when there
-     * is no text or no known author.
-     */
+    /** Nothing may be added. [text] is what to show the user (null when none), [agentName] its author (null when unknown). */
     data class Blocked(
         val reason: Reason,
         val text: String?,
@@ -75,10 +66,7 @@ object TurnGuard {
         }
     }
 
-    /**
-     * The text the agent wrote after a confirmation was requested, in that same turn (what it asks the user to confirm), with
-     * the display name of its author; null when the agent wrote no text.
-     */
+    /** The text the agent wrote after a confirmation was requested, in that turn, with its author; null when none. */
     private fun wordingAfter(
         events: List<CaseEvent>,
         pendingIndex: Int,

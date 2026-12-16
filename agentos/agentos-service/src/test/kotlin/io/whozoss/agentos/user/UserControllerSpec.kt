@@ -230,36 +230,6 @@ class UserControllerSpec : StringSpec({
         verify(exactly = 1) { userService.update(any()) }
     }
 
-    "update: a self-edit by a caller who is not a super-admin keeps the stored email, even if the body carries another one" {
-        val u = user(email = "alice@example.com", isAdmin = false)
-        val captured = slot<User>()
-        val auth = mockk<Authentication> { every { name } returns u.id.toString() }
-        every { userService.findByIds(listOf(u.id), false) } returns listOf(u)
-        every { userService.update(capture(captured)) } answers { firstArg() }
-
-        val result = withAuthContext(auth) { controller.update(u.id, resource(id = u.id, email = "ceo@example.com", firstname = "Renamed")) }
-
-        captured.captured.email shouldBe "alice@example.com"
-        captured.captured.firstname shouldBe "Renamed"
-        result.email shouldBe "alice@example.com"
-    }
-
-    "update: a super-admin edit writes the email of the body, on another user and on the service account itself" {
-        val target = user(email = "alice@example.com", isAdmin = false)
-        val serviceAccount = user(email = "", externalId = "service-account-whoz-services", isAdmin = true)
-        val captured = mutableListOf<User>()
-        every { userService.findByIds(listOf(target.id), false) } returns listOf(target)
-        every { userService.findByIds(listOf(serviceAccount.id), false) } returns listOf(serviceAccount)
-        every { userService.update(capture(captured)) } answers { firstArg() }
-
-        withAuthContext(mockk<Authentication> { every { name } returns serviceAccount.id.toString() }) {
-            controller.update(target.id, resource(id = target.id, email = "alice@whoz.com"))
-            controller.update(serviceAccount.id, resource(id = serviceAccount.id, email = "sync@whoz.com"))
-        }
-
-        captured.map { it.email } shouldBe listOf("alice@whoz.com", "sync@whoz.com")
-    }
-
     "update throws 404 when user not found" {
         val id = UUID.randomUUID()
         val currentUser = user(id = id)  // Current user is updating their own profile

@@ -62,7 +62,6 @@ class ChatBridgeOutcomeUnitSpec :
                 inputJson = "{}",
             )
 
-        /** The turn that started at the last user message of [events], which is what a single-turn log means. */
         fun anchorOf(events: List<CaseEvent>): UUID = events.lastOrNull { it is MessageEvent && it.actor.role == ActorRole.USER }?.id ?: UUID.randomUUID()
 
         fun idle(vararg events: CaseEvent): Outcome = decideOutcome(CaseStatus.IDLE, events.toList(), anchorOf(events.toList()))
@@ -311,7 +310,6 @@ class ChatBridgeOutcomeUnitSpec :
             texts.render(outcome, link = link) shouldBe "$sentence\n$link"
         }
 
-        // ---- an authorization question: its URL is never posted ----
 
         fun oauth(url: String) = question(url).copy(questionType = QuestionType.OAUTH_AUTHORIZE)
 

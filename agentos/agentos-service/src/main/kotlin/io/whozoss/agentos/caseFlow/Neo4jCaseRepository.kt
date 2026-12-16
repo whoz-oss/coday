@@ -109,7 +109,6 @@ open class Neo4jCaseRepository(
         namespaceId: UUID,
         creatorId: UUID,
         keyPrefix: String,
-        keyPattern: String,
         limit: Int,
     ): List<Case> =
         caseNodeNeo4jRepository
@@ -117,7 +116,6 @@ open class Neo4jCaseRepository(
                 namespaceId = namespaceId.toString(),
                 creatorId = creatorId.toString(),
                 keyPrefix = keyPrefix,
-                keyPattern = keyPattern,
                 limit = limit,
             ).map { it.toDomain() }
 

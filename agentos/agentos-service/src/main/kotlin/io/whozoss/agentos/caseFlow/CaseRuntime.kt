@@ -187,11 +187,8 @@ class CaseRuntime(
     private val _statusFlow = MutableStateFlow(initialStatus)
 
     /**
-     * Whether this runtime was built, in this process, around a case that was persisted in-flight (PENDING or RUNNING): the
-     * run that status describes belonged to a process that is gone, so nothing runs it. True until something of THIS process
-     * claims or launches the runtime: a claim, a run, or a user message that was stored (not one that failed to be), which
-     * makes its status real again. A runtime built
-     * for a new case, or around an IDLE or terminal one, is never abandoned: the status it shows is its own.
+     * True when this runtime was built around a case persisted PENDING or RUNNING: the run belonged to a process that is gone. It
+     * stays true until something of THIS process claims, launches or stores a user message on the runtime.
      */
     @Volatile
     var rehydratedInFlight: Boolean = initialStatus == CaseStatus.PENDING || initialStatus == CaseStatus.RUNNING
@@ -344,10 +341,7 @@ class CaseRuntime(
     /** Monotonic count of non-blocking live emissions rejected by the runtime buffer. */
     val deliveryFailureCount get() = emitter.deliveryFailureCount
 
-    /**
-     * The events of the live runtime, oldest first: a snapshot, read-only. Lets a caller that holds the runtime read the log
-     * without a database round trip; a runtime rehydrated by [CaseService.getCaseRuntime] holds the whole persisted log.
-     */
+    /** The events of the live runtime, oldest first: a read-only snapshot, without a database round trip. */
     fun loggedEvents(): List<CaseEvent> = eventList.getAll()
 
     fun pushEvents(events: Collection<CaseEvent>) {
@@ -392,8 +386,7 @@ class CaseRuntime(
      * When [sessionContext] is non-null, it is embedded directly in the [MessageEvent]
      * as [io.whozoss.agentos.sdk.caseEvent.MessageEvent.sessionContext].
      *
-     * [eventId], when given, is the id of the stored [MessageEvent] or [AnswerEvent] instead of a random one: a caller that
-     * derives it from something stable can find its own message again after a restart.
+     * [eventId], when given, is the id of the stored [MessageEvent] or [AnswerEvent] (a stable id survives a restart).
      *
      * @return the id of the stored [MessageEvent] or [AnswerEvent]
      */
@@ -451,8 +444,7 @@ class CaseRuntime(
             )
         storeAndEmitEvent(message)
         selectAgent(content, eventList.getAll()).forEach { storeAndEmitEvent(it) }
-        // Only once the message is stored and its agent selected: a failure above leaves a stranded runtime stranded, so that
-        // the chat bridge keeps telling it is stuck instead of "still working" for a run nothing will ever start.
+        // Only once stored: a failure above leaves the runtime reading as stuck, not as "still working".
         rehydratedInFlight = false
         return message.id
     }

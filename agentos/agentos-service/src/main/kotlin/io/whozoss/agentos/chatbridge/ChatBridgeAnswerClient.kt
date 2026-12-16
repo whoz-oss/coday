@@ -18,10 +18,7 @@ import java.time.Instant
 fun interface ChatBridgeAnswerClient {
     fun post(callback: AnswerCallback)
 
-    /**
-     * Same as [post], and says whether the bridge took it: what a caller that may retry needs to know. The default is for a client
-     * that cannot tell: it delivered if [post] did not throw.
-     */
+    /** [post], saying whether the bridge took it. The default assumes it did if [post] did not throw. */
     fun postDelivered(callback: AnswerCallback): Boolean {
         post(callback)
         return true

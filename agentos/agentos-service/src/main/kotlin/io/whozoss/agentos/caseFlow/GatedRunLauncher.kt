@@ -42,7 +42,7 @@ internal class GatedRunLauncher(
 
     fun isAdmitted(caseId: UUID): Boolean = executionJobs[caseId]?.isCompleted == false
 
-    /** Whether a turn of [caseId] is held back by the gate or admitted and not finished: PENDING for a reason. */
+    /** Whether a turn of [caseId] is held by the gate or admitted and not finished. */
     fun isHeldOrAdmitted(caseId: UUID): Boolean = isAdmitted(caseId) || caseId in deferredRuns
 
     /**

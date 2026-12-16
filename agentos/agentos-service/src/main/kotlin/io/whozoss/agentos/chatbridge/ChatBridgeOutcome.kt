@@ -21,10 +21,7 @@ sealed interface Outcome {
         val agentName: String? = null,
     ) : Outcome
 
-    /**
-     * The agent waits for the user; never answered through the bridge. [markdown] is null when the agent wrote no wording, and
-     * [agentName] is the author of that wording (null without wording, or when unknown).
-     */
+    /** The agent waits for the user; [markdown] is its wording (null if none), [agentName] its author. Never answered through the bridge. */
     data class Question(
         val markdown: String?,
         val agentName: String? = null,
@@ -33,43 +30,26 @@ sealed interface Outcome {
     /** Error, killed, or ended without any message of the agent. */
     data object Failed : Outcome
 
-    /**
-     * Held at its cost threshold, waiting for a human decision on the web; noticed within a few seconds, not at once.
-     * Known limits (details in `agentos/docs/chat-bridge.md`): a held run has no timeout and keeps its case RUNNING until
-     * someone continues or stops it on the web, the bridge does not stop it; its confirmation cannot yet be forwarded to
-     * the chat; while it is held, every message of the conversation gets the cost-limit text and adds nothing; a restart's
-     * effect is unverified; a hold that starts in the last slice before the watch times out reads as [StillRunning].
-     */
+    /** Held at its cost threshold, waiting for a decision on the web; noticed within seconds. Known limits: `agentos/docs/chat-bridge.md`. */
     data object CostLimit : Outcome
 
     /** The watch ended while the agent was still working; the case goes on, on the web. */
     data object StillRunning : Outcome
 
-    /**
-     * The agent waits for an authorization (OAuth). Its authorization URL carries the state and the PKCE challenge of the flow:
-     * it is never part of an outcome, and never posted.
-     */
+    /** The agent waits for an authorization; its URL (state and PKCE challenge) is never part of an outcome, nor posted. */
     data object Authorization : Outcome
 
     /** A turn of the conversation never finished and nothing runs it (a hard stop): only the web can go on. */
     data object Stuck : Outcome
 
-    /**
-     * The conversation cannot take a message and a retry would be refused again (an ended case that cannot be reopened, one whose
-     * turn failed again right after, or one the service refuses): only a new conversation can go on.
-     */
+    /** The conversation cannot take a message and a retry would be refused again: only a new conversation can go on. */
     data object ConversationEnded : Outcome
 }
 
 /**
- * Decides the [Outcome] of the turn that started at [anchorEventId] from its [status] and [events]. Pure.
- *
- * ERROR and KILLED are [Outcome.Failed]. IDLE means the turn handed back, and the REPLY WINDOW decides: the events after the
- * anchor up to, excluding, the next user message or answer, so that a message a person posts on the web while the turn runs
- * changes nothing. In the window, in this order: an unresolved confirmation, then an unanswered question (both are
- * questions), then the last agent message with text, and with none the case is [Outcome.Failed]: the user is never left
- * without a word. Whether a confirmation is resolved or a question answered is read from the whole log. Any other status is
- * still running: [Outcome.CostLimit] if [costPaused], else [Outcome.StillRunning].
+ * Decides the [Outcome] of the turn that started at [anchorEventId]. Pure. ERROR and KILLED fail; IDLE means handed back and the
+ * reply window decides (an unresolved confirmation, an unanswered question, else the last agent message with text, else failure);
+ * any other status is still running ([Outcome.CostLimit] if [costPaused]).
  */
 internal fun decideOutcome(
     status: CaseStatus,

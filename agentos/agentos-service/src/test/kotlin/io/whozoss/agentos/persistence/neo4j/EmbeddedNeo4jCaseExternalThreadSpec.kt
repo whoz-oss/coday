@@ -22,11 +22,7 @@ import org.springframework.test.context.ActiveProfiles
 import java.time.Instant
 import java.util.UUID
 
-/**
- * The lookup of the case a chat conversation continues ([CaseRepository.findLatestByExternalThreadId]) against the embedded
- * Neo4j harness, and the guarantees the chat bridge builds on it: the key and the creator are stored as written (no auditing
- * overwrite), a web edit keeps the key, and the lookup is planned on its index.
- */
+/** The chat bridge lookups of [CaseRepository] against embedded Neo4j: stored key and creator, web edits keeping the key, planned on their index. */
 @SpringBootTest
 @ActiveProfiles("test", "embedded-neo4j")
 @Import(EmbeddedNeo4jTestConfiguration::class)
@@ -86,10 +82,9 @@ class EmbeddedNeo4jCaseExternalThreadSpec : StringSpec() {
 
     private val ts1 = "1797421248.600609"
     private val replyKey = "chat-bridge:SLACK:1797426563.881159"
-    private val shape = io.whozoss.agentos.chatbridge.ChatBridgeThreadKey.SLACK_MESSAGE_KEY_PATTERN
-    private val prefix = io.whozoss.agentos.chatbridge.ChatBridgeThreadKey.SLACK_MESSAGE_KEY_PREFIX
+    private val prefix = io.whozoss.agentos.chatbridge.ChatBridgeThreadKey.channelPrefix("SLACK")
 
-    /** A per-message Slack case, as the bridge creates it: key, creator, direct ADMIN. */
+    /** A per-message case, as the bridge creates it. */
     private fun messageCase(
         ns: Namespace,
         owner: User,
@@ -112,7 +107,7 @@ class EmbeddedNeo4jCaseExternalThreadSpec : StringSpec() {
         ns: Namespace,
         owner: User,
         limit: Int = 5,
-    ): List<UUID> = cases.findReplyCandidates(ns.id, owner.id, prefix, shape, limit).map { it.id }
+    ): List<UUID> = cases.findReplyCandidates(ns.id, owner.id, prefix, limit).map { it.id }
 
     init {
         beforeEach { Neo4jContainerSupport.clearDatabase(driver) }
@@ -389,7 +384,7 @@ class EmbeddedNeo4jCaseExternalThreadSpec : StringSpec() {
             candidates(ns, jane, limit = 2) shouldBe cs.reversed().take(2).map { it.id }
         }
 
-        "the candidates leave out what is not theirs: a known reply key, another user, a shared case, no ADMIN, removed, another namespace, no key, the channel case, a thread of Phase 1" {
+        "the candidates leave out what is not theirs: a known reply key, another user, a shared case, no ADMIN, removed, another namespace, no key, the channel case, another channel" {
             val ns = namespace()
             val other = namespace("other")
             val jane = user("jane")
@@ -406,9 +401,7 @@ class EmbeddedNeo4jCaseExternalThreadSpec : StringSpec() {
             messageCase(other, jane, "1797421248.000006")
             chatCase(ns, jane, key = null)
             chatCase(ns, jane, key = "chat-bridge:SLACK")
-            chatCase(ns, jane, key = "chat-bridge:SLACK:not-a-timestamp")
             chatCase(ns, jane, key = "chat-bridge:TEAMS:1797421248.000007")
-            chatCase(ns, jane, key = "chat-bridge:SLACK:1797421248.0000071")
 
             candidates(ns, jane) shouldBe listOf(mine.id)
             candidates(ns, bob) shouldBe cases.findByParent(ns.id).filter { it.metadata.createdBy == bob.id.toString() && it.externalThreadId == "chat-bridge:SLACK:1797421248.000003" }.map { it.id }
@@ -498,16 +491,14 @@ class EmbeddedNeo4jCaseExternalThreadSpec : StringSpec() {
                     session
                         .run(
                             "EXPLAIN $query",
-                            mapOf("namespaceId" to "n", "creatorId" to "u", "keyPrefix" to prefix, "keyPattern" to shape, "limit" to 5),
+                            mapOf("namespaceId" to "n", "creatorId" to "u", "keyPrefix" to prefix, "limit" to 5),
                         ).consume()
                         .plan()
                         .toString()
                 }
 
-            // Decided from the real plans, which the planner picks from the statistics of the database and which therefore differ from
-            // one run to the next: either an index seek on (externalThreadId, createdBy) with the key prefix, or a walk from the
-            // namespace and from the ADMIN edges of the user, both followed by the exact shape as a filter. Neither reads every Case node,
-            // which is all that is required of it; so the query is left as it is, and a scan of all cases is what must never appear.
+            // The planner varies with the statistics: an index seek on (externalThreadId, createdBy), or a walk from the namespace and
+            // the ADMIN edges. Both are fine; a scan of all cases is what must never appear.
             io.kotest.assertions.withClue("plan: " + shortPlan(plan)) {
                 plan.contains("AllNodesScan") shouldBe false
                 plan.contains("NodeByLabelScan") shouldBe false

@@ -245,9 +245,8 @@ class CaseServiceImpl(
         namespaceId: UUID,
         creatorId: UUID,
         keyPrefix: String,
-        keyPattern: String,
         limit: Int,
-    ): List<Case> = caseRepository.findReplyCandidates(namespaceId, creatorId, keyPrefix, keyPattern, limit)
+    ): List<Case> = caseRepository.findReplyCandidates(namespaceId, creatorId, keyPrefix, limit)
 
     override fun setExternalReplyThreadId(
         caseId: UUID,
@@ -546,42 +545,38 @@ class CaseServiceImpl(
     // Channel messages (chat bridge)
     // ======================================================
 
-    override fun sendChannelMessage(
+    override fun sendChatBridgeMessage(
         caseId: UUID,
         actor: Actor,
         content: List<MessageContent>,
         eventId: UUID,
         sessionContext: Map<String, Any?>?,
-    ): ChannelSendResult {
+    ): ChatBridgeSendResult {
         val existing = caseEventService.findById(eventId)
         val persisted = if (existing == null) findById(caseId) else null
         return when {
-            existing != null -> ChannelSendResult.Duplicate(existing.caseId, existing.id)
-            persisted == null -> ChannelSendResult.Refused("case not found")
-            persisted.status.isTerminal() -> ChannelSendResult.Refused("case is ${persisted.status}")
+            existing != null -> ChatBridgeSendResult.Duplicate(existing.caseId, existing.id)
+            persisted == null -> ChatBridgeSendResult.Refused("case not found")
+            persisted.status.isTerminal() -> ChatBridgeSendResult.Refused("case is ${persisted.status}")
             else -> inFlightVerdict(persisted, activeRuntimes[caseId]) ?: claimAndSend(caseId, actor, content, eventId, sessionContext)
         }
     }
 
     /**
-     * Stuck or Busy, or null when the case is free; decided on what is in memory BEFORE [getCaseRuntime] rehydrates, which
-     * would copy the persisted status and make a lost run look as alive as any.
-     * - no runtime, persisted PENDING/RUNNING: the run was lost with the process that had it: **Stuck**;
-     * - a runtime PENDING/RUNNING that was rehydrated into that status ([CaseRuntime.rehydratedInFlight]) and that nothing of
-     *   this process runs, holds or admitted: lost the same way: **Stuck**;
-     * - any other PENDING/RUNNING runtime was claimed or launched by this process, so it is **Busy**, in the instant between the
-     *   end of a send and the start of its `run()` as well.
+     * Stuck or Busy, or null when the case is free; decided BEFORE [getCaseRuntime] rehydrates, which would copy the persisted
+     * status and make a lost run look alive. Stuck: nothing runs a persisted or rehydrated PENDING/RUNNING case in this process
+     * ([CaseRuntime.rehydratedInFlight]); any other in-flight runtime is Busy.
      */
     private fun inFlightVerdict(
         persisted: Case,
         runtime: CaseRuntime?,
-    ): ChannelSendResult? {
+    ): ChatBridgeSendResult? {
         val inFlight = setOf(CaseStatus.PENDING, CaseStatus.RUNNING)
         return when {
-            runtime == null -> ChannelSendResult.Stuck.takeIf { persisted.status in inFlight }
+            runtime == null -> ChatBridgeSendResult.Stuck.takeIf { persisted.status in inFlight }
             runtime.statusFlow.value !in inFlight -> null
-            runtime.rehydratedInFlight && !runtime.isRunning() && gatedRuns?.isHeldOrAdmitted(runtime.id) != true -> ChannelSendResult.Stuck
-            else -> ChannelSendResult.Busy
+            runtime.rehydratedInFlight && !runtime.isRunning() && gatedRuns?.isHeldOrAdmitted(runtime.id) != true -> ChatBridgeSendResult.Stuck
+            else -> ChatBridgeSendResult.Busy
         }
     }
 
@@ -591,15 +586,15 @@ class CaseServiceImpl(
         content: List<MessageContent>,
         eventId: UUID,
         sessionContext: Map<String, Any?>?,
-    ): ChannelSendResult {
+    ): ChatBridgeSendResult {
         val refusal = runCatching { caseLaunchGate?.requireAccepting(caseId) }.exceptionOrNull() as? ConflictException
         return when {
-            refusal != null -> ChannelSendResult.Refused(refusal.message.orEmpty())
+            refusal != null -> ChatBridgeSendResult.Refused(refusal.message.orEmpty())
             else -> {
                 val runtime = getCaseRuntime(caseId)
                 val claimed = synchronized(runtime) { runtime.claimPending() }
                 when {
-                    claimed == null -> ChannelSendResult.Busy
+                    claimed == null -> ChatBridgeSendResult.Busy
                     else -> sendClaimed(runtime, claimed, actor, content, eventId, sessionContext)
                 }
             }
@@ -614,7 +609,7 @@ class CaseServiceImpl(
         content: List<MessageContent>,
         eventId: UUID,
         sessionContext: Map<String, Any?>?,
-    ): ChannelSendResult {
+    ): ChatBridgeSendResult {
         var launched = false
         try {
             runtime.publishStatus(claimed)
@@ -622,13 +617,13 @@ class CaseServiceImpl(
             return when (val verdict = TurnGuard.check(runtime.loggedEvents(), userId)) {
                 is TurnGuard.Blocked -> {
                     releaseClaim(runtime)
-                    ChannelSendResult.Blocked(verdict.reason, verdict.text, verdict.agentName)
+                    ChatBridgeSendResult.Blocked(verdict.reason, verdict.text, verdict.agentName)
                 }
 
                 else -> {
                     val answerTo = (verdict as? TurnGuard.AnswerTo)?.question?.id
                     val anchor = storeAndLaunch(runtime, actor, content, answerTo, sessionContext, eventId) { launched = true }
-                    ChannelSendResult.Accepted(anchor)
+                    ChatBridgeSendResult.Accepted(anchor)
                 }
             }
         } catch (e: Exception) {

@@ -113,8 +113,7 @@ class Neo4jSchemaInitializer(
             ).run()
         logger.info { "[Neo4jSchemaInitializer] Index case_parent_case_id created" }
 
-        // Chat bridge: the case a conversation continues is found by (key, creator), not by key alone: the channel key is
-        // shared by every user's channel case.
+        // Chat bridge: by (key, creator), as the channel key is shared by every user.
         neo4jClient
             .query(
                 "CREATE INDEX case_external_thread_creator IF NOT EXISTS " +
@@ -122,7 +121,7 @@ class Neo4jSchemaInitializer(
             ).run()
         logger.info { "[Neo4jSchemaInitializer] Index case_external_thread_creator created" }
 
-        // The case a thread reply under a BOT message continues: found by (reply key, creator), like case_external_thread_creator.
+        // Chat bridge: the case a reply under a bot message continues.
         neo4jClient
             .query(
                 "CREATE INDEX case_external_reply_thread_creator IF NOT EXISTS " +

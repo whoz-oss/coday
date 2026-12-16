@@ -32,7 +32,7 @@ variables instead of the properties file described under "Run it locally from In
 | `AGENTOS_CHAT_BRIDGE_SIGNATURE_HEADER` | | Name of the signature header, default `X-Lumisdata-Signature`. Must differ from the timestamp header and not be `Authorization` |
 | `AGENTOS_CHAT_BRIDGE_PRODUCT_NAME` | | Name of the product in the texts AgentOS writes to the chat. Default `Whoz`, not blank |
 | `AGENTOS_CHAT_BRIDGE_ASSISTANT_NAME` | | Name of the assistant in those texts. Default `Astra`, not blank |
-| `AGENTOS_CHAT_BRIDGE_SLACK_CONVERSATION_PER_MESSAGE` | | `true` to make every top-level **Slack** message its own conversation (interim, see "Slack: one conversation per message"). Default `false`: one conversation per DM. When `true`, `AGENTOS_CHAT_BRIDGE_ANSWER_URL` must end with `/product/answers` |
+| `AGENTOS_CHAT_BRIDGE_CONVERSATION_PER_MESSAGE_CHANNELS` | | Comma-separated channel names (as in `conversation.channel`, e.g. `SLACK,TEAMS`) whose top-level messages are each their own conversation (interim, see "One conversation per message (interim)"). The default of `application.yml` is `SLACK`; the Kotlin default is empty, which is off: one conversation per channel. When not empty, `AGENTOS_CHAT_BRIDGE_ANSWER_URL` must end with `/product/answers` |
 | `AGENTOS_CHAT_BRIDGE_CASE_LINK_TEMPLATE` | | Link of a case on the web. Empty (default): no link is ever added. Otherwise an `http(s)` URL that contains `{caseId}`; `{namespaceId}` and `{namespaceExternalId}` are optional and replaced when present. Answers that point to the web carry it on its own line. Example: `https://app.example.com/agentos/home?ns={namespaceId}&case={caseId}` |
 
 `answer-url` should be `https` unless both ends are on a private network: the body is signed and no secret travels in it, but the
@@ -71,11 +71,12 @@ None of them looks a case up or creates one.
 
 To confirm in the security review before the bridge is connected to a real workspace:
 
-- **The email is the identity.** The bridge finds the user by email only. A user who is **not a super-admin can no longer change their
-  own email**: in a self-edit, `PUT /api/users/{id}` keeps the stored one (as it keeps `isAdmin`). A super-admin edit, including the
-  one of the Whoz sync as the service account, writes the email of the body as before. So a user cannot claim the email of a chat user.
-  If two users share an email, the bridge refuses. No right is escalated. The email is expected to come from the Whoz sync (see the
-  go-live precondition above).
+- **The email is the identity.** The bridge finds the user by email only. If two users share an email, the bridge refuses. The email
+  is expected to come from the Whoz sync (see the go-live precondition above).
+- **KNOWN RISK: a user can claim another user's email.** A user can currently edit their own email through `PUT /api/users/{id}`, so
+  they could claim the email of another user and write to the bridge as them. This is handled in a separate follow-up (email
+  sync/management between Copilot and Coday; follow-up ticket to be created) and must be settled before the bridge is connected to a
+  real workspace. The bridge is disabled by default (`agentos.chat-bridge.enabled=false`).
 - **The bridge secret is the boundary.** Whoever holds the token and the signing secret can act as any linked user: keep them in the secret store.
 - **The agent's tools run with the user's rights** on every message: choose the namespace default agent and its toolset accordingly.
 - **A wrong `tenant.id` can only reach a namespace where the resolved user has READ and a usable agent.** A super-admin passes both
@@ -173,7 +174,7 @@ A `/prompt` alias expands as on the web; the first message it stores is the one 
 
 ### Threads in Slack and Teams
 
-(With `slack-conversation-per-message` on, Slack behaves differently: see "Slack: one conversation per message (interim)".)
+(For the channels listed in `conversation-per-message-channels`, the behaviour differs: see "One conversation per message (interim)".)
 
 - A **top-level message** (a Slack DM message, which has no `conversation.threadId`) belongs to the **channel case**
   `chat-bridge:<CHANNEL>`, titled `Astra on <Channel>`. The contract (Lumisdata Product API 2.4.0, `Conversation.threadId`: "absent
@@ -199,7 +200,7 @@ one): nothing in it is channel-specific.
     text of the reply window: with two agents in one turn the name is the one of the last;
   - for a question, the name of the agent that asked it (`QuestionEvent.agentName`);
   - for a confirmation, the author of the agent message that words it.
-  A message that is blocked by such a question (`ChannelSendResult.Blocked`) carries the same name.
+  A message that is blocked by such a question (`ChatBridgeSendResult.Blocked`) carries the same name.
 - **Only what an agent wrote is prefixed:** the answer, and the agent's wording of a question or confirmation. **Never** a text AgentOS
   writes itself: refusals, the error, still-working, cost-limit, stuck and delete-the-conversation texts, the authorization sentence,
   the confirmation fallback sentence, and the "continue on the web" invitation that follows a question (the prefix goes on the agent's
@@ -233,42 +234,46 @@ agent replies, does not change what the chat receives. The reply is prefixed wit
 The wait is coroutine work and ends on a terminal status or `IDLE` for this turn; `PENDING` is set before the message is stored,
 so the `IDLE` of an earlier turn is never taken for this one.
 
-## Slack: one conversation per message (interim)
+## One conversation per message (interim)
 
-> **Interim.** This exists because the bridge answers a top-level Slack message at top level, not in a thread, and never tells AgentOS
-> the id of the message it posted. **Remove it** when the bridge answers inside a thread under the user's message, or returns the id of
+> **Interim.** This exists because the bridge answers a top-level message at top level, not in a thread, and never tells AgentOS
+> the id of the message it posted. It applies to the channels listed in `conversation-per-message-channels`; the default
+> configuration lists only Slack. **Remove it** when the bridge answers inside a thread under the user's message, or returns the id of
 > the message it posted (see the questions for the bridge team at the end of this section).
 
-**On by default** (`agentos.chat-bridge.slack-conversation-per-message=true`, env `AGENTOS_CHAT_BRIDGE_SLACK_CONVERSATION_PER_MESSAGE`).
-Off, everything above applies unchanged: one conversation per DM, and no proactive call is ever made.
+**Per channel** (`agentos.chat-bridge.conversation-per-message-channels`, env `AGENTOS_CHAT_BRIDGE_CONVERSATION_PER_MESSAGE_CHANNELS`, a
+comma-separated list of channel names compared with the sanitised `conversation.channel`, trimmed, blanks ignored). `application.yml`
+defaults it to `SLACK`; the Kotlin default is empty. For a channel that is not listed, or with an empty list, everything above applies
+unchanged: one conversation per channel, and no proactive call is ever made. AgentOS code names no channel.
 
 ### What it does for the user
 
-- **Every message typed outside a thread is its own conversation**, with its own context. Without this, a whole Slack DM is one
+- **Every message typed outside a thread is its own conversation**, with its own context. Without this, a whole DM is one
   conversation whose context only grows.
 - **Reply in a thread** to continue one: under **your own message**, or under **the answer of Astra**. Both continue that conversation.
 - A message typed outside a thread always starts a new conversation, even right after another one.
-- Teams, Google Chat and an unknown channel are **not** changed: they keep the behaviour above.
+- Channels that are not listed (Teams, Google Chat, an unknown channel in the default configuration) are **not** changed: they keep the behaviour above.
 
 ### The rules
 
 These are exact: a thread reply is mapped **only by ids** (equality), never by a time window, an order, a guess or a notice.
 
-1. **The key of a top-level message** (D2). A Slack event with no `conversation.threadId` and a usable `input.messageId` is its own
-   conversation: key `chat-bridge:SLACK:<ts>`, where `<ts>` is the text after the **last** `/` of `input.messageId`
-   (`<conversationId>/<ts>`), accepted only if it matches `^\d{10}\.\d{6}$`. This key has the shape of a thread key: the title stays
-   the default and the usual naming applies; lookups stay equality-only. A top-level event whose message id is missing or does not parse
-   falls back to the channel conversation `chat-bridge:SLACK` and is answered by callback; it is logged (no id, no text) and counted
-   (`kind=fallback`).
+1. **The key of a top-level message** (D2). An event of a listed channel with no `conversation.threadId` and a usable `input.messageId` is its
+   own conversation: key `chat-bridge:<CHANNEL>:<part>`, where `<part>` is the text after the **last** `/` of `input.messageId`
+   (`<conversationId>/<part>`), accepted only if it is a valid thread id (non-blank, at most 256 characters, no whitespace or control
+   character: the rule of `conversation.threadId`). For Slack, `<part>` is the message timestamp, as before. This key has the shape of a
+   thread key: the title stays the default and the usual naming applies; lookups stay equality-only. A top-level event whose message
+   id is missing or has no valid part falls back to the channel conversation `chat-bridge:<CHANNEL>` and is answered by callback; it is
+   logged (no id, no text) and counted (`kind=fallback`).
 2. **The key of the bot's message** (D3). The case carries a second internal key, `externalReplyThreadId`
-   (`chat-bridge:SLACK:<botTs>`), the thread of the message the bot posted. Same isolation as the first key (namespace, creator, direct
+   (`chat-bridge:<CHANNEL>:<botThread>`), the thread of the message the bot posted. Same isolation as the first key (namespace, creator, direct
    ADMIN, not removed, equality, latest first), its own index `case_external_reply_thread_creator`, never in a REST body. It is written by
    a narrow `SET` of that property only, never by a full save of the case, which would race with a status change.
-3. **A thread reply** (D4) with the setting on, on Slack, with a valid `threadId`, looks for its case inside the lock of that key,
+3. **A thread reply** (D4) with the channel listed and a valid `threadId`, looks for its case inside the lock of that key,
    in this order, all by exact id:
-   1. the case whose own key is `chat-bridge:SLACK:<threadId>` (a reply under **your** message; counted `exact`);
-   2. the case whose bot message key is `chat-bridge:SLACK:<threadId>` (a reply under **the bot's** answer; counted `reply`);
-   3. **lazily**: for at most **5** candidate cases (this user, namespace, created by them, direct ADMIN, per-message key, reply key not
+   1. the case whose own key is `chat-bridge:<CHANNEL>:<threadId>` (a reply under **your** message; counted `exact`);
+   2. the case whose bot message key is `chat-bridge:<CHANNEL>:<threadId>` (a reply under **the bot's** answer; counted `reply`);
+   3. **lazily**: for at most **5** candidate cases (this user, namespace, created by them, direct ADMIN, key of this channel, reply key not
       known yet, newest first), the status of their proactive message is asked from the bridge; the candidate whose status is `SENT`
       with **exactly** this thread id is the case; its reply key is stored and it is continued (counted `lazy`). **The cap bounds how many
       cases are ASKED; it never selects**: the order of the candidates only decides which five are asked, and the case is the one the
@@ -278,12 +283,12 @@ These are exact: a thread reply is mapped **only by ids** (equality), never by a
       held, so a slow bridge must not hold it: when the time is spent, the candidates not asked yet are skipped, and the reply starts a
       **new** case (**fail open**: a degraded bridge makes a reply under a bot message start a new conversation rather than block; this is
       accepted);
-   4. otherwise a **new** case keyed by the thread, as in Phase 1 (counted `new`). A matching case beyond the fifth candidate, or beyond
+   4. otherwise a **new** case keyed by the thread, as for any thread (counted `new`). A matching case beyond the fifth candidate, or beyond
       the time budget, is not found: it is a new case.
 4. **The first answer goes through the proactive API** (D5). For a top-level event handled by rule 1 (everything that is posted and
    belongs to a case; refusals before any case keep the callback):
    1. `POST <bridge>/product/messages` with `messageId = agentos-case-<caseId>` (our idempotency key, at most 128 characters),
-      `tenant`, `to = [{email}]` (the email **trimmed**, not lower-cased), `channels = ["SLACK"]` and one answer
+      `tenant`, `to = [{email}]` (the email **trimmed**, not lower-cased), `channels = [<CHANNEL>]` (the channel of the event) and one answer
       `{answerId = case id, markdown}`, where `markdown` is exactly what the callback would have carried (the agent name prefix included);
    2. **a `202` only says the bridge queued the message**: it can still fail afterwards (no installation, unknown user, missing
       `im:write` scope, user not reachable). So the status of the message is read **before** the event is closed (up to 5 polls, about
@@ -293,7 +298,7 @@ These are exact: a thread reply is mapped **only by ids** (equality), never by a
       |---|---|---|
       | `202`, then status `SENT` with a thread id | the thread is stored as the reply key, **then** the event is closed with an **empty** callback | `sent` |
       | `202`, then status `FAILED` | the answer was **not** delivered: it is posted by the normal callback, in full (the code of the failure is logged, as a class only, never a person or a text) | `sent`, `failed_delivery` |
-      | `202`, then `QUEUED`, `RETRYING`, unknown, an error, or polls used up | the bridge retries by itself: the event is closed **empty** (never risk a double delivery), the reply key stays unset and a later reply finds the case lazily | `sent`, `pending` |
+      | `202`, then `QUEUED`, `RETRYING`, unknown (a status the bridge does not document is treated as not yet known), an error, or polls used up | the bridge retries by itself: the event is closed **empty** (never risk a double delivery), the reply key stays unset and a later reply finds the case lazily | `sent`, `pending` |
       | `409` (the message exists with other content) | read exactly like a `202`: the status is polled, and the same three rows apply | `conflict`, then as above |
       | anything else (5xx, timeout, 4xx, no email) | the same request is made **once more** (idempotent by its id); if that fails too, the answer goes by the callback | `retry_failed`, `callback_fallback` |
 
@@ -302,7 +307,7 @@ These are exact: a thread reply is mapped **only by ids** (equality), never by a
 5. **Later events inside a thread** carry a `threadId` and are answered by the normal callback: the bridge posts them in the thread.
 
 **Replay.** The same top-level event after a restart goes through the same code: the same case (deterministic message event id), no
-second user message, the **same** proactive message id, hence no second Slack message (idempotent at the bridge).
+second user message, the **same** proactive message id, hence no second message (idempotent at the bridge).
 
 ### What it needs
 
@@ -342,13 +347,13 @@ its 5 candidates, and otherwise a reply under the bot message starts a new case.
 
 ### Known limits
 
-- With the setting on, the old channel case `chat-bridge:SLACK` is **no longer continued**: a new message makes a new conversation.
-  Existing channel cases stay on the web.
+- **Behaviour change for listed channels, relative to master:** the old channel case `chat-bridge:<CHANNEL>` is **no longer continued**
+  (intended): a new message makes a new conversation. Existing channel cases stay on the web.
 - The list of conversations grows by one per message; with Git workspaces enabled, each case has its own workspace.
 - A reply in a thread under a **refusal** text (account not found, access denied, ...) starts a fresh case: a refusal belongs to no case.
 - The lazy rule asks at most 5 cases. Beyond that a reply under an old answer whose key was never stored starts a new case.
-- Teams, Google Chat and an unknown channel are unchanged.
-- A duplicate Slack message can only happen if a proactive POST was **accepted by the bridge but its response was lost, twice**: the
+- Channels that are not listed are unchanged.
+- A duplicate message can only happen if a proactive POST was **accepted by the bridge but its response was lost, twice**: the
   second attempt is idempotent by message id and returns the existing message, so in practice a duplicate needs the bridge itself to
   have failed to deduplicate.
 
@@ -497,8 +502,8 @@ So after a restart, a replay inside the bridge's 5-minute window creates no seco
 - Only the text of a message is handled: attachments and rich content are ignored.
 - **The signature settings cover the version label, the algorithm and the header names only.** A bridge version that changes how
   the signed text is composed, not just its version label, still needs a code change in `ChatBridgeSignature`.
-- **Emails stored before the lower-casing** with a mixed-case or padded value are not found until their record is saved again (the sync
-  or a super-admin edit; a user's own profile edit no longer writes the email): they get the account-not-found text. The lower-case
+- **Emails stored before the lower-casing** with a mixed-case or padded value are not found until their record is saved again: they get
+  the account-not-found text. The lower-case
   backfill of existing rows remains a separate story.
 - **Only the last agent message of a handed-back turn is posted.** Text the agent already wrote is dropped when the run is held at its
   cost limit, still running at the end of the watch, or failed.

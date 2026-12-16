@@ -6,7 +6,7 @@ import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRuntime
 import io.whozoss.agentos.caseFlow.CaseService
-import io.whozoss.agentos.caseFlow.ChannelSendResult
+import io.whozoss.agentos.caseFlow.ChatBridgeSendResult
 import io.whozoss.agentos.caseFlow.TurnGuard
 import io.whozoss.agentos.context.UserSessionContextResolver
 import io.whozoss.agentos.namespace.Namespace
@@ -50,22 +50,11 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * Turns a chat bridge event into a message of the Astra conversation of that user, in the namespace whose external id is the
- * signed `tenant.id`, and posts the outcome back. The conversation is one case per (user, namespace, channel[, thread]),
- * found by [ChatBridgeThreadKey] and created on the first message; nobody is ever created. Every refusal or failure ends in a
- * posted message.
- *
- * Refusals come in this order, all before any case is looked up: tenant id, user, namespace, READ, usable default agent,
- * context, thread id. An unknown tenant and a missing READ share one text on purpose (no namespace enumeration); the agent
- * check comes last of the access checks, so its own text reveals nothing.
- *
- * Finding or creating the case and sending the message are serialised per conversation by a striped lock held until the turn
- * is claimed, never while the reply is awaited: two messages with no case yet create one case. A replay of an event is told
- * by its deterministic message id, which survives a restart; its reply is read from the log, not produced again.
- *
- * A cost hold keeps the case RUNNING and writes no event, so [RunCostService] is the only way to tell it from a busy run;
- * the watch asks after each 2 s slice. Known limits: `agentos/docs/chat-bridge.md`. Log messages carry ids only: never
- * message text, an email, a secret, a thread id or a raw tenant id. A failed event is logged at ERROR with its stack trace.
+ * Turns a chat bridge event into a message of the Astra conversation of the user (found by email, never created) in the namespace
+ * of the signed `tenant.id`, and posts the outcome back; every refusal or failure ends in a posted message. One case per (user,
+ * namespace, channel[, thread]), found by [ChatBridgeThreadKey] under a striped lock that is never held while the reply is awaited.
+ * A replayed event is told by its deterministic message id. Logs carry ids only: never message text, email, secret, thread id or raw
+ * tenant id. Rules, order of refusals and known limits: `agentos/docs/chat-bridge.md`.
  */
 @Service
 @ConditionalOnProperty(prefix = "agentos.chat-bridge", name = ["enabled"], havingValue = "true")
@@ -83,7 +72,7 @@ class ChatBridgeEventProcessor(
     private val properties: ChatBridgeProperties,
     cacheManager: CacheManager,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    /** Only used with [ChatBridgeProperties.slackConversationPerMessage]. */
+    /** Only used with [ChatBridgeProperties.conversationPerMessageChannels]. */
     private val messageClient: ChatBridgeMessageClient = NO_MESSAGE_CLIENT,
     /** Absent in a spec without a registry: nothing is counted then. */
     private val meterRegistry: MeterRegistry? = null,
@@ -96,10 +85,7 @@ class ChatBridgeEventProcessor(
 
     private val conversationLocks = Array(LOCK_STRIPES) { ReentrantLock() }
 
-    /**
-     * Event ids already accepted, in the cache [ChatBridgeCacheConfiguration.DEDUP_CACHE] of the cache manager: bounded and
-     * expiring there, and emptied with `clear()`. `internal` for the tests.
-     */
+    /** Event ids already accepted (bounded and expiring in [ChatBridgeCacheConfiguration.DEDUP_CACHE]). `internal` for the tests. */
     internal val seen: Cache =
         requireNotNull(cacheManager.getCache(ChatBridgeCacheConfiguration.DEDUP_CACHE)) {
             "cache ${ChatBridgeCacheConfiguration.DEDUP_CACHE} is not defined by the cache manager"
@@ -176,7 +162,7 @@ class ChatBridgeEventProcessor(
             val mode =
                 when {
                     perMessage != null -> Mode.PER_MESSAGE
-                    isSlackWithFlag(base) && base.hasThread -> Mode.THREAD_REPLY
+                    isPerMessageChannel(base) && base.hasThread -> Mode.THREAD_REPLY
                     else -> Mode.CHANNEL
                 }
             val sent =
@@ -204,7 +190,7 @@ class ChatBridgeEventProcessor(
             val markdown = texts.render(outcome, startedLink)
             when {
                 perMessage != null && startedCaseId != null ->
-                    deliverProactively(event, eventId, tenantId, startedCaseId!!, markdown)
+                    deliverProactively(event, eventId, tenantId, key.channel, startedCaseId!!, markdown)
                 else -> post(eventId, startedCaseId, markdown)
             }
         } catch (e: CancellationException) {
@@ -230,15 +216,15 @@ class ChatBridgeEventProcessor(
         ) : Sent
     }
 
-    /** How the conversation of an event is found: by its key alone, or, for Slack with the flag on, as the case of one message. */
+    /** How the conversation of an event is found: by its key alone, or, for a per-message channel, as the case of one message. */
     private enum class Mode {
-        /** Phase 1: the case of the key. */
+        /** The case of the key. */
         CHANNEL,
 
-        /** A top-level Slack message that is its own conversation (`chat-bridge:SLACK:<ts>`). */
+        /** A top-level message that is its own conversation (`chat-bridge:<CHANNEL>:<part>`). */
         PER_MESSAGE,
 
-        /** A Slack thread reply: its thread is the message of the user, or the message of the bot. */
+        /** A thread reply in a per-message channel: its thread is the message of the user, or the message of the bot. */
         THREAD_REPLY,
     }
 
@@ -254,10 +240,9 @@ class ChatBridgeEventProcessor(
     )
 
     /**
-     * Finds or creates the case of the conversation and sends the message, under the stripe lock of the conversation. Not a
-     * suspend function on purpose: the lock must never be held across a suspension, and it ends before the reply is awaited.
-     * [onCase] is told the case as soon as it is known, so that a later failure can still link it, and [onDiscarded] when a case
-     * created for this message was deleted again, so that nothing points to it.
+     * Finds or creates the case and sends the message under the stripe lock. Not a suspend function on purpose: the lock must never
+     * be held across a suspension. [onCase] gets the case as soon as known (a later failure can still link it); [onDiscarded] is
+     * called when a case created for this message was deleted again.
      */
     private fun sendInConversation(
         request: SendRequest,
@@ -297,16 +282,7 @@ class ChatBridgeEventProcessor(
         return said ?: send(request, case, messageId, reopened, discardable = found == null, onDiscarded)
     }
 
-    /**
-     * Sends the message. [discardable]: the case was created for this message, so it is deleted again, with [onDiscarded], if
-     * the message did not get in AND the case still holds nothing: never one that received a message, or whose turn was
-     * launched, whoever sent it (a web message can land in a new case between its grant and the send).
-     */
-    /**
-     * The case an event continues. By its key, always first. For a Slack thread reply, by exact ids only, in this order: the case
-     * whose own message is the thread, the case whose bot message is the thread, then the cases whose bot message is not known yet,
-     * asked about one by one. Nothing is inferred: no time window, no order, no guess.
-     */
+    /** The case an event continues: by its key first; for a thread reply of a per-message channel, then by exact ids only. */
     private fun findCase(request: SendRequest): Case? {
         val byKey = caseService.findLatestByExternalThreadId(request.namespace.id, request.user.id, request.key.value)
         return when {
@@ -324,23 +300,20 @@ class ChatBridgeEventProcessor(
         }
     }
 
-    /**
-     * The bot message of a case is learned by asking the bridge, which answers with the thread id of the message it posted. At most
-     * [LAZY_CANDIDATES] cases are asked: their order only bounds the number of questions, the case is the one the bridge says has
-     * EXACTLY this thread id. Whatever else comes back (unknown, failed, another thread id, an error) skips that case.
-     */
+    /** At most [LAZY_CANDIDATES] cases are asked; the case is the one the bridge says has EXACTLY this thread id, anything else skips it. */
     private fun findByAskingBridge(request: SendRequest): Case? {
-        val threadId = request.key.value.removePrefix(ChatBridgeThreadKey.SLACK_MESSAGE_KEY_PREFIX)
+        val keyPrefix = ChatBridgeThreadKey.channelPrefix(request.key.channel)
+        val threadId = request.key.value.removePrefix(keyPrefix)
         val candidates =
             runCatching {
                 caseService.findReplyCandidates(
                     request.namespace.id,
                     request.user.id,
-                    ChatBridgeThreadKey.SLACK_MESSAGE_KEY_PREFIX,
-                    ChatBridgeThreadKey.SLACK_MESSAGE_KEY_PATTERN,
+                    keyPrefix,
                     LAZY_CANDIDATES,
                 )
-            }.getOrDefault(emptyList())
+            }.onFailure { logger.warn { "[ChatBridge] the reply candidates could not be read (${it::class.java.simpleName})" } }
+                .getOrDefault(emptyList())
         // The stripe lock of the key is held here: a degraded bridge must not hold it for long. When the budget is spent, the
         // candidates not asked yet are skipped, that is not matched, and the reply starts a new case: fail open, never block.
         val deadline = System.nanoTime() + lazyBudgetMs * 1_000_000
@@ -370,12 +343,13 @@ class ChatBridgeEventProcessor(
     private fun bridgeSaysThreadOf(case: Case): String? =
         try {
             val result = messageClient.status(proactiveMessageId(case.id))
-            (result as? ProactiveResult.Accepted)?.status?.takeIf { it.status == STATUS_SENT }?.threadId
+            (result as? ProactiveResult.Accepted)?.status?.takeIf { it.status == ProactiveState.SENT }?.threadId
         } catch (e: Exception) {
             logger.warn { "[ChatBridge] the status of the message of case ${case.id} could not be read (${e::class.java.simpleName})" }
             null
         }
 
+    /** [discardable]: the case was created for this message; it is deleted again, with [onDiscarded], if the message did not get in and it holds nothing. */
     private fun send(
         request: SendRequest,
         case: Case,
@@ -387,23 +361,23 @@ class ChatBridgeEventProcessor(
         val actor = Actor(id = request.user.id.toString(), displayName = request.user.displayName(), role = ActorRole.USER)
         val result =
             try {
-                caseService.sendChannelMessage(case.id, actor, listOf(MessageContent.Text(request.text)), messageId, request.sessionContext)
+                caseService.sendChatBridgeMessage(case.id, actor, listOf(MessageContent.Text(request.text)), messageId, request.sessionContext)
             } catch (e: Exception) {
                 if (discardable && discardIfEmpty(case)) onDiscarded()
                 throw e
             }
-        if (discardable && result !is ChannelSendResult.Accepted && discardIfEmpty(case)) onDiscarded()
+        if (discardable && result !is ChatBridgeSendResult.Accepted && discardIfEmpty(case)) onDiscarded()
         logger.debug { "[ChatBridge] message for case ${case.id} sent: ${result::class.java.simpleName}" }
         return when (result) {
-            is ChannelSendResult.Accepted -> Sent.Turn(case.id, result.anchorEventId, reopened = reopened)
-            is ChannelSendResult.Duplicate -> Sent.Turn(result.caseId, result.eventId, replay = true)
-            ChannelSendResult.Busy -> Sent.Said(Outcome.StillRunning)
-            ChannelSendResult.Stuck -> Sent.Said(Outcome.Stuck)
-            is ChannelSendResult.Blocked ->
+            is ChatBridgeSendResult.Accepted -> Sent.Turn(case.id, result.anchorEventId, reopened = reopened)
+            is ChatBridgeSendResult.Duplicate -> Sent.Turn(result.caseId, result.eventId, replay = true)
+            ChatBridgeSendResult.Busy -> Sent.Said(Outcome.StillRunning)
+            ChatBridgeSendResult.Stuck -> Sent.Said(Outcome.Stuck)
+            is ChatBridgeSendResult.Blocked ->
                 Sent.Said(if (result.reason == TurnGuard.Reason.OAUTH) Outcome.Authorization else Outcome.Question(result.text, result.agentName))
             // A refusal is permanent for this case (closed, gone, workspace being removed): a retry is refused again, so "try
             // again" would be false and "did not finish" would be wrong. The only way on is a new conversation.
-            is ChannelSendResult.Refused -> Sent.Said(Outcome.ConversationEnded)
+            is ChatBridgeSendResult.Refused -> Sent.Said(Outcome.ConversationEnded)
         }
     }
 
@@ -417,11 +391,7 @@ class ChatBridgeEventProcessor(
             false
         }
 
-    /**
-     * Creates the case of a conversation, owned by the user (`createdBy`, which the lookup requires) and with an ADMIN
-     * relation, so that it is listed on the web. If the grant fails the case is soft-deleted, so that no empty conversation
-     * shows up.
-     */
+    /** Creates the case, owned by the user (`createdBy`, which the lookup requires) with an ADMIN relation; soft-deleted if the grant fails. */
     private fun createCase(request: SendRequest): Case {
         val metadata = EntityMetadata(createdBy = request.user.id.toString())
         val draft = Case(metadata = metadata, namespaceId = request.namespace.id, externalThreadId = request.key.value)
@@ -444,9 +414,8 @@ class ChatBridgeEventProcessor(
     }
 
     /**
-     * Soft-deletes a case that was created for a message that did not get in, but only while it holds no message or answer of a
-     * person and no turn: whatever landed in it meanwhile (a web message, a launched turn) is kept, and so is the running turn.
-     * A case whose content cannot be read is kept too: a stray empty conversation costs less than a lost one.
+     * Soft-deletes a case created for a message that did not get in, only while it holds no message, answer or turn. A case whose
+     * content cannot be read is kept: a stray empty conversation costs less than a lost one.
      *
      * @return true when the case was deleted
      */
@@ -520,11 +489,8 @@ class ChatBridgeEventProcessor(
     )
 
     /**
-     * Waits for the turn of [turn] to hand back, then decides what to say ([decideOutcome]). PENDING is set before the send
-     * returns, so only IDLE or a terminal status ends the wait, and no IDLE of an earlier turn can be taken for this one.
-     *
-     * A replay reads what is already logged instead: a turn that handed back is read, one still running is waited for as
-     * usual, and one that is neither (the process died with it) is a failure now, not after the watch.
+     * Waits for the turn to hand back, then decides what to say ([decideOutcome]). PENDING is set before the send returns, so no IDLE
+     * of an earlier turn is taken for this one. A replay reads what is logged; a turn nothing runs any more is a failure now.
      */
     private suspend fun awaitOutcome(turn: Sent.Turn): Outcome {
         val runtime = caseService.findActiveRuntime(turn.caseId)
@@ -546,16 +512,13 @@ class ChatBridgeEventProcessor(
 
     private fun persistedStatus(turn: Sent.Turn): CaseStatus = caseService.findById(turn.caseId)?.status ?: CaseStatus.ERROR
 
-    /**
-     * A replayed turn whose runtime was rehydrated into RUNNING or PENDING and that nothing of this process runs: the run died
-     * with the process that had it. A runtime this process launched is not dead, nor is a turn a launch gate holds.
-     */
+    /** A replayed turn rehydrated into RUNNING or PENDING that nothing of this process runs: its run died with the process. */
     private fun isDead(
         turn: Sent.Turn,
         runtime: CaseRuntime,
     ): Boolean = turn.replay && runtime.rehydratedInFlight && !caseService.hasRunningExecutions(listOf(turn.caseId))
 
-    /** The status the turn ended in (the last seen if the budget ran out), and whether the run is cost-paused. */
+    /** The status the turn ended in (the last seen if the budget ran out), and whether the run is cost-paused: a hold writes no event, so [RunCostService] is asked after each slice. */
     private suspend fun waitForHandBack(
         caseId: UUID,
         runtime: CaseRuntime,
@@ -584,22 +547,18 @@ class ChatBridgeEventProcessor(
             ?.replace(ChatBridgeProperties.NAMESPACE_ID_PLACEHOLDER, namespace.id.toString())
             ?.replace(ChatBridgeProperties.NAMESPACE_EXTERNAL_ID_PLACEHOLDER, namespace.externalId.orEmpty())
 
-    /** Slack with the flag on: the only channel whose conversations are per message. */
-    private fun isSlackWithFlag(base: ChatBridgeThreadKey.Key): Boolean = properties.slackConversationPerMessage && base.channel == "SLACK"
+    private fun isPerMessageChannel(base: ChatBridgeThreadKey.Key): Boolean = properties.isConversationPerMessage(base.channel)
 
-    /**
-     * The key of the conversation of a top-level Slack message, when there is one; null for everything else. A top-level event whose
-     * message id has no well-formed timestamp keeps the channel conversation of Phase 1: counted and logged, with no id and no text.
-     */
+    /** The key of the own conversation of a top-level message of a per-message channel; null otherwise. No usable id: channel conversation, counted. */
     private fun perMessageKeyOf(
         event: ChatBridgeEvent,
         base: ChatBridgeThreadKey.Key,
         id: String,
     ): ChatBridgeThreadKey.Key? =
         when {
-            !isSlackWithFlag(base) || base.hasThread -> null
+            !isPerMessageChannel(base) || base.hasThread -> null
             else ->
-                ChatBridgeThreadKey.slackMessage(event.input?.messageId).also {
+                ChatBridgeThreadKey.ofMessage(base.channel, event.input?.messageId).also {
                     if (it == null) {
                         logger.info { "[ChatBridge] event $id: no usable message id, the channel conversation is used" }
                         count(RESOLUTION, "kind", "fallback")
@@ -608,25 +567,15 @@ class ChatBridgeEventProcessor(
         }
 
     /**
-     * Delivers what was to be posted for [eventId] as a message to the user through the proactive API, so that the bridge tells us the
-     * thread of the message it posts.
-     *
-     * A `202` only says the bridge QUEUED the message: it can still fail (no installation, unknown user, missing scope, user not
-     * reachable). So the status is read BEFORE the event is closed:
-     * - `SENT` with a thread id: the thread is stored as the reply key, then the event is closed with an EMPTY answer (the message went
-     *   out on its own);
-     * - `FAILED`: the answer was NOT delivered: it goes by the callback, as in Phase 1 (the failure is counted, and logged by its code
-     *   class only);
-     * - anything else (`QUEUED`, `RETRYING`, an unknown message, an error, polls used up): the bridge retries by itself, so the event is
-     *   closed empty rather than risk the user getting the answer twice; the reply key stays unset and a later reply finds the case
-     *   lazily;
-     * and a `409` (the message exists) is read the same way. Other failures retry the POST once (idempotent by its id) and then fall back
-     * to the callback: the user loses only the thread link. The event is closed exactly once, empty or full.
+     * Delivers the answer through the proactive API so that the bridge tells us the thread of the message it posts. A `202` only says
+     * QUEUED, so the status is read BEFORE the event is closed: SENT stores the reply key and closes empty; FAILED answers by
+     * callback; anything else closes empty (never risk a double delivery). Table: `agentos/docs/chat-bridge.md`.
      */
     private suspend fun deliverProactively(
         event: ChatBridgeEvent,
         eventId: String,
         tenantId: String,
+        channel: String,
         caseId: UUID,
         markdown: String,
     ) {
@@ -638,11 +587,11 @@ class ChatBridgeEventProcessor(
                 // Nobody to address: the callback is the only way left.
                 email == null -> ProactiveResult.Rejected("no email")
                 else ->
-                    sendProactively(messageId, tenantId, email, caseId, markdown).let { first ->
+                    sendProactively(messageId, tenantId, email, channel, caseId, markdown).let { first ->
                         when {
                             isDelivered(first) -> first
                             // The same request again: it is idempotent by its message id.
-                            else -> sendProactively(messageId, tenantId, email, caseId, markdown).also { if (!isDelivered(it)) count(PROACTIVE, "result", "retry_failed") }
+                            else -> sendProactively(messageId, tenantId, email, channel, caseId, markdown).also { if (!isDelivered(it)) count(PROACTIVE, "result", "retry_failed") }
                         }
                     }
             }
@@ -663,7 +612,7 @@ class ChatBridgeEventProcessor(
                     }
 
                     is Learned.Thread -> {
-                        storeReplyKey(caseId, learned.threadId)
+                        storeReplyKey(caseId, channel, learned.threadId)
                         closeEvent(eventId)
                     }
 
@@ -682,19 +631,17 @@ class ChatBridgeEventProcessor(
         messageId: String,
         tenantId: String,
         email: String,
+        channel: String,
         caseId: UUID,
         markdown: String,
     ): ProactiveResult =
         try {
-            messageClient.send(messageId, tenantId, email, caseId.toString(), markdown)
+            messageClient.send(messageId, tenantId, email, channel, caseId.toString(), markdown)
         } catch (e: Exception) {
             ProactiveResult.Rejected(e::class.java.simpleName)
         }
 
-    /**
-     * Closes the event without a visible message: the answer went out as a message of its own. One more attempt on failure (the same
-     * event id and sequence: the bridge deduplicates); the final failure is counted and logged by class only. Never throws.
-     */
+    /** Closes the event with an empty answer, retried once (the bridge deduplicates). Never throws. */
     private fun closeEvent(eventId: String) {
         val callback = AnswerCallback(eventId = eventId, answers = emptyList())
         val delivered = deliverClosing(callback) || deliverClosing(callback)
@@ -728,11 +675,7 @@ class ChatBridgeEventProcessor(
         data object Pending : Learned
     }
 
-    /**
-     * Asks the bridge up to [STATUS_POLLS] times, [statusPollIntervalMs] apart, what became of the message, and stops at the first
-     * terminal state. The whole step is bounded ([STATUS_POLLS] short calls), well inside the 5 minutes the bridge keeps an event open.
-     * An error counts as "not known yet". Never throws, apart from a cancellation.
-     */
+    /** Polls the status up to [STATUS_POLLS] times, [statusPollIntervalMs] apart, until it is terminal. An error means "not known yet". */
     private suspend fun learnBotMessage(
         caseId: UUID,
         messageId: String,
@@ -746,8 +689,8 @@ class ChatBridgeEventProcessor(
                 val status = (messageClient.status(messageId) as? ProactiveResult.Accepted)?.status
                 learned =
                     when {
-                        status?.status == STATUS_FAILED -> Learned.Failed(status.code?.let { codeClass(it) } ?: "unknown")
-                        status?.status == STATUS_SENT && !status.threadId.isNullOrEmpty() -> Learned.Thread(status.threadId)
+                        status?.status == ProactiveState.FAILED -> Learned.Failed(status.code?.let { codeClass(it) } ?: "unknown")
+                        status?.status == ProactiveState.SENT && !status.threadId.isNullOrEmpty() -> Learned.Thread(status.threadId)
                         else -> Learned.Pending
                     }
             }
@@ -764,9 +707,10 @@ class ChatBridgeEventProcessor(
 
     private fun storeReplyKey(
         caseId: UUID,
+        channel: String,
         threadId: String,
     ) {
-        val key = ChatBridgeThreadKey.of("SLACK", threadId) as? ChatBridgeThreadKey.Key
+        val key = ChatBridgeThreadKey.of(channel, threadId) as? ChatBridgeThreadKey.Key
         if (key != null) {
             runCatching { caseService.setExternalReplyThreadId(caseId, key.value) }
                 .onFailure { logger.warn { "[ChatBridge] could not store the reply key of case $caseId (${it::class.java.simpleName})" } }
@@ -805,8 +749,6 @@ class ChatBridgeEventProcessor(
         private const val RESOLUTION = "agentos.chatbridge.thread.resolution"
         private const val PROACTIVE = "agentos.chatbridge.proactive"
         private const val LAZY = "agentos.chatbridge.thread.lazy"
-        private const val STATUS_SENT = "SENT"
-        private const val STATUS_FAILED = "FAILED"
 
         /** How many cases a reply under a bot message of unknown id may ask the bridge about. */
         internal const val LAZY_CANDIDATES = 5
@@ -824,6 +766,7 @@ class ChatBridgeEventProcessor(
                     messageId: String,
                     tenantId: String,
                     email: String,
+                    channel: String,
                     answerId: String,
                     markdown: String,
                 ): ProactiveResult = ProactiveResult.Rejected("no client")

@@ -81,7 +81,7 @@ class HttpChatBridgeMessageClientUnitSpec :
                         inboundToken = "t",
                         signingSecret = secret,
                         answerUrl = answerUrl,
-                        slackConversationPerMessage = true,
+                        conversationPerMessageChannels = listOf("SLACK"),
                         signature = signature,
                         answerTimeoutMs = timeoutMs,
                     ),
@@ -89,8 +89,10 @@ class HttpChatBridgeMessageClientUnitSpec :
                 clock = clock,
             )
 
-        fun send(client: HttpChatBridgeMessageClient) =
-            client.send("agentos-case-1", "acme-42", "jane@acme.com", "case-1", "[Astra] Three missions: é — 日本")
+        fun send(
+            client: HttpChatBridgeMessageClient,
+            channel: String = "SLACK",
+        ) = client.send("agentos-case-1", "acme-42", "jane@acme.com", channel, "case-1", "[Astra] Three missions: é — 日本")
 
         fun json(received: Received): JsonNode = objectMapper.readTree(received.body)
 
@@ -181,17 +183,32 @@ class HttpChatBridgeMessageClientUnitSpec :
         "a status of SENT carries its thread id, as the bridge says it" {
             val bridge = Bridge()
             try {
-                clientFor(bridge.answerUrl).status("m") shouldBe ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159"))
+                clientFor(bridge.answerUrl).status("m") shouldBe ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159"))
             } finally {
                 bridge.stop()
             }
         }
 
         "QUEUED, RETRYING and FAILED are read as they are, with no thread id when there is none" {
-            listOf("QUEUED", "RETRYING", "FAILED").forEach { state ->
-                val bridge = Bridge(statusBody = """{"messageId":"m","recipients":[{"index":0,"status":"$state","channel":"SLACK","attempts":1,"code":"X"}]}""")
+            ProactiveState.entries.filter { it != ProactiveState.SENT && it != ProactiveState.UNKNOWN }.forEach { state ->
+                val bridge = Bridge(statusBody = """{"messageId":"m","recipients":[{"index":0,"status":"${state.name}","channel":"SLACK","attempts":1,"code":"X"}]}""")
                 try {
                     clientFor(bridge.answerUrl).status("m") shouldBe ProactiveResult.Accepted(ProactiveStatus(state, null, "X"))
+                } finally {
+                    bridge.stop()
+                }
+            }
+        }
+
+        "a status the bridge does not document, or none, is UNKNOWN: it is never an error" {
+            listOf(
+                """{"recipients":[{"status":"EXPIRED","code":"X"}]}""",
+                """{"recipients":[{"status":"sent"}]}""",
+                """{"recipients":[{"threadId":"1797426563.881159"}]}""",
+            ).forEach { body ->
+                val bridge = Bridge(statusBody = body)
+                try {
+                    (clientFor(bridge.answerUrl).status("m") as ProactiveResult.Accepted).status?.status shouldBe ProactiveState.UNKNOWN
                 } finally {
                     bridge.stop()
                 }
@@ -201,7 +218,7 @@ class HttpChatBridgeMessageClientUnitSpec :
         "the reason of a failure is read from the status, and the thread id of a sent message with it" {
             val bridge = Bridge(statusBody = """{"recipients":[{"status":"FAILED","code":"NO_INSTALLATION"}]}""")
             try {
-                clientFor(bridge.answerUrl).status("m") shouldBe ProactiveResult.Accepted(ProactiveStatus("FAILED", null, "NO_INSTALLATION"))
+                clientFor(bridge.answerUrl).status("m") shouldBe ProactiveResult.Accepted(ProactiveStatus(ProactiveState.FAILED, null, "NO_INSTALLATION"))
             } finally {
                 bridge.stop()
             }

@@ -51,10 +51,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * [CaseService.sendChannelMessage] on a real [CaseServiceImpl] with in-memory repositories: the order of its checks, the
+ * [CaseService.sendChatBridgeMessage] on a real [CaseServiceImpl] with in-memory repositories: the order of its checks, the
  * claim and its release, the anchor, and what Stop and Kill do when they land between the claim and the launch.
  */
-class CaseServiceChannelSendSpec :
+class CaseServiceChatBridgeSendSpec :
     StringSpec({
         timeout = 15_000
 
@@ -138,7 +138,7 @@ class CaseServiceChannelSendSpec :
                 text: String = "hello",
                 eventId: UUID = UUID.randomUUID(),
                 actor: Actor = userActor,
-            ): ChannelSendResult = service.sendChannelMessage(caseId, actor, listOf(MessageContent.Text(text)), eventId)
+            ): ChatBridgeSendResult = service.sendChatBridgeMessage(caseId, actor, listOf(MessageContent.Text(text)), eventId)
 
             fun status(caseId: UUID): CaseStatus = service.getById(caseId).status
 
@@ -188,7 +188,7 @@ class CaseServiceChannelSendSpec :
 
             val result = w.send(case.id, "hello", eventId)
 
-            result shouldBe ChannelSendResult.Accepted(eventId)
+            result shouldBe ChatBridgeSendResult.Accepted(eventId)
             w.awaitStatus(case.id, CaseStatus.IDLE)
             w.userMessages(case.id).map { it.id } shouldBe listOf(eventId)
             w.runs.get() shouldBe 1
@@ -205,7 +205,7 @@ class CaseServiceChannelSendSpec :
             val result = w.send(case.id, "two", second)
             w.awaitStatus(case.id, CaseStatus.IDLE)
 
-            result shouldBe ChannelSendResult.Accepted(second)
+            result shouldBe ChatBridgeSendResult.Accepted(second)
             w.userMessages(case.id).map { it.id } shouldBe listOf(first, second)
             w.runs.get() shouldBe 2
         }
@@ -220,10 +220,10 @@ class CaseServiceChannelSendSpec :
 
             val result = w.send(case.id, "/multi", eventId)
             w.awaitStatus(case.id, CaseStatus.IDLE)
-            while (w.runs.get() < 3) runBlocking { delay(10) }
+            runBlocking { withTimeout(8_000) { while (w.runs.get() < 3) delay(10) } }
             w.awaitStatus(case.id, CaseStatus.IDLE)
 
-            result shouldBe ChannelSendResult.Accepted(eventId)
+            result shouldBe ChatBridgeSendResult.Accepted(eventId)
             val stored = w.userMessages(case.id)
             stored.size shouldBe 3
             stored.first().id shouldBe eventId
@@ -242,7 +242,7 @@ class CaseServiceChannelSendSpec :
 
             val result = w.send(other.id, "hello again", eventId)
 
-            result shouldBe ChannelSendResult.Duplicate(first.id, eventId)
+            result shouldBe ChatBridgeSendResult.Duplicate(first.id, eventId)
             w.logged(first.id).count { it.id == eventId } shouldBe 1
             w.logged(other.id).size shouldBe before
             w.status(other.id) shouldBe CaseStatus.CREATED
@@ -258,7 +258,7 @@ class CaseServiceChannelSendSpec :
             val restarted = World(repository = w.repository, events = w.events)
             w.repository.save(w.service.getById(case.id).copy(status = CaseStatus.RUNNING))
 
-            restarted.send(case.id, "hello", eventId) shouldBe ChannelSendResult.Duplicate(case.id, eventId)
+            restarted.send(case.id, "hello", eventId) shouldBe ChatBridgeSendResult.Duplicate(case.id, eventId)
         }
 
         "a case that is running is Busy, and nothing is added" {
@@ -284,7 +284,7 @@ class CaseServiceChannelSendSpec :
 
             val result = w.send(case.id, "impatient")
 
-            result shouldBe ChannelSendResult.Busy
+            result shouldBe ChatBridgeSendResult.Busy
             w.logged(case.id).size shouldBe before
             w.userMessages(case.id).size shouldBe 1
             w.service.killCase(case.id)
@@ -294,13 +294,13 @@ class CaseServiceChannelSendSpec :
             val gate = TestGate().apply { open = false }
             val w = World(gate = gate)
             val case = w.newCase()
-            w.send(case.id, "first").shouldBeInstanceOf<ChannelSendResult.Accepted>()
+            w.send(case.id, "first").shouldBeInstanceOf<ChatBridgeSendResult.Accepted>()
             w.status(case.id) shouldBe CaseStatus.PENDING
             val before = w.logged(case.id).size
 
             val result = w.send(case.id, "second")
 
-            result shouldBe ChannelSendResult.Busy
+            result shouldBe ChatBridgeSendResult.Busy
             w.logged(case.id).size shouldBe before
         }
 
@@ -312,7 +312,7 @@ class CaseServiceChannelSendSpec :
 
             val result = restarted.send(case.id)
 
-            result shouldBe ChannelSendResult.Stuck
+            result shouldBe ChatBridgeSendResult.Stuck
             restarted.logged(case.id).size shouldBe 0
             restarted.status(case.id) shouldBe CaseStatus.RUNNING
             restarted.service.findActiveRuntime(case.id) shouldBe null
@@ -324,7 +324,7 @@ class CaseServiceChannelSendSpec :
             w.repository.save(case.copy(status = CaseStatus.PENDING))
             val restarted = World(repository = w.repository, events = w.events)
 
-            restarted.send(case.id) shouldBe ChannelSendResult.Stuck
+            restarted.send(case.id) shouldBe ChatBridgeSendResult.Stuck
         }
 
         "a runtime this process launched is Busy, not Stuck, in the instant between the launch and the start of run(): nothing is added" {
@@ -332,14 +332,14 @@ class CaseServiceChannelSendSpec :
             val paused = kotlinx.coroutines.test.StandardTestDispatcher()
             val w = World(coroutineContext = paused)
             val case = w.newCase()
-            w.send(case.id, "first").shouldBeInstanceOf<ChannelSendResult.Accepted>()
+            w.send(case.id, "first").shouldBeInstanceOf<ChatBridgeSendResult.Accepted>()
             w.service.findActiveRuntime(case.id)!!.isRunning() shouldBe false
             w.service.findActiveRuntime(case.id)!!.statusFlow.value shouldBe CaseStatus.PENDING
             val before = w.logged(case.id).size
 
             val result = w.send(case.id, "second")
 
-            result shouldBe ChannelSendResult.Busy
+            result shouldBe ChatBridgeSendResult.Busy
             w.logged(case.id).size shouldBe before
             w.userMessages(case.id).size shouldBe 1
         }
@@ -355,7 +355,7 @@ class CaseServiceChannelSendSpec :
 
             val result = restarted.send(case.id)
 
-            result shouldBe ChannelSendResult.Stuck
+            result shouldBe ChatBridgeSendResult.Stuck
             restarted.logged(case.id).size shouldBe 0
             restarted.status(case.id) shouldBe CaseStatus.RUNNING
             rehydrated.rehydratedInFlight shouldBe true
@@ -368,7 +368,7 @@ class CaseServiceChannelSendSpec :
             val restarted = World(repository = w.repository, events = w.events)
             restarted.service.getCaseRuntime(case.id)
 
-            restarted.send(case.id) shouldBe ChannelSendResult.Stuck
+            restarted.send(case.id) shouldBe ChatBridgeSendResult.Stuck
         }
 
         "a web message into a stranded case that fails to be stored leaves it Stuck for the bridge, a stored one makes it Busy" {
@@ -382,13 +382,13 @@ class CaseServiceChannelSendSpec :
                 failing.service.addMessage(case.id, userActor, listOf(MessageContent.Text("/anything")))
             }
 
-            failing.send(case.id) shouldBe ChannelSendResult.Stuck
+            failing.send(case.id) shouldBe ChatBridgeSendResult.Stuck
 
             val healthy = World(repository = w.repository, events = w.events, coroutineContext = kotlinx.coroutines.test.StandardTestDispatcher())
             healthy.service.getCaseRuntime(case.id).rehydratedInFlight shouldBe true
             healthy.service.addMessage(case.id, userActor, listOf(MessageContent.Text("from the web")))
             healthy.service.getCaseRuntime(case.id).rehydratedInFlight shouldBe false
-            healthy.send(case.id) shouldBe ChannelSendResult.Busy
+            healthy.send(case.id) shouldBe ChatBridgeSendResult.Busy
         }
 
         "a runtime built for a new or an idle case was never in flight: it is not rehydratedInFlight" {
@@ -404,9 +404,9 @@ class CaseServiceChannelSendSpec :
             val case = w.newCase()
             w.repository.save(case.copy(status = CaseStatus.IDLE))
             val restarted = World(repository = w.repository, events = w.events, coroutineContext = kotlinx.coroutines.test.StandardTestDispatcher())
-            restarted.send(case.id).shouldBeInstanceOf<ChannelSendResult.Accepted>()
+            restarted.send(case.id).shouldBeInstanceOf<ChatBridgeSendResult.Accepted>()
 
-            restarted.send(case.id) shouldBe ChannelSendResult.Busy
+            restarted.send(case.id) shouldBe ChatBridgeSendResult.Busy
         }
 
         "a terminal case is refused, and a missing one too" {
@@ -416,9 +416,9 @@ class CaseServiceChannelSendSpec :
             val removed = w.newCase()
             w.service.delete(removed.id)
 
-            w.send(case.id).shouldBeInstanceOf<ChannelSendResult.Refused>()
-            w.send(removed.id).shouldBeInstanceOf<ChannelSendResult.Refused>()
-            w.send(UUID.randomUUID()).shouldBeInstanceOf<ChannelSendResult.Refused>()
+            w.send(case.id).shouldBeInstanceOf<ChatBridgeSendResult.Refused>()
+            w.send(removed.id).shouldBeInstanceOf<ChatBridgeSendResult.Refused>()
+            w.send(UUID.randomUUID()).shouldBeInstanceOf<ChatBridgeSendResult.Refused>()
             w.userMessages(case.id).size shouldBe 0
         }
 
@@ -433,7 +433,7 @@ class CaseServiceChannelSendSpec :
             val eventId = UUID.randomUUID()
             val result = restarted.send(case.id, "back again", eventId)
 
-            result shouldBe ChannelSendResult.Accepted(eventId)
+            result shouldBe ChatBridgeSendResult.Accepted(eventId)
             restarted.awaitStatus(case.id, CaseStatus.IDLE)
             restarted.runs.get() shouldBe 1
         }
@@ -450,7 +450,7 @@ class CaseServiceChannelSendSpec :
 
             val result = w.send(case.id)
 
-            result shouldBe ChannelSendResult.Blocked(TurnGuard.Reason.CONFIRMATION, null)
+            result shouldBe ChatBridgeSendResult.Blocked(TurnGuard.Reason.CONFIRMATION, null)
             w.logged(case.id).size shouldBe before
             w.status(case.id) shouldBe CaseStatus.IDLE
             w.service.getCaseRuntime(case.id).statusFlow.value shouldBe CaseStatus.IDLE
@@ -463,7 +463,7 @@ class CaseServiceChannelSendSpec :
             val pending = PendingConfirmationEvent(namespaceId = namespaceId, caseId = case.id, toolRequestId = "c1", toolName = "T", inputJson = "{}")
             w.seed(case.id, user(case.id), pending, ConfirmationResolvedEvent(namespaceId = namespaceId, caseId = case.id, pendingEventId = pending.id, confirmed = true))
 
-            w.send(case.id).shouldBeInstanceOf<ChannelSendResult.Accepted>()
+            w.send(case.id).shouldBeInstanceOf<ChatBridgeSendResult.Accepted>()
         }
 
         "a choice question and an OAuth question block, and a free-text question of another user blocks" {
@@ -480,7 +480,7 @@ class CaseServiceChannelSendSpec :
 
                 val result = w.send(case.id)
 
-                result.shouldBeInstanceOf<ChannelSendResult.Blocked>().reason shouldBe reason
+                result.shouldBeInstanceOf<ChatBridgeSendResult.Blocked>().reason shouldBe reason
                 w.logged(case.id).size shouldBe before
                 w.status(case.id) shouldBe CaseStatus.IDLE
                 w.runs.get() shouldBe 0
@@ -493,7 +493,7 @@ class CaseServiceChannelSendSpec :
             val asked = question(case.id, QuestionType.SINGLE_CHOICE).copy(agentName = "Planner")
             w.seed(case.id, user(case.id), asked)
 
-            w.send(case.id) shouldBe ChannelSendResult.Blocked(TurnGuard.Reason.CHOICE, "Which room?\n\n- A\n- B", "Planner")
+            w.send(case.id) shouldBe ChatBridgeSendResult.Blocked(TurnGuard.Reason.CHOICE, "Which room?\n\n- A\n- B", "Planner")
         }
 
         "the name of a blocked confirmation is the author of the agent message that words it, and none without wording" {
@@ -506,12 +506,12 @@ class CaseServiceChannelSendSpec :
                 PendingConfirmationEvent(namespaceId = namespaceId, caseId = a.id, toolRequestId = "c1", toolName = "T", inputJson = "{}"),
                 MessageEvent(namespaceId = namespaceId, caseId = a.id, actor = author, content = listOf(MessageContent.Text("Delete report.md?"))),
             )
-            worded.send(a.id) shouldBe ChannelSendResult.Blocked(TurnGuard.Reason.CONFIRMATION, "Delete report.md?", "Reporter")
+            worded.send(a.id) shouldBe ChatBridgeSendResult.Blocked(TurnGuard.Reason.CONFIRMATION, "Delete report.md?", "Reporter")
 
             val bare = World()
             val b = bare.newCase()
             bare.seed(b.id, user(b.id), PendingConfirmationEvent(namespaceId = namespaceId, caseId = b.id, toolRequestId = "c1", toolName = "T", inputJson = "{}"))
-            bare.send(b.id) shouldBe ChannelSendResult.Blocked(TurnGuard.Reason.CONFIRMATION, null, null)
+            bare.send(b.id) shouldBe ChatBridgeSendResult.Blocked(TurnGuard.Reason.CONFIRMATION, null, null)
         }
 
         "an unanswered free-text question for this user, or for nobody, receives the message as its answer, with the id given" {
@@ -524,7 +524,7 @@ class CaseServiceChannelSendSpec :
 
                 val result = w.send(case.id, "Room A", eventId)
 
-                result shouldBe ChannelSendResult.Accepted(eventId)
+                result shouldBe ChatBridgeSendResult.Accepted(eventId)
                 val answer = w.logged(case.id).filterIsInstance<AnswerEvent>().single()
                 answer.id shouldBe eventId
                 answer.questionId shouldBe q.id
@@ -543,7 +543,7 @@ class CaseServiceChannelSendSpec :
 
             val result = w.send(case.id, "next")
 
-            result.shouldBeInstanceOf<ChannelSendResult.Accepted>()
+            result.shouldBeInstanceOf<ChatBridgeSendResult.Accepted>()
             w.logged(case.id).filterIsInstance<AnswerEvent>().size shouldBe 1
         }
 
@@ -556,7 +556,7 @@ class CaseServiceChannelSendSpec :
             w.userMessages(case.id).size shouldBe 0
             w.status(case.id) shouldBe CaseStatus.IDLE
             w.service.getCaseRuntime(case.id).statusFlow.value shouldBe CaseStatus.IDLE
-            w.send(case.id, "plain").shouldBeInstanceOf<ChannelSendResult.Accepted>()
+            w.send(case.id, "plain").shouldBeInstanceOf<ChatBridgeSendResult.Accepted>()
         }
 
         // Stop and Kill land between the claim and the launch: the prompt lookup runs exactly there.
@@ -571,7 +571,7 @@ class CaseServiceChannelSendSpec :
             val result = w.send(caseId, "/go")
             w.awaitStatus(caseId, CaseStatus.IDLE)
 
-            result.shouldBeInstanceOf<ChannelSendResult.Accepted>()
+            result.shouldBeInstanceOf<ChatBridgeSendResult.Accepted>()
             landed shouldBe true
             w.runs.get() shouldBe 1
         }
@@ -586,7 +586,7 @@ class CaseServiceChannelSendSpec :
             val result = w.send(caseId, "/go")
             runBlocking { delay(500) }
 
-            result.shouldBeInstanceOf<ChannelSendResult.Accepted>()
+            result.shouldBeInstanceOf<ChatBridgeSendResult.Accepted>()
             landed shouldBe true
             // Pinned, not wished: the message was stored and the case does not stay KILLED.
             w.status(caseId) shouldBe CaseStatus.ERROR
@@ -618,7 +618,7 @@ class CaseServiceChannelSendSpec :
             w.awaitStatus(caseId, CaseStatus.IDLE)
             runBlocking { delay(300) }
 
-            result.shouldBeInstanceOf<ChannelSendResult.Accepted>()
+            result.shouldBeInstanceOf<ChatBridgeSendResult.Accepted>()
             landed shouldBe true
             w.runs.get() shouldBe 1
         }
@@ -635,7 +635,7 @@ class CaseServiceChannelSendSpec :
 
             val result = w.send(case.id)
 
-            result shouldBe ChannelSendResult.Refused("workspace is being removed")
+            result shouldBe ChatBridgeSendResult.Refused("workspace is being removed")
             w.status(case.id) shouldBe CaseStatus.CREATED
             w.logged(case.id).size shouldBe 0
         }
@@ -657,7 +657,7 @@ class CaseServiceChannelSendSpec :
                 }
             val w = World(gate = gate)
             val case = w.newCase()
-            val results = CopyOnWriteArrayList<ChannelSendResult>()
+            val results = CopyOnWriteArrayList<ChatBridgeSendResult>()
             val startGate = java.util.concurrent.CountDownLatch(1)
             val ready = java.util.concurrent.CountDownLatch(threadCount)
 
@@ -699,7 +699,7 @@ class CaseServiceChannelSendSpec :
 
                 val result = w.send(case.id)
 
-                result.shouldBeInstanceOf<ChannelSendResult.Blocked>()
+                result.shouldBeInstanceOf<ChatBridgeSendResult.Blocked>()
             } finally {
                 io.mockk.unmockkObject(TurnGuard)
             }
@@ -721,7 +721,7 @@ class CaseServiceChannelSendSpec :
                     callOriginal()
                 }
 
-                w.send(case.id).shouldBeInstanceOf<ChannelSendResult.Accepted>()
+                w.send(case.id).shouldBeInstanceOf<ChatBridgeSendResult.Accepted>()
             } finally {
                 io.mockk.unmockkObject(TurnGuard)
             }

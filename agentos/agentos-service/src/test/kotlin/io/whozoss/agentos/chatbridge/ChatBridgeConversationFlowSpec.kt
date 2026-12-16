@@ -46,14 +46,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * The conversation of the chat bridge end to end on the REAL [CaseServiceImpl] (in-memory repositories, its real runtime and
- * run loop) and the REAL [ChatBridgeEventProcessor]. Only what is outside AgentOS is stubbed: the agent, whose turn answers
- * with the number of its turn, and the answer client, which records. What it proves, that the unit specs cannot: the second
- * message of a conversation finds the case the first one created, runs exactly one more turn in it, and is answered with the
- * reply of that turn; a replay stores nothing and posts the logged reply; a turn lost with its process is answered at once.
- *
- * The persistent lookup by key, creator and ADMIN is the repository's: the in-memory one answers it from the key and the
- * creator, the ADMIN rule is covered against Neo4j in `EmbeddedNeo4jCaseExternalThreadSpec`.
+ * The chat bridge conversation end to end on the REAL [CaseServiceImpl] (in-memory repositories) and the REAL
+ * [ChatBridgeEventProcessor]; only the agent and the answer client are stubbed. The in-memory repository answers the lookup from
+ * key and creator; the ADMIN rule is covered in `EmbeddedNeo4jCaseExternalThreadSpec`.
  */
 class ChatBridgeConversationFlowSpec :
     StringSpec({
@@ -76,6 +71,7 @@ class ChatBridgeConversationFlowSpec :
                 messageId: String,
                 tenantId: String,
                 email: String,
+                channel: String,
                 answerId: String,
                 markdown: String,
             ): ProactiveResult {
@@ -94,7 +90,7 @@ class ChatBridgeConversationFlowSpec :
             }
 
             override fun status(messageId: String): ProactiveResult =
-                threadOf[messageId]?.let { ProactiveResult.Accepted(ProactiveStatus("SENT", it)) } ?: ProactiveResult.Unknown
+                threadOf[messageId]?.let { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, it)) } ?: ProactiveResult.Unknown
         }
 
         class Recording : ChatBridgeAnswerClient {
@@ -107,16 +103,14 @@ class ChatBridgeConversationFlowSpec :
             fun markdown(i: Int) = posted[i].answers.single().markdown
         }
 
-        /** A whole AgentOS in memory; [repository] and [events] are what a restart keeps. */
         class World(
             val repository: CaseRepository = InMemoryCaseRepository(),
             val events: CaseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository()),
-            val slackPerMessage: Boolean = false,
+            val perMessage: Boolean = false,
             val bridge: FakeBridgeMessages = FakeBridgeMessages(),
         ) {
             val turns = AtomicInteger()
 
-            /** The display name the stubbed agent signs its messages with: what the real agents put in `Actor.displayName`. */
             @Volatile var authorName = "Astra"
             val client = Recording()
             val granted = CopyOnWriteArrayList<Pair<String, String>>()
@@ -193,7 +187,7 @@ class ChatBridgeConversationFlowSpec :
                     signingSecret = "secret-0123456789abcdef-0123456789abcdef",
                     answerUrl = "https://bridge.example.com/product/answers",
                     watchTimeoutSeconds = 10,
-                    slackConversationPerMessage = slackPerMessage,
+                    conversationPerMessageChannels = if (perMessage) listOf("SLACK") else emptyList(),
                 )
             val processor =
                 ChatBridgeEventProcessor(
@@ -265,7 +259,7 @@ class ChatBridgeConversationFlowSpec :
         }
 
         "FLAG ON, end to end: A and B are two cases, a thread reply under A's BOT message continues A with ONE new turn and its reply, a reply under B's own message continues B" {
-            val w = World(slackPerMessage = true)
+            val w = World(perMessage = true)
 
             runBlocking { w.processor.process(slackEvent("a", "1797421248.600609")) }
             val caseA = w.cases().single()
@@ -297,7 +291,7 @@ class ChatBridgeConversationFlowSpec :
         }
 
         "FLAG ON, a restart between the 202 and the store: the reply under the bot message is found lazily, by the exact thread id the bridge reports" {
-            val w = World(slackPerMessage = true)
+            val w = World(perMessage = true)
             runBlocking { w.processor.process(slackEvent("a", "1797421248.600609")) }
             val caseA = w.cases().single()
             w.awaitIdle(caseA.id)
@@ -307,7 +301,7 @@ class ChatBridgeConversationFlowSpec :
             // The key learned after the answer is lost: nothing stored.
             w.repository.save(w.repository.findByIds(listOf(caseA.id)).single().copy(externalReplyThreadId = null))
             w.repository.save(w.repository.findByIds(listOf(caseB.id)).single().copy(externalReplyThreadId = null))
-            val restarted = World(repository = w.repository, events = w.events, slackPerMessage = true, bridge = w.bridge)
+            val restarted = World(repository = w.repository, events = w.events, perMessage = true, bridge = w.bridge)
 
             runBlocking { restarted.processor.process(slackEvent("ra", threadId = w.bridge.threadOf.getValue("agentos-case-${caseA.id}"), ts = "1797429000.000001")) }
             restarted.awaitIdle(caseA.id)
@@ -319,11 +313,11 @@ class ChatBridgeConversationFlowSpec :
         }
 
         "FLAG ON, a replay of a top-level event after a restart: one case, one user message, the same proactive message id, and nothing posted twice" {
-            val w = World(slackPerMessage = true)
+            val w = World(perMessage = true)
             runBlocking { w.processor.process(slackEvent("a", "1797421248.600609")) }
             val case = w.cases().single()
             w.awaitIdle(case.id)
-            val restarted = World(repository = w.repository, events = w.events, slackPerMessage = true, bridge = w.bridge)
+            val restarted = World(repository = w.repository, events = w.events, perMessage = true, bridge = w.bridge)
 
             runBlocking { restarted.processor.process(slackEvent("a", "1797421248.600609")) }
 

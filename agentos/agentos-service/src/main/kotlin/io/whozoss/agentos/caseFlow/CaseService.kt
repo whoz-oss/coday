@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.entity.EntityService
 import io.whozoss.agentos.sdk.actor.Actor
+import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import java.util.UUID
 
 /**
@@ -102,34 +103,29 @@ interface CaseService : EntityService<Case, UUID> {
      */
     fun getAllActiveCases(): List<CaseRuntime>
 
-    /**
-     * The latest non-removed case of [namespaceId] that continues the chat conversation [externalThreadId], created by
-     * [creatorId], on which that user still holds a DIRECT ADMIN relation; null when there is none. See
-     * [CaseRepository.findLatestByExternalThreadId].
-     */
+    /** See [CaseRepository.findLatestByExternalThreadId]. */
     fun findLatestByExternalThreadId(
         namespaceId: UUID,
         creatorId: UUID,
         externalThreadId: String,
     ): Case?
 
-    /** The latest case whose BOT message has the key [externalReplyThreadId]: see [CaseRepository.findLatestByExternalReplyThreadId]. */
+    /** See [CaseRepository.findLatestByExternalReplyThreadId]. */
     fun findLatestByExternalReplyThreadId(
         namespaceId: UUID,
         creatorId: UUID,
         externalReplyThreadId: String,
     ): Case?
 
-    /** The cases a reply under a bot message could still belong to: see [CaseRepository.findReplyCandidates]. */
+    /** See [CaseRepository.findReplyCandidates]. */
     fun findReplyCandidates(
         namespaceId: UUID,
         creatorId: UUID,
         keyPrefix: String,
-        keyPattern: String,
         limit: Int,
     ): List<Case>
 
-    /** Sets the key of the bot message of [caseId], and nothing else: see [CaseRepository.setExternalReplyThreadId]. */
+    /** See [CaseRepository.setExternalReplyThreadId]. */
     fun setExternalReplyThreadId(
         caseId: UUID,
         externalReplyThreadId: String,
@@ -158,38 +154,19 @@ interface CaseService : EntityService<Case, UUID> {
     )
 
     /**
-     * Send a message from a channel that cannot show buttons or confirmations (the chat bridge) to an EXISTING case, as
-     * [actor]. Unlike [addMessage] it admits the turn atomically, refuses to pile onto a busy case and never adds a message
-     * the channel could not follow up. The caller serialises calls per conversation; the order here is fixed:
-     *
-     * 1. **Duplicate**: an event with id [eventId] already exists, in any case: nothing is added or claimed
-     *    ([ChannelSendResult.Duplicate]).
-     * 2. The case must exist, not be removed, not be terminal and be accepted by the launch gate
-     *    ([ChannelSendResult.Refused]; a terminal case is reopened first).
-     * 3. **Stuck**, decided before the runtime is rehydrated: persisted PENDING/RUNNING with no runtime in memory, or a runtime
-     *    that was rehydrated INTO such a status ([CaseRuntime.rehydratedInFlight]) and that nothing of this process has claimed,
-     *    launched, held or admitted since ([ChannelSendResult.Stuck]). A runtime this process created or launched is never
-     *    stuck: a PENDING/RUNNING one is Busy, in the instant between the end of a send and the start of its `run()` as well.
-     * 4. **Busy**: the admission is claimed with [CaseRuntime.claimPending] and published as PENDING outside the monitor; a
-     *    runtime already running or PENDING answers [ChannelSendResult.Busy] and nothing is added.
-     * 5. **Guard**: [TurnGuard] reads the WHOLE log of the live runtime. A blocked case releases the claim (back to IDLE) and
-     *    adds nothing ([ChannelSendResult.Blocked]); an unanswered free-text question for [actor] (or for nobody) receives the
-     *    message as its answer; otherwise the message starts a turn.
-     * 6. The message is stored and the turn launched by the very code of [addMessage] (prompt commands, `@mention`, default
-     *    agent fallback, launch gate). [eventId] is the id of the first stored message or answer: the anchor.
-     *
-     * Any exception after the claim releases it and is rethrown. Stop and Kill landing between the claim and the launch
-     * behave as for [addMessage]: with a launch gate a Kill is honoured; without one, the launch resets the stop request and
-     * the turn runs (documented in `agentos/docs/chat-bridge.md`). Whether a run is paused at its cost limit is not decided
-     * here.
+     * Sends a message from the chat bridge, which cannot show buttons or confirmations, to an EXISTING case, as [actor]. Unlike
+     * [addMessage] it admits the turn atomically, refuses to pile onto a busy case and answers an unanswered free-text question. The
+     * caller serialises calls per conversation. [eventId] is the id of the first stored message or answer (the anchor, and the
+     * duplicate guard); see [ChatBridgeSendResult] for the outcomes. Stop and Kill landing between the claim and the launch
+     * behave as for [addMessage] (documented in `agentos/docs/chat-bridge.md`); a cost pause is not decided here.
      */
-    fun sendChannelMessage(
+    fun sendChatBridgeMessage(
         caseId: UUID,
         actor: Actor,
-        content: List<io.whozoss.agentos.sdk.caseEvent.MessageContent>,
+        content: List<MessageContent>,
         eventId: UUID,
         sessionContext: Map<String, Any?>? = null,
-    ): ChannelSendResult
+    ): ChatBridgeSendResult
 
     // ========================================
     // Execution Control
@@ -255,24 +232,24 @@ interface CaseService : EntityService<Case, UUID> {
     fun resumeIfPending(caseId: UUID) = Unit
 }
 
-/** What [CaseService.sendChannelMessage] did with a message. */
-sealed interface ChannelSendResult {
+/** What [CaseService.sendChatBridgeMessage] did with a message; everything but [Accepted] and [Duplicate] added nothing. */
+sealed interface ChatBridgeSendResult {
     /** Stored and launched; [anchorEventId] is the stored message (or answer): what the reply is read after. */
     data class Accepted(
         val anchorEventId: UUID,
-    ) : ChannelSendResult
+    ) : ChatBridgeSendResult
 
     /** The event already exists, in [caseId]: it was sent before. Nothing was added or claimed. */
     data class Duplicate(
         val caseId: UUID,
         val eventId: UUID,
-    ) : ChannelSendResult
+    ) : ChatBridgeSendResult
 
     /** A turn is running, or about to. Nothing was added. */
-    data object Busy : ChannelSendResult
+    data object Busy : ChatBridgeSendResult
 
     /** The case claims to be running but nothing runs it (e.g. after a restart). Nothing was added. */
-    data object Stuck : ChannelSendResult
+    data object Stuck : ChatBridgeSendResult
 
     /**
      * The case waits for something only the web can settle. [text] is what it waits for, when known, and [agentName] the author
@@ -282,10 +259,10 @@ sealed interface ChannelSendResult {
         val reason: TurnGuard.Reason,
         val text: String?,
         val agentName: String? = null,
-    ) : ChannelSendResult
+    ) : ChatBridgeSendResult
 
     /** The case cannot take a message ([reason] is for logs only). Nothing was added. */
     data class Refused(
         val reason: String,
-    ) : ChannelSendResult
+    ) : ChatBridgeSendResult
 }

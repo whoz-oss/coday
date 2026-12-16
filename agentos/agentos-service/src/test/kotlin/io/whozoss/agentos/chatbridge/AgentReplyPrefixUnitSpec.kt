@@ -13,7 +13,6 @@ class AgentReplyPrefixUnitSpec :
             AgentReplyPrefix.apply("Astra", "Line 1\n\n**bold** [a link](https://example.com)") shouldBe "[Astra] Line 1\n\n**bold** [a link](https://example.com)"
         }
 
-        // ---- the real name of an agent is kept ----
 
         "a real name with safe punctuation is kept as written" {
             name("Reporter (beta)") shouldBe "Reporter (beta)"
@@ -49,7 +48,6 @@ class AgentReplyPrefixUnitSpec :
             name("b\u0301\u0302") shouldBe "b\u0301\u0302"
         }
 
-        // ---- what is removed ----
 
         "a hostile name cannot open a Markdown link, a mention, a tag or emphasis: the removed characters leave no gap, pinned" {
             name("x](https://evil)") shouldBe "x(httpsevil)"
@@ -114,7 +112,6 @@ class AgentReplyPrefixUnitSpec :
             AgentReplyPrefix.apply("evil.com", "Hi") shouldBe "[evil.com] Hi"
         }
 
-        // ---- no usable name: no prefix, no empty brackets ----
 
         "a missing name is no prefix and no empty brackets: null, empty, blank, brackets and angle brackets only" {
             listOf(null, "", "   ", "\n\t", "[]", "[ ]", "[[]]", "<>", "***", "@", "\"\"", ";;").forEach { raw ->
@@ -152,13 +149,11 @@ class AgentReplyPrefixUnitSpec :
             name(" ") shouldBe null
         }
 
-        // ---- the bound ----
 
         "a name is bounded to 64 code points, without a trailing space and without splitting a character" {
             AgentReplyPrefix.apply("x".repeat(200), "Hi") shouldBe "[${"x".repeat(64)}] Hi"
             name("é".repeat(70)) shouldBe "é".repeat(64)
             name("a".repeat(63) + " " + "b".repeat(10)) shouldBe "a".repeat(63)
-            // Emoji are not kept: what is left is bounded.
             name("😀".repeat(100) + "a".repeat(100)) shouldBe "a".repeat(64)
             name("a".repeat(64)) shouldBe "a".repeat(64)
             name("a".repeat(65)) shouldBe "a".repeat(64)
@@ -167,9 +162,7 @@ class AgentReplyPrefixUnitSpec :
         "the bound never leaves a combining mark without its letter, nor cuts a letter from its marks" {
             // 64th code point is the letter b, followed by two marks that cannot be composed: the whole cluster goes.
             name("a".repeat(63) + "b\u0301\u0302") shouldBe "a".repeat(63)
-            // The cluster fits exactly: nothing is cut.
             name("a".repeat(62) + "b\u0301") shouldBe "a".repeat(62) + "b\u0301"
-            // A composed letter plus a mark counts for two code points and fits.
             name("a".repeat(63) + "\u0301\u0302") shouldBe "a".repeat(62) + "á\u0302"
             // Over the bound after a cluster that ends exactly at it.
             name("a".repeat(62) + "b\u0301" + "c") shouldBe "a".repeat(62) + "b\u0301"
@@ -181,7 +174,6 @@ class AgentReplyPrefixUnitSpec :
             name(letter.repeat(70))!!.codePointCount(0, name(letter.repeat(70))!!.length) shouldBe 64
         }
 
-        // ---- idempotence ----
 
         "a text that already starts with the same prefix is not prefixed again, and applying twice is applying once" {
             val once = AgentReplyPrefix.apply("Astra", "Hello.")
@@ -222,7 +214,6 @@ class AgentReplyPrefixUnitSpec :
             }
         }
 
-        // ---- the text ----
 
         "a blank text is returned as it is: there is nothing for an agent to have said" {
             AgentReplyPrefix.apply("Astra", "") shouldBe ""

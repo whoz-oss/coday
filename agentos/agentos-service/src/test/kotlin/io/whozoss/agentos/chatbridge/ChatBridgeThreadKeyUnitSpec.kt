@@ -73,34 +73,29 @@ class ChatBridgeThreadKeyUnitSpec :
             (key("SLACK", "17").value == key("SLACK", "170").value) shouldBe false
         }
 
-        // ---- Slack: one conversation per message (interim) ----
+        // ---- one conversation per message (interim) ----
 
-        "a Slack message id is the conversation id, a slash, and the timestamp: the key is built from the timestamp after the LAST slash" {
-            val key = ChatBridgeThreadKey.slackMessage("D0CPJRK0L9E/1797421248.600609")
-
-            key shouldBe ChatBridgeThreadKey.Key("chat-bridge:SLACK:1797421248.600609", "SLACK", hasThread = true)
-            ChatBridgeThreadKey.slackMessage("a/b/c/1797421248.600609")?.value shouldBe "chat-bridge:SLACK:1797421248.600609"
-            ChatBridgeThreadKey.slackMessage("1797421248.600609")?.value shouldBe "chat-bridge:SLACK:1797421248.600609"
-            ChatBridgeThreadKey.slackTimestamp("D0CPJRK0L9E/1797421248.600609") shouldBe "1797421248.600609"
+        "the key of a message is built from the part of its id after the LAST slash, in the stored format chat-bridge:<CHANNEL>:<part>" {
+            ChatBridgeThreadKey.ofMessage("SLACK", "D0CPJRK0L9E/1797421248.600609") shouldBe
+                ChatBridgeThreadKey.Key("chat-bridge:SLACK:1797421248.600609", "SLACK", hasThread = true)
+            ChatBridgeThreadKey.ofMessage("SLACK", "a/b/c/1797421248.600609")?.value shouldBe "chat-bridge:SLACK:1797421248.600609"
+            ChatBridgeThreadKey.ofMessage("SLACK", "1797421248.600609")?.value shouldBe "chat-bridge:SLACK:1797421248.600609"
+            ChatBridgeThreadKey.ofMessage("TEAMS", "conv/m-1")?.value shouldBe "chat-bridge:TEAMS:m-1"
         }
 
-        "a per-message key has the shape of a thread key, so that the title stays the default and the usual naming applies" {
-            ChatBridgeThreadKey.slackMessage("D1/1797421248.600609")!!.hasThread shouldBe true
-            ChatBridgeThreadKey.of("SLACK", "1797421248.600609") shouldBe ChatBridgeThreadKey.slackMessage("D1/1797421248.600609")
+        "a per-message key is the key of a thread with that part, so that the title stays the default and the usual naming applies" {
+            ChatBridgeThreadKey.ofMessage("SLACK", "D1/1797421248.600609")!!.hasThread shouldBe true
+            ChatBridgeThreadKey.of("SLACK", "1797421248.600609") shouldBe ChatBridgeThreadKey.ofMessage("SLACK", "D1/1797421248.600609")
         }
 
-        "a message id without a well-formed timestamp gives no key: empty, text, too short, too long, a path" {
-            listOf(null, "", "x", "1797421248", "1797421248.60060", "17974212480.600609", "1797421248.6006090", "a/b/..", "D1/", "D1/abc", "D1/1797421248,600609", " 1797421248.600609", "D1/1797421248.600609 ", "D1/1797421248.600609\n")
-                .forEach { ChatBridgeThreadKey.slackMessage(it) shouldBe null }
+        "a message id whose last part is no valid thread gives no key: absent, empty, blank, whitespace, too long" {
+            listOf(null, "", " ", "D1/", "D1/ ", "D1/a b", " 1797421248.600609", "D1/1797421248.600609 ", "D1/1797421248.600609\n", "D1/${"x".repeat(ChatBridgeThreadKey.MAX_THREAD_LENGTH + 1)}")
+                .forEach { ChatBridgeThreadKey.ofMessage("SLACK", it) shouldBe null }
         }
 
-        "the exact shape of a per-message key is what the candidate lookup matches, and nothing else" {
-            val shape = Regex(ChatBridgeThreadKey.SLACK_MESSAGE_KEY_PATTERN)
-
-            shape.matches("chat-bridge:SLACK:1797421248.600609") shouldBe true
-            listOf("chat-bridge:SLACK", "chat-bridge:SLACK:abc", "chat-bridge:SLACK:1797421248.60060", "chat-bridge:TEAMS:1797421248.600609", "chat-bridge:SLACK:1797421248.600609x", "xchat-bridge:SLACK:1797421248.600609")
-                .forEach { shape.matches(it) shouldBe false }
-            ChatBridgeThreadKey.SLACK_MESSAGE_KEY_PREFIX shouldBe "chat-bridge:SLACK:"
+        "the prefix of the keys of a channel is chat-bridge:<CHANNEL>:" {
+            ChatBridgeThreadKey.channelPrefix("SLACK") shouldBe "chat-bridge:SLACK:"
+            key("SLACK", "1").value.startsWith(ChatBridgeThreadKey.channelPrefix("SLACK")) shouldBe true
         }
 
         "the channel reads as a title: Slack, Teams, Google Chat, and Chat for the unknown one" {

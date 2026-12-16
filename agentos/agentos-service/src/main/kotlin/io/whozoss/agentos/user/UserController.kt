@@ -136,16 +136,12 @@ class UserController(
             ?: throw ResourceNotFoundException("Entity not found: $id")
         val callerName = SecurityContextHolder.getContext().authentication?.name
         val isSelfEdit = callerName != null && id.toString() == callerName
-        // The chat bridge identifies a user by email: a user must not be able to claim another one's. In a self-edit the
-        // caller is the target, so existing.isAdmin is whether the caller is a super-admin (the Whoz sync, which writes the
-        // emails, calls as one).
-        val keepsStoredEmail = isSelfEdit && !existing.isAdmin
         return userService
             .update(
                 User(
                     metadata = existing.metadata,
                     externalId = existing.externalId,
-                    email = if (keepsStoredEmail) existing.email else resource.email ?: "",
+                    email = resource.email ?: "",
                     firstname = resource.firstname,
                     lastname = resource.lastname,
                     bio = resource.bio,

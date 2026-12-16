@@ -15,19 +15,30 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 
-/**
- * What the bridge says of a proactive message. [status] is `QUEUED`, `RETRYING`, `SENT` or `FAILED`; [threadId] is set once it is
- * posted; [code] says why it failed (`NO_INSTALLATION`, `UNKNOWN_USER`, ...) and is only ever logged as a class.
- */
+/** The status values the bridge documents; [UNKNOWN] is anything else or absent, read as "not known yet". */
+enum class ProactiveState {
+    QUEUED,
+    RETRYING,
+    SENT,
+    FAILED,
+    UNKNOWN,
+    ;
+
+    companion object {
+        fun fromWire(value: String?): ProactiveState = entries.firstOrNull { it.name == value } ?: UNKNOWN
+    }
+}
+
+/** What the bridge says of a proactive message: its [status], its [threadId] once posted, and a failure [code] (logged as a class only). */
 data class ProactiveStatus(
-    val status: String?,
+    val status: ProactiveState,
     val threadId: String?,
     val code: String? = null,
 )
 
 /** What a request to the proactive API came to. Never an exception: a failure is a [Rejected] with the class of its status. */
 sealed interface ProactiveResult {
-    /** `202` on a send, `200` on a status. [status] is the first recipient's, null on a send. */
+    /** `202` on a send, `200` on a status ([status] is the first recipient's). */
     data class Accepted(
         val status: ProactiveStatus? = null,
     ) : ProactiveResult
@@ -44,16 +55,14 @@ sealed interface ProactiveResult {
     ) : ProactiveResult
 }
 
-/**
- * Posts a message to a user on the initiative of AgentOS, and asks what became of it (the proactive API of the bridge). Never
- * throws.
- */
+/** The proactive API of the bridge: posts a message on our initiative and asks what became of it. Never throws. */
 interface ChatBridgeMessageClient {
-    /** `POST <bridge>/product/messages`; the [messageId] is OUR idempotency key. */
+    /** `POST <bridge>/product/messages`; [messageId] is OUR idempotency key, [channel] the channel of the event. */
     fun send(
         messageId: String,
         tenantId: String,
         email: String,
+        channel: String,
         answerId: String,
         markdown: String,
     ): ProactiveResult
@@ -62,10 +71,7 @@ interface ChatBridgeMessageClient {
     fun status(messageId: String): ProactiveResult
 }
 
-/**
- * Signs each body like the answers ([ChatBridgeSignature]); same timeouts, no redirects, and the same discipline in the logs: a
- * status class or an exception class only, never the body, an email, a tenant id, a thread id or an URL.
- */
+/** Signs each body like the answers; logs a status or exception class only, never a body, email, tenant id, thread id or URL. */
 @Component
 @ConditionalOnProperty(prefix = "agentos.chat-bridge", name = ["enabled"], havingValue = "true")
 class HttpChatBridgeMessageClient(
@@ -80,10 +86,7 @@ class HttpChatBridgeMessageClient(
             .followRedirects(HttpClient.Redirect.NEVER)
             .build()
 
-    /**
-     * A status is asked while a lock is held or an event waits, so it gets a short timeout of its own: at most [STATUS_CONNECT_TIMEOUT_MS]
-     * to connect plus [STATUS_REQUEST_TIMEOUT_MS] to answer, never more than the timeout of an answer.
-     */
+    /** A status is asked while a lock is held or an event waits: short timeouts of its own, never above the answer timeout. */
     private val statusClient: HttpClient =
         HttpClient
             .newBuilder()
@@ -95,6 +98,7 @@ class HttpChatBridgeMessageClient(
         messageId: String,
         tenantId: String,
         email: String,
+        channel: String,
         answerId: String,
         markdown: String,
     ): ProactiveResult {
@@ -103,7 +107,7 @@ class HttpChatBridgeMessageClient(
                 "messageId" to messageId,
                 "tenant" to tenantId,
                 "to" to listOf(mapOf("email" to email)),
-                "channels" to listOf("SLACK"),
+                "channels" to listOf(channel),
                 "answers" to listOf(mapOf("answerId" to answerId, "markdown" to markdown)),
             )
         return call(properties.messagesUrl, body, httpClient, properties.answerTimeoutMs) { status, _ ->
@@ -132,7 +136,7 @@ class HttpChatBridgeMessageClient(
     private fun readStatus(bytes: ByteArray): ProactiveStatus? =
         runCatching { objectMapper.readValue(bytes, StatusBody::class.java).recipients?.firstOrNull() }
             .getOrNull()
-            ?.let { ProactiveStatus(it.status, it.threadId, it.code) }
+            ?.let { ProactiveStatus(ProactiveState.fromWire(it.status), it.threadId, it.code) }
 
     private fun call(
         url: String,
@@ -178,7 +182,7 @@ class HttpChatBridgeMessageClient(
     )
 
     companion object : KLogging() {
-        /** At most this to connect and this to answer for a status: 2 s a call at the most. Not a setting. */
+        /** A status call takes 2 s at the most. Not a setting. */
         const val STATUS_CONNECT_TIMEOUT_MS = 1_000L
         const val STATUS_REQUEST_TIMEOUT_MS = 1_000L
     }

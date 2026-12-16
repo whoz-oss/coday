@@ -65,13 +65,12 @@ class InMemoryCaseRepository : CaseRepository {
         namespaceId: UUID,
         creatorId: UUID,
         keyPrefix: String,
-        keyPattern: String,
         limit: Int,
     ): List<Case> =
         delegate
             .findByParent(namespaceId)
             .filter {
-                it.externalThreadId?.startsWith(keyPrefix) == true && Regex(keyPattern).matches(it.externalThreadId.orEmpty()) &&
+                it.externalThreadId?.startsWith(keyPrefix) == true &&
                     it.externalReplyThreadId == null &&
                     it.metadata.createdBy == creatorId.toString() && !it.metadata.removed
             }.sortedByDescending { it.metadata.created }

@@ -18,7 +18,7 @@ import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRuntime
 import io.whozoss.agentos.caseFlow.CaseService
-import io.whozoss.agentos.caseFlow.ChannelSendResult
+import io.whozoss.agentos.caseFlow.ChatBridgeSendResult
 import io.whozoss.agentos.caseFlow.TurnGuard
 import io.whozoss.agentos.exception.ConflictException
 import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
@@ -88,7 +88,6 @@ class ChatBridgeEventProcessorUnitSpec :
         val bob = User(metadata = EntityMetadata(id = UUID.randomUUID()), externalId = "bob-ext", email = "bob@acme.com", firstname = "Bob", lastname = "Roe")
         val linkTemplate = "https://astra.example.com/agentos/home?ns={namespaceId}&case={caseId}"
 
-        /** What an agent turn adds after the user message: its final message, then the end of its turn. */
         fun agentTurn(
             caseId: UUID,
             answer: String,
@@ -127,13 +126,11 @@ class ChatBridgeEventProcessorUnitSpec :
 
         /** Records what would have been posted to the bridge. */
         class RecordingClient(
-            /** Every call to the bridge, of every client, in order: what the ordering tests read. */
             val calls: CopyOnWriteArrayList<String> = CopyOnWriteArrayList(),
         ) : ChatBridgeAnswerClient {
             val posted = CopyOnWriteArrayList<AnswerCallback>()
             var failure: Throwable? = null
 
-            /** How many of the next callbacks are refused before one is taken; a callback refused is still recorded. */
             var refusals = 0
 
             override fun post(callback: AnswerCallback) {
@@ -155,11 +152,11 @@ class ChatBridgeEventProcessorUnitSpec :
             fun markdownOf(index: Int = 0): String = posted[index].answers.single().markdown
         }
 
-        /** A call to the proactive API: what was sent. */
         class ProactiveCall(
             val messageId: String,
             val tenantId: String,
             val email: String,
+            val channel: String,
             val answerId: String,
             val markdown: String,
         )
@@ -174,7 +171,7 @@ class ChatBridgeEventProcessorUnitSpec :
             val sends = CopyOnWriteArrayList<ProactiveCall>()
             val statusAsked = CopyOnWriteArrayList<String>()
             var sendResults: List<ProactiveResult> = listOf(ProactiveResult.Accepted())
-            var statusOf: (String) -> ProactiveResult = { ProactiveResult.Accepted(ProactiveStatus("QUEUED", null)) }
+            var statusOf: (String) -> ProactiveResult = { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.QUEUED, null)) }
             var sendThrows: Throwable? = null
             var statusThrows: Throwable? = null
 
@@ -182,10 +179,11 @@ class ChatBridgeEventProcessorUnitSpec :
                 messageId: String,
                 tenantId: String,
                 email: String,
+                channel: String,
                 answerId: String,
                 markdown: String,
             ): ProactiveResult {
-                sends += ProactiveCall(messageId, tenantId, email, answerId, markdown)
+                sends += ProactiveCall(messageId, tenantId, email, channel, answerId, markdown)
                 calls += "send"
                 sendThrows?.let { throw it }
                 return sendResults[minOf(sends.size - 1, sendResults.size - 1)]
@@ -199,7 +197,6 @@ class ChatBridgeEventProcessorUnitSpec :
             }
         }
 
-        /** One call of the processor to `sendChannelMessage`. */
         class SentCall(
             val caseId: UUID,
             val actor: Actor,
@@ -208,7 +205,6 @@ class ChatBridgeEventProcessorUnitSpec :
             val sessionContext: Map<String, Any?>?,
         )
 
-        /** What survives a restart. */
         class Database {
             val cases = ConcurrentHashMap<UUID, Case>()
             val order = CopyOnWriteArrayList<UUID>()
@@ -240,7 +236,6 @@ class ChatBridgeEventProcessorUnitSpec :
             val meters = io.micrometer.core.instrument.simple.SimpleMeterRegistry()
             private val turns = AtomicInteger()
 
-            /** How many times the counter [name] with the tag [tag] was incremented. */
             fun counted(
                 name: String,
                 tag: String,
@@ -262,28 +257,22 @@ class ChatBridgeEventProcessorUnitSpec :
             /** The live runtime of a case, null when it already ended and was evicted. */
             var runtime: CaseRuntime? = null
 
-            /** The status the case has once the turn is over; null: the case cannot be found any more. */
             var persistedStatus: CaseStatus? = CaseStatus.IDLE
             var costPaused = false
 
-            /** The text of the reply of the n-th turn (from 0). */
             var reply: (Int) -> String = { "You have 3 missions." }
 
-            /** What a turn adds after the user message, when it is not simply the reply. */
             var after: ((caseId: UUID, turn: Int) -> List<CaseEvent>)? = null
 
-            /** What the user message is stored as: a message, or an answer when the case waits for one. */
             var userEvent: (caseId: UUID, eventId: UUID, text: String, actor: Actor) -> CaseEvent = { caseId, eventId, text, actor ->
                 MessageEvent(metadata = EntityMetadata(id = eventId), namespaceId = namespaceId, caseId = caseId, actor = actor, content = listOf(MessageContent.Text(text)))
             }
 
-            /** Forces the answer of the service for a case, instead of storing a turn. */
-            var sendOverride: ((UUID) -> ChannelSendResult?)? = null
+            var sendOverride: ((UUID) -> ChatBridgeSendResult?)? = null
 
-            /** Runs inside `sendChannelMessage`, before it answers: a message that lands meanwhile, or a failure after the launch. */
+            /** Runs inside `sendChatBridgeMessage`, before it answers: a message that lands meanwhile, or a failure after the launch. */
             var duringSend: ((UUID) -> Unit)? = null
 
-            /** Runs inside `create`, after the case exists: a place to force other threads to overlap. */
             var duringCreate: (() -> Unit)? = null
 
             private fun lastLog(): List<CaseEvent> = database.order.lastOrNull()?.let { database.log[it] }.orEmpty()
@@ -360,16 +349,14 @@ class ChatBridgeEventProcessorUnitSpec :
                                 !it.metadata.removed && (creator to it.id) in database.grants
                         }
                     }
-                    every { findReplyCandidates(any(), any(), any(), any(), any()) } answers {
+                    every { findReplyCandidates(any(), any(), any(), any()) } answers {
                         val (ns, creator, prefix) = Triple(firstArg<UUID>(), secondArg<UUID>().toString(), thirdArg<String>())
-                        val shape = Regex(arg<String>(3))
                         database.order.reversed().map { database.cases.getValue(it) }.filter {
-                            it.namespaceId == ns && it.externalThreadId?.startsWith(prefix) == true && shape.matches(it.externalThreadId.orEmpty()) &&
+                            it.namespaceId == ns && it.externalThreadId?.startsWith(prefix) == true &&
                                 it.externalReplyThreadId == null && it.metadata.createdBy == creator && !it.metadata.removed && (creator to it.id) in database.grants
-                        }.take(arg<Int>(4))
+                        }.take(arg<Int>(3))
                     }
                     every { setExternalReplyThreadId(any(), any()) } answers {
-                        // A narrow write: this property only, on what is stored.
                         database.cases[firstArg()]?.let { database.cases[it.id] = it.copy(externalReplyThreadId = secondArg()) }
                     }
                     every { delete(any()) } answers {
@@ -383,7 +370,7 @@ class ChatBridgeEventProcessorUnitSpec :
                         setStatus(firstArg(), CaseStatus.IDLE)
                         database.cases.getValue(firstArg())
                     }
-                    every { sendChannelMessage(any(), any(), any(), any(), any()) } answers {
+                    every { sendChatBridgeMessage(any(), any(), any(), any(), any()) } answers {
                         val caseId = firstArg<UUID>()
                         val actor = secondArg<Actor>()
                         val content = thirdArg<List<MessageContent>>()
@@ -398,7 +385,7 @@ class ChatBridgeEventProcessorUnitSpec :
                             events += userEvent(caseId, eventId, text, actor)
                             events += after?.invoke(caseId, n) ?: agentTurn(caseId, reply(n))
                             setStatus(caseId, persistedStatus ?: CaseStatus.IDLE)
-                            ChannelSendResult.Accepted(eventId)
+                            ChatBridgeSendResult.Accepted(eventId)
                         }
                     }
                     every { findActiveRuntime(any()) } answers { runtime }
@@ -1345,7 +1332,6 @@ class ChatBridgeEventProcessorUnitSpec :
                 Thread.sleep(200)
                 inCreate.decrementAndGet()
             }
-            // Threads are told apart by their thread id, so that each one is a conversation of its own.
             val threads =
                 (1..threadCount).map { n ->
                     Thread {
@@ -1391,7 +1377,7 @@ class ChatBridgeEventProcessorUnitSpec :
             runTest {
                 val f = Fixture(properties = Fixture().properties.copy(caseLinkTemplate = linkTemplate))
                 f.processor.process(event(eventId = "e1"))
-                f.sendOverride = { ChannelSendResult.Busy }
+                f.sendOverride = { ChatBridgeSendResult.Busy }
 
                 f.processor.process(event(eventId = "e2"))
 
@@ -1420,7 +1406,7 @@ class ChatBridgeEventProcessorUnitSpec :
             runTest {
                 val f = Fixture(properties = Fixture().properties.copy(caseLinkTemplate = linkTemplate))
                 f.processor.process(event(eventId = "e1"))
-                f.sendOverride = { ChannelSendResult.Stuck }
+                f.sendOverride = { ChatBridgeSendResult.Stuck }
 
                 f.processor.process(event(eventId = "e2"))
 
@@ -1433,7 +1419,7 @@ class ChatBridgeEventProcessorUnitSpec :
             runTest {
                 val f = Fixture(properties = Fixture().properties.copy(caseLinkTemplate = linkTemplate))
                 f.processor.process(event(eventId = "e1"))
-                f.sendOverride = { ChannelSendResult.Refused("workspace removed") }
+                f.sendOverride = { ChatBridgeSendResult.Refused("workspace removed") }
 
                 f.processor.process(event(eventId = "e2"))
 
@@ -1446,11 +1432,11 @@ class ChatBridgeEventProcessorUnitSpec :
         "a case that waits for a confirmation, a choice or another user posts the AGENT's wording prefixed with its name, then the unprefixed invitation" {
             runTest {
                 listOf(
-                    ChannelSendResult.Blocked(TurnGuard.Reason.CONFIRMATION, "Delete report.md?", "Reporter") to "[Reporter] Delete report.md?",
-                    ChannelSendResult.Blocked(TurnGuard.Reason.CHOICE, "Pick one\n\n- A\n- B", "Planner") to "[Planner] Pick one\n\n- A\n- B",
-                    ChannelSendResult.Blocked(TurnGuard.Reason.OTHER_USER, "Which room?", "Booker") to "[Booker] Which room?",
+                    ChatBridgeSendResult.Blocked(TurnGuard.Reason.CONFIRMATION, "Delete report.md?", "Reporter") to "[Reporter] Delete report.md?",
+                    ChatBridgeSendResult.Blocked(TurnGuard.Reason.CHOICE, "Pick one\n\n- A\n- B", "Planner") to "[Planner] Pick one\n\n- A\n- B",
+                    ChatBridgeSendResult.Blocked(TurnGuard.Reason.OTHER_USER, "Which room?", "Booker") to "[Booker] Which room?",
                     // No known author: the wording is posted as the agent wrote it, with no empty brackets.
-                    ChannelSendResult.Blocked(TurnGuard.Reason.CHOICE, "Pick one", null) to "Pick one",
+                    ChatBridgeSendResult.Blocked(TurnGuard.Reason.CHOICE, "Pick one", null) to "Pick one",
                 ).forEach { (result, wording) ->
                     val f = Fixture(properties = Fixture().properties.copy(caseLinkTemplate = linkTemplate))
                     f.processor.process(event(eventId = "e1"))
@@ -1468,8 +1454,8 @@ class ChatBridgeEventProcessorUnitSpec :
         "AgentOS's own words around a blocked question are never prefixed: no wording is the fallback sentence, an authorization is system text" {
             runTest {
                 listOf(
-                    ChannelSendResult.Blocked(TurnGuard.Reason.CONFIRMATION, null, "Reporter") to "${texts.confirmationFallback}\n\n${texts.continueOnWeb}",
-                    ChannelSendResult.Blocked(TurnGuard.Reason.OAUTH, null, "Reporter") to texts.authorizationFallback,
+                    ChatBridgeSendResult.Blocked(TurnGuard.Reason.CONFIRMATION, null, "Reporter") to "${texts.confirmationFallback}\n\n${texts.continueOnWeb}",
+                    ChatBridgeSendResult.Blocked(TurnGuard.Reason.OAUTH, null, "Reporter") to texts.authorizationFallback,
                 ).forEach { (result, expected) ->
                     val f = Fixture()
                     f.processor.process(event(eventId = "e1"))
@@ -1574,7 +1560,7 @@ class ChatBridgeEventProcessorUnitSpec :
 
         "a new case whose message did not get in is deleted, and the answer neither points to it nor links it, with a link configured" {
             runTest {
-                listOf<ChannelSendResult>(ChannelSendResult.Refused("workspace removed"), ChannelSendResult.Stuck, ChannelSendResult.Blocked(TurnGuard.Reason.CHOICE, "Pick"))
+                listOf<ChatBridgeSendResult>(ChatBridgeSendResult.Refused("workspace removed"), ChatBridgeSendResult.Stuck, ChatBridgeSendResult.Blocked(TurnGuard.Reason.CHOICE, "Pick"))
                     .forEach { result ->
                         val f = Fixture(properties = Fixture().properties.copy(caseLinkTemplate = linkTemplate))
                         f.sendOverride = { result }
@@ -1620,7 +1606,7 @@ class ChatBridgeEventProcessorUnitSpec :
                 val f = Fixture(properties = Fixture().properties.copy(caseLinkTemplate = linkTemplate))
                 f.sendOverride = { caseId ->
                     f.database.log.getOrPut(caseId) { CopyOnWriteArrayList() } += webMessage(caseId, "typed on the web just now")
-                    ChannelSendResult.Busy
+                    ChatBridgeSendResult.Busy
                 }
 
                 f.processor.process(event())
@@ -1654,7 +1640,7 @@ class ChatBridgeEventProcessorUnitSpec :
                 f.sendOverride = { caseId ->
                     f.database.log.getOrPut(caseId) { CopyOnWriteArrayList() } +=
                         AgentSelectedEvent(namespaceId = namespaceId, caseId = caseId, agentId = UUID.randomUUID(), agentName = "Astra")
-                    ChannelSendResult.Refused("whatever")
+                    ChatBridgeSendResult.Refused("whatever")
                 }
 
                 f.processor.process(event())
@@ -1666,7 +1652,7 @@ class ChatBridgeEventProcessorUnitSpec :
         "a new case whose content cannot be read is kept rather than deleted blind" {
             runTest {
                 val f = Fixture()
-                f.sendOverride = { ChannelSendResult.Refused("x") }
+                f.sendOverride = { ChatBridgeSendResult.Refused("x") }
                 every { f.caseEventService.findByParent(any()) } throws RuntimeException("event store down")
 
                 f.processor.process(event())
@@ -1679,7 +1665,7 @@ class ChatBridgeEventProcessorUnitSpec :
             runTest {
                 val f = Fixture()
                 f.runtime = f.runtimeWith(MutableStateFlow(CaseStatus.IDLE))
-                f.sendOverride = { ChannelSendResult.Refused("x") }
+                f.sendOverride = { ChatBridgeSendResult.Refused("x") }
 
                 f.processor.process(event())
 
@@ -1696,7 +1682,7 @@ class ChatBridgeEventProcessorUnitSpec :
             runTest {
                 val f = Fixture(properties = Fixture().properties.copy(caseLinkTemplate = linkTemplate))
                 f.processor.process(event(eventId = "e1"))
-                f.sendOverride = { ChannelSendResult.Stuck }
+                f.sendOverride = { ChatBridgeSendResult.Stuck }
 
                 f.processor.process(event(eventId = "e2"))
 
@@ -1711,7 +1697,7 @@ class ChatBridgeEventProcessorUnitSpec :
             runTest {
                 val f = Fixture()
                 f.processor.process(event(eventId = "e1"))
-                f.sendOverride = { ChannelSendResult.Stuck }
+                f.sendOverride = { ChatBridgeSendResult.Stuck }
 
                 f.processor.process(event(eventId = "e2"))
 
@@ -1873,14 +1859,14 @@ class ChatBridgeEventProcessorUnitSpec :
         }
 
         // =====================================================================================================
-        // Slack: one conversation per message (interim, behind slack-conversation-per-message)
+        // One conversation per message (interim, behind conversation-per-message-channels)
         // =====================================================================================================
 
         val ts1 = "1797421248.600609"
         val ts2 = "1797421300.100200"
         val ts3 = "1797421400.300400"
 
-        fun slackOn() = Fixture(properties = Fixture().properties.copy(slackConversationPerMessage = true))
+        fun slackOn() = Fixture(properties = Fixture().properties.copy(conversationPerMessageChannels = listOf("SLACK")))
 
         fun top(
             eventId: String,
@@ -1933,9 +1919,9 @@ class ChatBridgeEventProcessorUnitSpec :
             }
         }
 
-        "FLAG ON: the markdown posted proactively is exactly what the callback would have carried, the Phase 2 prefix and the link included" {
+        "FLAG ON: the markdown posted proactively is exactly what the callback would have carried, the agent prefix and the link included" {
             runTest {
-                val on = Fixture().properties.copy(slackConversationPerMessage = true, caseLinkTemplate = linkTemplate)
+                val on = Fixture().properties.copy(conversationPerMessageChannels = listOf("SLACK"), caseLinkTemplate = linkTemplate)
                 val f = Fixture(properties = on)
                 f.runtime = f.runtimeWith(MutableStateFlow(CaseStatus.RUNNING))
 
@@ -1946,7 +1932,7 @@ class ChatBridgeEventProcessorUnitSpec :
             }
         }
 
-        "FLAG ON: Teams, Google Chat and an unknown channel keep the Phase 1 path with the normal callback, in the same run as Slack" {
+        "FLAG ON: Teams, Google Chat and an unknown channel keep the channel conversation with the normal callback, in the same run as Slack" {
             runTest {
                 val f = slackOn()
 
@@ -1974,11 +1960,62 @@ class ChatBridgeEventProcessorUnitSpec :
             }
         }
 
+        "a channel that is not listed keeps the channel case even with a valid message id and no thread id, while a listed one does not" {
+            runTest {
+                val f = Fixture(properties = Fixture().properties.copy(conversationPerMessageChannels = listOf("TEAMS")))
+
+                f.processor.process(top("s1", ts1))
+                f.processor.process(top("t1", ts2, channel = "TEAMS"))
+
+                f.created.map { it.externalThreadId } shouldContainExactly listOf("chat-bridge:SLACK", "chat-bridge:TEAMS:$ts2")
+                f.messages.sends.size shouldBe 1
+            }
+        }
+
+        "an empty list of channels disables the feature, a blank entry lists nothing" {
+            runTest {
+                listOf(emptyList(), listOf(" ", "")).forEach { channels ->
+                    val f = Fixture(properties = Fixture().properties.copy(conversationPerMessageChannels = channels))
+
+                    f.processor.process(top("e1", ts1))
+
+                    f.created.map { it.externalThreadId } shouldContainExactly listOf("chat-bridge:SLACK")
+                    f.messages.sends shouldBe emptyList()
+                }
+            }
+        }
+
+        "two listed channels both get one case per message, with the key chat-bridge:<CHANNEL>:<part> and their own channel sent to the bridge" {
+            runTest {
+                val f = Fixture(properties = Fixture().properties.copy(conversationPerMessageChannels = listOf("SLACK", "TEAMS")))
+
+                f.processor.process(top("s1", ts1))
+                f.processor.process(top("t1", ts2, channel = "TEAMS"))
+
+                f.created.map { it.externalThreadId } shouldContainExactly listOf("chat-bridge:SLACK:$ts1", "chat-bridge:TEAMS:$ts2")
+                f.messages.sends.map { it.channel } shouldContainExactly listOf("SLACK", "TEAMS")
+            }
+        }
+
+        "a message id whose last part is blank or has whitespace falls back to the channel case and is counted" {
+            runTest {
+                val f = slackOn()
+
+                listOf("D1/", "D1/ ", "D1/a b", "D1/\t").forEachIndexed { i, messageId ->
+                    f.processor.process(event(eventId = "w$i", channel = "SLACK", messageId = messageId))
+                }
+
+                f.created.map { it.externalThreadId } shouldContainExactly listOf("chat-bridge:SLACK")
+                f.messages.sends shouldBe emptyList()
+                f.counted("agentos.chatbridge.thread.resolution", "kind", "fallback") shouldBe 4
+            }
+        }
+
         "FLAG ON: a top-level message with no usable message id falls back to the channel case, answers by callback, and is counted" {
             runTest {
                 val f = slackOn()
 
-                listOf(null, "", "x", "D1/abc", "D1/1797421248.60060").forEachIndexed { i, messageId ->
+                listOf(null, "", " ", "D1/", "D1/a b").forEachIndexed { i, messageId ->
                     f.processor.process(event(eventId = "e$i", channel = "SLACK", messageId = messageId))
                 }
 
@@ -2011,7 +2048,7 @@ class ChatBridgeEventProcessorUnitSpec :
         "FLAG ON, thread reply under the BOT's message: once the thread id was learned after the answer, the reply continues the case, counted reply" {
             runTest {
                 val f = slackOn()
-                f.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159")) }
+                f.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159")) }
                 f.processor.process(top("e1", ts1))
                 val case = f.created.single()
                 f.database.cases.getValue(case.id).externalReplyThreadId shouldBe "chat-bridge:SLACK:1797426563.881159"
@@ -2031,7 +2068,7 @@ class ChatBridgeEventProcessorUnitSpec :
                 var asked = 0
                 f.messages.statusOf = {
                     asked++
-                    if (asked < 3) ProactiveResult.Accepted(ProactiveStatus("QUEUED", null)) else ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159"))
+                    if (asked < 3) ProactiveResult.Accepted(ProactiveStatus(ProactiveState.QUEUED, null)) else ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159"))
                 }
 
                 f.processor.process(top("e1", ts1))
@@ -2043,7 +2080,7 @@ class ChatBridgeEventProcessorUnitSpec :
 
         "FLAG ON, a message still QUEUED or RETRYING after five polls is pending: the bridge will deliver it, so the event is closed EMPTY, the key stays unset, and it is counted" {
             runTest {
-                listOf("QUEUED", "RETRYING").forEach { state ->
+                listOf(ProactiveState.QUEUED, ProactiveState.RETRYING).forEach { state ->
                     val f = slackOn()
                     f.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus(state, null)) }
 
@@ -2058,13 +2095,27 @@ class ChatBridgeEventProcessorUnitSpec :
             }
         }
 
+        "FLAG ON, a message whose status is UNKNOWN is treated like QUEUED: polled five times, then closed EMPTY and counted pending" {
+            runTest {
+                val f = slackOn()
+                f.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.UNKNOWN, null)) }
+
+                f.processor.process(top("e1", ts1))
+
+                f.messages.statusAsked.size shouldBe 5
+                f.database.cases.getValue(f.created.single().id).externalReplyThreadId shouldBe null
+                f.client.posted.single().answers shouldBe emptyList()
+                f.counted("agentos.chatbridge.proactive", "result", "pending") shouldBe 1
+            }
+        }
+
         "FLAG ON, a message that is still QUEUED when polled, and SENT at the third poll: the thread is STORED, then the event is closed empty, nothing counted pending" {
             runTest {
                 val f = slackOn()
                 var asked = 0
                 f.messages.statusOf = {
                     asked++
-                    if (asked < 3) ProactiveResult.Accepted(ProactiveStatus("QUEUED", null)) else ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159"))
+                    if (asked < 3) ProactiveResult.Accepted(ProactiveStatus(ProactiveState.QUEUED, null)) else ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159"))
                 }
 
                 f.processor.process(top("e1", ts1))
@@ -2080,7 +2131,7 @@ class ChatBridgeEventProcessorUnitSpec :
             runTest {
                 listOf("NO_INSTALLATION", "UNKNOWN_USER", "NOT_REACHABLE", "MISSING_SCOPE", null).forEach { code ->
                     val f = slackOn()
-                    f.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus("FAILED", null, code)) }
+                    f.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.FAILED, null, code)) }
 
                     f.processor.process(top("e1", ts1))
 
@@ -2100,7 +2151,7 @@ class ChatBridgeEventProcessorUnitSpec :
             runTest {
                 val failed = slackOn()
                 failed.messages.sendResults = listOf(ProactiveResult.Conflict)
-                failed.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus("FAILED", null, "NO_INSTALLATION")) }
+                failed.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.FAILED, null, "NO_INSTALLATION")) }
                 failed.processor.process(top("e1", ts1))
                 failed.client.posted.single().answers.single().markdown shouldBe "[Astra] You have 3 missions."
                 failed.counted("agentos.chatbridge.proactive", "result", "conflict") shouldBe 1
@@ -2108,7 +2159,7 @@ class ChatBridgeEventProcessorUnitSpec :
 
                 val sent = slackOn()
                 sent.messages.sendResults = listOf(ProactiveResult.Conflict)
-                sent.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159")) }
+                sent.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159")) }
                 sent.processor.process(top("e1", ts1))
                 sent.client.posted.single().answers shouldBe emptyList()
                 sent.database.cases.getValue(sent.created.single().id).externalReplyThreadId shouldBe "chat-bridge:SLACK:1797426563.881159"
@@ -2124,12 +2175,12 @@ class ChatBridgeEventProcessorUnitSpec :
         "FLAG ON, the status is polled BEFORE the event is closed, and a FAILED one is answered with no empty close at all: the call log says so" {
             runTest {
                 val sent = slackOn()
-                sent.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159")) }
+                sent.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159")) }
                 sent.processor.process(top("e1", ts1))
                 sent.client.calls.toList() shouldContainExactly listOf("send", "status", "close")
 
                 val failed = slackOn()
-                failed.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus("FAILED", null, "NO_INSTALLATION")) }
+                failed.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.FAILED, null, "NO_INSTALLATION")) }
                 failed.processor.process(top("e1", ts1))
                 failed.client.calls.toList() shouldContainExactly listOf("send", "status", "answer")
 
@@ -2142,9 +2193,9 @@ class ChatBridgeEventProcessorUnitSpec :
         "FLAG ON, the event is closed exactly once per attempt, empty or full, whatever the status says" {
             runTest {
                 listOf<(String) -> ProactiveResult>(
-                    { ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159")) },
-                    { ProactiveResult.Accepted(ProactiveStatus("FAILED", null, "X")) },
-                    { ProactiveResult.Accepted(ProactiveStatus("QUEUED", null)) },
+                    { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159")) },
+                    { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.FAILED, null, "X")) },
+                    { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.QUEUED, null)) },
                     { ProactiveResult.Unknown },
                     { throw IllegalStateException("boom") },
                 ).forEach { status ->
@@ -2188,8 +2239,8 @@ class ChatBridgeEventProcessorUnitSpec :
                 f.messages.statusAsked.clear()
                 f.messages.statusOf = { id ->
                     when (id) {
-                        "agentos-case-${older.id}" -> ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159"))
-                        else -> ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426599.000001"))
+                        "agentos-case-${older.id}" -> ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159"))
+                        else -> ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426599.000001"))
                     }
                 }
 
@@ -2211,9 +2262,9 @@ class ChatBridgeEventProcessorUnitSpec :
                 val target = f.created[2]
                 f.messages.statusOf = { id ->
                     if (id == "agentos-case-${target.id}") {
-                        ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159"))
+                        ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159"))
                     } else {
-                        ProactiveResult.Accepted(ProactiveStatus("SENT", "1797400000.000000"))
+                        ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797400000.000000"))
                     }
                 }
 
@@ -2232,9 +2283,9 @@ class ChatBridgeEventProcessorUnitSpec :
                 val oldest = f.created.first()
                 f.messages.statusOf = { id ->
                     if (id == "agentos-case-${oldest.id}") {
-                        ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159"))
+                        ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159"))
                     } else {
-                        ProactiveResult.Accepted(ProactiveStatus("SENT", "1797400000.000000"))
+                        ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797400000.000000"))
                     }
                 }
 
@@ -2252,10 +2303,11 @@ class ChatBridgeEventProcessorUnitSpec :
             runTest {
                 listOf<(String) -> ProactiveResult>(
                     { ProactiveResult.Unknown },
-                    { ProactiveResult.Accepted(ProactiveStatus("FAILED", "1797426563.881159")) },
-                    { ProactiveResult.Accepted(ProactiveStatus("QUEUED", "1797426563.881159")) },
-                    { ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881160")) },
-                    { ProactiveResult.Accepted(ProactiveStatus("SENT", null)) },
+                    { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.FAILED, "1797426563.881159")) },
+                    { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.QUEUED, "1797426563.881159")) },
+                    { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.UNKNOWN, "1797426563.881159")) },
+                    { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881160")) },
+                    { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, null)) },
                     { ProactiveResult.Rejected("status=500") },
                     { throw IllegalStateException("boom") },
                 ).forEach { status ->
@@ -2287,10 +2339,23 @@ class ChatBridgeEventProcessorUnitSpec :
             }
         }
 
+        "FLAG ON, a lazy search whose candidates cannot be read fails open: a new case keyed by the thread, no exception, nothing posted as a failure" {
+            runTest {
+                val f = slackOn()
+                every { f.caseService.findReplyCandidates(any(), any(), any(), any()) } throws IllegalStateException("neo4j down")
+
+                f.processor.process(reply("r1", "1797426563.881159"))
+
+                f.created.single().externalThreadId shouldBe "chat-bridge:SLACK:1797426563.881159"
+                f.messages.statusAsked shouldBe emptyList()
+                f.client.posted.last().answers.size shouldBe 1
+            }
+        }
+
         "FLAG ON, a case that already knows its bot message is not asked about again by the lazy step" {
             runTest {
                 val f = slackOn()
-                f.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159")) }
+                f.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159")) }
                 f.processor.process(top("e1", ts1))
                 f.messages.statusAsked.clear()
 
@@ -2428,7 +2493,7 @@ class ChatBridgeEventProcessorUnitSpec :
         "FLAG ON, a top-level message whose case cannot take it, a new case dropped, answers by callback: there is no case to link a thread to" {
             runTest {
                 val f = slackOn()
-                f.sendOverride = { ChannelSendResult.Refused("workspace removed") }
+                f.sendOverride = { ChatBridgeSendResult.Refused("workspace removed") }
 
                 f.processor.process(top("e1", ts1))
 
@@ -2442,16 +2507,16 @@ class ChatBridgeEventProcessorUnitSpec :
 
         "FLAG ON, the lazy search stops asking when its time budget is spent: the remaining candidates are skipped, a new case is made, and it is counted" {
             runTest {
-                val f = Fixture(properties = Fixture().properties.copy(slackConversationPerMessage = true), lazyBudgetMs = 150)
+                val f = Fixture(properties = Fixture().properties.copy(conversationPerMessageChannels = listOf("SLACK")), lazyBudgetMs = 150)
                 (1..5).forEach { f.processor.process(top("e$it", "17974212${it}0.60060$it")) }
                 f.messages.statusAsked.clear()
                 val target = f.created.first()
                 f.messages.statusOf = { id ->
                     Thread.sleep(100)
                     if (id == "agentos-case-${target.id}") {
-                        ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159"))
+                        ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159"))
                     } else {
-                        ProactiveResult.Accepted(ProactiveStatus("SENT", "1797400000.000000"))
+                        ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797400000.000000"))
                     }
                 }
 
@@ -2474,7 +2539,7 @@ class ChatBridgeEventProcessorUnitSpec :
                 f.messages.statusAsked.clear()
                 f.messages.statusOf = {
                     Thread.sleep(50)
-                    ProactiveResult.Accepted(ProactiveStatus("SENT", "1797426563.881159"))
+                    ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797426563.881159"))
                 }
 
                 f.processor.process(reply("r1", "1797426563.881159"))
@@ -2489,7 +2554,7 @@ class ChatBridgeEventProcessorUnitSpec :
             runTest {
                 val f = slackOn()
                 f.processor.process(top("e1", ts1))
-                f.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus("SENT", "1797400000.000000")) }
+                f.messages.statusOf = { ProactiveResult.Accepted(ProactiveStatus(ProactiveState.SENT, "1797400000.000000")) }
 
                 f.processor.process(reply("r1", "1797426563.881159"))
 
@@ -2507,7 +2572,6 @@ class ChatBridgeEventProcessorUnitSpec :
             (HttpChatBridgeMessageClient.STATUS_CONNECT_TIMEOUT_MS + HttpChatBridgeMessageClient.STATUS_REQUEST_TIMEOUT_MS <= 2_000L) shouldBe true
         }
 
-        // ---- the email of a proactive message ----
 
         "FLAG ON, the proactive message is addressed to the email TRIMMED but not lower-cased: a padded email does not make the POST fail" {
             runTest {
@@ -2520,7 +2584,6 @@ class ChatBridgeEventProcessorUnitSpec :
             }
         }
 
-        // ---- closing the event ----
 
         "FLAG ON, an event whose closing callback was refused is closed once more, the same event id and sequence, and the final failure is counted" {
             runTest {
@@ -2566,7 +2629,6 @@ class ChatBridgeEventProcessorUnitSpec :
             }
         }
 
-        // ---- replay ----
 
         "FLAG ON, the same top-level event again after a restart: the same case, no second user message, and the SAME proactive message id" {
             runTest {
@@ -2711,7 +2773,7 @@ class ChatBridgeEventProcessorUnitSpec :
                 val storedEvent = f.database.log.getValue(firstCase.id).filterIsInstance<MessageEvent>().first { it.actor.role == ActorRole.USER }
                 f.setStatus(firstCase.id, CaseStatus.IDLE)
                 f.database.grants.clear()
-                f.sendOverride = { ChannelSendResult.Duplicate(firstCase.id, storedEvent.id) }
+                f.sendOverride = { ChatBridgeSendResult.Duplicate(firstCase.id, storedEvent.id) }
 
                 f.processor.process(event(eventId = "e2"))
 

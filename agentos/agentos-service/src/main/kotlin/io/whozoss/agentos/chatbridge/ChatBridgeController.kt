@@ -43,8 +43,8 @@ class ChatBridgeController(
         // Before the body is read: a stranger, or a request that declares more than the cap, costs no read at all.
         val early =
             when {
-                !ChatBridgeSignature.tokenMatches(properties.inboundToken, authorization) -> "token"
-                request.contentLengthLong > MAX_BODY_BYTES -> "size"
+                !ChatBridgeSignature.tokenMatches(properties.inboundToken, authorization) -> REJECTED_TOKEN
+                request.contentLengthLong > MAX_BODY_BYTES -> REJECTED_SIZE
                 else -> null
             }
         // A missing body reads as empty and fails the signature: a 401 like any other. The cap also holds for a body that
@@ -53,7 +53,7 @@ class ChatBridgeController(
         val rejection =
             early
                 ?: when {
-                    rawBody.size > MAX_BODY_BYTES -> "size"
+                    rawBody.size > MAX_BODY_BYTES -> REJECTED_SIZE
                     else -> signatureRejection(request.getHeader(properties.signature.timestampHeader), request.getHeader(properties.signature.signatureHeader), rawBody)
                 }
         return when {
@@ -72,7 +72,7 @@ class ChatBridgeController(
         signature: String?,
         rawBody: ByteArray,
     ): String? =
-        "signature".takeUnless {
+        REJECTED_SIGNATURE.takeUnless {
             ChatBridgeSignature.verify(
                 scheme = properties.signature,
                 secret = properties.signingSecret,
@@ -106,5 +106,9 @@ class ChatBridgeController(
     companion object : KLogging() {
         /** Far above any chat event, far below the 4 MB the bridge allows an answer. */
         const val MAX_BODY_BYTES = 1024 * 1024
+
+        private const val REJECTED_TOKEN = "token"
+        private const val REJECTED_SIZE = "size"
+        private const val REJECTED_SIGNATURE = "signature"
     }
 }

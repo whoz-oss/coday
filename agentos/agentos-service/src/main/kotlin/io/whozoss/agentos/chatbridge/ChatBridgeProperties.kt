@@ -16,11 +16,11 @@ data class ChatBridgeProperties(
     val signingSecret: String = "",
     val answerUrl: String = "",
     /**
-     * Interim, Slack only: every top-level message is its own conversation, and a thread reply under the user's message or under the
-     * bot's answer continues it. The first answer is then posted through the proactive API of the bridge, whose URLs are derived from
-     * [answerUrl]: it must end in [ANSWERS_PATH]. See `agentos/docs/chat-bridge.md`.
+     * Interim: the channels (as in `conversation.channel`) whose top-level messages are each their own conversation. Empty: none.
+     * The first answer is then posted through the proactive API, whose URLs are derived from [answerUrl]: it must end in
+     * [ANSWERS_PATH]. See `agentos/docs/chat-bridge.md`.
      */
-    val slackConversationPerMessage: Boolean = false,
+    val conversationPerMessageChannels: List<String> = emptyList(),
     val signature: SignatureScheme = SignatureScheme(),
     /** Names used in the texts of [ChatBridgeTexts]. */
     val productName: String = "Whoz",
@@ -49,8 +49,8 @@ data class ChatBridgeProperties(
                 when {
                     answerUrl.isBlank() -> add("answer-url is not set")
                     !isHttpUrl(answerUrl) -> add("answer-url is not an http(s) URL")
-                    slackConversationPerMessage && !answerUrl.trim().endsWith(ANSWERS_PATH) ->
-                        add("answer-url must end with $ANSWERS_PATH when slack-conversation-per-message is true")
+                    perMessageChannels.isNotEmpty() && !answerUrl.trim().endsWith(ANSWERS_PATH) ->
+                        add("answer-url must end with $ANSWERS_PATH when conversation-per-message-channels is not empty")
                 }
                 if (!signature.version.matches(ALPHANUMERIC)) add("signature.version must be letters or digits")
                 if (signature.algorithm !in SIGNATURE_ALGORITHMS) add("signature.algorithm is not one of ${SIGNATURE_ALGORITHMS.joinToString()}")
@@ -80,11 +80,7 @@ data class ChatBridgeProperties(
             .map { it.isAbsolute && it.scheme.lowercase() in setOf("http", "https") && !it.host.isNullOrBlank() }
             .getOrDefault(false)
 
-    /**
-     * The bridge's signing contract; the defaults are the values of Lumisdata Product API 2.3.0 (`application.yml` repeats
-     * them as env-var fallbacks). [version] is embedded in `v0=` and `v0:`, so it is letters or digits only; [algorithm]
-     * is limited to [SIGNATURE_ALGORITHMS].
-     */
+    /** The bridge's signing contract; defaults are those of Lumisdata Product API 2.3.0. [version] is letters or digits, [algorithm] one of [SIGNATURE_ALGORITHMS]. */
     data class SignatureScheme(
         val version: String = "v0",
         val algorithm: String = "HmacSHA256",
@@ -109,14 +105,19 @@ data class ChatBridgeProperties(
         const val NAMESPACE_EXTERNAL_ID_PLACEHOLDER = "{namespaceExternalId}"
     }
 
-    /** `<bridge>/product/messages`, derived from [answerUrl]; meaningful only when [slackConversationPerMessage]. */
+    /** The configured channels, trimmed and without blanks. */
+    private val perMessageChannels: Set<String> get() = conversationPerMessageChannels.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
+    fun isConversationPerMessage(channel: String): Boolean = channel in perMessageChannels
+
+    /** `<bridge>/product/messages`, derived from [answerUrl]; meaningful only when [conversationPerMessageChannels] is not empty. */
     val messagesUrl: String get() = answerUrl.trim().removeSuffix(ANSWERS_PATH) + MESSAGES_PATH
 
-    /** `<bridge>/product/messages/status`, derived from [answerUrl]; meaningful only when [slackConversationPerMessage]. */
+    /** `<bridge>/product/messages/status`, derived from [answerUrl]; same condition. */
     val messagesStatusUrl: String get() = answerUrl.trim().removeSuffix(ANSWERS_PATH) + MESSAGES_STATUS_PATH
 
     /** Hides the token, the secret and the URLs; the case link template is not printed either. */
     override fun toString(): String =
         "ChatBridgeProperties(enabled=$enabled, productName=$productName, assistantName=$assistantName, " +
-            "slackConversationPerMessage=$slackConversationPerMessage, inboundToken=<hidden>, signingSecret=<hidden>, answerUrl=<hidden>)"
+            "conversationPerMessageChannels=$perMessageChannels, inboundToken=<hidden>, signingSecret=<hidden>, answerUrl=<hidden>)"
 }

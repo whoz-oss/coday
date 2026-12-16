@@ -17,41 +17,52 @@ class ChatBridgePropertiesUnitSpec :
                 answerUrl = "https://bridge.example.com/product/answers",
             )
 
-        // ---- Slack: one conversation per message (interim) ----
+        // ---- one conversation per message (interim) ----
 
-        "the Slack conversation per message is off by default, and never checks the answer url when it is off" {
-            ChatBridgeProperties().slackConversationPerMessage shouldBe false
+        "the conversation per message is off by default, and never checks the answer url when it is off" {
+            ChatBridgeProperties().conversationPerMessageChannels shouldBe emptyList()
             configured.copy(answerUrl = "https://bridge.example.com/anything-else").requireConfigured()
         }
 
-        "with the Slack conversation per message on, an answer url that does not end with /product/answers fails, naming the setting and not its value" {
+        "a channel is per-message only when listed: trimmed, blanks ignored, an empty list lists none" {
+            val on = configured.copy(conversationPerMessageChannels = listOf(" SLACK ", "", "  ", "TEAMS"))
+
+            on.isConversationPerMessage("SLACK") shouldBe true
+            on.isConversationPerMessage("TEAMS") shouldBe true
+            on.isConversationPerMessage("GOOGLE_CHAT") shouldBe false
+            on.isConversationPerMessage("slack") shouldBe false
+            configured.isConversationPerMessage("SLACK") shouldBe false
+            configured.copy(conversationPerMessageChannels = listOf(" ", "")).isConversationPerMessage("") shouldBe false
+        }
+
+        "with a channel listed, an answer url that does not end with /product/answers fails, naming the setting and not its value" {
             listOf(
                 "https://bridge.example.com/product/answers/",
                 "https://bridge.example.com/product/messages",
                 "https://bridge.example.com/answers",
                 "https://secret-host.example.com/x",
             ).forEach { url ->
-                val failure = shouldThrow<IllegalStateException> { configured.copy(slackConversationPerMessage = true, answerUrl = url).requireConfigured() }
+                val failure = shouldThrow<IllegalStateException> { configured.copy(conversationPerMessageChannels = listOf("SLACK"), answerUrl = url).requireConfigured() }
 
                 failure.message shouldContain "answer-url"
-                failure.message shouldContain "slack-conversation-per-message"
+                failure.message shouldContain "conversation-per-message-channels"
                 failure.message shouldNotContain "secret-host"
                 failure.message shouldNotContain url
             }
         }
 
-        "with it on, an answer url that ends with /product/answers starts, and the proactive urls are derived from it" {
-            val on = configured.copy(slackConversationPerMessage = true, answerUrl = "  https://bridge.example.com/base/product/answers ")
+        "with a channel listed, an answer url that ends with /product/answers starts, and the proactive urls are derived from it" {
+            val on = configured.copy(conversationPerMessageChannels = listOf("SLACK"), answerUrl = "  https://bridge.example.com/base/product/answers ")
 
             on.requireConfigured()
             on.messagesUrl shouldBe "https://bridge.example.com/base/product/messages"
             on.messagesStatusUrl shouldBe "https://bridge.example.com/base/product/messages/status"
         }
 
-        "the setting is shown in the log line of the properties, the urls are not" {
-            val line = configured.copy(slackConversationPerMessage = true).toString()
+        "the listed channels are shown in the log line of the properties, the urls are not" {
+            val line = configured.copy(conversationPerMessageChannels = listOf("SLACK", "TEAMS")).toString()
 
-            line shouldContain "slackConversationPerMessage=true"
+            line shouldContain "conversationPerMessageChannels=[SLACK, TEAMS]"
             line shouldNotContain "bridge.example.com"
         }
 

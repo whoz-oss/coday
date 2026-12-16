@@ -29,32 +29,20 @@ class ChatBridgeTexts(
     /** Derived. Not [error]: "Please try again" would start a second case while the first still runs. */
     val stillRunning = "$assistant is still working on your request. You'll find the answer in $assistant on $product."
 
-    /**
-     * Derived. While the case is held at its cost limit every message of the conversation gets this text and adds nothing:
-     * only the web can continue or stop the run. Complete without any link.
-     */
+    /** Derived. Every message of a cost-held conversation gets this text and adds nothing. Complete without any link. */
     val costLimit = "$assistant paused this request: it reached its cost limit. You can continue it in $assistant on $product."
 
     /** Derived. Said when the assistant waits for a confirmation and wrote no text. */
     val confirmationFallback = "$assistant needs your confirmation to continue."
 
-    /**
-     * Derived. Said when the conversation cannot take a message and a retry would be refused again: an ended case that cannot be
-     * reopened, or a case the service refuses (e.g. its workspace is being removed). The only way on is a new conversation.
-     */
+    /** Derived. The conversation cannot take a message and a retry would be refused again: only a new one can go on. */
     val deleteConversation =
         "$assistant can't continue this conversation. Delete it in $assistant on $product, then send a new message to start a new one."
 
-    /**
-     * Derived. Said, alone, when the assistant waits for an authorization: the authorization URL itself (it carries the state
-     * and the PKCE challenge of the flow) is never sent to the chat. Self-contained, and complete without any link.
-     */
+    /** Derived. Said alone when the assistant waits for an authorization: its URL is never sent to the chat. */
     val authorizationFallback = "$assistant needs you to authorize an access to continue. You'll find this conversation in $assistant on $product."
 
-    /**
-     * Derived. Said when a turn of the conversation did not finish (a hard stop) and nothing runs it: unlike [error], it does
-     * not ask to try again, which could never succeed. Complete without any link.
-     */
+    /** Derived. A turn did not finish and nothing runs it: unlike [error], it does not ask to try again. Complete without any link. */
     val stuck = "$assistant's previous request in this conversation did not finish. Open the conversation in $assistant on $product to continue it."
 
     /** [sentence] as it is, then [link] on its own line: a link never changes a sentence. */
@@ -69,8 +57,7 @@ class ChatBridgeTexts(
         link: String?,
     ): String =
         when (outcome) {
-            // The only place a reply is prefixed with its author, and only text an agent wrote: the invitation that follows a
-            // question, like every other text of this class, is AgentOS's own.
+            // Only text an agent wrote is prefixed with its author; AgentOS's own texts never are.
             is Outcome.Answer -> AgentReplyPrefix.apply(outcome.agentName, outcome.markdown)
             is Outcome.Question ->
                 withLink("${outcome.markdown?.let { AgentReplyPrefix.apply(outcome.agentName, it) } ?: confirmationFallback}\n\n$continueOnWeb", link)

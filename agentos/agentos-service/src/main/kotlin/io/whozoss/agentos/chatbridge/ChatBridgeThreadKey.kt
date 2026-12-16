@@ -5,14 +5,10 @@ import java.util.UUID
 /**
  * The persistent identity of a chat conversation, and the id of the message it stores. Pure.
  *
- * **The key format is a persistent contract**: it is stored in `Case.externalThreadId` and compared whole, by equality,
- * never as a prefix. Its meaning must never change once cases carry it.
- * - no thread: `chat-bridge:<CHANNEL>`
- * - with a thread: `chat-bridge:<CHANNEL>:<thread>`
- *
- * `<CHANNEL>` is `conversation.channel` only when it matches [CHANNEL] (letters, digits, underscore: no `:`), else the
- * literal [UNKNOWN_CHANNEL]. The thread is opaque but must be non-blank, at most [MAX_THREAD_LENGTH] characters, without
- * control character or whitespace; an invalid one is [Invalid], never merged into the channel conversation.
+ * **The key format is a persistent contract**: stored in `Case.externalThreadId` and compared whole, by equality. Its meaning must
+ * never change once cases carry it: `chat-bridge:<CHANNEL>` or `chat-bridge:<CHANNEL>:<thread>`. `<CHANNEL>` is
+ * `conversation.channel` when it matches [CHANNEL], else [UNKNOWN_CHANNEL]; an invalid thread is [Invalid], never merged into the
+ * channel conversation.
  */
 object ChatBridgeThreadKey {
     const val PREFIX = "chat-bridge"
@@ -23,7 +19,7 @@ object ChatBridgeThreadKey {
 
     sealed interface Result
 
-    /** [value] is the stored key; [channel] the channel part of it; [hasThread] whether it names a thread. */
+    /** [value] is the stored key, [channel] its channel part. */
     data class Key(
         val value: String,
         val channel: String,
@@ -44,43 +40,31 @@ object ChatBridgeThreadKey {
         }
     }
 
-    /** A Slack message timestamp: ten digits, a dot, six digits. */
-    private val SLACK_TS = Regex("^\\d{10}\\.\\d{6}$")
-
-    /** The part of a Slack `input.messageId` (`<conversationId>/<ts>`) after its LAST `/`, when it is a well-formed timestamp. */
-    fun slackTimestamp(messageId: String?): String? =
-        messageId?.substringAfterLast('/')?.takeIf { SLACK_TS.matches(it) }
+    /** `chat-bridge:<CHANNEL>:`, the start of every key with a thread in [channel]. */
+    fun channelPrefix(channel: String): String = "$PREFIX:$channel:"
 
     /**
-     * The key of a top-level Slack message that is its own conversation: `chat-bridge:SLACK:<ts>`. It has the shape of a thread key
-     * (so the title stays the default and the usual naming applies) and is compared whole like any other key. Null when
-     * [messageId] has no well-formed timestamp: the caller falls back to the channel conversation.
+     * The key of a top-level message that is its own conversation: the part of [messageId] after its last `/` as a thread of
+     * [channel]; null when that part is no valid thread (the caller keeps the channel conversation).
      */
-    fun slackMessage(messageId: String?): Key? =
-        slackTimestamp(messageId)?.let { Key("$PREFIX:SLACK:$it", "SLACK", hasThread = true) }
-
-    /** The prefix every `chat-bridge:SLACK:<ts>` key starts with: what the candidates of a reply under a bot message are looked up by. */
-    const val SLACK_MESSAGE_KEY_PREFIX = "$PREFIX:SLACK:"
-
-    /** The exact shape of `chat-bridge:SLACK:<ts>`, as a regular expression fully matched (Java and Cypher syntax alike). */
-    const val SLACK_MESSAGE_KEY_PATTERN = "chat-bridge:SLACK:\\d{10}\\.\\d{6}"
+    fun ofMessage(
+        channel: String,
+        messageId: String?,
+    ): Key? = messageId?.let { of(channel, it.substringAfterLast('/')) as? Key }
 
     private fun isValidThread(thread: String): Boolean =
         thread.isNotBlank() &&
             thread.length <= MAX_THREAD_LENGTH &&
             thread.none { it.isWhitespace() || it.isISOControl() || Character.isSpaceChar(it) }
 
-    /** `GOOGLE_CHAT` reads `Google Chat`, `SLACK` reads `Slack`; the unknown channel reads `Chat`. */
+    /** Underscored upper-case names read as words (`GOOGLE_CHAT` reads `Google Chat`); the unknown channel reads `Chat`. */
     fun displayName(channel: String): String =
         when (channel) {
             UNKNOWN_CHANNEL -> "Chat"
             else -> channel.split('_').filter { it.isNotEmpty() }.joinToString(" ") { it.lowercase().replaceFirstChar(Char::titlecase) }
         }
 
-    /**
-     * The id of the user message (or answer) a bridge event is stored as, stable across restarts and scoped to the tenant:
-     * a replayed event finds its own message again.
-     */
+    /** The id of the message a bridge event is stored as: stable across restarts and scoped to the tenant, so a replay finds it again. */
     fun messageEventId(
         tenantId: String,
         eventId: String,
