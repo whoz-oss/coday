@@ -1,17 +1,24 @@
 import { WritableSignal, computed, signal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { MatSelect } from '@angular/material/select'
+import { MatSort } from '@angular/material/sort'
 import { MatTableDataSource } from '@angular/material/table'
 import { By } from '@angular/platform-browser'
 import { provideNoopAnimations } from '@angular/platform-browser/animations'
 import { provideRouter } from '@angular/router'
 import { NamespaceOption } from '../../core/factory-api.service'
 import { FactoryStore } from '../../core/factory.store'
-import { FactoryRun } from '../../core/models'
+import { FactoryRun, RunCardState } from '../../core/models'
+import { RunStatusKey } from '../workstreams/run-status-filter'
 import { HistoryPageComponent } from './history-page.component'
 
-type Row = FactoryRun & { cost: number | null; unknownCostCount: number | null }
-type StatusFilter = 'all' | 'working' | 'destroyed'
+type Row = FactoryRun & {
+  cost: number | null
+  unknownCostCount: number | null
+  statusKey: RunStatusKey
+  statusLabel: string
+}
+type StatusFilter = 'all' | RunStatusKey
 
 /** Accessor for the component's protected members, exercised directly by the tests. */
 interface HistoryInternals {
@@ -19,10 +26,10 @@ interface HistoryInternals {
   status: WritableSignal<StatusFilter>
   rows: () => Row[]
   filtered: () => Row[]
-  counts: () => { all: number; working: number; destroyed: number }
+  counts: () => Record<StatusFilter, number>
   totalCost: () => number | null
   totalUnknownCostCount: () => number | null
-  costBars: () => Array<{ name: string; cost: number; unknownCostCount: number | null; active: boolean; pct: number }>
+  costBars: () => Array<{ name: string; cost: number; unknownCostCount: number | null; running: boolean; pct: number }>
   dataSource: MatTableDataSource<Row>
   exportCsv: () => void
 }
@@ -53,6 +60,7 @@ const activeRun: FactoryRun = {
     id: 'wf-active',
     workflow: 'adw_simple_sdlc',
     status: 'running',
+    cardState: 'running',
     goal: 'Ship the active run',
     costUsd: 3,
     durationSec: 90,
@@ -78,6 +86,8 @@ const destroyedWithRun: FactoryRun = {
     id: 'wf-done',
     workflow: 'adw_full',
     status: 'succeeded',
+    // Stale: the run was removed while it still reported running.
+    cardState: 'running',
     goal: 'Completed run',
     costUsd: 2,
     durationSec: 60,
@@ -114,6 +124,7 @@ const otherNamespaceRun: FactoryRun = {
     id: 'wf-other',
     workflow: 'adw_simple_sdlc',
     status: 'running',
+    cardState: 'running',
     goal: 'Other namespace run',
     costUsd: 1,
     durationSec: 30,
@@ -140,6 +151,28 @@ function createStore(runs: FactoryRun[] = [activeRun, destroyedWithRun, destroye
 
 function internals(fixture: ComponentFixture<HistoryPageComponent>): HistoryInternals {
   return fixture.componentInstance as unknown as HistoryInternals
+}
+
+/** A lifecycle-`working` run whose effective state comes from its run summary (none when `cardState` is omitted). */
+function workingRun(
+  id: string,
+  cardState?: RunCardState,
+  runStatus: 'running' | 'failed' | 'succeeded' = 'running'
+): FactoryRun {
+  return { ...activeRun, id, title: id, run: { ...activeRun.run!, id, status: runStatus, cardState } }
+}
+
+/** A real idle sandbox (lifecycle `idle`) whose run finished: effective status comes from `cardState`. */
+function idleRun(id: string, cardState: RunCardState = 'succeeded'): FactoryRun {
+  return { ...workingRun(id, cardState, 'succeeded'), status: 'idle' }
+}
+
+function chipLabels(host: HTMLElement): string[] {
+  return Array.from(host.querySelectorAll('tr[mat-row] sf-status-chip')).map((el) => {
+    const clone = el.cloneNode(true) as HTMLElement
+    clone.querySelectorAll('mat-icon').forEach((icon) => icon.remove())
+    return clone.textContent?.trim() ?? ''
+  })
 }
 
 function tableNames(host: HTMLElement): string[] {
@@ -179,14 +212,28 @@ describe('HistoryPageComponent', () => {
     expect(tableNames(host)).toEqual(['wf-teardown', 'wf-active', 'wf-done'])
   })
 
-  it('labels the status filters and counts for all/working/destroyed runs', async () => {
+  it('labels the status filters with the Workstreams labels and the effective status counts', async () => {
     const { host, c } = await setup()
 
     const filters = host.querySelector('mat-chip-listbox')?.textContent ?? ''
     expect(filters).toContain('All \u00b7 3')
-    expect(filters).toContain('In progress \u00b7 1')
-    expect(filters).toContain('Completed / Stopped \u00b7 2')
-    expect(c.counts()).toEqual({ all: 3, working: 1, destroyed: 2 })
+    expect(filters).toContain('Running \u00b7 1')
+    expect(filters).toContain('Waiting \u00b7 0')
+    expect(filters).toContain('Waiting for human \u00b7 0')
+    expect(filters).toContain('Blocked \u00b7 0')
+    expect(filters).toContain('Failed \u00b7 0')
+    expect(filters).toContain('Completed \u00b7 0')
+    expect(filters).toContain('Destroyed \u00b7 2')
+    expect(c.counts()).toEqual({
+      all: 3,
+      running: 1,
+      pending: 0,
+      waiting_human: 0,
+      blocked: 0,
+      failed: 0,
+      succeeded: 0,
+      destroyed: 2,
+    })
   })
 
   it('uses the globally scoped rows without a local namespace filter', async () => {
@@ -232,10 +279,10 @@ describe('HistoryPageComponent', () => {
 
   // -- Status filter -----------------------------------------------------------
 
-  it('shows only active runs for the working status filter', async () => {
+  it('shows only running runs for the running status filter', async () => {
     const { host, fixture, c } = await setup()
 
-    c.status.set('working')
+    c.status.set('running')
     fixture.detectChanges()
 
     expect(tableNames(host)).toEqual(['wf-active'])
@@ -263,15 +310,116 @@ describe('HistoryPageComponent', () => {
     expect(tableNames(host)).toEqual(['wf-teardown', 'wf-active', 'wf-done'])
   })
 
-  it('renders the destroyed status chip as "completed / stopped" and active as "in progress"', async () => {
+  it('renders the exact effective status label of every row', async () => {
     const { host } = await setup()
 
-    const chips = Array.from(host.querySelectorAll('tr[mat-row] sf-status-chip')).map((el) => {
-      const clone = el.cloneNode(true) as HTMLElement
-      clone.querySelectorAll('mat-icon').forEach((icon) => icon.remove())
-      return clone.textContent?.trim()
+    expect(chipLabels(host)).toEqual(['Destroyed', 'Running', 'Destroyed'])
+  })
+
+  describe('effective status', () => {
+    const cases: Array<[string, FactoryRun, RunStatusKey, string]> = [
+      ['lifecycle working + run failed', workingRun('wf-x', 'failed', 'failed'), 'failed', 'Failed'],
+      ['lifecycle idle + cardState succeeded', idleRun('wf-x'), 'succeeded', 'Completed'],
+      ['lifecycle working + running', workingRun('wf-x', 'running'), 'running', 'Running'],
+      ['lifecycle working + blocked', workingRun('wf-x', 'blocked'), 'blocked', 'Blocked'],
+      ['lifecycle working + waiting_human', workingRun('wf-x', 'waiting_human'), 'waiting_human', 'Waiting for human'],
+      ['lifecycle working + pending', workingRun('wf-x', 'pending'), 'pending', 'Waiting'],
+      ['lifecycle working without cardState', workingRun('wf-x'), 'pending', 'Waiting'],
+      [
+        'lifecycle working without run summary',
+        { ...activeRun, id: 'wf-x', title: 'wf-x', run: undefined },
+        'pending',
+        'Waiting',
+      ],
+      ['destroyed with a stale running state', destroyedWithRun, 'destroyed', 'Destroyed'],
+      ['destroyed without run summary', destroyedWithoutRun, 'destroyed', 'Destroyed'],
+    ]
+
+    it.each(cases)('maps %s', async (_label, run, key, label) => {
+      const { host, c } = await setup([run])
+
+      expect(c.rows()[0].statusKey).toBe(key)
+      expect(c.counts()[key]).toBe(1)
+      expect(c.counts().all).toBe(1)
+      expect(chipLabels(host)).toEqual([label])
     })
-    expect(chips).toEqual(['completed / stopped', 'in progress', 'completed / stopped'])
+
+    it('highlights and spins only the running rows', async () => {
+      const { host } = await setup([
+        workingRun('wf-run', 'running'),
+        workingRun('wf-fail', 'failed', 'failed'),
+        idleRun('wf-idle'),
+        destroyedWithRun,
+      ])
+
+      const active = Array.from(host.querySelectorAll('tr[mat-row].row--active .name')).map((el) =>
+        el.textContent?.trim()
+      )
+      expect(active).toEqual(['wf-run'])
+      const spinning = host.querySelectorAll('tr[mat-row] mat-icon.sf-spin').length
+      expect(spinning).toBe(1)
+    })
+
+    it('filters and counts each status consistently', async () => {
+      const runs = [
+        workingRun('wf-run', 'running'),
+        workingRun('wf-fail', 'failed', 'failed'),
+        idleRun('wf-idle'),
+        workingRun('wf-block', 'blocked'),
+        workingRun('wf-human', 'waiting_human'),
+        workingRun('wf-wait', 'pending'),
+        destroyedWithRun,
+      ]
+      const { host, fixture, c } = await setup(runs)
+
+      expect(c.counts()).toEqual({
+        all: 7,
+        running: 1,
+        pending: 1,
+        waiting_human: 1,
+        blocked: 1,
+        failed: 1,
+        succeeded: 1,
+        destroyed: 1,
+      })
+      const expected: Array<[RunStatusKey, string]> = [
+        ['running', 'wf-run'],
+        ['pending', 'wf-wait'],
+        ['waiting_human', 'wf-human'],
+        ['blocked', 'wf-block'],
+        ['failed', 'wf-fail'],
+        ['succeeded', 'wf-idle'],
+        ['destroyed', 'wf-done'],
+      ]
+      for (const [status, name] of expected) {
+        c.status.set(status)
+        fixture.detectChanges()
+        expect(tableNames(host)).toEqual([name])
+        expect(c.filtered()).toHaveLength(c.counts()[status])
+      }
+    })
+
+    it('sorts the status column by effective status and leaves other columns on the default accessor', async () => {
+      const { c } = await setup([
+        destroyedWithRun,
+        idleRun('wf-idle'),
+        workingRun('wf-fail', 'failed', 'failed'),
+        workingRun('wf-run', 'running'),
+        workingRun('wf-wait', 'pending'),
+      ])
+      const sortBy = (active: string, direction: 'asc' | 'desc') =>
+        c.dataSource.sortData([...c.rows()], { active, direction } as MatSort).map((r) => r.id)
+
+      expect(sortBy('status', 'asc')).toEqual(['wf-run', 'wf-wait', 'wf-fail', 'wf-idle', 'wf-done'])
+      expect(sortBy('status', 'desc')).toEqual(['wf-done', 'wf-idle', 'wf-fail', 'wf-wait', 'wf-run'])
+
+      // Other columns still use Material's default accessor: cost sorts numerically, title as a string.
+      const row = c.rows().find((r) => r.id === 'wf-done')!
+      expect(c.dataSource.sortingDataAccessor(row, 'cost')).toBe(2)
+      expect(c.dataSource.sortingDataAccessor(row, 'title')).toBe('wf-done')
+      expect(sortBy('cost', 'asc')[0]).toBe('wf-done')
+      expect(sortBy('cost', 'desc').at(-1)).toBe('wf-done')
+    })
   })
 
   // -- Search query ------------------------------------------------------------
@@ -335,7 +483,24 @@ describe('HistoryPageComponent', () => {
     const bars = c.costBars()
     expect(bars.map((b) => b.name)).toEqual(['wf-teardown', 'wf-active', 'wf-done'])
     expect(bars.map((b) => b.pct)).toEqual([100, 60, 40])
-    expect(bars.map((b) => b.active)).toEqual([false, true, false])
+    expect(bars.map((b) => b.running)).toEqual([false, true, false])
+  })
+
+  it('marks as running only the bars of running runs and labels the legend honestly', async () => {
+    const { host, c } = await setup([
+      workingRun('wf-run', 'running'),
+      workingRun('wf-fail', 'failed', 'failed'),
+      workingRun('wf-idle', 'succeeded', 'succeeded'),
+    ])
+
+    expect(c.costBars().map((b) => [b.name, b.running])).toEqual([
+      ['wf-run', true],
+      ['wf-fail', false],
+      ['wf-idle', false],
+    ])
+    const legend = Array.from(host.querySelectorAll('.legend')).map((el) => el.textContent?.trim())
+    expect(legend).toEqual(['running', 'not running'])
+    expect(host.querySelectorAll('.bar-row.running')).toHaveLength(1)
   })
 
   it('marks a lower-bound cost in the rows, the bars and the footer total', async () => {
@@ -443,8 +608,44 @@ describe('HistoryPageComponent', () => {
       expect(createObjectURL).toHaveBeenCalledTimes(1)
       expect(revokeObjectURL).toHaveBeenCalledWith('blob:history')
       expect(csvContent).toContain('run_id;namespace_id;project;branch;status;workflow;cost_usd')
-      expect(csvContent).toContain('wf-active;coday;coday;feature/alpha;working;adw_simple_sdlc;3.0000')
+      expect(csvContent).toContain('wf-active;coday;coday;feature/alpha;running;adw_simple_sdlc;3.0000')
       expect(csvContent).toContain('wf-teardown;coday;coday;;destroyed;wf-teardown;5.0000')
+      // Stale run state of a destroyed run does not leak into the export.
+      expect(csvContent).toContain('wf-done;coday;coday;feature/beta;destroyed;adw_full;2.0000')
+    } finally {
+      URL.createObjectURL = originalCreate
+      URL.revokeObjectURL = originalRevoke
+      clickSpy.mockRestore()
+      blobSpy.mockRestore()
+    }
+  })
+
+  it('exports the effective status instead of the lifecycle status', async () => {
+    let csvContent = ''
+    const blobSpy = jest.spyOn(globalThis, 'Blob').mockImplementation((parts: BlobPart[]) => {
+      csvContent = String(parts[0])
+      return {} as Blob
+    })
+    const originalCreate = URL.createObjectURL
+    const originalRevoke = URL.revokeObjectURL
+    URL.createObjectURL = jest.fn(() => 'blob:history') as unknown as typeof URL.createObjectURL
+    URL.revokeObjectURL = jest.fn() as unknown as typeof URL.revokeObjectURL
+    const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+
+    try {
+      const { c } = await setup([
+        workingRun('wf-fail', 'failed', 'failed'),
+        workingRun('wf-idle', 'succeeded', 'succeeded'),
+        workingRun('wf-human', 'waiting_human'),
+        workingRun('wf-none'),
+      ])
+      c.exportCsv()
+
+      const statuses = csvContent
+        .split('\n')
+        .slice(1)
+        .map((line) => line.split(';')[4])
+      expect(statuses).toEqual(['failed', 'succeeded', 'waiting_human', 'pending'])
     } finally {
       URL.createObjectURL = originalCreate
       URL.revokeObjectURL = originalRevoke
