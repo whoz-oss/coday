@@ -593,7 +593,8 @@ class CaseRuntime(
      * - Max iterations reached: transitions to [CaseStatus.ERROR]. Terminal.
      *
      * When the turn ends while an answered question is still waiting for its resumption (see
-     * [answeredQuestionAwaiting]), another turn is run before returning.
+     * [answeredQuestionAwaiting]), another turn is run before returning. A stopped turn (Stop, shutdown stop or Kill)
+     * is never followed by an automatic one.
      */
     suspend fun run(owner: Admission? = null) {
         var claimed = runOnce(owner)
@@ -614,9 +615,13 @@ class CaseRuntime(
      * launch tries to claim the runtime, so either that launch claims it, or this check, which follows the release, sees
      * the answer. The pre-flight is idempotent (the claim is the [AgentSelectedEvent.questionId]), so seeing it twice
      * resumes it once.
+     *
+     * Never true after a stop of any kind: a Stop or a shutdown stop ends the turn as [CaseStatus.IDLE], so the status
+     * alone does not tell it, but [stopRequest] is only reset by the next claim and still records it here. A stopped
+     * turn must not be followed by an automatic one; the answered question then waits for the next user message.
      */
     private fun answeredQuestionAwaiting(): Boolean =
-        !_statusFlow.value.isTerminal() && findQuestionsToResume(conversation()).isNotEmpty()
+        !isStopRequested() && !_statusFlow.value.isTerminal() && findQuestionsToResume(conversation()).isNotEmpty()
 
     /**
      * One turn of [run]: claims the runtime, runs the turn and releases the runtime.
