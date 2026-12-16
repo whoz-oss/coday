@@ -4,6 +4,9 @@ import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.summaryText
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
+import io.whozoss.agentos.permissions.Action
+import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import mu.KLogging
 import org.springframework.stereotype.Service
@@ -132,10 +135,17 @@ data class SearchResult(
  *
  * ## Scope
  *
- * The only source of case ids is [CaseRepository.findConcerningUserInNamespace]: the cases the user is directly
- * ADMIN or MEMBER of (the shared ones included) in the namespace, which is the "Mine" list of the UI. Nothing here
- * widens it: a case of another namespace, or one that a namespace ADMIN could only see transitively, is never
- * read. The messages are searched only among the ids of that list.
+ * What the tools list and search is what belongs to the user, for everyone alike: an administrator of the namespace and
+ * a super-admin included. The only source of case ids is [CaseRepository.findConcerningUserInNamespace]: the cases the
+ * user is directly ADMIN or MEMBER of (the shared ones included) in the namespace, which is the "own" list of the UI
+ * (`adminCaseListing` = `OWN`). Nothing here widens it: a case of another namespace, or one that an administrator of
+ * the namespace could only read through that role, is never listed or searched. The messages are searched only among
+ * the ids of that list.
+ *
+ * Every case and sub-case that is about to be shown is also checked against Case READ with [PermissionService]. That
+ * second check is the guard against the list and the rule drifting apart (the list is a subset of what the user may
+ * read, so it never refuses a case in normal use): it costs one cached permission lookup per case shown (a few dozen
+ * at most), and what it refuses is logged as a defect and taken out of the counts too.
  *
  * A sub-case is folded into its root case (a root being a case whose parent is not in the list): the user thinks
  * in conversations, and a delegation is a detail of one. The activity of a root is the most recent message of its
@@ -152,6 +162,7 @@ data class SearchResult(
 class CaseHistoryService(
     private val caseRepository: CaseRepository,
     private val caseEventService: CaseEventService,
+    private val permissionService: PermissionService,
 ) {
     /** A root case, the cases of its tree, and the activity of the tree. */
     private class Group(
@@ -178,7 +189,10 @@ class CaseHistoryService(
         val matched =
             groups(userId, namespaceId, currentCaseId, period)
                 .filter { group -> needle == null || group.root.matchedFields(needle).isNotEmpty() }
-        return CaseListing(matched.take(limit).map { it.entry }, matched.size)
+        val readable = ReadCheck(userId)
+        val taken = matched.take(limit).map { it.entry }
+        val shown = taken.filter { readable.can(it.case.id) }
+        return CaseListing(shown, matched.size - (taken.size - shown.size))
     }
 
     /**
@@ -217,13 +231,42 @@ class CaseHistoryService(
                 }.sortedByDescending { (group, hits, _) -> hits.firstOrNull()?.timestamp ?: group.lastMessageAt }
 
         var remainingHits = MAX_HITS_TOTAL
+        val readable = ReadCheck(userId)
+        val taken =
+            matches
+                .take(limit.coerceIn(1, MAX_CASES))
+                .map { (group, hits, fields) ->
+                    val kept = minOf(MAX_HITS_PER_CASE, remainingHits, hits.size)
+                    remainingHits -= kept
+                    CaseHits(group.entry, hits.take(kept), hits.size, fields)
+                }
+        // What the guard refuses is taken out of the counts as well, so that "more cases" and "more matches" never
+        // reveal a case that is not shown.
         val shown =
-            matches.take(limit.coerceIn(1, MAX_CASES)).map { (group, hits, fields) ->
-                val taken = minOf(MAX_HITS_PER_CASE, remainingHits, hits.size)
-                remainingHits -= taken
-                CaseHits(group.entry, hits.take(taken), hits.size, fields)
+            taken
+                .filter { readable.can(it.root.case.id) }
+                .map { case ->
+                    val kept = case.hits.filter { readable.can(it.caseId) }
+                    case.copy(hits = kept, totalHits = case.totalHits - (case.hits.size - kept.size))
+                }
+        return SearchResult(shown, matches.size - (taken.size - shown.size), rowsCapped = rows.size >= MAX_ROWS)
+    }
+
+    /**
+     * Whether [userId] holds Case READ on a case, asked once per case in a call. A refusal here means the list of the
+     * cases and the permission rule disagree, which is a defect: it is logged, and the case is left out of the output.
+     */
+    private inner class ReadCheck(
+        private val userId: UUID,
+    ) {
+        private val answers = mutableMapOf<UUID, Boolean>()
+
+        fun can(caseId: UUID): Boolean =
+            answers.getOrPut(caseId) {
+                permissionService.hasPermission(userId.toString(), EntityType.CASE, caseId.toString(), Action.READ).also { allowed ->
+                    if (!allowed) logger.warn { "Case $caseId is in the list of user $userId but Case READ is refused: left out" }
+                }
             }
-        return SearchResult(shown, matches.size, rowsCapped = rows.size >= MAX_ROWS)
     }
 
     private fun groups(

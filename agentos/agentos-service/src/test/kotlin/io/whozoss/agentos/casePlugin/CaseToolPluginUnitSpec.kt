@@ -23,10 +23,11 @@ class CaseToolPluginUnitSpec :
         val sharingService = mockk<CaseSharingService>()
         val historyService = mockk<CaseHistoryService>()
         val toolService = mockk<CaseToolService>()
+        val messagingService = mockk<CaseMessagingService>()
         val mapper = jacksonObjectMapper()
 
         fun plugin(loader: (UUID, UUID, UUID?) -> List<CaseEvent>? = noopLoader) =
-            CaseToolPlugin(loader, starterService, sharingService, historyService, toolService)
+            CaseToolPlugin(loader, starterService, sharingService, historyService, toolService, messagingService)
 
         /** Anonymous context: no user, no case events. What a ReadCase caller without identity looks like. */
         fun context() =
@@ -71,10 +72,10 @@ class CaseToolPluginUnitSpec :
             plugin().integrationType shouldBe "CASE"
         }
 
-        "provides the ten tools, ReadCase, the two starters, ShareCase, ClearContext, CompactContext, CurrentCase, GetCase, ListCases and SearchCases, when context is provided" {
+        "provides the eleven tools, ReadCase, the two starters, ShareCase, ClearContext, CompactContext, CurrentCase, GetCase, ListCases, SearchCases and SendCaseMessage, when context is provided" {
             val tools = plugin().provideTools(config = null, context = context())
 
-            tools shouldHaveSize 10
+            tools shouldHaveSize 11
             tools.readCase()
             tools.starter()
             tools.starterForUser()
@@ -110,7 +111,7 @@ class CaseToolPluginUnitSpec :
         "defaults includesTechnicalEvents to true when config has no 'includesTechnicalEvents' key" {
             val config = mapper.readTree("{\"someOtherKey\": 42}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 10
+            tools shouldHaveSize 11
         }
 
         // -------------------------------------------------------------------------
@@ -122,7 +123,7 @@ class CaseToolPluginUnitSpec :
             // here we only verify that the plugin reads the config value without breaking the tool set.
             val config = mapper.readTree("{\"includesTechnicalEvents\": false}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 10
+            tools shouldHaveSize 11
             // The flag value is tested in ReadCaseToolUnitSpec and CaseTranscriptFormatterUnitSpec.
             tools.readCase()
         }
@@ -130,7 +131,7 @@ class CaseToolPluginUnitSpec :
         "propagates includesTechnicalEvents=true from config" {
             val config = mapper.readTree("{\"includesTechnicalEvents\": true}")
             val tools = plugin().provideTools(config = config, context = context())
-            tools shouldHaveSize 10
+            tools shouldHaveSize 11
             tools.readCase()
         }
 
@@ -170,6 +171,7 @@ class CaseToolPluginUnitSpec :
                     "GetCase",
                     "ListCases",
                     "SearchCases",
+                    "SendCaseMessage",
                 )
         }
 

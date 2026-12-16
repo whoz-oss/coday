@@ -382,7 +382,8 @@ class CaseController(
             content = request.toMessageContent(),
             mode = request.mode,
             rerunOf = request.rerunOf,
-            sessionContext = request.sessionContext,
+            // A client never writes the origin of a message of another case: only SendCaseMessage does.
+            sessionContext = request.sessionContext?.minus(SessionContextKeys.FROM_CASE),
         )
         logger.debug { "Message added to case: $caseId" }
     }

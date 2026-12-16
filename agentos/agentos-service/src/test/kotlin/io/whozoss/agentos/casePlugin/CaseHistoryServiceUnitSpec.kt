@@ -19,6 +19,9 @@ import io.whozoss.agentos.caseEvent.InMemoryCaseEventRepository
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.CaseRepository
 import io.whozoss.agentos.caseFlow.InMemoryCaseRepository
+import io.whozoss.agentos.permissions.Action
+import io.whozoss.agentos.permissions.EntityType
+import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
@@ -28,7 +31,7 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * Unit tests for [CaseHistoryService]: the scope (only the cases of `findConcerningUserInNamespace`), the folding of
+ * Unit tests for [CaseHistoryService]: the scope (the cases the user belongs to, whoever the user is), the folding of
  * the sub-cases into their root, the period, the post-filter on the text of the messages, the excerpts and the caps.
  */
 class CaseHistoryServiceUnitSpec :
@@ -66,10 +69,27 @@ class CaseHistoryServiceUnitSpec :
             content = listOf(MessageContent.Text(text)),
         )
 
-        class World {
+        /**
+         * The permission service: [namespaceAdmin] says whether the user is an ADMIN of the namespace (WRITE on it),
+         * [refused] the cases for which Case READ is refused.
+         */
+        fun permissions(
+            namespaceAdmin: Boolean = false,
+            refused: Set<UUID> = emptySet(),
+        ): PermissionService =
+            mockk<PermissionService>().also { permission ->
+                every { permission.hasPermission(any(), EntityType.NAMESPACE, any(), Action.WRITE) } returns namespaceAdmin
+                every { permission.hasPermission(any(), EntityType.CASE, any(), Action.READ) } answers {
+                    UUID.fromString(thirdArg<String>()) !in refused
+                }
+            }
+
+        class World(
+            permission: PermissionService = permissions(),
+        ) {
             val cases = InMemoryCaseRepository()
             val events: CaseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
-            val service = CaseHistoryService(cases, events)
+            val service = CaseHistoryService(cases, events, permission)
 
             fun add(case: Case) = case.also { cases.save(it) }
 
@@ -98,29 +118,78 @@ class CaseHistoryServiceUnitSpec :
         // Scope
         // -------------------------------------------------------------------------
 
-        "only the cases of findConcerningUserInNamespace are considered, and the search receives only their ids" {
-            val visible = case(title = "visible")
+        "everyone gets only the cases they belong to, an administrator of the namespace and a super-admin included, and the search receives only their ids" {
+            val mine = case(title = "mine")
             val caseRepository = mockk<CaseRepository>()
             val caseEventService = mockk<CaseEventService>()
-            every { caseRepository.findConcerningUserInNamespace(userId, namespaceId) } returns listOf(visible)
+            every { caseRepository.findConcerningUserInNamespace(userId, namespaceId) } returns listOf(mine)
             every { caseEventService.findLastMessageTimestamps(any()) } returns emptyMap()
             val searched = slot<Collection<UUID>>()
             every { caseEventService.searchMessages(capture(searched), any(), any()) } returns emptyList()
-            val service = CaseHistoryService(caseRepository, caseEventService)
+            val permissions = permissions(namespaceAdmin = true)
+            val service = CaseHistoryService(caseRepository, caseEventService, permissions)
 
-            service.listCases(userId, namespaceId, null, everything, null, 10).cases.map { it.case.id } shouldBe listOf(visible.id)
+            service.listCases(userId, namespaceId, null, everything, null, 10).cases.map { it.case.id } shouldBe listOf(mine.id)
             service.searchCases(userId, namespaceId, null, everything, "anything", 10)
 
-            searched.captured.toSet() shouldBe setOf(visible.id)
-            verify(exactly = 0) { caseRepository.findAccessibleByUserInNamespace(any(), any()) }
+            searched.captured.toSet() shouldBe setOf(mine.id)
             verify(exactly = 0) { caseRepository.findByParent(any()) }
+            verify(exactly = 0) { caseRepository.findAccessibleByUserInNamespace(any(), any()) }
+            verify(exactly = 0) { permissions.hasPermission(any(), EntityType.NAMESPACE, any(), any()) }
+        }
+
+        "a case whose READ is refused is left out of the list, even when the repository returned it" {
+            val readable = case(title = "readable")
+            val refused = case(title = "refused")
+            val world = World(permissions(refused = setOf(refused.id)))
+            world.add(readable)
+            world.add(refused)
+
+            world.list().cases.map { it.case.id } shouldBe listOf(readable.id)
+        }
+
+        "a hit on a case whose READ is refused is not shown, the root is not shown either when refused" {
+            val root = case(title = "root", summary = "the topic")
+            val subCase = case(title = "sub", parent = root.id)
+            val refusedRoot = case(title = "refused root")
+            val world = World(permissions(refused = setOf(subCase.id, refusedRoot.id)))
+            listOf(root, subCase, refusedRoot).forEach(world::add)
+            world.say(root, t0.plusSeconds(10), "the secret is open sesame")
+            world.say(subCase, t0.plusSeconds(20), "the secret is also in the sub-case")
+            world.say(refusedRoot, t0.plusSeconds(30), "the secret of the refused case")
+
+            val result = world.search("secret")
+
+            result.cases.map { it.root.case.id } shouldBe listOf(root.id)
+            result.cases.single().hits.map { it.caseId } shouldBe listOf(root.id)
+        }
+
+        "what the guard refuses is taken out of the counts too, so that no count reveals a case that is not shown" {
+            val readable = case(title = "readable")
+            val refused = case(title = "refused")
+            val subRefused = case(title = "sub", parent = readable.id)
+            val world = World(permissions(refused = setOf(refused.id, subRefused.id)))
+            listOf(readable, refused, subRefused).forEach(world::add)
+            world.say(readable, t0.plusSeconds(10), "the secret is here")
+            world.say(subRefused, t0.plusSeconds(20), "the secret is also here")
+            world.say(refused, t0.plusSeconds(30), "the secret of the refused case")
+
+            val listing = world.list()
+            val search = world.search("secret")
+
+            listing.cases.map { it.case.id } shouldBe listOf(readable.id)
+            listing.totalMatched shouldBe 1
+            search.cases.map { it.root.case.id } shouldBe listOf(readable.id)
+            search.totalCasesMatched shouldBe 1
+            search.cases.single().totalHits shouldBe 1
+            search.cases.single().hits.map { it.caseId } shouldBe listOf(readable.id)
         }
 
         "nothing is searched when the user has no case" {
             val caseRepository = mockk<CaseRepository>()
             val caseEventService = mockk<CaseEventService>()
             every { caseRepository.findConcerningUserInNamespace(userId, namespaceId) } returns emptyList()
-            val service = CaseHistoryService(caseRepository, caseEventService)
+            val service = CaseHistoryService(caseRepository, caseEventService, permissions())
 
             val result = service.searchCases(userId, namespaceId, null, everything, "anything", 10)
 
@@ -277,7 +346,7 @@ class CaseHistoryServiceUnitSpec :
             every { caseEventService.findLastMessageTimestamps(any()) } returns emptyMap()
             // The query matches the serialised JSON, where `type` and `content` are keys: the text has neither.
             every { caseEventService.searchMessages(any(), "type", any()) } returns listOf(message(c.id, t0, "hello there"))
-            val service = CaseHistoryService(caseRepository, caseEventService)
+            val service = CaseHistoryService(caseRepository, caseEventService, permissions())
 
             val result = service.searchCases(userId, namespaceId, null, everything, "type", 10)
 
@@ -354,7 +423,7 @@ class CaseHistoryServiceUnitSpec :
             val caseEventService = mockk<CaseEventService>()
             every { caseRepository.findConcerningUserInNamespace(userId, namespaceId) } returns listOf(c)
             every { caseEventService.findLastMessageTimestamps(any()) } returns emptyMap()
-            val service = CaseHistoryService(caseRepository, caseEventService)
+            val service = CaseHistoryService(caseRepository, caseEventService, permissions())
 
             fun rows(count: Int) = (1..count).map { message(c.id, t0.plusSeconds(it.toLong()), "needle $it") }
 
