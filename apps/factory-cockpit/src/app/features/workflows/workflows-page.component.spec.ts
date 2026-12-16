@@ -167,13 +167,7 @@ describe('WorkflowsPageComponent', () => {
           namespaceIds: [NS],
           repoPath: 'factory/workflows/coday-ticket-delivery/1.0.0.json',
         },
-        {
-          workflowType: 'both',
-          version: '1.0.0',
-          definitionHash: 'c'.repeat(64),
-          sources: ['REGISTRY', 'REPO'],
-          namespaceIds: [NS],
-        },
+        { workflowType: 'both', version: '1.0.0', definitionHash: 'c'.repeat(64), sources: ['REGISTRY', 'REPO'], namespaceIds: [NS] },
         {
           workflowType: 'clash',
           version: '1.0.0',
@@ -196,9 +190,7 @@ describe('WorkflowsPageComponent', () => {
     }
 
     function chip(host: HTMLElement, key: string): string {
-      return (
-        query<HTMLElement>(host, `[data-workflow-card="${key}"] [data-workflow-provenance]`).textContent?.trim() ?? ''
-      )
+      return query<HTMLElement>(host, `[data-workflow-card="${key}"] [data-workflow-provenance]`).textContent?.trim() ?? ''
     }
 
     it('labels each card with its provenance, the registry when the backend sends none', async () => {
@@ -275,9 +267,7 @@ describe('WorkflowsPageComponent', () => {
 
       it('keeps the warning panel for file problems next to the informational note', async () => {
         const api = createApi({
-          getWorkflowDefinitions: jest
-            .fn()
-            .mockReturnValue(of(withDiagnostics([catalog.diagnostics[0], unavailable(NS)]))),
+          getWorkflowDefinitions: jest.fn().mockReturnValue(of(withDiagnostics([catalog.diagnostics[0], unavailable(NS)]))),
         })
         const { host } = await setup(api, null, [[NS, 'Coday']])
 

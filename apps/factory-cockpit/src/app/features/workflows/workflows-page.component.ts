@@ -68,7 +68,8 @@ export class WorkflowsPageComponent {
     if (!id) return 'Namespace not identified'
     const names = this.store.namespaces()
     // The global backend view lower-cases ids while the store keeps them as AgentOS sent them.
-    const name = names.get(id) ?? [...names.entries()].find(([key]) => key.toLowerCase() === id.toLowerCase())?.[1]
+    const name =
+      names.get(id) ?? [...names.entries()].find(([key]) => key.toLowerCase() === id.toLowerCase())?.[1]
     return name && name !== id ? `${name} (${id})` : `Namespace ${id}`
   }
 

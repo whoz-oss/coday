@@ -40,9 +40,7 @@ describe('LaunchStateService', () => {
     const { state, api } = setup({
       getWorkflowDefinitions: jest
         .fn()
-        .mockReturnValue(
-          of({ items: [{ workflowType: 'coday-ticket-delivery', version: '1.0.0', definitionHash: HASH }] })
-        ),
+        .mockReturnValue(of({ items: [{ workflowType: 'coday-ticket-delivery', version: '1.0.0', definitionHash: HASH }] })),
     })
     state.loadDefinitions(NS1)
     expect(api.getWorkflowDefinitions).toHaveBeenCalledWith(NS1)

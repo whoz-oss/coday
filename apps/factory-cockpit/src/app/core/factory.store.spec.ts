@@ -729,10 +729,7 @@ describe('FactoryStore', () => {
 
         FakeEventSource.instances
           .at(-1)!
-          .emit(
-            'workflow-run-finished',
-            JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1', status: 'completed' })
-          )
+          .emit('workflow-run-finished', JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1', status: 'completed' }))
         // Nothing moves before the debounce elapses, and no request is issued meanwhile.
         jest.advanceTimersByTime(1999)
         http.expectNone((r) => r.url === USAGE_SUMMARY_URL)
@@ -1023,12 +1020,15 @@ describe('FactoryStore', () => {
       respond([wait])
       flushOtherReads()
       expect(store.session('wf-1')?.status).toBe('succeeded')
-      FakeEventSource.instances
-        .at(-1)
-        ?.emit('workflow-projection-updated', JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1' }))
+      FakeEventSource.instances.at(-1)?.emit(
+        'workflow-projection-updated',
+        JSON.stringify({ workflowId: 'wf-1', namespaceId: 'ns-1' })
+      )
       http.expectOne(isWaits).flush({}, { status: 503, statusText: 'Unavailable' })
       flushOtherReads()
-      http.match((r) => r.url === '/api/factory/workflows').forEach((req) => req.flush({ data: { items: [terminal] } }))
+      http
+        .match((r) => r.url === '/api/factory/workflows')
+        .forEach((req) => req.flush({ data: { items: [terminal] } }))
       for (let i = 1; i < (recovers ? 2 : 15); i += 1) {
         jest.advanceTimersByTime(Math.min(2000 * 2 ** (i - 1), 60_000))
         http.expectOne(isWaits).flush({}, { status: 503, statusText: 'Unavailable' })
@@ -1504,15 +1504,10 @@ describe('FactoryStore', () => {
   })
 
   it('keeps a lower-bound dashboard total when a run is absent from the summary', () => {
-    flushInitialWorkflows(
-      [snapshot, snapshotFor('wf-2', 'ns-1', 'Second')],
-      [],
-      [],
-      [
-        { id: 'wf-1', cost: 2.5, totalTokens: 400 },
-        { id: 'wf-2', unavailable: true },
-      ]
-    )
+    flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')], [], [], [
+      { id: 'wf-1', cost: 2.5, totalTokens: 400 },
+      { id: 'wf-2', unavailable: true },
+    ])
     flushRunEnrichment('wf-1', false)
     flushRunEnrichment('wf-2', false)
     expect(store.costs()).toMatchObject({ costUsd: 2.5, unknownCostCount: 1, totalTokens: 400, unknownTokenCount: 1 })
@@ -2758,15 +2753,10 @@ describe('FactoryStore', () => {
   it('debounces finish events and freezes the other running workflow', () => {
     jest.useFakeTimers()
     try {
-      flushInitialWorkflows(
-        [snapshot, snapshotFor('wf-2', 'ns-1', 'Second')],
-        [],
-        [],
-        [
-          { id: 'wf-1', cost: 1, status: 'running' },
-          { id: 'wf-2', cost: 2, status: 'running' },
-        ]
-      )
+      flushInitialWorkflows([snapshot, snapshotFor('wf-2', 'ns-1', 'Second')], [], [], [
+        { id: 'wf-1', cost: 1, status: 'running' },
+        { id: 'wf-2', cost: 2, status: 'running' },
+      ])
       flushRunEnrichment('wf-1', false)
       flushRunEnrichment('wf-2', false)
       const source = FakeEventSource.instances.at(-1)!
@@ -2796,12 +2786,9 @@ describe('FactoryStore', () => {
       workflowId: 'wf-removed',
       projection: { ...snapshot.projection, status: 'completed' },
     }
-    flushInitialWorkflows(
-      [],
-      [removed],
-      [],
-      [{ id: 'wf-removed', cost: 3.5, totalTokens: 90, status: 'completed', lifecycle: 'removed' }]
-    )
+    flushInitialWorkflows([], [removed], [], [
+      { id: 'wf-removed', cost: 3.5, totalTokens: 90, status: 'completed', lifecycle: 'removed' },
+    ])
     expect(store.destroyedRuns()[0]?.costUsd).toBe(3.5)
     expect(store.costs().costUsd).toBe(3.5)
     expect(store.visibleRuns()).toHaveLength(0)
@@ -3044,14 +3031,12 @@ describe('FactoryStore', () => {
 
     /** All workstreams mode on two mapped namespaces, each with one running run, everything answered. */
     function startAllMode(): void {
-      http
-        .expectOne((r) => r.url === '/api/agentos/api/namespaces')
-        .flush({
-          data: [
-            { namespaceId: 'ns-a', name: 'Alpha' },
-            { namespaceId: 'ns-b', name: 'Beta' },
-          ],
-        })
+      http.expectOne((r) => r.url === '/api/agentos/api/namespaces').flush({
+        data: [
+          { namespaceId: 'ns-a', name: 'Alpha' },
+          { namespaceId: 'ns-b', name: 'Beta' },
+        ],
+      })
       answerUntilIdle({ items: allModeItems })
     }
 

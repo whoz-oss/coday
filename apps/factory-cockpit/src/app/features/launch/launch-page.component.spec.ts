@@ -237,9 +237,7 @@ describe('LaunchPageComponent', () => {
     const WHOZ = { workflowType: 'whoz-ticket-delivery', version: '1.0.0', definitionHash: HASH_B, sources: ['REPO'] }
 
     function perDestination(): jest.Mock {
-      return jest
-        .fn()
-        .mockImplementation((namespaceId?: string) => of({ items: namespaceId === NS1 ? [CODAY] : [WHOZ] }))
+      return jest.fn().mockImplementation((namespaceId?: string) => of({ items: namespaceId === NS1 ? [CODAY] : [WHOZ] }))
     }
 
     it('loads nothing and locks the workflow select until a workstream is chosen', async () => {

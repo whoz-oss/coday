@@ -471,12 +471,10 @@ export class GitHubKeysPanelComponent {
 
   private confirm(data: ConfirmDialogData): Promise<boolean> {
     return firstValueFrom(
-      this.dialog
-        .open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
-          data,
-          width: '480px',
-        })
-        .afterClosed()
+      this.dialog.open<ConfirmDialogComponent, ConfirmDialogData, boolean>(ConfirmDialogComponent, {
+        data,
+        width: '480px',
+      }).afterClosed()
     ).then((result) => result === true)
   }
 
