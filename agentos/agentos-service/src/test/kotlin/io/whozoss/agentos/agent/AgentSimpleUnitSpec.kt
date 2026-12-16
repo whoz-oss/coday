@@ -407,9 +407,8 @@ class AgentSimpleUnitSpec :
             text shouldContain "discussion"
         }
 
-        "session context on earlier user messages is NOT injected into the LLM prompt" {
-            // Only the last user message's sessionContext is injected.
-            // A context on a previous turn must be silently ignored.
+        "session context on earlier user messages stays before the message it came with" {
+            // A turn must repeat what the previous one sent: the prompt cache and the thinking of Claude depend on it.
             val namespaceId = UUID.randomUUID()
             val caseId = UUID.randomUUID()
             val agentId = UUID.randomUUID()
@@ -447,13 +446,9 @@ class AgentSimpleUnitSpec :
 
             agent.run(listOf(firstMsg, agentReply, secondMsg)).toList()
 
-            val promptMessages = capturedPrompt.captured.instructions
-            val contextMsg =
-                promptMessages
-                    .filterIsInstance<UserMessage>()
-                    .firstOrNull { it.text.orEmpty().contains("<session-context>") }
-            // No context injection: the last user message has no sessionContext
-            contextMsg.shouldBeNull()
+            val texts = capturedPrompt.captured.instructions.map { it.text.orEmpty() }
+            texts.indexOfFirst { "pageType: dashboard" in it } shouldBe texts.indexOfFirst { "first" in it } - 1
+            texts.count { "<session-context>" in it } shouldBe 1
         }
 
         "no session context message is injected when last user message has null sessionContext" {

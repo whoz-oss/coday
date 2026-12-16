@@ -43,6 +43,13 @@ fun List<CaseEvent>.sinceContextReset(): List<CaseEvent> {
     return if (turnStart >= 0) subList(turnStart, size) else this
 }
 
+/** The index of the turn that follows the last context reset of [this]: 0 without a reset, the size without a next turn. */
+fun List<CaseEvent>.turnAfterContextReset(): Int {
+    val resetIndex = indexOfLast { it.isContextReset() }
+    if (resetIndex < 0) return 0
+    return (resetIndex until size).firstOrNull { this[it].startsTurn() } ?: size
+}
+
 private fun CaseEvent.isContextReset(): Boolean =
     this is ToolResponseEvent &&
         success &&

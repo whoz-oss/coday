@@ -13,8 +13,8 @@ package io.whozoss.agentos.caseFlow
  * `UserContextProvider` plugin, the caller of `FreeCaseStarter`), and agentos only carries it. This object
  * holds the few keys agentos itself writes or reads, through the accessors of `SessionContextAccessors.kt`:
  * [PREFERRED_LANGUAGE], [FIRST_NAME] and [LAST_NAME] of [USER_CONTEXT], and [FLOW_CONFIGURATION]. The rest is read
- * by the LLM, which is shown the whole map of the last user message, and by the tools of plugins, which receive the
- * case events.
+ * by the LLM, which is shown the whole map of the last user message (an advanced agent) or of each message that started
+ * a turn (a simple agent), and by the tools of plugins, which receive the case events.
  */
 object SessionContextKeys {
     /**

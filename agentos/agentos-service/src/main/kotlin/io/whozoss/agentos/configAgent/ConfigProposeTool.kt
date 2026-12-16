@@ -52,7 +52,7 @@ class ConfigProposeTool(
         carries a credential (Authorization, X-Api-Key...). An AI model (kind AI_MODEL) has aiProviderId (required: the id of its
         provider, or {"${'$'}op": "<ref>"} of a provider created earlier in the plan), apiModelName (required), alias (e.g. BIG,
         SMALL: what an agent's modelName refers to), description, priority, temperature, maxCompletionTokens, contextWindow,
-        pricing, reasoningEffort, supportsAdvancedExecution, api (CHAT_COMPLETIONS or RESPONSES, for an OpenAI provider only;
+        pricing, reasoningEffort, supportsAdvancedExecution, api (CHAT_COMPLETIONS, RESPONSES or MESSAGES, for an OpenAI provider only;
         absent or null picks one automatically, which is the right choice unless the user asks for an API). A model has no scope of its own: it takes its provider's, so give
         it no 'scope', namespaceId or userId.
         A namespace's Git repository, which gives each case its worktree, is an integration of type

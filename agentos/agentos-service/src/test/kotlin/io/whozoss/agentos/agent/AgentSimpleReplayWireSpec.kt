@@ -17,6 +17,7 @@ import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
@@ -226,6 +227,8 @@ class AgentSimpleReplayWireSpec :
                     // A Claude model name, so that RequestyPromptCache marks the OpenAI-compatible requests.
                     apiModelName = modelName ?: if (apiType == AiApiType.Anthropic) "claude-sonnet-4-5" else "anthropic/claude-sonnet-4-5",
                     maxCompletionTokens = 1024,
+                    // Auto would pick the Messages API, see AgentSimpleThinkingWireSpec.
+                    api = ModelApi.CHAT_COMPLETIONS.takeIf { modelName == null },
                 )
             ChatClientProvider(factory, usageConfig = usageConfig).getChatClient(
                 model,

@@ -1724,7 +1724,8 @@ Generate ONLY the JSON object matching the input schema above, Output requiremen
         internal fun isTruncated(finishReason: String?): Boolean {
             if (finishReason == null) return false
             return finishReason.equals("length", ignoreCase = true) ||
-                finishReason.equals("max_tokens", ignoreCase = true)
+                finishReason.equals("max_tokens", ignoreCase = true) ||
+                finishReason.equals("model_context_window_exceeded", ignoreCase = true)
         }
 
         /** How many recent tool responses to inspect for repetition. */

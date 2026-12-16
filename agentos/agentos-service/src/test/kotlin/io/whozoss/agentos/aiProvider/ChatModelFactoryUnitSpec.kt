@@ -178,9 +178,11 @@ class ChatModelFactoryUnitSpec :
             Route("https://api.openai.com.example.org/v1", "gpt-5", null, ModelApi.CHAT_COMPLETIONS),
             Route("https://router.eu.requesty.ai/v1", "openai/gpt-5", null, ModelApi.RESPONSES),
             Route("https://router.requesty.ai", "vertex/gemini-3.8-flash", null, ModelApi.RESPONSES),
-            Route("https://router.requesty.ai/v1", "bedrock/Claude-sonnet-4-5", null, ModelApi.CHAT_COMPLETIONS),
-            Route("https://router.requesty.ai/v1", "policy/anthropic-first", null, ModelApi.CHAT_COMPLETIONS),
+            Route("https://router.requesty.ai/v1", "bedrock/Claude-sonnet-4-5", null, ModelApi.MESSAGES),
+            Route("https://router.requesty.ai/v1", "policy/anthropic-first", null, ModelApi.MESSAGES),
             Route("https://gateway.example.org/v1", "gpt-5", null, ModelApi.CHAT_COMPLETIONS),
+            Route("https://gateway.example.org/v1", "claude-sonnet-5-5", null, ModelApi.CHAT_COMPLETIONS),
+            Route("https://gateway.example.org/v1", "claude-sonnet-5-5", ModelApi.MESSAGES, ModelApi.MESSAGES),
             Route("https://api.openai.com", "gpt-5", ModelApi.CHAT_COMPLETIONS, ModelApi.CHAT_COMPLETIONS),
             Route("https://gateway.example.org/v1", "gpt-5", ModelApi.RESPONSES, ModelApi.RESPONSES),
             Route("https://router.requesty.ai/v1", "anthropic/claude-sonnet-4-5", ModelApi.RESPONSES, ModelApi.RESPONSES),
@@ -189,6 +191,7 @@ class ChatModelFactoryUnitSpec :
                 val options = factory.createChatModel(AiApiType.OpenAI, baseUrl, "key", model, api = api).options
                 when (expected) {
                     ModelApi.RESPONSES -> options.shouldBeInstanceOf<OpenAiResponsesChatOptions>()
+                    ModelApi.MESSAGES -> options.shouldBeInstanceOf<AnthropicChatOptions>()
                     ModelApi.CHAT_COMPLETIONS -> options.shouldBeInstanceOf<OpenAiChatOptions>()
                 }
             }

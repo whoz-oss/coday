@@ -8221,6 +8221,7 @@ components:
       enum:
       - CHAT_COMPLETIONS
       - RESPONSES
+      - MESSAGES
     ModelPricing:
       type: object
       properties:

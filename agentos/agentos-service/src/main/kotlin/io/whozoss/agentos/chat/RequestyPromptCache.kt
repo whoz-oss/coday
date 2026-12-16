@@ -151,13 +151,13 @@ internal object RequestyPromptCache : KLogging() {
 }
 
 /**
- * Which models get the explicit prompt cache markers when they are reached through Requesty.
+ * Which models are Claude when they are reached through Requesty: they get the explicit prompt cache markers, and the
+ * Messages API when their API is Auto.
  *
  * [modelPattern] is a regular expression searched in the API model name (a match anywhere counts). The default
- * matches every Claude model name (`anthropic/claude-*`, `policy/claude-*`...). Requesty policy names do not always
- * tell the backing model: extend the pattern for policies backed by Claude, e.g.
- * `(?i)claude|^policy/sonnet-with-fallback$`. The markers must only reach Anthropic models. They exist on chat
- * completions only, where a model that matches stays when its API is Auto.
+ * matches every Claude model name (`anthropic/claude-*`, `policy/claude-*`...) and the policies named after
+ * Anthropic. Requesty policy names do not always tell the backing model: extend the pattern for policies backed by
+ * Claude, e.g. `(?i)claude|^policy/sonnet-with-fallback$`. The markers must only reach Anthropic models.
  */
 @ConfigurationProperties(prefix = "agentos.requesty.prompt-cache")
 data class RequestyPromptCacheProperties(
@@ -171,6 +171,6 @@ data class RequestyPromptCacheProperties(
     fun matchesModel(modelName: String?): Boolean = modelName != null && modelRegex.containsMatchIn(modelName)
 
     companion object {
-        const val DEFAULT_MODEL_PATTERN = "(?i)claude"
+        const val DEFAULT_MODEL_PATTERN = "(?i)claude|anthropic"
     }
 }

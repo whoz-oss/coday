@@ -127,8 +127,8 @@
           <p class="ds-hint">Only providers of type OpenAI offer a choice of API.</p>
         } @else {
           <p class="ds-hint">
-            Auto uses Responses for Requesty and OpenAI, and Chat completions for any other server. Claude models via
-            Requesty use Chat completions for now.
+            Auto uses Messages for Claude models via Requesty, Responses for other Requesty models and OpenAI, and Chat
+            completions for any other server.
           </p>
         }
         @if (apiValue()) {

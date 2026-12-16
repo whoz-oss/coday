@@ -11,8 +11,11 @@ import mu.KLogging
 import okhttp3.Interceptor
 import org.springframework.ai.anthropic.AnthropicCacheOptions
 import org.springframework.ai.anthropic.AnthropicCacheStrategy
+import org.springframework.ai.anthropic.AnthropicCacheTtl
 import org.springframework.ai.anthropic.AnthropicChatModel
 import org.springframework.ai.anthropic.AnthropicChatOptions
+import org.springframework.ai.anthropic.http.okhttp.AnthropicHttpClientBuilderCustomizer
+import org.springframework.ai.chat.messages.MessageType
 import org.springframework.ai.chat.model.ChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatModel
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions
@@ -55,14 +58,15 @@ data class AnthropicProperties(
 
 /**
  * Builds the provider-specific [ChatModel] for an [AiApiType]. A model of an [AiApiType.OpenAI] provider is called
- * through chat completions or the Responses API, as its [ModelApi] says or as [autoApi] picks; the other types have one
- * API each. The headers saved on the provider go with every call, except to Gemini and Ollama.
+ * through the API its [ModelApi] says, or the one [autoApi] picks; the other types have one API each. The headers saved
+ * on the provider go with every call, except to Gemini and Ollama.
  *
  * Spring AI 2 chat models never execute tools (checked in the 2.0.2 sources of the OpenAI, Anthropic, Google GenAI
  * and Ollama models): they only read the tool definitions of the request and return the tool calls. Tools run in
  * [UsageTrackingChatModel] or in the `ChatClient` advisor, both through [io.whozoss.agentos.agent.RoundAwareToolCallingManager]
  * (see [ChatClientProvider]). So no tool calling manager is given to the OpenAI and Anthropic builders (the setter is
  * deprecated for removal), and Gemini and Ollama, whose constructors require one, get [DEFINITIONS_ONLY].
+ * The Messages API is the exception, see [MessagesBody].
  *
  * [requestyPromptCache] tells which models get the explicit prompt cache markers through Requesty; every model
  * reached through Requesty also gets the case id, the tool tags and `extra.TOOL` metadata of [RequestyMetadata].
@@ -94,6 +98,8 @@ class ChatModelFactory internal constructor(
         aiProviderProperties,
         RequestyPromptCache::isRequesty,
     )
+
+    private val refusedReasoning = RefusedReasoning()
 
     fun createChatModel(
         apiType: AiApiType,
@@ -131,6 +137,20 @@ class ChatModelFactory internal constructor(
                             maxCompletionTokens = maxCompletionTokens,
                             headers = headers,
                             reasoningEffort = reasoningEffort,
+                            providerCost = providerCost,
+                            caseId = caseId,
+                        )
+                    }
+
+                    ModelApi.MESSAGES -> {
+                        createMessagesModel(
+                            baseUrl = url,
+                            apiKey = resolvedApiKey,
+                            model = modelName,
+                            maxCompletionTokens = maxCompletionTokens,
+                            headers = headers,
+                            reasoningEffort = reasoningEffort,
+                            promptCacheTtl = promptCacheTtl,
                             providerCost = providerCost,
                             caseId = caseId,
                         )
@@ -199,16 +219,16 @@ class ChatModelFactory internal constructor(
 
     /**
      * The API of a model set to Auto. Only OpenAI and Requesty are known to have the Responses API; any other host gets
-     * chat completions, which nearly all of them have. Claude via Requesty stays there too, for its cache markers.
+     * chat completions, which nearly all of them have. Claude via Requesty gets its own API, the one that takes back its
+     * thinking and its cache markers.
      */
     internal fun autoApi(
         baseUrl: String,
         model: String,
     ): ModelApi {
         val requesty = isRequestyBaseUrl(baseUrl)
-        val claude = requestyPromptCache.matchesModel(model) || model.contains("anthropic", ignoreCase = true)
         return when {
-            requesty && claude -> ModelApi.CHAT_COMPLETIONS
+            requesty && requestyPromptCache.matchesModel(model) -> ModelApi.MESSAGES
             requesty || isOpenAi(baseUrl) -> ModelApi.RESPONSES
             else -> ModelApi.CHAT_COMPLETIONS
         }
@@ -253,14 +273,72 @@ class ChatModelFactory internal constructor(
                         providerCost?.let(ProviderCostCapture::okHttpInterceptor),
                     ),
                 ).build()
-        return ReasoningFallbackChatModel(SdkChatModel(model, http, ModelApi.RESPONSES))
+        return ReasoningFallbackChatModel(SdkChatModel(model, http, ModelApi.RESPONSES), refusedReasoning)
+    }
+
+    /**
+     * Anthropic's Messages API. Spring AI sends no temperature to it. It puts cache markers on the last tool, the
+     * system prompt, the last user message and the last tool result: four, which is all Anthropic takes.
+     */
+    private fun createMessagesModel(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        maxCompletionTokens: Int?,
+        headers: Map<String, String>,
+        reasoningEffort: ReasoningEffort?,
+        promptCacheTtl: PromptCacheTtl,
+        providerCost: ProviderReportedCost?,
+        caseId: String?,
+    ): ChatModel {
+        val ttl = if (promptCacheTtl == PromptCacheTtl.EXTENDED) AnthropicCacheTtl.ONE_HOUR else AnthropicCacheTtl.FIVE_MINUTES
+        val options =
+            AnthropicChatOptions
+                .builder()
+                // The SDK adds /v1/messages itself.
+                .baseUrl(baseUrl.trimEnd('/').removeSuffix("/v1"))
+                .apiKey(apiKey)
+                // Requesty may send the call to Vertex, which refuses the newer version the SDK asks for.
+                .customHeaders(mapOf("anthropic-version" to "2023-06-01") + headers.savedOnProvider())
+                .timeout(aiProviderProperties.requestTimeout)
+                .model(model)
+                .maxTokens(maxCompletionTokens ?: MESSAGES_DEFAULT_MAX_TOKENS)
+                // As Spring AI does for OpenAI's SDK.
+                .maxRetries(3)
+                .cacheOptions(
+                    AnthropicCacheOptions
+                        .builder()
+                        .strategy(AnthropicCacheStrategy.CONVERSATION_HISTORY)
+                        .cacheToolResults(true)
+                        .messageTypeTtl(MessageType.entries.associateWith { ttl })
+                        .build(),
+                ).applyReasoningEffort(reasoningEffort)
+                .build()
+        val http = InFlightCall()
+        val messagesBody = MessagesBody(requesty = isRequestyBaseUrl(baseUrl))
+        val hooks =
+            listOfNotNull(
+                http,
+                messagesBody,
+                RequestyRequestRewriter.okHttpInterceptor(listOf(RequestyMetadata.step(caseId))).takeIf { isRequestyBaseUrl(baseUrl) },
+                providerCost?.let(ProviderCostCapture::okHttpInterceptor),
+            )
+        val chatModel =
+            AnthropicChatModel
+                .builder()
+                .options(options)
+                .toolCallingManager(messagesBody)
+                .observationRegistry(observationRegistry)
+                .httpClientBuilderCustomizers(hooks.map { hook -> AnthropicHttpClientBuilderCustomizer { it.interceptor(hook) } })
+                .build()
+        return ReasoningFallbackChatModel(SdkChatModel(chatModel, http, ModelApi.MESSAGES), refusedReasoning)
     }
 
     /** OkHttp interceptors for the transport of the OpenAI SDK behind Spring AI 2, in this order. */
     private fun openAiHooks(vararg hooks: Interceptor?): List<OpenAiHttpClientBuilderCustomizer> =
         hooks.filterNotNull().map { hook -> OpenAiHttpClientBuilderCustomizer { it.interceptor(hook) } }
 
-    /** The headers saved on the provider, without any that would replace the API key. The case id goes to vLLM only. */
+    /** The headers saved on the provider, without any that would replace the key or the API version. The case id goes to vLLM only. */
     private fun Map<String, String>.savedOnProvider() = filterKeys { it.lowercase() !in NOT_SAVED_HEADERS }
 
     private fun createChatCompletionsModel(
@@ -416,7 +494,7 @@ class ChatModelFactory internal constructor(
                 .observationRegistry(observationRegistry)
                 .httpClientBuilderCustomizer { it.interceptor(http) }
                 .build()
-        return SdkChatModel(chatModel, http)
+        return ReasoningFallbackChatModel(SdkChatModel(chatModel, http), refusedReasoning)
     }
 
     private fun createGeminiModel(
@@ -497,7 +575,10 @@ class ChatModelFactory internal constructor(
 
         private const val DEFAULT_TEMPERATURE = 1.0
         private const val OPENAI_HOST = "api.openai.com"
-        private val NOT_SAVED_HEADERS = setOf("authorization", "x-api-key", ChatClientProvider.X_SESSION_ID.lowercase())
+        private val NOT_SAVED_HEADERS = setOf("authorization", "x-api-key", "anthropic-version", ChatClientProvider.X_SESSION_ID.lowercase())
+
+        /** Requesty answers an empty content without a limit, and the default of Spring AI (4,096) cuts answers. */
+        private const val MESSAGES_DEFAULT_MAX_TOKENS = 64_000
 
         /** Only used by Gemini and Ollama to read the tool definitions of a request: they never execute tools. */
         private val DEFINITIONS_ONLY: ToolCallingManager = ToolCallingManager.builder().build()

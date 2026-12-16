@@ -165,7 +165,7 @@ class FilesystemAiModelRepository(
  *   cacheRead: 0.2
  *   cacheWrite: 2.5
  * supportsAdvancedExecution: true   # optional, default false: capability required by agents configured in ADVANCED mode; never changes an agent's mode
- * api: RESPONSES                    # optional, default Auto: CHAT_COMPLETIONS or RESPONSES, read for OpenAI providers only
+ * api: RESPONSES                    # optional, default Auto: CHAT_COMPLETIONS, RESPONSES or MESSAGES, for OpenAI providers only
  * ```
  */
 @JsonIgnoreProperties(ignoreUnknown = true)

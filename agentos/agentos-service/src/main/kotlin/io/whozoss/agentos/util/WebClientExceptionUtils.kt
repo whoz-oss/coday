@@ -80,7 +80,7 @@ private val SDK_STATUS = Regex("""^(\d{3}): """)
 private val REJECTED_CODE = Regex("context_length_exceeded|invalid_")
 
 /** A 400 that names an endpoint, e.g. "only supported in v1/responses and not in v1/chat/completions". */
-private val ENDPOINT = Regex("""/(responses|chat/completions)\b""")
+private val ENDPOINT = Regex("""/(responses|messages|chat/completions)\b""")
 
 /**
  * The failure of a provider SDK as a Spring AI exception, with the same message as for a [WebClientResponseException].
