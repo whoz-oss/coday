@@ -18,8 +18,8 @@ import java.time.Instant
 /**
  * The one endpoint the chat bridge posts to; it only acknowledges, [ChatBridgeEventProcessor] answers later.
  *
- * 401: bad or missing token or signature, stale timestamp, or a body over [MAX_BODY_BYTES] (checked first, before any
- * HMAC). 400: no `eventId`. 204: anything but a text `MESSAGE`. 202: otherwise, a repeat included.
+ * 401: bad or missing token (checked first, before the body is read), a declared or actual body over [MAX_BODY_BYTES]
+ * (before any HMAC), bad or missing signature, or stale timestamp. 400: no `eventId`. 204: anything but a text `MESSAGE`. 202: otherwise, a repeat included.
  *
  * It authenticates the bridge, not a user: no `@PreAuthorize`, no identity header, no user ever created.
  * [ChatBridgePaths] exempts it from the authentication filter. `X-Lumisdata-External-Id` is unsigned and never read.
@@ -40,19 +40,22 @@ class ChatBridgeController(
         @RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?,
         request: HttpServletRequest,
     ): ResponseEntity<Void> {
-        // A missing body reads as empty and fails the signature: a 401 like any other.
-        val rawBody = request.inputStream.readNBytes(MAX_BODY_BYTES + 1)
-        val rejection =
+        // Before the body is read: a stranger, or a request that declares more than the cap, costs no read at all.
+        val early =
             when {
-                rawBody.size > MAX_BODY_BYTES -> "size"
-                else ->
-                    rejectionOf(
-                        authorization,
-                        request.getHeader(properties.signature.timestampHeader),
-                        request.getHeader(properties.signature.signatureHeader),
-                        rawBody,
-                    )
+                !ChatBridgeSignature.tokenMatches(properties.inboundToken, authorization) -> "token"
+                request.contentLengthLong > MAX_BODY_BYTES -> "size"
+                else -> null
             }
+        // A missing body reads as empty and fails the signature: a 401 like any other. The cap also holds for a body that
+        // declares nothing or less than it sends (chunked).
+        val rawBody = if (early == null) request.inputStream.readNBytes(MAX_BODY_BYTES + 1) else ByteArray(0)
+        val rejection =
+            early
+                ?: when {
+                    rawBody.size > MAX_BODY_BYTES -> "size"
+                    else -> signatureRejection(request.getHeader(properties.signature.timestampHeader), request.getHeader(properties.signature.signatureHeader), rawBody)
+                }
         return when {
             rejection != null -> {
                 logger.debug { "[ChatBridge] rejected: $rejection" }
@@ -63,16 +66,14 @@ class ChatBridgeController(
         }
     }
 
-    /** A fixed word saying why the request is refused, or null. Never a value. */
-    private fun rejectionOf(
-        authorization: String?,
+    /** "signature" when the signature or the timestamp is wrong, else null. A fixed word, never a value. */
+    private fun signatureRejection(
         timestamp: String?,
         signature: String?,
         rawBody: ByteArray,
     ): String? =
-        when {
-            !ChatBridgeSignature.tokenMatches(properties.inboundToken, authorization) -> "token"
-            !ChatBridgeSignature.verify(
+        "signature".takeUnless {
+            ChatBridgeSignature.verify(
                 scheme = properties.signature,
                 secret = properties.signingSecret,
                 timestampHeader = timestamp,
@@ -80,9 +81,7 @@ class ChatBridgeController(
                 rawBody = rawBody,
                 now = Instant.now(clock),
                 toleranceSeconds = properties.timestampToleranceSeconds,
-            ) -> "signature"
-
-            else -> null
+            )
         }
 
     private fun accept(event: ChatBridgeEvent?): ResponseEntity<Void> =

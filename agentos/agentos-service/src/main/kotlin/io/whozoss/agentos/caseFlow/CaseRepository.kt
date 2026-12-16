@@ -50,6 +50,51 @@ interface CaseRepository : EntityRepository<Case, UUID> {
     ): List<Case>
 
     /**
+     * The latest non-removed case of [namespaceId] whose [Case.externalThreadId] equals [externalThreadId], that
+     * [creatorId] created ([io.whozoss.agentos.sdk.entity.EntityMetadata.createdBy]) and on which that user still holds a
+     * DIRECT `ADMIN` relation; null when there is none. The key is compared whole, never as a prefix. Another user's
+     * case is never returned, even one shared with them as ADMIN.
+     */
+    fun findLatestByExternalThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalThreadId: String,
+    ): Case?
+
+    /**
+     * Same as [findLatestByExternalThreadId], on [Case.externalReplyThreadId]: the case whose BOT message has the key
+     * [externalReplyThreadId]. Same isolation: namespace, creator, not removed, direct `ADMIN`, equality, latest first, one result.
+     */
+    fun findLatestByExternalReplyThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalReplyThreadId: String,
+    ): Case?
+
+    /**
+     * The cases that could still be the target of a reply under a bot message the service has not learned the id of: this user's, in
+     * this namespace, created by them, with a direct `ADMIN`, not removed, whose [Case.externalThreadId] starts with
+     * [keyPrefix], fully matches the regular expression [keyPattern] (the exact shape of a per-message key) and whose
+     * [Case.externalReplyThreadId] is null; newest first, at most [limit]. The order only BOUNDS how many are
+     * asked, it never says which one is the answer.
+     */
+    fun findReplyCandidates(
+        namespaceId: UUID,
+        creatorId: UUID,
+        keyPrefix: String,
+        keyPattern: String,
+        limit: Int,
+    ): List<Case>
+
+    /**
+     * Sets [Case.externalReplyThreadId] of [caseId], and nothing else: not a full save, which would race with a status change.
+     */
+    fun setExternalReplyThreadId(
+        caseId: UUID,
+        externalReplyThreadId: String,
+    )
+
+    /**
      * Find all active (non-removed), non-terminal sub-cases whose [Case.parentCaseId] matches [parentCaseId].
      *
      */

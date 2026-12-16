@@ -8,6 +8,7 @@ import io.mockk.clearAllMocks
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.permissions.Action
@@ -180,6 +181,50 @@ class CaseControllerSpec :
                     PermissionRelation.ADMIN,
                 )
             }
+        }
+
+        "create builds the case with no chat conversation key, and no creator of its own: a web case is never a chat conversation" {
+            val r = caseResource(id = null)
+            val saved = caseEntity()
+            val built = slot<Case>()
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.create(capture(built)) } returns saved
+            every { permissionService.grantPermission(any(), any(), any(), any()) } just Runs
+
+            controller.create(r)
+
+            built.captured.externalThreadId shouldBe null
+            built.captured.externalReplyThreadId shouldBe null
+        }
+
+        "update keeps the chat conversation key of the stored case, whatever the body says" {
+            val stored = caseEntity().copy(externalThreadId = "chat-bridge:SLACK")
+            val updated = slot<Case>()
+            every { caseService.findById(stored.id) } returns stored
+            every { caseService.update(capture(updated)) } answers { firstArg() }
+            every { userService.getCurrentUser() } returns caller
+            every { favoriteService.listDirectRelations(any(), any()) } returns emptyMap()
+            every { caseEventService.findLastMessageTimestamps(any()) } returns emptyMap()
+
+            controller.update(stored.id, caseResource(id = stored.id).copy(title = "Renamed"))
+
+            updated.captured.externalThreadId shouldBe "chat-bridge:SLACK"
+            updated.captured.title shouldBe "Renamed"
+        }
+
+        "update keeps the key of the bot message of the stored case, whatever the body says" {
+            val stored = caseEntity().copy(externalThreadId = "chat-bridge:SLACK:1797421248.600609", externalReplyThreadId = "chat-bridge:SLACK:1797426563.881159")
+            val updated = slot<Case>()
+            every { caseService.findById(stored.id) } returns stored
+            every { caseService.update(capture(updated)) } answers { firstArg() }
+            every { userService.getCurrentUser() } returns caller
+            every { favoriteService.listDirectRelations(any(), any()) } returns emptyMap()
+            every { caseEventService.findLastMessageTimestamps(any()) } returns emptyMap()
+
+            controller.update(stored.id, caseResource(id = stored.id).copy(title = "Renamed"))
+
+            updated.captured.externalReplyThreadId shouldBe "chat-bridge:SLACK:1797426563.881159"
+            updated.captured.externalThreadId shouldBe "chat-bridge:SLACK:1797421248.600609"
         }
 
         "create preserves runCostThreshold from the request" {

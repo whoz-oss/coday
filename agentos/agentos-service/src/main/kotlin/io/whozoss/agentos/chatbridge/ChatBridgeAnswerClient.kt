@@ -17,6 +17,15 @@ import java.time.Instant
 /** Posts an answer to the bridge. Never throws: whether the bridge got it must not change what happens to the case. */
 fun interface ChatBridgeAnswerClient {
     fun post(callback: AnswerCallback)
+
+    /**
+     * Same as [post], and says whether the bridge took it: what a caller that may retry needs to know. The default is for a client
+     * that cannot tell: it delivered if [post] did not throw.
+     */
+    fun postDelivered(callback: AnswerCallback): Boolean {
+        post(callback)
+        return true
+    }
 }
 
 /**
@@ -39,6 +48,10 @@ class HttpChatBridgeAnswerClient(
             .build()
 
     override fun post(callback: AnswerCallback) {
+        postDelivered(callback)
+    }
+
+    override fun postDelivered(callback: AnswerCallback): Boolean {
         val outcome =
             try {
                 val body = objectMapper.writeValueAsBytes(callback)
@@ -67,6 +80,7 @@ class HttpChatBridgeAnswerClient(
         if (outcome != null) {
             logger.warn { "[ChatBridge] answer for event ${loggableId(callback.eventId)} not delivered: $outcome" }
         }
+        return outcome == null
     }
 
     companion object : KLogging()

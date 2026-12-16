@@ -16,6 +16,7 @@ import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
+import io.whozoss.agentos.sdk.entity.EntityMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -185,6 +186,17 @@ class CaseRuntime(
 
     private val _statusFlow = MutableStateFlow(initialStatus)
 
+    /**
+     * Whether this runtime was built, in this process, around a case that was persisted in-flight (PENDING or RUNNING): the
+     * run that status describes belonged to a process that is gone, so nothing runs it. True until something of THIS process
+     * claims or launches the runtime: a claim, a run, or a user message that was stored (not one that failed to be), which
+     * makes its status real again. A runtime built
+     * for a new case, or around an IDLE or terminal one, is never abandoned: the status it shows is its own.
+     */
+    @Volatile
+    var rehydratedInFlight: Boolean = initialStatus == CaseStatus.PENDING || initialStatus == CaseStatus.RUNNING
+        private set
+
     // -------------------------------------------------------------------------
     // Public state
     // -------------------------------------------------------------------------
@@ -296,6 +308,7 @@ class CaseRuntime(
     fun claimPending(): CaseStatus? = synchronized(this) {
         if (!isRunning() && _statusFlow.value != CaseStatus.PENDING) {
             _statusFlow.value = CaseStatus.PENDING
+            rehydratedInFlight = false
             CaseStatus.PENDING
         } else null
     }
@@ -330,6 +343,12 @@ class CaseRuntime(
 
     /** Monotonic count of non-blocking live emissions rejected by the runtime buffer. */
     val deliveryFailureCount get() = emitter.deliveryFailureCount
+
+    /**
+     * The events of the live runtime, oldest first: a snapshot, read-only. Lets a caller that holds the runtime read the log
+     * without a database round trip; a runtime rehydrated by [CaseService.getCaseRuntime] holds the whole persisted log.
+     */
+    fun loggedEvents(): List<CaseEvent> = eventList.getAll()
 
     fun pushEvents(events: Collection<CaseEvent>) {
         events.forEach { eventList.add(it) }
@@ -372,13 +391,19 @@ class CaseRuntime(
      *
      * When [sessionContext] is non-null, it is embedded directly in the [MessageEvent]
      * as [io.whozoss.agentos.sdk.caseEvent.MessageEvent.sessionContext].
+     *
+     * [eventId], when given, is the id of the stored [MessageEvent] or [AnswerEvent] instead of a random one: a caller that
+     * derives it from something stable can find its own message again after a restart.
+     *
+     * @return the id of the stored [MessageEvent] or [AnswerEvent]
      */
     fun addUserMessage(
         actor: Actor,
         content: List<MessageContent>,
         answerToEventId: UUID? = null,
         sessionContext: Map<String, Any?>? = null,
-    ) {
+        eventId: UUID? = null,
+    ): UUID {
         logger.info {
             "[CaseRuntime $id] addUserMessage - actor: ${actor.id}, " +
                 "content: ${content.size} part(s), answerTo: $answerToEventId"
@@ -404,18 +429,32 @@ class CaseRuntime(
                     if (answerText.isBlank()) {
                         logger.warn { "[CaseRuntime $id] Answer text is blank for question $answerToEventId" }
                     } else {
-                        storeAndEmitEvent(questionEvent.createAnswer(actor, answerText))
+                        val answer = questionEvent.createAnswer(actor, answerText)
+                        val stored = eventId?.let { answer.copy(metadata = answer.metadata.copy(id = it)) } ?: answer
+                        storeAndEmitEvent(stored)
                         logger.info { "[CaseRuntime $id] Answer added for question: ${questionEvent.question}" }
-                        return // answer is passive — waits for agent to process it
+                        rehydratedInFlight = false
+                        return stored.id // answer is passive — waits for agent to process it
                     }
                 }
             }
         }
 
-        storeAndEmitEvent(
-            MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor, content = content, sessionContext = sessionContext),
-        )
+        val message =
+            MessageEvent(
+                metadata = eventId?.let { EntityMetadata(id = it) } ?: EntityMetadata(),
+                caseId = id,
+                namespaceId = namespaceId,
+                actor = actor,
+                content = content,
+                sessionContext = sessionContext,
+            )
+        storeAndEmitEvent(message)
         selectAgent(content, eventList.getAll()).forEach { storeAndEmitEvent(it) }
+        // Only once the message is stored and its agent selected: a failure above leaves a stranded runtime stranded, so that
+        // the chat bridge keeps telling it is stuck instead of "still working" for a run nothing will ever start.
+        rehydratedInFlight = false
+        return message.id
     }
 
     // -------------------------------------------------------------------------
@@ -447,6 +486,7 @@ class CaseRuntime(
                 if (!runInFlight.compareAndSet(false, true)) {
                     false
                 } else {
+                    rehydratedInFlight = false
                     stopRequest.set(StopRequest.NOT_REQUESTED)
                     true
                 }

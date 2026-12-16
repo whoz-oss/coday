@@ -81,6 +81,51 @@ open class Neo4jCaseRepository(
                 true
             } ?: false
 
+    override fun findLatestByExternalThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalThreadId: String,
+    ): Case? =
+        caseNodeNeo4jRepository
+            .findLatestByExternalThreadId(
+                namespaceId = namespaceId.toString(),
+                creatorId = creatorId.toString(),
+                externalThreadId = externalThreadId,
+            )?.toDomain()
+
+    override fun findLatestByExternalReplyThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalReplyThreadId: String,
+    ): Case? =
+        caseNodeNeo4jRepository
+            .findLatestByExternalReplyThreadId(
+                namespaceId = namespaceId.toString(),
+                creatorId = creatorId.toString(),
+                externalReplyThreadId = externalReplyThreadId,
+            )?.toDomain()
+
+    override fun findReplyCandidates(
+        namespaceId: UUID,
+        creatorId: UUID,
+        keyPrefix: String,
+        keyPattern: String,
+        limit: Int,
+    ): List<Case> =
+        caseNodeNeo4jRepository
+            .findReplyCandidates(
+                namespaceId = namespaceId.toString(),
+                creatorId = creatorId.toString(),
+                keyPrefix = keyPrefix,
+                keyPattern = keyPattern,
+                limit = limit,
+            ).map { it.toDomain() }
+
+    override fun setExternalReplyThreadId(
+        caseId: UUID,
+        externalReplyThreadId: String,
+    ) = caseNodeNeo4jRepository.setExternalReplyThreadId(caseId.toString(), externalReplyThreadId)
+
     override fun findActiveByParentCaseId(parentCaseId: UUID): List<Case> =
         caseNodeNeo4jRepository
             .findActiveByParentCaseId(parentCaseId.toString())

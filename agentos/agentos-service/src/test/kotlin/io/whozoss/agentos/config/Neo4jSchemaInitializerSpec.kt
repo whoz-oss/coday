@@ -105,6 +105,30 @@ class Neo4jSchemaInitializerSpec : StringSpec() {
                 .one().orElse(0L) shouldBe 1L
         }
 
+        "creates the case_external_thread_creator index on (externalThreadId, createdBy), and a second run changes nothing" {
+            runInitializer()
+            runInitializer()
+
+            neo4jClient.query(
+                "SHOW INDEXES YIELD name, labelsOrTypes, properties WHERE name = 'case_external_thread_creator' " +
+                    "RETURN labelsOrTypes + properties AS shape"
+            ).fetchAs(List::class.java)
+                .mappedBy { _, record -> record["shape"].asList() }
+                .all().toList() shouldBe listOf(listOf("Case", "externalThreadId", "createdBy"))
+        }
+
+        "creates the case_external_reply_thread_creator index on (externalReplyThreadId, createdBy), and a second run changes nothing" {
+            runInitializer()
+            runInitializer()
+
+            neo4jClient.query(
+                "SHOW INDEXES YIELD name, labelsOrTypes, properties WHERE name = 'case_external_reply_thread_creator' " +
+                    "RETURN labelsOrTypes + properties AS shape"
+            ).fetchAs(List::class.java)
+                .mappedBy { _, record -> record["shape"].asList() }
+                .all().toList() shouldBe listOf(listOf("Case", "externalReplyThreadId", "createdBy"))
+        }
+
         "ensures skill constraints exist and are queryable" {
             runInitializer()
 

@@ -322,6 +322,11 @@ agentos:
     inbound-token: ${AGENTOS_CHAT_BRIDGE_INBOUND_TOKEN:}
     signing-secret: ${AGENTOS_CHAT_BRIDGE_SIGNING_SECRET:}
     answer-url: ${AGENTOS_CHAT_BRIDGE_ANSWER_URL:}
+    # Interim, Slack only: every top-level message is its own conversation; a thread reply under the user's message or under the bot's
+    # answer continues it. The first answer then goes through the proactive API (answer-url must end with /product/answers, and the Slack
+    # app needs im:write). Off: one conversation per DM, answers by callback only. See agentos/docs/chat-bridge.md.
+    # Override with env var: AGENTOS_CHAT_BRIDGE_SLACK_CONVERSATION_PER_MESSAGE
+    slack-conversation-per-message: ${AGENTOS_CHAT_BRIDGE_SLACK_CONVERSATION_PER_MESSAGE:true}
     # The bridge's signing contract (defaults = Lumisdata Product API 2.3.0): version label, HMAC algorithm (HmacSHA256,
     # HmacSHA384 or HmacSHA512) and header names. A change in how the signed text is composed needs a code change.
     signature:

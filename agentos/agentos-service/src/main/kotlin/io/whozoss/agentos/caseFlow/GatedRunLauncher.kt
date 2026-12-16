@@ -42,6 +42,9 @@ internal class GatedRunLauncher(
 
     fun isAdmitted(caseId: UUID): Boolean = executionJobs[caseId]?.isCompleted == false
 
+    /** Whether a turn of [caseId] is held back by the gate or admitted and not finished: PENDING for a reason. */
+    fun isHeldOrAdmitted(caseId: UUID): Boolean = isAdmitted(caseId) || caseId in deferredRuns
+
     /**
      * Mark the turn [io.whozoss.agentos.sdk.caseFlow.CaseStatus.PENDING] and start it once
      * the gate admits it. The user's message is already persisted, and [resumeIfPending] picks

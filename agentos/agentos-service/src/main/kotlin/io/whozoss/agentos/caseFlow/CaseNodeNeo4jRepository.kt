@@ -94,6 +94,83 @@ interface CaseNodeNeo4jRepository : Neo4jRepository<CaseNode, String> {
     ): List<CaseNode>
 
     /**
+     * The latest case of a chat conversation: same namespace, same [externalThreadId] (equality, never a prefix),
+     * created by [creatorId], not removed, and [creatorId] still holds a direct `ADMIN` edge on it.
+     *
+     * Served by the composite index `case_external_thread_creator` (see [io.whozoss.agentos.config.Neo4jSchemaInitializer]);
+     * the namespace, removal and ADMIN tests are residual filters.
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace {id: $namespaceId})
+            WHERE c.externalThreadId = $externalThreadId AND c.createdBy = $creatorId
+              AND (c.removed IS NULL OR c.removed = false)
+              AND EXISTS { MATCH (:User {id: $creatorId})-[:ADMIN]->(c) }
+            RETURN c, r, ns ORDER BY c.created DESC, c.id DESC LIMIT 1
+            """,
+    )
+    fun findLatestByExternalThreadId(
+        namespaceId: String,
+        creatorId: String,
+        externalThreadId: String,
+    ): CaseNode?
+
+    /**
+     * Same as [findLatestByExternalThreadId], on `externalReplyThreadId`: equality, namespace, creator, not removed, direct `ADMIN`,
+     * newest first, one result. Served by the composite index `case_external_reply_thread_creator`.
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace {id: $namespaceId})
+            WHERE c.externalReplyThreadId = $externalReplyThreadId AND c.createdBy = $creatorId
+              AND (c.removed IS NULL OR c.removed = false)
+              AND EXISTS { MATCH (:User {id: $creatorId})-[:ADMIN]->(c) }
+            RETURN c, r, ns ORDER BY c.created DESC, c.id DESC LIMIT 1
+            """,
+    )
+    fun findLatestByExternalReplyThreadId(
+        namespaceId: String,
+        creatorId: String,
+        externalReplyThreadId: String,
+    ): CaseNode?
+
+    /**
+     * The cases whose bot message is not known yet, to ask the bridge about: this user's, created by them, in the namespace, direct
+     * `ADMIN`, not removed, key starting with [keyPrefix], `externalReplyThreadId` unset; newest first, at most [limit]. The order
+     * only bounds the number of questions asked; the answer is decided by the exact thread id the bridge returns.
+     */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace {id: $namespaceId})
+            WHERE c.createdBy = $creatorId AND c.externalThreadId STARTS WITH $keyPrefix AND c.externalThreadId =~ $keyPattern
+              AND c.externalReplyThreadId IS NULL
+              AND (c.removed IS NULL OR c.removed = false)
+              AND EXISTS { MATCH (:User {id: $creatorId})-[:ADMIN]->(c) }
+            RETURN c, r, ns ORDER BY c.created DESC, c.id DESC LIMIT $limit
+            """,
+    )
+    fun findReplyCandidates(
+        namespaceId: String,
+        creatorId: String,
+        keyPrefix: String,
+        keyPattern: String,
+        limit: Int,
+    ): List<CaseNode>
+
+    /**
+     * Sets `externalReplyThreadId` and nothing else. A full save of the node would overwrite a status change made at the same time.
+     */
+    @Query(
+        $$"""MATCH (c:Case {id: $caseId})
+            SET c.externalReplyThreadId = $externalReplyThreadId
+            """,
+    )
+    fun setExternalReplyThreadId(
+        @Param("caseId") caseId: String,
+        @Param("externalReplyThreadId") externalReplyThreadId: String,
+    )
+
+    /**
      * Find all active, non-terminal sub-cases whose parentCaseId matches, with their namespace edge.
      *
      * Excludes sub-cases that are already in a terminal status (KILLED or ERROR) — killing

@@ -15,6 +15,12 @@ data class ChatBridgeProperties(
     val inboundToken: String = "",
     val signingSecret: String = "",
     val answerUrl: String = "",
+    /**
+     * Interim, Slack only: every top-level message is its own conversation, and a thread reply under the user's message or under the
+     * bot's answer continues it. The first answer is then posted through the proactive API of the bridge, whose URLs are derived from
+     * [answerUrl]: it must end in [ANSWERS_PATH]. See `agentos/docs/chat-bridge.md`.
+     */
+    val slackConversationPerMessage: Boolean = false,
     val signature: SignatureScheme = SignatureScheme(),
     /** Names used in the texts of [ChatBridgeTexts]. */
     val productName: String = "Whoz",
@@ -43,6 +49,8 @@ data class ChatBridgeProperties(
                 when {
                     answerUrl.isBlank() -> add("answer-url is not set")
                     !isHttpUrl(answerUrl) -> add("answer-url is not an http(s) URL")
+                    slackConversationPerMessage && !answerUrl.trim().endsWith(ANSWERS_PATH) ->
+                        add("answer-url must end with $ANSWERS_PATH when slack-conversation-per-message is true")
                 }
                 if (!signature.version.matches(ALPHANUMERIC)) add("signature.version must be letters or digits")
                 if (signature.algorithm !in SIGNATURE_ALGORITHMS) add("signature.algorithm is not one of ${SIGNATURE_ALGORITHMS.joinToString()}")
@@ -90,14 +98,25 @@ data class ChatBridgeProperties(
         private val ALPHANUMERIC = Regex("^[A-Za-z0-9]+$")
         private val HEADER_TOKEN = Regex("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
         const val MIN_SIGNING_SECRET_LENGTH = 32
+
+        /** The path an answer is posted to, and the tail the proactive URLs are derived from. */
+        const val ANSWERS_PATH = "/product/answers"
+        const val MESSAGES_PATH = "/product/messages"
+        const val MESSAGES_STATUS_PATH = "/product/messages/status"
         const val CASE_ID_PLACEHOLDER = "{caseId}"
         private val HTTP_PREFIX = Regex("^https?://[^/\\s]", RegexOption.IGNORE_CASE)
         const val NAMESPACE_ID_PLACEHOLDER = "{namespaceId}"
         const val NAMESPACE_EXTERNAL_ID_PLACEHOLDER = "{namespaceExternalId}"
     }
 
+    /** `<bridge>/product/messages`, derived from [answerUrl]; meaningful only when [slackConversationPerMessage]. */
+    val messagesUrl: String get() = answerUrl.trim().removeSuffix(ANSWERS_PATH) + MESSAGES_PATH
+
+    /** `<bridge>/product/messages/status`, derived from [answerUrl]; meaningful only when [slackConversationPerMessage]. */
+    val messagesStatusUrl: String get() = answerUrl.trim().removeSuffix(ANSWERS_PATH) + MESSAGES_STATUS_PATH
+
     /** Hides the token, the secret and the URLs; the case link template is not printed either. */
     override fun toString(): String =
         "ChatBridgeProperties(enabled=$enabled, productName=$productName, assistantName=$assistantName, " +
-            "inboundToken=<hidden>, signingSecret=<hidden>, answerUrl=<hidden>)"
+            "slackConversationPerMessage=$slackConversationPerMessage, inboundToken=<hidden>, signingSecret=<hidden>, answerUrl=<hidden>)"
 }

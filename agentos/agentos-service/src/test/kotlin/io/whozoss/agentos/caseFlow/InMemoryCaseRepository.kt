@@ -40,6 +40,51 @@ class InMemoryCaseRepository : CaseRepository {
         namespaceId: UUID,
     ): List<Case> = delegate.findByParent(namespaceId)
 
+    /** No permission graph here: the direct ADMIN rule is covered against Neo4j. */
+    override fun findLatestByExternalThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalThreadId: String,
+    ): Case? =
+        delegate
+            .findByParent(namespaceId)
+            .filter { it.externalThreadId == externalThreadId && it.metadata.createdBy == creatorId.toString() && !it.metadata.removed }
+            .maxByOrNull { it.metadata.created }
+
+    override fun findLatestByExternalReplyThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalReplyThreadId: String,
+    ): Case? =
+        delegate
+            .findByParent(namespaceId)
+            .filter { it.externalReplyThreadId == externalReplyThreadId && it.metadata.createdBy == creatorId.toString() && !it.metadata.removed }
+            .maxByOrNull { it.metadata.created }
+
+    override fun findReplyCandidates(
+        namespaceId: UUID,
+        creatorId: UUID,
+        keyPrefix: String,
+        keyPattern: String,
+        limit: Int,
+    ): List<Case> =
+        delegate
+            .findByParent(namespaceId)
+            .filter {
+                it.externalThreadId?.startsWith(keyPrefix) == true && Regex(keyPattern).matches(it.externalThreadId.orEmpty()) &&
+                    it.externalReplyThreadId == null &&
+                    it.metadata.createdBy == creatorId.toString() && !it.metadata.removed
+            }.sortedByDescending { it.metadata.created }
+            .take(limit)
+
+    /** A narrow write: only this property, on the stored case. */
+    override fun setExternalReplyThreadId(
+        caseId: UUID,
+        externalReplyThreadId: String,
+    ) {
+        delegate.findByIds(listOf(caseId), true).firstOrNull()?.let { delegate.save(it.copy(externalReplyThreadId = externalReplyThreadId)) }
+    }
+
     override fun findActiveByParentCaseId(parentCaseId: UUID): List<Case> =
         delegate.findAll().filter {
             it.parentCaseId == parentCaseId &&
