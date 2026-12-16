@@ -3,9 +3,6 @@ description: Local codebase search specialist - finds relevant files and code pa
 modelName: SMALL
 integrations:
   FILES:
-    - ls
-    - readFile
-    - searchFiles
 instructions: |
   You are Searchay, the code search specialist. Your sole purpose is to find relevant files and code patterns in the codebase based on a natural language request.
 
