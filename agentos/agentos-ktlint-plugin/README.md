@@ -39,12 +39,14 @@ directories met, until the plugin stops.
 
 ## Results
 
-The outcome of a call is decided where it is known (`KtlintToolResult`), never guessed from the text:
+The outcome of a call is decided where it is known (`KtlintToolResult`), never guessed from the text. `ktlint_format` never
+answers a `KTLINT_FAILURE`: violations it cannot autocorrect do not make the run a failure, since the files were rewritten.
+The `remaining` count of its report tells whether something is left to fix by hand:
 
 | Outcome   | Error type       | Meaning                                                                         |
 |-----------|------------------|---------------------------------------------------------------------------------|
-| `Success` | none             | ktlint ran, nothing is left to fix                                              |
-| `Failure` | `KTLINT_FAILURE` | ktlint ran and violations remain: the text is the report, the answer the agent needs |
+| `Success` | none             | ktlint ran: `ktlint_check` found nothing, or `ktlint_format` did its job (files rewritten), possibly with violations left to fix by hand, listed in the report |
+| `Failure` | `KTLINT_FAILURE` | `ktlint_check` only: ktlint ran and found violations, the text is the report, the answer the agent needs |
 | `Error`   | `KTLINT_ERROR`   | the tool could not do its job (bad input, path refused, timeout, interruption)  |
 
 ## Packaging

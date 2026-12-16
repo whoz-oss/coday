@@ -29,11 +29,6 @@ class KtlintToolResultUnitSpec :
             result.output shouldBe "ERROR: Path not found: A.kt"
         }
 
-        "ofViolations is a Success when nothing remains and a Failure otherwise" {
-            KtlintToolResult.ofViolations(remaining = 0, text = "t") shouldBe KtlintToolResult.Success(text = "t")
-            KtlintToolResult.ofViolations(remaining = 1, text = "t") shouldBe KtlintToolResult.Failure(text = "t")
-        }
-
         "a successful report whose text starts with ERROR stays a success" {
             // the outcome is decided where it is known, never guessed back from the text
             KtlintToolResult.Success(text = "ERROR-prone.kt: clean").toToolExecutionResult().success shouldBe true
