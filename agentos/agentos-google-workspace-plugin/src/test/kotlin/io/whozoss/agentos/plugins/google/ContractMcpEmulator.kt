@@ -1,8 +1,8 @@
 package io.whozoss.agentos.plugins.google
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.ObjectNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.mcp.McpTransport
 import java.time.OffsetDateTime
 import java.util.Base64
@@ -40,10 +40,10 @@ internal class McpEmulator(private val world: GoogleWorld) : McpTransport {
             null -> mapper.createObjectNode().put("isError", true).also {
                 it.putArray("content").addObject().put("type", "text").put("text", "NOT_FOUND: SECRET-DETAIL")
             }
-            else -> mapper.createObjectNode().also { it.set<JsonNode>("structuredContent", mapper.valueToTree(outcome)) }
+            else -> mapper.createObjectNode().also { it.set("structuredContent", mapper.valueToTree<JsonNode>(outcome)) }
         }
         val answer = mapper.createObjectNode().put("jsonrpc", "2.0").put("id", message.path("id").asInt())
-        answer.set<JsonNode>("result", result)
+        answer.set("result", result)
         return GoogleResponse(200, "application/json", mapper.writeValueAsBytes(answer))
     }
 
@@ -165,7 +165,7 @@ internal class McpEmulator(private val world: GoogleWorld) : McpTransport {
         val id = world.nextId("created")
         world.createdEvents.add(
             WorldCreatedEvent(
-                calendarId, args.path("summary").asText(), args.path("attendees").map { it.path("email").asText() },
+                calendarId, args.path("summary").asText(), args.path("attendees").values().map { it.path("email").asString() },
                 // Missing means Google's default, which lets guests act: the plugin must say false.
                 guestsCanModify = permissions.path("guestsCanModify").asBoolean(true),
                 guestsCanInviteOthers = permissions.path("guestsCanInviteOthers").asBoolean(true),
@@ -235,7 +235,7 @@ internal class McpEmulator(private val world: GoogleWorld) : McpTransport {
     private fun createDraft(args: JsonNode): Map<String, Any> {
         check(!args.has("bcc") && !args.has("htmlBody") && !args.has("attachments") && !args.has("replyToMessageId")) { "unexpected draft options" }
         world.drafts.add(WorldDraft(
-            args.path("to").map { it.asText() }, args.path("cc").map { it.asText() }, args.path("subject").asText(), args.path("body").asText(),
+            args.path("to").values().map { it.asString() }, args.path("cc").values().map { it.asString() }, args.path("subject").asText(), args.path("body").asText(),
         ))
         return mapOf("id" to world.nextId("r"), "threadId" to "SECRET-THREAD")
     }

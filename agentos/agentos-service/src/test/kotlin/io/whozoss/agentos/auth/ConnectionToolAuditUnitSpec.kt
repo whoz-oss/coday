@@ -1,6 +1,5 @@
 package io.whozoss.agentos.auth
 
-import com.fasterxml.jackson.databind.JsonNode
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -18,6 +17,7 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.sdk.tool.ToolPlugin
 import io.whozoss.agentos.tool.ToolRegistryService
 import io.whozoss.agentos.tool.ToolResolverService
+import tools.jackson.databind.JsonNode
 import java.util.UUID
 
 /** The audit trail of the tool calls that go through a governed connection. */

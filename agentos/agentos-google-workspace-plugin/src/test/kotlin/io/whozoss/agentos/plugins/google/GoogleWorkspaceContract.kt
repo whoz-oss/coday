@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.google
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -129,7 +129,7 @@ abstract class GoogleWorkspaceContract internal constructor(
             val tools = provider(GoogleWorld()).provideTools(mapper.readTree(all), "GW", context())
             val surface = tools.associate { tool ->
                 val schema = mapper.readTree(tool.inputSchema)
-                tool.name to (schema.get("properties").fieldNames().asSequence().toSet() to schema.get("required").map { it.textValue() }.toSet())
+                tool.name to (schema.get("properties").propertyNames().toSet() to schema.get("required").values().map { it.stringValue() }.toSet())
             }
             surface shouldBe mapOf(
                 "GW__drive_list" to (setOf("query", "fullText", "mimeType", "folderId") to emptySet<String>()),
@@ -170,8 +170,8 @@ abstract class GoogleWorkspaceContract internal constructor(
                 file("x1", "SECRET of another drive", drive = "DRIVE_X")
             }
             val listed = json(world.call("drive_list", """{"drive":{"enabled":true,"allowMyDrive":true,"allowedSharedDriveIds":["DRIVE_A","DRIVE_B"]}}"""))
-            listed.get("files").map { it.get("id").textValue() }.toSet() shouldBe setOf("a1", "b1", "m1")
-            listed.get("files").first { it.get("id").textValue() == "a1" } shouldBe mapper.readTree(
+            listed.get("files").values().map { it.get("id").stringValue() }.toSet() shouldBe setOf("a1", "b1", "m1")
+            listed.get("files").values().first { it.get("id").stringValue() == "a1" } shouldBe mapper.readTree(
                 """{"id":"a1","name":"Plan A","mimeType":"text/plain","size":"2","modifiedTime":"2026-11-27T10:00:00Z",
                 "webViewLink":"https://drive.google.com/file/d/a1/view"}""")
             listed.toString() shouldNotContain "SECRET"
@@ -260,7 +260,7 @@ abstract class GoogleWorkspaceContract internal constructor(
                 shortcut("s2", "t2", drive = "DRIVE_A", name = "Denied link")
             }
             val listed = json(world.call("drive_list", drives("\"DRIVE_A\"")))
-            listed.get("files").map { it.get("id").textValue() } shouldBe listOf("f1")
+            listed.get("files").values().map { it.get("id").stringValue() } shouldBe listOf("f1")
             listed.toString() shouldNotContain "t2"
         }
         "[$backend] a folder is browsed only once it passes the policy, and only its own files are listed" {
@@ -270,7 +270,7 @@ abstract class GoogleWorkspaceContract internal constructor(
                 file("in", "Inside", drive = "DRIVE_A", parent = "fa")
                 file("out", "Outside", drive = "DRIVE_A")
             }
-            json(world.call("drive_list", drives("\"DRIVE_A\""), """{"folderId":"fa"}""")).get("files").map { it.get("id").textValue() } shouldBe listOf("in")
+            json(world.call("drive_list", drives("\"DRIVE_A\""), """{"folderId":"fa"}""")).get("files").values().map { it.get("id").stringValue() } shouldBe listOf("in")
             world.calls.clear()
             world.call("drive_list", drives("\"DRIVE_A\""), """{"folderId":"fx"}""").refusedAs("POLICY_DENIED")
             world.calls.none { it == "drive.list" } shouldBe true
@@ -283,8 +283,8 @@ abstract class GoogleWorkspaceContract internal constructor(
                 file("f4", "Budget.pdf", "application/pdf", drive = "DRIVE_A")
             }
             json(world.call("drive_list", drives("\"DRIVE_A\""), """{"query":"budget","mimeType":"text/plain"}"""))
-                .get("files").map { it.get("id").textValue() }.toSet() shouldBe setOf("f1", "f2")
-            json(world.call("drive_list", drives("\"DRIVE_A\""), """{"fullText":"it's"}""")).get("files").map { it.get("id").textValue() } shouldBe listOf("f2")
+                .get("files").values().map { it.get("id").stringValue() }.toSet() shouldBe setOf("f1", "f2")
+            json(world.call("drive_list", drives("\"DRIVE_A\""), """{"fullText":"it's"}""")).get("files").values().map { it.get("id").stringValue() } shouldBe listOf("f2")
             world.calls.clear()
             world.call("drive_list", drives("\"DRIVE_A\""), """{"mimeType":"x' or '1'='1"}""").refusedAs("INVALID_INPUT")
             world.calls shouldBe emptyList()
@@ -298,7 +298,7 @@ abstract class GoogleWorkspaceContract internal constructor(
                 file("m1", "Mine")
                 (1..60).forEach { file("s$it", "Shared $it", ownedByMe = false) }
             }
-            json(hidden.call("drive_list", """{"drive":{"enabled":true,"allowMyDrive":true},"maxItems":3}""")).get("files").map { it.get("id").textValue() } shouldBe listOf("m1")
+            json(hidden.call("drive_list", """{"drive":{"enabled":true,"allowMyDrive":true},"maxItems":3}""")).get("files").values().map { it.get("id").stringValue() } shouldBe listOf("m1")
         }
         "[$backend] a list over its page budget fails as a whole" {
             val world = GoogleWorld().apply {
@@ -313,7 +313,7 @@ abstract class GoogleWorkspaceContract internal constructor(
                 listOf("DRIVE_A", "DRIVE_B", "DRIVE_C").forEach { file("f_$it", "File of $it", drive = it) }
             }
             json(world.call("drive_list", """{"drive":{"enabled":true,"allowedSharedDriveIds":["DRIVE_A","DRIVE_B","DRIVE_C"]},"maxPages":1}"""))
-                .get("files").map { it.get("id").textValue() }.sorted() shouldBe listOf("f_DRIVE_A", "f_DRIVE_B", "f_DRIVE_C")
+                .get("files").values().map { it.get("id").stringValue() }.sorted() shouldBe listOf("f_DRIVE_A", "f_DRIVE_B", "f_DRIVE_C")
         }
         "[$backend] a file moved out of the allowed drives while it is read is neither returned nor written" {
             val world = GoogleWorld().apply {
@@ -383,7 +383,7 @@ abstract class GoogleWorkspaceContract internal constructor(
         }
         "[$backend] gmail_read answers the headers and the text of a plain-text message" {
             val world = GoogleWorld().apply { message("m1", "Hello", body = "Plain body") }
-            val expected = mapper.readTree(headersOf("m1", "Hello")) as com.fasterxml.jackson.databind.node.ObjectNode
+            val expected = mapper.readTree(headersOf("m1", "Hello")) as tools.jackson.databind.node.ObjectNode
             json(world.call("gmail_read", mailbox, """{"messageId":"m1"}""")) shouldBe expected.put("text", "Plain body")
         }
         "[$backend] gmail_search answers the matching messages, narrowed by the required labels on the live message" {
@@ -393,7 +393,7 @@ abstract class GoogleWorkspaceContract internal constructor(
                 message("m3", "Lunch", labels = listOf("Label_ok"))
             }
             expectJson(world.call("gmail_search", labelled, """{"query":"invoice"}"""), """{"messages":[${headersOf("m1", "Invoice paid")}]}""")
-            json(world.call("gmail_search", mailbox, """{"query":"invoice"}""")).get("messages").map { it.get("id").textValue() }.toSet() shouldBe setOf("m1", "m2")
+            json(world.call("gmail_search", mailbox, """{"query":"invoice"}""")).get("messages").values().map { it.get("id").stringValue() }.toSet() shouldBe setOf("m1", "m2")
         }
         "[$backend] a message without every required label is refused on a direct read" {
             val world = GoogleWorld().apply { message("m2", "SECRET subject", labels = listOf("INBOX"), body = "SECRET body") }
@@ -434,11 +434,11 @@ abstract class GoogleWorkspaceContract internal constructor(
                 message("m1", "A received mail")
             }
             val answer = world.call("gmail_draft_list", mailbox)
-            json(answer).get("drafts").map { it.get("id").textValue() } shouldBe listOf("d1", "d2")
-            json(answer).get("drafts").first().get("headers").get("subject").textValue() shouldBe "Proposal"
+            json(answer).get("drafts").values().map { it.get("id").stringValue() } shouldBe listOf("d1", "d2")
+            json(answer).get("drafts").values().first().get("headers").get("subject").stringValue() shouldBe "Proposal"
             answer.output shouldNotContain "SECRET"
             answer.output shouldNotContain "m1"
-            json(world.call("gmail_draft_list", mailbox, """{"query":"follow"}""")).get("drafts").map { it.get("id").textValue() } shouldBe listOf("d2")
+            json(world.call("gmail_draft_list", mailbox, """{"query":"follow"}""")).get("drafts").values().map { it.get("id").stringValue() } shouldBe listOf("d2")
         }
         "[$backend] gmail_draft_read answers the headers and the text of a draft, under its draft ID" {
             val world = GoogleWorld().apply { savedDraft("d1", "Proposal", to = "client@example.test", body = "Dear client") }
@@ -454,7 +454,7 @@ abstract class GoogleWorkspaceContract internal constructor(
                 savedDraft("d1", "Labelled", labels = listOf("DRAFT", "Label_ok"))
                 savedDraft("d2", "SECRET unlabelled", body = "SECRET body")
             }
-            json(world.call("gmail_draft_list", labelled)).get("drafts").map { it.get("id").textValue() } shouldBe listOf("d1")
+            json(world.call("gmail_draft_list", labelled)).get("drafts").values().map { it.get("id").stringValue() } shouldBe listOf("d1")
             world.call("gmail_draft_read", labelled, """{"draftId":"d2"}""").refusedAs("POLICY_DENIED")
         }
 

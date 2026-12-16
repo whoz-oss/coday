@@ -1,6 +1,6 @@
 package io.whozoss.agentos.plugins.google
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -761,7 +761,7 @@ class GoogleWorkspaceUnitSpec : StringSpec({
     "policy snapshot cannot be widened by mutating original configuration" {
         val config = mapper.readTree(sharedDrive())
         val tools = provider { response("""{"id":"bad","driveId":"denied","mimeType":"text/plain","name":"SECRET"}""") }.provideTools(config, "GW", context)
-        (config.get("drive").get("allowedSharedDriveIds") as com.fasterxml.jackson.databind.node.ArrayNode).add("denied")
+        (config.get("drive").get("allowedSharedDriveIds") as tools.jackson.databind.node.ArrayNode).add("denied")
         tools.single { it.name == "GW__drive_metadata" }.executeWithJson("""{"fileId":"bad"}""", context).errorType shouldBe "POLICY_DENIED"
     }
     listOf(

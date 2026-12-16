@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.google
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.calendar.CalendarGateway
 import io.whozoss.agentos.plugins.google.calendar.CalendarTime
 import io.whozoss.agentos.plugins.google.calendar.NewCalendarEvent
@@ -129,12 +129,12 @@ internal class GoogleWriter(
     }
 
     private fun draft(args: JsonNode): Result {
-        val to = addresses(args.get("to")?.textValue())
-        val cc = addresses(args.get("cc")?.textValue())
+        val to = addresses(args.get("to")?.stringValue())
+        val cc = addresses(args.get("cc")?.stringValue())
         requireGoverned(to.isNotEmpty(), "INVALID_INPUT", reason = "to must name at least one address")
         requireGoverned(to.size + cc.size <= MAX_RECIPIENTS, "LIMIT_EXCEEDED", reason = "at most $MAX_RECIPIENTS recipients")
-        val subject = args.get("subject").textValue()
-        val body = args.get("body").textValue()
+        val subject = args.get("subject").stringValue()
+        val body = args.get("body").stringValue()
         requireGoverned(subject.none { it.isISOControl() }, "INVALID_INPUT")
         val account = accountDomain(policy.draftAccountDomains) { gmail().accountAddress() }
         val draftId = gmail().createDraft(to.map { it.first }, cc.map { it.first }, subject, body).also { GooglePolicy.id(it) }
@@ -154,11 +154,11 @@ internal class GoogleWriter(
             ?: throw Refusal("INVALID_INPUT", reason = "start and end must be RFC3339 date-times with an offset, or two dates (YYYY-MM-DD)")
 
     private fun event(args: JsonNode): Result {
-        val calendarId = args.get("calendarId").textValue()
+        val calendarId = args.get("calendarId").stringValue()
         requireGoverned(calendarId in policy.writableCalendars || (policy.writeMyCalendar && calendarId == GooglePolicy.MY_CALENDAR),
             reason = "this calendar is not one the agent may write to")
-        val start = moment(args.get("start").textValue())
-        val end = moment(args.get("end").textValue())
+        val start = moment(args.get("start").stringValue())
+        val end = moment(args.get("end").stringValue())
         val length = when {
             start is Day && end is Day -> Duration.between(start.date.atStartOfDay(), end.date.atStartOfDay())
             start is At && end is At -> Duration.between(start.value.toInstant(), end.value.toInstant())
@@ -166,10 +166,10 @@ internal class GoogleWriter(
         }
         requireGoverned(!length.isNegative && !length.isZero && length <= Duration.ofDays(31), "INVALID_INPUT",
             reason = "end must be after start, at most 31 days later")
-        val timeZone = args.get("timeZone")?.textValue()?.also { zone ->
+        val timeZone = args.get("timeZone")?.stringValue()?.also { zone ->
             requireGoverned(TIME_ZONE.matches(zone) && runCatching { ZoneId.of(zone) }.isSuccess, "INVALID_INPUT", reason = "timeZone must be an IANA name such as Europe/Paris")
         }
-        val attendees = addresses(args.get("attendees")?.textValue())
+        val attendees = addresses(args.get("attendees")?.stringValue())
         requireGoverned(attendees.size <= MAX_ATTENDEES, "LIMIT_EXCEEDED", reason = "at most $MAX_ATTENDEES attendees")
         // The rule of this service: nobody outside the allowed domains is invited. Exact domain, no subdomain.
         requireGoverned(attendees.all { it.second in policy.attendeeDomains }, reason = "attendees must belong to the allowed domains")
@@ -182,14 +182,14 @@ internal class GoogleWriter(
         }
         // Guests can neither widen the invitation list nor change the event: the gateway imposes it, nothing here chooses it.
         val created = calendar().create(NewCalendarEvent(
-            calendarId, args.get("summary").textValue(), args.get("description")?.textValue(), args.get("location")?.textValue(),
+            calendarId, args.get("summary").stringValue(), args.get("description")?.stringValue(), args.get("location")?.stringValue(),
             time(start), time(end), attendees.map { it.first },
         ))
         val eventId = created.id.also { GooglePolicy.id(it) }
         val output = mapper.createObjectNode().put("eventId", eventId).put("calendarId", calendarId)
         created.link?.let { output.put("htmlLink", it) }
-        created.start?.let { output.set<JsonNode>("start", it.toJson()) }
-        created.end?.let { output.set<JsonNode>("end", it.toJson()) }
+        created.start?.let { output.set("start", it.toJson()) }
+        created.end?.let { output.set("end", it.toJson()) }
         output.put("invited", attendees.size)
         return Result(output, audit(eventId, attendees.map { it.second }, account))
     }

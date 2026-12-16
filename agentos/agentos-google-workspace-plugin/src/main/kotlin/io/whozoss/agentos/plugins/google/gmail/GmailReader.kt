@@ -1,8 +1,8 @@
 package io.whozoss.agentos.plugins.google.gmail
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.ObjectNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.GoogleOperation
 import io.whozoss.agentos.plugins.google.GooglePolicy
 import io.whozoss.agentos.plugins.google.ListBudget
@@ -35,7 +35,7 @@ internal class GmailReader(private val policy: GooglePolicy, private val gmail: 
 
     /** Label IDs are selection facts only: never returned. */
     private fun metadata(message: GmailMessage): ObjectNode = mapper.createObjectNode().put("id", message.id).also { node ->
-        node.set<JsonNode>("headers", mapper.createObjectNode().apply { message.headers.forEach { (name, value) -> put(name, value) } })
+        node.set("headers", mapper.createObjectNode().apply { message.headers.forEach { (name, value) -> put(name, value) } })
     }
 
     /** Every page of [page], then the metadata of each candidate that passes the policy, under [key]. */
@@ -48,7 +48,7 @@ internal class GmailReader(private val policy: GooglePolicy, private val gmail: 
                 if (e.code == "POLICY_DENIED") null else throw e
             }
         }
-        return mapper.createObjectNode().set<JsonNode>(key, mapper.valueToTree(selected))
+        return mapper.createObjectNode().set(key, mapper.valueToTree<JsonNode>(selected))
     }
 
     private fun read(id: String, fetch: (String) -> GmailMessage): JsonNode {
@@ -63,16 +63,16 @@ internal class GmailReader(private val policy: GooglePolicy, private val gmail: 
 
     fun execute(operation: GoogleOperation, args: JsonNode): JsonNode = when (operation) {
         GoogleOperation.GMAIL_SEARCH -> {
-            val query = args.get("query")?.textValue()
+            val query = args.get("query")?.stringValue()
             list("messages", { cursor -> gmail.search(query, policy.labels.firstOrNull(), cursor) }) { gmail.message(it, false) }
         }
-        GoogleOperation.GMAIL_METADATA -> metadata(governed(args.get("messageId").textValue()) { gmail.message(it, false) })
-        GoogleOperation.GMAIL_READ -> read(args.get("messageId").textValue()) { gmail.message(it, true) }
+        GoogleOperation.GMAIL_METADATA -> metadata(governed(args.get("messageId").stringValue()) { gmail.message(it, false) })
+        GoogleOperation.GMAIL_READ -> read(args.get("messageId").stringValue()) { gmail.message(it, true) }
         GoogleOperation.GMAIL_DRAFT_LIST -> {
-            val query = args.get("query")?.textValue()
+            val query = args.get("query")?.stringValue()
             list("drafts", { cursor -> gmail.drafts(query, cursor) }) { gmail.draft(it, false) }
         }
-        GoogleOperation.GMAIL_DRAFT_READ -> read(args.get("draftId").textValue()) { gmail.draft(it, true) }
+        GoogleOperation.GMAIL_DRAFT_READ -> read(args.get("draftId").stringValue()) { gmail.draft(it, true) }
         else -> throw Refusal("UNSUPPORTED")
     }
 }

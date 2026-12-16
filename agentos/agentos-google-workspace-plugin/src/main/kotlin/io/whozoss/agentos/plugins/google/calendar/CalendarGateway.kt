@@ -1,8 +1,8 @@
 package io.whozoss.agentos.plugins.google.calendar
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
-import com.fasterxml.jackson.databind.node.ObjectNode
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.plugins.google.Page
 import io.whozoss.agentos.plugins.google.RestClient
 import io.whozoss.agentos.plugins.google.requireGoverned
@@ -84,14 +84,14 @@ internal fun calendarTimeOf(node: JsonNode?): CalendarTime? = node?.takeUnless {
 
 /** The ends Google echoes after a creation: kept only when well formed, as they are a courtesy of the answer. */
 internal fun echoedTimeOf(node: JsonNode?): CalendarTime? = node?.takeIf { it.isObject }?.let { value ->
-    fun field(key: String) = value.get(key)?.takeIf { it.isTextual }?.textValue()
+    fun field(key: String) = value.get(key)?.takeIf { it.isString }?.stringValue()
     CalendarTime(field("date"), field("dateTime"), field("timeZone"))
 }
 
 /** The created event, as both protocols answer it. */
 internal fun createdEventOf(node: JsonNode): CreatedCalendarEvent = CreatedCalendarEvent(
     RestClient.text(node, "id"),
-    node.get("htmlLink")?.takeIf { it.isTextual }?.textValue(),
+    node.get("htmlLink")?.takeIf { it.isString }?.stringValue(),
     echoedTimeOf(node.get("start")),
     echoedTimeOf(node.get("end")),
 )

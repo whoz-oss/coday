@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.google
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.Collections
 
 /**
@@ -106,7 +106,9 @@ internal class GooglePolicy private constructor(
                 runCatching { java.nio.file.Path.of(value) }.getOrNull()?.let { path -> path.isAbsolute && path.none { it.toString() == ".." || it.toString() == "." } } == true)
         private const val BARE_ID = "must be a bare ID (letters, digits and _ @ . + - only, 1 to 254 characters, not primary or me), not a URL or a display name"
         fun id(value: String, field: String? = null) =
-            requireGoverned(value.length in 1..254 && value.matches(Regex("[A-Za-z0-9_@.+-]+")) && value !in setOf(".", "..", "primary", "me"), "INVALID_INPUT", field, BARE_ID)
+            requireGoverned(value.length in 1..254 && BARE_ID_CHARS.matches(value) && value !in RESERVED_IDS, "INVALID_INPUT", field, BARE_ID)
+        private val BARE_ID_CHARS = Regex("[A-Za-z0-9_@.+-]+")
+        private val RESERVED_IDS = setOf(".", "..", "primary", "me")
 
         /** A bare lower-case DNS name of at least two labels: compared exactly, so no wildcard and no subdomain match. */
         private val DOMAIN = Regex("(?=.{1,253}\$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
@@ -115,7 +117,7 @@ internal class GooglePolicy private constructor(
         fun domain(value: String, field: String? = null) = requireGoverned(DOMAIN.matches(value), "INVALID_INPUT", field, DOMAIN_RULE)
 
         private fun obj(node: JsonNode, keys: Set<String>, path: String) {
-            requireGoverned(node.isObject && node.fieldNames().asSequence().all { it in keys }, "INVALID_CONFIG", path,
+            requireGoverned(node.isObject && node.propertyNames().all { it in keys }, "INVALID_CONFIG", path,
                 "must be an object with only these keys: ${keys.sorted().joinToString(", ")}")
         }
         /**
@@ -130,17 +132,18 @@ internal class GooglePolicy private constructor(
         }
         private fun ids(raw: JsonNode?, path: String): Set<String> {
             val node = set(raw)
-            requireGoverned(node == null || (node.isArray && node.size() <= 100 && node.all { it.isTextual }), "INVALID_CONFIG", path,
+            // values(): in Jackson 3, .all/.map called on the JsonNode itself apply to the node, not to its items.
+            requireGoverned(node == null || (node.isArray && node.size() <= 100 && node.values().all { it.isString }), "INVALID_CONFIG", path,
                 "must be a list of at most 100 text IDs")
-            val values = node?.mapIndexed { index, item -> item.textValue().also { value -> id(value, "$path[$index]") } } ?: emptyList()
+            val values = node?.values()?.mapIndexed { index, item -> item.stringValue().also { value -> id(value, "$path[$index]") } } ?: emptyList()
             requireGoverned(values.distinct().size == values.size, "INVALID_CONFIG", path, "must not contain the same ID twice")
             return Collections.unmodifiableSet(values.toSet())
         }
         private fun domains(raw: JsonNode?, path: String): Set<String> {
             val node = set(raw)
-            requireGoverned(node == null || (node.isArray && node.size() <= MAX_DOMAINS && node.all { it.isTextual }), "INVALID_CONFIG", path,
+            requireGoverned(node == null || (node.isArray && node.size() <= MAX_DOMAINS && node.values().all { it.isString }), "INVALID_CONFIG", path,
                 "must be a list of at most $MAX_DOMAINS domains")
-            val values = node?.mapIndexed { index, item -> item.textValue().also { value -> domain(value, "$path[$index]") } } ?: emptyList()
+            val values = node?.values()?.mapIndexed { index, item -> item.stringValue().also { value -> domain(value, "$path[$index]") } } ?: emptyList()
             requireGoverned(values.distinct().size == values.size, "INVALID_CONFIG", path, "must not contain the same domain twice")
             return Collections.unmodifiableSet(values.toSet())
         }
@@ -165,7 +168,7 @@ internal class GooglePolicy private constructor(
                 return value?.intValue() ?: default
             }
             val directory = set(d.get("downloadDirectory"))
-            requireGoverned(directory == null || directory.isTextual, "INVALID_CONFIG", "drive.downloadDirectory", DOWNLOAD_DIRECTORY_RULE)
+            requireGoverned(directory == null || directory.isString, "INVALID_CONFIG", "drive.downloadDirectory", DOWNLOAD_DIRECTORY_RULE)
             val download = set(d.get("maxDownloadBytes"))
             requireGoverned(download == null || download.isIntegralNumber, "INVALID_CONFIG", "drive.maxDownloadBytes", "must be an integer")
             val upload = set(dw.get("maxUploadBytes"))
@@ -176,7 +179,7 @@ internal class GooglePolicy private constructor(
                 ids(g.get("requiredLabelIds"), "gmail.requiredLabelIds"),
                 limit("maxPages", 3), limit("maxItems", 100), limit("maxOutputChars", 16384),
                 // A form leaves an untouched text field as "": that is "no download folder", not an invalid one.
-                directory?.textValue()?.trim()?.takeIf { it.isNotEmpty() }, download?.longValue() ?: DEFAULT_DOWNLOAD_BYTES,
+                directory?.stringValue()?.trim()?.takeIf { it.isNotEmpty() }, download?.longValue() ?: DEFAULT_DOWNLOAD_BYTES,
                 flag(gd, "enabled", "gmailDrafts.enabled"), domains(gd.get("connectedAccountDomains"), "gmailDrafts.connectedAccountDomains"),
                 flag(cw, "enabled", "calendarWrite.enabled"), flag(cw, "allowMyCalendar", "calendarWrite.allowMyCalendar"),
                 ids(cw.get("writableCalendarIds"), "calendarWrite.writableCalendarIds"),

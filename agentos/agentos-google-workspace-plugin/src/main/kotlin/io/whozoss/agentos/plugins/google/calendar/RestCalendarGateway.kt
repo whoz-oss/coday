@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.google.calendar
 
-import com.fasterxml.jackson.databind.node.ObjectNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.GoogleMethod
 import io.whozoss.agentos.plugins.google.GooglePolicy
 import io.whozoss.agentos.plugins.google.GoogleRequest

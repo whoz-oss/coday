@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.google.drive
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.JsonNodeFactory
 import io.whozoss.agentos.plugins.google.Page
 import io.whozoss.agentos.plugins.google.Refusal
 import io.whozoss.agentos.plugins.google.RestClient

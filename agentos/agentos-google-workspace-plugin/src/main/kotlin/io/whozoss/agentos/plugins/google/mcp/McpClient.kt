@@ -1,8 +1,8 @@
 package io.whozoss.agentos.plugins.google.mcp
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.ObjectNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.GoogleRequest
 import io.whozoss.agentos.plugins.google.GoogleResponse
 import io.whozoss.agentos.plugins.google.Refusal
@@ -75,7 +75,7 @@ internal class McpClient(private val transport: McpTransport, private val token:
         val id = ++lastId
         val message = mapper.createObjectNode().put("jsonrpc", "2.0").put("id", id).put("method", "tools/call")
         val params = message.putObject("params").put("name", tool)
-        params.set<JsonNode>("arguments", arguments)
+        params.set("arguments", arguments)
         val body = message.toString()
         requireGoverned(body.toByteArray(Charsets.UTF_8).size <= GoogleRequest.MAX_REQUEST_BODY_BYTES, "LIMIT_EXCEEDED")
         val response = transport.post(body, token, maxBytes, maxBytes > GoogleRequest.METADATA_MAX_BYTES)
@@ -87,7 +87,7 @@ internal class McpClient(private val transport: McpTransport, private val token:
         val answer = answer(response, id)
         answer.get("error")?.takeUnless { it.isNull }?.let { throw refusal(it) }
         val result = answer.get("result")?.takeIf { it.isObject } ?: throw Refusal("UPSTREAM_ERROR")
-        if (result.path("resultType").asText("") == "input_required") throw Refusal("APPROVAL_REQUIRED", reason = APPROVAL)
+        if (result.path("resultType").asString("") == "input_required") throw Refusal("APPROVAL_REQUIRED", reason = APPROVAL)
         if (result.path("isError").asBoolean(false)) throw toolError(result)
         return payload(result)
     }
@@ -137,7 +137,7 @@ internal class McpClient(private val transport: McpTransport, private val token:
 
     private fun payload(result: JsonNode): JsonNode {
         result.get("structuredContent")?.takeIf { it.isObject }?.let { return it }
-        val text = result.path("content").firstOrNull { it.path("type").asText("") == "text" }?.get("text")?.takeIf { it.isTextual }?.textValue()
+        val text = result.path("content").values().firstOrNull { it.path("type").asString("") == "text" }?.get("text")?.takeIf { it.isString }?.stringValue()
             ?: throw Refusal("UPSTREAM_ERROR")
         return mapper.readTree(text).also { requireGoverned(it.isObject, "UPSTREAM_ERROR") }
     }

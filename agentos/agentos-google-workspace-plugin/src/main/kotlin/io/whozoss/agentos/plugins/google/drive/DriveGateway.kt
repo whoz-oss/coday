@@ -1,6 +1,6 @@
 package io.whozoss.agentos.plugins.google.drive
 
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import io.whozoss.agentos.plugins.google.GoogleContent
 import io.whozoss.agentos.plugins.google.Page
 import io.whozoss.agentos.plugins.google.requireGoverned
@@ -72,6 +72,6 @@ internal fun driveQuoted(value: String) = "'" + value.replace("\\", "\\\\").repl
 /** A size or another scalar Google may write as a number or as text. */
 internal fun driveScalar(node: JsonNode, key: String): String? {
     val value = node.get(key)?.takeUnless { it.isNull } ?: return null
-    requireGoverned(value.isTextual || value.isNumber, "UPSTREAM_ERROR")
-    return value.asText()
+    requireGoverned(value.isString || value.isNumber, "UPSTREAM_ERROR")
+    return value.asString()
 }

@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.google.calendar
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.GoogleOperation
 import io.whozoss.agentos.plugins.google.GooglePolicy
 import io.whozoss.agentos.plugins.google.ListBudget
@@ -28,29 +28,29 @@ internal class CalendarReader(private val policy: GooglePolicy, private val cale
             event.description?.let { put("description", it) }
             event.location?.let { put("location", it) }
             event.status?.let { put("status", it) }
-            event.start?.let { set<JsonNode>("start", it.toJson()) }
-            event.end?.let { set<JsonNode>("end", it.toJson()) }
+            event.start?.let { set("start", it.toJson()) }
+            event.end?.let { set("end", it.toJson()) }
         }
     }
 
     fun execute(operation: GoogleOperation, args: JsonNode): JsonNode {
-        val calendarId = args.get("calendarId").textValue()
+        val calendarId = args.get("calendarId").stringValue()
         requireGoverned(calendarId in policy.calendars || (policy.myCalendar && calendarId == GooglePolicy.MY_CALENDAR))
         return when (operation) {
             GoogleOperation.CALENDAR_GET -> {
-                val id = args.get("eventId").textValue()
+                val id = args.get("eventId").stringValue()
                 val event = calendar.event(calendarId, id)
                 requireGoverned(event.id == id, "UPSTREAM_ERROR")
                 render(event)
             }
             GoogleOperation.CALENDAR_LIST -> {
-                val min = OffsetDateTime.parse(args.get("timeMin").textValue()).toInstant()
-                val max = OffsetDateTime.parse(args.get("timeMax").textValue()).toInstant()
+                val min = OffsetDateTime.parse(args.get("timeMin").stringValue()).toInstant()
+                val max = OffsetDateTime.parse(args.get("timeMax").stringValue()).toInstant()
                 requireGoverned(max > min && Duration.between(min, max) <= Duration.ofDays(31), "INVALID_INPUT")
                 val events = Paging.collect<CalendarEvent>(ListBudget(policy.maxPages, policy.maxItems)) { cursor ->
                     calendar.events(calendarId, min, max, cursor)
                 }
-                mapper.createObjectNode().set<JsonNode>("events", mapper.valueToTree(events.map { render(it) }.distinct()))
+                mapper.createObjectNode().set("events", mapper.valueToTree<JsonNode>(events.map { render(it) }.distinct()))
             }
             else -> throw Refusal("UNSUPPORTED")
         }

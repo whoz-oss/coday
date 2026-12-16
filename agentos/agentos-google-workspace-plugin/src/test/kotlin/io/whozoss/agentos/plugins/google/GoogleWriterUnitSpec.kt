@@ -1,6 +1,6 @@
 package io.whozoss.agentos.plugins.google
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -193,10 +193,10 @@ class GoogleWriterUnitSpec : StringSpec({
         val body = mapper.readTree(post.jsonBody)
         body.get("guestsCanInviteOthers").booleanValue() shouldBe false
         body.get("guestsCanModify").booleanValue() shouldBe false
-        body.get("attendees").map { it.get("email").textValue() } shouldBe listOf("Alice@whoz.com", "bob@whoz.com")
+        body.get("attendees").values().map { it.get("email").stringValue() } shouldBe listOf("Alice@whoz.com", "bob@whoz.com")
         body.get("start").get("dateTime").textValue() shouldBe "2026-05-04T10:00:00+02:00"
         body.get("start").get("timeZone").textValue() shouldBe "Europe/Paris"
-        body.fieldNames().asSequence().toSet() shouldBe setOf("summary", "description", "location", "start", "end", "attendees",
+        body.propertyNames().toSet() shouldBe setOf("summary", "description", "location", "start", "end", "attendees",
             "guestsCanInviteOthers", "guestsCanModify", "reminders")
         val output = mapper.readTree(result.output)
         output.get("eventId").textValue() shouldBe "evt1"

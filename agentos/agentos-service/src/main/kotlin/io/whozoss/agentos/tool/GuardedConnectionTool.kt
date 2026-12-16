@@ -1,12 +1,12 @@
 package io.whozoss.agentos.tool
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.agentos.audit.AuditLog
 import io.whozoss.agentos.auth.ConnectionPolicyRegistry
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 
 /**
  * Captures the host binding even when a direct invocation builds a fresh caller context, and writes the audit
@@ -81,12 +81,12 @@ internal class GuardedConnectionTool<T>(
             is JsonNode -> input
             else -> mapper.valueToTree<JsonNode>(input)
         }
-        node?.properties()?.filter { (key, value) -> key.endsWith("Id") && value.isTextual }
-            ?.joinToString(",") { "${it.key}=${it.value.textValue()}" }?.takeIf { it.isNotEmpty() }
+        node?.properties()?.filter { (key, value) -> key.endsWith("Id") && value.isString }
+            ?.joinToString(",") { "${it.key}=${it.value.stringValue()}" }?.takeIf { it.isNotEmpty() }
     }.getOrNull()
 
     private companion object {
-        val mapper = ObjectMapper()
+        val mapper: JsonMapper = JsonMapper.builder().build()
         val WRITE_FACT_KEYS = listOf("createdId", "updatedId", "driveId", "recipientDomains", "connectedAccountDomain")
     }
 }

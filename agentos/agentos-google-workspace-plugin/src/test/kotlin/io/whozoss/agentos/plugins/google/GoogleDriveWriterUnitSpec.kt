@@ -1,6 +1,6 @@
 package io.whozoss.agentos.plugins.google
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
@@ -102,9 +102,9 @@ class GoogleDriveWriterUnitSpec : StringSpec({
         post.path shouldBe "/upload/drive/v3/files"
         post.query shouldBe mapOf("uploadType" to "multipart", "supportsAllDrives" to "true", "fields" to "id,name,mimeType,driveId,webViewLink")
         val metadata = sentMetadata(post)
-        metadata.fieldNames().asSequence().toSet() shouldBe setOf("name", "mimeType", "parents", "appProperties")
+        metadata.propertyNames().toSet() shouldBe setOf("name", "mimeType", "parents", "appProperties")
         metadata.get("mimeType").textValue() shouldBe "text/markdown"
-        metadata.get("parents").map { it.textValue() } shouldBe listOf("DRIVE_B")
+        metadata.get("parents").values().map { it.stringValue() } shouldBe listOf("DRIVE_B")
         metadata.get("appProperties").get("agentosCreated").textValue() shouldBe "true"
         metadata.get("appProperties").get("agentosIntegration").textValue() shouldBe marker
         sentContent(post) shouldBe "# Title\nbody"
@@ -157,7 +157,7 @@ class GoogleDriveWriterUnitSpec : StringSpec({
         call("drive_upload", config(), """{"name":"x.txt","content":"x","folderId":"folderB"}""") {
             if (it.upload == null) response("""{"id":"folderB","driveId":"DRIVE_B","mimeType":"application/vnd.google-apps.folder"}""") else created(it)
         }.success shouldBe true
-        sentMetadata(requests.single { it.upload != null }).get("parents").map { it.textValue() } shouldBe listOf("folderB")
+        sentMetadata(requests.single { it.upload != null }).get("parents").values().map { it.stringValue() } shouldBe listOf("folderB")
     }
     "with several writable drives and no My Drive, the destination must be named" {
         val two = """{"drive":{"enabled":true,"allowedSharedDriveIds":["DRIVE_A","DRIVE_B"]},"driveWrite":{"enabled":true,"writableSharedDriveIds":["DRIVE_A","DRIVE_B"]}}"""
@@ -197,7 +197,7 @@ class GoogleDriveWriterUnitSpec : StringSpec({
         patch.method shouldBe GoogleMethod.PATCH
         patch.path shouldBe "/upload/drive/v3/files/f1"
         patch.query.keys shouldBe setOf("uploadType", "supportsAllDrives", "fields")
-        sentMetadata(patch).fieldNames().asSequence().toList() shouldBe listOf("name")
+        sentMetadata(patch).propertyNames().toList() shouldBe listOf("name")
         sentContent(patch) shouldBe "v2"
         patch.upload!!.bytes.toString(Charsets.UTF_8) shouldContain "Content-Type: text/markdown"
         result.metadata[GoogleWriter.AUDIT_UPDATED_ID] shouldBe "f1"
@@ -234,7 +234,7 @@ class GoogleDriveWriterUnitSpec : StringSpec({
         val listed = call("drive_list", config(), "{}") {
             response("{\"files\":[" + file("mine", "DRIVE_B") + "," + file("theirs", "DRIVE_B", mark = null) + "," + file("ro", "DRIVE_A") + "]}")
         }
-        val editable = mapper.readTree(listed.output).get("files").associate { it.get("id").textValue() to it.path("editable").asBoolean(false) }
+        val editable = mapper.readTree(listed.output).get("files").values().associate { it.get("id").stringValue() to it.path("editable").asBoolean(false) }
         editable shouldBe mapOf("mine" to true, "theirs" to false, "ro" to false)
         // appProperties and isAppAuthorized are selection facts only, never returned.
         listed.output shouldNotContain "agentosIntegration"

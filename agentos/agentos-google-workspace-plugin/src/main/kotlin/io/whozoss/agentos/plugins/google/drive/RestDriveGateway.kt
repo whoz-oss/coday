@@ -1,6 +1,6 @@
 package io.whozoss.agentos.plugins.google.drive
 
-import com.fasterxml.jackson.databind.JsonNode
+import tools.jackson.databind.JsonNode
 import io.whozoss.agentos.plugins.google.GoogleDriveWriter
 import io.whozoss.agentos.plugins.google.GoogleRequest
 import io.whozoss.agentos.plugins.google.Page
@@ -52,8 +52,8 @@ internal class RestDriveGateway(private val rest: RestClient) : DriveGateway {
         // The mark of the integration that uploaded the file, kept only when Google says the application may use it.
         val properties = node.get("appProperties")?.takeIf { it.isObject }
         val uploadedBy = if (RestClient.flag(node, "isAppAuthorized") && properties != null &&
-            properties.path(GoogleDriveWriter.CREATED_KEY).asText("") == "true") {
-            properties.get(GoogleDriveWriter.INTEGRATION_KEY)?.takeIf { it.isTextual }?.textValue()
+            properties.path(GoogleDriveWriter.CREATED_KEY).asString("") == "true") {
+            properties.get(GoogleDriveWriter.INTEGRATION_KEY)?.takeIf { it.isString }?.stringValue()
         } else {
             null
         }

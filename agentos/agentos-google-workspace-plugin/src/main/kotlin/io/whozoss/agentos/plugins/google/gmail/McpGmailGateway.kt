@@ -1,6 +1,7 @@
 package io.whozoss.agentos.plugins.google.gmail
 
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.JsonNodeFactory
 import io.whozoss.agentos.plugins.google.Page
 import io.whozoss.agentos.plugins.google.Refusal
 import io.whozoss.agentos.plugins.google.RestClient
@@ -53,7 +54,7 @@ internal class McpGmailGateway(private val gmail: McpClient, private val account
     override fun draft(id: String, withBody: Boolean): GmailMessage =
         parse(gmail.call("get_draft", nodes.objectNode().put("draftId", id).put("messageFormat", if (withBody) "PLAIN_TEXT" else "MINIMAL")), withBody)
 
-    private fun parse(node: com.fasterxml.jackson.databind.JsonNode, withBody: Boolean): GmailMessage {
+    private fun parse(node: JsonNode, withBody: Boolean): GmailMessage {
         val headers = linkedMapOf<String, String>()
         RestClient.optionalText(node, "subject")?.takeIf { it.isNotBlank() }?.let { headers["subject"] = it }
         RestClient.optionalText(node, "sender")?.takeIf { it.isNotBlank() }?.let { headers["from"] = it }
@@ -69,8 +70,8 @@ internal class McpGmailGateway(private val gmail: McpClient, private val account
         if (cc.isNotEmpty()) args.putArray("cc").apply { cc.forEach { add(it) } }
         val created = gmail.call("create_draft", args)
         // The draft may exist even when its answer is unexpected: say so, rather than a bare error.
-        return created.get("id")?.takeIf { it.isTextual && it.textValue().isNotBlank() }?.textValue()
-            ?: created.path("draft").get("id")?.takeIf { it.isTextual && it.textValue().isNotBlank() }?.textValue()
+        return created.get("id")?.takeIf { it.isString && it.stringValue().isNotBlank() }?.stringValue()
+            ?: created.path("draft").get("id")?.takeIf { it.isString && it.stringValue().isNotBlank() }?.stringValue()
             ?: throw Refusal("UPSTREAM_ERROR", reason = "create_draft: unexpected answer, check the drafts in Gmail")
     }
 

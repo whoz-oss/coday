@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.google
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.drive.DriveFile
 import io.whozoss.agentos.plugins.google.drive.DriveReader
 import io.whozoss.agentos.plugins.google.drive.RestDriveGateway
@@ -72,8 +72,8 @@ internal class GoogleDriveWriter(
     private class Payload(val bytes: ByteArray, val name: String?)
 
     private fun payload(args: JsonNode): Payload {
-        val source = args.get("source")?.textValue()
-        val content = args.get("content")?.textValue()
+        val source = args.get("source")?.stringValue()
+        val content = args.get("content")?.stringValue()
         requireGoverned((source == null) != (content == null), "INVALID_INPUT", reason = "give either source (a file of the case exchange) or content (text), not both")
         val payload = if (content != null) Payload(content.toByteArray(Charsets.UTF_8), null) else sourceFile(source!!)
         requireGoverned(payload.bytes.size <= policy.maxUploadBytes, "LIMIT_EXCEEDED",
@@ -128,8 +128,8 @@ internal class GoogleDriveWriter(
      * (none for the root of My Drive) and the drive for the audit.
      */
     private fun destination(args: JsonNode): Pair<List<String>, String> {
-        val folderId = args.get("folderId")?.textValue()
-        val driveId = args.get("driveId")?.textValue()
+        val folderId = args.get("folderId")?.stringValue()
+        val driveId = args.get("driveId")?.stringValue()
         requireGoverned(folderId == null || driveId == null, "INVALID_INPUT", reason = "give folderId or driveId, not both")
         return when {
             folderId != null -> {
@@ -168,14 +168,14 @@ internal class GoogleDriveWriter(
 
     private fun answer(file: JsonNode, id: String) = mapper.createObjectNode().apply {
         put("fileId", id)
-        listOf("name", "mimeType", "webViewLink").forEach { key -> file.get(key)?.takeIf { it.isTextual }?.let { put(key, it.textValue()) } }
+        listOf("name", "mimeType", "webViewLink").forEach { key -> file.get(key)?.takeIf { it.isString }?.let { put(key, it.stringValue()) } }
     }
 
     private fun upload(args: JsonNode): GoogleWriter.Result {
-        val name = driveName(args.get("name").textValue())
+        val name = driveName(args.get("name").stringValue())
         val (parents, drive) = destination(args)
         val payload = payload(args)
-        val mimeType = uploadType(args.get("mimeType")?.textValue(), name, payload.name, args.has("content"))
+        val mimeType = uploadType(args.get("mimeType")?.stringValue(), name, payload.name, args.has("content"))
         val metadata = mapper.createObjectNode().apply {
             put("name", name)
             put("mimeType", mimeType)
@@ -192,14 +192,14 @@ internal class GoogleDriveWriter(
     }
 
     private fun update(args: JsonNode): GoogleWriter.Result {
-        val fileId = args.get("fileId").textValue()
+        val fileId = args.get("fileId").stringValue()
         // Live metadata, through the read policy: a shortcut is not followed, it is not a file this integration uploaded.
         val file = reader.driveFile(fileId)
         requireGoverned(editable(policy, file, marker), reason = EDIT_RULE)
         val payload = payload(args)
         // The type stays the one of the file: only the name may change with the content, nothing else.
         val metadata = mapper.createObjectNode().apply {
-            args.get("name")?.textValue()?.let { put("name", driveName(it)) }
+            args.get("name")?.stringValue()?.let { put("name", driveName(it)) }
         }.toString()
         val updated = rest.send(GoogleRequest("/upload/drive/v3/files/$fileId",
             mapOf("uploadType" to "multipart", "supportsAllDrives" to "true", "fields" to FILE_FIELDS),

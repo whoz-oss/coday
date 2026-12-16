@@ -1,8 +1,8 @@
 package io.whozoss.agentos.plugins.google.drive
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.ObjectNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.GoogleContent
 import io.whozoss.agentos.plugins.google.GoogleDriveWriter
 import io.whozoss.agentos.plugins.google.GoogleOperation
@@ -79,14 +79,14 @@ internal class DriveReader(
 
     private fun list(args: JsonNode): JsonNode {
         requireGoverned(policy.myDrive || policy.allowedDrives.isNotEmpty())
-        val mimeType = args.get("mimeType")?.textValue()?.also {
+        val mimeType = args.get("mimeType")?.stringValue()?.also {
             requireGoverned(GoogleContent.MIME_TYPE.matches(it), "INVALID_INPUT", reason = "mimeType must be a bare MIME type such as application/pdf")
         }
         // A folder is browsed only once it passes the policy itself, and then only its own drive is asked.
-        val folder = args.get("folderId")?.textValue()?.let { id ->
+        val folder = args.get("folderId")?.stringValue()?.let { id ->
             driveFile(id).also { requireGoverned(it.mimeType == GoogleContent.FOLDER, "INVALID_INPUT", reason = "folderId must be the ID of a folder") }
         }
-        val filter = DriveFilter(args.get("query")?.textValue(), args.get("fullText")?.textValue(), mimeType, folder?.id)
+        val filter = DriveFilter(args.get("query")?.stringValue(), args.get("fullText")?.stringValue(), mimeType, folder?.id)
         val scopes = mutableListOf<DriveScope>()
         if (folder == null) {
             policy.allowedDrives.forEach { scopes.add(DriveScope.SharedDrive(it)) }
@@ -113,7 +113,7 @@ internal class DriveReader(
                 }
             }
         }.distinctBy { it.id }.map { metadata(it) }
-        return mapper.createObjectNode().set<JsonNode>("files", mapper.valueToTree(result))
+        return mapper.createObjectNode().set("files", mapper.valueToTree<JsonNode>(result))
     }
 
     /**
@@ -123,8 +123,8 @@ internal class DriveReader(
      * without one, text is truncated with a marker and a binary file is refused before its content is fetched.
      */
     private fun read(args: JsonNode): JsonNode {
-        val id = args.get("fileId").textValue()
-        val requested = args.get("format")?.textValue()
+        val id = args.get("fileId").stringValue()
+        val requested = args.get("format")?.stringValue()
         val file = readable(driveFile(id))
         val mime = file.mimeType
         requireGoverned(mime != GoogleContent.FOLDER, "UNSUPPORTED", reason = "a folder has no content: list it with drive_list and folderId")
@@ -200,7 +200,7 @@ internal class DriveReader(
 
     fun execute(operation: GoogleOperation, args: JsonNode): JsonNode = when (operation) {
         GoogleOperation.DRIVE_LIST -> list(args)
-        GoogleOperation.DRIVE_METADATA -> driveFile(args.get("fileId").textValue()).also { readable(it) }.let { metadata(it) }
+        GoogleOperation.DRIVE_METADATA -> driveFile(args.get("fileId").stringValue()).also { readable(it) }.let { metadata(it) }
         GoogleOperation.DRIVE_READ -> read(args)
         else -> throw Refusal("UNSUPPORTED")
     }

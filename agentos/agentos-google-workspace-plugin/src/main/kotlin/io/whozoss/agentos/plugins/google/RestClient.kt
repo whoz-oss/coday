@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.google
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 
 /**
  * The Google REST APIs as the gateways use them: one JSON answer per request, checked before it is parsed.
@@ -32,15 +32,15 @@ internal class RestClient(private val transport: GoogleTransport, private val to
 
         /** A text field that must be there and not blank. */
         fun text(node: JsonNode, key: String): String {
-            requireGoverned(node.has(key) && node.get(key).isTextual && node.get(key).textValue().isNotBlank(), "UPSTREAM_ERROR")
-            return node.get(key).textValue()
+            requireGoverned(node.has(key) && node.get(key).isString && node.get(key).stringValue().isNotBlank(), "UPSTREAM_ERROR")
+            return node.get(key).stringValue()
         }
 
         /** A text field that may be missing; present with another type, the answer is malformed. */
         fun optionalText(node: JsonNode, key: String): String? {
             val value = node.get(key)?.takeUnless { it.isNull } ?: return null
-            requireGoverned(value.isTextual, "UPSTREAM_ERROR")
-            return value.textValue()
+            requireGoverned(value.isString, "UPSTREAM_ERROR")
+            return value.stringValue()
         }
 
         /** A boolean field that may be missing (false); present with another type, the answer is malformed. */
@@ -53,21 +53,22 @@ internal class RestClient(private val transport: GoogleTransport, private val to
         /** The items of a list field, each an object; a missing field is an empty list. */
         fun objects(node: JsonNode, key: String): List<JsonNode> {
             val value = node.get(key)?.takeUnless { it.isNull } ?: return emptyList()
-            requireGoverned(value.isArray && value.all { it.isObject }, "UPSTREAM_ERROR")
-            return value.toList()
+            // values(): in Jackson 3, .all/.map called on the JsonNode itself apply to the node, not to its items.
+            requireGoverned(value.isArray && value.values().all { it.isObject }, "UPSTREAM_ERROR")
+            return value.values().toList()
         }
 
         /** A list of texts that may be missing (empty). */
         fun texts(node: JsonNode, key: String): List<String> {
             val value = node.get(key)?.takeUnless { it.isNull } ?: return emptyList()
-            requireGoverned(value.isArray && value.all { it.isTextual }, "UPSTREAM_ERROR")
-            return value.map { it.textValue() }
+            requireGoverned(value.isArray && value.values().all { it.isString }, "UPSTREAM_ERROR")
+            return value.values().map { it.stringValue() }
         }
 
         /** The cursor of the next page, as Google gives it; [Paging] checks it. */
         fun cursor(page: JsonNode): String? = page.get("nextPageToken")?.takeUnless { it.isNull }?.let {
-            requireGoverned(it.isTextual, "UPSTREAM_ERROR")
-            it.textValue()
+            requireGoverned(it.isString, "UPSTREAM_ERROR")
+            it.stringValue()
         }
     }
 }

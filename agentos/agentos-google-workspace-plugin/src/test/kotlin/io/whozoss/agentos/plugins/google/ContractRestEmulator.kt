@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.google
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.Instant
 import java.util.Base64
 
@@ -157,7 +157,7 @@ internal class RestEmulator(private val world: GoogleWorld) : GoogleTransport {
 
     private fun upload(request: GoogleRequest): GoogleResponse {
         val (metadata, bytes) = parts(request.upload!!)
-        val parent = metadata.path("parents").firstOrNull()?.asText()
+        val parent = metadata.path("parents").values().firstOrNull()?.asString()
         val folder = parent?.let { world.files[it] }
         val drive = folder?.sharedDrive ?: parent?.takeIf { it in world.sharedDrives }
         val file = world.file(
@@ -216,7 +216,7 @@ internal class RestEmulator(private val world: GoogleWorld) : GoogleTransport {
         val id = world.nextId("created")
         world.createdEvents.add(
             WorldCreatedEvent(
-                calendarId, body.path("summary").asText(), body.path("attendees").map { it.path("email").asText() },
+                calendarId, body.path("summary").asText(), body.path("attendees").values().map { it.path("email").asString() },
                 // Missing means Google's default, which lets guests act: the plugin must say false.
                 guestsCanModify = body.path("guestsCanModify").asBoolean(true),
                 guestsCanInviteOthers = body.path("guestsCanInviteOthers").asBoolean(true),

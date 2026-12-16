@@ -1,7 +1,7 @@
 package io.whozoss.agentos.plugins.google
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.calendar.CalendarReader
 import io.whozoss.agentos.plugins.google.calendar.McpCalendarGateway
 import io.whozoss.agentos.plugins.google.calendar.RestCalendarGateway
@@ -316,10 +316,10 @@ internal class GoogleTool(
     override val paramType = JsonNode::class.java
     override val inputSchema: String = mapper.createObjectNode().apply {
         put("type", "object"); put("additionalProperties", false)
-        set<JsonNode>("properties", mapper.createObjectNode().apply {
-            operation.keys.forEach { key -> set<JsonNode>(key, mapper.createObjectNode().put("type", "string").put("maxLength", maxLength(key))) }
+        set("properties", mapper.createObjectNode().apply {
+            operation.keys.forEach { key -> set(key, mapper.createObjectNode().put("type", "string").put("maxLength", maxLength(key))) }
         })
-        set<JsonNode>("required", mapper.valueToTree(operation.required))
+        set("required", mapper.valueToTree<JsonNode>(operation.required))
     }.toString()
 
     override suspend fun executeWithJson(json: String?, context: ToolContext): ToolExecutionResult =
@@ -347,17 +347,17 @@ internal class GoogleTool(
         requireGoverned(policy.enabled(operation.service))
         requireGoverned(input != null && input.isObject, "INVALID_INPUT")
         val args = input!!
-        requireGoverned(args.fieldNames().asSequence().all { it in operation.keys }, "UNSUPPORTED")
+        requireGoverned(args.propertyNames().all { it in operation.keys }, "UNSUPPORTED")
         requireGoverned(operation.required.all { args.has(it) }, "INVALID_INPUT")
         args.properties().forEach { (k, v) ->
             // Only a free-text body may span lines; every other argument is one line, which is what keeps headers safe.
             val allowed = if (k in MULTILINE_KEYS) MULTILINE_CONTROLS else emptySet()
-            requireGoverned(v.isTextual && v.textValue().length in 1..maxLength(k) && v.textValue().none { it.isISOControl() && it !in allowed }, "INVALID_INPUT")
+            requireGoverned(v.isString && v.stringValue().length in 1..maxLength(k) && v.stringValue().none { it.isISOControl() && it !in allowed }, "INVALID_INPUT")
         }
         args.properties().forEach { (k, v) ->
             // The one alias accepted as an ID: my calendar, and only when the policy allows it.
-            val mine = k == "calendarId" && myCalendarAllowed() && v.textValue() == GooglePolicy.MY_CALENDAR
-            if (k.endsWith("Id") && !mine) GooglePolicy.id(v.textValue())
+            val mine = k == "calendarId" && myCalendarAllowed() && v.stringValue() == GooglePolicy.MY_CALENDAR
+            if (k.endsWith("Id") && !mine) GooglePolicy.id(v.stringValue())
         }
         requireGoverned(binding?.userId != null && context.userId == binding.userId && context.namespaceId == binding.namespaceId, "AUTH_MISSING")
         val offered = offered(binding!!)

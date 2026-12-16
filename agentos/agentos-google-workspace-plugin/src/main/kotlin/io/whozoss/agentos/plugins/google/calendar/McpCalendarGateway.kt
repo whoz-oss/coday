@@ -1,6 +1,6 @@
 package io.whozoss.agentos.plugins.google.calendar
 
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.JsonNodeFactory
 import io.whozoss.agentos.plugins.google.GooglePolicy
 import io.whozoss.agentos.plugins.google.Page
 import io.whozoss.agentos.plugins.google.Refusal

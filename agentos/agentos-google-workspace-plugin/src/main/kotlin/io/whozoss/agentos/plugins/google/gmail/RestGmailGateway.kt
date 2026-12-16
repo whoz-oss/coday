@@ -1,6 +1,7 @@
 package io.whozoss.agentos.plugins.google.gmail
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.agentos.plugins.google.GoogleMethod
 import io.whozoss.agentos.plugins.google.GoogleRequest
 import io.whozoss.agentos.plugins.google.GoogleWriter
@@ -54,9 +55,10 @@ internal class RestGmailGateway(private val rest: RestClient) : GmailGateway {
     }
 
     /** The labels, the visible headers and, when asked for, the body of the message [node], under [id]. */
-    private fun parse(id: String, node: com.fasterxml.jackson.databind.JsonNode, withBody: Boolean): GmailMessage {
+    private fun parse(id: String, node: JsonNode, withBody: Boolean): GmailMessage {
         val labels = node.get("labelIds")
-        requireGoverned(labels != null && labels.isArray && labels.all { it.isTextual }, "UPSTREAM_ERROR")
+        // values(): in Jackson 3, .all/.map called on the JsonNode itself apply to the node, not to its items.
+        requireGoverned(labels != null && labels.isArray && labels.values().all { it.isString }, "UPSTREAM_ERROR")
         val payload = node.get("payload")
         requireGoverned(payload != null && payload.isObject, "UPSTREAM_ERROR")
         val headers = linkedMapOf<String, String>()
@@ -71,7 +73,7 @@ internal class RestGmailGateway(private val rest: RestClient) : GmailGateway {
         } else {
             GmailBody.Unreadable
         }
-        return GmailMessage(id, labels!!.map { it.textValue() }, headers, body)
+        return GmailMessage(id, labels!!.values().map { it.stringValue() }, headers, body)
     }
 
     override fun createDraft(to: List<String>, cc: List<String>, subject: String, body: String): String {
