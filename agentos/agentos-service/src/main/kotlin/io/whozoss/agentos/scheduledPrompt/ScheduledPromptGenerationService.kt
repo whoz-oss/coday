@@ -1085,7 +1085,7 @@ class ScheduledPromptGenerationService(
               "loopAgentName": "<one of the LOOP agent candidates>",
               "targetAgentName": "<one of the target agent candidates>",
               "prompt": "<opening message of each case, written as the recipient speaking to the target agent>",
-              "name": "<short name of the automation, max $MAX_GENERATED_NAME_LENGTH characters>",
+              "name": "<short name of the automation, max $MAX_GENERATED_NAME_LENGTH characters, in sentence case>",
               "recurrence": { "unit": "WEEK" | "MONTH", "days": ["MONDAY", ...], "timeUtc": "HH:mm" },
               "planning": { "startDate": "YYYY-MM-DD", "endType": "NEVER" | "ON_DATE" | "OCCURRENCES",
                             "endDate": "YYYY-MM-DD" or null, "maxOccurrenceCount": <integer> or null },
@@ -1121,6 +1121,10 @@ class ScheduledPromptGenerationService(
               maxOccurrenceCount is required, and positive, when endType is OCCURRENCES.
             - When the description says nothing about the start, start today; about the end, use NEVER.
             - Each rationale is one short sentence.
+            - The name is in sentence case: only the first word is capitalized, except proper nouns and acronyms.
+              Example: "Weekly bench talent matching review", not "Weekly Bench Talent Matching Review".
+            - A rationale never mentions a time of day or a timezone: the automation runs overnight, at a time that is
+              not chosen by the user. The "timeUtc" field is still required in the recurrence.
             - No explanation, no markdown, no code fences. Start your response with '{' and end it with '}'.
             """.trimIndent()
     }

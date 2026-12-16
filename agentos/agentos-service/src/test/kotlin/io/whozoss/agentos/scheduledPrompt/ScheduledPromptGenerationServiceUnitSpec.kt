@@ -518,6 +518,18 @@ class ScheduledPromptGenerationServiceUnitSpec :
             coVerify(exactly = 0) { structuredLlmClient.call(any(), any(), any(), any()) }
         }
 
+        "the planner is told to name in sentence case and to keep times out of rationales, while the JSON format keeps timeUtc" {
+            val system = slot<String>()
+            coEvery { structuredLlmClient.call(any(), any(), capture(system), any()) } returns planAnswer()
+
+            service.generate(namespaceId, userId, request())
+
+            system.captured shouldContain "sentence case"
+            system.captured shouldContain "never mentions a time of day or a timezone"
+            // the recurrence DTO needs it
+            system.captured shouldContain "\"timeUtc\": \"HH:mm\""
+        }
+
         "the base's resolveTargets is given to the planner as the recipient of each case, only when usable" {
             suspend fun plannerMessageFor(params: String?): String {
                 val message = slot<String>()

@@ -8,6 +8,7 @@ import io.kotest.data.row
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearAllMocks
 import io.mockk.coEvery
 import io.mockk.every
@@ -84,6 +85,29 @@ class ScheduledPromptSummaryServiceUnitSpec :
             listOf("Bench Optimizer", "BENCH", "MONDAY", "NEVER", "Find the best matching missions").forEach {
                 facts.captured shouldContain it
             }
+        }
+
+        "the facts sent to the LLM keep the recurrence unit and days but never its time" {
+            val facts = slot<String>()
+            coEvery { client.callText(any(), any(), any(), capture(facts)) } returns markdown
+
+            service.summarize(namespaceId, userId, input, "en")
+
+            facts.captured shouldContain "WEEK"
+            facts.captured shouldContain "MONDAY"
+            facts.captured shouldContain "FRIDAY"
+            facts.captured shouldNotContain "timeUtc"
+            facts.captured shouldNotContain "08:00"
+        }
+
+        "the system prompt says the automation runs overnight and never states a time" {
+            val system = slot<String>()
+            coEvery { client.callText(any(), any(), capture(system), any()) } returns markdown
+
+            service.summarize(namespaceId, userId, input, "en")
+
+            system.captured shouldContain "overnight"
+            system.captured shouldNotContain "with its timezone (UTC)"
         }
 
         "without a preferred language, it writes in the language of the request" {
