@@ -409,18 +409,18 @@ class AgentServiceImpl(
                 credentialProviderFactory = credentialProviderFactory,
             )
         val baseTools = toolResolution.tools
+        val delegation = buildDelegationTools(config = agentConfig, context = context, subCaseManager = subCaseManager)
         // Only names circulate from here on, never the plugin's exception, so a secret in its message cannot
         // reach the model (instructions) or the case (WarnEvent) by construction. The full error is in the logs.
         val instructions =
-            DelegationDisabledNotice.appendTo(
-                instructions =
-                    IntegrationLoadFailureNotice.appendTo(
+            listOfNotNull(
+                IntegrationLoadFailureNotice
+                    .appendTo(
                         instructions = baseInstructions,
                         failedIntegrationNames = toolResolution.failedIntegrations,
-                    ),
-                // Only an agent that would have delegated is told: the others never knew of the tool.
-                applies = !context.delegation && agentConfig.subAgents.orEmpty().any { it.isNotBlank() },
-            )
+                    ).takeUnless { it.isBlank() },
+                delegation.notice,
+            ).joinToString(separator = "\n")
         warnCaseOfFailedIntegrations(
             failedIntegrationNames = toolResolution.failedIntegrations,
             context = context,
@@ -450,15 +450,7 @@ class AgentServiceImpl(
             toolResolverService.dedupToolsByName(
                 configTools +
                     baseTools +
-                    listOfNotNull(
-                        subCaseManager?.takeIf { context.delegation }?.let {
-                            buildDelegationTools(
-                                config = agentConfig,
-                                context = context,
-                                subCaseManager = it,
-                            )
-                        },
-                    ) +
+                    listOfNotNull(delegation.tool) +
                     exchangeTools +
                     skillTools,
             )
@@ -916,26 +908,37 @@ class AgentServiceImpl(
     }
 
     /**
-     * Resolves the [DelegationTool] for [config] if delegation is configured.
+     * What a run gets for delegation: the [DelegationTool], or the [notice] that tells the agent it has none.
+     * At most one of the two is set; both are null when the agent has nothing to delegate.
+     */
+    private data class DelegationGrant(
+        val tool: DelegationTool? = null,
+        val notice: String? = null,
+    )
+
+    /**
+     * Decides delegation for [config] in this run, the tool and what the agent is told about it.
      *
      * Resolution steps:
-     * 1. Skip entirely when [subCaseManager] is null (no delegation support in this call
-     *    path), when the case disables delegation ([AgentExecutionContext.delegation], checked by the
-     *    caller) or when [config.subAgents] is null/empty.
-     * 2. Fetch the agents accessible to the current user in the namespace.
-     * 3. Filter them by matching each accessible agent name against the [config.subAgents]
+     * 1. Nothing when [config.subAgents] is null/empty, or outside a live case ([context.caseId]
+     *    null, e.g. the definition inspection endpoint).
+     * 2. No [subCaseManager] in a live case means the case disables delegation
+     *    ([io.whozoss.agentos.caseFlow.Case.delegation]): no tool, and a notice so the agent does the
+     *    work itself instead of answering that it cannot.
+     * 3. Fetch the agents accessible to the current user in the namespace.
+     * 4. Filter them by matching each accessible agent name against the [config.subAgents]
      *    glob patterns via [globToRegex] (anchored, case-insensitive, `*` = any sequence).
      *    Examples: `"*Fixer"` matches `BugFixer` and `StoryFixer`; `"*"` matches all agents.
-     * 4. Build a [DelegationTool] only when the resolved allowlist is non-empty and a
-     *    [context.caseId] is available (no delegation outside a live case).
+     * 5. Build a [DelegationTool] only when the resolved allowlist is non-empty.
      */
     private fun buildDelegationTools(
         config: AgentConfig,
         context: AgentExecutionContext,
-        subCaseManager: SubCaseManager,
-    ): DelegationTool? {
+        subCaseManager: SubCaseManager?,
+    ): DelegationGrant {
         val patterns = config.subAgents?.filter { it.isNotBlank() }
-        if (patterns.isNullOrEmpty() || context.caseId == null) return null
+        if (patterns.isNullOrEmpty() || context.caseId == null) return DelegationGrant()
+        if (subCaseManager == null) return DelegationGrant(notice = DELEGATION_DISABLED_NOTICE)
 
         val accessibleConfigs =
             if (context.userId != null) {
@@ -968,7 +971,7 @@ class AgentServiceImpl(
                         ""
                     }
             }
-            return null
+            return DelegationGrant()
         }
 
         logger.info {
@@ -976,19 +979,22 @@ class AgentServiceImpl(
                 "(source=${if (config.delegationTimeoutSeconds == null) "server" else "agent"})"
         }
         logger.info { "Adding DelegationTool for agent '${config.name}' with allowedAgents=$allowedAgents" }
-        return DelegationTool(
-            subCaseManager = subCaseManager,
-            parentCaseId = context.caseId,
-            namespaceId = context.namespaceId,
-            allowedAgents = allowedAgents,
-            allowedModels = config.delegationModels.nullOrNotBlankItems().orEmpty(),
-            agentDescriptions = accessibleConfigs.associate { it.name to it.description },
-            loadCaseEvents = { caseId -> caseEventService.findByParent(caseId).effectiveConversation() },
-            timeoutMs =
-                (
-                    config.delegationTimeoutSeconds
-                        ?: agentConfigProperties.delegationTimeoutSeconds
-                ).toLong() * 1_000L,
+        return DelegationGrant(
+            tool =
+                DelegationTool(
+                    subCaseManager = subCaseManager,
+                    parentCaseId = context.caseId,
+                    namespaceId = context.namespaceId,
+                    allowedAgents = allowedAgents,
+                    allowedModels = config.delegationModels.nullOrNotBlankItems().orEmpty(),
+                    agentDescriptions = accessibleConfigs.associate { it.name to it.description },
+                    loadCaseEvents = { caseId -> caseEventService.findByParent(caseId).effectiveConversation() },
+                    timeoutMs =
+                        (
+                            config.delegationTimeoutSeconds
+                                ?: agentConfigProperties.delegationTimeoutSeconds
+                        ).toLong() * 1_000L,
+                ),
         )
     }
 
@@ -1290,5 +1296,11 @@ class AgentServiceImpl(
 
         /** Enough reachable names to correct a selector by hand; a large namespace must not flood the log. */
         private const val DELEGATION_CANDIDATES_LOGGED = 20
+
+        /** Appended to the instructions of an agent with `subAgents` that runs in a case without delegation. */
+        internal const val DELEGATION_DISABLED_NOTICE =
+            "\n## Delegation disabled\n" +
+                "Delegation to sub-agents is disabled in this case: you have no delegation tool. " +
+                "Do the work yourself with your own tools, including what your instructions would hand to a sub-agent."
     }
 }

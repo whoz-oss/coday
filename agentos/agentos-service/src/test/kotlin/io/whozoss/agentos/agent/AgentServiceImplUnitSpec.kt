@@ -394,7 +394,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
             }
         }
 
-        "a case without delegation withholds the delegation tool and tells an agent that had sub-agents" {
+        "a run without a sub-case manager gets no delegation tool and tells an agent that had sub-agents" {
             for ((delegation, subAgents) in listOf(true to listOf("child"), false to listOf("child"), false to null)) {
                 val name = "deleg-$delegation-${subAgents != null}"
                 val config = agentConfig(name = name, instructions = "Delegate when useful.").copy(subAgents = subAgents)
@@ -411,8 +411,8 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 val agent =
                     agentService.findAgentByName(
                         name,
-                        context.copy(delegation = delegation),
-                        mockk<SubCaseManager>(relaxed = true),
+                        context,
+                        mockk<SubCaseManager>(relaxed = true).takeIf { delegation },
                     ) as AgentSimple
                 val field = AgentSimple::class.java.getDeclaredField("tools").apply { isAccessible = true }
                 val delegationTools = (field.get(agent) as Collection<*>).filterIsInstance<DelegationTool>()

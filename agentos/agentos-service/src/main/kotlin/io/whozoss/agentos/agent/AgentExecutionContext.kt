@@ -37,8 +37,6 @@ import java.util.UUID
  * @param modelName The case-level override of the AI model ([io.whozoss.agentos.caseFlow.Case.modelName], an alias or
  *   an API model name), read at the start of the run. Null means each agent uses its own model. Replaces the model
  *   of the agent; when it no longer resolves, the agent's own model is used instead.
- * @param delegation Whether the case lets its agents delegate ([io.whozoss.agentos.caseFlow.Case.delegation]), read at
- *   the start of the run. False withholds the delegation tool whatever the agent's `subAgents`.
  */
 data class AgentExecutionContext(
     val namespaceId: UUID,
@@ -50,7 +48,6 @@ data class AgentExecutionContext(
     val usageAccumulator: UsageAccumulator? = null,
     val reasoningEffort: ReasoningEffort? = null,
     val modelName: String? = null,
-    val delegation: Boolean = true,
 ) {
     fun toToolContext(
         userExternalId: String?,

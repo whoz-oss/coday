@@ -1124,13 +1124,13 @@ class CaseServiceImpl(
                 // Read at every agent run, so a change applies from the next run on, never during one.
                 reasoningEffort = storedCase?.reasoningEffort,
                 modelName = storedCase?.modelName,
-                delegation = storedCase?.delegation ?: true,
             )
         // Resolve the agent before registering so resolution failures cannot leave a live cost session.
         val agentResolutionStartedAtNanos = if (logger.isDebugEnabled) System.nanoTime() else 0L
         val agent =
             try {
-                agentService.findAgentByName(agentName, context, this)
+                // A case without delegation passes no sub-case manager: its agents get no delegation tool.
+                agentService.findAgentByName(agentName, context, this.takeIf { storedCase?.delegation ?: true })
             } catch (e: AdvancedExecutionNotSupportedException) {
                 // A configuration error the user can act on: show it in the case, not only in the logs.
                 // Rethrown so the turn fails exactly like any other resolution failure (case in ERROR,

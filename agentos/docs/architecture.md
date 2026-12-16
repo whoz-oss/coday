@@ -113,9 +113,9 @@ A case is never summarized twice at once. When the summary is stored, the namesp
 
 ## Case without delegation
 
-`Case.delegation` (`delegation` on `POST /api/cases`, create only, default `true`) decides whether the agents of a case may delegate. With `false`, `AgentServiceImpl` builds no `DelegationTool` for any agent of the case, whatever its `subAgents`, and appends a short *Delegation disabled* block to the instructions of an agent whose `subAgents` is not empty, so it does the work itself instead of answering that it cannot. `true` grants nothing beyond each agent's own `subAgents`.
+`Case.delegation` (`delegation` on `POST /api/cases`, create only, default `true`) decides whether the agents of a case may delegate. With `false`, `CaseServiceImpl.runAgent` passes no `SubCaseManager` to agent resolution, and `AgentServiceImpl.buildDelegationTools` then builds no `DelegationTool` for any agent of the case, whatever its `subAgents`; for an agent whose `subAgents` is not empty it returns instead a short *Delegation disabled* block for the instructions, so the agent does the work itself instead of answering that it cannot. `true` grants nothing beyond each agent's own `subAgents`.
 
-- Read at the start of each agent run, like `modelName` and `reasoningEffort` (through `AgentExecutionContext`). It cannot be changed after creation: `PUT /api/cases/{id}` ignores it.
+- Read at the start of each agent run, like `modelName` and `reasoningEffort`. It cannot be changed after creation: `PUT /api/cases/{id}` ignores it.
 - Sub-cases do not inherit it: a case without delegation starts none through the delegation tool.
 - Stored on the node only when `false`, so a case created before the setting reads as `true`.
 - Who uses it: the Factory sets it to `false` on every case it creates, because it follows the events of its own cases only and a delegated sub-case would be work out of its sight. The agents keep their `subAgents` for free use.
