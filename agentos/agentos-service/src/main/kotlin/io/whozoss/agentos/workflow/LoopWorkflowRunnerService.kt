@@ -51,7 +51,8 @@ import java.util.UUID
  * The starts go through `FreeCaseStarterForUser`, so its rules apply: the **triggering user** must be an ADMIN of
  * the namespace (federation) to start a case for someone else, and each
  * end-user must read the namespace and have the agent deployed. The loop adds no authorization of its own.
- * An end-user without the agent is refused by the start and counted as `noAgentAccess`. An end-user whose
+ * An end-user without the agent is refused by the start and counted as `noAgentAccess`, as is an entity with no
+ * matching end-user (nobody with access to the agent). An end-user whose
  * context cannot be resolved makes the start fail, and is counted as failed.
  *
  * Errors that prevent the whole run return [LoopRunOutcome.Aborted]; per-entity problems are
@@ -196,8 +197,8 @@ class LoopWorkflowRunnerService(
             searchStop = search.stop,
             duplicates = search.search.duplicates,
             startedCaseIds = startedCaseIds,
-            unknownUser = unknownUser,
-            noAgentAccess = countByFailureType[ItemOutcome.NoAgentAccess] ?: 0,
+            // No matching user means nobody with access to the agent: one count for the user, two logs for ops.
+            noAgentAccess = unknownUser + (countByFailureType[ItemOutcome.NoAgentAccess] ?: 0),
             failed = countByFailureType[ItemOutcome.Failed] ?: 0,
             overLimit = (items.size - maxItems).coerceAtLeast(0),
             maxItems = maxItems,

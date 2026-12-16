@@ -7,6 +7,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -524,7 +525,7 @@ class LoopWorkflowRunnerUnitSpec :
 
             val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
 
-            outcome.unknownUser shouldBe 1
+            outcome.noAgentAccess shouldBe 1
             outcome.started shouldBe 0
             f.calls shouldBe emptyList()
         }
@@ -544,7 +545,7 @@ class LoopWorkflowRunnerUnitSpec :
 
             val outcome = f.run(tool).shouldBeInstanceOf<LoopRunOutcome.Completed>()
 
-            outcome.unknownUser shouldBe 1
+            outcome.noAgentAccess shouldBe 1
             outcome.started shouldBe 0
             f.calls shouldBe emptyList()
         }
@@ -556,9 +557,22 @@ class LoopWorkflowRunnerUnitSpec :
 
             val outcome = f.run(searchTool(listOf("ghost"))).shouldBeInstanceOf<LoopRunOutcome.Completed>()
 
-            outcome.unknownUser shouldBe 1
+            outcome.noAgentAccess shouldBe 1
             outcome.started shouldBe 0
             f.calls shouldBe emptyList()
+        }
+
+        "an unknown user and a refused agent access add up in the single Refused line" {
+            val f = Fixture(objectMapper)
+            f.knownUser("alice")
+            every { f.userService.findByExternalId("ghost") } returns null
+            f.answer = { ToolExecutionResult.error("not deployed", errorType = "AGENT_NOT_AVAILABLE") }
+
+            val outcome = f.run(searchTool(listOf("alice", "ghost"))).shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            outcome.noAgentAccess shouldBe 2
+            outcome.summary() shouldContain "- Refused, user cannot access '${outcome.targetAgent}': 2"
+            outcome.summary() shouldNotContain "no matching user"
         }
 
         // -------------------------------------------------------------------------

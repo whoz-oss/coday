@@ -74,7 +74,6 @@ class AgentLoopUnitSpec :
                 searchStop = SearchStop.EXHAUSTED,
                 duplicates = 0,
                 startedCaseIds = listOf(UUID.randomUUID()),
-                unknownUser = 0,
                 noAgentAccess = 0,
                 failed = 0,
                 overLimit = 0,

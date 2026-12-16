@@ -17,6 +17,8 @@ sealed interface LoopRunOutcome {
      * @param searchStop      Why the search stopped fetching pages.
      * @param duplicates      Entities ignored because an earlier page (or the same page) already returned them.
      * @param startedCaseIds  Ids of the standalone cases started, for traceability.
+     * @param noAgentAccess   Entities whose end user cannot access the target agent: either refused by the start
+     *   because the agent is not deployed to them, or with no matching user at all (nobody with access to the agent).
      * @param overLimit    Entities ignored because [maxItems] was reached.
      * @param interrupted  True when a kill/interrupt stopped the run early.
      * @param searchFailure Why a page after the first failed, when [searchStop] is [SearchStop.PAGE_FAILED].
@@ -29,7 +31,6 @@ sealed interface LoopRunOutcome {
         val searchStop: SearchStop,
         val duplicates: Int,
         val startedCaseIds: List<UUID>,
-        val unknownUser: Int,
         val noAgentAccess: Int,
         val failed: Int,
         val overLimit: Int,
@@ -51,7 +52,6 @@ sealed interface LoopRunOutcome {
                 append("returned by '$searchTool' over $pages page(s)")
                 totalCount?.let { append(" (totalCount=$it)") }
                 append('.')
-                if (unknownUser > 0) append("\n- Skipped, no matching user: $unknownUser")
                 if (noAgentAccess > 0) append("\n- Refused, user cannot access '$targetAgent': $noAgentAccess")
                 if (failed > 0) append("\n- Failed to start: $failed")
                 if (duplicates > 0) append("\n- Ignored, returned more than once by the search: $duplicates")
