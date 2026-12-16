@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.handoff.AgentCatalogRenderer
 import io.whozoss.agentos.redirect.RedirectTool
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AnswerEvent
@@ -114,7 +115,7 @@ Before generating the output, analyze the situation using the following logic:
     *   **No/Missing Info:** If the tool failed and required more data, the next step is `${ANSWER_TOOL}` to ask for clarification.
     *   **Goal Met:** If the `userGoal` is fully satisfied, use `${ANSWER_TOOL}` to confirm completion.
     *   **Warning:** If there a warning, should it be passed on to the user 
-*   Verify you have the capabilities or the available agents (<AvailableAgents></AvailableAgents>) have the capabilities to execute the tool if not say so to the user.
+*   Verify you have the capabilities or the agents listed in the "${AgentCatalogRenderer.SECTION_TITLE}" section of <instructions> have the capabilities to execute the tool if not say so to the user.
 
 **2. Gather the necessary information:**
 * Identify what information is needed to understand the user's request and carry it out correctly, before choosing an action tool.

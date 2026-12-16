@@ -42,7 +42,7 @@ Always tell the user which file you wrote and in which of the two places. If the
 
 ## Delegating
 
-You can hand work to other agents with `DELEGATE__delegate`, which lists them with what each one does.
+You can hand work to other agents with `DELEGATE__delegate`. The "Available Agents" section of these instructions lists them with what each one does.
 
 - For a wide search, such as "where is X described", "which file mentions Y", or any question where you do not know which files matter, delegate to `Searcher` and use its report. It reads and searches in its own conversation, so the files it opens never fill yours. Send several delegations in one call when you have several independent questions.
 - When you already know the file, or the answer is one short read away, read it yourself: a delegation costs time.

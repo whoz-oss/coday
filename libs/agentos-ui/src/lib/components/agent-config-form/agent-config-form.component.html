@@ -55,12 +55,18 @@
           <p class="ds-hint ds-indent">Disabled agents are excluded from namespace resolution.</p>
         </div>
 
-        <ds-form-field label="Description" controlId="agent-config-description">
+        <ds-form-field
+          label="Description"
+          controlId="agent-config-description"
+          hint="Shown to every agent that can delegate or redirect to this one: say in a sentence or two what it does and when to use it."
+          hintId="agent-config-description-hint"
+        >
           <input
             dsControl
             id="agent-config-description"
             type="text"
             placeholder="Optional — short description of this agent"
+            aria-describedby="agent-config-description-hint"
             [formControl]="descriptionControl"
             autocomplete="off"
           />

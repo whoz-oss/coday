@@ -24,8 +24,9 @@ import java.util.UUID
  *   privileged system message, separate from the agent's own instructions. Null when no
  *   namespace context is available.
  * @param instructions The final system instructions (agent instructions + integrations +
- *   user context), after namespace context has been extracted into [systemPrompt].
- *   Null when no instructions are produced.
+ *   user context + skill catalogue + the agents its handoff tools reach, see
+ *   [io.whozoss.agentos.handoff.AgentCatalogRenderer]), after namespace context has been extracted into
+ *   [systemPrompt]. Null when no instructions are produced.
  * @param resolvedModelApiName The API-level model name, for display / inspection.
  * @param resolvedProviderName The provider name, for display / inspection.
  * @param resolvedModelId The UUID of the resolved [io.whozoss.agentos.sdk.aiProvider.AiModel], for display / inspection.

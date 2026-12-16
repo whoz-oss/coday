@@ -1,5 +1,6 @@
 package io.whozoss.agentos.delegation
 
+import io.whozoss.agentos.handoff.ReachableAgent
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
@@ -58,7 +59,7 @@ class DelegationToolLifecycleUnitSpec : StringSpec({
         every { isToolRunning } returns false
     }
     fun tool(manager: SubCaseManager, events: List<CaseEvent>) = DelegationTool(
-        manager, parentCaseId, namespaceId, listOf("researcher"), { events }, timeoutMs = 1_000,
+        manager, parentCaseId, namespaceId, listOf(ReachableAgent("researcher", null)), { events }, timeoutMs = 1_000,
     )
     fun context() = ToolContext(namespaceId, userId, null, emptyList(), toolRequestId = toolRequestId)
     fun args(subCaseId: UUID? = null) = DelegationTool.Args(listOf(DelegationTool.Delegation("researcher", "Investigate", subCaseId)))

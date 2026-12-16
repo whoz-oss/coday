@@ -12,6 +12,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.whozoss.agentos.handoff.ReachableAgent
 import io.whozoss.agentos.redirect.RedirectTool
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -170,7 +171,7 @@ class AgentAdvancedSpec :
             val redirectTool =
                 RedirectTool(
                     configName = "REDIRECT",
-                    eligibleAgents = listOf(RedirectTool.EligibleAgent("TargetAgent", "does stuff")),
+                    eligibleAgents = listOf(ReachableAgent("TargetAgent", "does stuff")),
                 )
 
             val mockChatClient = mockk<ChatClient>(relaxed = true)
@@ -245,7 +246,7 @@ class AgentAdvancedSpec :
             val redirectTool =
                 RedirectTool(
                     configName = "REDIRECT",
-                    eligibleAgents = listOf(RedirectTool.EligibleAgent("TargetAgent", "does stuff")),
+                    eligibleAgents = listOf(ReachableAgent("TargetAgent", "does stuff")),
                 )
 
             val mockChatClient = mockk<ChatClient>(relaxed = true)
@@ -316,7 +317,7 @@ class AgentAdvancedSpec :
             val redirectTool =
                 RedirectTool(
                     configName = "REDIRECT",
-                    eligibleAgents = listOf(RedirectTool.EligibleAgent("TargetAgent", "does stuff")),
+                    eligibleAgents = listOf(ReachableAgent("TargetAgent", "does stuff")),
                 )
 
             val mockChatClient = mockk<ChatClient>(relaxed = true)

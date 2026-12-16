@@ -7,6 +7,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -392,6 +393,74 @@ class AgentServiceImplUnitSpec : StringSpec() {
                     verify(exactly = 1) { manager.interruptCase(childId) }
                 }
             }
+        }
+
+        "lists the agents a delegating agent can reach once, in its instructions, not in the delegation tool" {
+            val config =
+                agentConfig(name = "catalog-parent", instructions = "Base instructions").copy(
+                    subAgents = listOf("*"),
+                    description = "Coordinates the others.",
+                )
+            val child =
+                agentConfig(name = "child").copy(
+                    description = "Reads the files\nof the case.",
+                    integrations = mapOf("FILES" to listOf("readFile"), "QUERY_USER" to emptyList()),
+                )
+            val model = modelConfig(alias = "sonnet")
+            val provider = providerConfig()
+            every { agentConfigService.findByName(namespaceId, "catalog-parent") } returns config
+            every { agentConfigService.findByNamespace(namespaceId, withDisabled = false) } returns listOf(child, config)
+            every { aiModelService.findAiModel(namespaceId, "sonnet") } returns model
+            every { aiProviderService.getById(aiProviderId) } returns provider
+            every { chatClientProvider.getChatClient(model, provider, any(), promptCacheTtl = any()) } returns mockk(relaxed = true)
+
+            val agent = agentService.findAgentByName("catalog-parent", context, mockk<SubCaseManager>(relaxed = true)) as AgentSimple
+
+            val instructions = agent.instructions.orEmpty()
+            // The catalog comes after the agent's own instructions (the relaxed docs mock adds an empty block between).
+            (instructions.indexOf("Base instructions") < instructions.indexOf("\n## Available Agents\n")) shouldBe true
+            instructions shouldContain "`DELEGATE__delegate` runs one of them on a task in a sub-case and returns its report."
+            instructions shouldContain
+                "- catalog-parent (you): Coordinates the others.\n" +
+                "- child: Reads the files of the case. (integrations: FILES [readFile])"
+            val field = AgentSimple::class.java.getDeclaredField("tools").apply { isAccessible = true }
+            val tool = (field.get(agent) as Collection<*>).filterIsInstance<DelegationTool>().single()
+            tool.description shouldNotContain "child"
+            tool.reachableAgents.map { it.name } shouldBe listOf("child", "catalog-parent")
+        }
+
+        "describes the namespace agent that shadows a platform agent of the same name, as a delegation runs it" {
+            val config = agentConfig(name = "shadow-parent", instructions = "").copy(subAgents = listOf("helper"))
+            val platformHelper =
+                agentConfig(name = "helper").copy(
+                    namespaceId = null,
+                    description = "Platform helper.",
+                    integrations = mapOf("JIRA" to null),
+                )
+            val namespaceHelper =
+                agentConfig(name = "Helper").copy(
+                    description = "Namespace helper.",
+                    integrations = mapOf("CASE_FILE_EXCHANGE" to null),
+                )
+            val model = modelConfig(alias = "sonnet")
+            val provider = providerConfig()
+            every { agentConfigService.findByName(namespaceId, "shadow-parent") } returns config
+            every { agentConfigService.findByNamespace(namespaceId, withDisabled = false) } returns
+                listOf(platformHelper, namespaceHelper, config)
+            every { aiModelService.findAiModel(namespaceId, "sonnet") } returns model
+            every { aiProviderService.getById(aiProviderId) } returns provider
+            every { chatClientProvider.getChatClient(model, provider, any(), promptCacheTtl = any()) } returns mockk(relaxed = true)
+
+            val agent = agentService.findAgentByName("shadow-parent", context, mockk<SubCaseManager>(relaxed = true)) as AgentSimple
+
+            val instructions = agent.instructions.orEmpty()
+            // With no instructions of its own, the run's instructions open on the section, with no blank line first.
+            instructions shouldStartWith "## Available Agents\n"
+            instructions shouldContain "- Helper: Namespace helper. (integrations: CASE_FILE_EXCHANGE)"
+            instructions shouldNotContain "Platform helper"
+            val field = AgentSimple::class.java.getDeclaredField("tools").apply { isAccessible = true }
+            val tool = (field.get(agent) as Collection<*>).filterIsInstance<DelegationTool>().single()
+            tool.reachableAgents.map { it.name } shouldBe listOf("Helper")
         }
 
         "findAgentByName resolves from AgentConfig when one exists with matching name" {

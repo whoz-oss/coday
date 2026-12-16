@@ -3,6 +3,7 @@ package io.whozoss.agentos.agent
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.agentConfig.AgentDocumentResolver
+import io.whozoss.agentos.agentConfig.shadowedAgentConfigs
 import io.whozoss.agentos.auth.AuthServiceFactory
 import io.whozoss.agentos.auth.OAuthFlowService
 import io.whozoss.agentos.auth.StaticCredentialFactory
@@ -26,6 +27,9 @@ import io.whozoss.agentos.exchange.ExchangeScopeGuidance
 import io.whozoss.agentos.exchange.ExchangeStorageService
 import io.whozoss.agentos.exchange.ExchangeToolGrantService
 import io.whozoss.agentos.exchange.ExchangeTransferTool
+import io.whozoss.agentos.handoff.AgentCatalogRenderer
+import io.whozoss.agentos.handoff.AgentHandoffTool
+import io.whozoss.agentos.handoff.ReachableAgent
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationConfigService
 import io.whozoss.agentos.metrics.ToolMetricsService
@@ -409,13 +413,6 @@ class AgentServiceImpl(
                 credentialProviderFactory = credentialProviderFactory,
             )
         val baseTools = toolResolution.tools
-        // Only names circulate from here on, never the plugin's exception, so a secret in its message cannot
-        // reach the model (instructions) or the case (WarnEvent) by construction. The full error is in the logs.
-        val instructions =
-            IntegrationLoadFailureNotice.appendTo(
-                instructions = baseInstructions,
-                failedIntegrationNames = toolResolution.failedIntegrations,
-            )
         warnCaseOfFailedIntegrations(
             failedIntegrationNames = toolResolution.failedIntegrations,
             context = context,
@@ -456,6 +453,20 @@ class AgentServiceImpl(
                     ) +
                     exchangeTools +
                     skillTools,
+            )
+        // The agents the run can hand work to are listed once, here, rather than in each handoff tool's description.
+        val agentCatalogBlock =
+            AgentCatalogRenderer.buildBlock(
+                tools = tools.filterIsInstance<AgentHandoffTool>(),
+                callingAgentName = agentConfig.name,
+            )
+        // Only names circulate from here on, never the plugin's exception, so a secret in its message cannot
+        // reach the model (instructions) or the case (WarnEvent) by construction. The full error is in the logs.
+        val instructions =
+            IntegrationLoadFailureNotice.appendTo(
+                instructions =
+                    listOfNotNull(baseInstructions.takeUnless { it.isBlank() }, agentCatalogBlock).joinToString("\n\n"),
+                failedIntegrationNames = toolResolution.failedIntegrations,
             )
         val redirectGuideline = resolveRedirectGuideline(agentConfig, effectiveIntegrationConfigs)
 
@@ -931,17 +942,21 @@ class AgentServiceImpl(
         val patterns = config.subAgents?.filter { it.isNotBlank() }
         if (patterns.isNullOrEmpty() || context.caseId == null) return null
 
+        // A namespace agent shadows a platform agent of the same name, both being returned: keep the one a delegation
+        // to that name runs, so the catalog describes it and its integrations.
         val accessibleConfigs =
-            if (context.userId != null) {
-                agentConfigService
-                    .findDeployedByNamespaceIdAndUserIdAndName(
-                        namespaceId = context.namespaceId,
-                        userId = context.userId,
-                        agentName = null,
-                    )
-            } else {
-                agentConfigService.findByNamespace(context.namespaceId, withDisabled = false)
-            }
+            shadowedAgentConfigs(
+                if (context.userId != null) {
+                    agentConfigService
+                        .findDeployedByNamespaceIdAndUserIdAndName(
+                            namespaceId = context.namespaceId,
+                            userId = context.userId,
+                            agentName = null,
+                        )
+                } else {
+                    agentConfigService.findByNamespace(context.namespaceId, withDisabled = false)
+                },
+            )
         val accessibleNames = accessibleConfigs.map { it.name }
 
         val regexes = patterns.map { globToRegex(it) }
@@ -974,9 +989,8 @@ class AgentServiceImpl(
             subCaseManager = subCaseManager,
             parentCaseId = context.caseId,
             namespaceId = context.namespaceId,
-            allowedAgents = allowedAgents,
+            agents = accessibleConfigs.filter { it.name in allowedAgents }.map(ReachableAgent::of),
             allowedModels = config.delegationModels.nullOrNotBlankItems().orEmpty(),
-            agentDescriptions = accessibleConfigs.associate { it.name to it.description },
             loadCaseEvents = { caseId -> caseEventService.findByParent(caseId).effectiveConversation() },
             timeoutMs =
                 (

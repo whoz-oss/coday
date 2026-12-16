@@ -35,8 +35,8 @@ conversation (`CASE_FILE_EXCHANGE`) and the shared folder of the namespace (`NAM
 
 ## What the delegation tool does for the model
 
-- Lists the agents it may delegate to as `- name: description`, sorted by name (stable prompt prefix). Write a
-  useful `description` on any agent that others may delegate to.
+- Does not list the agents itself: the run's instructions do, once, in an `## Available Agents` section that the
+  REDIRECT tool shares (see [Agents a run can hand work to](#agents-a-run-can-hand-work-to)).
 - Returns, per delegation, the last message of the sub-agent, in full. The delegating agent can resume the
   sub-case through its `subCaseId`.
 - Accepts at most 10 delegations per call.
@@ -48,3 +48,34 @@ Only the **last message** of the sub-case comes back, so the instructions of an 
 say that the whole report goes in its last message (`Searcher` does).
 
 `Coday` is created with `subAgents: ["*"]`: it can delegate to every agent it can reach.
+
+## Agents a run can hand work to
+
+Every agent that the run can reach through `DELEGATE__delegate` or a `REDIRECT` tool is listed once, in an
+`## Available Agents` section of the run's instructions, after the skills, one line per agent, sorted by name (stable
+prompt prefix):
+
+```
+- Searcher: Finds where things are in the files and reports paths. (integrations: CASE_FILE_EXCHANGE [listFiles, readFile, searchFiles])
+```
+
+- The description is the agent's `description`, on one line, cut after a whole word beyond 1,536 characters. Write a
+  useful one, a sentence or two that says what the agent does and when to use it, on any agent that others may
+  delegate or redirect to: it is sent on every model call of those agents.
+- The integrations are those the agent's configuration names, with the tools when the agent is restricted to some of
+  them. Those every agent gets (auto-granted integrations, the default file exchange) are not repeated on each line,
+  so an agent that names none shows none.
+- The delegating agent itself is marked `(you)` when its selectors reach it: delegating to itself starts a copy that
+  does not see the conversation.
+- When both tools are granted, an agent only one of them reaches says which (`[only via DELEGATE__delegate]`).
+- A namespace agent shadows a platform agent of the same name, as when it runs: the line describes the namespace one.
+
+The tools still hold their agents, to check the name a call gives, but their descriptions and schemas name none, so
+editing an agent's description changes the instructions but not the tool definitions, which come first in the
+provider's prompt cache. A name that differs from an agent's only in case resolves to that agent; any other name
+outside the tool's agents is refused with the names it accepts. Neither the agents' tools nor their skills reach the
+delegating agent: a sub-agent resolves its own instructions, skills and tools when its sub-case starts. Above 60,000
+characters (about 15,000 tokens) the section is logged as a warning, and nothing is cut.
+
+A `Coday` created before this section existed keeps the sentence of its instructions that sends the model to the
+delegation tool for the list; the tool's description points on to the section.

@@ -95,8 +95,8 @@ class CodayAgentSeeder(
                     CaseIntegrationConfigSeeder.DEFAULT_CONFIG_NAME to
                         listOf(ListCasesTool.TOOL_NAME, SearchCasesTool.TOOL_NAME, ReadCaseTool.TOOL_NAME),
                 ),
-            // Delegates to every agent it can reach, as the Whoz Coday does; the delegation tool lists them with
-            // their descriptions. `Searcher` is the one made for wide searches (see the instructions).
+            // Delegates to every agent it can reach, as the Whoz Coday does; its instructions list them with their
+            // descriptions, in the agent catalog. `Searcher` is the one made for wide searches (see the instructions).
             subAgents = listOf("*"),
         )
 
