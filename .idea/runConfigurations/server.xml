@@ -5,8 +5,12 @@
     <scripts>
       <script value="server" />
     </scripts>
+    <arguments value="--configDir=$PROJECT_DIR$/.coday-dev" />
     <node-interpreter value="project" />
-    <envs />
+    <envs>
+      <env name="AGENTOS_URL" value="http://localhost:4005" />
+      <env name="FACTORY_URL" value="http://localhost:4006" />
+    </envs>
     <method v="2" />
   </configuration>
 </component>

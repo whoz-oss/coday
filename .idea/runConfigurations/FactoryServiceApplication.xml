@@ -2,9 +2,10 @@
   <configuration default="false" name="FactoryServiceApplication" type="SpringBootApplicationConfigurationType" factoryName="Spring Boot" nameIsGenerated="true">
     <option name="ACTIVE_PROFILES" value="development" />
     <envs>
-      <!-- DEV block of the Coday port scheme (apps/server/src/lib/runtime/port-scheme.json): Factory +6, AgentOS +5. Guarded by port-scheme-consistency.spec.ts -->
+      <!-- DEV block of the Coday port scheme (apps/server/src/lib/runtime/port-scheme.json): Factory +6, AgentOS +5. Data in <repo>/.coday-dev, never ~/.coday. Guarded by port-scheme-consistency.spec.ts -->
       <env name="SERVER_PORT" value="4006" />
       <env name="AGENTOS_URL" value="http://localhost:4005" />
+      <env name="FACTORY_PERSISTENCE_DATA_DIR" value="$PROJECT_DIR$/.coday-dev/factory/data/database" />
     </envs>
     <module name="factory-service.main" />
     <option name="SPRING_BOOT_MAIN_CLASS" value="io.whozoss.factory.FactoryServiceApplication" />
