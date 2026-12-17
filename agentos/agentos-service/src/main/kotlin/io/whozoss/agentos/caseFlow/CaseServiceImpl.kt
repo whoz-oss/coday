@@ -229,6 +229,30 @@ class CaseServiceImpl(
 
     override fun findByParent(parentId: UUID): List<Case> = caseRepository.findByParent(parentId)
 
+    override fun findLatestByExternalThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalThreadId: String,
+    ): Case? = caseRepository.findLatestByExternalThreadId(namespaceId, creatorId, externalThreadId)
+
+    override fun findLatestByExternalReplyThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalReplyThreadId: String,
+    ): Case? = caseRepository.findLatestByExternalReplyThreadId(namespaceId, creatorId, externalReplyThreadId)
+
+    override fun findReplyCandidates(
+        namespaceId: UUID,
+        creatorId: UUID,
+        keyPrefix: String,
+        limit: Int,
+    ): List<Case> = caseRepository.findReplyCandidates(namespaceId, creatorId, keyPrefix, limit)
+
+    override fun setExternalReplyThreadId(
+        caseId: UUID,
+        externalReplyThreadId: String,
+    ) = caseRepository.setExternalReplyThreadId(caseId, externalReplyThreadId)
+
     override fun findAccessibleByUserInNamespace(
         userId: UUID,
         namespaceId: UUID,
@@ -388,7 +412,26 @@ class CaseServiceImpl(
         sessionContext: Map<String, Any?>?,
     ) {
         caseLaunchGate?.requireAccepting(caseId)
-        val runtime = getCaseRuntime(caseId)
+        storeAndLaunch(getCaseRuntime(caseId), actor, content, answerToEventId, sessionContext)
+    }
+
+    /**
+     * The body of [addMessage], on an already resolved [runtime]: stores the message (prompt commands expanded), launches
+     * the turn and triggers the post-processing. [eventId], when given, is the id of the FIRST stored message or answer.
+     * [onLaunched] runs right after the launch, so that a caller knows whether the turn was handed over.
+     *
+     * @return the id of the first stored message or answer
+     */
+    private fun storeAndLaunch(
+        runtime: CaseRuntime,
+        actor: Actor,
+        content: List<MessageContent>,
+        answerToEventId: UUID?,
+        sessionContext: Map<String, Any?>?,
+        eventId: UUID? = null,
+        onLaunched: () -> Unit = {},
+    ): UUID {
+        val caseId = runtime.id
         val userId = actor.id.let { runCatching { UUID.fromString(it) }.getOrNull() }
 
         // Resolve prompt commands — a single user input may expand to multiple sequential
@@ -410,7 +453,7 @@ class CaseServiceImpl(
                     }
                 } catch (e: PromptResolutionException) {
                     logger.warn(e) { "Prompt resolution failed for case $caseId: ${e.message}" }
-                    runtime.addUserMessage(actor, content, answerToEventId, sessionContext)
+                    val anchor = runtime.addUserMessage(actor, content, answerToEventId, sessionContext, eventId)
                     runtime.emitEvent(
                         storeEvent(
                             WarnEvent(
@@ -425,7 +468,8 @@ class CaseServiceImpl(
                     // AgentSelectedEvent in its history but no execution loop to process it,
                     // leaving the case blocked in PENDING status forever.
                     launchRun(runtime)
-                    return
+                    onLaunched()
+                    return anchor
                 }
             } else {
                 content.filterIsInstance<MessageContent.Text>().map { ResolvedCommand(it.content) }
@@ -462,21 +506,24 @@ class CaseServiceImpl(
             }
         }
 
+        val anchor: UUID
         when {
             resolvedCommands.isNullOrEmpty() -> {
-                runtime.addUserMessage(actor, content, answerToEventId, sessionContext)
+                anchor = runtime.addUserMessage(actor, content, answerToEventId, sessionContext, eventId)
             }
 
             else -> {
                 // First command goes as the initial user message (with any non-text attachments).
                 // Subsequent commands are enqueued: the runtime drains them one-by-one after
                 // each agent turn completes, injecting each as a fresh user message.
-                runtime.addUserMessage(
-                    actor,
-                    listOf(MessageContent.Text(resolvedText(resolvedCommands.first()))) + nonTextContent,
-                    answerToEventId,
-                    sessionContext,
-                )
+                anchor =
+                    runtime.addUserMessage(
+                        actor,
+                        listOf(MessageContent.Text(resolvedText(resolvedCommands.first()))) + nonTextContent,
+                        answerToEventId,
+                        sessionContext,
+                        eventId,
+                    )
                 resolvedCommands.drop(1).forEach { cmd ->
                     runtime.enqueueCommand(listOf(MessageContent.Text(resolvedText(cmd))))
                 }
@@ -485,10 +532,109 @@ class CaseServiceImpl(
 
         // run() is self-guarding via an AtomicBoolean — launch unconditionally.
         launchRun(runtime)
+        onLaunched()
         // Trigger post-processing after each user message (e.g. automatic title generation).
         // Events are fetched fresh from the service so the newly stored MessageEvent is included.
-        val case = findById(caseId) ?: return
-        triggerNamingIfNeeded(case, caseEventService.findByParent(caseId)) { event -> runtime.emitEvent(event) }
+        findById(caseId)?.let { case ->
+            triggerNamingIfNeeded(case, caseEventService.findByParent(caseId)) { event -> runtime.emitEvent(event) }
+        }
+        return anchor
+    }
+
+    // ======================================================
+    // Channel messages (chat bridge)
+    // ======================================================
+
+    override fun sendChatBridgeMessage(
+        caseId: UUID,
+        actor: Actor,
+        content: List<MessageContent>,
+        eventId: UUID,
+        sessionContext: Map<String, Any?>?,
+    ): ChatBridgeSendResult {
+        val existing = caseEventService.findById(eventId)
+        val persisted = if (existing == null) findById(caseId) else null
+        return when {
+            existing != null -> ChatBridgeSendResult.Duplicate(existing.caseId, existing.id)
+            persisted == null -> ChatBridgeSendResult.Refused("case not found")
+            persisted.status.isTerminal() -> ChatBridgeSendResult.Refused("case is ${persisted.status}")
+            else -> inFlightVerdict(persisted, activeRuntimes[caseId]) ?: claimAndSend(caseId, actor, content, eventId, sessionContext)
+        }
+    }
+
+    /**
+     * Stuck or Busy, or null when the case is free; decided BEFORE [getCaseRuntime] rehydrates, which would copy the persisted
+     * status and make a lost run look alive. Stuck: nothing runs a persisted or rehydrated PENDING/RUNNING case in this process
+     * ([CaseRuntime.rehydratedInFlight]); any other in-flight runtime is Busy.
+     */
+    private fun inFlightVerdict(
+        persisted: Case,
+        runtime: CaseRuntime?,
+    ): ChatBridgeSendResult? {
+        val inFlight = setOf(CaseStatus.PENDING, CaseStatus.RUNNING)
+        return when {
+            runtime == null -> ChatBridgeSendResult.Stuck.takeIf { persisted.status in inFlight }
+            runtime.statusFlow.value !in inFlight -> null
+            runtime.rehydratedInFlight && !runtime.isRunning() && gatedRuns?.isHeldOrAdmitted(runtime.id) != true -> ChatBridgeSendResult.Stuck
+            else -> ChatBridgeSendResult.Busy
+        }
+    }
+
+    private fun claimAndSend(
+        caseId: UUID,
+        actor: Actor,
+        content: List<MessageContent>,
+        eventId: UUID,
+        sessionContext: Map<String, Any?>?,
+    ): ChatBridgeSendResult {
+        val refusal = runCatching { caseLaunchGate?.requireAccepting(caseId) }.exceptionOrNull() as? ConflictException
+        return when {
+            refusal != null -> ChatBridgeSendResult.Refused(refusal.message.orEmpty())
+            else -> {
+                val runtime = getCaseRuntime(caseId)
+                val claimed = synchronized(runtime) { runtime.claimPending() }
+                when {
+                    claimed == null -> ChatBridgeSendResult.Busy
+                    else -> sendClaimed(runtime, claimed, actor, content, eventId, sessionContext)
+                }
+            }
+        }
+    }
+
+    /** The claim is held: published, then released on every path that does not hand the turn to the launcher. */
+    private fun sendClaimed(
+        runtime: CaseRuntime,
+        claimed: CaseStatus,
+        actor: Actor,
+        content: List<MessageContent>,
+        eventId: UUID,
+        sessionContext: Map<String, Any?>?,
+    ): ChatBridgeSendResult {
+        var launched = false
+        try {
+            runtime.publishStatus(claimed)
+            val userId = runCatching { UUID.fromString(actor.id) }.getOrNull()
+            return when (val verdict = TurnGuard.check(runtime.loggedEvents(), userId)) {
+                is TurnGuard.Blocked -> {
+                    releaseClaim(runtime)
+                    ChatBridgeSendResult.Blocked(verdict.reason, verdict.text, verdict.agentName)
+                }
+
+                else -> {
+                    val answerTo = (verdict as? TurnGuard.AnswerTo)?.question?.id
+                    val anchor = storeAndLaunch(runtime, actor, content, answerTo, sessionContext, eventId) { launched = true }
+                    ChatBridgeSendResult.Accepted(anchor)
+                }
+            }
+        } catch (e: Exception) {
+            if (!launched) runCatching { releaseClaim(runtime) }.onFailure { e.addSuppressed(it) }
+            throw e
+        }
+    }
+
+    /** Gives back an admission that did not lead to a turn: PENDING back to IDLE, persisted outside the monitor. */
+    private fun releaseClaim(runtime: CaseRuntime) {
+        synchronized(runtime) { runtime.claimCancelPending() }?.let(runtime::publishStatus)
     }
 
     // ======================================================

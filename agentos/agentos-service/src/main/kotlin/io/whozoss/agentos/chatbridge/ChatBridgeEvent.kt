@@ -22,6 +22,7 @@ data class ChatBridgeEvent(
     val identity: Identity? = null,
     val input: Input? = null,
     val tenant: Tenant? = null,
+    val conversation: Conversation? = null,
 ) {
     /** The email is the only thing used to find the user. */
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -35,12 +36,24 @@ data class ChatBridgeEvent(
         val id: String? = null,
     )
 
+    /**
+     * Which chat and thread the message belongs to; both only select the AgentOS conversation ([ChatBridgeThreadKey]).
+     * The thread id is opaque and comes from the signed body.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class Conversation(
+        val channel: String? = null,
+        val threadId: String? = null,
+    )
+
     /** Only a `TEXT` input is answered. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class Input(
         @JsonFormat(with = [JsonFormat.Feature.READ_UNKNOWN_ENUM_VALUES_AS_NULL])
         val type: InputType? = null,
         val text: String? = null,
+        /** The id of the message in the chat, `<conversationId>/<messageRef>`. Only read to name the own conversation of a message. */
+        val messageId: String? = null,
     )
 
     /** Anything but a text message is acknowledged and dropped. */

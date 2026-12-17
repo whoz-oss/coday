@@ -411,6 +411,8 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             val caseSlot = slot<Case>()
             verify(exactly = 1) { caseService.create(capture(caseSlot)) }
             caseSlot.captured.title shouldBe "Weekly Digest"
+            caseSlot.captured.externalThreadId shouldBe null
+            caseSlot.captured.externalReplyThreadId shouldBe null
             verify(exactly = 1) {
                 permissionService.grantPermission(
                     userId1.toString(),

@@ -16,6 +16,7 @@ import io.whozoss.agentos.sdk.caseEvent.QuestionEvent
 import io.whozoss.agentos.sdk.caseEvent.QuestionType
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
+import io.whozoss.agentos.sdk.entity.EntityMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -185,6 +186,14 @@ class CaseRuntime(
 
     private val _statusFlow = MutableStateFlow(initialStatus)
 
+    /**
+     * True when this runtime was built around a case persisted PENDING or RUNNING: the run belonged to a process that is gone. It
+     * stays true until something of THIS process claims, launches or stores a user message on the runtime.
+     */
+    @Volatile
+    var rehydratedInFlight: Boolean = initialStatus == CaseStatus.PENDING || initialStatus == CaseStatus.RUNNING
+        private set
+
     // -------------------------------------------------------------------------
     // Public state
     // -------------------------------------------------------------------------
@@ -296,6 +305,7 @@ class CaseRuntime(
     fun claimPending(): CaseStatus? = synchronized(this) {
         if (!isRunning() && _statusFlow.value != CaseStatus.PENDING) {
             _statusFlow.value = CaseStatus.PENDING
+            rehydratedInFlight = false
             CaseStatus.PENDING
         } else null
     }
@@ -330,6 +340,9 @@ class CaseRuntime(
 
     /** Monotonic count of non-blocking live emissions rejected by the runtime buffer. */
     val deliveryFailureCount get() = emitter.deliveryFailureCount
+
+    /** The events of the live runtime, oldest first: a read-only snapshot, without a database round trip. */
+    fun loggedEvents(): List<CaseEvent> = eventList.getAll()
 
     fun pushEvents(events: Collection<CaseEvent>) {
         events.forEach { eventList.add(it) }
@@ -372,13 +385,18 @@ class CaseRuntime(
      *
      * When [sessionContext] is non-null, it is embedded directly in the [MessageEvent]
      * as [io.whozoss.agentos.sdk.caseEvent.MessageEvent.sessionContext].
+     *
+     * [eventId], when given, is the id of the stored [MessageEvent] or [AnswerEvent] (a stable id survives a restart).
+     *
+     * @return the id of the stored [MessageEvent] or [AnswerEvent]
      */
     fun addUserMessage(
         actor: Actor,
         content: List<MessageContent>,
         answerToEventId: UUID? = null,
         sessionContext: Map<String, Any?>? = null,
-    ) {
+        eventId: UUID? = null,
+    ): UUID {
         logger.info {
             "[CaseRuntime $id] addUserMessage - actor: ${actor.id}, " +
                 "content: ${content.size} part(s), answerTo: $answerToEventId"
@@ -404,18 +422,31 @@ class CaseRuntime(
                     if (answerText.isBlank()) {
                         logger.warn { "[CaseRuntime $id] Answer text is blank for question $answerToEventId" }
                     } else {
-                        storeAndEmitEvent(questionEvent.createAnswer(actor, answerText))
+                        val answer = questionEvent.createAnswer(actor, answerText)
+                        val stored = eventId?.let { answer.copy(metadata = answer.metadata.copy(id = it)) } ?: answer
+                        storeAndEmitEvent(stored)
                         logger.info { "[CaseRuntime $id] Answer added for question: ${questionEvent.question}" }
-                        return // answer is passive — waits for agent to process it
+                        rehydratedInFlight = false
+                        return stored.id // answer is passive — waits for agent to process it
                     }
                 }
             }
         }
 
-        storeAndEmitEvent(
-            MessageEvent(caseId = id, namespaceId = namespaceId, actor = actor, content = content, sessionContext = sessionContext),
-        )
+        val message =
+            MessageEvent(
+                metadata = eventId?.let { EntityMetadata(id = it) } ?: EntityMetadata(),
+                caseId = id,
+                namespaceId = namespaceId,
+                actor = actor,
+                content = content,
+                sessionContext = sessionContext,
+            )
+        storeAndEmitEvent(message)
         selectAgent(content, eventList.getAll()).forEach { storeAndEmitEvent(it) }
+        // Only once stored: a failure above leaves the runtime reading as stuck, not as "still working".
+        rehydratedInFlight = false
+        return message.id
     }
 
     // -------------------------------------------------------------------------
@@ -447,6 +478,7 @@ class CaseRuntime(
                 if (!runInFlight.compareAndSet(false, true)) {
                     false
                 } else {
+                    rehydratedInFlight = false
                     stopRequest.set(StopRequest.NOT_REQUESTED)
                     true
                 }

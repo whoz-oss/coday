@@ -1,5 +1,9 @@
 package io.whozoss.agentos.caseFlow
 
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.collections.shouldNotContain
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.PermissionNodeNeo4jRepository
@@ -46,6 +50,8 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
     @Autowired lateinit var namespaceService: NamespaceService
     @Autowired lateinit var userService: UserService
     @Autowired lateinit var userRepository: UserRepository
+    @Autowired lateinit var caseService: CaseService
+    @Autowired lateinit var caseRepository: CaseRepository
     @Autowired lateinit var permissionNodeRepository: PermissionNodeNeo4jRepository
 
     init {
@@ -208,6 +214,120 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("""{ "id": "$caseId", "title": "no namespace" }""")
             ).andExpect(status().isBadRequest)
+        }
+
+        // -------------------------------------------------------------------------
+        // The chat conversation key is internal: no REST response carries it, no REST request sets it
+        // -------------------------------------------------------------------------
+
+        /** A chat bridge case of the caller, as the bridge builds it: key, creator, direct ADMIN. */
+        fun chatCase(namespaceName: String): Pair<Namespace, Case> {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = namespaceName))
+            val me = userService.getCurrentUser()
+            val case =
+                caseService.create(
+                    Case(
+                        metadata = EntityMetadata(createdBy = me.id.toString()),
+                        namespaceId = ns.id,
+                        title = "Astra on Slack",
+                        externalThreadId = "chat-bridge:SLACK:secret-thread-1",
+                    ),
+                )
+            permissionNodeRepository.createAdminPermission(me.id.toString(), case.id.toString(), "Case")
+            caseRepository.setExternalReplyThreadId(case.id, "chat-bridge:SLACK:secret-reply-9")
+            return ns to case
+        }
+
+        fun body(result: org.springframework.test.web.servlet.ResultActions): String = result.andReturn().response.contentAsString
+
+        "no response of a case endpoint carries the chat conversation key, even for a case that has one" {
+            val (ns, case) = chatCase("team-case-key-read")
+            val me = userService.getCurrentUser()
+            caseRepository.findByIds(listOf(case.id)).single().externalThreadId shouldBe "chat-bridge:SLACK:secret-thread-1"
+
+            val responses =
+                listOf(
+                    body(mockMvc.perform(get("/api/cases/${case.id}")).andExpect(status().isOk)),
+                    body(mockMvc.perform(get("/api/cases/by-parentId/${ns.id}")).andExpect(status().isOk)),
+                    body(mockMvc.perform(get("/api/cases/by-parentId/${ns.id}/mine")).andExpect(status().isOk)),
+                    body(mockMvc.perform(get("/api/cases/by-user/${me.id}")).andExpect(status().isOk)),
+                    body(
+                        mockMvc.perform(
+                            post("/api/cases/by-ids").contentType(MediaType.APPLICATION_JSON).content("""{ "ids": ["${case.id}"] }"""),
+                        ).andExpect(status().isOk),
+                    ),
+                )
+
+            responses.forEach {
+                it shouldContain case.id.toString()
+                it shouldNotContain "externalThreadId"
+                it shouldNotContain "externalReplyThreadId"
+                it shouldNotContain "chat-bridge"
+                it shouldNotContain "secret-thread-1"
+                it shouldNotContain "secret-reply-9"
+            }
+        }
+
+        "the response of an update of a case that has a key does not carry it, and the stored key is kept" {
+            val (ns, case) = chatCase("team-case-key-update")
+
+            val response =
+                body(
+                    mockMvc.perform(
+                        put("/api/cases/${case.id}")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""{ "id": "${case.id}", "namespaceId": "${ns.id}", "title": "Renamed on the web" }"""),
+                    ).andExpect(status().isOk).andExpect(jsonPath("$.title").value("Renamed on the web")),
+                )
+
+            response shouldNotContain "externalThreadId"
+            response shouldNotContain "chat-bridge"
+            caseRepository.findByIds(listOf(case.id)).single().externalThreadId shouldBe "chat-bridge:SLACK:secret-thread-1"
+        }
+
+        "an update whose body carries a key cannot change the stored one, nor remove it" {
+            val (ns, case) = chatCase("team-case-key-forge")
+
+            mockMvc.perform(
+                put("/api/cases/${case.id}")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "id": "${case.id}", "namespaceId": "${ns.id}", "title": "x", "externalThreadId": "chat-bridge:SLACK:forged" }"""),
+            )
+
+            caseRepository.findByIds(listOf(case.id)).single().externalThreadId shouldBe "chat-bridge:SLACK:secret-thread-1"
+
+            mockMvc.perform(
+                put("/api/cases/${case.id}")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{ "id": "${case.id}", "namespaceId": "${ns.id}", "title": "y", "externalThreadId": null, "externalReplyThreadId": "chat-bridge:SLACK:forged-reply" }"""),
+            )
+
+            caseRepository.findByIds(listOf(case.id)).single().externalThreadId shouldBe "chat-bridge:SLACK:secret-thread-1"
+            caseRepository.findByIds(listOf(case.id)).single().externalReplyThreadId shouldBe "chat-bridge:SLACK:secret-reply-9"
+        }
+
+        "a creation whose body carries a key creates a case without one: the field is not part of the contract" {
+            val ns = namespaceService.create(Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "team-case-key-create"))
+
+            val response =
+                mockMvc.perform(
+                    post("/api/cases")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""{ "namespaceId": "${ns.id}", "title": "forged", "externalThreadId": "chat-bridge:SLACK" }"""),
+                ).andReturn().response
+
+            // Whatever the status the unknown field gets, nothing carries the key and no case holds it.
+            response.contentAsString shouldNotContain "externalThreadId"
+            response.contentAsString shouldNotContain "externalReplyThreadId"
+            caseRepository.findByParent(ns.id).none { it.externalThreadId != null || it.externalReplyThreadId != null } shouldBe true
+            if (response.status == 201) caseRepository.findByParent(ns.id).size shouldBe 1
+        }
+
+        "the key of a conversation is not in the contract of a case: the DTO has no such field" {
+            val fields = io.whozoss.agentos.sdk.api.case.CaseDto::class.java.declaredFields.map { it.name }
+
+            fields shouldNotContain "externalThreadId"
+            fields shouldNotContain "externalReplyThreadId"
         }
 
         // -------------------------------------------------------------------------

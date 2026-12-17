@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.entity.EntityService
 import io.whozoss.agentos.sdk.actor.Actor
+import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import java.util.UUID
 
 /**
@@ -102,6 +103,34 @@ interface CaseService : EntityService<Case, UUID> {
      */
     fun getAllActiveCases(): List<CaseRuntime>
 
+    /** See [CaseRepository.findLatestByExternalThreadId]. */
+    fun findLatestByExternalThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalThreadId: String,
+    ): Case?
+
+    /** See [CaseRepository.findLatestByExternalReplyThreadId]. */
+    fun findLatestByExternalReplyThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalReplyThreadId: String,
+    ): Case?
+
+    /** See [CaseRepository.findReplyCandidates]. */
+    fun findReplyCandidates(
+        namespaceId: UUID,
+        creatorId: UUID,
+        keyPrefix: String,
+        limit: Int,
+    ): List<Case>
+
+    /** See [CaseRepository.setExternalReplyThreadId]. */
+    fun setExternalReplyThreadId(
+        caseId: UUID,
+        externalReplyThreadId: String,
+    )
+
     // ========================================
     // Message handling
     // ========================================
@@ -123,6 +152,21 @@ interface CaseService : EntityService<Case, UUID> {
         answerToEventId: UUID? = null,
         sessionContext: Map<String, Any?>? = null,
     )
+
+    /**
+     * Sends a message from the chat bridge, which cannot show buttons or confirmations, to an EXISTING case, as [actor]. Unlike
+     * [addMessage] it admits the turn atomically, refuses to pile onto a busy case and answers an unanswered free-text question. The
+     * caller serialises calls per conversation. [eventId] is the id of the first stored message or answer (the anchor, and the
+     * duplicate guard); see [ChatBridgeSendResult] for the outcomes. Stop and Kill landing between the claim and the launch
+     * behave as for [addMessage] (documented in `agentos/docs/chat-bridge.md`); a cost pause is not decided here.
+     */
+    fun sendChatBridgeMessage(
+        caseId: UUID,
+        actor: Actor,
+        content: List<MessageContent>,
+        eventId: UUID,
+        sessionContext: Map<String, Any?>? = null,
+    ): ChatBridgeSendResult
 
     // ========================================
     // Execution Control
@@ -186,4 +230,39 @@ interface CaseService : EntityService<Case, UUID> {
      * replayed after a restart.
      */
     fun resumeIfPending(caseId: UUID) = Unit
+}
+
+/** What [CaseService.sendChatBridgeMessage] did with a message; everything but [Accepted] and [Duplicate] added nothing. */
+sealed interface ChatBridgeSendResult {
+    /** Stored and launched; [anchorEventId] is the stored message (or answer): what the reply is read after. */
+    data class Accepted(
+        val anchorEventId: UUID,
+    ) : ChatBridgeSendResult
+
+    /** The event already exists, in [caseId]: it was sent before. Nothing was added or claimed. */
+    data class Duplicate(
+        val caseId: UUID,
+        val eventId: UUID,
+    ) : ChatBridgeSendResult
+
+    /** A turn is running, or about to. Nothing was added. */
+    data object Busy : ChatBridgeSendResult
+
+    /** The case claims to be running but nothing runs it (e.g. after a restart). Nothing was added. */
+    data object Stuck : ChatBridgeSendResult
+
+    /**
+     * The case waits for something only the web can settle. [text] is what it waits for, when known, and [agentName] the author
+     * of that text. Nothing was added.
+     */
+    data class Blocked(
+        val reason: TurnGuard.Reason,
+        val text: String?,
+        val agentName: String? = null,
+    ) : ChatBridgeSendResult
+
+    /** The case cannot take a message ([reason] is for logs only). Nothing was added. */
+    data class Refused(
+        val reason: String,
+    ) : ChatBridgeSendResult
 }

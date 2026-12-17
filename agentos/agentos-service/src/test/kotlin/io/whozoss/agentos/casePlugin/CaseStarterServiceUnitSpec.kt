@@ -206,6 +206,15 @@ class CaseStarterServiceUnitSpec :
             case.namespaceId shouldBe namespaceId
         }
 
+        "the new case starts with no chat conversation key: it is never a chat bridge conversation" {
+            val f = Fixture()
+
+            f.service.start(request())
+
+            f.created.single().externalThreadId shouldBe null
+            f.created.single().externalReplyThreadId shouldBe null
+        }
+
         "the new case is a top-level case, not a sub-case of the calling one" {
             val f = Fixture()
 

@@ -29,16 +29,21 @@ class ChatBridgeTexts(
     /** Derived. Not [error]: "Please try again" would start a second case while the first still runs. */
     val stillRunning = "$assistant is still working on your request. You'll find the answer in $assistant on $product."
 
-    /** Derived. A new message starts a new case, hence the offer. */
-    val costLimit =
-        "$assistant paused this request: it reached its cost limit. " +
-            "You can continue it in $assistant on $product, or send a new message to start a new conversation."
+    /** Derived. Every message of a cost-held conversation gets this text and adds nothing. Complete without any link. */
+    val costLimit = "$assistant paused this request: it reached its cost limit. You can continue it in $assistant on $product."
 
     /** Derived. Said when the assistant waits for a confirmation and wrote no text. */
     val confirmationFallback = "$assistant needs your confirmation to continue."
 
-    /** Derived and temporary: remove it once a chat thread can continue a conversation. */
-    val wipNotice = "Conversation history isn't available in chat yet: each message starts a new conversation."
+    /** Derived. The conversation cannot take a message and a retry would be refused again: only a new one can go on. */
+    val deleteConversation =
+        "$assistant can't continue this conversation. Delete it in $assistant on $product, then send a new message to start a new one."
+
+    /** Derived. Said alone when the assistant waits for an authorization: its URL is never sent to the chat. */
+    val authorizationFallback = "$assistant needs you to authorize an access to continue. You'll find this conversation in $assistant on $product."
+
+    /** Derived. A turn did not finish and nothing runs it: unlike [error], it does not ask to try again. Complete without any link. */
+    val stuck = "$assistant's previous request in this conversation did not finish. Open the conversation in $assistant on $product to continue it."
 
     /** [sentence] as it is, then [link] on its own line: a link never changes a sentence. */
     fun withLink(
@@ -52,10 +57,15 @@ class ChatBridgeTexts(
         link: String?,
     ): String =
         when (outcome) {
-            is Outcome.Answer -> outcome.markdown
-            is Outcome.Question -> withLink("${outcome.markdown ?: confirmationFallback}\n\n$continueOnWeb\n$wipNotice", link)
+            // Only text an agent wrote is prefixed with its author; AgentOS's own texts never are.
+            is Outcome.Answer -> AgentReplyPrefix.apply(outcome.agentName, outcome.markdown)
+            is Outcome.Question ->
+                withLink("${outcome.markdown?.let { AgentReplyPrefix.apply(outcome.agentName, it) } ?: confirmationFallback}\n\n$continueOnWeb", link)
             Outcome.Failed -> withLink(error, link)
             Outcome.CostLimit -> withLink(costLimit, link)
             Outcome.StillRunning -> withLink(stillRunning, link)
+            Outcome.ConversationEnded -> withLink(deleteConversation, link)
+            Outcome.Stuck -> withLink(stuck, link)
+            Outcome.Authorization -> withLink(authorizationFallback, link)
         }
 }

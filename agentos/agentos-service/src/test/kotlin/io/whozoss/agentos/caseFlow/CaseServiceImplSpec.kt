@@ -2652,6 +2652,9 @@ class CaseServiceImplSpec :
             val subCase = service.getById(subCaseId)
             subCase.namespaceId shouldBe namespaceId
             subCase.parentCaseId shouldBe parentCase.id
+            // A sub-case is built fresh: it never inherits the chat conversation key of its parent.
+            subCase.externalThreadId shouldBe null
+            subCase.externalReplyThreadId shouldBe null
         }
 
         "create links a case to the parent it names" {

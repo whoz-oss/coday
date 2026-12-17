@@ -238,6 +238,143 @@ class CaseRuntimeSpec : StringSpec() {
             runtime.statusFlow.value shouldBe CaseStatus.IDLE
         }
 
+        "addUserMessage returns the id of the stored message, random by default and the one given when there is one" {
+            val (runtime, _, _, savedEvents) = buildRuntime()
+            val given = UUID.randomUUID()
+
+            val byDefault = runtime.addUserMessage(userActor, userMessage)
+            val explicit = runtime.addUserMessage(userActor, userMessage, eventId = given)
+
+            explicit shouldBe given
+            byDefault shouldNotBe given
+            savedEvents.filterIsInstance<MessageEvent>().map { it.id } shouldBe listOf(byDefault, given)
+            runtime.loggedEvents().filterIsInstance<MessageEvent>().map { it.id } shouldBe listOf(byDefault, given)
+        }
+
+        "an answer takes the id given, and is what addUserMessage returns" {
+            val (runtime, _, _, savedEvents) = buildRuntime()
+            val question =
+                QuestionEvent(namespaceId = namespaceId, caseId = runtime.id, agentId = UUID.randomUUID(), agentName = "a", question = "Which?")
+            runtime.pushEvents(listOf(question))
+            val given = UUID.randomUUID()
+
+            val returned = runtime.addUserMessage(userActor, listOf(MessageContent.Text("Room A")), answerToEventId = question.id, eventId = given)
+
+            returned shouldBe given
+            val answer = savedEvents.filterIsInstance<AnswerEvent>().single()
+            answer.id shouldBe given
+            answer.questionId shouldBe question.id
+            savedEvents.filterIsInstance<MessageEvent>() shouldBe emptyList()
+        }
+
+        "an answer without an id given keeps a random one, and returns it" {
+            val (runtime, _, _, savedEvents) = buildRuntime()
+            val question =
+                QuestionEvent(namespaceId = namespaceId, caseId = runtime.id, agentId = UUID.randomUUID(), agentName = "a", question = "Which?")
+            runtime.pushEvents(listOf(question))
+
+            val returned = runtime.addUserMessage(userActor, listOf(MessageContent.Text("Room A")), answerToEventId = question.id)
+
+            savedEvents.filterIsInstance<AnswerEvent>().single().id shouldBe returned
+        }
+
+        "an answer to an unknown question falls back to a message, which takes the id given" {
+            val (runtime, _, _, savedEvents) = buildRuntime()
+            val given = UUID.randomUUID()
+
+            val returned = runtime.addUserMessage(userActor, userMessage, answerToEventId = UUID.randomUUID(), eventId = given)
+
+            returned shouldBe given
+            savedEvents.filterIsInstance<MessageEvent>().single().id shouldBe given
+        }
+
+        "loggedEvents is a snapshot of the live log, oldest first: later events do not change what was read" {
+            val (runtime) = buildRuntime()
+            runtime.loggedEvents() shouldBe emptyList()
+
+            runtime.addUserMessage(userActor, userMessage)
+            val snapshot = runtime.loggedEvents()
+            runtime.addUserMessage(userActor, userMessage)
+
+            snapshot.map { it::class.simpleName } shouldBe listOf("MessageEvent", "AgentSelectedEvent")
+            runtime.loggedEvents().size shouldBe 4
+        }
+
+        // ---- rehydratedInFlight: a runtime rebuilt around a PENDING/RUNNING case, that nothing of this process runs ----
+
+        /** A runtime built around a case persisted in [status], with a [selectAgent] that may fail. */
+        fun rehydratedAs(
+            status: CaseStatus,
+            selectAgent: (List<MessageContent>, List<CaseEvent>) -> List<CaseEvent> = { _, _ -> emptyList() },
+        ) = CaseRuntime(
+            id = UUID.randomUUID(),
+            namespaceId = namespaceId,
+            caseCreatedAt = Instant.EPOCH,
+            updateStatusCallback = { _, _ -> },
+            storeEvent = { it },
+            selectAgent = selectAgent,
+            isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+            runAgent = { _, _, _, _, _ -> },
+            initialStatus = status,
+        )
+
+        "a runtime built around a PENDING or RUNNING case is flagged rehydratedInFlight, any other is not" {
+            rehydratedAs(CaseStatus.RUNNING).rehydratedInFlight shouldBe true
+            rehydratedAs(CaseStatus.PENDING).rehydratedInFlight shouldBe true
+            listOf(CaseStatus.CREATED, CaseStatus.IDLE, CaseStatus.ERROR, CaseStatus.KILLED).forEach {
+                rehydratedAs(it).rehydratedInFlight shouldBe false
+            }
+        }
+
+        "a message stored into a stranded runtime clears the flag, and so does a claim" {
+            val stored = rehydratedAs(CaseStatus.RUNNING)
+            stored.addUserMessage(userActor, userMessage)
+            stored.rehydratedInFlight shouldBe false
+
+            val claimed = rehydratedAs(CaseStatus.PENDING)
+            claimed.claimPending() shouldBe null
+            claimed.rehydratedInFlight shouldBe true
+            val idle = rehydratedAs(CaseStatus.IDLE)
+            idle.claimPending() shouldBe CaseStatus.PENDING
+            idle.rehydratedInFlight shouldBe false
+        }
+
+        "a message that cannot be stored leaves a stranded runtime stranded: the bridge keeps seeing it as stuck, never as working" {
+            val runtime = rehydratedAs(CaseStatus.RUNNING, selectAgent = { _, _ -> error("agent selection failed") })
+
+            io.kotest.assertions.throwables.shouldThrow<IllegalStateException> { runtime.addUserMessage(userActor, userMessage) }
+
+            runtime.rehydratedInFlight shouldBe true
+            runtime.statusFlow.value shouldBe CaseStatus.RUNNING
+            runtime.isRunning() shouldBe false
+        }
+
+        "an answer that is stored clears the flag too, and an answer that cannot be stored does not" {
+            val question = QuestionEvent(namespaceId = namespaceId, caseId = UUID.randomUUID(), agentId = UUID.randomUUID(), agentName = "a", question = "Which?")
+            val answered = rehydratedAs(CaseStatus.RUNNING)
+            answered.pushEvents(listOf(question))
+            answered.addUserMessage(userActor, listOf(MessageContent.Text("Room A")), answerToEventId = question.id)
+            answered.rehydratedInFlight shouldBe false
+
+            val failing =
+                CaseRuntime(
+                    id = UUID.randomUUID(),
+                    namespaceId = namespaceId,
+                    caseCreatedAt = Instant.EPOCH,
+                    updateStatusCallback = { _, _ -> },
+                    storeEvent = { error("event store down") },
+                    selectAgent = { _, _ -> emptyList() },
+                    isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+                    runAgent = { _, _, _, _, _ -> },
+                    initialStatus = CaseStatus.RUNNING,
+                )
+            failing.pushEvents(listOf(question))
+            io.kotest.assertions.throwables.shouldThrow<IllegalStateException> {
+                failing.addUserMessage(userActor, listOf(MessageContent.Text("Room A")), answerToEventId = question.id)
+            }
+            failing.rehydratedInFlight shouldBe true
+        }
+
         "selectAgent is called exactly once per user message" {
             val (runtime, selectAgent) = buildRuntime()
 
