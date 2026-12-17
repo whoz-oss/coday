@@ -73,6 +73,7 @@ internal val KNOWN_SETTINGS: List<KnownSetting> =
         property("agentos.query-user.enabled-by-default", "Seed the auto-granted QUERY_USER integration"),
         property("agentos.user-group.enabled-by-default", "Seed the USER_GROUP integration"),
         property("agentos.case-plugin.enabled-by-default", "Seed the CASE integration"),
+        property("agentos.case-plugin.for-user-enabled", "Starting a case for another user (FreeCaseStarterForUser)"),
         property("agentos.integrations.user-scope-denied-types", "Integration types refused in user scopes"),
         property("agentos.integrations.auto-grantable-types", "Integration types that may be auto-granted"),
         // --- Git ---
