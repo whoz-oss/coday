@@ -21,12 +21,13 @@ import java.util.UUID
  * Membership endpoints for [Namespace]: list members and delta-update their roles.
  *
  * Routes:
- * - `GET  /api/namespaces/{entityId}/members` — list users with direct ADMIN/MEMBER relation
- * - `PATCH /api/namespaces/{entityId}/members` — delta update (add / change role / revoke)
+ * - `GET  /api/namespaces/{entityId}/members` — list users with direct ADMIN/MAINTAINER/MEMBER relation
+ * - `PATCH /api/namespaces/{entityId}/members` — delta update (add / change role / revoke); the only
+ *   endpoint that accepts the MAINTAINER role
  *
  * Authorization:
  * - GET: namespace READ; `@HideOnAccessDenied` converts 403 → 404
- * - PATCH: SUPER_ADMIN or namespace WRITE at the route level; the finer two-tier rule
+ * - PATCH: SUPER_ADMIN or namespace WRITE at the route level (a Maintainer is refused with 403, whoever the target); the finer two-tier rule
  *   (adding a new user requires SUPER_ADMIN) is enforced inside
  *   [NamespacePermissionService.updateMembers] — see its KDoc for the rationale.
  */

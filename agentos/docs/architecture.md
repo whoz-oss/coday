@@ -111,12 +111,51 @@ A case is never summarized twice at once. When the summary is stored, the namesp
 
 **Not context compaction.** The summary is a label for humans and for search. It is never sent back to the agent's model and is unrelated to the context compaction planned in #1285, whose summary is written for the model; the two stay separate, even if some generation code is shared later.
 
+## Permission model: roles and actions
+
+A user holds at most **one** of three relations on an entity: `ADMIN`, `MAINTAINER` or `MEMBER` (`PermissionRelation`; swapped on a role change, never stacked, so the `[:WATCHES]` edge of favorites and read marks survives). A super-admin (`User.isAdmin`) bypasses every check. `MAINTAINER` exists on **namespaces only**: cases and user groups keep ADMIN/MEMBER, and granting it anywhere else is refused with 422 before any write.
+
+Roles form a ladder, Member < Maintainer < Admin < Super Admin, each inheriting the one below. Each `Action` maps to the weakest relation allowed (`Action.minimumRelation`, the single mapping used by `PermissionServiceImpl`):
+
+| Action | Minimum relation | Meaning |
+|---|---|---|
+| `READ` | MEMBER | view |
+| `MAINTAIN` | MAINTAINER | configure a namespace's shared content |
+| `WRITE`, `DELETE` | ADMIN | administer; unchanged |
+
+On platform scope (no namespace) `MAINTAIN` is super-admin only, like `WRITE`.
+
+| Capability | Member | Maintainer | Admin | Super Admin |
+|---|---|---|---|---|
+| Create, edit, delete, publish, export agents, prompts, skills, scheduled prompts (pause, resume, run now) | no | yes | yes | yes |
+| Namespace exchange files (shared folder), manifest `READ_WRITE` | no | yes | yes | yes |
+| Tool testing console | no | yes | yes | yes |
+| Deploy or undeploy an agent | no | no | yes | yes |
+| Integrations, auth settings, AI providers and models, user groups | no | no | yes | yes |
+| Members and roles, namespace settings, git link, usage and cost, case starter | no | no | yes | yes |
+| Other users' cases | no | no | transitive READ/WRITE | yes |
+| `{{NAMESPACE_EXCHANGE}}` token | no | no | yes | yes |
+
+A Maintainer gets no transitive access to owner-private entities: they see only their own cases (the case list takes the filtered path, not the admin fast path).
+
+Accepted limitations: a Maintainer cannot test an agent in a namespace they do not administer until an Admin deploys it; integrations using `{{NAMESPACE_EXCHANGE}}` are dropped for them; the tool console runs any tool an Admin provisioned; their edits to deployed agents and prompts, and their shared scheduled prompts, apply to every user the agent is deployed to, Admins included.
+
+**Role label from the relation.** Anything that reports a role (`GET /api/namespaces`, the members listing, the config agent's `namespaceRole`) reads the actual relation (`PermissionService.listRelationsForUser` / `listUsersWithPermission`), never a READ/WRITE set: a Maintainer holds READ and MAINTAIN, and no set difference tells them from a Member or an Admin.
+
+**Granting.** `PATCH /api/namespaces/{id}/members` is the only endpoint accepting `MAINTAINER` (`null` revokes whatever is held); it stays an Admin/Super Admin action, so a Maintainer cannot grant or revoke any role, their own included, and the zero-admin guard never counts a Maintainer. The per-role endpoints (`PUT/DELETE .../admins|members/{id}`) stay ADMIN/MEMBER; their grants swap the other relations, and `DELETE .../members/{id}` does not remove a Maintainer.
+
+**External sync** (`POST /api/namespaces/update-roles-by-external-id`, super-admin): omitted revokes; `ADMIN` promotes from any lower role; `MAINTAINER` sets exactly Maintainer; `MEMBER` demotes an admin but **leaves a Maintainer as is**. Sync can therefore never demote a Maintainer to Member. It writes through the swapping `grantPermission`.
+
+**Cypher.** Every query ending on a Namespace edge traverses `[:ADMIN|MAINTAINER|MEMBER]` for READ, `[:ADMIN|MAINTAINER]` for MAINTAIN and `[:ADMIN]` for WRITE/DELETE; case and user-group queries stay `ADMIN|MEMBER`. Alternation is always written in the pattern, never `type(r) IN [...]` (see the header of `PermissionNodeNeo4jRepository`).
+
+**Personal overlays.** A personal `user x namespace` row (an entity with a `userId`, linked `BELONGS_TO` the namespace: Prompt, ScheduledPrompt, AiProvider, IntegrationConfig, AuthSetting, AiModel) is reached through a namespace `MAINTAINER` or `MEMBER` edge only when it is shared (no `userId`) or the caller's own. Namespace ADMINs and super-admins reach every row. The rule lives in the namespace-edge branch of the READ and MAINTAIN queries, so it applies to the permission-graph checks (`GET` by id, `POST /by-ids` and the MAINTAIN gates) of every type that carries a `userId`. This is a behaviour change for existing Members too: a Member no longer reaches another user's personal row by id. `AiModel` listings are not filtered by it (deliberate, see `AiModelServiceImpl.create`).
+
 ## Case listing and the namespace setting for admins
 
 Three endpoints list the cases of a namespace, with different reach (none of them changed by the setting below):
 
 - `GET /api/cases/by-parentId/{id}/mine`: only the cases the caller has a direct ADMIN or MEMBER relation on. It is the default source of the case list, and every case it returns can be starred.
-- `GET /api/cases/by-parentId/{id}`: a namespace ADMIN gets every case of the namespace (unfiltered fast path); anyone else gets the cases they can read.
+- `GET /api/cases/by-parentId/{id}`: a namespace ADMIN gets every case of the namespace (unfiltered fast path); anyone else, a namespace Maintainer included, gets the cases they can read.
 - Opening a case by id is gated by Case READ, which includes namespace-ADMIN transitivity.
 
 **Namespace setting `adminCaseListing`.** It decides which cases the administrators of a namespace see in their case list. Members always see only their own. It is only a list feature: it grants nothing and removes nothing, who may read which case is decided by the permission model alone.
@@ -130,5 +169,5 @@ Three endpoints list the cases of a namespace, with different reach (none of the
 - Resolution: `Namespace.adminCaseListing ?: agentos.case.admin-case-listing-default` (`NamespaceService.resolveAdminCaseListing`). `null` on the namespace means *inherit*.
 - Platform default: `agentos.case.admin-case-listing-default`, environment variable `AGENTOS_CASE_ADMIN_CASE_LISTING_DEFAULT`, **`OWN`** unless set to `SWITCH` or `ALL`. Read at startup; any other value stops the startup.
 - Who sets the namespace value: any namespace ADMIN (PUT `/api/namespaces/{id}`), in the namespace settings form (*Cases visible to admins*), or the configuration agent (`adminCaseListing` on a namespace). Unlike `sharedExchangePath`, it is not a host-level decision.
-- What the UI reads: `GET /api/namespaces` carries the resolved value as `adminCaseListingEffective` (read-only), next to the caller's `role`. It applies only to a caller whose role is `ADMIN` or `SUPER-ADMIN`. The raw override is on `GET /api/namespaces/{id}` as `adminCaseListing`.
+- What the UI reads: `GET /api/namespaces` carries the resolved value as `adminCaseListingEffective` (read-only), next to the caller's `role`. It applies only to a caller whose role is `ADMIN` or `SUPER-ADMIN` (never `MAINTAINER`). The raw override is on `GET /api/namespaces/{id}` as `adminCaseListing`.
 - In the *all* listing, a case the caller has no direct relation on comes without a `role`: it can be opened, but the list offers no star (the server answers 409), rename, stop or delete (those need a direct ADMIN relation). Live list updates follow the listing in force, and a namespace switch or a change of the setting recomputes it.

@@ -2,6 +2,7 @@ package io.whozoss.agentos.persistence.neo4j
 
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -122,6 +123,29 @@ abstract class AbstractScheduledPromptUserRunPersistenceSpec : StringSpec() {
             userRuns.size shouldBe 2
             userRuns.all { it.status == UserRunStatus.PENDING } shouldBe true
             userRuns.all { it.runId == runId } shouldBe true
+        }
+
+        "materialize targets a Maintainer of a namespace the agent is deployed on, like a Member" {
+            val runId = UUID.randomUUID()
+            val ns = namespaceRepo.save(namespace())
+            val agent = agentConfigRepo.save(agentConfig(ns.id))
+            val maintainer = userRepo.save(user("maintainer@example.com"))
+            val member = userRepo.save(user("member@example.com"))
+            namespaceRepo.deployAgents(ns.id, listOf(agent.id))
+            driver.session().use { session ->
+                session.run(
+                    "MATCH (u:User {id: \$uid}) MATCH (n:Namespace {id: \$nid}) MERGE (u)-[:MAINTAINER]->(n)",
+                    mapOf("uid" to maintainer.id.toString(), "nid" to ns.id.toString()),
+                )
+                session.run(
+                    "MATCH (u:User {id: \$uid}) MATCH (n:Namespace {id: \$nid}) MERGE (u)-[:MEMBER]->(n)",
+                    mapOf("uid" to member.id.toString(), "nid" to ns.id.toString()),
+                )
+            }
+
+            userRunRepo.materialize(runId, agent.id, ns.id) shouldBe 2
+
+            userRunRepo.findByRunId(runId).map { it.userId } shouldContainExactlyInAnyOrder listOf(maintainer.id, member.id)
         }
 
         "materialize is idempotent — second call does not duplicate records" {

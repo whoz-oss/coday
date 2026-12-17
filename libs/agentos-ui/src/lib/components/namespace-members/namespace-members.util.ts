@@ -1,3 +1,5 @@
+import { MemberItemRoleEnum } from '@whoz-oss/agentos-api-client'
+
 /**
  * Pure helpers for NamespaceMembersComponent — role-aware diffing against
  * `UserMembershipRole[]` delta semantics (see NamespacePermissionEndpoints.kt):
@@ -6,7 +8,7 @@
  *   - a user absent from the list is left untouched server-side
  *
  * Unlike UserGroup (roles are additive: an admin is also a roster member),
- * namespace roles are EXCLUSIVE — a user is ADMIN, MEMBER, or absent. So the diff must
+ * namespace roles are EXCLUSIVE — a user is ADMIN, MAINTAINER, MEMBER, or absent. So the diff must
  * also catch role changes on members who stay in the list, not just adds/removes.
  */
 
@@ -40,9 +42,9 @@ export function computeMemberDiff(original: MemberRoleEntry[], edited: MemberRol
   return { toUpsert, toRemove }
 }
 
-/** Anti-lockout guard: true when at least one ADMIN remains in the edited set. */
+/** Anti-lockout guard: true when at least one ADMIN remains in the edited set (a MAINTAINER is not an admin). */
 export function hasAtLeastOneAdmin(members: MemberRoleEntry[]): boolean {
-  return members.some((m) => m.role === 'ADMIN')
+  return members.some((m) => m.role === MemberItemRoleEnum.ADMIN)
 }
 
 /** Best display label for a user: "First Last" when available, else email, else external id. */

@@ -215,6 +215,24 @@ abstract class AbstractAgentConfigPersistenceSpec : StringSpec() {
             result.first().name shouldBe "ns-agent"
         }
 
+        "returns agents deployed on a namespace the user has MAINTAINER relation on" {
+            val ns = namespaceRepo.save(namespace())
+            val agent = agentConfigRepo.save(agentConfig(ns.id, "maintainer-ns-agent").copy(enabled = true))
+            val alice = userRepo.save(user("alice@example.com"))
+            namespaceRepo.deployAgents(ns.id, listOf(agent.id))
+            driver.session().use { session ->
+                session.run(
+                    "MATCH (u:User {externalId: \$userId}) MATCH (n:Namespace {id: \$nsId}) MERGE (u)-[:MAINTAINER]->(n)",
+                    mapOf("userId" to "alice@example.com", "nsId" to ns.id.toString()),
+                )
+            }
+
+            val result = agentConfigRepo.findDeployedByNamespaceIdAndUserIdAndName(ns.id, alice.id, null)
+
+            result shouldHaveSize 1
+            result.first().name shouldBe "maintainer-ns-agent"
+        }
+
         "returns agents deployed on a namespace the user has ADMIN relation on" {
             val ns = namespaceRepo.save(namespace())
             val agent = agentConfigRepo.save(agentConfig(ns.id, "admin-ns-agent").copy(enabled = true))

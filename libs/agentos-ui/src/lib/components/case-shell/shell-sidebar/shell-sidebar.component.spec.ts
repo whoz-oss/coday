@@ -149,9 +149,8 @@ describe('ShellSidebarComponent', () => {
       ref.changeDetectorRef.detectChanges()
     }
 
-    it('renders the configure gear for a namespace administrator with a selected namespace', () => {
+    it('renders the configure gear, whatever the role, with a selected namespace', () => {
       const ref = makeComponentRef()
-      ref.setInput('canConfigureNamespace', true)
       ref.setInput('selectedNamespace', { id: 'ns-1', name: 'whoz-sprint' } as NamespaceListItem)
       ref.changeDetectorRef.detectChanges()
 
@@ -164,18 +163,8 @@ describe('ShellSidebarComponent', () => {
       expect(query(ref, '.shell-sidebar__ns-gear-slot')).not.toBeNull()
     })
 
-    it('renders neither the gear nor its slot without the right to configure', () => {
-      const ref = makeComponentRef()
-      ref.setInput('selectedNamespace', { id: 'ns-1', name: 'whoz-sprint' } as NamespaceListItem)
-      ref.changeDetectorRef.detectChanges()
-
-      expect(query(ref, '.shell-sidebar__ns-gear')).toBeNull()
-      expect(query(ref, '.shell-sidebar__ns-gear-slot')).toBeNull()
-    })
-
     it('renders neither the gear nor its slot without a selected namespace', () => {
       const ref = makeComponentRef()
-      ref.setInput('canConfigureNamespace', true)
       ref.changeDetectorRef.detectChanges()
 
       expect(query(ref, '.shell-sidebar__ns-gear')).toBeNull()
@@ -354,14 +343,6 @@ describe('ShellSidebarComponent', () => {
     })
 
     describe('configure gear', () => {
-      /** Same as makeRef, for a namespace administrator. */
-      function makeAdminRef(nsMenuOpen: boolean): ComponentRef<ShellSidebarComponent> {
-        const ref = makeRef(nsMenuOpen)
-        ref.setInput('canConfigureNamespace', true)
-        ref.changeDetectorRef.detectChanges()
-        return ref
-      }
-
       /** Counts the configure requests, on top of the namespace menu outputs. */
       function spyConfigure(ref: ComponentRef<ShellSidebarComponent>) {
         const counts = { configure: 0 }
@@ -370,7 +351,7 @@ describe('ShellSidebarComponent', () => {
       }
 
       it('emits configureNamespaceRequested, and does not toggle the menu, when it is closed', () => {
-        const ref = makeAdminRef(false)
+        const ref = makeRef(false)
         const counts = spyOutputs(ref)
         const configure = spyConfigure(ref)
 
@@ -381,7 +362,7 @@ describe('ShellSidebarComponent', () => {
       })
 
       it('emits configureNamespaceRequested once, and neither toggles nor closes the menu, when it is open', () => {
-        const ref = makeAdminRef(true)
+        const ref = makeRef(true)
         const counts = spyOutputs(ref)
         const configure = spyConfigure(ref)
 
@@ -392,7 +373,7 @@ describe('ShellSidebarComponent', () => {
       })
 
       it('leaves a click on the trigger toggling the menu, without configuring', () => {
-        const ref = makeAdminRef(false)
+        const ref = makeRef(false)
         const counts = spyOutputs(ref)
         const configure = spyConfigure(ref)
 
@@ -402,8 +383,8 @@ describe('ShellSidebarComponent', () => {
         expect(configure.configure).toBe(0)
       })
 
-      it('has no Configure row in the open dropdown, even for an administrator', () => {
-        const ref = makeAdminRef(true)
+      it('has no Configure row in the open dropdown: the gear carries it', () => {
+        const ref = makeRef(true)
 
         expect(query(ref, 'agentos-namespace-menu')).not.toBeNull()
         expect(query(ref, '.namespace-menu__item--config')).toBeNull()
@@ -418,7 +399,6 @@ describe('ShellSidebarComponent', () => {
       ref.setInput('namespaces', namespaces)
       ref.setInput('selectedNamespace', namespaces[0])
       ref.setInput('showNsPicker', true)
-      ref.setInput('canConfigureNamespace', true)
       ref.instance['toggleCompact']()
       ref.changeDetectorRef.detectChanges()
 
@@ -454,7 +434,6 @@ describe('ShellSidebarComponent', () => {
           active: index === 0,
           cases: [],
           workspaces: {},
-          canConfigure: false,
           canSwitchListMode: false,
           listMode: 'mine',
         }))

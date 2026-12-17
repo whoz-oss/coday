@@ -154,7 +154,7 @@
                   [namespaces]="namespaces()"
                   [selectedId]="selectedNamespace()?.id ?? null"
                   [selectedName]="selectedNamespace()?.name ?? null"
-                  [canConfigure]="canConfigureNamespace()"
+                  [showConfigureEntry]="true"
                   (namespaceSelected)="namespaceSelected.emit($event)"
                   (starToggled)="namespaceStarToggled.emit($event)"
                   (configureRequested)="configureNamespaceRequested.emit()"

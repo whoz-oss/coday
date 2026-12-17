@@ -32,7 +32,7 @@ interface AgentConfigNodeNeo4jRepository : Neo4jRepository<AgentConfigNode, Stri
      * Returns the union of [AgentConfigNode]s accessible to [userId] in [namespaceId]:
      * - (admin path) all active agents in the namespace when the user has isAdmin = true
      * - agents deployed on a [io.whozoss.agentos.userGroup.UserGroup] the user is a member of (within the namespace)
-     * - agents deployed directly on the namespace, for a user holding MEMBER or ADMIN
+     * - agents deployed directly on the namespace, for a user holding MEMBER, MAINTAINER or ADMIN
      * - platform agents (namespaceId IS NULL) that have a DEPLOYED_TO relation to the namespace or
      *   to a UserGroup in that namespace the user has MEMBER or ADMIN on
      *
@@ -74,7 +74,7 @@ interface AgentConfigNodeNeo4jRepository : Neo4jRepository<AgentConfigNode, Stri
                         }
                         AND ($userId IS NULL
                             OR EXISTS {
-                                MATCH (u)-[:MEMBER|ADMIN]->(ns)
+                                MATCH (u)-[:MEMBER|MAINTAINER|ADMIN]->(ns)
                             }
                         )
                     )

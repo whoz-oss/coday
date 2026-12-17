@@ -23,8 +23,6 @@ export class ShellTopbarMobileComponent {
   readonly selectedNamespace = input.required<NamespaceListItem | null>()
   readonly namespaces = input.required<NamespaceListItem[]>()
   readonly nsMenuOpen = input.required<boolean>()
-  /** Whether the current user may open the settings of the selected namespace. */
-  readonly canConfigureNamespace = input(false)
 
   // ── "All at once" mode ────────────────────────────────────────
   /** The drawer lists every namespace: the picker gives way to the label of the active namespace. */

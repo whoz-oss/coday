@@ -41,11 +41,33 @@ class ExchangeCapabilityServiceUnitSpec : StringSpec() {
             service.canRead(userId, EntityType.NAMESPACE, namespaceId) shouldBe false
         }
 
-        "canWrite asks the permission service for WRITE, not READ" {
+        "canWrite asks for MAINTAIN on the namespace scope, not READ nor WRITE" {
             every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId, Action.READ) } returns true
             every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId, Action.WRITE) } returns false
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId, Action.MAINTAIN) } returns false
 
             service.canWrite(userId, EntityType.NAMESPACE, namespaceId) shouldBe false
+        }
+
+        "a Maintainer (MAINTAIN, no WRITE) can write the namespace scope and sees READ_WRITE" {
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId, Action.MAINTAIN) } returns true
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId, Action.WRITE) } returns false
+
+            service.canWrite(userId, EntityType.NAMESPACE, namespaceId) shouldBe true
+            service.capability(userId, EntityType.NAMESPACE, namespaceId) shouldBe ExchangeCapability.READ_WRITE
+        }
+
+        "a Member (READ only) stays READ on the namespace scope" {
+            every { permissionService.hasPermission(userId, EntityType.NAMESPACE, namespaceId, Action.MAINTAIN) } returns false
+
+            service.capability(userId, EntityType.NAMESPACE, namespaceId) shouldBe ExchangeCapability.READ
+        }
+
+        "the case scope keeps Case WRITE: a MAINTAIN grant on the id is not asked" {
+            every { permissionService.hasPermission(userId, EntityType.CASE, namespaceId, Action.WRITE) } returns false
+
+            service.canWrite(userId, EntityType.CASE, namespaceId) shouldBe false
+            io.mockk.verify(exactly = 0) { permissionService.hasPermission(userId, EntityType.CASE, namespaceId, Action.MAINTAIN) }
         }
 
         "capability upgrades to READ_WRITE only when the user holds WRITE" {

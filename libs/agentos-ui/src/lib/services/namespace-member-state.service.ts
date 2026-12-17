@@ -6,7 +6,8 @@ import {
   UserMembershipRole,
   UserMembershipRoleRoleEnum,
 } from '@whoz-oss/agentos-api-client'
-import { Observable } from 'rxjs'
+import { finalize, Observable } from 'rxjs'
+import { NamespaceRoleStateService } from './namespace-role-state.service'
 
 /** One entry in a batch update: upsert (with role) or revoke (without role). */
 export interface MemberUpdateEntry {
@@ -34,6 +35,7 @@ export interface MemberUpdateEntry {
 export class NamespaceMemberStateService {
   private readonly membership = inject(NamespaceMembershipControllerService)
   private readonly userController = inject(UserControllerService)
+  private readonly roleState = inject(NamespaceRoleStateService)
 
   /** Current members (and their role) of a namespace. */
   listMembers(namespaceId: string): Observable<MemberItem[]> {
@@ -52,12 +54,17 @@ export class NamespaceMemberStateService {
    * Batch upsert / revoke in a single round-trip. Returns the refreshed member list.
    *
    * Pass entries with a role to add or change, and entries without a role to revoke.
+   * The cached role of the current user is dropped when the request ends however it ends (success, error, timeout,
+   * unsubscribe): the server may have committed the batch even if the answer never arrived. Never before the send, a
+   * concurrent read could re-cache the old roster.
    */
   updateMembers(namespaceId: string, entries: MemberUpdateEntry[]): Observable<MemberItem[]> {
     const payload: UserMembershipRole[] = entries.map((e) => ({
       userId: e.userId,
       ...(e.role !== undefined ? { role: e.role } : {}),
     }))
-    return this.membership.updateMembersNamespaceMembership(namespaceId, payload)
+    return this.membership
+      .updateMembersNamespaceMembership(namespaceId, payload)
+      .pipe(finalize(() => this.roleState.invalidate(namespaceId)))
   }
 }

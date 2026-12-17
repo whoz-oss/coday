@@ -2449,8 +2449,8 @@ paths:
       - case-membership-controller
   /api/cases/{entityId}/members:
     get:
-      description: Returns all users holding a direct ADMIN or MEMBER relation on
-        the entity.
+      description: "Returns all users holding a direct ADMIN, MAINTAINER (namespaces\
+        \ only) or MEMBER relation on the entity."
       operationId: getMembersCaseMembership
       parameters:
       - in: path
@@ -2473,7 +2473,8 @@ paths:
       - case-membership-controller
     patch:
       description: "Delta update: add, change role, or revoke users. Users absent\
-        \ from the list are untouched."
+        \ from the list are untouched. MAINTAINER is accepted on a namespace only;\
+        \ on a case or a user group it is rejected with 422."
       operationId: updateMembersCaseMembership
       parameters:
       - in: path
@@ -3181,8 +3182,8 @@ paths:
       - namespace-permission-endpoints
   /api/namespaces/{entityId}/members:
     get:
-      description: Returns all users holding a direct ADMIN or MEMBER relation on
-        the entity.
+      description: "Returns all users holding a direct ADMIN, MAINTAINER (namespaces\
+        \ only) or MEMBER relation on the entity."
       operationId: getMembersNamespaceMembership
       parameters:
       - in: path
@@ -3205,7 +3206,8 @@ paths:
       - namespace-membership-controller
     patch:
       description: "Delta update: add, change role, or revoke users. Users absent\
-        \ from the list are untouched."
+        \ from the list are untouched. MAINTAINER is accepted on a namespace only;\
+        \ on a case or a user group it is rejected with 422."
       operationId: updateMembersNamespaceMembership
       parameters:
       - in: path
@@ -4315,7 +4317,7 @@ paths:
         | body.namespaceId | body.userId      | scope           | required permission        |
         |------------------|------------------|-----------------|----------------------------|
         | null             | null             | platform        | Super Admin only           |
-        | present          | null             | namespace       | WRITE on the namespace     |
+        | present          | null             | namespace       | MAINTAIN on the namespace  |
         | null             | <currentUser.id> | user-global     | authenticated only         |
         | present          | <currentUser.id> | user×namespace  | READ on the namespace      |
 
@@ -4734,7 +4736,7 @@ paths:
         \ When no baseFlowConfiguration is given, flowConfigurationPresets (named\
         \ base flow configurations) can be provided: the LLM chooses one from the\
         \ description, which is then used as the base, and its name is returned as\
-        \ chosenPreset. Requires WRITE on the namespace."
+        \ chosenPreset. Requires MAINTAIN on the namespace."
       operationId: generateScheduledPrompt
       requestBody:
         content:
@@ -8123,6 +8125,7 @@ components:
           description: The user's direct role on this entity.
           enum:
           - ADMIN
+          - MAINTAINER
           - MEMBER
       required:
       - email
@@ -8418,6 +8421,7 @@ components:
           enum:
           - SUPER-ADMIN
           - ADMIN
+          - MAINTAINER
           - MEMBER
       required:
       - favorite
@@ -8433,7 +8437,7 @@ components:
           minLength: 1
         role:
           type: string
-          pattern: ADMIN|MEMBER
+          pattern: ADMIN|MAINTAINER|MEMBER
       required:
       - namespaceExternalId
       - role
@@ -10425,8 +10429,9 @@ components:
             all relations.
           enum:
           - ADMIN
+          - MAINTAINER
           - MEMBER
-          pattern: ADMIN|MEMBER
+          pattern: ADMIN|MAINTAINER|MEMBER
         userId:
           type: string
           format: uuid
@@ -10445,8 +10450,8 @@ components:
         namespaceId:
           type: string
           format: uuid
-          description: Only users with a direct ADMIN or MEMBER relation on this (non-removed)
-            namespace
+          description: "Only users with a direct ADMIN, MAINTAINER or MEMBER relation\
+            \ on this (non-removed) namespace"
     UsersListRequest:
       type: object
       properties:

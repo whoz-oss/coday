@@ -17,7 +17,7 @@ interface ScheduledPromptUserRunNodeNeo4jRepository : Neo4jRepository<ScheduledP
      *
      * 1. **UserGroup deployment**: `AgentConfig -[:DEPLOYED_TO]-> UserGroup <-[:MEMBER|ADMIN]- User`,
      *    where the UserGroup `[:BELONGS_TO]` the namespace.
-     * 2. **Namespace deployment**: `AgentConfig -[:DEPLOYED_TO]-> Namespace <-[:MEMBER|ADMIN]- User`.
+     * 2. **Namespace deployment**: `AgentConfig -[:DEPLOYED_TO]-> Namespace <-[:MEMBER|MAINTAINER|ADMIN]- User`.
      *
      * Super-admins are intentionally **excluded** unless they are also members of a
      * deployed UserGroup or namespace. `isAdmin` grants the ability to *use* any agent
@@ -48,7 +48,7 @@ interface ScheduledPromptUserRunNodeNeo4jRepository : Neo4jRepository<ScheduledP
             UNION
             WITH a, ns
             MATCH (a)-[:DEPLOYED_TO]->(ns)
-            MATCH (u:User)-[:MEMBER|ADMIN]->(ns)
+            MATCH (u:User)-[:MEMBER|MAINTAINER|ADMIN]->(ns)
               WHERE NOT COALESCE(u.removed, false)
             RETURN u.id AS userId
         }

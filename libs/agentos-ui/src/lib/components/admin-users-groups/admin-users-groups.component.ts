@@ -57,9 +57,12 @@ export class AdminUsersGroupsComponent {
       .listAllNamespace()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((namespaces) => {
-        // Only namespaces the user administers: super-admins get every namespace (role SUPER-ADMIN),
-        // regular users only those where their role is ADMIN (MEMBER-only namespaces are excluded).
-        const adminNamespaces = namespaces.filter((ns) => ns.role !== NamespaceListItemRoleEnum.MEMBER)
+        // Only namespaces the user administers: super-admins get every namespace (role SUPER-ADMIN), regular
+        // users only those where their role is ADMIN. Explicit allow-list: MEMBER, MAINTAINER and any role added
+        // later are excluded.
+        const adminNamespaces = namespaces.filter(
+          (ns) => ns.role === NamespaceListItemRoleEnum.ADMIN || ns.role === NamespaceListItemRoleEnum.SUPER_ADMIN
+        )
         this.namespaces.set(adminNamespaces)
         const preselected =
           requestedNamespaceId && adminNamespaces.some((ns) => ns.id === requestedNamespaceId)

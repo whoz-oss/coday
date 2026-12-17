@@ -68,7 +68,7 @@
   </button>
 }
 
-@if (showConfigureEntry() && canConfigure() && selectedId()) {
+@if (showConfigureEntry() && selectedId()) {
   <div class="namespace-menu__separator" role="separator"></div>
   <button class="namespace-menu__item namespace-menu__item--config" type="button" (click)="configureRequested.emit()">
     <span class="material-icons namespace-menu__config-icon" aria-hidden="true">settings</span>

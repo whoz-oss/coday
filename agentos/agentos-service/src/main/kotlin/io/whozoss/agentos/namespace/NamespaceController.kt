@@ -103,10 +103,10 @@ class NamespaceController(
         val readableIds = namespaceService.findIdsVisibleTo(userId, Action.READ)
         if (readableIds.isEmpty()) return emptyList()
         val namespaces = namespaceService.findByIds(readableIds)
-        val adminIdsSet = namespaceService.findIdsVisibleTo(userId, Action.WRITE).toSet()
+        val relationByNamespaceId = permissionService.listRelationsForUser(userId, EntityType.NAMESPACE)
         return namespaces.map { ns ->
             ns.toListItem(
-                role = if (ns.metadata.id in adminIdsSet) ADMIN else MEMBER,
+                role = (relationByNamespaceId[ns.metadata.id.toString()] ?: PermissionRelation.MEMBER).name,
                 adminCaseListingEffective = namespaceService.resolveAdminCaseListing(ns),
                 favorite = ns.metadata.id.toString() in favorites,
                 personal = ns.externalId == personalKey,
@@ -285,25 +285,16 @@ class NamespaceController(
             if (!valid) throw BadRequestException("sharedExchangePath must be an absolute path")
         }
 
-    private fun cascadeRevokeNamespacePermissions(namespaceId: UUID): Int {
+    private fun cascadeRevokeNamespacePermissions(namespaceId: UUID) {
         val nsStr = namespaceId.toString()
         val affectedUserIds = permissionService.listUsersWithPermission(EntityType.NAMESPACE, nsStr, null).distinct()
-        var revoked = 0
-        affectedUserIds.forEach { uid ->
-            listOf(PermissionRelation.ADMIN, PermissionRelation.MEMBER).forEach { rel ->
-                runCatching {
-                    permissionService.revokePermission(uid, EntityType.NAMESPACE, nsStr, rel)
-                    revoked++
-                }.onFailure { e -> logger.warn(e) { "Failed to revoke $rel on namespace $namespaceId for user $uid" } }
-            }
-        }
-        return revoked
+        runCatching {
+            permissionService.applyShareBatch(EntityType.NAMESPACE, nsStr, affectedUserIds.map { it to null })
+        }.onFailure { e -> logger.warn(e) { "Failed to revoke permissions on namespace $namespaceId for users $affectedUserIds" } }
     }
 
     companion object : KLogging() {
         private const val SUPER_ADMIN = "SUPER-ADMIN"
-        private const val ADMIN = "ADMIN"
-        private const val MEMBER = "MEMBER"
     }
 }
 

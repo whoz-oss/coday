@@ -17,7 +17,7 @@ export interface UsersListFilters {
    */
   fullText?: string
   /**
-   * Only users with a direct ADMIN or MEMBER relation on this (non-removed) namespace
+   * Only users with a direct ADMIN, MAINTAINER or MEMBER relation on this (non-removed) namespace
    */
   namespaceId?: string
 }

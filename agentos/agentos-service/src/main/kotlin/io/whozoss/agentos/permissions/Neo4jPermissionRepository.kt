@@ -71,6 +71,14 @@ class Neo4jPermissionRepository(
                     )
                 }
 
+                PermissionRelation.MAINTAINER -> {
+                    permissionNodeRepository.hasMaintainerOrAdminPermission(
+                        userId = userId,
+                        entityId = entityId,
+                        entityLabel = entityType.label,
+                    )
+                }
+
                 PermissionRelation.MEMBER -> {
                     permissionNodeRepository.hasMemberOrAdminPermission(
                         userId = userId,
@@ -105,10 +113,28 @@ class Neo4jPermissionRepository(
                     )
                 }
 
+                PermissionRelation.MAINTAINER -> {
+                    // A namespace MAINTAINER never reaches owner-private children (Case): only a
+                    // namespace ADMIN does, so the MAINTAIN threshold on them is the ADMIN one.
+                    if (entityType in OWNER_PRIVATE_ENTITY_TYPES) {
+                        permissionNodeRepository.hasAdminAccessViaNamespace(
+                            userId = userId,
+                            entityId = entityId,
+                            entityLabel = entityType.label,
+                        )
+                    } else {
+                        permissionNodeRepository.hasMaintainerAccessViaNamespace(
+                            userId = userId,
+                            entityId = entityId,
+                            entityLabel = entityType.label,
+                        )
+                    }
+                }
+
                 PermissionRelation.MEMBER -> {
                     if (entityType in OWNER_PRIVATE_ENTITY_TYPES) {
                         // Owner-private entities (e.g. Case, FR15): a namespace MEMBER
-                        // does NOT get transitive READ on children — only a namespace
+                        // or MAINTAINER does NOT get transitive READ on children — only a namespace
                         // ADMIN does, or the user with a direct relation on the entity
                         // (handled in hasDirectPermission upstream).
                         permissionNodeRepository.hasAdminAccessViaNamespace(
@@ -119,7 +145,9 @@ class Neo4jPermissionRepository(
                     } else {
                         // Shared entities (AgentConfig, IntegrationConfig, AiProvider,
                         // AiModel, Prompt, Skill, AuthSetting): namespace MEMBERs legitimately inherit READ
-                        // through the namespace (FR21, FR27, FR32, FR35).
+                        // through the namespace (FR21, FR27, FR32, FR35), except on another user's personal
+                        // overlay (userId set): through a non-ADMIN edge only shared rows (userId null) and
+                        // the caller's own rows are reached. Namespace ADMINs reach every row.
                         //
                         // For platform-scopable types (e.g. Prompt, Skill), also grant READ
                         // when the entity has no BELONGS_TO edge — i.e. it is
@@ -160,6 +188,14 @@ class Neo4jPermissionRepository(
                     )
                 }
 
+                PermissionRelation.MAINTAINER -> {
+                    permissionNodeRepository.createMaintainerPermission(
+                        userId = userId,
+                        entityId = entityId,
+                        entityLabel = entityType.label,
+                    )
+                }
+
                 PermissionRelation.MEMBER -> {
                     permissionNodeRepository.createMemberPermission(
                         userId = userId,
@@ -191,6 +227,14 @@ class Neo4jPermissionRepository(
                     )
                 }
 
+                PermissionRelation.MAINTAINER -> {
+                    permissionNodeRepository.deleteMaintainerPermission(
+                        userId = userId,
+                        entityId = entityId,
+                        entityLabel = entityType.label,
+                    )
+                }
+
                 PermissionRelation.MEMBER -> {
                     permissionNodeRepository.deleteMemberPermission(
                         userId = userId,
@@ -215,6 +259,13 @@ class Neo4jPermissionRepository(
             when (relation) {
                 PermissionRelation.ADMIN -> {
                     permissionNodeRepository.findUsersWithAdminPermission(
+                        entityId = entityId,
+                        entityLabel = entityType.label,
+                    )
+                }
+
+                PermissionRelation.MAINTAINER -> {
+                    permissionNodeRepository.findUsersWithMaintainerPermission(
                         entityId = entityId,
                         entityLabel = entityType.label,
                     )
@@ -259,6 +310,29 @@ class Neo4jPermissionRepository(
                             userId = userId,
                             entityLabel = entityType.label,
                         )
+                    }
+                }
+
+                PermissionRelation.MAINTAINER -> {
+                    when {
+                        // A namespace MAINTAINER sees no other user's Case: same set as the ADMIN threshold.
+                        entityType in OWNER_PRIVATE_ENTITY_TYPES ->
+                            permissionNodeRepository.findEntitiesWhereUserIsAdminTransitive(
+                                userId = userId,
+                                entityLabel = entityType.label,
+                            )
+
+                        isNamespaceChildEntity(entityType) ->
+                            permissionNodeRepository.findEntitiesWhereUserIsMaintainerOrAdminTransitive(
+                                userId = userId,
+                                entityLabel = entityType.label,
+                            )
+
+                        else ->
+                            permissionNodeRepository.findEntitiesWhereUserIsMaintainerOrAdmin(
+                                userId = userId,
+                                entityLabel = entityType.label,
+                            )
                     }
                 }
 
@@ -308,6 +382,26 @@ class Neo4jPermissionRepository(
                     )
                 }
 
+                PermissionRelation.MAINTAINER -> {
+                    if (entityType in OWNER_PRIVATE_ENTITY_TYPES) {
+                        // Owner-private entities (Case): a namespace MAINTAINER gets no access, same
+                        // set as the ADMIN threshold.
+                        permissionNodeRepository.filterIdsWhereUserIsAdmin(
+                            userId = userId,
+                            entityLabel = entityType.label,
+                            ids = ids,
+                            checkPlatform = checkPlatform,
+                        )
+                    } else {
+                        permissionNodeRepository.filterIdsWhereUserIsMaintainerOrAdmin(
+                            userId = userId,
+                            entityLabel = entityType.label,
+                            ids = ids,
+                            checkPlatform = checkPlatform,
+                        )
+                    }
+                }
+
                 PermissionRelation.MEMBER -> {
                     if (entityType in OWNER_PRIVATE_ENTITY_TYPES) {
                         // Owner-private entities (Case, FR15) — MEMBER on the namespace does NOT
@@ -339,30 +433,6 @@ class Neo4jPermissionRepository(
         }
     }
 
-    override fun promoteMemberToAdmin(userId: String, entityType: EntityType, entityId: String): Boolean =
-        try {
-            permissionNodeRepository.promoteMemberToAdmin(
-                userId = userId,
-                entityId = entityId,
-                entityLabel = entityType.label,
-            ) > 0
-        } catch (e: Exception) {
-            logger.error(e) { "Error promoting MEMBER to ADMIN for user=$userId on $entityType:$entityId" }
-            throw e
-        }
-
-    override fun demoteAdminToMember(userId: String, entityType: EntityType, entityId: String): Boolean =
-        try {
-            permissionNodeRepository.demoteAdminToMember(
-                userId = userId,
-                entityId = entityId,
-                entityLabel = entityType.label,
-            ) > 0
-        } catch (e: Exception) {
-            logger.error(e) { "Error demoting ADMIN to MEMBER for user=$userId on $entityType:$entityId" }
-            throw e
-        }
-
     // No fail-closed catch: an empty map would read as "no current relation" and turn existing members into new users.
     override fun listRelationsForUsers(
         entityType: EntityType,
@@ -374,6 +444,16 @@ class Neo4jPermissionRepository(
             .findRelationsForUsers(userIds, entityId, entityType.label)
             .associate { row -> row["userId"] as String to PermissionRelation.valueOf(row["relation"] as String) }
     }
+
+    // No fail-closed catch, same reason as listRelationsForUsers: an empty map would read as "no role".
+    override fun listRelationsForUser(
+        userId: String,
+        entityType: EntityType,
+    ): Map<String, PermissionRelation> =
+        permissionNodeRepository
+            .findRelationsForUser(userId, entityType.label)
+            .groupBy({ row -> row["entityId"] as String }, { row -> PermissionRelation.valueOf(row["relation"] as String) })
+            .mapValues { (_, relations) -> relations.minBy { it.ordinal } }
 
     override fun applyShareBatch(
         entityType: EntityType,
@@ -389,6 +469,12 @@ class Neo4jPermissionRepository(
                     when (relation) {
                         PermissionRelation.ADMIN ->
                             permissionNodeRepository.batchSetAdminRole(
+                                userIds = userIds,
+                                entityId = entityId,
+                                entityLabel = label,
+                            )
+                        PermissionRelation.MAINTAINER ->
+                            permissionNodeRepository.batchSetMaintainerRole(
                                 userIds = userIds,
                                 entityId = entityId,
                                 entityLabel = label,
@@ -411,7 +497,8 @@ class Neo4jPermissionRepository(
         logger.info {
             val sizes = userIdsByRelation.mapValues { (_, userIds) -> userIds.size }
             "applyShareBatch on $entityType:$entityId — " +
-                "admin=${sizes[PermissionRelation.ADMIN] ?: 0}, member=${sizes[PermissionRelation.MEMBER] ?: 0}, " +
+                "admin=${sizes[PermissionRelation.ADMIN] ?: 0}, maintainer=${sizes[PermissionRelation.MAINTAINER] ?: 0}, " +
+                "member=${sizes[PermissionRelation.MEMBER] ?: 0}, " +
                 "revoke=${sizes[null] ?: 0}, applied=${appliedUserIds.size}"
         }
         return appliedUserIds

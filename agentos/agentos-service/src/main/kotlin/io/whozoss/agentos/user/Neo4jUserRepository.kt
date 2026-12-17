@@ -110,8 +110,8 @@ private fun usersCountCypher(filters: UsersListFilters): Pair<String, Map<String
  * `user_externalId` serves the sort and the cursor. "Active" is the `removed` property, like every other user and
  * namespace read.
  * On the namespace path, `WITH DISTINCT u` is a deliberate planner barrier that reads the namespace's links first
- * (otherwise the planner cross-joins the namespace with the text-index scans) and dedupes users holding both ADMIN and
- * MEMBER links: do not simplify it away.
+ * (otherwise the planner cross-joins the namespace with the text-index scans) and dedupes users holding several of
+ * the ADMIN, MAINTAINER and MEMBER links: do not simplify it away.
  */
 private fun usersScope(
     filters: UsersListFilters,
@@ -122,7 +122,7 @@ private fun usersScope(
         filters.namespaceId
             ?.let {
                 params["namespaceId"] = it.toString()
-                $$"MATCH (n:Namespace {id: $namespaceId}) WHERE NOT COALESCE(n.removed, false) MATCH (u:User)-[:ADMIN|MEMBER]->(n) WITH DISTINCT u"
+                $$"MATCH (n:Namespace {id: $namespaceId}) WHERE NOT COALESCE(n.removed, false) MATCH (u:User)-[:ADMIN|MAINTAINER|MEMBER]->(n) WITH DISTINCT u"
             } ?: "MATCH (u:User)"
     val predicates = mutableListOf("u.externalId IS NOT NULL", "NOT COALESCE(u.removed, false)")
     afterExternalId?.let {

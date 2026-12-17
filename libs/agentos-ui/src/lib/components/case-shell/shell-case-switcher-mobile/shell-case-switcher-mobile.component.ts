@@ -68,8 +68,6 @@ export class ShellCaseSwitcherMobileComponent {
   readonly selectedNamespace = input<NamespaceListItem | null>(null)
   readonly namespaces = input<NamespaceListItem[]>([])
   readonly nsMenuOpen = input(false)
-  /** Whether the current user may open the settings of the selected namespace. */
-  readonly canConfigureNamespace = input(false)
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT

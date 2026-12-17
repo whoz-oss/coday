@@ -9,7 +9,8 @@ import {
   output,
   signal,
 } from '@angular/core'
-import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop'
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
+import { ActivatedRoute } from '@angular/router'
 import { HttpErrorResponse } from '@angular/common/http'
 import {
   ConfigFile,
@@ -41,6 +42,7 @@ import {
   switchMap,
 } from 'rxjs'
 import { ConfigFilesService } from '../../services/config-files.service'
+import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { ConfigFileDiffRow, configFileDiffRows } from './config-file-diff-rows'
 
 type Action = 'write' | 'discard'
@@ -99,6 +101,16 @@ export class ConfigFilePanelComponent {
 
   private readonly service = inject(ConfigFilesService)
   private readonly destroyRef = inject(DestroyRef)
+  private readonly namespaceId = inject(ActivatedRoute).snapshot.params['namespaceId'] as string | undefined
+
+  /**
+   * Write to file is the server's WRITE level (namespace Admin): the file's folder may be shared with other
+   * namespaces. A Maintainer keeps the diff and Discard.
+   */
+  protected readonly mayWriteToFile = toSignal(
+    this.namespaceId ? inject(NamespaceRoleStateService).isAdminOfNamespace$(this.namespaceId) : of(false),
+    { initialValue: false }
+  )
 
   protected readonly fileState = ConfigFileStateEnum.FILE
   protected readonly diff = signal<ConfigFileDiff | null>(null)

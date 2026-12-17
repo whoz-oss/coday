@@ -78,7 +78,7 @@
           (selectedNamespace()?.name ?? 'N').charAt(0).toUpperCase()
         }}</span>
         <span class="shell-topbar-mobile__ns-name">{{ selectedNamespace()?.name ?? '' }}</span>
-        @if (canConfigureNamespace() && selectedNamespace()) {
+        @if (selectedNamespace()) {
           <span class="shell-topbar-mobile__ns-gear-slot" aria-hidden="true"></span>
         }
         <svg
@@ -97,7 +97,7 @@
         </svg>
       </button>
 
-      @if (canConfigureNamespace() && selectedNamespace(); as ns) {
+      @if (selectedNamespace(); as ns) {
         <button
           class="shell-topbar-mobile__ns-gear"
           type="button"

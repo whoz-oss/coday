@@ -1,10 +1,12 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core'
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core'
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, RouterLink, RouterOutlet } from '@angular/router'
 import { IntegrationTypeControllerService, NamespaceControllerService } from '@whoz-oss/agentos-api-client'
 import { NamespaceStateService } from '@whoz-oss/agentos-dataflow'
+import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
 import { ShellContextService } from '../../services/shell-context.service'
 import { SettingsLayoutComponent, SettingsNavigationGroup } from '../settings-layout/settings-layout.component'
+import { canOpenSection } from './namespace-settings-access'
 
 @Component({
   selector: 'agentos-namespace-settings-layout',
@@ -19,11 +21,15 @@ export class NamespaceSettingsLayoutComponent {
   private readonly integrationTypeApi = inject(IntegrationTypeControllerService)
   private readonly namespaceState = inject(NamespaceStateService)
   private readonly shellContext = inject(ShellContextService)
+  private readonly namespaceRole = inject(NamespaceRoleStateService)
   private readonly destroyRef = inject(DestroyRef)
 
   protected readonly namespaceId = this.route.snapshot.paramMap.get('namespaceId') ?? ''
   protected readonly namespaceName = signal('Namespace')
   protected readonly gitAvailable = signal(false)
+
+  /** The route guard has already looked the role up: the cache replays it synchronously, so the first render is right. */
+  private readonly role = toSignal(this.namespaceRole.role$(this.namespaceId), { initialValue: null })
 
   protected readonly groups: readonly SettingsNavigationGroup[] = [
     {
@@ -45,7 +51,7 @@ export class NamespaceSettingsLayoutComponent {
       label: 'Connections',
       items: [
         { label: 'Integrations', commands: ['integrations'] },
-        { label: 'Git', commands: ['git'], hidden: !this.gitAvailable() },
+        { label: 'Git', commands: ['git'] },
       ],
     },
     {
@@ -74,12 +80,17 @@ export class NamespaceSettingsLayoutComponent {
     },
   ]
 
-  protected navigationGroups(): readonly SettingsNavigationGroup[] {
-    return this.groups.map((group) => ({
-      ...group,
-      items: group.items.map((item) => (item.label === 'Git' ? { ...item, hidden: !this.gitAvailable() } : item)),
-    }))
-  }
+  protected readonly navigationGroups = computed<readonly SettingsNavigationGroup[]>(() => {
+    const role = this.role()
+    return this.groups
+      .map((group) => ({
+        ...group,
+        items: group.items.filter(
+          (item) => canOpenSection(role, String(item.commands[0])) && !(item.label === 'Git' && !this.gitAvailable())
+        ),
+      }))
+      .filter((group) => group.items.length > 0)
+  })
 
   constructor() {
     this.integrationTypeApi

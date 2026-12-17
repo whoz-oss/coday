@@ -33,7 +33,7 @@ import java.util.UUID
  * AND emit a WARN log so the misconfiguration surfaces in production logs (story 5-5
  * AC6 — without this, typos were silently ignored).
  *
- * The permission string must match enum values of [Action] (READ / WRITE / DELETE);
+ * The permission string must match enum values of [Action] (READ / MAINTAIN / WRITE / DELETE);
  * unknown values yield `false` (already fail-closed by `runCatching`).
  */
 @Component

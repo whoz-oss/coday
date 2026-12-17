@@ -48,6 +48,11 @@ class AiModelServiceImpl(
         }
         val parent = aiProviderService.getById(entity.aiProviderId)
         checkReasoningEffortSupported(entity.reasoningEffort, parent.apiType)
+        // The model inherits the provider's userId, so a personal model of a namespace is reached by id only through
+        // the personal-overlay rule (see docs/architecture.md), but the namespace listing (findActiveByNamespaceId)
+        // and the runtime alias lookup (findAllForNamespace) return it anyway. Intentional: only a namespace ADMIN
+        // can create a model (AiModelGuard.canCreate asks WRITE on the provider's namespace), so it was put there
+        // deliberately.
         return repository.save(
             entity.copy(
                 namespaceId = parent.namespaceId,
