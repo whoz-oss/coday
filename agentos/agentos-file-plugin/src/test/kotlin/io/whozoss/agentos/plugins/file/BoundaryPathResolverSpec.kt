@@ -4,6 +4,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createFile
@@ -466,6 +467,143 @@ class BoundaryPathResolverSpec : StringSpec() {
                 val resolved = resolver.resolve("link/newfile.txt", createIntent = true)
 
                 resolved shouldBe targetDir.toRealPath().resolve("newfile.txt")
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        // On APFS the NFC and NFD spellings are the same entry, so the Unicode tests below only prove the fix on
+        // a byte-exact filesystem (Linux CI). The U+202F and ambiguity tests prove it everywhere.
+
+        "NFC request reaches a file stored under an NFD name and returns the real path" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                val file = tempDir.resolve("e\u0301cran.md").createFile()
+
+                val resolved = resolver.resolve("\u00e9cran.md")
+
+                resolved shouldBe file.toRealPath()
+                resolved.fileName.toString() shouldBe "e\u0301cran.md"
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "NFC request goes through a folder stored under an NFD name" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                val folder = tempDir.resolve("re\u0301sume\u0301s").also { Files.createDirectories(it) }
+                val file = folder.resolve("note.md").createFile()
+
+                val resolved = resolver.resolve("r\u00e9sum\u00e9s/note.md")
+
+                resolved shouldBe file.toRealPath()
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "regular space reaches a name holding a narrow no-break space" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                val file = tempDir.resolve("Capture 14.47.48.png".replace(' ', '\u202F')).createFile()
+
+                val resolved = resolver.resolve("Capture 14.47.48.png")
+
+                resolved shouldBe file.toRealPath()
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "two equivalent siblings are refused as ambiguous" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                tempDir.resolve("a\u202Fb.png").createFile()
+                tempDir.resolve("a\u00A0b.png").createFile()
+
+                val exception = shouldThrow<IllegalArgumentException> { resolver.resolve("a b.png") }
+
+                exception.message shouldContain "Ambiguous path"
+                exception.message shouldNotContain tempDir.toString()
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "createIntent through an existing NFD folder reuses it" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                val folder = tempDir.resolve("re\u0301sume\u0301s").also { Files.createDirectories(it) }
+
+                val resolved = resolver.resolve("r\u00e9sum\u00e9s/new.md", createIntent = true)
+
+                resolved shouldBe folder.toRealPath().resolve("new.md")
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "createIntent for a new accented name keeps the requested bytes" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+
+                val resolved = resolver.resolve("\u00e9cran.md", createIntent = true)
+
+                resolved.fileName.toString() shouldBe "\u00e9cran.md"
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "a sensitive name reached by equivalence is still denied" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                tempDir.resolve("secret\u202Fnotes.key").createFile()
+
+                val exception = shouldThrow<IllegalArgumentException> { resolver.resolve("secret notes.key") }
+
+                exception.message shouldContain "Access denied"
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "a symlink reached by equivalence that points outside the root is still rejected" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val outsideFile = Files.createTempFile("outside", ".txt")
+                try {
+                    val resolver = BoundaryPathResolver(tempDir)
+                    Files.createSymbolicLink(tempDir.resolve("my\u202Flink.txt"), outsideFile)
+
+                    val exception = shouldThrow<IllegalArgumentException> { resolver.resolve("my link.txt") }
+
+                    exception.message shouldContain "Symlink escapes boundary"
+                } finally {
+                    Files.deleteIfExists(outsideFile)
+                }
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
+        "the equivalence fallback stays case-sensitive" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                val resolver = BoundaryPathResolver(tempDir)
+                tempDir.resolve("Readme\u202Fnotes.md").createFile()
+
+                val exception = shouldThrow<IllegalArgumentException> { resolver.resolve("readme notes.md") }
+
+                exception.message shouldContain "Path does not exist"
             } finally {
                 tempDir.toFile().deleteRecursively()
             }

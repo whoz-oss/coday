@@ -5,6 +5,8 @@ import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.whozoss.agentos.git.GitMetadataEntries
 import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
 import java.nio.file.Files
@@ -444,6 +446,64 @@ class ExchangeStorageServiceSpec :
             shouldThrow<InvalidExchangePathException> { service.copyFile(source, "../escape.txt", target, "x.txt") }
             shouldThrow<InvalidExchangePathException> { service.copyFile(source, "ok.txt", target, "../escape.txt") }
             shouldThrow<InvalidExchangePathException> { service.copyFile(source, ".git/config", target, "x.txt") }
+        }
+
+        // On APFS the NFC and NFD spellings are the same entry: the NFD tests only prove the fix on Linux CI.
+        "readContent and delete reach a file stored under an NFD name from its NFC spelling" {
+            val service = newService()
+            val root = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            service.writeNew(root, "e\u0301cran.txt", "hello".toByteArray(), ExchangeScope.CASE)
+
+            service.readContent(root, "\u00e9cran.txt").content shouldBe "hello"
+            service.delete(root, "\u00e9cran.txt")
+
+            Files.exists(root.resolve("e\u0301cran.txt")) shouldBe false
+        }
+
+        "copyFile copies a source stored under an NFD name given in NFC, through an NFD folder" {
+            val service = newService()
+            val source = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            val target = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            service.writeNew(source, "re\u0301sume\u0301s/e\u0301cran.txt", "hello".toByteArray(), ExchangeScope.CASE)
+
+            service.copyFile(source, "r\u00e9sum\u00e9s/\u00e9cran.txt", target, "copy.txt")
+
+            service.readContent(target, "copy.txt").content shouldBe "hello"
+            Files.exists(source.resolve("re\u0301sume\u0301s/e\u0301cran.txt")) shouldBe true
+        }
+
+        "writeNew with the NFC spelling of an existing NFD file throws FileExistsException" {
+            val service = newService()
+            val root = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            service.writeNew(root, "e\u0301cran.txt", "one".toByteArray(), ExchangeScope.CASE)
+
+            shouldThrow<FileExistsException> {
+                service.writeNew(root, "\u00e9cran.txt", "two".toByteArray(), ExchangeScope.CASE)
+            }
+            service.readContent(root, "e\u0301cran.txt").content shouldBe "one"
+        }
+
+        "writeNew of a new accented name keeps the bytes it was given" {
+            val service = newService()
+            val root = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+
+            service.writeNew(root, "\u00e9cran.txt", "x".toByteArray(), ExchangeScope.CASE)
+
+            Files.newDirectoryStream(root).use { stream -> stream.map { it.fileName.toString() } } shouldContainExactlyInAnyOrder
+                listOf("\u00e9cran.txt")
+        }
+
+        "an ambiguous name is refused without an absolute path in the message" {
+            val service = newService()
+            val root = service.caseRoot(UUID.randomUUID(), UUID.randomUUID(), createdAt)
+            service.writeNew(root, "a\u202Fb.txt", "one".toByteArray(), ExchangeScope.CASE)
+            // Written directly: writeNew would now see the first file as the same name.
+            Files.writeString(root.resolve("a\u00A0b.txt"), "two")
+
+            val exception = shouldThrow<InvalidExchangePathException> { service.readContent(root, "a b.txt") }
+
+            exception.message!! shouldContain "ambiguous"
+            exception.message!! shouldNotContain root.toString()
         }
 
         "writeNew stores the file directly with no leftover staging artifact" {

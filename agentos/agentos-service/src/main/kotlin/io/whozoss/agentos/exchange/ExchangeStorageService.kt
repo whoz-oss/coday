@@ -5,6 +5,8 @@ import io.whozoss.agentos.sdk.api.exchange.ExchangeFileContent
 import io.whozoss.agentos.sdk.api.exchange.ExchangeFileEntry
 import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.sdk.api.exchange.ExchangeScope
+import io.whozoss.agentos.sdk.util.AmbiguousFileNameException
+import io.whozoss.agentos.sdk.util.UnicodeFileNames
 import mu.KLogging
 import org.springframework.stereotype.Service
 import java.io.IOException
@@ -791,10 +793,17 @@ class ExchangeStorageService(
         if (!resolved.startsWith(canonicalRoot)) {
             throw InvalidExchangePathException("Invalid path: path traversal not allowed ($relativePath)")
         }
+        // A name that exists byte for byte resolves as is. Otherwise each segment is matched against its directory
+        // once Unicode-normalized, so a name typed in NFC reaches a file stored in NFD (see [UnicodeFileNames]).
+        val target =
+            when {
+                Files.exists(resolved, LinkOption.NOFOLLOW_LINKS) -> resolved
+                else -> resolveEquivalent(canonicalRoot, resolved, relativePath)
+            }
         // normalize() is lexical and does not follow symlinks, so a symlink *inside* the root could
         // still point outside it. Canonicalize the deepest existing ancestor (the file itself for a
         // read/delete, the parent dir for a create) and require it to stay within the canonical root.
-        val deepestExisting = generateSequence(resolved) { it.parent }.first(Files::exists)
+        val deepestExisting = generateSequence(target) { it.parent }.first(Files::exists)
         val canonicalTarget = deepestExisting.toRealPath()
         if (!canonicalTarget.startsWith(canonicalRoot)) {
             throw InvalidExchangePathException("Invalid path: path traversal not allowed ($relativePath)")
@@ -803,7 +812,38 @@ class ExchangeStorageService(
         // (`docs -> .git`) resolves to a target that is legitimately within the root, so the
         // lexical check above would not see the reserved entry it aliases.
         assertNotReserved(canonicalRoot.relativize(canonicalTarget).map { it.toString() }, relativePath)
-        return resolved
+        return target
+    }
+
+    /**
+     * Rebuild [resolved] under [canonicalRoot] with the real on-disk name of every segment that exists under a
+     * Unicode-equivalent spelling. From the first segment that exists in no form, the requested segments are kept
+     * as they are: a new file is written with the bytes it was given.
+     */
+    private fun resolveEquivalent(
+        canonicalRoot: Path,
+        resolved: Path,
+        relativePath: String,
+    ): Path {
+        var cursor = canonicalRoot
+        var missing = false
+        for (segment in canonicalRoot.relativize(resolved)) {
+            val requested = segment.toString()
+            val realName =
+                when {
+                    missing -> null
+                    Files.exists(cursor.resolve(requested), LinkOption.NOFOLLOW_LINKS) -> requested
+                    else ->
+                        try {
+                            UnicodeFileNames.findEquivalentEntry(cursor, requested)
+                        } catch (e: AmbiguousFileNameException) {
+                            throw InvalidExchangePathException("Invalid path: ambiguous name '$requested' ($relativePath)")
+                        }
+                }
+            missing = missing || realName == null
+            cursor = cursor.resolve(realName ?: requested)
+        }
+        return cursor
     }
 
     /**

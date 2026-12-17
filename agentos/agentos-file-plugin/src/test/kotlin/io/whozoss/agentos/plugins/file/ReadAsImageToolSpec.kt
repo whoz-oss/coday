@@ -233,6 +233,18 @@ class ReadAsImageToolSpec : StringSpec() {
             result.output shouldContain "small.png"
         }
 
+        // On APFS the NFC and NFD spellings are the same entry: this only proves the fix on Linux CI.
+        "a PNG stored under an NFD name is read from its NFC spelling" {
+            val file = writePng("e\u0301cran.png", 100, 80)
+            val originalBytes = Files.readAllBytes(file)
+
+            val result = ReadAsImageTool(tempDir).execute(ReadAsImageTool.Input("\u00e9cran.png"), ctx)
+
+            result.success shouldBe true
+            result.images shouldHaveSize 1
+            Base64.getDecoder().decode(result.images.single().content) shouldBe originalBytes
+        }
+
         "large PNG is resized to fit max dimension and re-encoded as JPEG" {
             writePng("large.png", 2200, 1600)
 

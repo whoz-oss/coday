@@ -35,6 +35,17 @@ class RemoveFileToolSpec : StringSpec() {
             file.exists() shouldBe false
         }
 
+        // On APFS the NFC and NFD spellings are the same entry: this only proves the fix on Linux CI.
+        "removing a file stored under an NFD name from its NFC spelling should succeed" {
+            val tool = RemoveFileTool(tempDir)
+            val file = tempDir.resolve("e\u0301cran.md").also { it.writeText("content") }
+
+            val result = tool.execute(RemoveFileTool.Input("\u00e9cran.md"), ctx)
+
+            result.success shouldBe true
+            file.exists() shouldBe false
+        }
+
         "removing non-existent file should return not found message" {
             val tool = RemoveFileTool(tempDir)
 

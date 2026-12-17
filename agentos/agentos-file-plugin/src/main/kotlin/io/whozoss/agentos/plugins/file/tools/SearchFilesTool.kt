@@ -5,6 +5,7 @@ import io.whozoss.agentos.plugins.file.SensitiveFilePatterns
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
+import io.whozoss.agentos.sdk.util.UnicodeFileNames
 import kotlinx.coroutines.TimeoutCancellationException
 import mu.KLogging
 import java.io.IOException
@@ -254,18 +255,23 @@ class SearchFilesTool(
      *   as a text. A `fileName` starting with "." asks for hidden files: [includesHidden].
      * - `fileTypes`: kept when the name ends with "." and one of them, ignoring case ("ts", "d.ts", ".ts"). An empty
      *   list is no filter.
+     * - Names are compared once Unicode-normalized (see [UnicodeFileNames]): "écran" finds a file stored in NFD, and a
+     *   regular space matches a narrow no-break space.
      */
     private class Filters(
+        requestedName: String?,
         private val name: String?,
         private val glob: PathMatcher?,
         private val suffixes: List<String>?,
     ) {
-        val includesHidden: Boolean = name?.startsWith(".") == true
+        // The raw name decides this, a leading "." is not affected by the normalization of [name].
+        val includesHidden: Boolean = requestedName?.startsWith(".") == true
 
         fun accept(file: Path): Boolean {
             val fileName = file.name
-            if (name != null && !fileName.contains(name, ignoreCase = true) &&
-                glob?.matches(Path.of(fileName.lowercase())) != true
+            val key = UnicodeFileNames.comparisonKey(fileName)
+            if (name != null && !key.contains(name, ignoreCase = true) &&
+                glob?.matches(Path.of(key.lowercase())) != true
             ) {
                 return false
             }
@@ -275,9 +281,10 @@ class SearchFilesTool(
         companion object {
             fun of(params: Input): Filters {
                 val name = params.fileName?.takeUnless { it.isBlank() }
+                val key = name?.let(UnicodeFileNames::comparisonKey)
                 // An invalid glob ("[a") is only a text.
                 val glob =
-                    name?.takeIf { it.any { c -> c in "*?[{" } }?.let {
+                    key?.takeIf { it.any { c -> c in "*?[{" } }?.let {
                         runCatching { FileSystems.getDefault().getPathMatcher("glob:" + it.lowercase()) }.getOrNull()
                     }
                 val suffixes =
@@ -285,7 +292,7 @@ class SearchFilesTool(
                         ?.map { "." + it.trim().removePrefix(".") }
                         ?.filter { it.length > 1 }
                         ?.takeUnless { it.isEmpty() }
-                return Filters(name, glob, suffixes)
+                return Filters(name, key, glob, suffixes)
             }
         }
     }

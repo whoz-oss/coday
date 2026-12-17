@@ -109,6 +109,39 @@ class SearchFilesToolSpec : StringSpec() {
             result.output shouldBe "small1.txt\nsmall2.txt"
         }
 
+        // On APFS the NFC and NFD spellings are the same entry: the NFD tests only prove the fix on Linux CI.
+        "a name search finds a file stored under an NFD name from its NFC spelling and lists the real name" {
+            val tool = SearchFilesTool(tempDir)
+            tempDir.resolve("Capture d\u2019e\u0301cran.png").writeText("x")
+            tempDir.resolve("other.png").writeText("x")
+
+            val result = tool.execute(SearchFilesTool.Input(fileName = "\u00e9cran"), ctx)
+
+            result.success shouldBe true
+            result.output shouldBe "Capture d\u2019e\u0301cran.png"
+        }
+
+        "a glob finds a file stored under an NFD name from its NFC spelling" {
+            val tool = SearchFilesTool(tempDir)
+            tempDir.resolve("Capture d\u2019e\u0301cran.png").writeText("x")
+            tempDir.resolve("other.png").writeText("x")
+
+            val result = tool.execute(SearchFilesTool.Input(fileName = "*\u00e9cran*.png"), ctx)
+
+            result.success shouldBe true
+            result.output shouldBe "Capture d\u2019e\u0301cran.png"
+        }
+
+        "a name search with a regular space finds a name holding a narrow no-break space" {
+            val tool = SearchFilesTool(tempDir)
+            tempDir.resolve("Capture 14.47.48.png".replace(' ', '\u202F')).writeText("x")
+
+            val result = tool.execute(SearchFilesTool.Input(fileName = "Capture 14"), ctx)
+
+            result.success shouldBe true
+            result.output shouldBe "Capture\u202F14.47.48.png"
+        }
+
         "a name search past 200 paths shows the first ones and gives the total" {
             val tool = SearchFilesTool(tempDir)
             (1..250).forEach { tempDir.resolve("item-%03d.txt".format(it)).writeText("x") }

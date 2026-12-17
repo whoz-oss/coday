@@ -1,6 +1,7 @@
 package io.whozoss.agentos.plugins.file
 
 import io.whozoss.agentos.sdk.util.SensitiveFileDetector
+import io.whozoss.agentos.sdk.util.UnicodeFileNames
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -30,6 +31,11 @@ object SensitiveFilePatterns {
  * - Deny-list for sensitive file patterns
  * - Path traversal attack prevention
  * - Null byte and URL encoding rejection
+ *
+ * Names are looked up exactly first. On a miss, a segment is matched against the entries of its directory once
+ * Unicode-normalized (see [UnicodeFileNames]): a name typed in NFC reaches a file stored in NFD, and a regular
+ * space reaches U+202F. The real on-disk entry is then the one traversed, so the symlink, boundary and deny-list
+ * checks apply to it, and two equivalent entries are refused as ambiguous rather than picked at random.
  *
  * @property rootPath The root directory for boundary enforcement
  * @property denyPatterns List of glob-style patterns to block (e.g., "*.key", ".env")
@@ -92,24 +98,33 @@ class BoundaryPathResolver(
         var canonicalCursor = rootCanonical
         var lexicalCursor = rootPath.absolute().normalize()
 
-        for ((idx, segment) in segments.withIndex()) {
-            lexicalCursor = lexicalCursor.resolve(segment)
-
-            // Use lstat to detect symlinks without following them
-            val lstat =
-                try {
-                    Files.readAttributes(lexicalCursor, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-                } catch (e: NoSuchFileException) {
-                    // File doesn't exist
-                    if (createIntent) {
-                        // For create intent, append remaining segments to canonical cursor
-                        val missingSuffix = segments.drop(idx)
-                        canonicalCursor = missingSuffix.fold(canonicalCursor) { acc, s -> acc.resolve(s) }
-                        break
-                    } else {
-                        throw IllegalArgumentException("Path does not exist: $relativePath")
-                    }
+        for ((idx, requested) in segments.withIndex()) {
+            // Use lstat to detect symlinks without following them. The exact name is tried first; only on a miss
+            // is the directory searched for an entry whose name is Unicode-equivalent, and its real name used.
+            var segment = requested
+            var candidate = lexicalCursor.resolve(segment)
+            var lstat = readLinkAttributes(candidate)
+            if (lstat == null) {
+                val realName = UnicodeFileNames.findEquivalentEntry(lexicalCursor, requested)
+                if (realName != null) {
+                    segment = realName
+                    candidate = lexicalCursor.resolve(realName)
+                    lstat = readLinkAttributes(candidate)
                 }
+            }
+            lexicalCursor = candidate
+
+            if (lstat == null) {
+                // File doesn't exist
+                if (createIntent) {
+                    // For create intent, append the remaining requested segments to canonical cursor
+                    val missingSuffix = segments.drop(idx)
+                    canonicalCursor = missingSuffix.fold(canonicalCursor) { acc, s -> acc.resolve(s) }
+                    break
+                } else {
+                    throw IllegalArgumentException("Path does not exist: $relativePath")
+                }
+            }
 
             // Handle symlinks: resolve and validate target
             if (lstat.isSymbolicLink) {
@@ -156,6 +171,14 @@ class BoundaryPathResolver(
 
         return canonicalCursor
     }
+
+    /** The attributes of [path] without following a link, or null when it does not exist. */
+    private fun readLinkAttributes(path: Path): BasicFileAttributes? =
+        try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (e: NoSuchFileException) {
+            null
+        }
 
     private fun validateSegment(name: String) {
         if (name.isEmpty()) return

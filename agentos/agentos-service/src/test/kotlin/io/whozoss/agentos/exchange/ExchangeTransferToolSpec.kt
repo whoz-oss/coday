@@ -81,6 +81,29 @@ class ExchangeTransferToolSpec :
             f.namespace.resolve("reports/report.pdf").toFile().readBytes().contentEquals(binary) shouldBe true
         }
 
+        // On APFS the NFC and NFD spellings are the same entry: this only proves the fix on Linux CI.
+        "a namespace file stored under an NFD name is copied to the case from its NFC spelling" {
+            val f = fixture()
+            f.namespace.resolve("e\u0301cran.png").toFile().writeBytes(binary)
+
+            val result = f.tool.execute(input("namespace", "\u00e9cran.png", "case", "img/logo.png"), ctx)
+
+            result.success shouldBe true
+            f.case.resolve("img/logo.png").toFile().readBytes().contentEquals(binary) shouldBe true
+            f.namespace.resolve("e\u0301cran.png").exists() shouldBe true
+        }
+
+        "a case file stored under an NFD name is moved to the namespace from its NFC spelling" {
+            val f = fixture()
+            f.case.resolve("e\u0301cran.png").toFile().writeBytes(binary)
+
+            val result = f.tool.execute(input("case", "\u00e9cran.png", "namespace", "screens/e.png", "move"), ctx)
+
+            result.success shouldBe true
+            f.case.resolve("e\u0301cran.png").exists() shouldBe false
+            f.namespace.resolve("screens/e.png").toFile().readBytes().contentEquals(binary) shouldBe true
+        }
+
         "a read-only destination scope is refused and nothing is written" {
             val f = fixture(writable = setOf(ExchangeTransferTool.Scope.CASE))
             f.case.resolve("report.md").writeText("report")

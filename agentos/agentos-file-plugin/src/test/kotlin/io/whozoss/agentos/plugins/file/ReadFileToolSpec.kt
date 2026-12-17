@@ -48,6 +48,21 @@ class ReadFileToolSpec : StringSpec() {
             }
         }
 
+        // On APFS the NFC and NFD spellings are the same entry: this only proves the fix on Linux CI.
+        "reading a file stored under an NFD name from its NFC spelling should return its content" {
+            val tempDir = Files.createTempDirectory("test")
+            try {
+                tempDir.resolve("e\u0301cran.md").writeText("hello")
+
+                val result = ReadFileTool(tempDir).execute(ReadFileTool.Input("\u00e9cran.md"), ctx)
+
+                result.success shouldBe true
+                result.output shouldBe "1\thello"
+            } finally {
+                tempDir.toFile().deleteRecursively()
+            }
+        }
+
         "reading empty file should say it is empty" {
             val tempDir = Files.createTempDirectory("test")
             try {

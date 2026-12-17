@@ -39,6 +39,19 @@ class MoveFileToolSpec : StringSpec() {
             dest.readText() shouldBe "content"
         }
 
+        // On APFS the NFC and NFD spellings are the same entry: this only proves the fix on Linux CI.
+        "move a file stored under an NFD name from its NFC spelling should remove the source" {
+            val tool = MoveFileTool(tempDir)
+            val source = tempDir.resolve("e\u0301cran.md").also { it.writeText("content") }
+            val dest = tempDir.resolve("moved.md")
+
+            val result = tool.execute(MoveFileTool.Input(from = "\u00e9cran.md", to = "moved.md"), ctx)
+
+            result.success shouldBe true
+            source.exists() shouldBe false
+            dest.readText() shouldBe "content"
+        }
+
         "move to non-existent source should error" {
             val tool = MoveFileTool(tempDir)
 
