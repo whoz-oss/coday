@@ -29,6 +29,9 @@ A published version is never edited: a change is a new version, therefore a new 
 - Same type and version with different hashes: a conflict. It is shown, never overwritten, and the identity cannot be
   launched until a new version is published.
 - A file never reactivates an archived registry version.
+- Archiving the registry copy of a conflicting version does not make the file launchable: the registry keeps one entry
+  per version, archived forever. The file is then listed alone as not launchable
+  (`WORKFLOW_DEFINITION_VERSION_ARCHIVED`); publish it under a new version.
 - Factory only writes to the registry. Creating a flow in Factory never writes a repository file.
 
 When a run is launched from a file-only definition, Factory copies that exact definition (version and hash) into the

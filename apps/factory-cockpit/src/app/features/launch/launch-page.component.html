@@ -47,6 +47,17 @@
             }}</span></mat-option
           >
         }
+        @for (item of blocked(); track item.workflowType + ' ' + item.version) {
+          <mat-option
+            [value]="'blocked:' + item.workflowType + '@' + item.version"
+            [disabled]="true"
+            data-launch-blocked-option
+            >{{ item.workflowType }}&#64;{{ item.version }}
+            <span class="blocked-reason sf-muted" data-launch-blocked-reason>{{
+              blockedReasonLabel(item.blockedReason)
+            }}</span></mat-option
+          >
+        }
       </mat-select>
       @if (form.controls.workflowType.hasError('required')) {
         <mat-error>Workflow is required.</mat-error>
