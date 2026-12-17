@@ -303,6 +303,21 @@ agentos:
     # to it. A user may also create one for themselves, to narrow their own runs.
     # Override with env var: AGENTOS_CASE_PLUGIN_ENABLED_BY_DEFAULT
     enabled-by-default: ${AGENTOS_CASE_PLUGIN_ENABLED_BY_DEFAULT:true}
+    # Instance switch of the "start a case for another user" capability (the FreeCaseStarterForUser tool).
+    #
+    # Security rationale: with this tool an ADMIN of a namespace starts a case AS another user. The case
+    # runs with that user's identity and connected accounts (e.g. OAuth integrations), the target user is
+    # never asked, and an ADMIN can read every case of the namespace, hence the result. It is therefore OFF
+    # by default, and only an instance that needs it (e.g. to run agent loop workflows) turns it on, until
+    # admin access to other users' cases is narrowed.
+    #
+    # When false (default): no CASE configuration provides FreeCaseStarterForUser, even to an agent that
+    # names it explicitly (CASE: [FreeCaseStarterForUser]), and an agent loop run aborts with an error
+    # naming this setting. The other CASE tools, FreeCaseStarter included, are unchanged.
+    # When true: unchanged behaviour (caller ADMIN of the namespace, target has access, agent deployed to
+    # the target).
+    # Override with env var: AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED
+    for-user-enabled: ${AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED:false}
   limits:
     # Maximum number of internal steps per user message in the CaseRuntime before the case
     # transitions to ERROR status. A "step" is one processNextStep() call covering agent
