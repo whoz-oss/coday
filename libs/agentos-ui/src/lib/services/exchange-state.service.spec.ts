@@ -505,6 +505,8 @@ describe('ExchangeStateService', () => {
       controller.browseCaseFilesExchange.mockClear()
       const result = await service.uploadFile(ExchangeFileEntryScopeEnum.CASE, new File(['x'], 'a.txt'))
       expect(result.success).toBe(true)
+      // the stored entry is returned: the server may have cleaned the name
+      expect(result.entry).toEqual(caseFile)
       expect(controller.uploadCaseFileExchange).toHaveBeenCalledWith('c-1', expect.any(File), undefined)
       expect(controller.browseCaseFilesExchange).toHaveBeenCalledWith('c-1', '', 0, undefined, 'NAME')
       expect(service.caseUploading()).toBe(false)
