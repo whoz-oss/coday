@@ -89,6 +89,12 @@ open class Neo4jScheduledPromptUserRunRepository(
         return neo4jRepository.save(updated).toDomain()
     }
 
+    override fun findTargetUserIds(agentConfigId: UUID, namespaceId: UUID): List<UUID> =
+        neo4jRepository.findDeployedUserIds(
+            agentConfigId = agentConfigId.toString(),
+            namespaceId = namespaceId.toString(),
+        ).map(UUID::fromString)
+
     override fun findByRunId(runId: UUID): List<ScheduledPromptUserRun> =
         neo4jRepository.findByRunId(runId.toString()).map { it.toDomain() }
 

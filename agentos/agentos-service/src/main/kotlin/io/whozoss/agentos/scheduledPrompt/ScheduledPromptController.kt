@@ -16,9 +16,14 @@ import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptEffectiveReques
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptGenerationRequest
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptGenerationResult
 import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptSearchRequest
+import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptTestRunRequest
+import io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptTestRunResult
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.workflow.LoopRunOutcome
+import io.whozoss.agentos.workflow.LoopTestRunRequest
+import io.whozoss.agentos.workflow.LoopTestRunService
 import jakarta.validation.Valid
 import kotlinx.coroutines.runBlocking
 import mu.KLogging
@@ -91,6 +96,7 @@ class ScheduledPromptController(
     private val permissionService: PermissionService,
     private val overlayScopeAuthorizer: OverlayScopeAuthorizer,
     private val scheduledPromptGenerationService: ScheduledPromptGenerationService,
+    private val loopTestRunService: LoopTestRunService,
 ) : ScheduledPromptApi {
 
     private val crud =
@@ -291,6 +297,60 @@ class ScheduledPromptController(
                     "base=${request.baseFlowConfiguration != null}, presets=${request.flowConfigurationPresets?.size ?: 0})"
         }
         return runBlocking { scheduledPromptGenerationService.generate(namespaceId, callerId, request) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Test run
+    // -------------------------------------------------------------------------
+
+    /**
+     * Simulates a scheduled prompt that drives a LOOP agent, from the content of an unsaved form. Starts nothing for
+     * anyone and touches no scheduled prompt: it only writes one case, which the caller can open, holding what the
+     * real run would have done (the search, and the cases it would start).
+     *
+     * Authorized like [generate]: Namespace **WRITE**, since one can only test what one could create. The caller is
+     * the ADMIN of the case that holds the result. Needs the request body, hence no declarative `@PreAuthorize`
+     * (see the class KDoc).
+     */
+    @Operation(
+        summary = "Simulate a scheduled prompt that drives a LOOP agent",
+        description = "Runs the search of the loop and decides, without starting anything, which cases it would start. " +
+            "The result is one case, worded as a simulation, that the caller can open. Nothing is queued and no " +
+            "scheduled prompt is created or changed. Requires WRITE on the namespace.",
+    )
+    @PostMapping("/run-test", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    @PreAuthorize("isAuthenticated()")
+    override fun runTest(@Valid @RequestBody request: ScheduledPromptTestRunRequest): ScheduledPromptTestRunResult {
+        val scope = overlayScopeAuthorizer.authorizeEffectiveOrThrow(
+            pluralLabel = "scheduled prompts",
+            namespaceId = request.namespaceId,
+            namespaceExternalId = request.namespaceExternalId,
+        )
+        val namespaceId = requireNotNull(scope.namespaceId) { "authorizeEffectiveOrThrow resolved no namespace" }
+        val callerId = requireNotNull(scope.userId) { "authorizeEffectiveOrThrow resolved no caller" }
+        overlayScopeAuthorizer.authorizeCreateOrThrow(
+            entityLabel = "ScheduledPrompt",
+            requestedNamespaceId = namespaceId,
+            requestedUserId = null,
+        )
+        logger.info { "[ScheduledPrompt] Test run in namespace $namespaceId (user=$callerId, agent=${request.agentConfigId})" }
+        val result = runBlocking {
+            loopTestRunService.run(
+                LoopTestRunRequest(
+                    namespaceId = namespaceId,
+                    callerUserId = callerId,
+                    agentConfigId = request.agentConfigId,
+                    promptContent = request.promptContent,
+                    flowConfiguration = request.flowConfiguration,
+                    name = request.name,
+                ),
+            )
+        }
+        return when (val outcome = result.outcome) {
+            is LoopRunOutcome.Aborted ->
+                ScheduledPromptTestRunResult(caseId = result.caseId, completed = false, warnings = listOf(outcome.reason))
+            is LoopRunOutcome.Completed -> ScheduledPromptTestRunResult(caseId = result.caseId)
+        }
     }
 
     // -------------------------------------------------------------------------

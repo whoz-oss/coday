@@ -3126,6 +3126,29 @@ paths:
         description
       tags:
       - scheduled-prompt-controller
+  /api/scheduled-prompts/run-test:
+    post:
+      description: "Runs the search of the loop and decides, without starting anything,\
+        \ which cases it would start. The result is one case, worded as a simulation,\
+        \ that the caller can open. Nothing is queued and no scheduled prompt is created\
+        \ or changed. Requires WRITE on the namespace."
+      operationId: runTestScheduledPrompt
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduledPromptTestRunRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledPromptTestRunResult"
+          description: OK
+      summary: Simulate a scheduled prompt that drives a LOOP agent
+      tags:
+      - scheduled-prompt-controller
   /api/scheduled-prompts/search:
     post:
       operationId: searchScheduledPrompt
@@ -6387,6 +6410,56 @@ components:
         withRemoved:
           type: boolean
           default: false
+    ScheduledPromptTestRunRequest:
+      type: object
+      properties:
+        agentConfigId:
+          type: string
+          format: uuid
+        flowConfiguration:
+          $ref: "#/components/schemas/JsonNode"
+          description: "Flow configuration of the scheduled prompt, a JSON object:\
+            \ `{ search: { tool, params }, act: { agentName } }`."
+        name:
+          type:
+          - string
+          - "null"
+          description: "Name of the scheduled prompt, shown in the title of the case."
+          maxLength: 200
+          minLength: 0
+        namespaceExternalId:
+          type:
+          - string
+          - "null"
+        namespaceId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        promptContent:
+          type: string
+          maxLength: 4000
+          minLength: 0
+      required:
+      - agentConfigId
+      - flowConfiguration
+      - promptContent
+    ScheduledPromptTestRunResult:
+      type: object
+      properties:
+        caseId:
+          type: string
+          format: uuid
+        completed:
+          type: boolean
+        warnings:
+          type: array
+          items:
+            type: string
+      required:
+      - caseId
+      - completed
+      - warnings
     Skill:
       type: object
       properties:

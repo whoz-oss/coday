@@ -84,7 +84,7 @@ class LoopWorkflowRunnerService(
         val starterTool = starterMatches.singleOrNull()
         return when {
             context.triggerUser == null -> LoopRunOutcome.Aborted("An AgentLoop must be triggered by an identified user.")
-            starterTool == null -> LoopRunOutcome.Aborted(starterUnavailableReason(context, starterMatches))
+            starterTool == null -> LoopRunOutcome.Aborted(starterUnavailableReason(context.agentName, context.tools, starterMatches))
             else ->
                 when (
                     val searchOutcome =
@@ -107,20 +107,6 @@ class LoopWorkflowRunnerService(
                 }
         }
     }
-
-    private fun starterUnavailableReason(
-        context: LoopRunContext,
-        starterMatches: List<StandardTool<*>>,
-    ): String =
-        if (starterMatches.isEmpty()) {
-            "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is not available to agent '${context.agentName}' " +
-                "(available: ${context.tools.map { it.name }}). " +
-                "Bind a CASE integration to the agent, granting FreeCaseStarterForUser (the user who triggers the loop must be " +
-                "an ADMIN of the namespace to start cases for other users)."
-        } else {
-            "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is ambiguous for agent '${context.agentName}': " +
-                "${starterMatches.map { it.name }}. Grant it through a single CASE integration."
-        }
 
     /**
      * One call of [tool] through the queue, as the [step] of the run; null when the run was interrupted before it
@@ -159,7 +145,7 @@ class LoopWorkflowRunnerService(
             buildList {
                 for ((index, item) in items.tak(maxItems).withIndex()) {
                     if (!shouldContinue()) break
-                    val input = buildActInput(item = item, act = payload.act)
+                    val input = buildActInput(item = item, act = payload.act, userService = userService)
                     if (input == null) {
                         unknownUser++
                     } else {
@@ -229,37 +215,6 @@ class LoopWorkflowRunnerService(
             toolName = toolName,
             args = args,
         )
-    }
-
-    /** The `FreeCaseStarterForUser` input for [item]; null when its end user cannot be resolved. */
-    private fun buildActInput(
-        item: SearchResultItem,
-        act: AgentLoopAct,
-    ): FreeCaseStarterForUserTool.Input? {
-        val userExternalId = item.targets?.firstOrNull { it.entityType.equals(USER_TARGET_TYPE, ignoreCase = true) }?.entityId
-        val endUser = userExternalId?.let { userService.findByExternalId(it) }
-        return when {
-            userExternalId == null -> {
-                logger.warn {
-                    "[LoopWorkflowRunner] No target with entityType='$USER_TARGET_TYPE' found for entity='${item.entityId}' " +
-                        "(available targets: ${item.targets?.map { "${it.entityType}:${it.entityId}" }}) — skipping"
-                }
-                null
-            }
-            endUser == null -> {
-                logger.warn { "[LoopWorkflowRunner] No user found for userExternalId='$userExternalId' (entity='${item.entityId}') — skipping" }
-                null
-            }
-            // Only the entity travels as the context of the new case: the end-user's own context (provider,
-            // preferred language) is resolved by FreeCaseStarter, which fails the start if it cannot be.
-            else ->
-                FreeCaseStarterForUserTool.Input(
-                    agentName = act.agentName,
-                    prompt = act.prompt,
-                    userId = endUser.metadata.id.toString(),
-                    sessionContext = activeContextOf(item),
-                )
-        }
     }
 
     /**
@@ -333,7 +288,58 @@ class LoopWorkflowRunnerService(
         data object Failed : ItemOutcome
     }
 
-    companion object : KLogging()
+    companion object : KLogging() {
+        /**
+         * The `FreeCaseStarterForUser` input for [item]; null when its end user cannot be resolved. Shared with the
+         * test run ([LoopTestRunService]), which must resolve the end user of each entity exactly as the real run.
+         */
+        internal fun buildActInput(
+            item: SearchResultItem,
+            act: AgentLoopAct,
+            userService: UserService,
+        ): FreeCaseStarterForUserTool.Input? {
+            val userExternalId = item.targets?.firstOrNull { it.entityType.equals(USER_TARGET_TYPE, ignoreCase = true) }?.entityId
+            val endUser = userExternalId?.let { userService.findByExternalId(it) }
+            return when {
+                userExternalId == null -> {
+                    logger.warn {
+                        "[LoopWorkflowRunner] No target with entityType='$USER_TARGET_TYPE' found for entity='${item.entityId}' " +
+                            "(available targets: ${item.targets?.map { "${it.entityType}:${it.entityId}" }}) — skipping"
+                    }
+                    null
+                }
+                endUser == null -> {
+                    logger.warn { "[LoopWorkflowRunner] No user found for userExternalId='$userExternalId' (entity='${item.entityId}') — skipping" }
+                    null
+                }
+                // Only the entity travels as the context of the new case: the end-user's own context (provider,
+                // preferred language) is resolved by FreeCaseStarter, which fails the start if it cannot be.
+                else ->
+                    FreeCaseStarterForUserTool.Input(
+                        agentName = act.agentName,
+                        prompt = act.prompt,
+                        userId = endUser.metadata.id.toString(),
+                        sessionContext = activeContextOf(item),
+                    )
+            }
+        }
+
+        /** Why the run cannot start: the start tool is missing among [tools] of agent [agentName], or ambiguous. */
+        internal fun starterUnavailableReason(
+            agentName: String,
+            tools: Collection<StandardTool<*>>,
+            starterMatches: List<StandardTool<*>>,
+        ): String =
+            if (starterMatches.isEmpty()) {
+                "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is not available to agent '$agentName' " +
+                    "(available: ${tools.map { it.name }}). " +
+                    "Bind a CASE integration to the agent, granting FreeCaseStarterForUser (the user who triggers the loop must be " +
+                    "an ADMIN of the namespace to start cases for other users)."
+            } else {
+                "The '${FreeCaseStarterForUserTool.TOOL_NAME}' tool is ambiguous for agent '$agentName': " +
+                    "${starterMatches.map { it.name }}. Grant it through a single CASE integration."
+            }
+    }
 }
 
 /**

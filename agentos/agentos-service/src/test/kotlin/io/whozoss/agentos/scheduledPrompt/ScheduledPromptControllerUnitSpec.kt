@@ -11,6 +11,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import io.whozoss.agentos.entity.ExternalIdentifierResolver
 import io.whozoss.agentos.exception.BadRequestException
@@ -49,8 +50,9 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
     val externalIdentifierResolver = ExternalIdentifierResolver(namespaceService, userService)
     val overlayScopeAuthorizer = OverlayScopeAuthorizer(permissionService, userService, externalIdentifierResolver)
     val generationService = mockk<ScheduledPromptGenerationService>()
+    val loopTestRunService = mockk<io.whozoss.agentos.workflow.LoopTestRunService>()
     val controller = ScheduledPromptController(
-        service, userService, permissionService, overlayScopeAuthorizer, generationService,
+        service, userService, permissionService, overlayScopeAuthorizer, generationService, loopTestRunService,
     )
 
     val namespaceId: UUID = UUID.randomUUID()
@@ -655,5 +657,60 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         shouldThrow<AccessDeniedException> { controller.generate(request) }
 
         coVerify(exactly = 0) { generationService.generate(any(), any(), any()) }
+    }
+
+    // -------------------------------------------------------------------------
+    // runTest — authorized like generate (Namespace WRITE), then delegated
+    // -------------------------------------------------------------------------
+
+    fun testRunRequest(name: String? = "weekly check") =
+        io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptTestRunRequest(
+            namespaceId = namespaceId,
+            agentConfigId = agentConfigId,
+            promptContent = "Review this item.",
+            flowConfiguration = ObjectMapper().readTree("""{"search": {"tool": "SearchItems"}, "act": {"agentName": "Reporter"}}"""),
+            name = name,
+        )
+
+    "runTest delegates to the test run service with the authorized namespace and the caller" {
+        val caseId = UUID.randomUUID()
+        val captured = slot<io.whozoss.agentos.workflow.LoopTestRunRequest>()
+        val request = testRunRequest()
+        coEvery { loopTestRunService.run(capture(captured)) } returns
+            io.whozoss.agentos.workflow.LoopTestRunResult(
+                caseId = caseId,
+                outcome = io.whozoss.agentos.workflow.LoopRunOutcome.Aborted("search tool missing"),
+            )
+
+        val result = controller.runTest(request)
+
+        result.caseId shouldBe caseId
+        result.completed shouldBe false
+        result.warnings shouldBe listOf("search tool missing")
+        captured.captured.namespaceId shouldBe namespaceId
+        captured.captured.callerUserId shouldBe userId
+        captured.captured.agentConfigId shouldBe agentConfigId
+        captured.captured.promptContent shouldBe "Review this item."
+        captured.captured.flowConfiguration shouldBe request.flowConfiguration
+        captured.captured.name shouldBe "weekly check"
+    }
+
+    "runTest is refused without Namespace READ, before any simulation" {
+        every { userService.getCurrentUser() } returns regularUser()
+        every { permissionService.hasPermission(any(), any(), any(), any()) } returns false
+
+        shouldThrow<AccessDeniedException> { controller.runTest(testRunRequest()) }
+
+        coVerify(exactly = 0) { loopTestRunService.run(any()) }
+    }
+
+    "runTest requires WRITE on the namespace: Namespace READ alone is refused, before any simulation" {
+        every { userService.getCurrentUser() } returns regularUser()
+        every { permissionService.hasPermission(any(), any(), any(), Action.READ) } returns true
+        every { permissionService.hasPermission(any(), any(), any(), Action.WRITE) } returns false
+
+        shouldThrow<AccessDeniedException> { controller.runTest(testRunRequest()) }
+
+        coVerify(exactly = 0) { loopTestRunService.run(any()) }
     }
 })

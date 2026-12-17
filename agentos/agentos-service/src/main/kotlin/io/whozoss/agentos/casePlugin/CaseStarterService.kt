@@ -111,16 +111,14 @@ class CaseStarterService(
                 "The current case was itself started by another case, so it cannot start a new one.",
             )
         }
-        val targetUser = resolveTargetUser(request)
-        val agentName =
-            findDeployedAgent(
-                agentName = request.agentName,
+        val (targetUser, agent) =
+            checkCanStart(
+                callerUserId = request.callerUserId,
                 namespaceId = request.callerNamespaceId,
-                userId = targetUser.id,
-            )?.name ?: refuse(
-                CaseStarterRefusal.AGENT_NOT_AVAILABLE,
-                "Agent '${request.agentName}' is not available to the target user in this namespace.",
+                targetUserId = request.targetUserId,
+                agentName = request.agentName,
             )
+        val agentName = agent.name
 
         // Context resolution can block in a plugin. Keep interruption away from case writes and compensation.
         val sessionContext = runInterruptible(Dispatchers.IO) {
@@ -160,17 +158,50 @@ class CaseStarterService(
     private fun findParent(case: Case): Case? =
         case.parentCaseId?.let { parentId -> caseService.findById(parentId, withRemoved = true) }
 
-    private fun resolveTargetUser(request: CaseStarterRequest): User {
+    /**
+     * The decision rules of a start, and nothing else: reads, never writes, and never calls the user context
+     * provider. [start] applies them, and so does anything that must predict a start without making it, so the two
+     * cannot drift.
+     *
+     * 1. **Target user.** [targetUserId] null, or [callerUserId] itself: the caller. Any other user requires the
+     *    caller to be an ADMIN of the namespace (Namespace WRITE), and the target to exist and read the namespace.
+     * 2. **Agent access.** [agentName] must be deployed to the target user in the namespace.
+     *
+     * The start depth rule is not part of it: it needs the calling case, which only [start] has.
+     *
+     * @throws CaseStarterRefusedException when a rule refuses the start.
+     */
+    fun checkCanStart(
+        callerUserId: UUID,
+        namespaceId: UUID,
+        targetUserId: UUID?,
+        agentName: String,
+    ): StartDecision {
+        val targetUser = resolveTargetUser(callerUserId = callerUserId, namespaceId = namespaceId, targetUserId = targetUserId)
+        val agent =
+            findDeployedAgent(agentName = agentName, namespaceId = namespaceId, userId = targetUser.id)
+                ?: refuse(
+                    CaseStarterRefusal.AGENT_NOT_AVAILABLE,
+                    "Agent '$agentName' is not available to the target user in this namespace.",
+                )
+        return StartDecision(targetUser = targetUser, agent = agent)
+    }
+
+    private fun resolveTargetUser(
+        callerUserId: UUID,
+        namespaceId: UUID,
+        targetUserId: UUID?,
+    ): User {
         // Null when the case runs for the caller: no userId, or the caller's own.
-        val otherUserId = request.targetUserId?.takeIf { it != request.callerUserId }
+        val otherUserId = targetUserId?.takeIf { it != callerUserId }
         return when {
-            otherUserId == null -> resolveCaller(request.callerUserId)
-            !hasNamespacePermission(request.callerUserId, request.callerNamespaceId, Action.WRITE) ->
+            otherUserId == null -> resolveCaller(callerUserId)
+            !hasNamespacePermission(callerUserId, namespaceId, Action.WRITE) ->
                 refuse(
                     CaseStarterRefusal.FORBIDDEN,
                     "Only an administrator of the namespace can start a case for another user.",
                 )
-            else -> resolveOtherUser(userId = otherUserId, namespaceId = request.callerNamespaceId)
+            else -> resolveOtherUser(userId = otherUserId, namespaceId = namespaceId)
         }
     }
 

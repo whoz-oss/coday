@@ -44,4 +44,10 @@ interface ScheduledPromptApi : EntityCrudApi<ScheduledPromptDto> {
     fun disable(id: UUID): ScheduledPromptDto
 
     fun generate(request: ScheduledPromptGenerationRequest): ScheduledPromptGenerationResult
+
+    /**
+     * POST /api/scheduled-prompts/run-test — simulate a scheduled prompt that drives a LOOP agent, from what an unsaved
+     * form holds. Nothing is started and nothing is saved but one case holding the result.
+     */
+    fun runTest(request: ScheduledPromptTestRunRequest): ScheduledPromptTestRunResult
 }

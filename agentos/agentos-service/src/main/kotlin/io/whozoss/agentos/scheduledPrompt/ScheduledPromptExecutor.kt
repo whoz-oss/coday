@@ -1,9 +1,7 @@
 package io.whozoss.agentos.scheduledPrompt
 
-import com.fasterxml.jackson.core.type.TypeReference
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.agentos.agentConfig.AgentConfig
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.caseFlow.Case
@@ -353,8 +351,7 @@ class ScheduledPromptExecutor(
         // Before the Run moves on: the exception rolls the UserRuns back and SchedulerScanner.claim marks the Run FAILED.
         // The risk is the agent, not the payload: N users means N UserRuns, so N loop runs.
         check(agentConfig.resolvedExecutionMode != ExecutionMode.LOOP || count <= 1) {
-            "The loop agent reaches $count users, so the loop would run $count times. " +
-                "Deploy the loop agent to a single user."
+            loopAgentReachesSeveralUsersMessage(count)
         }
 
         val finalStatus = if (count > 0) RunStatus.RUNNING else RunStatus.DONE
@@ -768,15 +765,9 @@ class ScheduledPromptExecutor(
     private fun flowConfigurationFor(
         stored: JsonNode,
         prompt: String,
-    ): Map<String, Any?> {
-        val copy = stored.deepCopy<JsonNode>() as? ObjectNode ?: error("flowConfiguration must be a JSON object")
-        (copy.get("act") as? ObjectNode ?: copy.putObject("act")).put("prompt", prompt)
-        return objectMapper.convertValue(copy, MAP_TYPE)
-    }
+    ): Map<String, Any?> = objectMapper.flowConfigurationWithPrompt(stored, prompt)
 
     companion object : KLogging() {
-        private val MAP_TYPE = object : TypeReference<Map<String, Any?>>() {}
-
         /**
          * Adds [flowConfiguration] under [SessionContextKeys.FLOW_CONFIGURATION], the scheduler's value winning over
          * any provider key. Returns the context untouched when there is none.
