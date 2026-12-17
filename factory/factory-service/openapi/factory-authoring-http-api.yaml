@@ -279,6 +279,13 @@ components:
               description: >-
                 Agent steps only. Alias or API model name of the AgentOS model the step case runs on. Omitted means
                 the agent default. Validated by AgentOS when the step case is created; an unknown name fails the step.
+            delegation:
+              type: boolean
+              default: false
+              description: >-
+                Agent steps only. Whether the agent of the step case may delegate to its sub-agents. Omitted or false
+                means no delegation: Factory follows the events of the step case only, so work done in a delegated
+                sub-case is not observed by Factory.
         decision:
           type: object
           additionalProperties: false

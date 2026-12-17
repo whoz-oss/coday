@@ -103,16 +103,23 @@ object WorkflowStatuses {
  *
  * [model] is an optional AgentOS model override, meaningful on `agent` steps only. It is serialized only when
  * declared, so a definition without it keeps its historical canonical hash.
+ *
+ * [delegation] says whether the agent of the step case may delegate to its sub-agents, meaningful on `agent` steps
+ * only. It defaults to `false` (Factory follows the events of its own cases only, a delegated sub-case would be out
+ * of its sight) and is serialized only when `true`, so `false` and absent are the same definition with the same
+ * canonical hash.
  */
 data class WorkflowStepResponsibility(
     val kind: ResponsibilityKind,
     val name: String? = null,
     val model: String? = null,
+    val delegation: Boolean = false,
 ) {
     fun toJson(): Map<String, Any?> = buildMap {
         put("kind", kind.wire)
         if (name != null) put("name", name)
         if (model != null) put("model", model)
+        if (delegation) put("delegation", true)
     }
 
     companion object {
@@ -122,6 +129,7 @@ data class WorkflowStepResponsibility(
                 ResponsibilityKind.fromWire(it["kind"] as? String) ?: ResponsibilityKind.AGENT,
                 it["name"] as? String,
                 it["model"] as? String,
+                it["delegation"] == true,
             )
         }
     }
