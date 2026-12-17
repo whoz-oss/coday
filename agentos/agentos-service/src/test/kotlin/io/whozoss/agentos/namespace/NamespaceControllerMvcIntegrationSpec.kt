@@ -282,6 +282,43 @@ class NamespaceControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // PUT / DELETE /api/namespaces/{id}/star — single favorite namespace
+        // -------------------------------------------------------------------------
+
+        "PUT /api/namespaces/{id}/star makes the namespace the only favorite, replacing the previous one" {
+            val first = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "fav-first-${UUID.randomUUID()}"),
+            )
+            val second = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "fav-second-${UUID.randomUUID()}"),
+            )
+
+            mockMvc.perform(put("/api/namespaces/${first.id}/star")).andExpect(status().isOk)
+            mockMvc.perform(put("/api/namespaces/${second.id}/star")).andExpect(status().isOk)
+
+            mockMvc.perform(get("/api/namespaces"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$[?(@.favorite == true)].id", org.hamcrest.Matchers.contains(second.id.toString())))
+        }
+
+        "PUT /api/namespaces/{id}/star on an unknown namespace returns 404" {
+            mockMvc.perform(put("/api/namespaces/${UUID.randomUUID()}/star"))
+                .andExpect(status().isNotFound)
+        }
+
+        "DELETE /api/namespaces/{id}/star returns 409: a favorite is replaced, never cleared" {
+            val created = namespaceService.create(
+                Namespace(metadata = EntityMetadata(id = UUID.randomUUID()), name = "fav-clear-${UUID.randomUUID()}"),
+            )
+            mockMvc.perform(put("/api/namespaces/${created.id}/star")).andExpect(status().isOk)
+
+            mockMvc.perform(delete("/api/namespaces/${created.id}/star")).andExpect(status().isConflict)
+
+            mockMvc.perform(get("/api/namespaces"))
+                .andExpect(jsonPath("$[?(@.favorite == true)].id", org.hamcrest.Matchers.contains(created.id.toString())))
+        }
+
+        // -------------------------------------------------------------------------
         // POST /api/namespaces/by-external-ids — bulk lookup by external ids
         // -------------------------------------------------------------------------
 

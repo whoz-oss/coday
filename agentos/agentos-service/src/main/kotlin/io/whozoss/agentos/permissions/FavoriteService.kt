@@ -13,21 +13,42 @@ package io.whozoss.agentos.permissions
 interface FavoriteService {
 
     /**
-     * Sets or clears the favorite flag for the entity on behalf of the user.
+     * Sets or clears the favorite flag of a case on behalf of the user.
      *
      * Requires the user to hold a direct `[:ADMIN]` or `[:MEMBER]` relation on the
-     * entity for a case — favoriting is not allowed via transitive (namespace-level) access only.
-     * A namespace only needs to exist: its caller is authorized by `@PreAuthorize` (READ), which also
-     * covers a super-admin who holds no direct edge.
+     * case — favoriting is not allowed via transitive (namespace-level) access only.
+     * Namespaces are not handled here: their favorite is single, see [replaceFavorite].
      *
-     * @return for a case, true if the user has a direct `[:ADMIN]` or `[:MEMBER]` edge on the entity
+     * @return true if the user has a direct `[:ADMIN]` or `[:MEMBER]` edge on the case
      *   (the favorite flag was set or cleared as requested); false if they have no direct
-     *   permission edge (no-op). For a namespace, true if the user and the active namespace exist,
-     *   false otherwise (no-op). Callers may reject the request on false.
-     *   Note: for `favorite=false`, returns true even when the entity was not previously
-     *   favorited — the guard only checks for the permission edge (or the nodes).
+     *   permission edge (no-op) or if [entityType] is not a case. Callers may reject the request on false.
+     *   Note: for `favorite=false`, returns true even when the case was not previously
+     *   favorited — the guard only checks for the permission edge.
      */
     fun setFavorite(userId: String, entityType: EntityType, entityId: String, favorite: Boolean): Boolean
+
+    /**
+     * Makes the namespace the user's only favorite one (the default namespace when accessing Coday): the previous
+     * favorite loses its flag in the same atomic write, serialized per user. Idempotent. Only
+     * [EntityType.NAMESPACE] is supported. The caller is authorized by `@PreAuthorize` (READ), which also covers a
+     * super-admin who holds no direct edge.
+     *
+     * @return true if the user and the active namespace exist, false otherwise (nothing written).
+     */
+    fun replaceFavorite(userId: String, entityType: EntityType, entityId: String): Boolean
+
+    /**
+     * The same write as [replaceFavorite], applied only when the user's stored favorite ids are exactly
+     * [expectedIds] (compare-and-set), so that a concurrent explicit choice always wins over a lazy repair.
+     *
+     * @return true if the favorite was written, false if nothing was written.
+     */
+    fun replaceFavoriteIfUnchanged(
+        userId: String,
+        entityType: EntityType,
+        entityId: String,
+        expectedIds: Set<String>,
+    ): Boolean
 
     /**
      * Returns the caller's direct permission relation and favorite flag for every entity
