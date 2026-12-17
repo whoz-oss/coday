@@ -17,7 +17,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * checked before and, for a failure, names the failing file.
  *
  * The business logic ([check]) is blocking and returns a [KtlintToolResult]; [executeBlocking] maps it to a
- * [ToolExecutionResult] (`KTLINT_FAILURE` / `KTLINT_ERROR` error types). Running it interruptibly on the IO
+ * [ToolExecutionResult] (success, or the `KTLINT_ERROR` error type). Running it interruptibly on the IO
  * dispatcher, so that cancelling the case releases the caller and the worker, is the job of [BlockingTool].
  */
 class KtlintCheckTool internal constructor(
@@ -44,7 +44,8 @@ Works on files only, never on a directory or a whole project: pass the .kt / .kt
 'timeoutSeconds' is mandatory (1 to ${ToolTimeout.MAX_SECONDS}): the check stops when it is exceeded.
 Returns one line per violation: file:line:column message (rule-id), flagged [auto-correctable] when ktlint_format can fix it.
 At most $MAX_REPORTED_VIOLATIONS violations are listed, the rest is counted: fix them, then check again.
-A run that finds violations is answered as a KTLINT_FAILURE whose text is the report; KTLINT_ERROR means the check itself could not run."""
+A run that finds violations is a success whose text is the report: violations are the answer, not a failure of the tool.
+KTLINT_ERROR means the check itself could not run or stopped early (invalid input, timeout, failure)."""
 
     override val version: String = "1.0.0"
 
@@ -72,8 +73,8 @@ A run that finds violations is answered as a KTLINT_FAILURE whose text is the re
     /**
      * Reports the violations of [files], one line each, or that there is none.
      *
-     * @return [KtlintToolResult.Success] when no file has a violation, [KtlintToolResult.Failure] with the report
-     * when some have, [KtlintToolResult.Error] when the check could not run (invalid timeout or files, timeout, failure).
+     * @return [KtlintToolResult.Success] with the report, whether or not some files have violations,
+     * [KtlintToolResult.Error] when the check could not run (invalid timeout or files, timeout, failure).
      */
     fun check(
         files: List<String>,
@@ -92,7 +93,7 @@ A run that finds violations is answered as a KTLINT_FAILURE whose text is the re
                     }
 
                     else -> {
-                        KtlintToolResult.Failure(
+                        KtlintToolResult.Success(
                             text = "Checked $fileCount file(s): ${found.size} violation(s)\n${found.describeCapped()}",
                         )
                     }

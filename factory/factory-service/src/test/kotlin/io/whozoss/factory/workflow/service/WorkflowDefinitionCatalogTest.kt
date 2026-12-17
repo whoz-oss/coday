@@ -169,6 +169,61 @@ class WorkflowDefinitionCatalogTest {
     }
 
     @Test
+    fun `an archived registry copy with a differing file lists the file alone as not launchable`() {
+        val registered = recordOf(definitionJson(title = "Registry"), WorkflowDefinitionStatuses.DEPRECATED)
+        val fileRecord = recordOf(definitionJson(title = "Repo"))
+        registry += registered
+        file(dirA, definitionJson(title = "Repo"))
+
+        val item = items(catalog.list(org, nsA, "user", false)).single()
+        assertThat(item).containsEntry("sources", listOf("REPO")).containsEntry("conflict", true)
+            .containsEntry("status", "ACTIVE")
+            .containsEntry("definitionHash", fileRecord.definitionHash)
+            .containsEntry("registryDefinitionHash", registered.definitionHash)
+            .containsEntry("repoPath", "factory/workflows/wf-x/1.0.0.json")
+            .containsEntry("namespaceIds", listOf(nsA))
+            .containsEntry("launchable", false)
+            .containsEntry("blockedReason", "WORKFLOW_DEFINITION_VERSION_ARCHIVED")
+
+        val both = items(catalog.list(org, nsA, "user", true))
+        assertThat(both).hasSize(2)
+        val registryRow = both.single { "REGISTRY" in (it["sources"] as List<*>) }
+        assertThat(registryRow).containsEntry("sources", listOf("REGISTRY")).containsEntry("status", "DEPRECATED")
+            .containsEntry("conflict", true).containsEntry("repoDefinitionHash", fileRecord.definitionHash)
+            .containsEntry("repoPath", null).containsEntry("launchable", false)
+            .containsEntry("blockedReason", "WORKFLOW_DEFINITION_DEPRECATED")
+
+        // unpinned and pinned to the file: refused, and the message says the registry copy is archived
+        for ((version, hash) in listOf<Pair<String?, String?>>(null to null, "1.0.0" to fileRecord.definitionHash)) {
+            assertThatThrownBy { catalog.prepareLaunch(scope, nsA, "user", "w1", "wf-x", version, hash) }
+                .isInstanceOfSatisfying(FactoryException::class.java) {
+                    assertThat(it.errorCode).isEqualTo("WORKFLOW_DEFINITION_CONFLICT")
+                    assertThat(it.message).contains("archived").contains("new version")
+                }
+        }
+        // pinned to the archived registry copy: left to the start, which refuses it as deprecated
+        assertThat(catalog.prepareLaunch(scope, nsA, "user", "w1", "wf-x", "1.0.0", registered.definitionHash)).isNull()
+        verify(exactly = 0) { creator.createIfAbsent(any(), any()) }
+    }
+
+    @Test
+    fun `the global view lists the file of an archived registry copy with the registry hash and the archived reason`() {
+        val registered = recordOf(definitionJson(title = "Registry"), WorkflowDefinitionStatuses.DEPRECATED)
+        val fileRecord = recordOf(definitionJson(title = "Repo"))
+        registry += registered
+        file(dirA, definitionJson(title = "Repo"))
+
+        val item = items(catalog.list(org, null, "user", false)).single()
+
+        assertThat(item).containsEntry("sources", listOf("REPO")).containsEntry("conflict", true)
+            .containsEntry("definitionHash", fileRecord.definitionHash)
+            .containsEntry("registryDefinitionHash", registered.definitionHash)
+            .containsEntry("launchable", false)
+            .containsEntry("blockedReason", "WORKFLOW_DEFINITION_VERSION_ARCHIVED")
+        verify(exactly = 0) { creator.createIfAbsent(any(), any()) }
+    }
+
+    @Test
     fun `an archived registry version is never reactivated by an identical file`() {
         registry += recordOf(definitionJson(), WorkflowDefinitionStatuses.DEPRECATED)
         file(dirA, definitionJson())

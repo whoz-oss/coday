@@ -32,13 +32,14 @@ class KtlintFormatToolUnitSpec :
             }
         }
 
-        "format lists the violations that cannot be autocorrected as a Failure" {
+        "format lists the violations that cannot be autocorrected and is still a Success" {
             withProject { projectDir ->
                 val file = projectDir.writeFile(relativePath = "Sample.kt", content = WILDCARD_IMPORT_SOURCE)
                 val tool = KtlintFormatTool(projectRoot = projectDir)
 
-                val report = tool.format(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText()
+                val report = tool.format(files = listOf("Sample.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText()
 
+                report shouldContain "1 remaining"
                 report shouldContain "no-wildcard-imports"
                 report shouldContain "0 file(s) modified"
                 Files.readString(file) shouldBe WILDCARD_IMPORT_SOURCE
@@ -101,7 +102,7 @@ class KtlintFormatToolUnitSpec :
                 val total = MAX_REPORTED_VIOLATIONS + 50
                 val tool = KtlintFormatTool(bounded = isolatedRun(projectRoot = projectDir, runner = ManyViolationsRunner(perFile = total)))
 
-                val report = tool.format(files = listOf("Generated.kt"), timeoutSeconds = TIMEOUT_SECONDS).failureText()
+                val report = tool.format(files = listOf("Generated.kt"), timeoutSeconds = TIMEOUT_SECONDS).successText()
 
                 report shouldContain "$total remaining"
                 report shouldContain "Generated.kt:$MAX_REPORTED_VIOLATIONS:1 violation"
@@ -290,15 +291,16 @@ class KtlintFormatToolUnitSpec :
             }
         }
 
-        "execute answers a KTLINT_FAILURE with the report when violations remain" {
+        "execute answers a success with the report when violations remain" {
             withProject { projectDir ->
                 projectDir.writeFile(relativePath = "Sample.kt", content = WILDCARD_IMPORT_SOURCE)
                 val tool = KtlintFormatTool(projectRoot = projectDir)
 
                 val result = tool.executeWithJson("""{"files":["Sample.kt"],"timeoutSeconds":60}""", ctx)
 
-                result.success shouldBe false
-                result.errorType shouldBe "KTLINT_FAILURE"
+                result.success shouldBe true
+                result.errorType shouldBe null
+                result.output shouldContain "1 remaining"
                 result.output shouldContain "no-wildcard-imports"
             }
         }

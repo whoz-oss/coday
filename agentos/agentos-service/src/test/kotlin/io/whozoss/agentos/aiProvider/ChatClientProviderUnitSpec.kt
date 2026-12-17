@@ -152,7 +152,7 @@ class ChatClientProviderUnitSpec :
             val chatModel = mockk<ChatModel>(relaxed = true)
 
             every {
-                chatModelFactory.createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                chatModelFactory.createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
             } returns chatModel
 
             chatClientProvider.getChatClient(m, p, promptCacheTtl = PromptCacheTtl.EXTENDED).shouldNotBeNull()
@@ -167,6 +167,49 @@ class ChatClientProviderUnitSpec :
                     headers = any(),
                     reasoningEffort = null,
                     promptCacheTtl = PromptCacheTtl.EXTENDED,
+                )
+            }
+        }
+
+        // The case id is a constant of the chat model: it reaches the factory, which only uses it for Requesty.
+        "getChatClient forwards the case id to ChatModelFactory" {
+            val m = model(apiName = "anthropic/claude-sonnet-4-5", temperature = null)
+            val p = provider(apiType = AiApiType.OpenAI, baseUrl = "https://router.eu.requesty.ai")
+            every {
+                chatModelFactory.createChatModel(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } returns mockk<ChatModel>(relaxed = true)
+
+            chatClientProvider.getChatClient(m, p, caseId = "case-42", promptCacheTtl = PromptCacheTtl.STANDARD).shouldNotBeNull()
+            chatClientProvider.getChatClient(m, p, promptCacheTtl = PromptCacheTtl.STANDARD).shouldNotBeNull()
+
+            verify(exactly = 1) {
+                chatModelFactory.createChatModel(
+                    apiType = any(),
+                    baseUrl = any(),
+                    apiKey = any(),
+                    modelName = any(),
+                    temperature = any(),
+                    maxCompletionTokens = any(),
+                    headers = any(),
+                    reasoningEffort = any(),
+                    promptCacheTtl = any(),
+                    providerCost = any(),
+                    caseId = "case-42",
+                )
+            }
+            verify(exactly = 1) {
+                chatModelFactory.createChatModel(
+                    apiType = any(),
+                    baseUrl = any(),
+                    apiKey = any(),
+                    modelName = any(),
+                    temperature = any(),
+                    maxCompletionTokens = any(),
+                    headers = any(),
+                    reasoningEffort = any(),
+                    promptCacheTtl = any(),
+                    providerCost = any(),
+                    caseId = null,
                 )
             }
         }
@@ -207,6 +250,7 @@ class ChatClientProviderUnitSpec :
                 mockk<ChatModelFactory> {
                     every {
                         createChatModel(
+                            any(),
                             any(),
                             any(),
                             any(),
@@ -263,6 +307,7 @@ class ChatClientProviderUnitSpec :
                 mockk<ChatModelFactory> {
                     every {
                         createChatModel(
+                            any(),
                             any(),
                             any(),
                             any(),

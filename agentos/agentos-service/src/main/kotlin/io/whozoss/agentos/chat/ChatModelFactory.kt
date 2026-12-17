@@ -56,7 +56,8 @@ data class AnthropicProperties(
  * (see [ChatClientProvider]). So no tool calling manager is given to the OpenAI and Anthropic builders (the setter is
  * deprecated for removal), and Gemini and Ollama, whose constructors require one, get [DEFINITIONS_ONLY].
  *
- * [requestyPromptCache] tells which models get the explicit prompt cache markers through Requesty.
+ * [requestyPromptCache] tells which models get the explicit prompt cache markers through Requesty; every model
+ * reached through Requesty also gets the case id, the tool tags and `extra.TOOL` metadata of [RequestyMetadata].
  * [isRequestyBaseUrl] tells whether a base URL is the Requesty router. Spring always uses the public constructor,
  * which matches on the host ([RequestyPromptCache.isRequesty]); the internal one lets the wire tests stand a
  * loopback stub in for Requesty.
@@ -101,6 +102,8 @@ class ChatModelFactory internal constructor(
         promptCacheTtl: PromptCacheTtl = PromptCacheTtl.STANDARD,
         /** Receives the cost reported in OpenAI-compatible responses (e.g. Requesty `usage.cost`). */
         providerCost: ProviderReportedCost? = null,
+        /** Id of the case of the requests; only Requesty requests carry it (as metadata). */
+        caseId: String? = null,
     ): ChatModel {
         val resolvedApiKey = apiKey ?: ""
         return when (apiType) {
@@ -114,6 +117,7 @@ class ChatModelFactory internal constructor(
                     reasoningEffort = reasoningEffort,
                     promptCacheTtl = promptCacheTtl,
                     providerCost = providerCost,
+                    caseId = caseId,
                 )
             }
 
@@ -169,10 +173,12 @@ class ChatModelFactory internal constructor(
         reasoningEffort: ReasoningEffort?,
         promptCacheTtl: PromptCacheTtl,
         providerCost: ProviderReportedCost? = null,
+        caseId: String? = null,
     ): ChatModel {
         // Spring AI 2 talks to the provider through the OpenAI SDK over OkHttp: the hooks are OkHttp interceptors,
         // added only when needed, so that otherwise the client is exactly the one Spring AI builds.
-        val requestySteps = requestyBodySteps(baseUrl = baseUrl, model = model, promptCacheTtl = promptCacheTtl)
+        val requestySteps =
+            requestyBodySteps(baseUrl = baseUrl, model = model, promptCacheTtl = promptCacheTtl, caseId = caseId)
         val httpCustomizers =
             buildList {
                 if (requestySteps.isNotEmpty()) {
@@ -222,14 +228,17 @@ class ChatModelFactory internal constructor(
     }
 
     /**
-     * The edits of the request body for [baseUrl] and [model]: none outside Requesty; through Requesty the tool tags
-     * always, then the explicit cache markers when the model matches [RequestyPromptCacheProperties.modelPattern].
-     * The cache step runs first, so the tags are merged into the `requesty` object it prepared.
+     * The edits of the request body for [baseUrl], [model] and [caseId]: none outside Requesty; through Requesty the
+     * request metadata always ([RequestyMetadata]: the case id and the tools just called, as `extra.TOOL` and as tags,
+     * which the Requesty dashboard groups and filters by), preceded by the explicit cache markers when the model matches
+     * [RequestyPromptCacheProperties.modelPattern]. The cache step runs first, so the metadata is merged into the
+     * `requesty` object it prepared.
      */
     private fun requestyBodySteps(
         baseUrl: String,
         model: String,
         promptCacheTtl: PromptCacheTtl,
+        caseId: String?,
     ): List<RequestyBodyStep> =
         when {
             !isRequestyBaseUrl(baseUrl) -> {
@@ -237,11 +246,11 @@ class ChatModelFactory internal constructor(
             }
 
             requestyPromptCache.matchesModel(model) -> {
-                listOf(RequestyPromptCache.step(ttl = promptCacheTtl), RequestyToolTags)
+                listOf(RequestyPromptCache.step(ttl = promptCacheTtl), RequestyMetadata.step(caseId = caseId))
             }
 
             else -> {
-                listOf(RequestyToolTags)
+                listOf(RequestyMetadata.step(caseId = caseId))
             }
         }
 

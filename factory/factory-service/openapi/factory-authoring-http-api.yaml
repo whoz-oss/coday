@@ -30,7 +30,7 @@ paths:
           schema: { type: string, format: uuid }
           description: Destination namespace. A malformed value is rejected with 400 INVALID_NAMESPACE_ID.
       responses:
-        '200': { description: 'data.items contains identities, canonical hashes, status (ACTIVE or DEPRECATED), sources (REGISTRY and/or REPO), repoPath (relative to the config directory), namespaceIds, conflict, repoDefinitionHash, launchable and blockedReason. data.diagnostics lists unusable repository files (namespaceId, path, code, message), never with absolute paths.' }
+        '200': { description: 'data.items contains identities, canonical hashes, status (ACTIVE or DEPRECATED), sources (REGISTRY and/or REPO), repoPath (relative to the config directory), namespaceIds, conflict, repoDefinitionHash, registryDefinitionHash (on a repository-only row: the hash of the differing registry copy of the same type and version, active or archived; otherwise null), launchable and blockedReason (WORKFLOW_DEFINITION_DEPRECATED, WORKFLOW_DEFINITION_VERSION_ARCHIVED for a repository file whose registry copy is archived with different content, WORKFLOW_DEFINITION_CONFLICT, WORKSTREAM_BOUNDARY_VIOLATION, or null). data.diagnostics lists unusable repository files (namespaceId, path, code, message), never with absolute paths.' }
         '401': { description: Operator authentication required. }
     post:
       operationId: register_definition
@@ -134,8 +134,9 @@ components:
         FAIL return requires a finalized accepted agent FAIL or a human Reject (a `human` step declaring `fail.return`
         sends the work back to the target with the reviewer comment), never runtime failure, code refusal, timeout,
         NEEDS_RESEARCH. The only code step allowed to declare it is responsibility.name
-        "github-pr-checks", and only a real red CI verdict of its current execution triggers it (a poll timeout,
-        a missing token, a draft PR or any other refusal blocks instead). Polls never consume maxCycles. Target is self or ancestor; replay invalidates target and all descendants.
+        "github-pr-checks", and only a real red CI verdict or a confirmed merge conflict of its current execution triggers it
+        (a poll timeout, a missing token, a draft PR or any other refusal blocks instead; a missing required approval or a
+        mergeability GitHub is still computing is a poll, never a return). Polls never consume maxCycles. Target is self or ancestor; replay invalidates target and all descendants.
         NEEDS_RESEARCH is routed by the optional needsResearch entry: return is valid on agent steps only (code and human
         steps never produce NEEDS_RESEARCH) and is triggered by a finalized accepted NEEDS_RESEARCH result of the current
         execution; it shares the replay ledger, correction context and region budget (maxCycles) with FAIL return. Omitting

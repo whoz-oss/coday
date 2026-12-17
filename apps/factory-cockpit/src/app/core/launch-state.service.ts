@@ -11,7 +11,7 @@ import {
   generateCorrelationId,
 } from './factory-api.service'
 import { extractWorkflowDefinitions } from './workflow-definitions-state.service'
-import { groupLaunchWorkflows } from './launch-definitions'
+import { compareSemver, groupLaunchWorkflows } from './launch-definitions'
 
 /** Page-scoped state and coordination for launching a Factory run. */
 @Injectable()
@@ -21,6 +21,8 @@ export class LaunchStateService {
   readonly definitions = signal<WorkflowDefinition[]>([])
   /** Launchable workflows by name, each with its versions newest first (semantic order). */
   readonly workflows = computed(() => groupLaunchWorkflows(this.definitions()))
+  /** Versions the catalog lists but that cannot be launched (e.g. a registry/repository conflict), by name then version. */
+  readonly blocked = signal<WorkflowDefinition[]>([])
   readonly namespaces = signal<NamespaceOption[]>([])
   /** Loading of the workstream options. */
   readonly loading = signal(false)
@@ -61,8 +63,23 @@ export class LaunchStateService {
     this.api.getWorkflowDefinitions(namespaceId ?? undefined).subscribe({
       next: (payload) => {
         if (request !== this.definitionsRequest) return
+        const listed = extractWorkflowDefinitions(payload)
+        this.blocked.set(
+          listed
+            .filter(
+              (definition) =>
+                !!definition.workflowType &&
+                !!definition.version &&
+                definition.status !== 'DEPRECATED' &&
+                definition.launchable === false
+            )
+            .sort(
+              (left, right) =>
+                left.workflowType!.localeCompare(right.workflowType!) || compareSemver(left.version, right.version)
+            )
+        )
         this.definitions.set(
-          extractWorkflowDefinitions(payload).filter(
+          listed.filter(
             (definition) =>
               !!definition.workflowType &&
               !!definition.version &&
@@ -76,6 +93,7 @@ export class LaunchStateService {
       error: (error: FactoryApiError) => {
         if (request !== this.definitionsRequest) return
         this.definitions.set([])
+        this.blocked.set([])
         this.definitionsError.set(error)
         this.definitionsLoading.set(false)
       },
@@ -86,6 +104,7 @@ export class LaunchStateService {
   clearDefinitions(): void {
     this.definitionsRequest++
     this.definitions.set([])
+    this.blocked.set([])
     this.definitionsError.set(null)
     this.definitionsLoading.set(false)
   }
