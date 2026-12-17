@@ -53,6 +53,7 @@ class ScheduledPromptServiceImpl(
     // -------------------------------------------------------------------------
 
     override fun create(entity: ScheduledPrompt): ScheduledPrompt {
+        validateTargetUsers(entity)
         val agentConfig = agentConfigService.findById(entity.agentConfigId)
             ?: throw ResourceNotFoundException("AgentConfig not found: ${entity.agentConfigId}")
         if (agentConfig.isFilesystemOnly) {
@@ -81,6 +82,7 @@ class ScheduledPromptServiceImpl(
     }
 
     override fun update(entity: ScheduledPrompt): ScheduledPrompt {
+        validateTargetUsers(entity)
         promptService.findById(entity.promptTemplateId)
             ?: throw ResourceNotFoundException("Prompt not found: ${entity.promptTemplateId}")
 
@@ -240,6 +242,13 @@ class ScheduledPromptServiceImpl(
             scheduledPrompt.userId == null -> 2
             else -> 3
         }
+
+    /** A user selection only makes sense in a namespace, where the members are: refuse it elsewhere. */
+    private fun validateTargetUsers(entity: ScheduledPrompt) {
+        if (entity.namespaceId == null && entity.targetUserIds.isNotEmpty()) {
+            throw UnprocessableEntityException("targetUserIds is only allowed on a namespace scheduled prompt")
+        }
+    }
 
     private fun validateAgentConfigScope(entity: ScheduledPrompt, agentConfig: AgentConfig) {
         val validScope = agentConfig.namespaceId == null || agentConfig.namespaceId == entity.namespaceId

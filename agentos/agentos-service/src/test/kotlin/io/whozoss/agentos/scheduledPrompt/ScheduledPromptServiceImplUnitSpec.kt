@@ -98,6 +98,7 @@ class ScheduledPromptServiceImplUnitSpec : StringSpec() {
         planning: Planning = planning(),
         agentId: UUID = agentConfigId,
         pId: UUID = promptId,
+        targetUserIds: List<UUID> = emptyList(),
     ) = ScheduledPrompt(
         metadata = EntityMetadata(id = UUID.randomUUID()),
         namespaceId = nsId,
@@ -109,6 +110,7 @@ class ScheduledPromptServiceImplUnitSpec : StringSpec() {
         recurrence = recurrence,
         planning = planning,
         enabled = enabled,
+        targetUserIds = targetUserIds,
         // nextRunAt sentinel — overwritten by the service on create/update
         nextRunAt = Instant.EPOCH,
     )
@@ -167,6 +169,43 @@ class ScheduledPromptServiceImplUnitSpec : StringSpec() {
             val svc = newService()
             svc.create(sp(name = "Daily Digest"))
             svc.create(sp(name = "Weekly Report")).name shouldBe "Weekly Report"
+        }
+
+        // -------------------------------------------------------------------------
+        // targetUserIds (#2227): namespace scope only
+        // -------------------------------------------------------------------------
+
+        "create saves a namespace scheduled prompt with a selection of users" {
+            val targets = listOf(UUID.randomUUID(), UUID.randomUUID())
+            newService().create(sp(targetUserIds = targets)).targetUserIds shouldBe targets
+        }
+
+        "create refuses a selection of users on a platform scheduled prompt" {
+            every { agentConfigService.findById(agentConfigId) } returns defaultAgent(nsId = null)
+            shouldThrow<UnprocessableEntityException> {
+                newService().create(sp(nsId = null, targetUserIds = listOf(UUID.randomUUID())))
+            }.message.orEmpty() shouldContain "targetUserIds"
+        }
+
+        "create accepts a platform scheduled prompt without a selection" {
+            every { agentConfigService.findById(agentConfigId) } returns defaultAgent(nsId = null)
+            newService().create(sp(nsId = null)).targetUserIds shouldBe emptyList()
+        }
+
+        "update replaces the selection of a namespace scheduled prompt" {
+            val svc = newService()
+            val created = svc.create(sp(targetUserIds = listOf(UUID.randomUUID())))
+            val newTargets = listOf(UUID.randomUUID())
+            svc.update(created.copy(targetUserIds = newTargets)).targetUserIds shouldBe newTargets
+        }
+
+        "update refuses a selection of users on a platform scheduled prompt" {
+            every { agentConfigService.findById(agentConfigId) } returns defaultAgent(nsId = null)
+            val svc = newService()
+            val created = svc.create(sp(nsId = null))
+            shouldThrow<UnprocessableEntityException> {
+                svc.update(created.copy(targetUserIds = listOf(UUID.randomUUID())))
+            }
         }
 
         // -------------------------------------------------------------------------
