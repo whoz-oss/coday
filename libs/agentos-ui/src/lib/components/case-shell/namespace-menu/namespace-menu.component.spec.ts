@@ -47,7 +47,7 @@ describe('NamespaceMenuComponent', () => {
   const moreButton = (el: HTMLElement): HTMLButtonElement | null =>
     el.querySelector<HTMLButtonElement>('.namespace-menu__more')
 
-  /** Six namespaces (one over the threshold): Me (personal), Alpha (starred), Bravo, Charlie, Delta, Echo. */
+  /** Six namespaces (one over the threshold): Me (personal), Alpha (favorite), Bravo, Charlie, Delta, Echo. */
   const six = (): NamespaceListItem[] => [
     ns('e', 'Echo'),
     ns('me', 'Me', { personal: true }),
@@ -57,23 +57,29 @@ describe('NamespaceMenuComponent', () => {
     ns('b', 'Bravo'),
   ]
 
+  /** The star button of the row of a namespace, found by the name of the row. */
+  const starOf = (el: HTMLElement, name: string): HTMLButtonElement =>
+    Array.from(el.querySelectorAll<HTMLElement>('.namespace-menu__row'))
+      .find((row) => row.querySelector('.namespace-menu__item-name')?.textContent?.trim() === name)!
+      .querySelector<HTMLButtonElement>('.namespace-menu__star')!
+
   beforeEach(() => localStorage.removeItem(NAMESPACE_SHOW_ALL_STORAGE_KEY))
   afterEach(() => {
     localStorage.removeItem(NAMESPACE_SHOW_ALL_STORAGE_KEY)
     TestBed.resetTestingModule()
   })
 
-  it('lists every namespace up to the threshold: personal, starred, others, a separator between the groups', () => {
+  it('lists every namespace up to the threshold: favorite, personal, others, a separator between the groups', () => {
     const el = render([
       ns('b', 'Bravo', { favorite: true }),
       ns('x', 'Other'),
       ns('me', 'Me', { personal: true }),
-      ns('a', 'Alpha', { favorite: true }),
+      ns('a', 'Alpha'),
     ])
 
-    expect(itemNames(el)).toEqual(['Me', 'Alpha', 'Bravo', 'Other'])
+    expect(itemNames(el)).toEqual(['Bravo', 'Me', 'Alpha', 'Other'])
     expect(el.querySelectorAll('[role=separator]')).toHaveLength(2)
-    // the first separator sits right after the first row (the personal namespace)
+    // the first separator sits right after the first row (the favorite namespace)
     expect(el.querySelector('.namespace-menu__row + [role=separator]')).not.toBeNull()
     expect(moreButton(el)).toBeNull()
   })
@@ -86,19 +92,27 @@ describe('NamespaceMenuComponent', () => {
   })
 
   it('shows no separator when there is a single group', () => {
-    const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo', { favorite: true })])
+    const el = render([ns('b', 'Bravo'), ns('a', 'Alpha')])
 
     expect(itemNames(el)).toEqual(['Alpha', 'Bravo'])
     expect(el.querySelector('[role=separator]')).toBeNull()
   })
 
-  it('keeps every namespace visible when a first one is starred', () => {
+  it('keeps every namespace visible when a first one is the favorite', () => {
     const el = render([ns('a', 'Alpha'), ns('b', 'Bravo', { favorite: true }), ns('c', 'Charlie')])
 
     expect(itemNames(el)).toEqual(['Bravo', 'Alpha', 'Charlie'])
   })
 
-  it('filters across all the namespaces, starred or not, when typing', () => {
+  it('keeps the favorite first under a filter it matches', () => {
+    const el = render([ns('a', 'Bravo'), ns('b', 'Brasserie', { favorite: true }), ns('c', 'Alpha')])
+
+    type(el, 'bra')
+
+    expect(itemNames(el)).toEqual(['Brasserie', 'Bravo'])
+  })
+
+  it('filters across all the namespaces, favorite or not, when typing', () => {
     const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo'), ns('c', 'Brasserie')])
     expect(itemNames(el)).toEqual(['Alpha', 'Brasserie', 'Bravo'])
 
@@ -117,10 +131,10 @@ describe('NamespaceMenuComponent', () => {
   })
 
   describe('above the threshold', () => {
-    it('collapsed: shows the personal, starred and open namespaces, then a Show N more line', () => {
+    it('collapsed: shows the favorite, personal and open namespaces, then a Show N more line', () => {
       const el = render(six(), { selectedId: 'c' })
 
-      expect(itemNames(el)).toEqual(['Me', 'Alpha', 'Charlie'])
+      expect(itemNames(el)).toEqual(['Alpha', 'Me', 'Charlie'])
       expect(moreButton(el)?.textContent).toContain('Show 3 more')
       expect(moreButton(el)?.getAttribute('aria-expanded')).toBe('false')
     })
@@ -131,7 +145,7 @@ describe('NamespaceMenuComponent', () => {
       moreButton(el)!.click()
       fixture.detectChanges()
 
-      expect(itemNames(el)).toEqual(['Me', 'Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'])
+      expect(itemNames(el)).toEqual(['Alpha', 'Me', 'Bravo', 'Charlie', 'Delta', 'Echo'])
       expect(moreButton(el)?.textContent).toContain('Show less')
       expect(moreButton(el)?.getAttribute('aria-expanded')).toBe('true')
       expect(localStorage.getItem(NAMESPACE_SHOW_ALL_STORAGE_KEY)).toBe('true')
@@ -145,7 +159,7 @@ describe('NamespaceMenuComponent', () => {
       moreButton(el)!.click()
       fixture.detectChanges()
 
-      expect(itemNames(el)).toEqual(['Me', 'Alpha', 'Charlie'])
+      expect(itemNames(el)).toEqual(['Alpha', 'Me', 'Charlie'])
       expect(moreButton(el)?.textContent).toContain('Show 3 more')
     })
 
@@ -194,7 +208,7 @@ describe('NamespaceMenuComponent', () => {
       expect(moreButton(el)).toBeNull()
 
       type(el, '')
-      expect(itemNames(el)).toEqual(['Me', 'Alpha', 'Charlie'])
+      expect(itemNames(el)).toEqual(['Alpha', 'Me', 'Charlie'])
       expect(moreButton(el)?.textContent).toContain('Show 3 more')
     })
 
@@ -208,9 +222,9 @@ describe('NamespaceMenuComponent', () => {
       expect(moreButton(el)).toBeNull()
     })
 
-    it('moves an unstarred namespace into the hidden ones when collapsed', () => {
+    it('moves a namespace that is no longer the favorite into the hidden ones when collapsed', () => {
       const el = render(six())
-      expect(itemNames(el)).toEqual(['Me', 'Alpha'])
+      expect(itemNames(el)).toEqual(['Alpha', 'Me'])
 
       fixture.componentRef.setInput(
         'namespaces',
@@ -224,7 +238,7 @@ describe('NamespaceMenuComponent', () => {
   })
 
   it('marks the open namespace', () => {
-    const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo', { favorite: true })], { selectedId: 'b' })
+    const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')], { selectedId: 'b' })
 
     const active = el.querySelectorAll('.namespace-menu__item--active')
     expect(active).toHaveLength(1)
@@ -242,42 +256,66 @@ describe('NamespaceMenuComponent', () => {
   })
 
   describe('star', () => {
-    it('emits the inverted value and does not select the namespace', () => {
-      const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo', { favorite: true })])
+    it('asks to make a namespace the favorite and does not select it', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')])
       const toggles: Array<{ id: string; starred: boolean }> = []
       const selected: NamespaceListItem[] = []
       fixture.componentInstance.starToggled.subscribe((event) => toggles.push(event))
       fixture.componentInstance.namespaceSelected.subscribe((item) => selected.push(item))
 
-      el.querySelector<HTMLButtonElement>('button[aria-label="Unstar Alpha"]')!.click()
+      starOf(el, 'Bravo').click()
 
-      expect(toggles).toEqual([{ id: 'a', starred: false }])
+      expect(toggles).toEqual([{ id: 'b', starred: true }])
       expect(selected).toEqual([])
     })
 
-    it('stars a namespace that is not starred yet, from a filtered result', () => {
+    it('emits nothing for the namespace that already is the favorite, and does not select it', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')])
+      const toggles: Array<{ id: string; starred: boolean }> = []
+      const selected: NamespaceListItem[] = []
+      fixture.componentInstance.starToggled.subscribe((event) => toggles.push(event))
+      fixture.componentInstance.namespaceSelected.subscribe((item) => selected.push(item))
+
+      starOf(el, 'Alpha').click()
+
+      expect(toggles).toEqual([])
+      expect(selected).toEqual([])
+    })
+
+    it('makes a namespace the favorite from a filtered result', () => {
       const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')])
       const toggles: Array<{ id: string; starred: boolean }> = []
       fixture.componentInstance.starToggled.subscribe((event) => toggles.push(event))
       type(el, 'bravo')
 
-      el.querySelector<HTMLButtonElement>('button[aria-label="Star Bravo"]')!.click()
+      starOf(el, 'Bravo').click()
 
       expect(toggles).toEqual([{ id: 'b', starred: true }])
     })
 
-    it('reflects the state in aria-pressed', () => {
-      const el = render([ns('a', 'Alpha', { favorite: true })])
+    it('has the same tooltip and accessible label on every star', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')])
 
-      expect(el.querySelector('.namespace-menu__star')!.getAttribute('aria-pressed')).toBe('true')
+      for (const star of Array.from(el.querySelectorAll('.namespace-menu__star'))) {
+        expect(star.getAttribute('title')).toBe('Default namespace when accessing Coday')
+        expect(star.getAttribute('aria-label')).toBe('Default namespace when accessing Coday')
+      }
+    })
+
+    it('reflects the favorite in aria-pressed', () => {
+      const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')])
+
+      expect(starOf(el, 'Alpha').getAttribute('aria-pressed')).toBe('true')
+      expect(starOf(el, 'Bravo').getAttribute('aria-pressed')).toBe('false')
     })
 
     it('stays open: nothing asks to close the menu', () => {
-      const el = render([ns('a', 'Alpha', { favorite: true })])
+      const el = render([ns('a', 'Alpha', { favorite: true }), ns('b', 'Bravo')])
       let closed = 0
       fixture.componentInstance.closeRequested.subscribe(() => closed++)
 
-      el.querySelector<HTMLButtonElement>('.namespace-menu__star')!.click()
+      starOf(el, 'Alpha').click()
+      starOf(el, 'Bravo').click()
 
       expect(closed).toBe(0)
     })

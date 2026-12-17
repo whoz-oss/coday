@@ -60,8 +60,8 @@ export class ShellContextService {
 
   /**
    * Make sure `backTarget` gets resolved when nothing was visited yet (a settings page opened directly, or reached
-   * before the cases view): load the namespaces once, name them all and take the first as default, like the cases
-   * view does. No-op when a target is already known or a request is in flight.
+   * before the cases view): load the namespaces once, name them all and take the favorite (else the first) as default,
+   * like the cases view does. No-op when a target is already known or a request is in flight.
    */
   loadBackTarget(): void {
     if (this.backTarget() || this.backTargetRequested) return
@@ -69,7 +69,7 @@ export class ShellContextService {
     this.namespaceApi.listAllNamespace().subscribe({
       next: (namespaces) => {
         this.rememberNamespaceNames(namespaces)
-        this.defaultNamespaceId.set(namespaces[0]?.id ?? null)
+        this.defaultNamespaceId.set((namespaces.find((ns) => ns.favorite) ?? namespaces[0])?.id ?? null)
       },
       // Let a later page try again (AgentOS may have been booting).
       error: () => (this.backTargetRequested = false),

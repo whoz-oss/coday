@@ -3,11 +3,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { Router } from '@angular/router'
 import { NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { ButtonDirective, PageComponent, SectionHeaderComponent, TableDirective } from '@whoz-oss/design-system'
-import { BehaviorSubject, switchMap } from 'rxjs'
+import { BehaviorSubject, finalize, switchMap } from 'rxjs'
 import { createRowFilter } from '../../utils/filter-rows'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
 import { ShellContextService } from '../../services/shell-context.service'
 import { UserStateService } from '../../services/user-state.service'
+import { FAVORITE_NAMESPACE_LABEL } from '../case-shell/namespace-visibility'
 import { RowDeleteActionComponent } from '../row-delete-action/row-delete-action.component'
 import { TableFilterComponent } from '../table-filter/table-filter.component'
 
@@ -19,10 +20,10 @@ const byName = (a: NamespaceListItem, b: NamespaceListItem): number =>
  * NamespaceListComponent — table view of the namespaces the user can reach.
  *
  * Responsibilities:
- * - Load and display the namespaces in alphabetical order, with a local filter
+ * - Load and display the namespaces, the favorite one first and the others in alphabetical order, with a local filter
  * - Open a namespace (its cases) from its row or its Open action, configure it (its settings shell) or create one
- * - Star or unstar a namespace for the current user, so that one can be added to the short list of the namespace
- *   selector without knowing its name
+ * - Make a namespace the favorite of the current user with its star: the favorite is the namespace Coday opens on, there
+ *   is exactly one, and it is replaced by starring another one (never cleared)
  * - Delete with the inline two-step confirmation shared by every list
  *
  * Create and edit logic live in NamespaceFormComponent (edit is reached from the namespace settings).
@@ -53,11 +54,23 @@ export class NamespaceListComponent {
   protected readonly isLoading = signal(true)
   protected readonly deletion = createRowDeletionState()
   protected readonly namespaces = signal<NamespaceListItem[]>([])
-  /** Message of the last refused star request, shown until the next successful one. */
+  /** The namespaces as listed: the favorite first, the others in the order they were loaded (alphabetical). */
+  protected readonly orderedNamespaces = computed(() => {
+    const list = this.namespaces()
+    const favorite = list.find((ns) => ns.favorite)
+    return favorite ? [favorite, ...list.filter((ns) => ns !== favorite)] : list
+  })
+  protected readonly starLabel = FAVORITE_NAMESPACE_LABEL
+  /** Message of the last refused favorite change, shown until the next accepted one. */
   protected readonly starError = signal<string | null>(null)
-  protected readonly rowFilter = createRowFilter(this.namespaces, (ns) =>
+  protected readonly rowFilter = createRowFilter(this.orderedNamespaces, (ns) =>
     [ns.name, ns.description, ns.defaultAgentName].filter(Boolean).join(' ')
   )
+
+  /** Id of the namespace whose favorite save is in flight; star clicks are ignored meanwhile. */
+  private readonly favoriteSavePending = signal<string | null>(null)
+  /** Counts the loads of the list, so that a save can tell whether the list was reloaded under it. */
+  private listGeneration = 0
 
   constructor() {
     // Only a Super Admin may create a namespace (the backend answers SUPER_ADMIN only). Load the caller when
@@ -79,6 +92,7 @@ export class NamespaceListComponent {
       )
       .subscribe({
         next: (namespaces) => {
+          this.listGeneration++
           this.namespaces.set([...namespaces].sort(byName))
           this.shellContext.rememberNamespaceNames(namespaces)
           this.isLoading.set(false)
@@ -106,24 +120,39 @@ export class NamespaceListComponent {
   // --- Star ---
 
   /**
-   * Star or unstar a namespace for the current user. The row is patched at once and put back, with a message, if the
-   * server refuses.
+   * Make a namespace the favorite. The rows are patched at once and put back, with a message, if the server refuses. The
+   * current favorite is already it: nothing happens. One save runs at a time. When the list was reloaded meanwhile (a
+   * delete), the reloaded list is the truth: a failure does not put the old favorite back, and a success applies again.
    */
-  protected toggleStar(ns: NamespaceListItem): void {
-    const starred = !ns.favorite
-    const patch = (favorite: boolean): void =>
-      this.namespaces.update((list) => list.map((item) => (item.id === ns.id ? { ...item, favorite } : item)))
-    patch(starred)
+  protected setFavorite(ns: NamespaceListItem): void {
+    if (this.favoriteSavePending()) return
+    const confirmed = this.namespaces().find((item) => item.favorite)?.id ?? null
+    if (confirmed === ns.id) return
+    const generation = this.listGeneration
+    const markFavorite = (id: string | null): void =>
+      this.namespaces.update((list) =>
+        list.map((item) => (!!item.favorite === (item.id === id) ? item : { ...item, favorite: item.id === id }))
+      )
     this.starError.set(null)
-    const request = starred
-      ? this.namespaceController.starNamespace(ns.id)
-      : this.namespaceController.unstarNamespace(ns.id)
-    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      error: () => {
-        patch(!starred)
-        this.starError.set(`Updating the favorite of "${ns.name}" failed. Try again.`)
-      },
-    })
+    this.favoriteSavePending.set(ns.id)
+    markFavorite(ns.id)
+    this.namespaceController
+      .starNamespace(ns.id)
+      .pipe(
+        finalize(() => this.favoriteSavePending.set(null)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe({
+        complete: () => {
+          if (generation !== this.listGeneration && this.namespaces().some((item) => item.id === ns.id)) {
+            markFavorite(ns.id)
+          }
+        },
+        error: () => {
+          if (generation === this.listGeneration) markFavorite(confirmed)
+          this.starError.set(`Changing the default namespace to "${ns.name}" failed. Try again.`)
+        },
+      })
   }
 
   // --- Delete ---

@@ -50,7 +50,7 @@ describe('NamespaceBadgesComponent', () => {
     it('collapsed: shows the pinned namespaces and a +N badge for the others', () => {
       const el = render(seven())
 
-      expect(buttons(el).map((button) => button.getAttribute('aria-label'))).toEqual(['Me', 'Alpha'])
+      expect(buttons(el).map((button) => button.getAttribute('aria-label'))).toEqual(['Alpha', 'Me'])
       expect(moreButton(el)?.textContent?.trim()).toBe('+5')
       expect(moreButton(el)?.getAttribute('aria-label')).toBe('Show 5 more namespaces')
       expect(moreButton(el)?.getAttribute('aria-expanded')).toBe('false')
@@ -59,7 +59,7 @@ describe('NamespaceBadgesComponent', () => {
     it('keeps the open namespace in the collapsed list', () => {
       const el = render(seven(), 'd')
 
-      expect(buttons(el).map((button) => button.getAttribute('aria-label'))).toEqual(['Me', 'Alpha', 'Delta'])
+      expect(buttons(el).map((button) => button.getAttribute('aria-label'))).toEqual(['Alpha', 'Me', 'Delta'])
       expect(moreButton(el)?.textContent?.trim()).toBe('+4')
     })
 
@@ -122,10 +122,10 @@ describe('NamespaceBadgesComponent', () => {
     expect(moreButton(el)).toBeNull()
   })
 
-  it('renders one button per namespace: personal, then starred, then others, with separators between groups', () => {
+  it('renders one button per namespace: favorite, then personal, then others, with separators between groups', () => {
     const el = render([ns('o', 'Other'), ns('s', 'Starred', { favorite: true }), ns('me', 'Me', { personal: true })])
 
-    expect(buttons(el).map((button) => button.getAttribute('aria-label'))).toEqual(['Me', 'Starred', 'Other'])
+    expect(buttons(el).map((button) => button.getAttribute('aria-label'))).toEqual(['Starred', 'Me', 'Other'])
     expect(el.querySelectorAll('.namespace-badges__sep')).toHaveLength(2)
     expect(
       el.querySelector('.namespace-badges__item + .namespace-badges__sep + .namespace-badges__item')

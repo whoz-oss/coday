@@ -42,8 +42,8 @@
         type="button"
         [class.namespace-menu__star--on]="ns.favorite"
         [attr.aria-pressed]="ns.favorite"
-        [attr.aria-label]="(ns.favorite ? 'Unstar ' : 'Star ') + ns.name"
-        [title]="ns.favorite ? 'Remove from favorites' : 'Add to favorites'"
+        [attr.aria-label]="starLabel"
+        [title]="starLabel"
         (click)="onStarClick($event, ns)"
       >
         <span class="material-icons" aria-hidden="true">{{ ns.favorite ? 'star' : 'star_border' }}</span>

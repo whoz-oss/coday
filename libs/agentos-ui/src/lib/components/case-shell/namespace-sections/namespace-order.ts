@@ -2,16 +2,16 @@ import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { compareNamespaceNames } from '../namespace-visibility'
 
 /**
- * The groups of namespaces shown at once, in display order, empty groups left out: the personal namespace, then the
- * starred ones, then the others. Starred and others are alphabetical. Every namespace it is given appears exactly once:
- * which ones are given is decided by `visibleNamespaces`.
+ * The groups of namespaces shown at once, in display order, empty groups left out: the favorite namespace (the one
+ * the user lands on), then the personal namespace when it is not the favorite, then the others, alphabetical. Every
+ * namespace it is given appears exactly once: which ones are given is decided by `visibleNamespaces`. The favorite is
+ * the first item flagged `favorite` (there is exactly one; the first wins if a server ever sends several).
  */
 export function buildNamespaceGroups(namespaces: readonly NamespaceListItem[]): NamespaceListItem[][] {
-  const personal = namespaces.find((ns) => ns.personal === true) ?? null
-  const rest = namespaces.filter((ns) => ns !== personal)
-  const starred = rest.filter((ns) => ns.favorite === true).sort(compareNamespaceNames)
-  const others = rest.filter((ns) => ns.favorite !== true).sort(compareNamespaceNames)
-  return [personal ? [personal] : [], starred, others].filter((group) => group.length > 0)
+  const favorite = namespaces.find((ns) => ns.favorite === true) ?? null
+  const personal = namespaces.find((ns) => ns.personal === true && ns !== favorite) ?? null
+  const others = namespaces.filter((ns) => ns !== favorite && ns !== personal).sort(compareNamespaceNames)
+  return [favorite ? [favorite] : [], personal ? [personal] : [], others].filter((group) => group.length > 0)
 }
 
 /**

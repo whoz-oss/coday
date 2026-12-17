@@ -4,7 +4,7 @@ import { visibleNamespaces } from '../namespace-visibility'
 
 /** What the namespace menu shows. */
 export interface NamespaceMenuModel {
-  /** The groups in display order, empty ones left out: personal, starred, others. A separator goes between groups. */
+  /** The groups in display order, empty ones left out: favorite, personal, others. A separator goes between groups. */
   groups: NamespaceListItem[][]
   /** The namespaces behind the "Show N more" line. */
   hidden: NamespaceListItem[]
@@ -17,7 +17,7 @@ export interface NamespaceMenuModel {
 /**
  * The ordering and filtering rule of the namespace menu: {@link visibleNamespaces} decides which namespaces are shown
  * (the same rule as the sidebar sections and the rail badges), and {@link buildNamespaceGroups} orders them: the
- * personal namespace, the starred ones, the others, the last two alphabetically.
+ * favorite namespace (the landing one), the personal namespace when it is not the favorite, then the others, alphabetically.
  */
 export function buildNamespaceMenu(
   namespaces: readonly NamespaceListItem[],

@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing'
 import { Router } from '@angular/router'
 import { NamespaceControllerService, NamespaceListItem, User } from '@whoz-oss/agentos-api-client'
 import { UserStateService } from '../../services/user-state.service'
-import { defer, from, of, throwError } from 'rxjs'
+import { defer, from, Observable, of, Subject, throwError } from 'rxjs'
 import { NamespaceListComponent } from './namespace-list.component'
 
 type Internals = {
@@ -11,7 +11,7 @@ type Internals = {
   configure: (ns: NamespaceListItem) => void
   openCreateForm: () => void
   confirmDelete: (ns: NamespaceListItem) => void
-  toggleStar: (ns: NamespaceListItem) => void
+  setFavorite: (ns: NamespaceListItem) => void
   starError: () => string | null
   namespaces: () => NamespaceListItem[]
   deletion: { request: (id: string) => void; error: () => string | null }
@@ -31,14 +31,21 @@ async function render(
     namespaces?: NamespaceListItem[]
     deleteResult?: unknown
     starResult?: unknown
+    /** The answers of the successive loads of the list; the last one is repeated, the first default is `namespaces`. */
+    listResults?: Observable<NamespaceListItem[]>[]
     superAdmin?: boolean
   } = {}
 ) {
   const router = { navigate: jest.fn() }
   const deleteNamespace = jest.fn(() => options.deleteResult ?? of(undefined))
-  const starNamespace = jest.fn(() => options.starResult ?? of(undefined))
+  const starNamespace = jest.fn((_id: string) => options.starResult ?? of(undefined))
   const unstarNamespace = jest.fn(() => options.starResult ?? of(undefined))
-  const listAllNamespace = jest.fn(() => from(Promise.resolve(options.namespaces ?? [platform])))
+  let loads = 0
+  const listAllNamespace = jest.fn(() => {
+    const results = options.listResults
+    if (!results) return from(Promise.resolve(options.namespaces ?? [platform]))
+    return results[Math.min(loads++, results.length - 1)]
+  })
   const currentUser = signal<User | null>({ id: 'me', externalId: 'me', isAdmin: options.superAdmin ?? true } as User)
   const userState = { currentUser, loadMe: jest.fn(() => of(currentUser())) }
   TestBed.configureTestingModule({
@@ -178,79 +185,180 @@ describe('New namespace visibility', () => {
   })
 })
 
-describe('star', () => {
-  const starButton = (root: HTMLElement, label: string): HTMLButtonElement =>
-    root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+describe('star (default namespace)', () => {
+  const LABEL = 'Default namespace when accessing Coday'
+  const alpha = { ...platform, id: 'a', name: 'Alpha' } as NamespaceListItem
+  const bravo = { ...platform, id: 'b', name: 'Bravo' } as NamespaceListItem
+  const charlie = { ...platform, id: 'c', name: 'Charlie' } as NamespaceListItem
 
-  it('stars a namespace at once and calls starNamespace', async () => {
-    const { fixture, starNamespace, unstarNamespace, component } = await render()
+  const rowNames = (root: HTMLElement): string[] =>
+    Array.from<HTMLElement>(root.querySelectorAll('tbody tr td:first-child')).map((cell) => cell.textContent!.trim())
+  const starOf = (root: HTMLElement, name: string): HTMLButtonElement =>
+    Array.from<HTMLElement>(root.querySelectorAll('tbody tr'))
+      .find((row) => row.querySelector('td')!.textContent!.trim() === name)!
+      .querySelector<HTMLButtonElement>('button[aria-pressed]')!
+  const pressed = (root: HTMLElement): string[] =>
+    Array.from(root.querySelectorAll<HTMLButtonElement>('tbody button[aria-pressed="true"]')).map(
+      (button) => button.closest('tr')!.querySelector('td')!.textContent!.trim()
+    )
 
-    starButton(fixture.nativeElement, 'Star Platform').click()
-    fixture.detectChanges()
+  it('lists the favorite first and the others alphabetically', async () => {
+    const { fixture } = await render({ namespaces: [alpha, { ...charlie, favorite: true }, bravo] })
 
-    expect(starNamespace).toHaveBeenCalledWith('ns-1')
-    expect(unstarNamespace).not.toHaveBeenCalled()
-    expect(component.namespaces()[0].favorite).toBe(true)
-    expect(starButton(fixture.nativeElement, 'Unstar Platform').getAttribute('aria-pressed')).toBe('true')
+    expect(rowNames(fixture.nativeElement)).toEqual(['Charlie', 'Alpha', 'Bravo'])
   })
 
-  it('unstars a starred namespace and calls unstarNamespace', async () => {
-    const { fixture, starNamespace, unstarNamespace, component } = await render({
-      namespaces: [{ ...platform, favorite: true }],
+  it('keeps the favorite first under a filter it matches', async () => {
+    const { fixture } = await render({
+      namespaces: [{ ...alpha, name: 'Team Alpha' }, { ...bravo, name: 'Team Zulu', favorite: true }, charlie],
     })
+    const filter = fixture.nativeElement.querySelector('input') as HTMLInputElement
 
-    starButton(fixture.nativeElement, 'Unstar Platform').click()
+    filter.value = 'team'
+    filter.dispatchEvent(new Event('input'))
     fixture.detectChanges()
 
-    expect(unstarNamespace).toHaveBeenCalledWith('ns-1')
+    expect(rowNames(fixture.nativeElement)).toEqual(['Team Zulu', 'Team Alpha'])
+  })
+
+  it('has the same tooltip and accessible label on every star', async () => {
+    const { fixture } = await render({ namespaces: [alpha, { ...bravo, favorite: true }] })
+
+    const stars = Array.from<HTMLButtonElement>(fixture.nativeElement.querySelectorAll('tbody button[aria-pressed]'))
+    expect(stars).toHaveLength(2)
+    for (const star of stars) {
+      expect(star.getAttribute('title')).toBe(LABEL)
+      expect(star.getAttribute('aria-label')).toBe(LABEL)
+    }
+  })
+
+  it('moves the star at once: exactly one pressed star, the new favorite first, and calls starNamespace', async () => {
+    const { fixture, starNamespace, unstarNamespace } = await render({ namespaces: [{ ...alpha, favorite: true }, bravo] })
+    expect(pressed(fixture.nativeElement)).toEqual(['Alpha'])
+
+    starOf(fixture.nativeElement, 'Bravo').click()
+    fixture.detectChanges()
+
+    expect(starNamespace).toHaveBeenCalledWith('b')
+    expect(unstarNamespace).not.toHaveBeenCalled()
+    expect(pressed(fixture.nativeElement)).toEqual(['Bravo'])
+    expect(rowNames(fixture.nativeElement)).toEqual(['Bravo', 'Alpha'])
+  })
+
+  it('does nothing when the favorite is clicked: no request, no change', async () => {
+    const { fixture, starNamespace, unstarNamespace, router } = await render({
+      namespaces: [{ ...alpha, favorite: true }, bravo],
+    })
+
+    starOf(fixture.nativeElement, 'Alpha').click()
+    fixture.detectChanges()
+
     expect(starNamespace).not.toHaveBeenCalled()
-    expect(component.namespaces()[0].favorite).toBe(false)
+    expect(unstarNamespace).not.toHaveBeenCalled()
+    expect(router.navigate).not.toHaveBeenCalled()
+    expect(pressed(fixture.nativeElement)).toEqual(['Alpha'])
   })
 
   it('does not open the namespace when its star is clicked', async () => {
     const { fixture, router } = await render()
 
-    starButton(fixture.nativeElement, 'Star Platform').click()
+    starOf(fixture.nativeElement, 'Platform').click()
 
     expect(router.navigate).not.toHaveBeenCalled()
   })
 
-  it('only changes the star of the namespace it was clicked on', async () => {
+  it('puts the previous favorite back and shows the failure when the server refuses', async () => {
     const { fixture, component } = await render({
-      namespaces: [
-        { ...platform, id: 'a', name: 'Alpha' },
-        { ...platform, id: 'b', name: 'Bravo' },
-      ],
+      namespaces: [{ ...alpha, favorite: true }, bravo],
+      starResult: throwError(() => ({ status: 403 })),
     })
 
-    starButton(fixture.nativeElement, 'Star Bravo').click()
-
-    expect(component.namespaces().map((ns) => [ns.name, ns.favorite])).toEqual([
-      ['Alpha', false],
-      ['Bravo', true],
-    ])
-  })
-
-  it('puts the star back and shows the failure when the server refuses', async () => {
-    const { fixture, component } = await render({ starResult: throwError(() => ({ status: 403 })) })
-
-    starButton(fixture.nativeElement, 'Star Platform').click()
+    starOf(fixture.nativeElement, 'Bravo').click()
     fixture.detectChanges()
 
-    expect(component.namespaces()[0].favorite).toBe(false)
-    expect(component.starError()).toBe('Updating the favorite of "Platform" failed. Try again.')
-    expect(fixture.nativeElement.querySelector('[role=alert]').textContent).toContain('Updating the favorite')
+    expect(pressed(fixture.nativeElement)).toEqual(['Alpha'])
+    expect(rowNames(fixture.nativeElement)).toEqual(['Alpha', 'Bravo'])
+    expect(component.starError()).toBe('Changing the default namespace to "Bravo" failed. Try again.')
+    expect(fixture.nativeElement.querySelector('[role=alert]').textContent).toContain('Changing the default namespace')
   })
 
-  it('clears the failure message on the next attempt', async () => {
-    const { component, starNamespace } = await render({ starResult: throwError(() => ({ status: 500 })) })
-    component.toggleStar(platform)
+  it('clears the failure message on the next accepted attempt', async () => {
+    const { fixture, component, starNamespace } = await render({
+      namespaces: [{ ...alpha, favorite: true }, bravo],
+      starResult: throwError(() => ({ status: 500 })),
+    })
+    component.setFavorite(bravo)
     expect(component.starError()).not.toBeNull()
 
     starNamespace.mockReturnValue(of(undefined))
-    component.toggleStar(platform)
+    component.setFavorite(bravo)
+    fixture.detectChanges()
 
     expect(component.starError()).toBeNull()
+    expect(pressed(fixture.nativeElement)).toEqual(['Bravo'])
+  })
+
+  it('runs one save at a time, and accepts a click again once it ended', async () => {
+    const answer$ = new Subject<void>()
+    const { fixture, component, starNamespace } = await render({
+      namespaces: [{ ...alpha, favorite: true }, bravo, charlie],
+      starResult: answer$,
+    })
+
+    component.setFavorite(bravo)
+    component.setFavorite(charlie)
+
+    expect(starNamespace).toHaveBeenCalledTimes(1)
+    expect(starNamespace).toHaveBeenCalledWith('b')
+
+    answer$.error(new Error('boom'))
+    fixture.detectChanges()
+    expect(pressed(fixture.nativeElement)).toEqual(['Alpha'])
+
+    starNamespace.mockReturnValue(of(undefined))
+    component.setFavorite(charlie)
+
+    expect(starNamespace).toHaveBeenLastCalledWith('c')
+    expect(component.namespaces().filter((ns) => ns.favorite).map((ns) => ns.id)).toEqual(['c'])
+  })
+
+  describe('when the list is reloaded during a pending save', () => {
+    // Alpha is the favorite, Bravo is being starred, then Alpha is deleted: the reload says Charlie is the favorite.
+    const setup = async () => {
+      const answer$ = new Subject<void>()
+      const rendered = await render({
+        listResults: [of([{ ...alpha, favorite: true }, bravo, charlie]), of([bravo, { ...charlie, favorite: true }])],
+        starResult: answer$,
+      })
+      rendered.fixture.detectChanges()
+      rendered.component.setFavorite(bravo)
+      rendered.component.deletion.request('a')
+      rendered.component.confirmDelete(alpha)
+      rendered.fixture.detectChanges()
+      return { ...rendered, answer$ }
+    }
+
+    it('keeps the reloaded favorite when the save fails, and shows the error', async () => {
+      const { fixture, component, answer$ } = await setup()
+      expect(rowNames(fixture.nativeElement)).toEqual(['Charlie', 'Bravo'])
+
+      answer$.error(new Error('boom'))
+      fixture.detectChanges()
+
+      expect(pressed(fixture.nativeElement)).toEqual(['Charlie'])
+      expect(component.starError()).toBe('Changing the default namespace to "Bravo" failed. Try again.')
+    })
+
+    it('applies the favorite again when the save succeeds', async () => {
+      const { fixture, answer$ } = await setup()
+
+      answer$.next(undefined)
+      answer$.complete()
+      fixture.detectChanges()
+
+      expect(pressed(fixture.nativeElement)).toEqual(['Bravo'])
+      expect(rowNames(fixture.nativeElement)).toEqual(['Bravo', 'Charlie'])
+    })
   })
 })
 
