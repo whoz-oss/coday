@@ -28,7 +28,7 @@ class SecurityConfiguration(
         when (properties.security.mode) {
             SecurityMode.AUTH -> {
                 logger.info {
-                    "[Security] Mode: auth (Factory JWT / X-External-User-Id / Cloudflare JWT / " +
+                    "[Security] Mode: auth (Factory JWT / X-External-User-Id / " +
                         "bearer preferred_username / x-forwarded-email)"
                 }
                 AuthIdentityResolver(tokenVerifier, objectMapper)

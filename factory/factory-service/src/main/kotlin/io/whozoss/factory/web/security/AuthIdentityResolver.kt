@@ -12,17 +12,20 @@ import java.util.Base64
  *     Factory HS256 token, `principalId` then `sub`). Keeps HTTP_API worker tokens and
  *     `mintToken` working.
  *  2. [X_EXTERNAL_USER_ID_HEADER], set by an upstream gateway: trusted as is.
- *  3. [CF_ACCESS_JWT_ASSERTION_HEADER], a Cloudflare Access JWT: `email` claim.
- *  4. an `Authorization: Bearer` that step 1 did not accept: `preferred_username` claim.
- *  5. [X_FORWARDED_EMAIL_HEADER].
- *  6. otherwise [IdentityResult.Unauthenticated].
+ *  3. an `Authorization: Bearer` that step 1 did not accept: `preferred_username` claim.
+ *  4. [X_FORWARDED_EMAIL_HEADER].
+ *  5. otherwise [IdentityResult.Unauthenticated].
  *
- * Steps 2 to 5 mirror `io.whozoss.agentos.security.AuthSecurityService` of
+ * Steps 2 to 4 mirror `io.whozoss.agentos.security.AuthSecurityService` of
  * `agentos-service` (the builds are separate: this is a copy, keep both in sync). Like
- * AgentOS, they only DECODE the payload of a token, they never check its signature: the
+ * AgentOS, step 3 only DECODES the payload of a token, it never checks its signature: the
  * deployment must put Factory behind a proxy that authenticates and strips these headers
  * from outside callers. A payload that cannot be decoded never throws, it falls through
  * to the next step.
+ *
+ * The Cloudflare Access `Cf-Access-Jwt-Assertion` header is deliberately NOT read: any
+ * client can write it, and its unverified `email` let a caller pick any identity. Coday
+ * Express verifies it and forwards the verified identity in [X_EXTERNAL_USER_ID_HEADER].
  */
 class AuthIdentityResolver(
     private val tokenVerifier: TokenVerifier,
@@ -33,7 +36,6 @@ class AuthIdentityResolver(
         val bearer = bearerToken(request.getHeader(AUTHORIZATION_HEADER))
         val userId = bearer?.let(tokenVerifier::verify)
             ?: request.getHeader(X_EXTERNAL_USER_ID_HEADER)?.takeIf { it.isNotBlank() }
-            ?: request.getHeader(CF_ACCESS_JWT_ASSERTION_HEADER)?.let { claim(it, EMAIL_CLAIM) }
             ?: bearer?.let { claim(it, PREFERRED_USERNAME_CLAIM) }
             ?: request.getHeader(X_FORWARDED_EMAIL_HEADER)?.takeIf { it.isNotBlank() }
         return when (userId) {
@@ -58,11 +60,9 @@ class AuthIdentityResolver(
 
     companion object {
         const val X_EXTERNAL_USER_ID_HEADER = "X-External-User-Id"
-        const val CF_ACCESS_JWT_ASSERTION_HEADER = "Cf-Access-Jwt-Assertion"
         const val X_FORWARDED_EMAIL_HEADER = "x-forwarded-email"
         const val AUTHORIZATION_HEADER = "Authorization"
         const val PREFERRED_USERNAME_CLAIM = "preferred_username"
-        const val EMAIL_CLAIM = "email"
 
         private val BEARER_PATTERN = Regex("^Bearer\\s+(.+)$", RegexOption.IGNORE_CASE)
     }

@@ -11,7 +11,7 @@ import org.springframework.context.annotation.Configuration
  *
  * - `local` (default): [LocalSecurityService] — OS username, no external dependencies.
  * - `auth`: [AuthSecurityService] — priority chain: X-External-User-Id header,
- *   then Cloudflare JWT, then Authorization Bearer JWT, then x-forwarded-email.
+ *   then Authorization Bearer JWT, then x-forwarded-email (never Cf-Access-Jwt-Assertion).
  *
  * Neither implementation depends on [io.whozoss.agentos.user.UserService]. User
  * persistence (lookup / auto-create) is handled by
@@ -26,7 +26,7 @@ class SecurityConfiguration(
     fun securityService(objectMapper: ObjectMapper): SecurityService {
         return when (props.mode) {
             SecurityMode.AUTH -> {
-                logger.info { "[Security] Mode: auth (X-External-User-Id / Cloudflare JWT / x-forwarded-email)" }
+                logger.info { "[Security] Mode: auth (X-External-User-Id / Authorization Bearer / x-forwarded-email)" }
                 AuthSecurityService(objectMapper)
             }
             SecurityMode.LOCAL -> {

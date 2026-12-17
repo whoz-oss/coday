@@ -22,8 +22,9 @@ import org.springframework.web.filter.OncePerRequestFilter
  *    a stale token (an AgentOS Auth Setting may still hold one) never produces a 401. A
  *    system account (root, daemon, ...) is answered `403 FORBIDDEN_SYSTEM_ACCOUNT`, an
  *    undeterminable OS user `500 OS_USERNAME_UNAVAILABLE`.
- *  - `auth`: a Factory HS256 JWT, else `X-External-User-Id`, `Cf-Access-Jwt-Assertion`,
- *    an unverified bearer's `preferred_username` or `x-forwarded-email`, in that order;
+ *  - `auth`: a Factory HS256 JWT, else `X-External-User-Id`, an unverified bearer's
+ *    `preferred_username` or `x-forwarded-email`, in that order (never
+ *    `Cf-Access-Jwt-Assertion`, which Coday Express verifies);
  *    otherwise `401 UNAUTHENTICATED`.
  *
  * Whatever the mode, every user gets its tenant scope from the same

@@ -16,6 +16,7 @@ import path from 'path'
 import { createProxyMiddleware } from 'http-proxy-middleware'
 
 import { createAgentOsProxy } from './agentos-proxy'
+import { CF_ACCESS_JWT_HEADER, createCfAccessVerifier, parseCfAccessConfig } from './cloudflare-access'
 import { CodayOptions } from './coday-options-utils'
 import { createFactoryProxy } from './factory-proxy'
 import { debugLog } from './log'
@@ -83,6 +84,19 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
   // Identity of proxied requests when `--auth` is off: env var, else the first-run identity (read per request).
   const currentIdentity = createIdentityProvider(configDir)
 
+  // Cloudflare Access is trusted only when configured, and only for tokens that pass verification
+  // (see ./cloudflare-access.ts). Otherwise the client-writable Cf-Access-Jwt-Assertion header is ignored.
+  const cfAccessConfig = codayOptions.auth ? parseCfAccessConfig() : undefined
+  const cfAccessVerifier = cfAccessConfig ? createCfAccessVerifier(cfAccessConfig) : undefined
+  debugLog(
+    'INIT',
+    cfAccessConfig
+      ? `Cloudflare Access: verifying Cf-Access-Jwt-Assertion for ${cfAccessConfig.issuer}`
+      : 'Cloudflare Access: not configured, Cf-Access-Jwt-Assertion is ignored'
+  )
+  /** Email of the verified Cloudflare Access JWT of each request, set by the middleware below. */
+  const verifiedCfEmails = new WeakMap<http.IncomingMessage, string>()
+
   /**
    * All incoming headers are already forwarded by http-proxy-middleware. This hook adds the caller
    * identity expected by the upstream services in X-External-User-Id (see ./proxy-identity.ts).
@@ -99,7 +113,11 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
   }
 
   function getUsername(req: express.Request): string {
-    const username = resolveUsername(req.headers as Record<string, string | string[] | undefined>, !!codayOptions.auth)
+    const username = resolveUsername(
+      req.headers as Record<string, string | string[] | undefined>,
+      !!codayOptions.auth,
+      verifiedCfEmails.get(req)
+    )
     // Security check: prevent running as system/service accounts
     if (FORBIDDEN_USERNAMES.includes(username.toLowerCase() as (typeof FORBIDDEN_USERNAMES)[number])) {
       throw new Error(
@@ -125,7 +143,21 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
     })
   )
 
-  // 2. Proxies (before express.json()).
+  // 2. Proxies (before express.json()), preceded by the Cloudflare Access verification they read.
+  if (cfAccessVerifier) {
+    app.use((req, _res, next) => {
+      const token = req.headers[CF_ACCESS_JWT_HEADER]
+      if (typeof token !== 'string' || token.length === 0) return next()
+      cfAccessVerifier
+        .verify(token)
+        .then((email) => {
+          if (email) verifiedCfEmails.set(req, email)
+          else debugLog('AUTH', `Rejected an invalid Cf-Access-Jwt-Assertion on ${req.method} ${req.path}`)
+          next()
+        })
+        .catch(next)
+    })
+  }
   app.use(
     '/api/agentos',
     createAgentOsProxy(agentosTarget, {

@@ -22,8 +22,8 @@ data class SecurityConfigProperties(
     /**
      * Identity resolution mode.
      * [SecurityMode.LOCAL] is the default — suitable for single-user local development.
-     * [SecurityMode.AUTH] requires an upstream proxy (Cloudflare Access or Express) that
-     * populates the Cf-Access-Jwt-Assertion or x-forwarded-email header on every request.
+     * [SecurityMode.AUTH] requires an upstream proxy (Coday Express behind an authenticating proxy) that
+     * populates the X-External-User-Id or x-forwarded-email header on every request.
      */
     val mode: SecurityMode = SecurityMode.LOCAL,
 )

@@ -44,17 +44,20 @@ describe('decideProxyIdentity', () => {
 describe('applyProxyIdentity', () => {
   const makeReq = () => ({ setHeader: jest.fn(), removeHeader: jest.fn() })
 
-  it('sets a lowercase x-external-user-id header', () => {
+  it('sets a lowercase x-external-user-id header and drops the Cloudflare Access header', () => {
     const req = makeReq()
     applyProxyIdentity(req, { action: 'set', value: 'alice@example.com' })
     expect(req.setHeader).toHaveBeenCalledWith('x-external-user-id', 'alice@example.com')
-    expect(req.removeHeader).not.toHaveBeenCalled()
+    expect(req.removeHeader).toHaveBeenCalledWith('cf-access-jwt-assertion')
+    expect(req.removeHeader).not.toHaveBeenCalledWith('x-external-user-id')
   })
 
-  it('removes the header', () => {
+  it('removes every client-supplied identity header', () => {
     const req = makeReq()
     applyProxyIdentity(req, { action: 'remove' })
     expect(req.removeHeader).toHaveBeenCalledWith('x-external-user-id')
+    expect(req.removeHeader).toHaveBeenCalledWith('x-forwarded-email')
+    expect(req.removeHeader).toHaveBeenCalledWith('cf-access-jwt-assertion')
     expect(req.setHeader).not.toHaveBeenCalled()
   })
 

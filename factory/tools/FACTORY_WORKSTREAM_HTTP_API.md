@@ -35,9 +35,10 @@ come from the deployment's trusted membership resolver, not from model arguments
   (`root`, `daemon`, `www-data`, ...) is refused with `403 FORBIDDEN_SYSTEM_ACCOUNT`: start Factory under a personal
   user. Meant for a single-user machine; Factory logs a warning when it is bound to a non-loopback address.
 - **`auth`**: the caller comes from, in order, a valid Factory JWT (the Auth Setting of these integrations),
-  `X-External-User-Id`, the `email` of `Cf-Access-Jwt-Assertion`, the `preferred_username` of any other bearer, or
-  `x-forwarded-email`. The last four are decoded, not signature-checked (as in AgentOS), so run Factory behind a proxy
-  that authenticates callers and strips these headers. Without any of them the answer is
+  `X-External-User-Id`, the `preferred_username` of any other bearer, or `x-forwarded-email`. The last three are
+  decoded, not signature-checked (as in AgentOS), so run Factory behind a proxy that authenticates callers and strips
+  these headers. `Cf-Access-Jwt-Assertion` is never read: Coday Express verifies it and forwards the verified
+  identity in `X-External-User-Id`. Without any of them the answer is
   `401 UNAUTHENTICATED`, before any controller runs.
 
 `FACTORY_INSECURE_MODE` / `factory.security.insecure-mode` no longer exist: if either is set, Factory refuses to

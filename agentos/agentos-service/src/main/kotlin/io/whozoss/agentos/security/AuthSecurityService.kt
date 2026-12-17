@@ -1,6 +1,5 @@
 package io.whozoss.agentos.security
 
-import io.whozoss.agentos.security.AuthSecurityService.Companion.CF_ACCESS_JWT_ASSERTION_HEADER
 import io.whozoss.agentos.security.AuthSecurityService.Companion.X_EXTERNAL_USER_ID_HEADER
 import io.whozoss.agentos.security.AuthSecurityService.Companion.X_FORWARDED_EMAIL_HEADER
 import mu.KLogging
@@ -17,13 +16,15 @@ import java.util.Base64
  * Resolves the caller's identity using the following priority chain:
  *
  * 1. [X_EXTERNAL_USER_ID_HEADER] — set by an upstream gateway after authentication
- *    (e.g. the Whoz Express proxy). Trusted unconditionally when present.
- * 2. [CF_ACCESS_JWT_ASSERTION_HEADER] — Cloudflare Access JWT. Cloudflare validates the
- *    signature at the edge; this implementation only decodes the payload to extract
- *    the `email` claim. No signature verification needed.
- * 3. `Authorization: Bearer <jwt>` — extracts `preferred_username` from the JWT payload.
- * 4. [X_FORWARDED_EMAIL_HEADER] — plain email header, fallback for non-CF deployments
- *    (matches Coday Express behaviour).
+ *    (e.g. the Coday Express proxy). Trusted unconditionally when present.
+ * 2. `Authorization: Bearer <jwt>` — extracts `preferred_username` from the JWT payload.
+ * 3. [X_FORWARDED_EMAIL_HEADER] — plain email header, fallback for deployments behind an
+ *    authenticating proxy (matches Coday Express behaviour).
+ *
+ * The Cloudflare Access `Cf-Access-Jwt-Assertion` header is deliberately NOT read: any client
+ * can write it, and decoding it without verifying its signature let a caller pick any identity.
+ * Cloudflare Access is verified by Coday Express (signature, issuer, audience, expiry), which
+ * forwards the verified identity in [X_EXTERNAL_USER_ID_HEADER].
  *
  * Throws 401 when no identity can be resolved from any header.
  *
@@ -37,20 +38,17 @@ class AuthSecurityService(
         val request = (RequestContextHolder.currentRequestAttributes() as ServletRequestAttributes).request
 
         val externalUserIdHeader = request.getHeader(X_EXTERNAL_USER_ID_HEADER)
-        val cfHeader = request.getHeader(CF_ACCESS_JWT_ASSERTION_HEADER)
         val authHeader = request.getHeader(AUTHORIZATION_HEADER)
         val emailHeader = request.getHeader(X_FORWARDED_EMAIL_HEADER)
         logger.debug {
             "[Security/auth] Resolving identity — " +
                 "$X_EXTERNAL_USER_ID_HEADER present=${!externalUserIdHeader.isNullOrBlank()}, " +
-                "$CF_ACCESS_JWT_ASSERTION_HEADER present=${!cfHeader.isNullOrBlank()}, " +
                 "$AUTHORIZATION_HEADER present=${!authHeader.isNullOrBlank()}, " +
                 "$X_FORWARDED_EMAIL_HEADER present=${!emailHeader.isNullOrBlank()}"
         }
 
         return resolveIdentity(
             externalUserIdHeader = externalUserIdHeader,
-            cfHeader = cfHeader,
             authHeader = authHeader,
             emailHeader = emailHeader,
         ) ?: run {
@@ -58,14 +56,13 @@ class AuthSecurityService(
             throw ResponseStatusException(
                 HttpStatus.UNAUTHORIZED,
                 "No identity header found. Expected '$X_EXTERNAL_USER_ID_HEADER', " +
-                    "'$CF_ACCESS_JWT_ASSERTION_HEADER' or '$X_FORWARDED_EMAIL_HEADER'.",
+                    "'$AUTHORIZATION_HEADER' or '$X_FORWARDED_EMAIL_HEADER'.",
             )
         }
     }
 
     private fun resolveIdentity(
         externalUserIdHeader: String?,
-        cfHeader: String?,
         authHeader: String?,
         emailHeader: String?,
     ): String? {
@@ -74,10 +71,6 @@ class AuthSecurityService(
                 !externalUserIdHeader.isNullOrBlank() -> {
                     logger.debug { "[Security/auth] Resolved identity from $X_EXTERNAL_USER_ID_HEADER" }
                     externalUserIdHeader
-                }
-
-                !cfHeader.isNullOrBlank() -> {
-                    extractEmailFromJwt(cfHeader)
                 }
 
                 !authHeader.isNullOrBlank() -> {
@@ -96,29 +89,6 @@ class AuthSecurityService(
             null
         }
     }
-
-    /**
-     * Decodes the JWT payload (middle segment) and extracts the `email` claim.
-     * No signature verification — Cloudflare Access guarantees the token is valid
-     * before forwarding the request.
-     */
-    internal fun extractEmailFromJwt(token: String): String? =
-        try {
-            val email =
-                extractJwtBodyFromHeaderValue(token)?.let {
-                    it[EMAIL_CLAIM] as? String
-                }
-            if (email.isNullOrBlank()) {
-                logger.warn { "[Security/auth] JWT payload has no '$EMAIL_CLAIM' claim" }
-                null
-            } else {
-                logger.debug { "[Security/auth] Resolved identity from CF JWT '$EMAIL_CLAIM' claim" }
-                email
-            }
-        } catch (e: Exception) {
-            logger.warn(e) { "[Security/auth] Failed to decode JWT payload" }
-            null
-        }
 
     private fun extractJwtBodyFromHeaderValue(headerValue: String): Map<String, Any?>? =
         try {
@@ -156,11 +126,9 @@ class AuthSecurityService(
 
     companion object : KLogging() {
         const val X_EXTERNAL_USER_ID_HEADER = "X-External-User-Id"
-        const val CF_ACCESS_JWT_ASSERTION_HEADER = "Cf-Access-Jwt-Assertion"
         const val X_FORWARDED_EMAIL_HEADER = "x-forwarded-email"
         const val AUTHORIZATION_HEADER = "Authorization"
         const val BEARER = "Bearer "
         const val PREFERRED_USERNAME = "preferred_username"
-        const val EMAIL_CLAIM = "email"
     }
 }

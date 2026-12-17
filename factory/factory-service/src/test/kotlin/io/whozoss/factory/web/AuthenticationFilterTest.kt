@@ -194,7 +194,7 @@ class AuthenticationFilterTest {
     }
 
     @Test
-    fun `auth mode X-External-User-Id beats the Cloudflare JWT and the forwarded email`() {
+    fun `auth mode X-External-User-Id beats the forwarded email`() {
         val outcome = run(
             authFilter(),
             headers = mapOf(
@@ -208,16 +208,13 @@ class AuthenticationFilterTest {
     }
 
     @Test
-    fun `auth mode reads the email claim of the Cloudflare JWT`() {
-        val outcome = run(
-            authFilter(),
-            headers = mapOf(
-                "Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com")),
-                "x-forwarded-email" to "fwd@corp.com",
-            ),
-        )
+    fun `auth mode never reads the email of a Cloudflare JWT, whoever forged it`() {
+        val forged = foreignJwt(mapOf("email" to "admin@corp.com"))
 
-        assertThat(outcome.user?.userId).isEqualTo("cf@corp.com")
+        assertThat(
+            run(authFilter(), headers = mapOf("Cf-Access-Jwt-Assertion" to forged, "x-forwarded-email" to "fwd@corp.com")).user?.userId,
+        ).isEqualTo("fwd@corp.com")
+        assertUnauthenticated(run(authFilter(), headers = mapOf("Cf-Access-Jwt-Assertion" to forged)))
     }
 
     @Test
@@ -228,14 +225,14 @@ class AuthenticationFilterTest {
     }
 
     @Test
-    fun `auth mode the Cloudflare JWT comes before the bearer preferred_username`() {
+    fun `auth mode a Cloudflare JWT does not override the bearer preferred_username`() {
         val outcome = run(
             authFilter(),
             bearer = foreignJwt(mapOf("preferred_username" to "bob@corp.com")),
             headers = mapOf("Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com"))),
         )
 
-        assertThat(outcome.user?.userId).isEqualTo("cf@corp.com")
+        assertThat(outcome.user?.userId).isEqualTo("bob@corp.com")
     }
 
     @Test

@@ -64,8 +64,8 @@ factory:
     #  - local (default): every caller is the OS user running Factory; headers and
     #    bearers are ignored. Single-user machines only.
     #  - auth: identity comes from a Factory JWT (Authorization: Bearer) or from the
-    #    headers of an authenticating proxy (X-External-User-Id, Cf-Access-Jwt-Assertion,
-    #    x-forwarded-email); no identity gives 401.
+    #    headers of an authenticating proxy (X-External-User-Id, x-forwarded-email);
+    #    Cf-Access-Jwt-Assertion is never read (Coday Express verifies it); no identity gives 401.
     mode: ${FACTORY_SECURITY_MODE:local}
     # Secret the HS256 JWTs of the Factory users are signed with. Mint a token with
     # `./gradlew :factory-service:mintToken` (see factory/tools/FACTORY_WORKSTREAM_HTTP_API.md).

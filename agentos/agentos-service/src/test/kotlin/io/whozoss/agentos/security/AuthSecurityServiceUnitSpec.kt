@@ -13,6 +13,7 @@ import java.util.Base64
 class AuthSecurityServiceUnitSpec : StringSpec({
     timeout = 5000
 
+    val cfAccessHeader = "Cf-Access-Jwt-Assertion"
     val objectMapper = jacksonObjectMapper()
     val service = AuthSecurityService(objectMapper)
 
@@ -33,25 +34,13 @@ class AuthSecurityServiceUnitSpec : StringSpec({
         RequestContextHolder.setRequestAttributes(ServletRequestAttributes(req))
     }
 
-    // -------------------------------------------------------------------------
-    // JWT email extraction (pure function — no request context needed)
-    // -------------------------------------------------------------------------
-
-    "extractEmailFromJwt returns email claim from valid CF JWT" {
-        val jwt = buildJwt(mapOf("email" to "alice@example.com", "sub" to "user123"))
-
-        service.extractEmailFromJwt(jwt) shouldBe "alice@example.com"
-    }
-
-    "extractEmailFromJwt returns null when email claim is absent" {
-        val jwt = buildJwt(mapOf("sub" to "user123"))
-
-        service.extractEmailFromJwt(jwt) shouldBe null
-    }
-
-    "extractEmailFromJwt returns null for malformed token" {
-        service.extractEmailFromJwt("not.a.jwt") shouldBe null
-        service.extractEmailFromJwt("onlyone") shouldBe null
+    // A token anyone can forge: no signature at all.
+    fun unsignedJwt(claims: Map<String, Any>): String {
+        val header = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("{\"alg\":\"none\",\"typ\":\"JWT\"}".toByteArray())
+        val payload = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(objectMapper.writeValueAsBytes(claims))
+        return "$header.$payload.anything-here"
     }
 
     // -------------------------------------------------------------------------
@@ -64,25 +53,36 @@ class AuthSecurityServiceUnitSpec : StringSpec({
         service.resolveCurrentIdentity() shouldBe "alice@example.com"
     }
 
-    "resolveCurrentIdentity prefers X-External-User-Id over Cf-Access-Jwt-Assertion" {
+    "resolveCurrentIdentity prefers X-External-User-Id over a Cf-Access-Jwt-Assertion header" {
         val cfJwt = buildJwt(mapOf("email" to "cf@example.com"))
         setRequest {
             addHeader(AuthSecurityService.X_EXTERNAL_USER_ID_HEADER, "gateway@example.com")
-            addHeader(AuthSecurityService.CF_ACCESS_JWT_ASSERTION_HEADER, cfJwt)
+            addHeader(cfAccessHeader, cfJwt)
         }
 
         service.resolveCurrentIdentity() shouldBe "gateway@example.com"
     }
 
     // -------------------------------------------------------------------------
-    // resolveCurrentIdentity — Cf-Access-Jwt-Assertion header
+    // resolveCurrentIdentity — Cf-Access-Jwt-Assertion is never an identity
     // -------------------------------------------------------------------------
 
-    "resolveCurrentIdentity returns email from CF JWT header" {
-        val jwt = buildJwt(mapOf("email" to "bob@example.com"))
-        setRequest { addHeader(AuthSecurityService.CF_ACCESS_JWT_ASSERTION_HEADER, jwt) }
+    "resolveCurrentIdentity throws 401 when a forged Cf-Access-Jwt-Assertion is the only header" {
+        val forged = unsignedJwt(mapOf("email" to "admin@example.com"))
+        setRequest { addHeader(cfAccessHeader, forged) }
 
-        service.resolveCurrentIdentity() shouldBe "bob@example.com"
+        val ex = runCatching { service.resolveCurrentIdentity() }
+            .exceptionOrNull() as? ResponseStatusException
+        ex?.statusCode?.value() shouldBe HttpStatus.UNAUTHORIZED.value()
+    }
+
+    "resolveCurrentIdentity ignores a Cf-Access-Jwt-Assertion in favour of x-forwarded-email" {
+        setRequest {
+            addHeader(cfAccessHeader, unsignedJwt(mapOf("email" to "admin@example.com")))
+            addHeader(AuthSecurityService.X_FORWARDED_EMAIL_HEADER, "me@example.com")
+        }
+
+        service.resolveCurrentIdentity() shouldBe "me@example.com"
     }
 
     // -------------------------------------------------------------------------
@@ -96,15 +96,15 @@ class AuthSecurityServiceUnitSpec : StringSpec({
         service.resolveCurrentIdentity() shouldBe "dave@example.com"
     }
 
-    "resolveCurrentIdentity prefers Cf-Access-Jwt-Assertion over Authorization header" {
+    "resolveCurrentIdentity does not let a Cf-Access-Jwt-Assertion override the Authorization header" {
         val cfJwt = buildJwt(mapOf("email" to "cf@example.com"))
         val authJwt = buildJwt(mapOf("preferred_username" to "auth@example.com"))
         setRequest {
-            addHeader(AuthSecurityService.CF_ACCESS_JWT_ASSERTION_HEADER, cfJwt)
+            addHeader(cfAccessHeader, cfJwt)
             addHeader(AuthSecurityService.AUTHORIZATION_HEADER, "Bearer $authJwt")
         }
 
-        service.resolveCurrentIdentity() shouldBe "cf@example.com"
+        service.resolveCurrentIdentity() shouldBe "auth@example.com"
     }
 
     "resolveCurrentIdentity prefers Authorization over x-forwarded-email" {
