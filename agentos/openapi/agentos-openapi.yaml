@@ -9499,6 +9499,11 @@ components:
           $ref: "#/components/schemas/Recurrence"
         removed:
           type: boolean
+        targetUserIds:
+          type: array
+          items:
+            type: string
+            format: uuid
         updatedBy:
           type: string
         updatedOn:
@@ -9519,6 +9524,7 @@ components:
       - promptContent
       - recurrence
       - removed
+      - targetUserIds
       - worktree
     ScheduledPromptEffectiveRequest:
       type: object

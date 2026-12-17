@@ -16,6 +16,7 @@ import {
   AgentConfigControllerService,
   DAY_OF_WEEK_LABELS,
   DayOfWeek,
+  MemberItem,
   ScheduledPrompt,
   SchedulerEndType,
   SchedulerUnit,
@@ -23,6 +24,7 @@ import {
 import { DS_PAGE_KIT } from '@whoz-oss/design-system'
 import { catchError, forkJoin, of, Observable } from 'rxjs'
 import { ScheduledPromptStateService } from '../../services/scheduled-prompt-state.service'
+import { NamespaceMemberStateService } from '../../services/namespace-member-state.service'
 import { localTimeHint } from '../../utils/schedule-label'
 
 /**
@@ -48,6 +50,7 @@ export class ScheduledPromptFormComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef)
   private readonly state = inject(ScheduledPromptStateService)
   private readonly agentConfigController = inject(AgentConfigControllerService)
+  private readonly memberState = inject(NamespaceMemberStateService)
 
   protected readonly namespaceId: string | undefined = this.route.snapshot.params['namespaceId'] as string | undefined
   /** True when loaded from /admin/scheduled-prompts — platform scope, no namespaceId in route. */
@@ -101,6 +104,8 @@ export class ScheduledPromptFormComponent implements OnInit {
       // State
       enabled: new FormControl<boolean>(true, { nonNullable: true }),
       worktree: new FormControl<boolean>(false, { nonNullable: true }),
+      /** Internal ids of the members the prompt runs for. Empty = every member the agent is deployed to. */
+      targetUserIds: new FormControl<string[]>([], { nonNullable: true }),
 
       // External metadata
       externalMetadataJson: new FormControl<string>('', {
@@ -165,6 +170,9 @@ export class ScheduledPromptFormComponent implements OnInit {
   }
   protected get worktreeControl() {
     return this.form.controls.worktree
+  }
+  protected get targetUserIdsControl() {
+    return this.form.controls.targetUserIds
   }
   protected get externalMetadataJsonControl() {
     return this.form.controls.externalMetadataJson
@@ -244,6 +252,9 @@ export class ScheduledPromptFormComponent implements OnInit {
   private readonly agentConfigs = signal<AgentConfig[]>([])
   protected readonly availableAgentConfigs = this.agentConfigs.asReadonly()
 
+  private readonly memberList = signal<MemberItem[]>([])
+  protected readonly members = this.memberList.asReadonly()
+
   /** Shape of the flowConfiguration field, shown as a placeholder. */
   protected readonly flowConfigurationPlaceholder = JSON.stringify(
     {
@@ -284,12 +295,14 @@ export class ScheduledPromptFormComponent implements OnInit {
     forkJoin({
       prompt: this.state.getById(id),
       agentConfigs: this.agentConfigs$(),
+      members: this.members$(),
     })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: ({ prompt, agentConfigs }) => {
+        next: ({ prompt, agentConfigs, members }) => {
           this.existingPrompt = prompt
           this.agentConfigs.set(agentConfigs)
+          this.memberList.set(members)
           this.hydrateForm(prompt)
           this.isLoading.set(false)
         },
@@ -304,6 +317,15 @@ export class ScheduledPromptFormComponent implements OnInit {
     this.agentConfigs$()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((agentConfigs) => this.agentConfigs.set(agentConfigs))
+    this.members$()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((members) => this.memberList.set(members))
+  }
+
+  /** Namespace members for the target picker. Platform prompts have none; a failure just hides the picker. */
+  private members$(): Observable<MemberItem[]> {
+    if (this.isPlatformMode) return of([] as MemberItem[])
+    return this.memberState.listMembers(this.namespaceId!).pipe(catchError(() => of([] as MemberItem[])))
   }
 
   private agentConfigs$(): Observable<AgentConfig[]> {
@@ -333,6 +355,7 @@ export class ScheduledPromptFormComponent implements OnInit {
     this.occurrenceCountControl.setValue(def.planning.maxOccurrenceCount ?? null)
     this.enabledControl.setValue(def.enabled)
     this.worktreeControl.setValue(def.worktree ?? false)
+    this.targetUserIdsControl.setValue(def.targetUserIds ?? [])
     this.externalMetadataJsonControl.setValue(def.externalMetadata ? JSON.stringify(def.externalMetadata, null, 2) : '')
     this.flowConfigurationJsonControl.setValue(
       def.flowConfiguration ? JSON.stringify(def.flowConfiguration, null, 2) : ''
@@ -351,6 +374,31 @@ export class ScheduledPromptFormComponent implements OnInit {
     const current = this.daysControl.value
     const next = current.includes(day) ? current.filter((d) => d !== day) : [...current, day]
     this.daysControl.setValue(next)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Target member checkbox helpers
+  // ---------------------------------------------------------------------------
+
+  protected isMemberSelected(id: string): boolean {
+    return this.targetUserIdsControl.value.includes(id)
+  }
+
+  protected toggleMember(id: string): void {
+    const current = this.targetUserIdsControl.value
+    const next = current.includes(id) ? current.filter((i) => i !== id) : [...current, id]
+    this.targetUserIdsControl.setValue(next)
+  }
+
+  protected memberLabel(member: MemberItem): string {
+    const fullName = `${member.firstname ?? ''} ${member.lastname ?? ''}`.trim()
+    return fullName || member.email
+  }
+
+  /** Selected ids that are not in the member list (member removed, or list unavailable): kept visible so they can be unchecked. */
+  protected unknownSelectedIds(): string[] {
+    const known = new Set(this.memberList().map((m) => m.id))
+    return this.targetUserIdsControl.value.filter((id) => !known.has(id))
   }
 
   protected resolveAgentConfigName(id: string): string {
@@ -392,6 +440,8 @@ export class ScheduledPromptFormComponent implements OnInit {
       enabled: this.enabledControl.value,
       // Platform-scope prompts never run per user: the option means nothing there.
       worktree: this.isPlatformMode ? false : this.worktreeControl.value,
+      // Empty = every eligible member. The backend refuses a selection on a platform prompt (422).
+      targetUserIds: this.isPlatformMode ? [] : this.targetUserIdsControl.value,
       removed: this.existingPrompt?.removed ?? false,
       externalMetadata: (() => {
         const raw = this.externalMetadataJsonControl.value.trim()
