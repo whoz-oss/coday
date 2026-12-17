@@ -106,7 +106,9 @@ class CaseServiceUsageCleanupSpec : StringSpec({
             record.cost shouldBe fixture.usage.estimatedCostUsd
             record.outcome shouldBe UsageOutcome.COMPLETED
             fixture.events.findByParent(fixture.case.id).filterIsInstance<AgentFinishedEvent>().single().llmUsage shouldBe fixture.usage
-            val state = fixture.costs.state(fixture.case.id)
+            val window = fixture.events.findByParent(fixture.case.id).filterIsInstance<AgentFinishedEvent>().single().costWindow.shouldNotBeNull()
+            window.cost shouldBe fixture.usage.estimatedCostUsd
+            window.threshold shouldBe 10.0            val state = fixture.costs.state(fixture.case.id)
             state.active shouldBe false
             state.liveTokens shouldBe 0L
             state.cost shouldBe fixture.usage.estimatedCostUsd

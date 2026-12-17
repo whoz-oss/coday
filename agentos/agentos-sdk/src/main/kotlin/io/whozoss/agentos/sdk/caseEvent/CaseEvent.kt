@@ -9,6 +9,7 @@ import com.fasterxml.jackson.annotation.JsonValue
 import tools.jackson.databind.JsonNode
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
+import io.whozoss.agentos.sdk.api.usageRecord.CostWindowDto
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.Entity
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -204,6 +205,9 @@ data class AgentFinishedEvent(
     /** Context window (tokens) of the model this run used, from AiModel.contextWindow. Null when not configured. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     val contextWindow: Long? = null,
+    /** Cost window of this answer when it finished. Null when usage tracking is off or the window is unavailable. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    val costWindow: CostWindowDto? = null,
 ) : CaseEvent {
     override val type: CaseEventType = CaseEventType.AGENT_FINISHED
 }

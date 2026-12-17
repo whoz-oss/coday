@@ -5,6 +5,7 @@ import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.sdk.api.usageRecord.AdjustCostThresholdRequest
 import io.whozoss.agentos.sdk.api.usageRecord.ContinueCostRequest
 import io.whozoss.agentos.sdk.api.usageRecord.RunCostApi
 import io.whozoss.agentos.sdk.api.usageRecord.RunCostDto
@@ -43,6 +44,13 @@ class RunCostController(
         @PathVariable caseId: UUID,
         @RequestBody request: ContinueCostRequest,
     ): RunCostDto = withCallerPermissions(costs.continueRun(caseId, request.expectedThreshold))
+
+    @PostMapping("/threshold", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    @PreAuthorize("hasPermission(#caseId, 'Case', 'WRITE')")
+    override fun adjustCostThreshold(
+        @PathVariable caseId: UUID,
+        @RequestBody request: AdjustCostThresholdRequest,
+    ): RunCostDto = withCallerPermissions(costs.adjustThreshold(caseId, request.expectedThreshold, request.threshold))
 
     @PostMapping("/stop")
     @ResponseStatus(HttpStatus.NO_CONTENT)

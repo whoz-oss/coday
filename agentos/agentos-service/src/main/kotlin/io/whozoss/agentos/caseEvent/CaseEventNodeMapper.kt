@@ -3,6 +3,8 @@ package io.whozoss.agentos.caseEvent
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
+import io.whozoss.agentos.sdk.api.usageRecord.CostBreakdownDto
+import io.whozoss.agentos.sdk.api.usageRecord.CostWindowDto
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentRunningEvent
 import io.whozoss.agentos.sdk.caseEvent.AgentSelectedEvent
@@ -189,6 +191,12 @@ class CaseEventNodeMapper(
                     node.maxIterationsReached,
                     node.contextTokens,
                     node.contextWindow,
+                    node.windowCost,
+                    node.windowUnknownCostCount,
+                    node.windowThreshold,
+                    node.windowInputCost,
+                    node.windowOutputCost,
+                    node.windowCacheCost,
                     node.created,
                     node.createdBy,
                     node.modified,
@@ -493,6 +501,20 @@ class CaseEventNodeMapper(
             maxIterationsReached = n.maxIterationsReached,
             contextTokens = n.contextTokens,
             contextWindow = n.contextWindow,
+            costWindow =
+                n.windowCost?.let { cost ->
+                    CostWindowDto(
+                        cost = cost,
+                        unknownCostCount = n.windowUnknownCostCount ?: 0L,
+                        threshold = n.windowThreshold,
+                        breakdown =
+                            CostBreakdownDto(
+                                input = n.windowInputCost ?: 0.0,
+                                output = n.windowOutputCost ?: 0.0,
+                                cache = n.windowCacheCost ?: 0.0,
+                            ),
+                    )
+                },
         )
 
     private fun toDomain(n: AgentRunningEventNode) =
@@ -740,6 +762,12 @@ class CaseEventNodeMapper(
             maxIterationsReached = e.maxIterationsReached,
             contextTokens = e.contextTokens,
             contextWindow = e.contextWindow,
+            windowCost = e.costWindow?.cost,
+            windowUnknownCostCount = e.costWindow?.unknownCostCount,
+            windowThreshold = e.costWindow?.threshold,
+            windowInputCost = e.costWindow?.breakdown?.input,
+            windowOutputCost = e.costWindow?.breakdown?.output,
+            windowCacheCost = e.costWindow?.breakdown?.cache,
             created = e.metadata.created,
             createdBy = e.metadata.createdBy,
             modified = e.metadata.modified,

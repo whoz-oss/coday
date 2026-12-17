@@ -1197,6 +1197,7 @@ class CaseServiceImpl(
                                 llmUsage = usageAccumulator.total,
                                 contextTokens = usageAccumulator.lastContextTokens,
                                 contextWindow = usageAccumulator.lastContextWindow,
+                                costWindow = costRegistration?.let { runCatching { runCostService?.window(caseId) }.getOrNull() },
                             )
                         } else {
                             event
