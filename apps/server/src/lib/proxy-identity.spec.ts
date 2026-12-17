@@ -35,36 +35,35 @@ describe('decideProxyIdentity', () => {
     expect(result).toEqual({ action: 'set', value: 'service-account' })
   })
 
-  it('leaves the request untouched when auth is disabled and no env var is set', () => {
+  it('sends no identity when auth is disabled and no env var is set', () => {
     const result = decideProxyIdentity({ authEnabled: false, resolveUser: () => 'os-user' })
-    expect(result).toEqual({ action: 'keep' })
+    expect(result).toEqual({ action: 'remove' })
   })
 })
 
 describe('applyProxyIdentity', () => {
   const makeReq = () => ({ setHeader: jest.fn(), removeHeader: jest.fn() })
+  const clientHeaders = ['x-external-user-id', 'x-forwarded-email', 'cf-access-jwt-assertion', 'x-gateway-token']
 
-  it('sets a lowercase x-external-user-id header and drops the Cloudflare Access header', () => {
+  it('drops every client identity header, then sets x-external-user-id and the gateway token', () => {
+    const req = makeReq()
+    applyProxyIdentity(req, { action: 'set', value: 'alice@example.com' }, 'gateway-secret')
+    for (const header of clientHeaders) expect(req.removeHeader).toHaveBeenCalledWith(header)
+    expect(req.setHeader).toHaveBeenCalledWith('x-external-user-id', 'alice@example.com')
+    expect(req.setHeader).toHaveBeenCalledWith('x-gateway-token', 'gateway-secret')
+  })
+
+  it('sets no gateway token when none is configured', () => {
     const req = makeReq()
     applyProxyIdentity(req, { action: 'set', value: 'alice@example.com' })
+    expect(req.setHeader).toHaveBeenCalledTimes(1)
     expect(req.setHeader).toHaveBeenCalledWith('x-external-user-id', 'alice@example.com')
-    expect(req.removeHeader).toHaveBeenCalledWith('cf-access-jwt-assertion')
-    expect(req.removeHeader).not.toHaveBeenCalledWith('x-external-user-id')
   })
 
-  it('removes every client-supplied identity header', () => {
+  it('removes every client identity header and sets nothing, not even the gateway token', () => {
     const req = makeReq()
-    applyProxyIdentity(req, { action: 'remove' })
-    expect(req.removeHeader).toHaveBeenCalledWith('x-external-user-id')
-    expect(req.removeHeader).toHaveBeenCalledWith('x-forwarded-email')
-    expect(req.removeHeader).toHaveBeenCalledWith('cf-access-jwt-assertion')
+    applyProxyIdentity(req, { action: 'remove' }, 'gateway-secret')
+    for (const header of clientHeaders) expect(req.removeHeader).toHaveBeenCalledWith(header)
     expect(req.setHeader).not.toHaveBeenCalled()
-  })
-
-  it('does nothing on keep', () => {
-    const req = makeReq()
-    applyProxyIdentity(req, { action: 'keep' })
-    expect(req.setHeader).not.toHaveBeenCalled()
-    expect(req.removeHeader).not.toHaveBeenCalled()
   })
 })

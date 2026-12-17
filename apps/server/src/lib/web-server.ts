@@ -23,6 +23,7 @@ import { debugLog } from './log'
 import { applyProxyIdentity, decideProxyIdentity } from './proxy-identity'
 import { resolveUsername } from './resolve-username'
 import { createIdentityProvider } from './runtime/identity'
+import { gatewayTokenFor } from './runtime/gateway-token'
 import { isManagedFactoryDisabled } from './runtime/factory-option'
 import { portsFor, profileBase } from './runtime/port-scheme'
 import { readState } from './runtime/state'
@@ -83,6 +84,9 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
 
   // Identity of proxied requests when `--auth` is off: env var, else the first-run identity (read per request).
   const currentIdentity = createIdentityProvider(configDir)
+  // Proves to AgentOS / Factory (auth mode) that an identity header comes from this server. Read per request: the
+  // managed runtime generates it at provisioning, after the server started.
+  const gatewayToken = (): string | undefined => gatewayTokenFor(configDir)
 
   // Cloudflare Access is trusted only when configured, and only for tokens that pass verification
   // (see ./cloudflare-access.ts). Otherwise the client-writable Cf-Access-Jwt-Assertion header is ignored.
@@ -108,7 +112,8 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
         authEnabled: !!codayOptions.auth,
         envUserId: currentIdentity(),
         resolveUser: () => getUsername(req as express.Request),
-      })
+      }),
+      gatewayToken()
     )
   }
 
@@ -138,6 +143,7 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
       setupEnabled,
       externalAgentosUrl: AGENTOS_URL_ENV,
       externalFactoryUrl: FACTORY_URL_ENV,
+      gatewayToken,
       // Behind --auth the caller is whoever the proxy says: no single identity to create platform models as.
       catchUpIdentity: codayOptions.auth ? undefined : currentIdentity,
     })

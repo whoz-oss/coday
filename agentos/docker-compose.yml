@@ -14,6 +14,11 @@ services:
       - SPRING_PROFILES_ACTIVE=docker
       - SERVER_PORT=8080
 
+      # Security: a container listens on every interface, so AgentOS only starts in auth mode, reading
+      # identity headers from the gateway that sends this shared token (at least 32 characters).
+      - AGENTOS_SECURITY_MODE=auth
+      - AGENTOS_SECURITY_GATEWAY_TOKEN=${AGENTOS_SECURITY_GATEWAY_TOKEN:?set a random gateway token of 32+ characters}
+
       # PF4J configuration
       - AGENTOS_PLUGINS_DIR=/app/plugins
 

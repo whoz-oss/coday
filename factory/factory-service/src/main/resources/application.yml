@@ -1,5 +1,7 @@
 server:
   port: 8141
+  # Loopback by default: `local` security mode refuses to start on any other address.
+  address: ${FACTORY_SERVER_ADDRESS:${FACTORY_BIND_HOST:127.0.0.1}}
 
 spring:
   application:
@@ -62,11 +64,13 @@ factory:
   security:
     # Identity resolution mode, SHARED with AgentOS (same variable, same values):
     #  - local (default): every caller is the OS user running Factory; headers and
-    #    bearers are ignored. Single-user machines only.
-    #  - auth: identity comes from a Factory JWT (Authorization: Bearer) or from the
-    #    headers of an authenticating proxy (X-External-User-Id, x-forwarded-email);
-    #    Cf-Access-Jwt-Assertion is never read (Coday Express verifies it); no identity gives 401.
+    #    bearers are ignored. Single-user machines only: refused unless server.address is loopback.
+    #  - auth: identity comes from a Factory JWT (Authorization: Bearer), or from the identity
+    #    headers (X-External-User-Id, x-forwarded-email) of a gateway sending gateway-token in
+    #    X-Gateway-Token; no identity gives 401. Refused with a public fake-idp-secret.
     mode: ${FACTORY_SECURITY_MODE:local}
+    # Shared secret of the trusted gateway (Coday Express). Empty: identity headers are never read.
+    gateway-token: ${FACTORY_SECURITY_GATEWAY_TOKEN:${CODAY_GATEWAY_TOKEN:}}
     # Secret the HS256 JWTs of the Factory users are signed with. Mint a token with
     # `./gradlew :factory-service:mintToken` (see factory/tools/FACTORY_WORKSTREAM_HTTP_API.md).
     fake-idp-secret: ${FACTORY_FAKE_IDP_SECRET:dev-fake-idp-secret-key-change-in-prod-32bytes}
@@ -78,6 +82,8 @@ factory:
     jira-api-token: ${JIRA_API_TOKEN:}
   proxy:
     agentos-url: ${AGENTOS_URL:http://localhost:8124}
+    # Sent to AgentOS in X-Gateway-Token with the identity of each call (required by AgentOS in auth mode).
+    agentos-gateway-token: ${AGENTOS_SECURITY_GATEWAY_TOKEN:${CODAY_GATEWAY_TOKEN:}}
   outbox:
     # Background drain of the transactional outbox (`result_submitted` →
     # sequencer continuation). Enabled in production; the shared integration

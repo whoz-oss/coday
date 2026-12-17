@@ -1,6 +1,5 @@
 package io.whozoss.factory.web.security
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.config.FactoryProperties
 import io.whozoss.factory.config.SecurityMode
 import io.whozoss.factory.web.TokenVerifier
@@ -13,8 +12,10 @@ import org.springframework.context.annotation.Configuration
  * (`FACTORY_SECURITY_MODE`, shared with AgentOS):
  *
  *  - `local` (default): [LocalIdentityResolver], the OS username;
- *  - `auth`: [AuthIdentityResolver], a Factory JWT or the upstream proxy headers.
+ *  - `auth`: [AuthIdentityResolver], a Factory JWT or the headers of a gateway presenting
+ *    `factory.security.gateway-token`.
  *
+ * The startup checks of each mode are in [SecurityModeBanner].
  * Mirrors `io.whozoss.agentos.security.SecurityConfiguration` of `agentos-service`.
  */
 @Configuration
@@ -24,14 +25,14 @@ class SecurityConfiguration(
     private val logger = KotlinLogging.logger {}
 
     @Bean
-    fun identityResolver(tokenVerifier: TokenVerifier, objectMapper: ObjectMapper): IdentityResolver =
+    fun identityResolver(tokenVerifier: TokenVerifier): IdentityResolver =
         when (properties.security.mode) {
             SecurityMode.AUTH -> {
                 logger.info {
-                    "[Security] Mode: auth (Factory JWT / X-External-User-Id / " +
-                        "bearer preferred_username / x-forwarded-email)"
+                    "[Security] Mode: auth (Factory JWT / gateway-authenticated X-External-User-Id / x-forwarded-email, " +
+                        "gateway token ${if (properties.security.gatewayToken.isEmpty()) "not configured" else "configured"})"
                 }
-                AuthIdentityResolver(tokenVerifier, objectMapper)
+                AuthIdentityResolver(tokenVerifier, properties.security.gatewayToken)
             }
             SecurityMode.LOCAL -> {
                 logger.info { "[Security] Mode: local (OS username '${LocalIdentityResolver.systemOsUsername()}')" }

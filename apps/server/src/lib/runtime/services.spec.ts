@@ -7,6 +7,7 @@ const secrets: RuntimeSecrets = {
   agentosEncryptionSalt: 'as',
   factoryEncryptionKey: 'fk',
   factoryEncryptionSalt: 'fs',
+  gatewayToken: 'gt',
 }
 const base = { configDir: '/c', version: '1.0.0', baseEnv: { PATH: '/bin' } as NodeJS.ProcessEnv }
 const agentos = (over = {}) =>
@@ -22,9 +23,10 @@ describe('buildAgentosSpec (unmanaged profile)', () => {
     expect(spec.env['AGENTOS_BOOTSTRAP_ADMIN_EXTERNAL_ID']).toBe('me@acme.com')
   })
 
-  it('passes the generated encryption key and salt', () => {
+  it('passes the generated encryption key and salt, and the gateway token', () => {
     expect(spec.env['AGENTOS_ENCRYPTION_KEY']).toBe('ak')
     expect(spec.env['AGENTOS_ENCRYPTION_SALT']).toBe('as')
+    expect(spec.env['AGENTOS_SECURITY_GATEWAY_TOKEN']).toBe('gt')
   })
 
   it('pins the data under configDir and the Bolt port', () => {
@@ -107,6 +109,8 @@ describe('buildFactorySpec', () => {
     expect(spec.env['FACTORY_FAKE_IDP_SECRET']).toBe('idp-secret')
     expect(spec.env['FACTORY_ENCRYPTION_KEY']).toBe('fk')
     expect(spec.env['FACTORY_ENCRYPTION_SALT']).toBe('fs')
+    expect(spec.env['FACTORY_SECURITY_GATEWAY_TOKEN']).toBe('gt')
+    expect(spec.env['AGENTOS_SECURITY_GATEWAY_TOKEN']).toBe('gt')
     expect(spec.env['AGENTOS_URL']).toBe('http://127.0.0.1:3001')
     expect(spec.args).toEqual(
       expect.arrayContaining(['-jar', '/c/factory/factory-service-1.0.0.jar', '--server.port=3003'])
@@ -119,6 +123,7 @@ describe('buildFactorySpec', () => {
     expect(spec.env['FACTORY_SECURITY_MODE']).toBeUndefined()
     expect(spec.args.join(' ')).not.toContain('--server.address')
     expect(spec.env['FACTORY_FAKE_IDP_SECRET']).toBeUndefined()
+    expect(spec.env['FACTORY_SECURITY_GATEWAY_TOKEN']).toBeUndefined()
     expect(spec.env['AGENTOS_URL']).toBe('http://127.0.0.1:3001')
   })
 })

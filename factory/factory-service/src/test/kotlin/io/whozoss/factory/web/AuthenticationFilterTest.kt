@@ -31,7 +31,13 @@ class AuthenticationFilterTest {
         filterWith(LocalIdentityResolver { os }, membership)
 
     private fun authFilter(membership: MembershipResolver = LocalDevMembershipResolver()) =
-        filterWith(AuthIdentityResolver(JwtTokenVerifier(properties()), mapper), membership)
+        filterWith(AuthIdentityResolver(JwtTokenVerifier(properties()), gatewayToken), membership)
+
+    private val gatewayToken = "unit-test-gateway-token-0123456789abcdef"
+
+    /** The headers of a trusted gateway: the gateway token plus [identity]. */
+    private fun fromGateway(vararg identity: Pair<String, String>): Map<String, String> =
+        mapOf("X-Gateway-Token" to gatewayToken) + identity
 
     private fun jwt(claims: Map<String, Any?>, signedWith: String = secret): String =
         FakeIdp.issueJwt(claims, signedWith)
@@ -183,7 +189,7 @@ class AuthenticationFilterTest {
         val outcome = run(
             authFilter(),
             bearer = validJwt("alice"),
-            headers = mapOf(
+            headers = fromGateway(
                 "X-External-User-Id" to "external",
                 "Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com")),
                 "x-forwarded-email" to "fwd@corp.com",
@@ -194,17 +200,33 @@ class AuthenticationFilterTest {
     }
 
     @Test
-    fun `auth mode X-External-User-Id beats the forwarded email`() {
+    fun `auth mode X-External-User-Id from the gateway beats the forwarded email`() {
         val outcome = run(
             authFilter(),
-            headers = mapOf(
-                "X-External-User-Id" to "external",
-                "Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com")),
-                "x-forwarded-email" to "fwd@corp.com",
-            ),
+            headers = fromGateway("X-External-User-Id" to "external", "x-forwarded-email" to "fwd@corp.com"),
         )
 
         assertThat(outcome.user?.userId).isEqualTo("external")
+    }
+
+    @Test
+    fun `auth mode identity headers without the gateway token are refused`() {
+        listOf(
+            mapOf("X-External-User-Id" to "admin"),
+            mapOf("x-forwarded-email" to "admin@corp.com"),
+            mapOf("X-External-User-Id" to "admin", "X-Gateway-Token" to "wrong"),
+            mapOf("X-External-User-Id" to "admin", "X-Gateway-Token" to gatewayToken.dropLast(1)),
+        ).forEach { headers ->
+            assertUnauthenticated(run(authFilter(), headers = headers))
+        }
+    }
+
+    @Test
+    fun `auth mode without a configured gateway token never reads identity headers`() {
+        val noGateway = filterWith(AuthIdentityResolver(JwtTokenVerifier(properties())))
+
+        assertUnauthenticated(run(noGateway, headers = mapOf("X-External-User-Id" to "admin", "X-Gateway-Token" to "")))
+        assertThat(run(noGateway, bearer = validJwt("alice")).user?.userId).isEqualTo("alice")
     }
 
     @Test
@@ -212,32 +234,23 @@ class AuthenticationFilterTest {
         val forged = foreignJwt(mapOf("email" to "admin@corp.com"))
 
         assertThat(
-            run(authFilter(), headers = mapOf("Cf-Access-Jwt-Assertion" to forged, "x-forwarded-email" to "fwd@corp.com")).user?.userId,
+            run(authFilter(), headers = fromGateway("Cf-Access-Jwt-Assertion" to forged, "x-forwarded-email" to "fwd@corp.com")).user?.userId,
         ).isEqualTo("fwd@corp.com")
-        assertUnauthenticated(run(authFilter(), headers = mapOf("Cf-Access-Jwt-Assertion" to forged)))
+        assertUnauthenticated(run(authFilter(), headers = fromGateway("Cf-Access-Jwt-Assertion" to forged)))
     }
 
     @Test
-    fun `auth mode an unverified bearer gives its preferred_username`() {
-        val outcome = run(authFilter(), bearer = foreignJwt(mapOf("preferred_username" to "bob@corp.com")))
+    fun `auth mode an unverified bearer is no identity, its preferred_username is never read`() {
+        val forged = foreignJwt(mapOf("preferred_username" to "admin@corp.com"))
 
-        assertThat(outcome.user?.userId).isEqualTo("bob@corp.com")
+        assertUnauthenticated(run(authFilter(), bearer = forged))
+        assertThat(run(authFilter(), bearer = forged, headers = fromGateway("x-forwarded-email" to "fwd@corp.com")).user?.userId)
+            .isEqualTo("fwd@corp.com")
     }
 
     @Test
-    fun `auth mode a Cloudflare JWT does not override the bearer preferred_username`() {
-        val outcome = run(
-            authFilter(),
-            bearer = foreignJwt(mapOf("preferred_username" to "bob@corp.com")),
-            headers = mapOf("Cf-Access-Jwt-Assertion" to foreignJwt(mapOf("email" to "cf@corp.com"))),
-        )
-
-        assertThat(outcome.user?.userId).isEqualTo("bob@corp.com")
-    }
-
-    @Test
-    fun `auth mode x-forwarded-email is the last resort`() {
-        val outcome = run(authFilter(), headers = mapOf("x-forwarded-email" to "fwd@corp.com"))
+    fun `auth mode x-forwarded-email from the gateway is the last resort`() {
+        val outcome = run(authFilter(), headers = fromGateway("x-forwarded-email" to "fwd@corp.com"))
 
         assertThat(outcome.user?.userId).isEqualTo("fwd@corp.com")
     }
@@ -247,7 +260,7 @@ class AuthenticationFilterTest {
         val outcome = run(
             authFilter(),
             bearer = "not-a-jwt",
-            headers = mapOf(
+            headers = fromGateway(
                 "Cf-Access-Jwt-Assertion" to "a.%%%.c",
                 "x-forwarded-email" to "fwd@corp.com",
             ),
@@ -257,11 +270,11 @@ class AuthenticationFilterTest {
     }
 
     @Test
-    fun `auth mode blank headers and claims of the wrong type are not identities`() {
+    fun `auth mode blank headers are not identities`() {
         val outcome = run(
             authFilter(),
             bearer = foreignJwt(mapOf("preferred_username" to 42)),
-            headers = mapOf("X-External-User-Id" to "  ", "x-forwarded-email" to " "),
+            headers = fromGateway("X-External-User-Id" to "  ", "x-forwarded-email" to " "),
         )
 
         assertUnauthenticated(outcome)
@@ -302,7 +315,7 @@ class AuthenticationFilterTest {
         assertThat(run(localFilter(membership = membership)).user?.organizationId).isEqualTo(custom)
         assertThat(run(localFilter(membership = membership), bearer = "garbage").user?.organizationId).isEqualTo(custom)
         assertThat(run(authFilter(membership), bearer = validJwt()).user?.organizationId).isEqualTo(custom)
-        assertThat(run(authFilter(membership), headers = mapOf("x-forwarded-email" to "a@b.c")).user?.organizationId).isEqualTo(custom)
+        assertThat(run(authFilter(membership), headers = fromGateway("x-forwarded-email" to "a@b.c")).user?.organizationId).isEqualTo(custom)
     }
 
     // ----- which paths are guarded ---------------------------------------

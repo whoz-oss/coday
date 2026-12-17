@@ -34,7 +34,6 @@ class WorkflowDefinitionAuthoringAuthTest {
     private val filter = AuthenticationFilter(
         AuthIdentityResolver(
             JwtTokenVerifier(FactoryProperties(security = FactoryProperties.Security(fakeIdpSecret = secret))),
-            mapper,
         ),
         membership,
     )

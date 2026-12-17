@@ -59,6 +59,13 @@ installer handles the prerequisites and their first-run wizard reports the same 
      `email` claim is used. Not configured, the header is ignored: any client can write it.
   2. **Reverse-proxy header** — the `x-forwarded-email` header set by an upstream auth proxy (e.g. oauth2-proxy). The
      proxy must overwrite or strip it on every inbound request, and the server must only be reachable through it.
+
+  Express forwards the resolved identity to AgentOS and Factory with a shared gateway token (`CODAY_GATEWAY_TOKEN`, or
+  `AGENTOS_SECURITY_GATEWAY_TOKEN`), which AgentOS and Factory in `auth` mode require before reading any identity header.
+  Set the same value in `AGENTOS_SECURITY_GATEWAY_TOKEN` for AgentOS and `FACTORY_SECURITY_GATEWAY_TOKEN` for Factory
+  (a random string of 32 characters or more). In `auth` mode AgentOS no longer creates users on their first request: an
+  administrator adds them, unless `AGENTOS_SECURITY_AUTO_PROVISION_USERS=true`. `AGENTOS_SECURITY_ALLOWED_EMAIL_DOMAINS`
+  restricts the accepted identities to the listed email domains (comma-separated).
 - `--configDir <path>` - Custom path to the config directory (default: `~/.coday`)
 - `--no-open` - Do not open the browser on start. `CODAY_NO_OPEN=1` does the same
 - `--managed` - Run everything in one process, with a plain console (what the desktop apps use)

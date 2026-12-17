@@ -35,5 +35,10 @@ data class FactoryProperties(
          * See `io.whozoss.factory.web.security`.
          */
         val mode: SecurityMode = SecurityMode.LOCAL,
+        /**
+         * Shared secret a trusted gateway (Coday Express) sends in `X-Gateway-Token`, in `auth` mode.
+         * Identity headers of a request without it are ignored. Empty: only Factory JWTs authenticate.
+         */
+        val gatewayToken: String = "",
     )
 }
