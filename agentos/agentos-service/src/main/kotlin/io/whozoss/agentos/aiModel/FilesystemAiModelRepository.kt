@@ -6,6 +6,7 @@ import io.whozoss.agentos.namespace.NamespaceRepository
 import io.whozoss.agentos.plugin.filesystem.FilesystemYamlCacheRegistry
 import io.whozoss.agentos.sdk.aiProvider.AiModel
 import io.whozoss.agentos.sdk.aiProvider.AiProvider
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.aiProvider.ModelPricing
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import mu.KLogging
@@ -136,6 +137,7 @@ class FilesystemAiModelRepository(
             contextWindow = yaml.contextWindow,
             pricing = yaml.pricing,
             supportsAdvancedExecution = yaml.supportsAdvancedExecution,
+            api = yaml.api,
         )
     }
 
@@ -163,6 +165,7 @@ class FilesystemAiModelRepository(
  *   cacheRead: 0.2
  *   cacheWrite: 2.5
  * supportsAdvancedExecution: true   # optional, default false: capability required by agents configured in ADVANCED mode; never changes an agent's mode
+ * api: RESPONSES                    # optional, default Auto: CHAT_COMPLETIONS or RESPONSES, read for OpenAI providers only
  * ```
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -177,4 +180,5 @@ private data class AiModelYamlModel(
     val contextWindow: Long? = null,
     val pricing: ModelPricing? = null,
     val supportsAdvancedExecution: Boolean = false,
+    val api: ModelApi? = null,
 )

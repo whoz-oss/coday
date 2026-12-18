@@ -12,6 +12,7 @@ import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.aiProvider.AiModel
+import io.whozoss.agentos.sdk.aiProvider.ModelApi
 import io.whozoss.agentos.sdk.aiProvider.ReasoningEffort
 import io.whozoss.agentos.sdk.api.aiProvider.AiModelDto
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -131,6 +132,16 @@ class AiModelControllerSpec : StringSpec({
 
         updated.reasoningEffort shouldBe null
         verify(exactly = 1) { service.update(match { it.reasoningEffort == null }) }
+    }
+
+    "update stores the api, and a payload without one sets it back to Auto" {
+        val existing = model().copy(api = ModelApi.CHAT_COMPLETIONS)
+        val payload = resource(id = existing.metadata.id)
+        every { service.findById(existing.metadata.id) } returns existing
+        every { service.update(any()) } answers { firstArg() }
+
+        controller.update(existing.metadata.id, payload.copy(api = ModelApi.RESPONSES)).api shouldBe ModelApi.RESPONSES
+        controller.update(existing.metadata.id, payload).api shouldBe null
     }
 
     "update stores the supportsAdvancedExecution flag" {

@@ -24,7 +24,7 @@ internal fun interface RequestyBodyStep {
 }
 
 /**
- * Rewrites the outgoing `/chat/completions` request of the OpenAI-compatible transport when it reaches Requesty,
+ * Rewrites the outgoing `/chat/completions` and `/responses` requests of the OpenAI SDK transport when they reach Requesty,
  * by chaining [RequestyBodyStep]s on a single parse of the JSON body ([RequestyPromptCache.step] for the explicit
  * cache markers, [RequestyMetadata] for the case id, the tool tags and `extra.TOOL`).
  *
@@ -39,7 +39,8 @@ internal object RequestyRequestRewriter : KLogging() {
     /** Above this size a request body is sent unchanged: neither copied, parsed nor rewritten. */
     const val MAX_REWRITE_BYTES = 8L * 1024 * 1024
 
-    private const val CHAT_COMPLETIONS_PATH = "/chat/completions"
+    /** Chat completions and the Responses API. */
+    private val PATHS = listOf("/chat/completions", "/responses")
 
     /** Exact numbers, so a re-serialized body keeps the values Spring AI wrote (e.g. temperature). */
     private val mapper: ObjectMapper =
@@ -133,5 +134,5 @@ internal object RequestyRequestRewriter : KLogging() {
             body
         }
 
-    private fun isChatCompletions(path: String?): Boolean = path?.endsWith(CHAT_COMPLETIONS_PATH) == true
+    private fun isChatCompletions(path: String?): Boolean = PATHS.any { path?.endsWith(it) == true }
 }

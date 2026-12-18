@@ -127,6 +127,28 @@ class RequestyMetadataUnitSpec :
                 json("""{"tags":["tool:new_tool"],"extra":{"TOOL":"new_tool"}}""")
         }
 
+        "Responses API: the calls answered by the last function_call_output items are the tools, matched by call_id" {
+            val body =
+                withMetadata(
+                    """{"input":[{"role":"user","content":"Question"},
+                        {"type":"function_call","call_id":"c-1","name":"searchFiles","arguments":"{}"},
+                        {"type":"function_call_output","call_id":"c-1","output":"found"},
+                        {"type":"reasoning","encrypted_content":"x"},{"type":"message","role":"assistant","content":[]},
+                        {"type":"function_call","call_id":"c-2","name":"readFile","arguments":"{}"},
+                        {"type":"function_call","call_id":"c-3","name":"editFiles","arguments":"{}"},
+                        {"type":"function_call_output","call_id":"c-2","output":"a"},
+                        {"type":"function_call_output","call_id":"c-3","output":"b"}]}""",
+                    caseId = "case-7",
+                )
+            body.get("requesty") shouldBeJson
+                json("""{"trace_id":"case-7","extra":{"case_id":"case-7","TOOL":"editFiles,readFile"},"tags":["tool:readFile","tool:editFiles"]}""")
+        }
+
+        "Responses API: a first request gets the case id only" {
+            withMetadata("""{"input":[{"role":"user","content":"Hello"}]}""", caseId = "case-7").get("requesty") shouldBeJson
+                json("""{"trace_id":"case-7","extra":{"case_id":"case-7"}}""")
+        }
+
         "the first request of a run, with no tool call yet, gets no extra.TOOL and no tag" {
             assertUntouched(firstRequest())
             val requesty = withMetadata(firstRequest(), caseId = "case-1").get("requesty")

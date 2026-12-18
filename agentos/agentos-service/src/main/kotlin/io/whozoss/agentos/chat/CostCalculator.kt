@@ -19,8 +19,10 @@ import java.util.concurrent.ConcurrentHashMap
  * - Anthropic: `promptTokens` is the native `input_tokens` plus `cache_read_input_tokens` and
  *   `cache_creation_input_tokens` (on `message_delta` when streaming), which are the cache read and write counts.
  *   Spring AI 2.0 reported `input_tokens` alone.
- * - OpenAI / vLLM: `promptTokens` is `prompt_tokens`, which includes `prompt_tokens_details.cached_tokens` (the cache
- *   read count). There is no cache write count.
+ * - OpenAI / vLLM on chat completions: `promptTokens` is `prompt_tokens`, which includes
+ *   `prompt_tokens_details.cached_tokens` (the cache read count). There is no cache write count.
+ * - OpenAI on the Responses API: `promptTokens` is `input_tokens`, which includes both cache counts
+ *   (`cached_tokens` and `cache_write_tokens` of `input_tokens_details`).
  *
  * A response without provider usage (no native usage object) is unknown cost, never a zero-input estimate. Spring AI
  * only drops the native usage when it sums several responses; AgentOS never asks it to, so a response that carries
@@ -106,8 +108,7 @@ object CostCalculator : KLogging() {
         val read = usage.cacheReadInputTokens.nonNegative()
         val write = usage.cacheWriteInputTokens.nonNegative()
         return when (apiType) {
-            AiApiType.Anthropic -> Input((prompt - read - write).coerceAtLeast(0), read, write)
-            AiApiType.OpenAI, AiApiType.vLLM -> Input((prompt - read).coerceAtLeast(0), read, 0)
+            AiApiType.Anthropic, AiApiType.OpenAI, AiApiType.vLLM -> Input((prompt - read - write).coerceAtLeast(0), read, write)
             else -> null // Counts cannot be reliably normalised for these providers yet.
         }
     }

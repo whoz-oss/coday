@@ -39,6 +39,8 @@ export interface AgentosModel {
   contextWindow?: number
   maxCompletionTokens?: number
   pricing?: AgentosModelPricing | null
+  /** The API the model is called through; absent = Auto. */
+  api?: string | null
 }
 
 export interface AgentosNamespace {

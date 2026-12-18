@@ -1,4 +1,4 @@
-import { AiModel, AiProvider, AiProviderApiTypeEnum } from '@whoz-oss/agentos-api-client'
+import { AiModel, AiProvider, AiProviderApiTypeEnum, ModelApi } from '@whoz-oss/agentos-api-client'
 import { buildModelOptions, ModelOption } from '../components/agent-config-form/model-options'
 import { ModelChoice } from '../components/composer-autocomplete/model-command'
 
@@ -7,6 +7,12 @@ export const NO_REASONING_EFFORT_API_TYPES: readonly AiProviderApiTypeEnum[] = [
   AiProviderApiTypeEnum.Anthropic,
   AiProviderApiTypeEnum.Gemini,
 ]
+
+/** What the user reads for the API a model is called through; a model without one is on "Auto". */
+export const MODEL_API_LABELS: Readonly<Record<ModelApi, string>> = {
+  [ModelApi.CHAT_COMPLETIONS]: 'Chat completions',
+  [ModelApi.RESPONSES]: 'Responses',
+}
 
 /**
  * Transcription models (the platform `WHISPER` alias, or an API name such as `openai/whisper-1`) are not chat

@@ -28,7 +28,8 @@ internal object ProviderErrorClassifier {
             is RestClientResponseException -> response.responseBodyAsString
             else -> null
         }
-        val text = listOfNotNull(body, e.message).joinToString(" ")
+        // The causes too: the message of [e] leaves the provider body out when it must not be shown.
+        val text = (listOf(body) + e.causeChain().map { it.message }).filterNotNull().joinToString(" ")
         val server = e is TransientAiException || (status != null && status >= 500)
         val overflowStatus = status == 400 || status == 413 || (status == null && e !is TransientAiException)
         val code = when {

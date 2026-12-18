@@ -9,6 +9,7 @@ import {
 } from '@whoz-oss/agentos-api-client'
 import { ButtonDirective, SectionHeaderComponent, TableDirective } from '@whoz-oss/design-system'
 import { BehaviorSubject, combineLatest, switchMap } from 'rxjs'
+import { MODEL_API_LABELS } from '../../services/chat-model.utils'
 import { createRowFilter } from '../../utils/filter-rows'
 import { createRowDeletionState } from '../../utils/row-deletion-state'
 import { RowDeleteActionComponent } from '../row-delete-action/row-delete-action.component'
@@ -44,6 +45,7 @@ export class PlatformAiModelsComponent {
 
   private readonly refresh$ = new BehaviorSubject<void>(undefined)
 
+  protected readonly apiLabels = MODEL_API_LABELS
   protected readonly isLoading = signal(true)
   protected readonly deletion = createRowDeletionState()
   protected readonly rows = signal<AiModelRow[]>([])

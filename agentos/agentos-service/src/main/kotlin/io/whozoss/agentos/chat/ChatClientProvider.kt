@@ -65,6 +65,7 @@ class ChatClientProvider(
                 promptCacheTtl = promptCacheTtl,
                 providerCost = providerCost,
                 caseId = caseId,
+                api = modelConfig.api,
             )
         return trackedAccumulator
             ?.let {

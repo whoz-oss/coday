@@ -26,6 +26,7 @@
           <th role="columnheader">API model name</th>
           <th role="columnheader">Priority</th>
           <th role="columnheader">Reasoning effort</th>
+          <th role="columnheader">API</th>
           <th role="columnheader"><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
@@ -41,6 +42,7 @@
             <td role="cell" data-label="Reasoning effort">
               {{ row.model.reasoningEffort ? row.model.reasoningEffort.toLowerCase() : '—' }}
             </td>
+            <td role="cell" data-label="API">{{ row.model.api ? apiLabels[row.model.api] : '—' }}</td>
             <td role="cell" data-label="Actions" data-actions>
               <div class="settings-table__actions">
                 @if (deletion.confirmingId() !== row.key) {

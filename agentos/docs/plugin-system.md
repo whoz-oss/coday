@@ -210,12 +210,18 @@ pricing:                    # per million tokens
   cacheRead: 0.2
   cacheWrite: 2.5
 supportsAdvancedExecution: true   # optional, default false
+api: RESPONSES              # optional, default Auto
 ```
 
 A file names its provider instead of referencing an id: the provider, which holds the API key, stays
 in each installation's database. A model whose provider does not exist there is skipped. A persisted
 namespace model with the same provider and alias (or `apiModelName`) wins over the file. To change a
 filesystem model, edit its file; the API cannot update or delete it.
+
+`api` is the API the model is called through, `CHAT_COMPLETIONS` or `RESPONSES`, for providers of type
+`OpenAI` only (ignored in the file of a model of another type, refused by the REST API). Without it, AgentOS
+picks one (Auto): Responses for Requesty and OpenAI, except Claude models via Requesty, and Chat completions
+for any other server.
 
 `supportsAdvancedExecution` (default `false`) declares that the model can run agents in `ADVANCED`
 execution mode. It is a capability, not a default: it never changes the mode of an agent.

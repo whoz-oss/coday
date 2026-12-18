@@ -8,18 +8,25 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Minimal stub of the Anthropic (`/v1/messages`) and OpenAI-compatible (`/v1/chat/completions`) APIs: records
- * the raw body and the headers of each POST per path and answers a valid completion, as plain JSON or, when
- * [streaming] is set, as a server-sent event stream. A test that needs other answers (tool calls) queues them with
- * [enqueueSse]: each POST on the path takes the next one, then the default completion once they are used up.
+ * Minimal stub of the Anthropic (`/v1/messages`) and OpenAI-compatible (`/v1/chat/completions`, `/v1/responses`)
+ * APIs: records the raw body and the headers of each POST per path and answers a valid completion, as plain JSON or,
+ * when [streaming] is set, as a server-sent event stream. A test that needs other answers (tool calls, errors) queues
+ * them with [enqueueSse] and [enqueueJson]: each POST on the path takes the next one, then the default completion once
+ * they are used up.
  *
- * Shared by the wire specs ([ProviderOptionsWireSpec], [RequestyPromptCacheWireSpec]).
+ * Shared by the wire specs ([ProviderOptionsWireSpec], [RequestyPromptCacheWireSpec], [OpenAiResponsesWireSpec]).
  */
 internal class ProviderStubServer {
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val bodies = ConcurrentHashMap<String, CopyOnWriteArrayList<String>>()
     private val headers = ConcurrentHashMap<String, CopyOnWriteArrayList<Map<String, String>>>()
-    private val scripted = ConcurrentHashMap<String, ConcurrentLinkedQueue<String>>()
+    private val scripted = ConcurrentHashMap<String, ConcurrentLinkedQueue<Answer>>()
+
+    private class Answer(
+        val status: Int,
+        val contentType: String,
+        val body: String,
+    )
 
     @Volatile
     var streaming = false
@@ -41,6 +48,7 @@ internal class ProviderStubServer {
     init {
         server.createContext(ANTHROPIC_PATH) { exchange -> handle(exchange, { anthropicJson }, ANTHROPIC_SSE) }
         server.createContext(OPENAI_PATH) { exchange -> handle(exchange, { openAiJson }, OPENAI_SSE) }
+        server.createContext(RESPONSES_PATH) { exchange -> handle(exchange, { RESPONSES_JSON }, RESPONSES_SSE) }
     }
 
     fun start() = server.start()
@@ -62,7 +70,23 @@ internal class ProviderStubServer {
         path: String,
         sse: String,
     ) {
-        scripted.computeIfAbsent(path) { ConcurrentLinkedQueue() } += sse
+        enqueue(path, Answer(200, "text/event-stream", sse))
+    }
+
+    /** Queues [json] as the answer to the next POST on [path]; an error [status] is final, the SDKs do not try again. */
+    fun enqueueJson(
+        path: String,
+        json: String,
+        status: Int = 200,
+    ) {
+        enqueue(path, Answer(status, "application/json", json))
+    }
+
+    private fun enqueue(
+        path: String,
+        answer: Answer,
+    ) {
+        scripted.computeIfAbsent(path) { ConcurrentLinkedQueue() } += answer
     }
 
     fun requestBodies(path: String): List<String> = bodies[path].orEmpty()
@@ -80,16 +104,13 @@ internal class ProviderStubServer {
                 it.requestHeaders.entries.associate { (name, values) -> name.lowercase() to values.first() }
             bodies.computeIfAbsent(it.requestURI.path) { CopyOnWriteArrayList() } += String(it.requestBody.readBytes(), Charsets.UTF_8)
             if (responseDelayMs > 0) Thread.sleep(responseDelayMs)
-            val next = scripted[it.requestURI.path]?.poll()
-            val (contentType, body) =
-                when {
-                    next != null -> "text/event-stream" to next
-                    streaming -> "text/event-stream" to sse
-                    else -> "application/json" to json()
-                }
-            val bytes = body.toByteArray(Charsets.UTF_8)
-            it.responseHeaders.add("Content-Type", contentType)
-            it.sendResponseHeaders(200, bytes.size.toLong())
+            val answer =
+                scripted[it.requestURI.path]?.poll()
+                    ?: if (streaming) Answer(200, "text/event-stream", sse) else Answer(200, "application/json", json())
+            val bytes = answer.body.toByteArray(Charsets.UTF_8)
+            it.responseHeaders.add("Content-Type", answer.contentType)
+            it.responseHeaders.add("X-Should-Retry", "false")
+            it.sendResponseHeaders(answer.status, bytes.size.toLong())
             it.responseBody.use { out -> out.write(bytes) }
         }
     }
@@ -97,6 +118,7 @@ internal class ProviderStubServer {
     companion object {
         const val ANTHROPIC_PATH = "/v1/messages"
         const val OPENAI_PATH = "/v1/chat/completions"
+        const val RESPONSES_PATH = "/v1/responses"
 
         private const val ANTHROPIC_JSON =
             """{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Done"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":2,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}"""
@@ -125,5 +147,15 @@ internal class ProviderStubServer {
                 """{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"gpt-test","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}""",
                 "[DONE]",
             ).joinToString("") { "data: $it\n\n" }
+
+        private const val RESPONSES_JSON =
+            """{"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"gpt-test","output":[{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done","annotations":[]}]}],"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}"""
+
+        private const val RESPONSES_SSE =
+            "event: response.output_text.delta\n" +
+                """data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"msg_1","delta":"Done"}""" +
+                "\n\nevent: response.completed\n" +
+                """data: {"type":"response.completed","response":$RESPONSES_JSON}""" +
+                "\n\n"
     }
 }

@@ -230,6 +230,7 @@ describe('runApply', () => {
         alias,
         priority: 10,
         apiModelName: oldNames[alias],
+        ...(alias === 'BIG' ? { api: 'CHAT_COMPLETIONS' } : {}),
       })
     }
 
@@ -240,6 +241,7 @@ describe('runApply', () => {
         apiModelName: MODEL_CATALOGUE.requesty.models[alias].apiModelName,
       })
     }
+    expect(fake.models.find((m) => m['alias'] === 'BIG')?.['api']).toBe('CHAT_COMPLETIONS') // an administrator's choice
     expect(fake.models.find((m) => m['alias'] === 'default')?.['apiModelName']).toBe('policy/claude-haiku')
     expect(fake.count('PUT', /^\/api\/ai-models\//)).toBe(4)
     expect(fake.count('POST', /^\/api\/ai-models$/)).toBe(2) // default and WHISPER
