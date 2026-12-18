@@ -107,11 +107,66 @@ describe('port scheme consistency (files that cannot compute their ports)', () =
       expectPort(file, 'PORT (must be absent)', env['PORT'], undefined as unknown as string)
     })
 
+    it('server.xml: the dev AgentOS and Factory it points at, and no fixed PORT (BUILD_ENV=development is the dev base)', () => {
+      const file = '.idea/runConfigurations/server.xml'
+      const env = ideEnv(file)
+      expectPort(file, 'AGENTOS_URL', env['AGENTOS_URL'], url(dev.agentos))
+      expectPort(file, 'FACTORY_URL', env['FACTORY_URL'], url(dev.factory))
+      expectPort(file, 'PORT (must be absent)', env['PORT'], undefined as unknown as string)
+    })
+
     it('client_debug.xml: the browser opens the dev client', () => {
       const file = '.idea/runConfigurations/client_debug.xml'
       const match = read(file).match(/url="([^"]+)"/)
       expectPort(file, 'browser url', match?.[1], url(dev.client))
     })
+  })
+})
+
+/**
+ * The IntelliJ compound `web` keeps ALL its state in the clone (`<repo>/.coday-dev`, gitignored), laid out like a
+ * configDir: never the Spring defaults under ~/.coday, which belong to the packaged instance (Neo4j store lock, shared
+ * exchange, a state.json its proxy reads at every request).
+ */
+describe('IntelliJ compound `web`: its data stays in the clone', () => {
+  const devRoot = '$PROJECT_DIR$/.coday-dev'
+  const expectValue = (file: string, what: string, actual: unknown, expected: string): void => {
+    if (actual !== expected)
+      throw new Error(`${file}: ${what} is ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}.`)
+  }
+
+  it('AgentOSApplication.xml: database and exchange under .coday-dev', () => {
+    const file = '.idea/runConfigurations/AgentOSApplication.xml'
+    const env = ideEnv(file)
+    expectValue(
+      file,
+      'AGENTOS_PERSISTENCE_DATA_DIR',
+      env['AGENTOS_PERSISTENCE_DATA_DIR'],
+      `${devRoot}/agentos/data/database`
+    )
+    expectValue(
+      file,
+      'AGENTOS_EXCHANGE_MOUNT_ROOT',
+      env['AGENTOS_EXCHANGE_MOUNT_ROOT'],
+      `${devRoot}/agentos/data/exchange`
+    )
+  })
+
+  it('FactoryServiceApplication.xml: database under .coday-dev', () => {
+    const file = '.idea/runConfigurations/FactoryServiceApplication.xml'
+    const env = ideEnv(file)
+    expectValue(
+      file,
+      'FACTORY_PERSISTENCE_DATA_DIR',
+      env['FACTORY_PERSISTENCE_DATA_DIR'],
+      `${devRoot}/factory/data/database`
+    )
+  })
+
+  it('server.xml: --configDir is .coday-dev', () => {
+    const file = '.idea/runConfigurations/server.xml'
+    const args = read(file).match(/<arguments value="([^"]*)"/)?.[1]
+    expectValue(file, 'arguments', args, `--configDir=${devRoot}`)
   })
 })
 
