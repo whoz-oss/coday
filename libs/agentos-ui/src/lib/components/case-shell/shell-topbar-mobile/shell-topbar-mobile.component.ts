@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
+import { UpdateBadgeComponent } from '../../update-badge/update-badge.component'
 import { namespaceInitials } from '../namespace-sections/namespace-order'
 
 /**
@@ -13,7 +14,7 @@ import { namespaceInitials } from '../namespace-sections/namespace-order'
  */
 @Component({
   selector: 'agentos-shell-topbar-mobile',
-  imports: [NamespaceMenuComponent, NotificationBellComponent],
+  imports: [NamespaceMenuComponent, NotificationBellComponent, UpdateBadgeComponent],
   templateUrl: './shell-topbar-mobile.component.html',
   styleUrl: './shell-topbar-mobile.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

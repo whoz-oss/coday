@@ -66,6 +66,24 @@ function initializeCompanion(injector: Injector) {
   }
 }
 
+/**
+ * Read the running build (`/version.json`) once at app startup, so that a deployment made later is detected whatever
+ * page is shown first (the welcome page has no shell, hence no badge to start the check).
+ *
+ * Same dynamic-import constraint as initializeCompanion: agentos-ui is lazy-loaded. The first read is not awaited and
+ * errors are caught and logged: the version check is an enhancement and never blocks the app from rendering.
+ */
+function initializeAppVersion(injector: Injector) {
+  return async () => {
+    try {
+      const { AppVersionService } = await import('@whoz-oss/agentos-ui')
+      injector.get(AppVersionService).start()
+    } catch (err) {
+      console.warn('Failed to start the version check', err)
+    }
+  }
+}
+
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
@@ -87,6 +105,12 @@ export const appConfig: ApplicationConfig = {
     {
       provide: APP_INITIALIZER,
       useFactory: initializeCompanion,
+      deps: [Injector],
+      multi: true,
+    },
+    {
+      provide: APP_INITIALIZER,
+      useFactory: initializeAppVersion,
       deps: [Injector],
       multi: true,
     },

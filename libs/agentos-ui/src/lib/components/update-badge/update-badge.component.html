@@ -1,0 +1,38 @@
+@if (updateAvailable()) {
+  <button
+    #badgeButton
+    type="button"
+    class="update-badge__button"
+    [class.update-badge__button--open]="isOpen()"
+    [class.update-badge__button--topbar]="variant() === 'topbar'"
+    [attr.aria-label]="label()"
+    aria-haspopup="dialog"
+    [attr.aria-expanded]="isOpen()"
+    [title]="label()"
+    (click)="toggle($event)"
+  >
+    <span class="material-icons update-badge__icon" aria-hidden="true">system_update_alt</span>
+    <span class="update-badge__dot" aria-hidden="true"></span>
+  </button>
+
+  @if (isOpen()) {
+    <div class="update-badge__backdrop" role="presentation" (click)="close()"></div>
+    <div
+      #panel
+      class="update-badge__panel"
+      role="dialog"
+      aria-label="New version available"
+      tabindex="-1"
+      [style.top.px]="panelTop()"
+      [style.left.px]="panelLeft()"
+    >
+      <span class="update-badge__title">New version available</span>
+      <span class="update-badge__change">{{ change() }}</span>
+      <p class="update-badge__text">Reloading takes a few seconds. Your draft is kept.</p>
+      <div class="update-badge__actions">
+        <button type="button" class="update-badge__later" (click)="close()">Later</button>
+        <button type="button" class="update-badge__reload" (click)="reload()">Reload</button>
+      </div>
+    </div>
+  }
+}

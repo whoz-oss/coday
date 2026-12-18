@@ -16,7 +16,7 @@
       ],
       "outputs": ["{projectRoot}/dist"],
       "options": {
-        "commands": ["cp apps/client/package.json apps/client/dist/package.json"],
+        "commands": ["cp apps/client/package.json apps/client/dist/package.json", "node scripts/write-client-version.mjs"],
         "parallel": false
       }
     },
