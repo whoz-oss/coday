@@ -278,6 +278,58 @@ abstract class AbstractScheduledPromptUserRunPersistenceSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // materialize — target users selection
+        // -------------------------------------------------------------------------
+
+        "materialize creates a UserRun only for the selected target user" {
+            val runId = UUID.randomUUID()
+            val fixture = setupDeployment(listOf("alice@example.com", "bob@example.com"))
+            val alice = fixture.users[0]
+
+            val count = userRunRepo.materialize(runId, fixture.agent.id, fixture.ns.id, setOf(alice.id))
+
+            count shouldBe 1
+            userRunRepo.findByRunId(runId).map { it.userId } shouldBe listOf(alice.id)
+        }
+
+        "materialize with an empty selection still reaches every target user" {
+            val runId = UUID.randomUUID()
+            val fixture = setupDeployment(listOf("alice@example.com", "bob@example.com"))
+
+            val count = userRunRepo.materialize(runId, fixture.agent.id, fixture.ns.id, emptySet())
+
+            count shouldBe 2
+        }
+
+        "materialize never adds a selected user who is not a deployment target" {
+            val runId = UUID.randomUUID()
+            val fixture = setupDeployment(listOf("alice@example.com"))
+            val outsider = userRepo.save(user("outsider@example.com"))
+
+            val count =
+                userRunRepo.materialize(runId, fixture.agent.id, fixture.ns.id, setOf(UUID.randomUUID(), outsider.id))
+
+            count shouldBe 0
+            userRunRepo.findByRunId(runId).shouldBeEmpty()
+        }
+
+        "materialize skips a selected user who is soft-deleted" {
+            val runId = UUID.randomUUID()
+            val fixture = setupDeployment(listOf("alice@example.com", "bob@example.com"))
+            val alice = fixture.users[0]
+            driver.session().use { session ->
+                session.run(
+                    "MATCH (u:User {id: \$id}) SET u.removed = true",
+                    mapOf("id" to alice.id.toString()),
+                )
+            }
+
+            val count = userRunRepo.materialize(runId, fixture.agent.id, fixture.ns.id, setOf(alice.id))
+
+            count shouldBe 0
+        }
+
+        // -------------------------------------------------------------------------
         // materialize — Namespace deployment path
         // -------------------------------------------------------------------------
 

@@ -155,6 +155,26 @@ class ScheduledPromptNodeUnitSpec : StringSpec({
     }
 
     // -------------------------------------------------------------------------
+    // targetUserIds (#2227) — fromDomain / toDomain round-trip and legacy nodes
+    // -------------------------------------------------------------------------
+
+    "targetUserIds round-trips through the node" {
+        val selection = listOf(UUID.randomUUID(), UUID.randomUUID())
+        val node = ScheduledPromptNode.fromDomain(minimalPrompt().copy(targetUserIds = selection))
+        node.targetUserIds shouldBe selection.map { it.toString() }
+        node.toDomain().targetUserIds shouldBe selection
+    }
+
+    "a legacy node written before the selection existed (targetUserIds = null) reads as every member" {
+        val legacy = ScheduledPromptNode.fromDomain(minimalPrompt()).copy(targetUserIds = null)
+        legacy.toDomain().targetUserIds shouldBe emptyList()
+    }
+
+    "a ScheduledPrompt built without a selection targets every member" {
+        minimalPrompt().targetUserIds shouldBe emptyList()
+    }
+
+    // -------------------------------------------------------------------------
     // interval (#1935) — fromDomain / toDomain round-trip and legacy nodes
     // -------------------------------------------------------------------------
 

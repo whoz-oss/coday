@@ -238,6 +238,19 @@ describe('ComposerAttachmentsService', () => {
       expect(service.isUploading()).toBe(false)
     })
 
+    it('mentions the name the server stored the file under, not the local one', async () => {
+      service.addFiles([new File(['x'], 'résumé.pdf')])
+      exchangeState.uploadFile.mockResolvedValueOnce({
+        success: true,
+        entry: { filename: 'resume.pdf', path: 'resume.pdf', scope: ExchangeFileEntryScopeEnum.CASE },
+      })
+
+      const mention = await service.uploadAllAndBuildMention(ExchangeFileEntryScopeEnum.CASE)
+
+      expect(mention).toBe('[Files attached to the case exchange: resume.pdf]')
+      expect(service.attachments()[0]!.uploadedName).toBe('resume.pdf')
+    })
+
     it('continues past a failure, returns null and maps the error on the failed chip', async () => {
       service.addFiles([new File(['x'], 'dup.pdf'), new File(['x'], 'ok.txt')])
       exchangeState.uploadFile

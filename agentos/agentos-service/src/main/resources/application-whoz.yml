@@ -5,6 +5,10 @@
 agentos:
   security:
     mode: auth
+  case-plugin:
+    # This instance runs agent loop workflows, which start cases for other users: enable it here.
+    # See agentos.case-plugin.for-user-enabled in application.yml for the security rationale.
+    for-user-enabled: ${AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED:true}
 spring:
   application:
     name: agentos

@@ -240,6 +240,31 @@
         </div>
       }
 
+      @if (!isPlatformMode) {
+        <ds-fieldset legend="Target members">
+          <p class="ds-hint">
+            Leave all unchecked to run for every member the agent is deployed to. Check members to run only for them.
+          </p>
+          <div class="ds-stack ds-stack--sm" data-testid="target-members">
+            @for (member of members(); track member.id) {
+              <label dsCheck>
+                <input type="checkbox" [checked]="isMemberSelected(member.id)" (change)="toggleMember(member.id)" />
+                {{ memberLabel(member) }}
+              </label>
+            }
+            @for (id of unknownSelectedIds(); track id) {
+              <label dsCheck>
+                <input type="checkbox" [checked]="isMemberSelected(id)" (change)="toggleMember(id)" />
+                Unknown user ({{ id }})
+              </label>
+            }
+          </div>
+          @if (members().length === 0) {
+            <p class="ds-hint">No member to list: the prompt runs for every member the agent is deployed to.</p>
+          }
+        </ds-fieldset>
+      }
+
       <ds-form-field
         label="External Metadata"
         controlId="sp-external-metadata"

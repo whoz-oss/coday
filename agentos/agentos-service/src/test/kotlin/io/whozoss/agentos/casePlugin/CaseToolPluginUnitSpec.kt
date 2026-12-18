@@ -25,8 +25,10 @@ class CaseToolPluginUnitSpec :
         val toolService = mockk<CaseToolService>()
         val mapper = jacksonObjectMapper()
 
-        fun plugin(loader: (UUID, UUID, UUID?) -> List<CaseEvent>? = noopLoader) =
-            CaseToolPlugin(loader, starterService, sharingService, historyService, toolService)
+        fun plugin(
+            loader: (UUID, UUID, UUID?) -> List<CaseEvent>? = noopLoader,
+            forUserEnabled: Boolean = true,
+        ) = CaseToolPlugin(loader, starterService, sharingService, historyService, toolService, forUserEnabled)
 
         /** Anonymous context: no user, no case events. What a ReadCase caller without identity looks like. */
         fun context() =
@@ -93,6 +95,45 @@ class CaseToolPluginUnitSpec :
             schema["properties"].propertyNames().asSequence().toList() shouldContainExactlyInAnyOrder
                 listOf("includesTechnicalEvents", "agents", "deniedAgents")
             schema["additionalProperties"].asBoolean() shouldBe false
+        }
+
+        // -------------------------------------------------------------------------
+        // FreeCaseStarterForUser instance switch
+        // -------------------------------------------------------------------------
+
+        "when starting for another user is disabled, the plugin provides the nine other tools, FreeCaseStarter included" {
+            val tools = plugin(forUserEnabled = false).provideTools(config = null, configName = "CASE", context = runContext())
+
+            tools shouldHaveSize 9
+            tools.filterIsInstance<FreeCaseStarterForUserTool>().shouldBeEmpty()
+            tools.map { it.name } shouldContainExactlyInAnyOrder
+                listOf(
+                    "CASE__ReadCase",
+                    "CASE__FreeCaseStarter",
+                    "CASE__ShareCase",
+                    "CASE__ClearContext",
+                    "CASE__CompactContext",
+                    "CASE__CurrentCase",
+                    "CASE__GetCase",
+                    "CASE__ListCases",
+                    "CASE__SearchCases",
+                )
+        }
+
+        "when starting for another user is disabled, no config parameter brings FreeCaseStarterForUser back" {
+            val config = mapper.readTree("""{"agents": ["*"], "includesTechnicalEvents": true}""")
+            val tools = plugin(forUserEnabled = false).provideTools(config, null, runContext())
+
+            tools.filterIsInstance<FreeCaseStarterForUserTool>().shouldBeEmpty()
+            tools.starter()
+        }
+
+        "when starting for another user is disabled, FreeCaseStarter still starts a case for the current user" {
+            val ctx = runContext()
+            val tool = plugin(forUserEnabled = false).provideTools(mapper.readTree("""{"agents": ["Profile*"]}"""), null, ctx).starter()
+
+            // Reaching the allowlist check shows the tool is live; the start itself is covered by FreeCaseStarterToolUnitSpec
+            tool.execute(FreeCaseStarterTool.Input("Reporter", "t"), ctx).errorType shouldBe "UNAUTHORIZED_AGENT"
         }
 
         // -------------------------------------------------------------------------
@@ -210,10 +251,10 @@ class CaseToolPluginUnitSpec :
             val ctx = runContext()
             var seenUser: UUID? = null
             val tools =
-                plugin { _, _, userId ->
+                plugin(loader = { _, _, userId ->
                     seenUser = userId
                     emptyList()
-                }.provideTools(config = null, context = ctx)
+                }).provideTools(config = null, context = ctx)
 
             tools.readCase().execute(ReadCaseTool.Input(caseId = UUID.randomUUID().toString()), ctx)
 

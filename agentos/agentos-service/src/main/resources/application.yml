@@ -303,6 +303,21 @@ agentos:
     # to it. A user may also create one for themselves, to narrow their own runs.
     # Override with env var: AGENTOS_CASE_PLUGIN_ENABLED_BY_DEFAULT
     enabled-by-default: ${AGENTOS_CASE_PLUGIN_ENABLED_BY_DEFAULT:true}
+    # Instance switch of the "start a case for another user" capability (the FreeCaseStarterForUser tool).
+    #
+    # Security rationale: with this tool an ADMIN of a namespace starts a case AS another user. The case
+    # runs with that user's identity and connected accounts (e.g. OAuth integrations), the target user is
+    # never asked, and an ADMIN can read every case of the namespace, hence the result. It is therefore OFF
+    # by default, and only an instance that needs it (e.g. to run agent loop workflows) turns it on, until
+    # admin access to other users' cases is narrowed.
+    #
+    # When false (default): no CASE configuration provides FreeCaseStarterForUser, even to an agent that
+    # names it explicitly (CASE: [FreeCaseStarterForUser]), and an agent loop run aborts with an error
+    # naming this setting. The other CASE tools, FreeCaseStarter included, are unchanged.
+    # When true: unchanged behaviour (caller ADMIN of the namespace, target has access, agent deployed to
+    # the target).
+    # Override with env var: AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED
+    for-user-enabled: ${AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED:false}
   limits:
     # Maximum number of internal steps per user message in the CaseRuntime before the case
     # transitions to ERROR status. A "step" is one processNextStep() call covering agent
@@ -437,6 +452,29 @@ agentos:
     # reduce the maximum blocking window. Default: 2 minutes.
     # Override with env var: AGENTOS_OAUTH_FLOW_TIMEOUT_MINUTES
     # flow-timeout-minutes: 2
+  chat-bridge:
+    # Entry point for a chat bridge (Slack, Teams, Google Chat -> a new case), at POST /api/integrations/chat-bridge/events.
+    # Off by default: without it the endpoint does not exist. Enabled, it refuses to start unless inbound-token,
+    # signing-secret (32 characters or more, different from the token) and answer-url are set; secrets come from the
+    # environment only. The namespace is the one whose external id is the signed tenant.id of the event.
+    # Setup and known limits: agentos/docs/chat-bridge.md.
+    # Override with env var: AGENTOS_CHAT_BRIDGE_ENABLED
+    enabled: ${AGENTOS_CHAT_BRIDGE_ENABLED:false}
+    inbound-token: ${AGENTOS_CHAT_BRIDGE_INBOUND_TOKEN:}
+    signing-secret: ${AGENTOS_CHAT_BRIDGE_SIGNING_SECRET:}
+    answer-url: ${AGENTOS_CHAT_BRIDGE_ANSWER_URL:}
+    # The bridge's signing contract (defaults = Lumisdata Product API 2.3.0): version label, HMAC algorithm (HmacSHA256,
+    # HmacSHA384 or HmacSHA512) and header names. A change in how the signed text is composed needs a code change.
+    signature:
+      version: ${AGENTOS_CHAT_BRIDGE_SIGNATURE_VERSION:v0}
+      algorithm: ${AGENTOS_CHAT_BRIDGE_SIGNATURE_ALGORITHM:HmacSHA256}
+      timestamp-header: ${AGENTOS_CHAT_BRIDGE_TIMESTAMP_HEADER:X-Lumisdata-Timestamp}
+      signature-header: ${AGENTOS_CHAT_BRIDGE_SIGNATURE_HEADER:X-Lumisdata-Signature}
+    # Names used in the texts written to the chat user.
+    product-name: ${AGENTOS_CHAT_BRIDGE_PRODUCT_NAME:Coday}
+    assistant-name: ${AGENTOS_CHAT_BRIDGE_ASSISTANT_NAME:Coday}
+    # Link of a case on the web: an http(s) URL with {caseId}, optionally {namespaceId} and {namespaceExternalId}. Empty: no link.
+    case-link-template: ${AGENTOS_CHAT_BRIDGE_CASE_LINK_TEMPLATE:}
   bootstrap:
     # Enable bootstrap service to run on startup
     # Override with env var: AGENTOS_BOOTSTRAP_ENABLED

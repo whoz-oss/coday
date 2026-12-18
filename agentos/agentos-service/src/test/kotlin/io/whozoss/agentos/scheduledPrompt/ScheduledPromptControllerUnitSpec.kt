@@ -94,6 +94,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         nextRunAt: Instant = fixedNextRun,
         lastRunAt: Instant? = null,
         worktree: Boolean = false,
+        targetUserIds: List<UUID> = emptyList(),
         externalMetadata: Map<String, Any?>? = null,
         flowConfiguration: JsonNode? = null,
     ) = ScheduledPrompt(
@@ -107,6 +108,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         planning = planning,
         enabled = enabled,
         worktree = worktree,
+        targetUserIds = targetUserIds,
         nextRunAt = nextRunAt,
         lastRunAt = lastRunAt,
         externalMetadata = externalMetadata,
@@ -123,6 +125,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         planning: PlanningDto = planningDto(),
         content: String = promptContent,
         worktree: Boolean = false,
+        targetUserIds: List<UUID> = emptyList(),
         externalMetadata: Map<String, Any?>? = null,
         flowConfiguration: JsonNode? = null,
     ) = ScheduledPromptDto(
@@ -136,6 +139,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         planning = planning,
         enabled = enabled,
         worktree = worktree,
+        targetUserIds = targetUserIds,
         externalMetadata = externalMetadata,
         flowConfiguration = flowConfiguration,
     )
@@ -730,6 +734,61 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         every { service.findById(id, withRemoved = true) } returns entity
         every { service.findByIdWithContent(id, withRemoved = true) } returns Pair(entity, promptContent)
         controller.getById(id).worktree shouldBe false
+    }
+
+    // -------------------------------------------------------------------------
+    // targetUserIds (#2227) — create, update, toDto, DTO default
+    // -------------------------------------------------------------------------
+
+    val memberA: UUID = UUID.fromString("a0000000-0000-0000-0000-00000000000a")
+    val memberB: UUID = UUID.fromString("b0000000-0000-0000-0000-00000000000b")
+
+    "a DTO built without a selection targets every member" {
+        dto().targetUserIds shouldBe emptyList()
+    }
+
+    "create passes the selected users to the domain entity, without duplicates" {
+        var capturedEntity: ScheduledPrompt? = null
+        every { service.createWithPrompt(any(), any()) } answers {
+            capturedEntity = firstArg()
+            Pair(firstArg<ScheduledPrompt>().copy(promptTemplateId = promptId), secondArg())
+        }
+        val result = controller.create(dto(targetUserIds = listOf(memberA, memberB, memberA)))
+        capturedEntity?.targetUserIds shouldBe listOf(memberA, memberB)
+        result.targetUserIds shouldBe listOf(memberA, memberB)
+    }
+
+    "create without a selection stores an empty one" {
+        var capturedEntity: ScheduledPrompt? = null
+        every { service.createWithPrompt(any(), any()) } answers {
+            capturedEntity = firstArg()
+            Pair(firstArg<ScheduledPrompt>().copy(promptTemplateId = promptId), secondArg())
+        }
+        controller.create(dto())
+        capturedEntity?.targetUserIds shouldBe emptyList()
+    }
+
+    "update replaces the selection with the one sent, without duplicates" {
+        val id = UUID.randomUUID()
+        every { service.findById(id) } returns sp(id = id, targetUserIds = listOf(memberA))
+        every { service.updateWithPrompt(any(), any()) } answers { Pair(firstArg(), secondArg()) }
+        controller.update(id, dto(id = id, targetUserIds = listOf(memberB, memberB))).targetUserIds shouldBe
+            listOf(memberB)
+    }
+
+    "update without a selection clears it, like any other field of the full-replace DTO" {
+        val id = UUID.randomUUID()
+        every { service.findById(id) } returns sp(id = id, targetUserIds = listOf(memberA))
+        every { service.updateWithPrompt(any(), any()) } answers { Pair(firstArg(), secondArg()) }
+        controller.update(id, dto(id = id)).targetUserIds shouldBe emptyList()
+    }
+
+    "toDto exposes the selection of the domain entity" {
+        val id = UUID.randomUUID()
+        val entity = sp(id = id, targetUserIds = listOf(memberA, memberB))
+        every { service.findById(id, withRemoved = true) } returns entity
+        every { service.findByIdWithContent(id, withRemoved = true) } returns Pair(entity, promptContent)
+        controller.getById(id).targetUserIds shouldBe listOf(memberA, memberB)
     }
 
     // -------------------------------------------------------------------------

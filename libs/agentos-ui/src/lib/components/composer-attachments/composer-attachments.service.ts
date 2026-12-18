@@ -175,7 +175,11 @@ export class ComposerAttachmentsService {
         const result = await this.exchangeState.uploadFile(scope, attachment.file)
         if (this.generation !== generation) return null
         if (result.success) {
-          this.patch(attachment.id, { status: 'uploaded', uploadedScope: scope })
+          this.patch(attachment.id, {
+            status: 'uploaded',
+            uploadedScope: scope,
+            uploadedName: result.entry?.filename,
+          })
         } else {
           anyFailure = true
           this.patch(attachment.id, { status: 'error', error: result.error ?? 'Upload failed' })
