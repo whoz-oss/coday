@@ -6,6 +6,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import io.whozoss.agentos.caseFlow.Case
 import io.whozoss.agentos.caseFlow.InMemoryCaseRepository
 import io.whozoss.agentos.caseFlow.LaunchDecision
@@ -24,7 +25,8 @@ class GitCaseLaunchGateSpec : StringSpec({
     val binding = CaseResourceBinding(rootCaseId = root, namespaceId = UUID.randomUUID(), integrationConfigId = UUID.randomUUID())
     val roots = mockk<CaseWorkspaceResolver>()
     val cases = InMemoryCaseRepository()
-    val gate = GitCaseLaunchGate(roots, cases)
+    val lifecycle = mockk<GitWorkspaceLifecycleService>(relaxed = true)
+    val gate = GitCaseLaunchGate(roots, cases, lifecycle)
 
     fun workspace(status: CaseResourceStatus) = CaseWorkspace(binding.copy(status = status), Path.of("/tmp/case/repo"))
 
@@ -73,6 +75,23 @@ class GitCaseLaunchGateSpec : StringSpec({
             // Refuse (not Wait): these states will never become usable on their own.
             gate.launchDecision(child).shouldBeInstanceOf<LaunchDecision.Refuse>()
         }
+    }
+    "a released workspace is restored on demand while the run waits, and still accepts messages" {
+        every { roots.resolve(child) } returns workspace(CaseResourceStatus.RELEASED)
+
+        gate.requireAccepting(child)
+        gate.requireReopenable(child)
+        gate.launchDecision(child).shouldBeInstanceOf<LaunchDecision.Wait>()
+
+        verify(exactly = 1) { lifecycle.requestRestore(root) }
+    }
+    "a workspace being released holds the run without restoring anything" {
+        every { roots.resolve(child) } returns workspace(CaseResourceStatus.RELEASING)
+
+        gate.requireAccepting(child)
+        gate.launchDecision(child).shouldBeInstanceOf<LaunchDecision.Wait>()
+
+        verify(exactly = 0) { lifecycle.requestRestore(any()) }
     }
     "a FAILED workspace is permanently refused, not held waiting" {
         every { roots.resolve(child) } returns workspace(CaseResourceStatus.FAILED)

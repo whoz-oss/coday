@@ -423,6 +423,18 @@ describe('ExchangeStateService', () => {
       expect(workspaces.watch).toHaveBeenCalledTimes(1)
     })
 
+    it('retries the load once for a released worktree, which is no file error', () => {
+      controller.browseCaseFilesExchange
+        .mockReturnValueOnce(throwError(() => ({ status: 409 })))
+        .mockReturnValue(of(listing(ExchangeDirectoryListingCapabilityEnum.READ_WRITE, [caseFile])))
+      workspaces.watch.mockReturnValue(of({ view: { equipped: true, status: CaseWorkspaceViewStatusEnum.RELEASED } }))
+      init()
+      expect(service.caseStatus()).toBe('ready')
+      expect(service.caseFiles()).toEqual([caseFile])
+      expect(controller.browseCaseFilesExchange).toHaveBeenCalledTimes(2)
+      expect(workspaces.watch).toHaveBeenCalledTimes(1)
+    })
+
     it('hides the scope when the shared state reports revoked workspace access', () => {
       const states = new Subject<import('./case-workspace.service').WorkspaceState>()
       workspaces.watch.mockReturnValue(states)

@@ -6,6 +6,10 @@ package io.whozoss.agentos.git
  * Deliberately separate from [io.whozoss.agentos.sdk.caseFlow.CaseStatus], which describes an
  * agent turn. A case can be idle while its workspace is still preparing, and a workspace can be
  * removed long after the conversation went quiet.
+ *
+ * Two paths remove a worktree: the deletion of the family ([DELETING], [REMOVED], final) and the release
+ * of an inactive family whose work is on the remote ([RELEASING], [RELEASED]), which a later run or an
+ * explicit restore undoes by going back to [REQUESTED].
  */
 enum class CaseResourceStatus {
     /** Persisted with the case, not yet picked up by a provisioner. */
@@ -16,6 +20,15 @@ enum class CaseResourceStatus {
 
     /** Usable: the worktree exists and tools may run in it. */
     READY,
+
+    /** The worktree is being removed to free disk space; the family stays active. No run may start. */
+    RELEASING,
+
+    /**
+     * The worktree is gone but the family is active: it is recreated when a run needs it. Git metadata,
+     * frozen settings and the last summary are kept.
+     */
+    RELEASED,
 
     /** Preparation failed; [CaseResourceBinding.failureReason] says why. Retryable. */
     FAILED,

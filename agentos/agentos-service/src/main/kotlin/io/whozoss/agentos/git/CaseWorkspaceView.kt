@@ -16,7 +16,10 @@ data class CaseWorkspaceView(
     val branchName: String? = null,
     @Schema(description = "Why the last preparation failed. Never a secret")
     val failureReason: String? = null,
-    @Schema(description = "Why the workspace of a deleted family is still kept. Never a secret")
+    @Schema(
+        description = "Why the worktree is still kept on disk: a deleted family whose cleanup was refused, or an inactive " +
+            "family whose work is not safe on the remote. Never a secret",
+    )
     val cleanupReason: String? = null,
     @Schema(description = "Last observed Git and pull request state of the worktree. Null until first observed")
     val git: GitWorkspaceSummary? = null,

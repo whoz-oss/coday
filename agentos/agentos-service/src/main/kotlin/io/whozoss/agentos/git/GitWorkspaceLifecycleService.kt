@@ -18,9 +18,13 @@ import org.springframework.stereotype.Service
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.time.Clock
 import java.util.UUID
 
-/** Preparation recovery and local resource cleanup after AgentOS's ordinary soft deletion. */
+/**
+ * Preparation recovery, local resource cleanup after AgentOS's ordinary soft deletion, and the release of the
+ * worktree of an inactive family (which [GitWorkspaceReleaseService] decides, and this class carries out).
+ */
 @Service
 @ConditionalOnProperty(prefix = "agentos.git.workspaces", name = ["enabled"], havingValue = "true")
 class GitWorkspaceLifecycleService(
@@ -32,6 +36,7 @@ class GitWorkspaceLifecycleService(
     private val runner: GitCommandRunner,
     private val processes: WorkspaceProcessGuard = WorkspaceProcessGuard(),
     private val gitProperties: GitExecutionProperties = GitExecutionProperties(),
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     /**
      * Position of the cleanup sweep. Only the worker's sweep reads and writes it, one pass at a time,
@@ -55,6 +60,172 @@ class GitWorkspaceLifecycleService(
             throw ConflictException("No interrupted setup to acknowledge: retry the preparation instead")
         }
         bindings.update(b.copy(setup = SetupState.NOT_STARTED, status = CaseResourceStatus.REQUESTED, failureReason = null))
+    }
+
+    /**
+     * What the release pass checked outside the lock. [release] refuses when the worktree moved since:
+     * the commit and the branch (null when detached) it saw are the ones that were found on the remote.
+     */
+    data class ReleaseCandidate(
+        val head: String,
+        val branch: String?,
+    )
+
+    /**
+     * Remove the worktree of an active family whose work is safe on the remote, keeping the family usable:
+     * the binding ends [CaseResourceStatus.RELEASED] and a later run, or [restore], recreates the worktree.
+     *
+     * Everything that protects work in a deletion applies: nothing running, a clean worktree, no nested
+     * worktree, the commit retained, a non-forced removal. On top of it, the commit and branch must still be
+     * [checked] ones. [checked] is null only to finish a removal a previous pass left interrupted.
+     *
+     * A refusal is recorded in [CaseResourceBinding.cleanupReason] and leaves the family usable, unless the
+     * removal itself had started: the status then stays [CaseResourceStatus.RELEASING] and a later pass
+     * completes it. A family whose root case is deleted is left to [cleanupDeleted].
+     */
+    fun release(rootId: UUID, checked: ReleaseCandidate?): CaseResourceBinding = locked(rootId) { releaseLocked(rootId, checked) }
+
+    private fun releaseLocked(rootId: UUID, checked: ReleaseCandidate?): CaseResourceBinding {
+        var b = requireBinding(rootId)
+        if (b.status != CaseResourceStatus.READY && b.status != CaseResourceStatus.RELEASING) return b
+        val root = cases.findByIds(listOf(rootId), withRemoved = true).firstOrNull()
+        if (root == null || root.metadata.removed) return b
+        val admin = commonGitDir(b).worktreeRegistration(rootId)
+        // Remembered before anything is removed, so that it survives a crash: the restore needs the branch the
+        // worktree was on. A detached worktree has none, whatever branch was observed earlier.
+        if (b.status == CaseResourceStatus.READY) {
+            b = bindings.update(b.copy(status = CaseResourceStatus.RELEASING, branchName = if (checked != null) checked.branch else b.branchName))
+        }
+        var reason = "Cannot confirm that the family has stopped its execution."
+        var path: Path? = null
+        return try {
+            if (caseService.getObject().let { it.hasRunningExecutions(stoppingMembers(it, root)) }) {
+                throw CleanupStepFailed("A case of the family is running.")
+            }
+            reason = "Cannot resolve the workspace directory."
+            path = workspaces.of(b).worktreePath
+            reason = "Cannot confirm that local Git configuration is safe for cleanup."
+            if (Files.isDirectory(commonGitDir(b))) runner.assertNoHostileLocalConfig(commonGitDir(b))
+            if (Files.exists(path)) {
+                reason = "Workspace process inspection did not confirm an idle directory. Check running processes and lsof availability."
+                if (isInterruptedRemoval(b, admin, rootId)) {
+                    processes.stopProcesses(path)
+                    processes.assertIdle(path)
+                    reason = "Cannot finish a worktree removal that was interrupted."
+                    deleteTreeWithoutFollowingLinks(path)
+                    deleteTreeWithoutFollowingLinks(admin)
+                } else {
+                    val expected = checked ?: throw CleanupStepFailed("Cannot confirm that the work is safe on the remote.")
+                    if (currentHead(admin) != expected) {
+                        throw CleanupStepFailed("The worktree changed since it was checked. Release will be retried.")
+                    }
+                    processes.stopProcesses(path)
+                    processes.assertIdle(path)
+                    removeWorktree(b, admin, path, rootId)
+                }
+            } else if (Files.exists(admin)) {
+                throw CleanupStepFailed("The worktree directory is missing but still registered. Repair it before it can be released.")
+            }
+            val support = storage.workspaceSupportDirectory(b.namespaceId, rootId)
+            if (Files.exists(support)) {
+                reason = "Workspace support files are still in use or cannot be deleted."
+                processes.stopProcesses(support)
+                processes.assertIdle(support)
+                deleteTreeWithoutFollowingLinks(support)
+            }
+            // The directory is new when it comes back: its setup must run again, which only a restore allows.
+            val released = bindings.update(
+                b.copy(
+                    status = CaseResourceStatus.RELEASED, setup = SetupState.NOT_STARTED,
+                    cleanupReason = null, failureReason = null,
+                ),
+            )
+            logger.info { "Worktree of root case $rootId released at $path" }
+            released
+        } catch (e: Exception) {
+            val recorded = KEPT_PREFIX + ((e as? CleanupStepFailed)?.reason ?: reason)
+            // A removal that started (timeout, kill) or already took the worktree and its registration away is
+            // finished by a later pass; one that did not start leaves the family usable.
+            val removalStarted = Files.exists(admin.resolve(REMOVAL_MARKER)) ||
+                (path?.let { !Files.exists(it) && !Files.exists(admin) } == true)
+            val status = if (removalStarted) CaseResourceStatus.RELEASING else CaseResourceStatus.READY
+            if (b.cleanupReason != recorded) logger.warn(e) { "Worktree of root case $rootId kept on disk: $recorded" }
+            bindings.update(b.copy(status = status, cleanupReason = recorded))
+        }
+    }
+
+    /** The commit and the branch (null when detached) the worktree registered at [admin] is on now. */
+    private fun currentHead(admin: Path): ReleaseCandidate =
+        cleanupStep("Cannot read the worktree's current commit.") {
+            val head = runner.runOrThrow(GitInvocation(listOf("rev-parse", "--verify", "HEAD^{commit}"), gitDir = admin))
+            val symbolic = runner.run(GitInvocation(listOf("symbolic-ref", "--quiet", "HEAD"), gitDir = admin))
+            check(symbolic is GitCommandResult.Completed) { "Cannot inspect the worktree branch" }
+            val branch = when (symbolic.exitCode) {
+                0 -> symbolic.stdout.trim().also { check(it.startsWith(GitRefs.HEADS)) { "HEAD resolves outside ${GitRefs.HEADS}" } }
+                    .removePrefix(GitRefs.HEADS)
+                1 -> null
+                else -> error("Cannot inspect the worktree branch")
+            }
+            ReleaseCandidate(head, branch)
+        }
+
+    /**
+     * Record why the worktree of an active family is kept ([reason] null clears it), without touching anything
+     * else. Only a ready workspace carries it: a released or releasing one has its own status to say so.
+     */
+    fun noteKept(rootId: UUID, reason: String?): CaseResourceBinding? = locked(rootId) {
+        bindings.findByRootCaseId(rootId)?.let { b ->
+            val recorded = reason?.let { KEPT_PREFIX + it }
+            if (b.status == CaseResourceStatus.READY && b.cleanupReason != recorded) {
+                bindings.update(b.copy(cleanupReason = recorded))
+            } else {
+                b
+            }
+        }
+    }
+
+    /**
+     * Give up a release whose removal never started and whose worktree is no longer safe to remove: the
+     * family goes back to [CaseResourceStatus.READY] with [reason] recorded. Does nothing otherwise.
+     */
+    fun abandonRelease(rootId: UUID, reason: String): CaseResourceBinding = locked(rootId) {
+        val b = requireBinding(rootId)
+        val admin = commonGitDir(b).worktreeRegistration(rootId)
+        if (b.status == CaseResourceStatus.RELEASING && Files.exists(workspaces.of(b).worktreePath) &&
+            !Files.exists(admin.resolve(REMOVAL_MARKER))
+        ) {
+            bindings.update(b.copy(status = CaseResourceStatus.READY, cleanupReason = KEPT_PREFIX + reason))
+        } else {
+            b
+        }
+    }
+
+    /** Explicit request to recreate a released worktree, without waiting for a message. */
+    fun restore(rootId: UUID): CaseResourceBinding = requested(rootId) {
+        val b = requireBinding(rootId)
+        if (b.status != CaseResourceStatus.RELEASED) throw ConflictException("Only a released worktree can be restored")
+        doRestore(b)
+    }
+
+    /** Recreate a released worktree because a run needs it. Called by the launch gate, which holds the family lock. */
+    fun requestRestore(rootId: UUID): CaseResourceBinding = locked(rootId) {
+        val b = requireBinding(rootId)
+        if (b.status == CaseResourceStatus.RELEASED) doRestore(b) else b
+    }
+
+    /**
+     * Back to [CaseResourceStatus.REQUESTED]: the worker's ordinary preparation recreates the worktree. Its setup
+     * state was reset when the worktree was released, so the setup runs again without acknowledgement. The restore
+     * counts as activity ([CaseResourceBinding.restoredAt]): the release pass leaves the family alone for a while.
+     */
+    private fun doRestore(b: CaseResourceBinding): CaseResourceBinding {
+        logger.info { "Worktree of root case ${b.rootCaseId} requested again" }
+        return bindings.update(
+            b.copy(
+                status = CaseResourceStatus.REQUESTED, failureReason = null, cleanupReason = null,
+                restoredAt = clock.instant(),
+            ),
+        )
     }
 
     /**
@@ -273,6 +444,9 @@ class GitWorkspaceLifecycleService(
     companion object : KLogging() {
         /** Written in the registration right before `worktree remove`, which deletes it on success. */
         internal const val REMOVAL_MARKER = "agentos-removal-started"
+
+        /** Starts the reason recorded when the worktree of an active family is not released. */
+        internal const val KEPT_PREFIX = "Worktree kept on disk: "
 
         /** Bindings inspected per worker tick, so a slow cleanup never holds the sweep for long. */
         private const val CLEANUP_BATCH_SIZE = 5

@@ -81,6 +81,8 @@ class GitWorkspacesDisabledSpec : SuperAdminCallerSpec() {
                 WorktreeSetupRunner::class,
                 WorkspaceProcessGuard::class,
                 GitWorkspaceStatusService::class,
+                GitWorkspaceReleaseService::class,
+                WorktreeDiskGuard::class,
             ).forEach { type -> context.getBeanNamesForType(type.java).toList().shouldBeEmpty() }
         }
 

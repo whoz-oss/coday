@@ -67,6 +67,56 @@ function serviceWithConfiguration(api: object, getGitWorkspacesConfiguration: je
   return TestBed.inject(CaseWorkspaceService)
 }
 
+describe('case workspace actions', () => {
+  const released: WorkspaceView = {
+    equipped: true,
+    rootCaseId: 'root',
+    status: CaseWorkspaceViewStatusEnum.RELEASED,
+  }
+  const requested: WorkspaceView = { ...released, status: CaseWorkspaceViewStatusEnum.REQUESTED }
+  const enabled = () => jest.fn().mockReturnValue(of({ enabled: true }))
+
+  it('restores a released worktree through its own endpoint and publishes the answer', () => {
+    const restoreCaseWorkspace = jest.fn().mockReturnValue(of(requested))
+    const retryCaseWorkspace = jest.fn()
+    const refreshCaseWorkspace = jest.fn()
+    const service = serviceWithConfiguration(
+      { restoreCaseWorkspace, retryCaseWorkspace, refreshCaseWorkspace },
+      enabled()
+    )
+
+    let answer: WorkspaceView | undefined
+    service.act('root', 'restore').subscribe((view) => (answer = view))
+
+    expect(restoreCaseWorkspace).toHaveBeenCalledWith('root')
+    expect(retryCaseWorkspace).not.toHaveBeenCalled()
+    expect(refreshCaseWorkspace).not.toHaveBeenCalled()
+    expect(answer).toEqual(requested)
+    expect(service.byRoot()['root']).toEqual(requested)
+  })
+  it('keeps the request body for the retry only', () => {
+    const retryCaseWorkspace = jest.fn().mockReturnValue(of(requested))
+    const restoreCaseWorkspace = jest.fn()
+    const service = serviceWithConfiguration({ retryCaseWorkspace, restoreCaseWorkspace }, enabled())
+
+    service.act('root', 'retry', { acknowledgeSetupReplay: true }).subscribe()
+
+    expect(retryCaseWorkspace).toHaveBeenCalledWith('root', { acknowledgeSetupReplay: true })
+    expect(restoreCaseWorkspace).not.toHaveBeenCalled()
+  })
+  it('never lets the answer for a child overwrite the root in the sidebar', () => {
+    const service = serviceWithConfiguration(
+      { restoreCaseWorkspace: jest.fn().mockReturnValue(of(requested)) },
+      enabled()
+    )
+
+    service.act('child', 'restore').subscribe()
+
+    expect(service.byRoot()['child']).toBeUndefined()
+    expect(service.byRoot()['root']).toBeUndefined()
+  })
+})
+
 describe('case workspaces when the configuration turns them off', () => {
   function disabled(): jest.Mock {
     return jest.fn().mockReturnValue(of({ enabled: false }))

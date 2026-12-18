@@ -115,6 +115,16 @@ class CaseResourceBindingNodeSpec : StringSpec({
         }
     }
 
+    "the restore instant round-trips, and a row stored before it existed reads null" {
+        val restored = Instant.parse("2026-12-01T10:00:00Z")
+        val binding = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId,
+            settings = expected)
+
+        CaseResourceBindingNode.fromDomain(binding.copy(restoredAt = restored)).toDomain().restoredAt shouldBe restored
+        CaseResourceBindingNode.fromDomain(binding).toDomain().restoredAt shouldBe null
+        node("""{"configId":"$configId","namespaceId":"$namespaceId"}""").toDomain().restoredAt shouldBe null
+    }
+
     "the worktree directory is the frozen path, else repo/ in the root case Exchange" {
         val exchange = java.nio.file.Path.of("/mnt/exchange/ns/cases/2026/01/01/root")
         val legacy = CaseResourceBinding(rootCaseId = UUID.randomUUID(), namespaceId = namespaceId, integrationConfigId = configId)
