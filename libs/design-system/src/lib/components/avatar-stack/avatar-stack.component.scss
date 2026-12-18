@@ -1,0 +1,42 @@
+:host {
+  --ds-avatar-stack-size: 16px;
+  display: inline-flex;
+  vertical-align: middle;
+  // Not above the line box of the cell it sits in, so that the row keeps its height.
+  height: var(--ds-avatar-stack-size);
+}
+
+.ds-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ds-avatar-stack__item {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--ds-avatar-stack-size);
+  height: var(--ds-avatar-stack-size);
+  margin-left: -4px;
+  border-radius: 50%;
+  overflow: hidden;
+  // The ring separates each avatar from the one it overlaps; a shadow takes no layout space.
+  box-shadow: 0 0 0 2px var(--color-surface);
+  background: var(--color-surface-muted);
+  color: var(--color-text-secondary);
+  font-size: 8px;
+  font-weight: 600;
+  line-height: 1;
+
+  &:first-child {
+    margin-left: 0;
+  }
+}
+
+// The `+X` chip: as tall as the avatars, wider when the count needs it (`+26`).
+.ds-avatar-stack__more {
+  width: auto;
+  min-width: var(--ds-avatar-stack-size);
+  padding: 0 3px;
+  border-radius: 999px;
+}

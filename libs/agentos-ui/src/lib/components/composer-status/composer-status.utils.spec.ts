@@ -1,4 +1,6 @@
 import {
+  BROADCAST_THRESHOLD,
+  broadcastText,
   BTW_KEY,
   CANCEL_KEY,
   ComposerStatusContext,
@@ -130,6 +132,57 @@ describe('resolveComposerStatus', () => {
     it('a team gives the @ hint and not the room hint', () => {
       expect(resolveComposerStatus(context({ team: true }))?.hint?.parts[0]?.key).toBe(MENTION_KEY)
       expect(resolveComposerStatus(context({ room: true }))?.hint?.parts[0]?.key).toBe(MENTION_AGENT_KEY)
+    })
+  })
+
+  describe('the @all broadcast notice', () => {
+    const teamHint = { parts: [{ key: MENTION_KEY, label: 'agent or teammate' }] }
+
+    it('is announced above the threshold, with the team hint', () => {
+      expect(BROADCAST_THRESHOLD).toBe(10)
+      expect(resolveComposerStatus(context({ broadcast: { count: 11 }, team: true }))).toEqual({
+        state: { kind: 'broadcast', text: '@all will notify a large number of people (11)' },
+        hint: teamHint,
+      })
+      expect(broadcastText(11)).toBe('@all will notify a large number of people (11)')
+    })
+
+    it('is absent at the threshold, where only the team hint remains', () => {
+      expect(resolveComposerStatus(context({ broadcast: { count: 10 }, team: true }))).toEqual({
+        state: null,
+        hint: teamHint,
+      })
+    })
+
+    it('is absent when the draft does not mention @all', () => {
+      expect(resolveComposerStatus(context({ broadcast: null, team: true }))?.state).toBeNull()
+    })
+
+    it('gives way to an error, a warning and a recording', () => {
+      const broadcast = { count: 30 }
+      expect(
+        resolveComposerStatus(context({ broadcast, error: { text: 'boom', retryable: false }, team: true }))?.state
+          ?.kind
+      ).toBe('error')
+      expect(resolveComposerStatus(context({ broadcast, warning: 'wait', team: true }))?.state?.kind).toBe('warning')
+      expect(resolveComposerStatus(context({ broadcast, recording: { elapsedMs: 0 }, team: true }))?.state?.kind).toBe(
+        'recording'
+      )
+    })
+
+    it('wins over an activity, a raised hand and the guest state', () => {
+      const broadcast = { count: 30 }
+      expect(
+        resolveComposerStatus(context({ broadcast, activity: thinking, raisedHand: hand, team: true }))?.state?.kind
+      ).toBe('broadcast')
+      expect(resolveComposerStatus(context({ broadcast, raisedHand: hand, team: true }))?.state?.kind).toBe('broadcast')
+    })
+
+    it('has no hint for a guest', () => {
+      expect(resolveComposerStatus(context({ broadcast: { count: 30 }, guest: true, team: true }))).toEqual({
+        state: { kind: 'broadcast', text: '@all will notify a large number of people (30)' },
+        hint: null,
+      })
     })
   })
 

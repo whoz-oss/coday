@@ -33,7 +33,7 @@ import {
   manifestToSuggestions,
   rankFiles,
 } from './file-mention'
-import { filterMemberMentions, MemberMention } from './member-mention'
+import { EveryoneMention, filterMemberMentions, matchesEveryone, MemberMention } from './member-mention'
 import { filterModelChoices, ModelChoice, modelCommandArg } from './model-command'
 
 /** How long the files fetched on a `#` stay valid: past it, the next `#` fetches them again. */
@@ -96,6 +96,12 @@ export class ComposerAutocompleteService {
   /** People of the case matching the current @-mention prefix, listed with the agents. Empty = none. */
   readonly memberSuggestions = signal<MemberMention[]>([])
 
+  /**
+   * Everyone `@all` would notify, while what is typed after the `@` can still become `all`: the row that heads the
+   * people of the `@` list. Null = no such row.
+   */
+  readonly everyoneSuggestion = signal<EveryoneMention | null>(null)
+
   /** /effort levels matching the current value. Empty = dropdown closed. */
   readonly effortSuggestions = signal<EffortOption[]>([])
 
@@ -130,6 +136,9 @@ export class ComposerAutocompleteService {
 
   /** Null until the host enables mentions of people; then gives the people of the case that can be mentioned. */
   private memberSource: (() => MemberMention[]) | null = null
+
+  /** Null until the host enables `@all`; then gives everyone it would notify, or null when it is not offered. */
+  private everyoneSource: (() => EveryoneMention | null) | null = null
 
   /** Null until the host enables `#` file mentions; then tells where the composer is. */
   private fileScopes: (() => FileMentionScopes) | null = null
@@ -252,6 +261,15 @@ export class ComposerAutocompleteService {
   }
 
   /**
+   * Offer `@all` in the `@` suggestions, heading the people. [everyone] is read on each keystroke and gives the people
+   * it would notify, or null when it is not offered (not a shared case, too few people). Selecting it is plain text
+   * like a person: it inserts `@all `.
+   */
+  enableEveryoneMention(everyone: () => EveryoneMention | null): void {
+    this.everyoneSource = everyone
+  }
+
+  /**
    * Offer `#` file references in this composer. [scopes] is read when files are needed, so a host whose case
    * changes under the same composer always asks for the current one.
    */
@@ -306,6 +324,7 @@ export class ComposerAutocompleteService {
     this.atSuggestions.set([])
     this.effectiveAgents = []
     this.memberSuggestions.set([])
+    this.everyoneSuggestion.set(null)
     this.agentsLoaded = false
     this.effortSuggestions.set([])
     this.modelSuggestions.set([])
@@ -414,7 +433,7 @@ export class ComposerAutocompleteService {
       }
     }
 
-    if (this.atSuggestions().length > 0 || this.memberSuggestions().length > 0) {
+    if (this.atSuggestions().length > 0 || this.memberSuggestions().length > 0 || this.everyoneSuggestion() !== null) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         agentRef()?.navigate(event.key)
@@ -424,6 +443,7 @@ export class ComposerAutocompleteService {
         event.preventDefault()
         this.atSuggestions.set([])
         this.memberSuggestions.set([])
+        this.everyoneSuggestion.set(null)
         return true
       }
       if (event.key === 'Tab' || event.key === 'Enter') {
@@ -488,7 +508,10 @@ export class ComposerAutocompleteService {
       el.setSelectionRange(replaced.length, replaced.length)
       el.focus()
     })
+    // Every selection from the `@` list closes all of it: the people and the `@all` row too.
     this.atSuggestions.set([])
+    this.memberSuggestions.set([])
+    this.everyoneSuggestion.set(null)
   }
 
   /**
@@ -543,6 +566,7 @@ export class ComposerAutocompleteService {
     })
     this.atSuggestions.set([])
     this.memberSuggestions.set([])
+    this.everyoneSuggestion.set(null)
   }
 
   /** Close the `#` dropdown, and ignore any file answer still on its way. */
@@ -630,6 +654,7 @@ export class ComposerAutocompleteService {
   private updateAutocomplete(value: string): void {
     // People are only suggested by the @ branch below, which sets them again.
     if (this.memberSuggestions().length) this.memberSuggestions.set([])
+    if (this.everyoneSuggestion()) this.everyoneSuggestion.set(null)
 
     // /effort and /model take precedence over the prompts whose name starts the same way.
     const effortOptions = this.effortCommandAvailable?.() ? effortOptionsFor(value) : null
@@ -690,6 +715,7 @@ export class ComposerAutocompleteService {
     if (atMatch) {
       const prefix = atMatch[1] ?? ''
       if (this.memberSource) this.memberSuggestions.set(filterMemberMentions(this.memberSource(), prefix))
+      this.everyoneSuggestion.set(this.everyoneSource && matchesEveryone(prefix) ? this.everyoneSource() : null)
       if (this.agentsLoaded) {
         this.atSuggestions.set(filterAndSortAgents(this.effectiveAgents, prefix))
       }

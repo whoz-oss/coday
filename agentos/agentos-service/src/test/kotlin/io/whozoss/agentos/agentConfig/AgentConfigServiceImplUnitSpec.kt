@@ -258,6 +258,51 @@ class AgentConfigServiceImplUnitSpec :
         }
 
         // -------------------------------------------------------------------------
+        // reserved name — `all` is the @all mention (#2218)
+        // -------------------------------------------------------------------------
+
+        "create refuses the reserved name all, in any case, and persists nothing" {
+            val repo = repository()
+            val svc = service(repo)
+
+            for (reserved in listOf("all", "All", "ALL")) {
+                val thrown =
+                    shouldThrow<BadRequestException> {
+                        svc.create(config(reserved, nsId = namespaceId))
+                    }
+                thrown.message shouldBe AgentConfigNameRule.RESERVED_MESSAGE
+            }
+            repo.findByParent(namespaceId) shouldHaveSize 0
+        }
+
+        "create accepts a name that only starts like the reserved name" {
+            val svc = service()
+
+            svc.create(config("allies", nsId = namespaceId)).name shouldBe "allies"
+        }
+
+        "update refuses renaming an agent to the reserved name" {
+            val repo = repository()
+            val svc = service(repo)
+            val saved = repo.save(config("Dev", nsId = namespaceId))
+
+            val thrown =
+                shouldThrow<BadRequestException> {
+                    svc.update(saved.copy(name = "all"))
+                }
+            thrown.message shouldBe AgentConfigNameRule.RESERVED_MESSAGE
+            repo.findById(saved.metadata.id)!!.name shouldBe "Dev"
+        }
+
+        "update keeps a legacy agent named all untouched when the name is not changed" {
+            val repo = repository()
+            val svc = service(repo)
+            val legacy = repo.save(config("all", nsId = namespaceId))
+
+            svc.update(legacy.copy(instructions = "updated")).instructions shouldBe "updated"
+        }
+
+        // -------------------------------------------------------------------------
         // findAvailableByUserExternalId
         // -------------------------------------------------------------------------
 

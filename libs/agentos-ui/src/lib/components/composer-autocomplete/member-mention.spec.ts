@@ -1,5 +1,15 @@
 import { MemberItem } from '@whoz-oss/agentos-api-client'
-import { filterMemberMentions, memberHandle, memberMentions } from './member-mention'
+import {
+  ALL_MENTION_HANDLE,
+  everyoneAriaLabel,
+  everyoneMention,
+  filterMemberMentions,
+  matchesEveryone,
+  memberHandle,
+  memberMentions,
+  mentionsEveryone,
+  MemberMention,
+} from './member-mention'
 
 const member = (fields: Partial<MemberItem> & { id: string }): MemberItem =>
   ({ email: '', externalId: '', ...fields }) as MemberItem
@@ -60,5 +70,87 @@ describe('filterMemberMentions', () => {
       null
     )
     expect(filterMemberMentions(many, 'user')).toHaveLength(8)
+  })
+})
+
+describe('@all', () => {
+  const mention = (id: string, label: string): MemberMention => ({
+    id,
+    handle: label.replace(/\s/g, ''),
+    label,
+    email: '',
+  })
+  const labels = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `Person ${i + 1}` }))
+
+  it('is the handle `all`, as on the server', () => {
+    expect(ALL_MENTION_HANDLE).toBe('all')
+  })
+
+  describe('everyoneMention', () => {
+    it('is null below two recipients', () => {
+      expect(everyoneMention([], new Map())).toBeNull()
+      expect(everyoneMention([mention('u-1', 'Alice Smith')], new Map())).toBeNull()
+    })
+
+    it('keeps the order of the members, with their initials and their avatar by lowercase id', () => {
+      const result = everyoneMention(
+        [mention('U-1', 'Alice Smith'), mention('u-2', 'bob@example.com')],
+        new Map([['u-1', 'https://img/alice.png']])
+      )
+
+      expect(result?.people).toEqual([
+        { id: 'U-1', label: 'Alice Smith', initials: 'AS', avatarUrl: 'https://img/alice.png' },
+        { id: 'u-2', label: 'bob@example.com', initials: 'BO', avatarUrl: null },
+      ])
+    })
+
+    it('falls back on a question mark when a label has no letters', () => {
+      const result = everyoneMention([mention('u-1', '@'), mention('u-2', 'Bob')], new Map())
+
+      expect(result?.people[0]?.initials).toBe('?')
+    })
+  })
+
+  describe('matchesEveryone', () => {
+    it('accepts what can still become all, in any case, and nothing', () => {
+      for (const prefix of ['', 'a', 'al', 'all', 'AL', 'All']) expect(matchesEveryone(prefix)).toBe(true)
+    })
+
+    it('refuses anything else', () => {
+      for (const prefix of ['alx', 'b', 'alle', 'all ']) expect(matchesEveryone(prefix)).toBe(false)
+    })
+  })
+
+  describe('mentionsEveryone', () => {
+    it('recognises the token as the server does', () => {
+      for (const text of ['@all', 'hi @ALL!', '@all, please', 'ok @All.', 'a\n@all']) {
+        expect(mentionsEveryone(text)).toBe(true)
+      }
+    })
+
+    it('ignores what the server does not read as @all', () => {
+      for (const text of ['mail@all.com', '@allison', "@all's", 'all', '@al', 'x@all', '@all.com', 'see (@all)']) {
+        expect(mentionsEveryone(text)).toBe(false)
+      }
+    })
+  })
+
+  describe('everyoneAriaLabel', () => {
+    it('lists the three people of a small case', () => {
+      expect(everyoneAriaLabel(labels(3))).toBe('Mention all 3 members: Person 1, Person 2 and Person 3')
+    })
+
+    it('lists four people without counting others', () => {
+      expect(everyoneAriaLabel(labels(4))).toBe('Mention all 4 members: Person 1, Person 2, Person 3 and Person 4')
+    })
+
+    it('counts the others past four, in the singular then the plural', () => {
+      expect(everyoneAriaLabel(labels(5))).toBe(
+        'Mention all 5 members: Person 1, Person 2, Person 3, Person 4 and 1 other'
+      )
+      expect(everyoneAriaLabel(labels(12))).toBe(
+        'Mention all 12 members: Person 1, Person 2, Person 3, Person 4 and 8 others'
+      )
+    })
   })
 })

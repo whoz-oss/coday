@@ -11,6 +11,7 @@ import { ModelAutocompleteComponent } from '../model-autocomplete/model-autocomp
 import { PromptAutocompleteComponent } from '../prompt-autocomplete/prompt-autocomplete.component'
 import { ComposerAutocompleteService, FILE_CACHE_TTL_MS } from './composer-autocomplete.service'
 import { FileSuggestion } from './file-mention'
+import { EVERYONE_MENTION, EveryoneMention } from './member-mention'
 import { modelChoices } from './model-command'
 
 // ---------------------------------------------------------------------------
@@ -1225,6 +1226,133 @@ describe('ComposerAutocompleteService', () => {
       service.reset()
 
       expect(service.memberSuggestions()).toEqual([])
+      tick(60)
+    }))
+  })
+
+  describe('@all', () => {
+    const everyone: EveryoneMention = {
+      people: [
+        { id: 'u-1', label: 'Alice', initials: 'AL', avatarUrl: null },
+        { id: 'u-2', label: 'Bob', initials: 'BO', avatarUrl: null },
+      ],
+    }
+
+    it('is not offered until the host enables it', fakeAsync(() => {
+      const { service } = setup()
+
+      service.onInput('@', { set: jest.fn() })
+      tick(60)
+
+      expect(service.everyoneSuggestion()).toBeNull()
+    }))
+
+    it.each(['@', '@a', '@al', '@all', '@AL', 'ping @a'])(
+      'is offered for %s',
+      fakeAsync((text: string) => {
+        const { service } = setup()
+        service.enableEveryoneMention(() => everyone)
+
+        service.onInput(text, { set: jest.fn() })
+
+        expect(service.everyoneSuggestion()).toBe(everyone)
+        tick(60)
+      })
+    )
+
+    it.each(['@b', '@alx', '@alle'])(
+      'is not offered for %s',
+      fakeAsync((text: string) => {
+        const { service } = setup()
+        service.enableEveryoneMention(() => everyone)
+
+        service.onInput(text, { set: jest.fn() })
+
+        expect(service.everyoneSuggestion()).toBeNull()
+        tick(60)
+      })
+    )
+
+    it('is not offered when the host gives nobody', fakeAsync(() => {
+      const { service } = setup()
+      service.enableEveryoneMention(() => null)
+
+      service.onInput('@', { set: jest.fn() })
+
+      expect(service.everyoneSuggestion()).toBeNull()
+      tick(60)
+    }))
+
+    it('closes when the word stops being a mention, or a command takes over', fakeAsync(() => {
+      const { service } = setup()
+      service.enableEveryoneMention(() => everyone)
+      service.onInput('@al', { set: jest.fn() })
+      expect(service.everyoneSuggestion()).not.toBeNull()
+
+      service.onInput('@al ', { set: jest.fn() })
+      expect(service.everyoneSuggestion()).toBeNull()
+
+      service.onInput('@al', { set: jest.fn() })
+      service.onInput('/x', { set: jest.fn() })
+      expect(service.everyoneSuggestion()).toBeNull()
+      tick(60)
+    }))
+
+    it('takes the keyboard on its own: Enter delegates to the dropdown, Escape closes it', fakeAsync(() => {
+      const { service } = setup()
+      service.enableEveryoneMention(() => everyone)
+      service.onInput('@all', { set: jest.fn() })
+      const agentRef = mockAgentRef()
+
+      expect(service.onKeydown(new KeyboardEvent('keydown', { key: 'Enter' }), mockPromptRef(), agentRef)).toBe(true)
+      expect(agentRef()!.navigate).toHaveBeenCalledWith('Enter')
+
+      expect(service.onKeydown(new KeyboardEvent('keydown', { key: 'Escape' }), mockPromptRef(), agentRef)).toBe(true)
+      expect(service.everyoneSuggestion()).toBeNull()
+      tick(60)
+    }))
+
+    it('inserts @all as plain text when selected, and closes', fakeAsync(() => {
+      const { service } = setup()
+      service.enableEveryoneMention(() => everyone)
+      service.onInput('ping @a', { set: jest.fn() })
+      const inputValue = Object.assign(jest.fn().mockReturnValue('ping @a'), { set: jest.fn() })
+
+      service.onMemberSelected(EVERYONE_MENTION, refSignal(undefined), inputValue)
+
+      expect(inputValue.set).toHaveBeenCalledWith('ping @all ')
+      expect(service.everyoneSuggestion()).toBeNull()
+      tick(60)
+    }))
+
+    it('closes the whole @ list, the @all row included, when an agent is picked', fakeAsync(() => {
+      const { service, agentState } = setup()
+      agentState.listEffective.mockReturnValue(of([makeAgent('Alfred')]))
+      service.enableMemberMentions(() => [{ id: 'u-1', handle: 'alice', label: 'Alice', email: 'alice@example.com' }])
+      service.enableEveryoneMention(() => everyone)
+      service.onInput('@al', { set: jest.fn() })
+      tick(60)
+      expect(service.atSuggestions()).toHaveLength(1)
+      expect(service.memberSuggestions()).toHaveLength(1)
+      expect(service.everyoneSuggestion()).not.toBeNull()
+      const inputValue = Object.assign(jest.fn().mockReturnValue('@al'), { set: jest.fn() })
+
+      service.onAgentSelected(makeAgent('Alfred'), refSignal(undefined), refSignal(undefined), inputValue)
+
+      expect(inputValue.set).toHaveBeenCalledWith('@Alfred ')
+      expect(service.atSuggestions()).toEqual([])
+      expect(service.memberSuggestions()).toEqual([])
+      expect(service.everyoneSuggestion()).toBeNull()
+    }))
+
+    it('reset() closes it', fakeAsync(() => {
+      const { service } = setup()
+      service.enableEveryoneMention(() => everyone)
+      service.onInput('@a', { set: jest.fn() })
+
+      service.reset()
+
+      expect(service.everyoneSuggestion()).toBeNull()
       tick(60)
     }))
   })

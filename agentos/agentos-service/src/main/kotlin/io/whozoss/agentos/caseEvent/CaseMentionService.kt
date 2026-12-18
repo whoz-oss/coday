@@ -23,7 +23,8 @@ import java.util.UUID
  *
  * The handle of a member is the one the composer inserts when the author picks them in the `@` list, see [mentionHandleOf].
  * Only members of the case can be mentioned, so a notified person can always open the case. The author is never
- * notified of their own message. Two members with the same handle are both notified.
+ * notified of their own message. Two members with the same handle are both notified. The reserved handle
+ * [ALL_MENTION_HANDLE] (`@all`) names every member of the case but the author.
  *
  * It only publishes an event (type, recipient, entity, semantic variables): the channels, the preferences and the
  * stream wake-up are the publisher's business.
@@ -54,6 +55,7 @@ class CaseMentionService(
         // The comments on passages name people too; the passages themselves are quotes of earlier messages.
         val text = content.writtenText("\n")
         val handles = mentionedHandles(text) - setOfNotNull(ignoring?.lowercase())
+        val everyone = ALL_MENTION_HANDLE in handles
         if (handles.isNotEmpty()) {
             runCatching {
                 val caseTitle =
@@ -70,7 +72,7 @@ class CaseMentionService(
                     .filter {
                         !it.id
                             .toString()
-                            .equals(author.id, ignoreCase = true) && mentionHandleOf(it).lowercase() in handles
+                            .equals(author.id, ignoreCase = true) && (everyone || mentionHandleOf(it).lowercase() in handles)
                     }.forEach { member ->
                         notify(member.id, caseId, namespaceId, caseTitle, author, byName, snippet, operationId)
                     }
@@ -137,6 +139,12 @@ internal fun mentionedHandles(text: String): Set<String> =
         .map { it.groupValues[1].trimEnd(*TRAILING_PUNCTUATION).lowercase() }
         .filter { it.isNotEmpty() }
         .toSet()
+
+/**
+ * The reserved handle that names every member of a case (`@all`). Keep it identical to `ALL_MENTION_HANDLE` of the
+ * Angular client (`member-mention.ts`). An agent cannot be named like this, see `AgentConfigNameRule`.
+ */
+internal const val ALL_MENTION_HANDLE = "all"
 
 /**
  * What the composer inserts after the `@` for [member]: the email before its `@`, else the name, else the email,

@@ -27,6 +27,14 @@
           <span class="composer-status__text">{{ state.text }}</span>
         </span>
       }
+      @case ('broadcast') {
+        <span class="composer-status__state composer-status__state--broadcast" role="status">
+          <span class="material-icons-outlined composer-status__icon" aria-hidden="true">{{
+            stateIcons.broadcast
+          }}</span>
+          <span class="composer-status__text">{{ state.text }}</span>
+        </span>
+      }
       @case ('hand') {
         <span class="composer-status__state" role="status">
           <span class="material-icons-outlined composer-status__icon" aria-hidden="true">{{ stateIcons.hand }}</span>

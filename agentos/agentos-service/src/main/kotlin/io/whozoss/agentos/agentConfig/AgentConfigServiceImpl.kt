@@ -123,11 +123,15 @@ class AgentConfigServiceImpl(
     }
 
     /**
-     * Throws [BadRequestException] (HTTP 400) if [name] contains a character outside `A-Z a-z 0-9 - _`.
+     * Throws [BadRequestException] (HTTP 400) if [name] contains a character outside `A-Z a-z 0-9 - _`, or if it is
+     * the reserved name `all` (the `@all` mention).
      */
     private fun requireValidName(name: String) {
         if (!AgentConfigNameRule.isValid(name)) {
             throw BadRequestException(AgentConfigNameRule.MESSAGE)
+        }
+        if (AgentConfigNameRule.isReserved(name)) {
+            throw BadRequestException(AgentConfigNameRule.RESERVED_MESSAGE)
         }
     }
 
