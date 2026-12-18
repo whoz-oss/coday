@@ -1,6 +1,7 @@
 package io.whozoss.agentos.caseEvent
 
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
@@ -50,6 +51,13 @@ class CaseMentionServiceUnitSpec :
 
         "the punctuation that ends a sentence is not part of the handle" {
             mentionedHandles("thanks @alice. ok @bob, and @carol?") shouldBe setOf("alice", "bob", "carol")
+        }
+
+        "@all is a handle whatever its case, and keeps the trailing punctuation rules" {
+            mentionedHandles("@all, @All and @ALL)") shouldBe setOf("all")
+            mentionedHandles("ping @all.") shouldBe setOf("all")
+            mentionedHandles("ping @allison") shouldBe setOf("allison")
+            mentionedHandles("write to all@example.com") shouldBe emptySet()
         }
 
         // ----- mentionHandleOf: the same rule as memberHandle of the Angular client --------------------------
@@ -242,6 +250,159 @@ class CaseMentionServiceUnitSpec :
                 .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@bob and @carol")))
 
             publisher.events.map { it.recipientUserId } shouldBe listOf(carol.id)
+        }
+
+        // ----- @all: every member of the case but the author --------------------------------------------------
+
+        fun recipients(publisher: FakePublisher) = publisher.events.map { it.recipientUserId }
+
+        "@all notifies every member of the case but the author" {
+            val carol = member("carol@example.com")
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, carol), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@all the report is ready")))
+
+            recipients(publisher) shouldContainExactlyInAnyOrder listOf(bob.id, carol.id)
+            publisher.events.all { it.typeId == NotificationIds.CASE_MENTION && it.entity?.id == caseId } shouldBe true
+        }
+
+        "@all ignores the case and the punctuation that ends a sentence" {
+            val carol = member("carol@example.com")
+            for (text in listOf("@All hi", "@ALL hi", "hello @all.", "hello @all, hi", "(is that ok @all?)")) {
+                val publisher = FakePublisher()
+
+                service(listOf(alice, bob, carol), publisher)
+                    .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text(text)))
+
+                recipients(publisher) shouldContainExactlyInAnyOrder listOf(bob.id, carol.id)
+            }
+        }
+
+        "@all together with a named member, or twice, gives one notification per person" {
+            val carol = member("carol@example.com")
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, carol), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@all @all @bob")))
+
+            recipients(publisher) shouldContainExactlyInAnyOrder listOf(bob.id, carol.id)
+        }
+
+        "@all never notifies the author, even when the author is the only other mention" {
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@all @alice")))
+
+            recipients(publisher) shouldBe listOf(bob.id)
+        }
+
+        "@all alone in a case where the author is the only member notifies nobody" {
+            val publisher = FakePublisher()
+
+            service(listOf(alice), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@all anybody here")))
+
+            publisher.events shouldBe emptyList()
+        }
+
+        "a handle that merely starts with all is not a broadcast" {
+            val carol = member("carol@example.com")
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, carol), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@allison and all@example.com")))
+
+            publisher.events shouldBe emptyList()
+        }
+
+        "@all in the comment of a passage is a broadcast, not in the quoted passage" {
+            val carol = member("carol@example.com")
+
+            val inComment = FakePublisher()
+            service(listOf(alice, bob, carol), inComment)
+                .notifyMentions(
+                    caseId,
+                    namespaceId,
+                    author,
+                    listOf(MessageContent.Annotation(eventId = UUID.randomUUID(), quote = "x", comment = "@all look")),
+                )
+            recipients(inComment) shouldContainExactlyInAnyOrder listOf(bob.id, carol.id)
+
+            val inQuote = FakePublisher()
+            service(listOf(alice, bob, carol), inQuote)
+                .notifyMentions(
+                    caseId,
+                    namespaceId,
+                    author,
+                    listOf(MessageContent.Annotation(eventId = UUID.randomUUID(), quote = "@all", comment = "look")),
+                )
+            inQuote.events shouldBe emptyList()
+        }
+
+        "@all keeps working when the message is addressed to an agent" {
+            val carol = member("carol@example.com")
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, carol), publisher)
+                .notifyMentions(
+                    caseId,
+                    namespaceId,
+                    author,
+                    listOf(MessageContent.Text("@Dev @all please review")),
+                    ignoring = "Dev",
+                )
+
+            recipients(publisher) shouldContainExactlyInAnyOrder listOf(bob.id, carol.id)
+        }
+
+        "@all still broadcasts when the addressed agent is itself named all" {
+            val carol = member("carol@example.com")
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, carol), publisher)
+                .notifyMentions(
+                    caseId,
+                    namespaceId,
+                    author,
+                    listOf(MessageContent.Text("@all hi")),
+                    ignoring = "all",
+                )
+
+            recipients(publisher) shouldContainExactlyInAnyOrder listOf(bob.id, carol.id)
+        }
+
+        "a member whose handle is all is notified once by @all, as everybody else" {
+            val allMember = member("all@example.com")
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, allMember), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@all hi")))
+
+            recipients(publisher) shouldContainExactlyInAnyOrder listOf(bob.id, allMember.id)
+        }
+
+        "@all never notifies anybody outside the case, guests who are members included" {
+            val guest = member("guest@example.com")
+            val outsider = member("outsider@example.com")
+            val publisher = FakePublisher()
+
+            service(listOf(alice, bob, guest), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@all hi")))
+
+            recipients(publisher) shouldContainExactlyInAnyOrder listOf(bob.id, guest.id)
+            (outsider.id in recipients(publisher)) shouldBe false
+        }
+
+        "a member whose notification fails does not stop an @all broadcast" {
+            val carol = member("carol@example.com")
+            val publisher = FakePublisher(failFor = setOf(bob.id))
+
+            service(listOf(alice, bob, carol), publisher)
+                .notifyMentions(caseId, namespaceId, author, listOf(MessageContent.Text("@all hi")))
+
+            recipients(publisher) shouldBe listOf(carol.id)
         }
 
         "a failure to resolve the members never fails the message" {
