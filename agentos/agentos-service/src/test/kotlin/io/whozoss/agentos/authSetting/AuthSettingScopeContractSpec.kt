@@ -73,7 +73,8 @@ class AuthSettingScopeContractSpec :
                 every {
                     permissionService.hasPermission(callerId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.READ)
                 } returns true
-                val service = AuthSettingServiceImpl(repository, AuthSettingMergeStrategy(), permissionService, userService)
+                val service = AuthSettingServiceImpl(repository, AuthSettingMergeStrategy(io.whozoss.agentos.auth.ConnectionPolicyFixtures.none()),
+                    permissionService, userService, io.whozoss.agentos.auth.ConnectionPolicyFixtures.none())
                 val controller = AuthSettingController(
                     service,
                     mockk<NamespaceService>(),

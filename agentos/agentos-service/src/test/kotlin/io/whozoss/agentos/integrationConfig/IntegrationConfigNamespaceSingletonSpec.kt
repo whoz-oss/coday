@@ -31,6 +31,7 @@ class IntegrationConfigNamespaceSingletonSpec :
                 InMemoryIntegrationConfigRepository(),
                 IntegrationConfigMergeStrategy(),
                 scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
+                connectionPolicies = io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
                 namespaceService = mockk<NamespaceService>(relaxed = true),
                 scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
             )

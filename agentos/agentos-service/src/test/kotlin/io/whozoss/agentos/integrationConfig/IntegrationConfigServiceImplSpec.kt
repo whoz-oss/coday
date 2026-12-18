@@ -33,6 +33,7 @@ class IntegrationConfigServiceImplSpec : StringSpec() {
             scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
             namespaceService = mockk<NamespaceService>(relaxed = true),
             scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
+            connectionPolicies = io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
         )
 
     private fun config(
@@ -342,6 +343,7 @@ class IntegrationConfigServiceImplSpec : StringSpec() {
                 scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
                 namespaceService = mockk<NamespaceService>(relaxed = true),
                 scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
+                connectionPolicies = io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
             )
             val filesystem = repository.save(config().copy(source = IntegrationConfigSource.FILESYSTEM))
 

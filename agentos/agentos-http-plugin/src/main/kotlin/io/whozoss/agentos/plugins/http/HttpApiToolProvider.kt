@@ -107,6 +107,8 @@ class HttpApiToolProvider @JvmOverloads constructor(
             semaphore = services.limiters.limiterFor(namespaceId, configName, parsed.maxConcurrentCalls),
             urlPolicy = services.urlPolicy,
             client = services.client,
+            connectionCapability = context?.connectionCapability,
+            connectionAuth = authConfig,
         )
         // DEBUG: one line per integration and per agent run (the total is logged by AgentServiceImpl).
         logger.debug {

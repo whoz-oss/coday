@@ -48,7 +48,8 @@ class OAuthFlowServiceUnitSpec :
         fun config(redirectUri: String = "https://app.example.com/oauth/callback") = OAuthConfigProperties(redirectUri = redirectUri)
 
         fun service(redirectUri: String = "https://app.example.com/oauth/callback") =
-            OAuthFlowService(pendingRegistry, credentialService, httpClient, objectMapper, config(redirectUri))
+            OAuthFlowService(pendingRegistry, credentialService, httpClient, objectMapper, config(redirectUri),
+                ConnectionPolicyFixtures.none(), ConnectionPolicyFixtures.noAuthSettings())
 
         fun registeredSetting() =
             OAuthRegisteredAuthSetting(

@@ -9,6 +9,9 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.mockk
+import io.whozoss.agentos.auth.ConnectionPolicyFixtures
+import io.whozoss.agentos.authSetting.ApiKeyAuthSetting
+import io.whozoss.agentos.authSetting.AuthSettingService
 import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
 import io.whozoss.agentos.integrationConfig.IntegrationTypeRegistry
@@ -27,6 +30,11 @@ class ToolResolverServiceSpec :
         // -------------------------------------------------------------------------
         // Shared fixtures
         // -------------------------------------------------------------------------
+
+        /** Every Auth Setting a test binds resolves to an ungoverned static setting of that name. */
+        val ungovernedSettings = mockk<AuthSettingService> {
+            every { resolveAuthSetting(any(), any(), any()) } answers { ApiKeyAuthSetting(name = thirdArg(), apiKey = "synthetic") }
+        }
 
         fun makeTool(
             name: String,
@@ -102,7 +110,8 @@ class ToolResolverServiceSpec :
             return registry
         }
 
-        fun buildService(plugins: List<ToolPlugin> = emptyList()): ToolResolverService = ToolResolverService(initRegistry(plugins))
+        fun buildService(plugins: List<ToolPlugin> = emptyList()): ToolResolverService =
+            ToolResolverService(initRegistry(plugins), ConnectionPolicyFixtures.none(), ungovernedSettings)
 
         // -------------------------------------------------------------------------
         // Core lifecycle contract
@@ -507,10 +516,14 @@ class ToolResolverServiceSpec :
                 }
             }
 
-        "resolveToolsForRun passes the Auth Setting name to the plugin together with the credential provider" {
+        "resolveToolsForRun hands the plugin a guarded provider of the factory's credential, with the Auth Setting name" {
             val nsId = UUID.randomUUID()
             val captured = mutableListOf<ToolContext?>()
-            val provider: CredentialProvider = { null }
+            val credential = io.whozoss.agentos.sdk.credential.Credential(
+                userId = UUID.randomUUID(), authSettingId = UUID.randomUUID(),
+                credentialType = io.whozoss.agentos.sdk.credential.CredentialType.API_KEY, data = mapOf("key" to "synthetic"),
+            )
+            val provider: CredentialProvider = { credential }
             val service = buildService(plugins = listOf(capturingPlugin(captured)))
             val config =
                 integrationConfig(
@@ -523,7 +536,7 @@ class ToolResolverServiceSpec :
 
             service.resolveToolsForRun(
                 agentIntegrations = mapOf("GH" to null),
-                context = ctx(nsId),
+                context = ctx(nsId, UUID.randomUUID()),
                 allIntegrationConfigs = listOf(config),
                 credentialProviderFactory = { name ->
                     requested.add(name)
@@ -532,11 +545,14 @@ class ToolResolverServiceSpec :
             )
 
             requested shouldBe listOf("GITHUB_TOKEN")
-            captured.single()!!.credentialProvider shouldBe provider
+            // Never the raw provider: the plugin gets the one the host guards, which yields the same credential.
+            captured.single()!!.credentialProvider shouldNotBe provider
+            captured.single()!!.credentialProvider!!.invoke() shouldBe credential
             captured.single()!!.authSettingName shouldBe "GITHUB_TOKEN"
+            captured.single()!!.connectionCapability shouldNotBe null
         }
 
-        "resolveToolsForRun leaves the Auth Setting name null when the factory builds no provider" {
+        "resolveToolsForRun gives no credential provider when the factory builds none" {
             val nsId = UUID.randomUUID()
             val captured = mutableListOf<ToolContext?>()
             val service = buildService(plugins = listOf(capturingPlugin(captured)))
@@ -550,13 +566,29 @@ class ToolResolverServiceSpec :
 
             service.resolveToolsForRun(
                 agentIntegrations = mapOf("GH" to null),
-                context = ctx(nsId),
+                context = ctx(nsId, UUID.randomUUID()),
                 allIntegrationConfigs = listOf(config),
                 credentialProviderFactory = { null },
             )
 
             captured.single()!!.credentialProvider shouldBe null
-            captured.single()!!.authSettingName shouldBe null
+        }
+
+        "an integration bound to an Auth Setting fails to load without an identified user" {
+            val nsId = UUID.randomUUID()
+            val captured = mutableListOf<ToolContext?>()
+            val service = buildService(plugins = listOf(capturingPlugin(captured)))
+            val config = integrationConfig(namespaceId = nsId, name = "GH", integrationType = "BASH", authSettingName = "GITHUB_TOKEN")
+
+            val resolution = service.resolveToolsForRun(
+                agentIntegrations = mapOf("GH" to null),
+                context = ctx(nsId),
+                allIntegrationConfigs = listOf(config),
+                credentialProviderFactory = { { null } },
+            )
+
+            resolution.failedIntegrations shouldBe listOf("GH")
+            captured.shouldBeEmpty()
         }
 
         "resolveToolsForRun leaves the context without Auth Setting when the config binds none" {
@@ -610,6 +642,39 @@ class ToolResolverServiceSpec :
             resolution.failedIntegrations shouldBe listOf("ATLASSIAN")
             resolution.failedIntegrations.forEach { it shouldNotContain "XYZ" }
             resolution.tools.map { it.name } shouldBe listOf("MY_DATETIME__GetCurrentDateTime")
+        }
+
+        "resolveToolsForRun reports a requested integration whose plugin is not loaded, and keeps the others" {
+            val nsId = UUID.randomUUID()
+            val service = buildService(plugins = listOf(makePlugin("DATETIME", "GetCurrentDateTime")))
+            val configs =
+                listOf(
+                    integrationConfig(namespaceId = nsId, name = "GOOGLE", integrationType = "NOT_DEPLOYED"),
+                    integrationConfig(namespaceId = nsId, name = "MY_DATETIME", integrationType = "DATETIME"),
+                )
+
+            val resolution =
+                service.resolveToolsForRun(
+                    agentIntegrations = mapOf("GOOGLE" to null, "MY_DATETIME" to null),
+                    context = ctx(nsId),
+                    allIntegrationConfigs = configs,
+                )
+
+            resolution.failedIntegrations shouldBe listOf("GOOGLE")
+            resolution.tools.map { it.name } shouldBe listOf("MY_DATETIME__GetCurrentDateTime")
+        }
+
+        "resolveToolsForRun does not report the GIT_REPOSITORY association, which no plugin answers" {
+            val nsId = UUID.randomUUID()
+            val config = integrationConfig(namespaceId = nsId, name = "REPO", integrationType = "GIT_REPOSITORY")
+
+            buildService()
+                .resolveToolsForRun(
+                    agentIntegrations = mapOf("REPO" to null),
+                    context = ctx(nsId),
+                    allIntegrationConfigs = listOf(config),
+                ).failedIntegrations
+                .shouldBeEmpty()
         }
 
         "resolveToolsForRun reports no failed integration when every plugin provides its tools, even none" {
