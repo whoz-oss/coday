@@ -41,20 +41,6 @@ class RunRootCaseTransportTest {
     }
 
     @Test
-    fun `creates root with delegation when the entry step opted in`() {
-        val builder = RestClient.builder()
-        val server = MockRestServiceServer.bindTo(builder).build()
-        val client = HttpAgentOsProxyClient(builder, "http://agentos")
-        server.expect(requestTo("http://agentos/api/cases/root"))
-            .andExpect(method(HttpMethod.GET)).andRespond(withStatus(HttpStatus.NOT_FOUND))
-        server.expect(requestTo("http://agentos/api/cases")).andExpect(method(HttpMethod.POST))
-            .andExpect(content().json("""{"id":"root","namespaceId":"ns","title":"Run","worktree":true,"delegation":true}""", true))
-            .andRespond(withSuccess("""{"id":"root","namespaceId":"ns"}""", MediaType.APPLICATION_JSON))
-        client.ensureRunRootCase("root", "ns", "Run", "alice", delegation = true)
-        server.verify()
-    }
-
-    @Test
     fun `existing root is reused without a post even when model supplied`() {
         val builder = RestClient.builder()
         val server = MockRestServiceServer.bindTo(builder).build()

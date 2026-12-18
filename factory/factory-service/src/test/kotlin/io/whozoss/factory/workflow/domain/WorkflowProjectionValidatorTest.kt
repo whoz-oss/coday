@@ -78,30 +78,6 @@ class WorkflowProjectionValidatorTest {
     }
 
     @Test
-    fun `agent delegation is kept only when true and invalid values are rejected`() {
-        fun input(kind: String, delegation: Any) = projection(listOf(mapOf(
-            "id" to "x", "name" to "X", "status" to "pending",
-            "responsibility" to mapOf("kind" to kind, "name" to "worker", "delegation" to delegation),
-        )))
-        assertThat(normalizedSteps(input("agent", true)).single()["responsibility"])
-            .isEqualTo(mapOf("kind" to "agent", "name" to "worker", "delegation" to true))
-        for (kind in listOf("agent", "human", "code")) {
-            assertThat(normalizedSteps(input(kind, false)).single()["responsibility"])
-                .isEqualTo(mapOf("kind" to kind, "name" to "worker"))
-        }
-        for (kind in listOf("human", "code")) {
-            val invalid = WorkflowProjectionValidator.validate(input(kind, true), "wf-1") as ProjectionValidation.Invalid
-            assertThat(invalid.error.code).isEqualTo(WorkflowErrorCodes.INVALID_PROJECTION)
-            assertThat(invalid.error.path).isEqualTo("steps[0].responsibility")
-        }
-        for (delegation in listOf("true", 1, "")) {
-            val invalid = WorkflowProjectionValidator.validate(input("agent", delegation), "wf-1") as ProjectionValidation.Invalid
-            assertThat(invalid.error.code).isEqualTo(WorkflowErrorCodes.INVALID_PROJECTION)
-            assertThat(invalid.error.path).isEqualTo("steps[0].responsibility.delegation")
-        }
-    }
-
-    @Test
     fun `an explicit lane wins over the responsibility kind`() {
         val steps = normalizedSteps(
             projection(

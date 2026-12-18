@@ -94,11 +94,6 @@ export function validateStructure(
       if (!MODEL_ID.test(model))
         return `${step.id}: model must be an alias or API model name (letters, digits, . _ : / -), up to 128 characters.`
     }
-    const delegation: unknown = step.responsibility?.delegation
-    if (delegation !== undefined) {
-      if (step.responsibility?.kind !== 'agent') return `${step.id}: delegation can only be set on an agent step.`
-      if (typeof delegation !== 'boolean') return `${step.id}: delegation must be true or false.`
-    }
     if (step.dependsOn?.some((id) => !ids.has(id))) return `${step.id}: missing predecessor.`
     if (step.checkpoint) {
       if (step.responsibility?.kind !== 'human') return `${step.id}: checkpoint settings only apply to a human step.`
@@ -627,13 +622,12 @@ export class WorkflowStepEditorState {
   setAgent(name: string): void {
     const step = this.selected()
     if (step?.responsibility?.kind === 'agent' && this.agents().includes(name)) {
-      // The model override and the delegation opt-in belong to the step, not to the chosen agent: keep them.
+      // The optional model override is a property of the step, not of the chosen agent: keep it.
       this.updateBlock({
         responsibility: {
           kind: 'agent',
           name,
           ...(step.responsibility.model ? { model: step.responsibility.model } : {}),
-          ...(step.responsibility.delegation ? { delegation: true } : {}),
         },
       })
     }
@@ -647,23 +641,8 @@ export class WorkflowStepEditorState {
     const step = this.selected()
     if (step?.responsibility?.kind !== 'agent') return
     const model = raw.trim()
-    const { kind, name, delegation } = step.responsibility
-    this.updateBlock({
-      responsibility: { kind, name, ...(model ? { model } : {}), ...(delegation ? { delegation: true } : {}) },
-    })
-  }
-
-  /**
-   * Opt-in delegation of an agent step to its sub-agents. Off removes the key entirely, so an unchanged step
-   * serializes exactly like a legacy one (never `delegation: false`).
-   */
-  setDelegation(enabled: boolean): void {
-    const step = this.selected()
-    if (step?.responsibility?.kind !== 'agent') return
-    const { kind, name, model } = step.responsibility
-    this.updateBlock({
-      responsibility: { kind, name, ...(model ? { model } : {}), ...(enabled ? { delegation: true } : {}) },
-    })
+    const { kind, name } = step.responsibility
+    this.updateBlock({ responsibility: { kind, name, ...(model ? { model } : {}) } })
   }
 
   addHumanContract(): void {

@@ -42,7 +42,7 @@ private val EXECUTION_FIELDS = setOf("plugin")
 private val INPUT_FIELDS = setOf("name", "label", "type", "required", "help")
 private const val MAX_INPUTS = 20
 private val STEP_FIELDS = setOf("id", "name", "responsibility", "dependsOn", "entry", "mission", "exit", "decision", "join", "outcomeTransitions", "checkpoint")
-private val RESPONSIBILITY_FIELDS = setOf("kind", "name", "model", "delegation")
+private val RESPONSIBILITY_FIELDS = setOf("kind", "name", "model")
 
 object WorkflowDefinitionValidator {
 
@@ -204,19 +204,6 @@ object WorkflowDefinitionValidator {
                 }
                 responsibilityModel = model as String
             }
-            // Optional delegation opt-in: agent steps only. `false` is accepted and dropped, so only `true` is ever
-            // stored and every existing definition keeps its canonical hash.
-            var responsibilityDelegation = false
-            if (responsibilityRecord.containsKey("delegation") && responsibilityRecord["delegation"] != null) {
-                val delegation = responsibilityRecord["delegation"]
-                if (delegation !is Boolean) {
-                    return failure(WorkflowDefinitionErrorCodes.INVALID_VALUE, "$base.responsibility.delegation")
-                }
-                if (delegation && ResponsibilityKind.fromWire(responsibilityRecord["kind"] as? String) != ResponsibilityKind.AGENT) {
-                    return failure(WorkflowDefinitionErrorCodes.INVALID_RESPONSIBILITY, "$base.responsibility")
-                }
-                responsibilityDelegation = delegation
-            }
             val rawDependencies = step["dependsOn"]
             if (rawDependencies !is List<*>) return failure(WorkflowDefinitionErrorCodes.INVALID_VALUE, "$base.dependsOn")
             val dependencies = ArrayList<String>()
@@ -279,7 +266,6 @@ object WorkflowDefinitionValidator {
                         kind = ResponsibilityKind.fromWire(responsibilityRecord["kind"] as String)!!,
                         name = responsibilityName,
                         model = responsibilityModel,
-                        delegation = responsibilityDelegation,
                     ),
                     dependsOn = dependencies,
                     contract = contract,

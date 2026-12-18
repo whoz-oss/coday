@@ -42,7 +42,6 @@ class StandaloneWorkspaceProvisioningService(
         title: String,
         actorId: String?,
         modelName: String? = null,
-        delegation: Boolean = false,
     ) {
         if (!properties.enabled) return
         check(!TransactionSynchronizationManager.isActualTransactionActive()) { "Standalone adoption must run outside a caller transaction" }
@@ -70,7 +69,7 @@ class StandaloneWorkspaceProvisioningService(
                 }
             }!!
             try {
-                proxy.ensureRunRootCase(rootCaseId, namespaceId, title, actorId, modelName, delegation)
+                proxy.ensureRunRootCase(rootCaseId, namespaceId, title, actorId, modelName)
                 adoption.awaitReady(scope, reserved, actorId, inspectGit = true, singleProbe = singleProbe)
             } catch (error: Exception) {
                 // HTTP clients may wrap InterruptedException. Never turn shutdown into a retry/failure.

@@ -1298,14 +1298,17 @@ class AgentServiceImpl(
         private const val DELEGATION_CANDIDATES_LOGGED = 20
 
         /**
-         * Appended to the instructions of an agent with `subAgents` that runs in a case without delegation. The limit
-         * is deliberate, to keep the agent on its core work: it must not take over what its sub-agents would have done.
+         * Appended to the instructions of an agent with `subAgents` that runs in a case without delegation. It only
+         * removes a capability: the scope of the work stays the one of the agent and of its task. The agent does with
+         * its own tools what belongs to its mission, and must not work around the restriction (another way to start
+         * an agent or a case); what it cannot do itself, it reports instead of skipping silently.
          */
         internal const val DELEGATION_DISABLED_NOTICE =
             "\n## Delegation disabled\n" +
-                "Delegation to sub-agents is disabled in this case, on purpose: it keeps your work to your own scope. " +
-                "Stay within your own role and expertise. Do not take over, imitate or work around what you would " +
-                "have delegated: leave that work undone, and say in your answer which part is out of your scope and " +
-                "which agent or role it belongs to."
+                "Delegation to sub-agents is not available in this case: you have no delegation tool. " +
+                "Your mission and its scope are unchanged: do yourself, with your own tools, the work that belongs " +
+                "to your task. Do not work around this restriction, for example by starting another agent or case " +
+                "by other means. If a part of the task can only be done by another agent, leave it out and say in " +
+                "your answer which part and which agent or role it belongs to."
     }
 }

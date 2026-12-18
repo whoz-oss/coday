@@ -108,20 +108,6 @@ describe('WorkflowDetailPageComponent', () => {
     fixture.detectChanges()
     expect(api.getAgents).toHaveBeenCalledWith('ns')
     expect(fixture.componentInstance.state.selected()?.responsibility?.name).toBe('Dev')
-    const delegation = (): HTMLInputElement =>
-      query<HTMLElement>(host, '[data-block-delegation]').querySelector('input[type="checkbox"]') as HTMLInputElement
-    expect(delegation().checked).toBe(false)
-    delegation().click()
-    fixture.detectChanges()
-    expect(fixture.componentInstance.state.selected()?.responsibility).toEqual({
-      kind: 'agent',
-      name: 'Dev',
-      delegation: true,
-    })
-    expect(delegation().checked).toBe(true)
-    delegation().click()
-    fixture.detectChanges()
-    expect(fixture.componentInstance.state.selected()?.responsibility).not.toHaveProperty('delegation')
     query<HTMLButtonElement>(host, '[data-add-block]').click()
     fixture.detectChanges()
     const dependency = query<HTMLSelectElement>(host, '[data-dependency-select]')

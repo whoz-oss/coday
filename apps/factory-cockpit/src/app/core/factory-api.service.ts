@@ -212,7 +212,7 @@ export interface OutcomeTransitions {
 export interface FullWorkflowStep {
   id: string
   name: string
-  responsibility?: { kind?: string; name?: string; model?: string; delegation?: boolean }
+  responsibility?: { kind?: string; name?: string; model?: string }
   dependsOn?: string[]
   decision?: { mode: 'single' | 'multiple'; routes: { name: string; target: string }[] }
   join?: string

@@ -125,9 +125,8 @@ class DefaultAgentOsExecutionAdapter(
         if (!binding.parentCaseId.isNullOrBlank()) body["parentCaseId"] = binding.parentCaseId
         // Optional model override: sent only when declared, so a step without one posts exactly the historical body.
         if (!binding.modelName.isNullOrBlank()) body["modelName"] = binding.modelName
-        // Always explicit (AgentOS defaults to true). False unless the step opted in: Factory follows the events of
-        // this case only, a delegated sub-case would be work out of its sight.
-        body["delegation"] = binding.delegation
+        // Factory follows the events of this case only: a delegated sub-case would be work out of its sight.
+        body["delegation"] = false
         val spec = client.post()
             .uri("/api/cases")
             .contentType(MediaType.APPLICATION_JSON)

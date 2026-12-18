@@ -63,7 +63,6 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
         val title: String? = null,
         val modelName: String? = null,
         val stepTitleBase: String? = null,
-        val delegation: Boolean = false,
     )
 
     private class FakeAdapter(
@@ -89,7 +88,7 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
 
         override fun createOrRecoverExecution(binding: TrustedCaseBinding, workflowId: String, stepId: String): CaseHandle {
             createCallCount.incrementAndGet()
-            createCalls.add(CreateCall(binding.caseId, binding.attemptId, binding.parentCaseId, binding.title, binding.modelName, binding.stepTitleBase, binding.delegation))
+            createCalls.add(CreateCall(binding.caseId, binding.attemptId, binding.parentCaseId, binding.title, binding.modelName, binding.stepTitleBase))
             return CaseHandle(binding.caseId, binding.namespaceId, false)
         }
 
@@ -437,23 +436,9 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
         val report = BridgeRecoveryWorker(attempts, adapter, workflowRepository = workflowRepository).recover()
         assertThat(report.redriven).isEqualTo(1)
         assertThat(adapter.createCalls.single().modelName).isEqualTo("small")
-        assertThat(adapter.createCalls.single().delegation).isFalse()
     }
 
-    @Test
-    fun `redriven creation carries delegation from its projected step`() {
-        insertAutonomousWorkflow(delegation = true)
-        attempts.register(scope, attempt("attempt-delegation"))
-        val adapter = FakeAdapter(
-            reconcileVerdict = { AgentOsExecutionVerdict.Indeterminate("no events yet") },
-            observeVerdict = { AgentOsExecutionVerdict.Succeeded(emptyMap()) },
-        )
-        val report = BridgeRecoveryWorker(attempts, adapter, workflowRepository = workflowRepository).recover()
-        assertThat(report.redriven).isEqualTo(1)
-        assertThat(adapter.createCalls.single().delegation).isTrue()
-    }
-
-    private fun insertAutonomousWorkflow(model: String? = null, delegation: Boolean = false) {
+    private fun insertAutonomousWorkflow(model: String? = null) {
         workflowRepository.insertInstance(
             scope,
             WorkflowInstanceRecord(
@@ -465,8 +450,7 @@ class BridgeRecoveryWorkerTest : Neo4jDomainIntegrationTest() {
                 instance = mapOf("workflowId" to "wf-recovery", "workflowType" to "recovery-test"),
                 projection = mapOf("steps" to listOf(mapOf(
                     "id" to "step-1", "name" to "Technical assessment",
-                    "responsibility" to (mapOf("kind" to "agent") + (model?.let { mapOf("model" to it) } ?: emptyMap()) +
-                        (if (delegation) mapOf("delegation" to true) else emptyMap())),
+                    "responsibility" to (mapOf("kind" to "agent") + (model?.let { mapOf("model" to it) } ?: emptyMap())),
                 ))),
             ),
         )

@@ -284,7 +284,7 @@ class DurableCaseFamilyIntegrationTest : Neo4jDomainIntegrationTest() {
             val captured = io.mockk.slot<String>()
             io.mockk.every { provisioning.enabled } returns true
             io.mockk.every {
-                provisioning.ensureReady(any(), any(), any(), any(), capture(captured), any(), any(), any())
+                provisioning.ensureReady(any(), any(), any(), any(), capture(captured), any(), any())
             } returns Unit
             val withProvisioning = CapabilityExecutionService(
                 CapabilityResolver(),

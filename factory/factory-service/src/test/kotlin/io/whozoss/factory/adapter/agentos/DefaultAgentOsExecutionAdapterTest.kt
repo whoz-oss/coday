@@ -381,32 +381,6 @@ class DefaultAgentOsExecutionAdapterTest {
     }
 
     @Test
-    fun `delegation is always sent explicitly, false by default and true when the binding opts in`() {
-        val (adapter, server) = build()
-        server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(withStatus(HttpStatus.NOT_FOUND))
-        server.expect(requestTo("$baseUrl/api/cases"))
-            .andExpect(jsonPath("$.delegation").value(false))
-            .andRespond(withSuccess("""{"id":"case-1","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
-        server.expect(requestTo("$baseUrl/api/cases/case-2")).andRespond(withStatus(HttpStatus.NOT_FOUND))
-        server.expect(requestTo("$baseUrl/api/cases"))
-            .andExpect(jsonPath("$.delegation").value(true))
-            .andRespond(withSuccess("""{"id":"case-2","namespaceId":"ns-1"}""", MediaType.APPLICATION_JSON))
-
-        adapter.createOrRecoverExecution(
-            TrustedCaseBinding(caseId = "case-1", attemptId = "attempt-1", namespaceId = "ns-1"),
-            workflowId = "wf-1",
-            stepId = "step-1",
-        )
-        adapter.createOrRecoverExecution(
-            TrustedCaseBinding(caseId = "case-2", attemptId = "attempt-2", namespaceId = "ns-1", delegation = true),
-            workflowId = "wf-1",
-            stepId = "step-2",
-        )
-
-        server.verify()
-    }
-
-    @Test
     fun `cold cache adoption - a compatible existing remote case is recovered, never re-created`() {
         val (adapter, server) = build()
         server.expect(requestTo("$baseUrl/api/cases/case-1")).andRespond(
