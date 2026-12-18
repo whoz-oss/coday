@@ -87,9 +87,11 @@ class GitWorkspaceStatusService(
             step(progress)
         } catch (e: Exception) {
             // Never translate unavailable/stale data into NONE or CLOSED. Fixed public wording: the
-            // persisted error is returned by the API. The log keeps the exception: the runner and
-            // GitHubApi never put credentials in it.
-            logger.warn(e) { "Git status unavailable for case ${current.rootCaseId}" }
+            // persisted error is returned by the API. The log keeps the exception message (the runner and
+            // GitHubApi never put credentials in it); the stack trace stays at DEBUG: this runs on every poll of
+            // every workspace, and an offline machine or an unreachable remote repeats it for hours.
+            logger.warn { "Git status unavailable for case ${current.rootCaseId}: ${e.message}" }
+            logger.debug(e) { "Git status failure for case ${current.rootCaseId}" }
             progress.copy(summary = progress.summary.copy(prState = PrState.UNKNOWN, error = STATUS_UNAVAILABLE))
         }
 

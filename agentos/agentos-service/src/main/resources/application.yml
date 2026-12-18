@@ -530,8 +530,10 @@ logging:
     # INFO: some DEBUG lines of the tree carry prompts and tool payloads. For a debugging session, activate
     # the 'debug' profile (application-debug.yml), which raises it to DEBUG.
     io.whozoss.agentos: INFO
-    org.pf4j: DEBUG
-    org.springframework.ai: DEBUG
+    # INFO, not DEBUG: PF4J writes several hundred lines per startup (plugin and extension discovery) and Spring AI
+    # one line per tool call. Raise them locally when investigating plugin loading or tool calling.
+    org.pf4j: INFO
+    org.springframework.ai: INFO
     # Neo4j driver emits ClientNotification warnings (e.g. UnknownPropertyKeyWarning,
     # UnknownRelationshipTypeWarning) for optional node properties or relationship types
     # that are absent on some nodes. These are harmless — SDN queries all declared fields

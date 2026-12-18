@@ -50,6 +50,13 @@ class FilesystemYamlCache<T>(
     @Volatile
     private var entry: CacheEntry<T>? = null
 
+    /**
+     * The files already reported as unparsable, with the modification time they had then. A bad file is read again at
+     * every reload (each [ttl], each [invalidate]): without this it would be reported each time. Guarded by the
+     * instance lock, like [reload].
+     */
+    private val reportedFailures = HashMap<Path, Long>()
+
     fun getAll(): List<T> = getEntries().map { it.value }
 
     /**
@@ -101,7 +108,8 @@ class FilesystemYamlCache<T>(
                         .toList()
                 }.mapNotNull { file: Path ->
                     runCatching { parser(file) }
-                        .onFailure { logger.error(it) { "[FilesystemYamlCache] Failed to parse $file: ${it.message}" } }
+                        .onSuccess { reportedFailures.remove(file) }
+                        .onFailure { reportParseFailure(file, it) }
                         .getOrNull()
                         ?.let { FilesystemEntry<T>(it, file) }
                 }
@@ -109,6 +117,18 @@ class FilesystemYamlCache<T>(
         logger.debug { "[FilesystemYamlCache] Loaded ${items.size} item(s) from $directory" }
         entry = CacheEntry(items, now)
         return items
+    }
+
+    /**
+     * A file that does not parse is a configuration mistake, not a failure of the service: one WARN line with the
+     * parser message (Jackson's names the line and the field), once per version of the file. The stack trace, about
+     * two hundred lines of Jackson and Spring frames that say nothing about the file, stays at DEBUG.
+     */
+    private fun reportParseFailure(file: Path, error: Throwable) {
+        val modified = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrDefault(-1L)
+        if (reportedFailures.put(file, modified) == modified) return
+        logger.warn { "[FilesystemYamlCache] Skipping $file, it does not parse: ${error.message?.lineSequence()?.firstOrNull()}" }
+        logger.debug(error) { "[FilesystemYamlCache] Parse failure of $file" }
     }
 
     companion object : KLogging() {

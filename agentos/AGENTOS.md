@@ -239,6 +239,21 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
    `"$entity"` in a log cannot leak it. Data class equality, `copy` and serialization are unaffected. Examples:
    the `AuthSetting` subtypes, `Credential` (keys only), `AiProvider`, `IntegrationConfig` (parameter keys only),
    `GitCredentials.UsernamePassword`.
+5. **No generated credentials at startup.** `MethodSecurityConfig` declares an empty `UserDetailsService`, so Spring
+   Boot does not create its default user nor print its generated password.
+
+### Log volume
+
+1. **An expected, handled failure is one line, without stack trace.** A client that left (broken pipe on an SSE
+   stream), a saturated SSE buffer, an unreachable Git remote, an agent YAML that does not parse: say what happened
+   and to what, at WARN (or DEBUG if nothing is to be done), and keep the stack trace at DEBUG. A full stack trace is
+   for a failure nobody expected.
+2. **A recurring condition is reported once, not on each pass.** Pollers and caches run the same code every few
+   seconds: report the change of state (e.g. `FilesystemYamlCache` reports a bad file once per version of the file).
+3. **Nothing per request or per poll above DEBUG**, including in the Node proxy (`apps/server`), which logs no
+   proxied request at all.
+4. **The default profile is INFO.** It is also the profile of the local Coday install (`<configDir>/logs/agentos.log`);
+   PF4J and Spring AI stay at INFO. Use the `debug` profile or a `logging.level.*` override to investigate.
 
 ## Detailed Documentation
 
