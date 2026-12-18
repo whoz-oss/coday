@@ -252,8 +252,15 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
    seconds: report the change of state (e.g. `FilesystemYamlCache` reports a bad file once per version of the file).
 3. **Nothing per request or per poll above DEBUG**, including in the Node proxy (`apps/server`), which logs no
    proxied request at all.
-4. **The default profile is INFO.** It is also the profile of the local Coday install (`<configDir>/logs/agentos.log`);
-   PF4J and Spring AI stay at INFO. Use the `debug` profile or a `logging.level.*` override to investigate.
+4. **The default profile is INFO.** It is also the profile of the local Coday install
+   (`<configDir>/logs/agentos-<day>.log`, one file per day, kept 30 days); PF4J and Spring AI stay at INFO. Use the
+   `debug` profile or a `logging.level.*` override to investigate.
+5. **Startup is a summary, not an inventory.** One INFO line per subsystem (schema ensured, tool registry with its
+   plugins); each constraint, index, repository or plugin registration is DEBUG.
+6. **An agent turn costs a few INFO lines**: the status changes, `Running agent` / `Loaded N tool(s)` /
+   `Agent finished`. Per-integration tool resolution, exchange grants and MCP connections are DEBUG.
+7. **Library noise is silenced by logger** in `application.yml` (Neo4j id strategy, projections, OpenAI stream
+   options, MCP stdio banners), with the reason next to each line.
 
 ## Detailed Documentation
 

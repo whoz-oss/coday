@@ -40,7 +40,7 @@ class ScheduledPromptSchemaInitializer(
                 "CREATE CONSTRAINT scheduled_prompt_id_unique IF NOT EXISTS " +
                     "FOR (sp:ScheduledPrompt) REQUIRE sp.id IS UNIQUE",
             ).run()
-        logger.info { "[ScheduledPromptSchema] constraint 'scheduled_prompt_id_unique' ensured" }
+        logger.debug { "[ScheduledPromptSchema] constraint 'scheduled_prompt_id_unique' ensured" }
     }
 
     private fun ensureTripleKeyUniqueConstraint() {
@@ -49,7 +49,7 @@ class ScheduledPromptSchemaInitializer(
                 "CREATE CONSTRAINT scheduled_prompt_triple_key_unique IF NOT EXISTS " +
                     "FOR (sp:ScheduledPrompt) REQUIRE sp.tripleKey IS UNIQUE",
             ).run()
-        logger.info { "[ScheduledPromptSchema] constraint 'scheduled_prompt_triple_key_unique' ensured" }
+        logger.debug { "[ScheduledPromptSchema] constraint 'scheduled_prompt_triple_key_unique' ensured" }
     }
 
     private fun ensureNamespaceIdIndex() {
@@ -57,7 +57,7 @@ class ScheduledPromptSchemaInitializer(
             .query(
                 "CREATE INDEX scheduled_prompt_namespace_id IF NOT EXISTS FOR (sp:ScheduledPrompt) ON (sp.namespaceId)",
             ).run()
-        logger.info { "[ScheduledPromptSchema] index 'scheduled_prompt_namespace_id' ensured" }
+        logger.debug { "[ScheduledPromptSchema] index 'scheduled_prompt_namespace_id' ensured" }
     }
 
     private fun ensureUserIdIndex() {
@@ -65,7 +65,7 @@ class ScheduledPromptSchemaInitializer(
             .query(
                 "CREATE INDEX scheduled_prompt_user_id IF NOT EXISTS FOR (sp:ScheduledPrompt) ON (sp.userId)",
             ).run()
-        logger.info { "[ScheduledPromptSchema] index 'scheduled_prompt_user_id' ensured" }
+        logger.debug { "[ScheduledPromptSchema] index 'scheduled_prompt_user_id' ensured" }
     }
 
     private fun ensureAgentConfigIdIndex() {
@@ -73,7 +73,7 @@ class ScheduledPromptSchemaInitializer(
             .query(
                 "CREATE INDEX scheduled_prompt_agent_config_id IF NOT EXISTS FOR (sp:ScheduledPrompt) ON (sp.agentConfigId)",
             ).run()
-        logger.info { "[ScheduledPromptSchema] index 'scheduled_prompt_agent_config_id' ensured" }
+        logger.debug { "[ScheduledPromptSchema] index 'scheduled_prompt_agent_config_id' ensured" }
     }
 
     private fun ensureNextRunAtIndex() {
@@ -81,7 +81,7 @@ class ScheduledPromptSchemaInitializer(
             .query(
                 "CREATE INDEX scheduled_prompt_next_run IF NOT EXISTS FOR (sp:ScheduledPrompt) ON (sp.nextRunAt, sp.enabled)",
             ).run()
-        logger.info { "[ScheduledPromptSchema] index 'scheduled_prompt_next_run' ensured" }
+        logger.debug { "[ScheduledPromptSchema] index 'scheduled_prompt_next_run' ensured" }
     }
 
     private fun ensureModifiedIndex() {
@@ -89,7 +89,7 @@ class ScheduledPromptSchemaInitializer(
             .query(
                 "CREATE INDEX scheduled_prompt_modified IF NOT EXISTS FOR (sp:ScheduledPrompt) ON (sp.modified)",
             ).run()
-        logger.info { "[ScheduledPromptSchema] index 'scheduled_prompt_modified' ensured" }
+        logger.debug { "[ScheduledPromptSchema] index 'scheduled_prompt_modified' ensured" }
     }
 
     companion object : KLogging()

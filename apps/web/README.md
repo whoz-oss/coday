@@ -209,13 +209,16 @@ Change them there, nowhere else.
 
 ### Logs
 
-Each process writes to its own file, in addition to its pane / the console:
+Each process writes to its own file per day, in addition to its pane / the console:
 
 ```
-<configDir>/logs/server.log
-<configDir>/logs/agentos.log
-<configDir>/logs/factory.log
+<configDir>/logs/server-YYYY-MM-DD.log
+<configDir>/logs/agentos-YYYY-MM-DD.log
+<configDir>/logs/factory-YYYY-MM-DD.log
 ```
+
+The file changes at midnight (local time), without restart; the files older than 30 days are deleted. A
+`<name>.log` left by an earlier version is not touched: delete it by hand.
 
 `configDir` defaults to `~/.coday` (`--configDir <dir>` to change it).
 

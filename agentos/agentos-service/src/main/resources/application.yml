@@ -544,6 +544,16 @@ logging:
     # parent logger to ERROR suppresses all notification categories at once.
     org.neo4j.driver: ERROR
     org.springframework.data.neo4j.cypher: ERROR
+    # Library chatter repeated on every write, model call or MCP start, with nothing to act on:
+    # - DefaultNeo4jIsNewStrategy: "assigned id will always be treated as new" once per node type (by design here);
+    # - DefaultProjectionInformation: "Couldn't read class metadata for void" on projections;
+    # - OpenAiChatModel: "Removing streamOptions" on every non-streaming call (titles, summaries);
+    # - StdioClientTransport: the stderr banner of each MCP server (npm notices, download progress), and the
+    #   MCP lifecycle handshake. A failing MCP server still surfaces through StdioMcpConnection / McpConnectionPool.
+    org.springframework.data.neo4j.core.mapping.DefaultNeo4jIsNewStrategy: ERROR
+    org.springframework.data.projection: WARN
+    org.springframework.ai.openai.OpenAiChatModel: ERROR
+    io.modelcontextprotocol.client: WARN
   pattern:
     # MDC keys (see io.whozoss.agentos.logging.LogContext) are empty outside a case run: %replace then
     # removes the whole bracket block, so Spring startup, pf4j or Neo4j lines carry no empty "[case= ...]".

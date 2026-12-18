@@ -165,7 +165,7 @@ class IntegrationConfigSchemaInitializer(
             FOR (c:IntegrationConfig) REQUIRE c.tripleKey IS UNIQUE
             """.trimIndent()
         neo4jClient.query(cypher).run()
-        logger.info { "[IntegrationConfigSchema] constraint 'integration_config_triple_key_unique' ensured" }
+        logger.debug { "[IntegrationConfigSchema] constraint 'integration_config_triple_key_unique' ensured" }
     }
 
     /** Pre-flight for the singleton constraint, as [assertNoTripleKeyDuplicates]. Older rows carry no key. */
@@ -201,7 +201,7 @@ class IntegrationConfigSchemaInitializer(
             FOR (c:IntegrationConfig) REQUIRE c.singletonKey IS UNIQUE
             """.trimIndent()
         neo4jClient.query(cypher).run()
-        logger.info { "[IntegrationConfigSchema] constraint 'integration_config_singleton_key_unique' ensured" }
+        logger.debug { "[IntegrationConfigSchema] constraint 'integration_config_singleton_key_unique' ensured" }
     }
 
     private fun ensureUserIdIndex() {
@@ -211,12 +211,12 @@ class IntegrationConfigSchemaInitializer(
             FOR (c:IntegrationConfig) ON (c.userId)
             """.trimIndent()
         neo4jClient.query(cypher).run()
-        logger.info { "[IntegrationConfigSchema] index 'integration_config_user_lookup' ensured" }
+        logger.debug { "[IntegrationConfigSchema] index 'integration_config_user_lookup' ensured" }
     }
 
     private fun dropLegacyCompositeIndex() {
         neo4jClient.query("DROP INDEX integration_config_triple_lookup IF EXISTS").run()
-        logger.info { "[IntegrationConfigSchema] legacy index 'integration_config_triple_lookup' dropped if present" }
+        logger.debug { "[IntegrationConfigSchema] legacy index 'integration_config_triple_lookup' dropped if present" }
     }
 
     companion object : KLogging()

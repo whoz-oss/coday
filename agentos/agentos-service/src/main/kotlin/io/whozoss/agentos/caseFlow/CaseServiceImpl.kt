@@ -987,7 +987,7 @@ class CaseServiceImpl(
                     ) != null
                 when {
                     stillAvailable -> {
-                        logger.info { "Re-using last selected agent: $lastSelectedName" }
+                        logger.debug { "Re-using last selected agent: $lastSelectedName" }
                         listOf(agentSelectedEvent(lastSelectedName, namespaceId, caseId))
                     }
 
