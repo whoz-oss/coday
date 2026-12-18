@@ -1,8 +1,8 @@
+# Only apps/* carry a package.json today. Build outputs (dist/package.json copied by a build) must never
+# become workspace projects: leftovers of removed projects would break the install on stale catalog entries.
 packages:
   - 'apps/*'
-  - 'libs/*'
-  - 'libs/**/*'
-  - 'plugins/*'
+  - '!**/dist/**'
 catalog:
   '@angular/animations': '22.0.8'
   '@angular/cdk': '22.0.7'

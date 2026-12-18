@@ -88,13 +88,9 @@
       <ng-container matColumnDef="status">
         <th mat-header-cell *matHeaderCellDef mat-sort-header>Status</th>
         <td mat-cell *matCellDef="let r">
-          <sf-status-chip
-            [tone]="r.statusChip.tone"
-            size="sm"
-            [icon]="r.statusChip.icon"
-            [spin]="r.statusChip.spin"
-            >{{ r.statusLabel }}</sf-status-chip
-          >
+          <sf-status-chip [tone]="r.statusChip.tone" size="sm" [icon]="r.statusChip.icon" [spin]="r.statusChip.spin">{{
+            r.statusLabel
+          }}</sf-status-chip>
         </td>
       </ng-container>
 
