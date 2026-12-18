@@ -32,6 +32,9 @@ describe('createWebApp without AgentOS', () => {
       fs.mkdirSync(d)
       fs.writeFileSync(path.join(d, 'index.html'), html)
     }
+    for (const file of ['version.json', 'sw.js', 'manifest.json', 'main-ABC123.js']) {
+      fs.writeFileSync(path.join(client, file), file.endsWith('.json') ? '{}' : '// fake')
+    }
     process.env['CODAY_CLIENT_PATH'] = client
     process.env['CODAY_FACTORY_COCKPIT_PATH'] = cockpit
     // Hermetic: an AGENTOS_URL / FACTORY_URL of the developer's shell (e.g. a running dev stack) would make the
@@ -68,13 +71,20 @@ describe('createWebApp without AgentOS', () => {
   })
 
   const get = (urlPath: string) =>
-    new Promise<{ status: number; type: string; body: string }>((resolve, reject) => {
+    new Promise<{ status: number; type: string; body: string; cacheControl: string | undefined }>((resolve, reject) => {
       http
         .get({ host: '127.0.0.1', port, path: urlPath }, (res) => {
           let body = ''
           res.setEncoding('utf8')
           res.on('data', (chunk: string) => (body += chunk))
-          res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type']), body }))
+          res.on('end', () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              type: String(res.headers['content-type']),
+              body,
+              cacheControl: res.headers['cache-control'],
+            })
+          )
         })
         .on('error', reject)
     })
@@ -84,6 +94,21 @@ describe('createWebApp without AgentOS', () => {
     expect(res.status).toBe(200)
     expect(res.type).toContain('text/html')
     expect(res.body).toBe(html)
+  })
+
+  it.each(['/', '/home', '/index.html', '/version.json', '/sw.js', '/manifest.json'])(
+    'asks the browser to revalidate %s',
+    async (urlPath) => {
+      const res = await get(urlPath)
+      expect(res.status).toBe(200)
+      expect(res.cacheControl).toBe('no-cache')
+    }
+  )
+
+  it('keeps the default caching of the hashed bundles', async () => {
+    const res = await get('/main-ABC123.js')
+    expect(res.status).toBe(200)
+    expect(res.cacheControl).not.toContain('no-cache')
   })
 
   it('answers the wizard status as JSON although AgentOS is down', async () => {
