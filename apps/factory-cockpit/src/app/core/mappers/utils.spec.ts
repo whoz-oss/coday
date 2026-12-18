@@ -1,4 +1,4 @@
-import { formatClock } from './utils'
+import { browserTimeZone, clockZoneLabel, formatClock } from './utils'
 
 /** Browser-zone clock computed with plain Date getters, independent of the formatter under test. */
 function localClock(iso: string): string {
@@ -55,5 +55,31 @@ describe('formatClock', () => {
   it.each([undefined, '', 'not-a-date', '2026-13-45T99:99:99Z'])('returns --:--:-- for %p', (value) => {
     expect(formatClock(value)).toBe('--:--:--')
     expect(formatClock(value, 'Europe/Paris')).toBe('--:--:--')
+  })
+})
+
+describe('browserTimeZone', () => {
+  it('is the IANA name the runtime resolves for the browser', () => {
+    expect(browserTimeZone()).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
+  })
+})
+
+describe('clockZoneLabel', () => {
+  const WINTER = new Date('2026-01-15T10:30:00Z')
+  const SUMMER = new Date('2026-07-15T10:30:00Z')
+
+  it('names UTC as UTC, whatever its alias', () => {
+    expect(clockZoneLabel('UTC', WINTER)).toBe('UTC')
+    expect(clockZoneLabel('Etc/UTC', SUMMER)).toBe('UTC')
+  })
+
+  it('follows the daylight saving time of the instant', () => {
+    expect(clockZoneLabel('Europe/Paris', WINTER)).toBe('GMT+1')
+    expect(clockZoneLabel('Europe/Paris', SUMMER)).toBe('GMT+2')
+    expect(clockZoneLabel('America/New_York', WINTER)).toBe('GMT-5')
+  })
+
+  it('defaults to the browser zone', () => {
+    expect(clockZoneLabel()).toBe(clockZoneLabel(browserTimeZone()))
   })
 })

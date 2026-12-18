@@ -40,6 +40,24 @@ export function toEpochMs(value: unknown): number | null {
 
 const INVALID_CLOCK = '--:--:--'
 
+const UTC_ZONES = new Set(['UTC', 'Etc/UTC'])
+
+/** IANA name of the browser's time zone (`Europe/Paris`), the one {@link formatClock} reads instants in by default. */
+export function browserTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
+/**
+ * Short label of the offset of a time zone at a given instant: `UTC`, or `GMT+1` / `GMT+2` (it follows DST, hence the
+ * instant). Defaults to the browser zone, now; `timeZone` (IANA name) and `at` exist for tests. Falls back to the
+ * zone name when the runtime gives no offset part.
+ */
+export function clockZoneLabel(timeZone: string = browserTimeZone(), at: Date = new Date()): string {
+  if (UTC_ZONES.has(timeZone)) return 'UTC'
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone, timeZoneName: 'shortOffset' }).formatToParts(at)
+  return parts.find((part) => part.type === 'timeZoneName')?.value ?? timeZone
+}
+
 /**
  * HH:mm:ss wall-clock label of an ISO instant (any offset, `Z` included), in the browser's timezone so it
  * follows DST. Backend instants stay untouched: only the display is zoned.

@@ -93,7 +93,7 @@ interface ExchangeScopeApi {
   manifest(id: string): Observable<ExchangeManifest>
   content(id: string, path: string): Observable<ExchangeFileContent>
   download(id: string, path: string): Observable<Blob>
-  upload(id: string, file: File, directory: string | undefined): Observable<unknown>
+  upload(id: string, file: File, directory: string | undefined): Observable<ExchangeFileEntry>
   createFolder(id: string, path: string): Observable<unknown>
   move(id: string, from: string, to: string): Observable<unknown>
   folderSummary(id: string, path: string): Observable<ExchangeFolderSummary>
