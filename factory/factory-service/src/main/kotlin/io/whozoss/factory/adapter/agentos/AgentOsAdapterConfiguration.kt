@@ -43,7 +43,7 @@ class AgentOsAdapterConfiguration {
         activeCaseRegistry: ActiveCaseRegistry,
         modelObserver: AttemptModelObserver,
     ): AgentOsExecutionAdapter = DefaultAgentOsExecutionAdapter(
-        builder = builder.clone(),
+        builder = proxyProperties.withGatewayToken(builder.clone()),
         baseUrl = proxyProperties.agentosUrl,
         registry = activeCaseRegistry,
         modelObserver = modelObserver,
@@ -55,6 +55,7 @@ class AgentOsAdapterConfiguration {
                 maxReconnects = properties.maxReconnects,
                 stallTimeoutMs = properties.stallTimeoutMs,
                 humanWaitTimeoutMs = properties.humanWaitTimeoutMs,
+                gatewayToken = proxyProperties.agentosGatewayToken,
             )
         },
     )

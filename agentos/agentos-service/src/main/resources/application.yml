@@ -75,6 +75,10 @@ spring:
 
 server:
   port: 8124
+  # Loopback by default: `local` security mode refuses any other address. A deployment in `auth` mode
+  # (behind its gateway) sets the address it must listen on.
+  # Override with env var: AGENTOS_SERVER_ADDRESS
+  address: ${AGENTOS_SERVER_ADDRESS:127.0.0.1}
   compression:
     enabled: false
   error:
@@ -436,11 +440,24 @@ agentos:
     dir: ${AGENTOS_PLUGINS_DIR:plugins/}
   security:
     # Identity resolution mode: 'local' (default) or 'auth'.
-    # local: uses the OS username; auto-creates a User record on first access.
-    # auth:  decodes the Cloudflare JWT (Cf-Access-Jwt-Assertion header) or falls back
-    #        to x-forwarded-email; requires the User to be pre-registered.
+    # local: every caller is the OS user (single-user machine). AgentOS refuses to start in this mode
+    #        unless server.address is a loopback address.
+    # auth:  the identity headers (X-External-User-Id, else x-forwarded-email) are read only from a
+    #        gateway that sends the shared gateway-token in X-Gateway-Token; any other request is 401.
+    #        Cf-Access-Jwt-Assertion and Authorization bearers are never read as an identity.
     # Override with env var: AGENTOS_SECURITY_MODE
     mode: ${AGENTOS_SECURITY_MODE:local}
+    # Shared secret of the trusted gateway (Coday Express sets it from the same variable). Required in
+    # auth mode, at least 32 characters: AgentOS refuses to start without it.
+    # Override with env var: AGENTOS_SECURITY_GATEWAY_TOKEN
+    gateway-token: ${AGENTOS_SECURITY_GATEWAY_TOKEN:}
+    # Email domains accepted as identities in auth mode, comma-separated, without '@'. Empty: any.
+    # Override with env var: AGENTOS_SECURITY_ALLOWED_EMAIL_DOMAINS
+    allowed-email-domains: ${AGENTOS_SECURITY_ALLOWED_EMAIL_DOMAINS:}
+    # Auth mode: create a user for an unknown identity on its first request. Off by default: users are
+    # added by an administrator. An auto-created user is never made super-admin in auth mode.
+    # Override with env var: AGENTOS_SECURITY_AUTO_PROVISION_USERS
+    auto-provision-users: ${AGENTOS_SECURITY_AUTO_PROVISION_USERS:false}
   oauth:
     # Absolute redirect URI sent to the OAuth provider as redirect_uri.
     # Must match the frontend OAuth callback page URL exactly.

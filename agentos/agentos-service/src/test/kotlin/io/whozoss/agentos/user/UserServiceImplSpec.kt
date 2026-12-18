@@ -8,6 +8,7 @@ import io.mockk.verify
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.SecurityService
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
 
 /**
@@ -64,6 +65,7 @@ class UserServiceImplSpec : StringSpec({
         val securityService = mockk<SecurityService>()
         val userRepository = mockk<UserRepository>()
         every { securityService.resolveCurrentIdentity() } returns identity
+        every { securityService.autoProvisionsUsers() } returns true
         every { userRepository.findByExternalId(identity) } returns user
 
         val service = UserServiceImpl(userRepository, securityService, publisher)
@@ -80,6 +82,7 @@ class UserServiceImplSpec : StringSpec({
         val securityService = mockk<SecurityService>()
         val userRepository = mockk<UserRepository>()
         every { securityService.resolveCurrentIdentity() } returns identity
+        every { securityService.autoProvisionsUsers() } returns true
         every { userRepository.findByExternalId(identity) } returns null
         every { userRepository.count() } returns 1L // Not the first user
         every { userRepository.save(any()) } returns createdUser
@@ -89,6 +92,47 @@ class UserServiceImplSpec : StringSpec({
 
         result shouldBe createdUser
         verify(exactly = 1) { userRepository.save(any()) }
+    }
+
+    "getCurrentUser refuses an unknown identity with 403 and creates nothing when auto-provisioning is off" {
+        val identity = "stranger@example.com"
+        val securityService = mockk<SecurityService>()
+        val userRepository = mockk<UserRepository>()
+        every { securityService.resolveCurrentIdentity() } returns identity
+        every { securityService.autoProvisionsUsers() } returns false
+        every { userRepository.findByExternalId(identity) } returns null
+
+        val error = runCatching { UserServiceImpl(userRepository, securityService, publisher).getCurrentUser() }
+            .exceptionOrNull() as? ResponseStatusException
+
+        error?.statusCode?.value() shouldBe 403
+        verify(exactly = 0) { userRepository.save(any()) }
+    }
+
+    "getCurrentUser still finds a registered user when auto-provisioning is off" {
+        val identity = "known@example.com"
+        val user = makeUser(identity)
+        val securityService = mockk<SecurityService>()
+        val userRepository = mockk<UserRepository>()
+        every { securityService.resolveCurrentIdentity() } returns identity
+        every { securityService.autoProvisionsUsers() } returns false
+        every { userRepository.findByExternalId(identity) } returns user
+
+        UserServiceImpl(userRepository, securityService, publisher).getCurrentUser() shouldBe user
+    }
+
+    "the first auto-created user is not made super-admin when the security mode forbids it" {
+        val identity = "first@example.com"
+        val securityService = mockk<SecurityService>()
+        val userRepository = mockk<UserRepository>()
+        every { securityService.promotesFirstUser() } returns false
+        every { userRepository.findByExternalId(identity) } returns null
+        every { userRepository.count() } returns 0L
+        every { userRepository.save(any()) } answers { firstArg() }
+
+        UserServiceImpl(userRepository, securityService, publisher).resolveOrCreateByExternalId(identity)
+
+        verify(exactly = 1) { userRepository.save(match { it.externalId == identity && !it.isAdmin }) }
     }
 
     // -------------------------------------------------------------------------

@@ -1,6 +1,5 @@
 package io.whozoss.factory
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import io.whozoss.factory.config.FactoryProperties
 import io.whozoss.factory.config.WebConfig
 import io.whozoss.factory.error.FactoryExceptionHandler
@@ -77,7 +76,7 @@ class HttpBoundaryIntegrationTest {
     /** Auth mode: an unauthenticated request never reaches a controller. */
     private val strictMockMvc: MockMvc = buildMockMvc(
         FactoryProperties(security = FactoryProperties.Security(fakeIdpSecret = secret)).let {
-            AuthIdentityResolver(JwtTokenVerifier(it), ObjectMapper())
+            AuthIdentityResolver(JwtTokenVerifier(it))
         },
     )
 
