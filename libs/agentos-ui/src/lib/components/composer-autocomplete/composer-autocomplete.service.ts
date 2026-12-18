@@ -508,7 +508,10 @@ export class ComposerAutocompleteService {
       el.setSelectionRange(replaced.length, replaced.length)
       el.focus()
     })
+    // Every selection from the `@` list closes all of it: the people and the `@all` row too.
     this.atSuggestions.set([])
+    this.memberSuggestions.set([])
+    this.everyoneSuggestion.set(null)
   }
 
   /**

@@ -1325,6 +1325,26 @@ describe('ComposerAutocompleteService', () => {
       tick(60)
     }))
 
+    it('closes the whole @ list, the @all row included, when an agent is picked', fakeAsync(() => {
+      const { service, agentState } = setup()
+      agentState.listEffective.mockReturnValue(of([makeAgent('Alfred')]))
+      service.enableMemberMentions(() => [{ id: 'u-1', handle: 'alice', label: 'Alice', email: 'alice@example.com' }])
+      service.enableEveryoneMention(() => everyone)
+      service.onInput('@al', { set: jest.fn() })
+      tick(60)
+      expect(service.atSuggestions()).toHaveLength(1)
+      expect(service.memberSuggestions()).toHaveLength(1)
+      expect(service.everyoneSuggestion()).not.toBeNull()
+      const inputValue = Object.assign(jest.fn().mockReturnValue('@al'), { set: jest.fn() })
+
+      service.onAgentSelected(makeAgent('Alfred'), refSignal(undefined), refSignal(undefined), inputValue)
+
+      expect(inputValue.set).toHaveBeenCalledWith('@Alfred ')
+      expect(service.atSuggestions()).toEqual([])
+      expect(service.memberSuggestions()).toEqual([])
+      expect(service.everyoneSuggestion()).toBeNull()
+    }))
+
     it('reset() closes it', fakeAsync(() => {
       const { service } = setup()
       service.enableEveryoneMention(() => everyone)
