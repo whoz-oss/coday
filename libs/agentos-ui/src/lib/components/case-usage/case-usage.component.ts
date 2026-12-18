@@ -25,9 +25,10 @@ export type UsageMetric = 'cost' | 'tokens' | 'context'
  *
  * The cost is the one the threshold guards: the run since the last message of the user, delegated work included. Its
  * stacked bar splits that same cost; what the service could not attribute to a category is shown as `Other`.
- * The context is the one of the latest turn, derived by the chat from the events and passed in; without it (unknown
- * figures) the metric is left out. In the strip the Context metric carries a ring (decorative), and its popover the
- * single bar (the meter).
+ * The context is the one of the running case while it works (the latest LLM call of the case itself, never its
+ * sub-cases), else the one of the latest turn; the chat derives it and passes it in, and without it (unknown figures)
+ * the metric is left out. In the strip the Context metric is a ring only (decorative, its exact figures are in the
+ * tooltip and the accessible name), and its popover carries the figures and the single bar (the meter).
  */
 @Component({
   selector: 'agentos-case-usage',
@@ -48,7 +49,7 @@ export class CaseUsageComponent {
   readonly total = this.runCost.total
   readonly error = this.runCost.error
 
-  /** Context of the latest turn that reported it, or null when unknown. */
+  /** Context of the running case, else of the latest turn that reported it; null when unknown. */
   readonly context = input<ContextUsage | null>(null)
 
   /** The currency the costs are printed in: the platform has a single one. */

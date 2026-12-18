@@ -56,7 +56,9 @@ export function costParts(run: RunCostDto): UsagePart[] {
 }
 
 /** The parts of the conversation tokens; the cache is what was read from it and what was written to it. */
-export function tokenParts(total: UsageAggregate): UsagePart[] {
+export function tokenParts(
+  total: Pick<UsageAggregate, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>
+): UsagePart[] {
   return [
     { key: 'input', label: 'Input', value: total.inputTokens },
     { key: 'output', label: 'Output', value: total.outputTokens },
