@@ -14,6 +14,7 @@ import { DS_PAGE_KIT, JsonSchemaFormComponent, JsonSchemaObject } from '@whoz-os
 import { AuthSettingConfigStateService } from '../../services/auth-setting-config-state.service'
 import { IntegrationConfigStateService, IntegrationScope } from '../../services/integration-config-state.service'
 import { NamespaceRoleStateService } from '../../services/namespace-role-state.service'
+import { offeredScopes } from '../_shared/offered-scopes'
 import { injectConfigFile } from '../../services/config-files.service'
 import { ConfigFilePanelComponent } from '../config-file-status/config-file-panel.component'
 import { ConfigFileTagComponent } from '../config-file-status/config-file-tag.component'
@@ -86,11 +87,9 @@ export class IntegrationFormComponent implements OnInit {
 
   /**
    * Whether the current user can write at namespace scope (super-admin OR namespace ADMIN
-   * by Neo4j relation, resolved by [NamespaceRoleStateService]). Drives the namespace radio
-   * option's disabled state — non-admins cannot pick `scope='namespace'` because the backend
-   * would reject the create/update with 403. Defaults to `false` until the lookup resolves;
-   * during that window the namespace option stays disabled (safe default — flickers admin
-   * options on once the role lands, but never lets a non-admin slip through).
+   * by Neo4j relation, resolved by [NamespaceRoleStateService]). Drives whether the namespace radio is rendered
+   * at all — non-admins cannot pick `scope='namespace'` because the backend would reject the create/update with
+   * 403. Defaults to `false` until the lookup resolves, so the option is never shown to an unknown caller.
    *
    * In platform mode, always `true` — the page is only accessible to super-admins.
    */
@@ -146,6 +145,13 @@ export class IntegrationFormComponent implements OnInit {
   }
 
   protected readonly isEditMode = signal(false)
+  protected readonly offeredScopeOptions = computed(() =>
+    offeredScopes(this.scopeOptions, {
+      isPlatformMode: this.isPlatformMode,
+      isEditMode: this.isEditMode(),
+      isAdmin: this.isAdmin(),
+    })
+  )
   protected readonly isSubmitting = signal(false)
   protected readonly isLoading = signal(false)
   protected readonly isExporting = signal(false)
@@ -255,17 +261,13 @@ export class IntegrationFormComponent implements OnInit {
         this.authSettingsLoaded.set(true)
       })
 
-    // URL-forging defence: in create-mode, if a non-admin lands on a privileged scope
-    // (`platform` or `namespace`, the default or via a hand-crafted URL), bounce the radio
-    // to `userOnNs` once the role lookup resolves. We watch `isAdmin` reactively rather
-    // than reading it once at mount because the service is async — at mount time the signal
-    // is still at its `false` initial value and we cannot tell admin from not-yet-resolved.
-    // In platform mode this effect is a no-op (isAdmin is always true).
+    // URL-forging defence: in create mode, a scope the radio list does not offer (a forged `?scope=`, the
+    // `namespace` default while the role lookup is pending or for a non-admin, `platform` on a namespace page)
+    // falls back to `userOnNs`. Reactive because the role lookup is async. In platform mode `platform` is offered.
     effect(() => {
-      const admin = this.isAdmin()
-      if (admin || this.isEditMode()) return
-      const privilegedScopes: IntegrationScope[] = ['platform', 'namespace']
-      if (privilegedScopes.includes(this.scopeControl.value)) {
+      const offered = this.offeredScopeOptions()
+      if (this.isEditMode()) return
+      if (!offered.some((option) => option.value === this.scopeControl.value)) {
         this.scopeControl.setValue('userOnNs')
       }
     })
@@ -453,6 +455,12 @@ export class IntegrationFormComponent implements OnInit {
 
   protected submit(): void {
     if (this.nameControl.invalid || this.typeControl.invalid || this.isSubmitting()) return
+    if (
+      !this.isPlatformMode &&
+      !this.isEditMode() &&
+      !this.offeredScopeOptions().some((o) => o.value === this.scopeControl.value)
+    )
+      return
 
     // Edit-mode without a loaded existingConfig.id is a corrupt state (load failed, or
     // the id was stripped). Bailing out is safer than firing a PUT on an empty path.

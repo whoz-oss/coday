@@ -1,6 +1,14 @@
 import { Route } from '@angular/router'
+import { MemberItemRoleEnum } from '@whoz-oss/agentos-api-client'
+import { ROUTE_MINIMUM_ROLE } from './components/namespace-settings-layout/namespace-settings-access'
 import { agentosReadyGuard } from './guards/agentos-ready.guard'
+import { namespaceRoleGuard } from './guards/namespace-role.guard'
+import { namespaceSettingsRedirect } from './guards/namespace-settings-redirect'
+import { PLATFORM_ROW_INSPECT, platformAdminGuard } from './guards/platform-admin.guard'
 import { unsentDraftGuard } from './guards/unsent-draft.guard'
+
+/** Forms and launch of the namespace settings: their section is open to a Member, they are not. */
+const MAINTAINER_ONLY = { [ROUTE_MINIMUM_ROLE]: MemberItemRoleEnum.MAINTAINER }
 
 export const AGENTOS_ROUTES: Route[] = [
   {
@@ -56,6 +64,7 @@ export const AGENTOS_ROUTES: Route[] = [
           {
             path: 'admin',
             canActivate: [agentosReadyGuard],
+            canActivateChild: [platformAdminGuard],
             loadComponent: () =>
               import('./components/admin-settings-layout/admin-settings-layout.component').then(
                 (m) => m.AdminSettingsLayoutComponent
@@ -181,6 +190,13 @@ export const AGENTOS_ROUTES: Route[] = [
                   import('./components/prompt-form/prompt-form.component').then((m) => m.PromptFormComponent),
               },
               {
+                path: 'prompts/:promptId/inspect',
+                canActivate: [agentosReadyGuard],
+                data: { [PLATFORM_ROW_INSPECT]: true },
+                loadComponent: () =>
+                  import('./components/prompt-inspect/prompt-inspect.component').then((m) => m.PromptInspectComponent),
+              },
+              {
                 path: 'prompts',
                 canActivate: [agentosReadyGuard],
                 loadComponent: () =>
@@ -275,6 +291,7 @@ export const AGENTOS_ROUTES: Route[] = [
               {
                 path: 'skills/:skillId/inspect',
                 canActivate: [agentosReadyGuard],
+                data: { [PLATFORM_ROW_INSPECT]: true },
                 loadComponent: () =>
                   import('./components/skill-inspect/skill-inspect.component').then((m) => m.SkillInspectComponent),
               },
@@ -307,6 +324,7 @@ export const AGENTOS_ROUTES: Route[] = [
               {
                 path: 'agent-configs/:agentConfigId/inspect',
                 canActivate: [agentosReadyGuard],
+                data: { [PLATFORM_ROW_INSPECT]: true },
                 loadComponent: () =>
                   import('./components/agent-config-inspect/agent-config-inspect.component').then(
                     (m) => m.AgentConfigInspectComponent
@@ -346,13 +364,14 @@ export const AGENTOS_ROUTES: Route[] = [
           // inside a shared settings navigation shell.
           {
             path: ':namespaceId',
+            canActivateChild: [namespaceRoleGuard],
             loadComponent: () =>
               import('./components/namespace-settings-layout/namespace-settings-layout.component').then(
                 (m) => m.NamespaceSettingsLayoutComponent
               ),
             children: [
               // `/:namespaceId` alone is the target of the topbar "Namespace settings" link.
-              { path: '', redirectTo: 'edit', pathMatch: 'full' },
+              { path: '', redirectTo: namespaceSettingsRedirect, pathMatch: 'full' },
               // --- Namespace details (edit form) ---
               {
                 path: 'edit',
@@ -516,14 +535,22 @@ export const AGENTOS_ROUTES: Route[] = [
               {
                 path: 'prompts/new',
                 canActivate: [agentosReadyGuard],
+                data: MAINTAINER_ONLY,
                 loadComponent: () =>
                   import('./components/prompt-form/prompt-form.component').then((m) => m.PromptFormComponent),
               },
               {
                 path: 'prompts/:promptId/edit',
                 canActivate: [agentosReadyGuard],
+                data: MAINTAINER_ONLY,
                 loadComponent: () =>
                   import('./components/prompt-form/prompt-form.component').then((m) => m.PromptFormComponent),
+              },
+              {
+                path: 'prompts/:promptId/inspect',
+                canActivate: [agentosReadyGuard],
+                loadComponent: () =>
+                  import('./components/prompt-inspect/prompt-inspect.component').then((m) => m.PromptInspectComponent),
               },
               {
                 path: 'prompts',
@@ -537,12 +564,14 @@ export const AGENTOS_ROUTES: Route[] = [
               {
                 path: 'skills/new',
                 canActivate: [agentosReadyGuard],
+                data: MAINTAINER_ONLY,
                 loadComponent: () =>
                   import('./components/skill-form/skill-form.component').then((m) => m.SkillFormComponent),
               },
               {
                 path: 'skills/:skillId/edit',
                 canActivate: [agentosReadyGuard],
+                data: MAINTAINER_ONLY,
                 loadComponent: () =>
                   import('./components/skill-form/skill-form.component').then((m) => m.SkillFormComponent),
               },
@@ -565,6 +594,7 @@ export const AGENTOS_ROUTES: Route[] = [
               {
                 path: 'agent-configs/new',
                 canActivate: [agentosReadyGuard],
+                data: MAINTAINER_ONLY,
                 loadComponent: () =>
                   import('./components/agent-config-form/agent-config-form.component').then(
                     (m) => m.AgentConfigFormComponent
@@ -573,6 +603,7 @@ export const AGENTOS_ROUTES: Route[] = [
               {
                 path: 'agent-configs/:agentConfigId/edit',
                 canActivate: [agentosReadyGuard],
+                data: MAINTAINER_ONLY,
                 loadComponent: () =>
                   import('./components/agent-config-form/agent-config-form.component').then(
                     (m) => m.AgentConfigFormComponent
@@ -589,6 +620,7 @@ export const AGENTOS_ROUTES: Route[] = [
               {
                 path: 'agent-configs/:agentConfigId/launch',
                 canActivate: [agentosReadyGuard],
+                data: MAINTAINER_ONLY,
                 loadComponent: () =>
                   import('./components/agent-config-launch/agent-config-launch.component').then(
                     (m) => m.AgentConfigLaunchComponent

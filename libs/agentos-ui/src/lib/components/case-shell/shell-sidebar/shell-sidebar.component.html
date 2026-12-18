@@ -44,7 +44,7 @@
               >
                 <span class="shell-sidebar__ns-mark">{{ nsInitial(selectedNamespace()?.name) }}</span>
                 <span class="shell-sidebar__ns-name">{{ selectedNamespace()?.name ?? 'Select namespace' }}</span>
-                @if (canConfigureNamespace() && selectedNamespace()) {
+                @if (selectedNamespace()) {
                   <span class="shell-sidebar__ns-gear-slot" aria-hidden="true"></span>
                 }
                 <svg
@@ -65,7 +65,7 @@
                 </svg>
               </button>
 
-              @if (canConfigureNamespace() && selectedNamespace(); as ns) {
+              @if (selectedNamespace(); as ns) {
                 <button
                   type="button"
                   class="shell-sidebar__ns-gear"
@@ -337,7 +337,6 @@
             [namespaces]="namespaces()"
             [selectedId]="selectedNamespace()?.id ?? null"
             [selectedName]="selectedNamespace()?.name ?? null"
-            [canConfigure]="canConfigureNamespace()"
             [showConfigureEntry]="true"
             (namespaceSelected)="onCompactNsSelected($event)"
             (starToggled)="namespaceStarToggled.emit($event)"

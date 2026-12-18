@@ -43,7 +43,7 @@ interface UserApi : EntityCrudApi<UserDto> {
      * DELETE /api/users/{id}/access?namespaceId=... — revoke a user's access to a single namespace.
      * SUPER_ADMIN only.
      *
-     * Revokes the UserGroup memberships and the Namespace ADMIN/MEMBER relation held by [id]
+     * Revokes the UserGroup memberships and the Namespace ADMIN, MAINTAINER and MEMBER relations held by [id]
      * within [namespaceId]. Does not touch any other namespace. Does not delete the user itself.
      * Idempotent: a user with no remaining relations in that namespace is a no-op.
      * Returns 404 if [id] does not resolve to a user.
@@ -54,7 +54,7 @@ interface UserApi : EntityCrudApi<UserDto> {
      * DELETE /api/users/by-external-id/{id}/access?namespaceId=... — revoke a user's access to a single namespace.
      * SUPER_ADMIN only.
      *
-     * Revokes the UserGroup memberships and the Namespace ADMIN/MEMBER relation held by [externalId]
+     * Revokes the UserGroup memberships and the Namespace ADMIN, MAINTAINER and MEMBER relations held by [externalId]
      * within [namespaceId]. Does not touch any other namespace. Does not delete the user itself.
      * Idempotent: a user with no remaining relations in that namespace is a no-op.
      * Returns 404 if [externalId] does not resolve to a user.

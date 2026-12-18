@@ -10,7 +10,7 @@ are **date-sharded** by the case creation date (UTC) to keep per-directory fan-o
 
 ```
 <mountRoot>/<namespaceId>/cases/<YYYY>/<MM>/<DD>/<caseId>/...   # case-scoped (read/write)
-<mountRoot>/<namespaceId>/shared/...                           # namespace-shared (read; write for namespace admins)
+<mountRoot>/<namespaceId>/shared/...                           # namespace-shared (read; write for namespace maintainers and admins)
 ```
 
 The shard date is the case's immutable `created` timestamp (carried on `CaseRuntime.caseCreatedAt`),
@@ -47,7 +47,7 @@ agent read cap can never drift from the one the REST path enforces.
 | Property | Env var | Default | Purpose |
 |---|---|---|---|
 | `agentos.exchange.tools.case-enabled-by-default` | `AGENTOS_EXCHANGE_TOOLS_CASE_ENABLED_BY_DEFAULT` | `true` | Grants `CASE_FILE_EXCHANGE` to every agent that does not mention it. |
-| `agentos.exchange.tools.namespace-enabled-by-default` | `AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT` | `true` | Same for `NAMESPACE_FILE_EXCHANGE`; the invoking user must also hold Namespace `READ`, and write follows Namespace `WRITE`. |
+| `agentos.exchange.tools.namespace-enabled-by-default` | `AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT` | `true` | Same for `NAMESPACE_FILE_EXCHANGE`; the invoking user must also hold Namespace `READ`, and write follows Namespace `MAINTAIN`. |
 | `agentos.exchange.tools.extra-deny-patterns` | `AGENTOS_EXCHANGE_TOOLS_EXTRA_DENY_PATTERNS` | empty | Extra patterns blocked on top of the built-in sensitive-file list (additive only). Matched against file names only, see below. |
 | `agentos.exchange.tools.image-max-dimension` | `AGENTOS_EXCHANGE_TOOLS_IMAGE_MAX_DIMENSION` | `1024` | Longest edge (px) of images `readAsImage` / `readDocument` send to the LLM. |
 | `agentos.exchange.tools.image-jpeg-quality` | `AGENTOS_EXCHANGE_TOOLS_IMAGE_JPEG_QUALITY` | `0.80` | JPEG re-encoding quality, clamped to `[0, 1]`. |
@@ -91,15 +91,19 @@ sit under their owning resource:
 | `GET /api/namespaces/{namespaceId}/files/manifest` | namespace | Namespace `READ` |
 | `GET /api/namespaces/{namespaceId}/files/content?path=` | namespace | Namespace `READ` |
 | `GET /api/namespaces/{namespaceId}/files/download?path=` | namespace | Namespace `READ` |
-| `POST /api/namespaces/{namespaceId}/files?path=` (multipart `file`) | namespace | Namespace `WRITE` |
-| `DELETE /api/namespaces/{namespaceId}/files?path=` | namespace | Namespace `WRITE` |
-| `POST /api/namespaces/{namespaceId}/folders` (JSON `{ path }`) | namespace | Namespace `WRITE` |
-| `POST /api/namespaces/{namespaceId}/files/move` (JSON `{ from, to }`) | namespace | Namespace `WRITE` |
+| `POST /api/namespaces/{namespaceId}/files?path=` (multipart `file`) | namespace | Namespace `MAINTAIN` |
+| `PUT /api/namespaces/{namespaceId}/files/content` (JSON) | namespace | Namespace `MAINTAIN` |
+| `DELETE /api/namespaces/{namespaceId}/files?path=` | namespace | Namespace `MAINTAIN` |
+| `POST /api/namespaces/{namespaceId}/folders` (JSON `{ path }`) | namespace | Namespace `MAINTAIN` |
+| `POST /api/namespaces/{namespaceId}/files/move` (JSON `{ from, to }`) | namespace | Namespace `MAINTAIN` |
 | `GET /api/namespaces/{namespaceId}/folders/summary?path=` | namespace | Namespace `READ` |
-| `DELETE /api/namespaces/{namespaceId}/folders?path=` | namespace | Namespace `WRITE` |
+| `DELETE /api/namespaces/{namespaceId}/folders?path=` | namespace | Namespace `MAINTAIN` |
 
-The manifest reports the caller's capability: `NONE`, `READ`, or `READ_WRITE`. Namespace writes
-(upload/delete) require Namespace `WRITE` (namespace admin / super-admin); plain members are read-only.
+The manifest reports the caller's capability: `NONE`, `READ`, or `READ_WRITE`. The write rule is per
+scope and lives in `ExchangeCapabilityService`, shared by the REST endpoints, the manifest and the agent
+file tools: a case needs Case `WRITE`; the namespace's shared files need Namespace `MAINTAIN`, which a
+namespace Maintainer, a namespace Admin and a super-admin hold. Plain members are read-only. Namespace
+`WRITE` (admin only) is not the namespace file rule: it is what the `{{NAMESPACE_EXCHANGE}}` token asks for.
 Downloads emit a plain `filename="..."` for ASCII names and
 add RFC 5987 `filename*=UTF-8''...` only for non-ASCII names.
 
@@ -130,7 +134,7 @@ Case and namespace exchange are exposed as **built-in integration types** (`Exch
 | Type | Scope | Access |
 |---|---|---|
 | `CASE_FILE_EXCHANGE` | current case | read / write |
-| `NAMESPACE_FILE_EXCHANGE` | namespace shared | requires the invoking user to hold Namespace `READ`; read / write when they hold Namespace `WRITE` (admin) |
+| `NAMESPACE_FILE_EXCHANGE` | namespace shared | requires the invoking user to hold Namespace `READ`; read / write when they hold Namespace `MAINTAIN` (maintainer or admin) |
 
 They appear in `GET /api/integration-types` with `builtIn = true`, but only when the `FILE_ACCESS`
 plugin is loaded. Enablement is per agent, through the agent's `integrations` map (no persisted
@@ -178,7 +182,7 @@ form edits enablement, not the list).
 
 Per-run tools are settled by `AgentServiceImpl.resolveCaseScope` and `resolveNamespaceScope`, then
 built by `grantExchangeTools`. Those keep what only they know (the run's `caseId`, the invoking
-user's Namespace `READ` and `WRITE` rights) and delegate the decision,
+user's Namespace `READ` and `MAINTAIN` rights) and delegate the decision,
 the plugin configuration and the `ToolResolverService.isToolAllowed` filtering to
 `ExchangeToolGrantService`. The platform default is a decision local to that service and never a
 mutation of `AgentConfig.integrations`, which would otherwise leak into the persisted config, the
@@ -203,7 +207,7 @@ work inside **one** scope; `exchange__transferFile` is the only way to go from o
 | `embedImages` | each granted scope | Makes an HTML file self-contained: every `src` pointing by relative path to an image of the scope becomes a `data:` URI. Writes in place, or to `output`. Without `output` the file is rewritten in place and the change cannot be undone: pass `output` to keep the original | the scope is writable |
 | `exchange__transferFile` | case <-> namespace | Copies (default) or moves one file between the two scopes, byte for byte, create-only | both scopes are granted and at least one is writable; the destination scope must be writable, and for a move the source scope must also leave a way to remove (`moveFile` or `remove` in the allowlist) |
 
-"Writable" folds the invoking user's right (Case `WRITE`, Namespace `WRITE`) and the agent's own tool
+"Writable" folds the invoking user's right (Case `WRITE`, Namespace `MAINTAIN`) and the agent's own tool
 allowlist, the same rule as the `## File scopes` block. Every refusal is an explicit tool error with an
 `errorType` (`DESTINATION_EXISTS`, `NOT_FOUND`, `ACCESS_DENIED`, `SCOPE_READ_ONLY`, `INVALID_INPUT`...); no
 message carries an absolute server path. The sensitive-file deny-list, the reserved entries (`.git`) and the
@@ -244,7 +248,7 @@ with another, so a single-scope agent pays neither the tokens nor the risk of be
 scope it does not have, and its write tools keep the file-plugin's own descriptions byte for byte
 — and with them the provider's cached prompt prefix, which a changed description would invalidate
 once. That is why both scopes are decided before either is granted. The block also follows the
-invoking user's rights: a namespace member without Namespace `WRITE` is told the namespace scope is
+invoking user's rights: a namespace member without Namespace `MAINTAIN` is told the namespace scope is
 read-only rather than offered it as a write target.
 
 Only the write tools carry the per-tool sentence. Providers cap a tool description (OpenAI rejects
@@ -275,7 +279,7 @@ instead of a path, anywhere in an integration's parameters:
 | Token | Resolves to | Available |
 |---|---|---|
 | `{{CASE_EXCHANGE}}` | the running case's own exchange directory, for its files | only within a run (a definition preview has no case). The invoking user already holds Case `WRITE` on the case to have reached this point |
-| `{{NAMESPACE_EXCHANGE}}` | the namespace's shared directory | only for a user who holds Namespace `WRITE` |
+| `{{NAMESPACE_EXCHANGE}}` | the namespace's shared directory | only for a user who holds Namespace `WRITE` (admin or super-admin); a Maintainer gets no token |
 
 ```yaml
 # BASH, working on the case's own files
@@ -313,8 +317,12 @@ directory, because a directory handed to a shell is a write surface. `{{CASE_EXC
 own directory needs no gate, since the invoking user holds Case `WRITE` on that case to have reached
 this point, and no other case's directory is ever handed out.
 `{{NAMESPACE_EXCHANGE}}`: Namespace `WRITE`, which is stricter than the Namespace `READ` that gets
-the namespace file tools granted, since those tools are read-only without `WRITE` and a shell has no
-read-only mode.
+the namespace file tools granted and than the Namespace `MAINTAIN` that makes them writable: a Maintainer
+edits the shared files through the file tools and the REST endpoints, but a shell has no read-only mode and
+no per-tool allowlist, so the token stays an administration right. `ExchangePathRunIntegration` asks the
+permission service for Namespace `WRITE` directly and never goes through `ExchangeCapabilityService.canWrite`
+(whose namespace threshold is `MAINTAIN`): do not "simplify" it back. An integration carrying the token is
+dropped, and logged, for a Maintainer or a Member, so a Maintainer cannot test it.
 
 **A token that cannot be resolved removes its integration from the run** — no tool and no
 exception. The drop is logged at `warn` on a real run, naming the integration and the token, and the
@@ -416,17 +424,12 @@ is what keeps the name as written; without it Spring lower-cases the key and spl
   file tools' link projection, so it refuses rather than relocates: fail-closed). A folder to delete is walked
   first and only then removed, so a refusal never leaves it half deleted. Links inside a deleted folder are
   removed as links and never followed, so the target of a link pointing outside the scope is untouched.
-- **`{{NAMESPACE_EXCHANGE}}` asks for Namespace `WRITE`, and what it hands over is unguarded**:
-  the rule is one query, Namespace `WRITE` on the run's namespace, and the integration is dropped
-  for anyone else. It is deliberately stricter than the `READ` that gets the namespace file tools
-  granted: those are read-only without `WRITE`, while a shell or an MCP server rooted at that
-  directory writes and has no read-only mode, so a plain member would otherwise reach through one
-  integration the write surface the file tools and the REST endpoints both refuse them. Past that
-  one check nothing else applies — the integration runs as the service user, the deny-list does not
-  cover it, and the per-tool allowlist says nothing about a shell command. The token adds no
-  capability, the namespace directory having one fixed path per namespace that the same integration
-  could always be handed verbatim, but it makes that path easy enough to write that it must stay a
-  deliberate choice.
+- **`{{NAMESPACE_EXCHANGE}}` asks for Namespace `WRITE` (rationale: see the token section above), and what it
+  hands over is unguarded**: past that one check nothing else applies — the integration runs as the service
+  user, the deny-list does not cover it, and the per-tool allowlist says nothing about a shell command. The
+  token adds no capability, the namespace directory having one fixed path per namespace that the same
+  integration could always be handed verbatim, but it makes that path easy enough to write that it must stay
+  a deliberate choice.
 - **MCP_STDIO is reachable but unadvised**: `cwd` accepts the tokens like any other parameter, and
   `McpConfigHash` includes `cwd` in the connection pool key, so one child process is spawned and
   pooled per case with nothing bounding the count. Point an MCP server at a case directory only if

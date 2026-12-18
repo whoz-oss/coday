@@ -100,7 +100,7 @@ export class NamespaceListComponent {
   }
 
   protected configure(ns: NamespaceListItem): void {
-    void this.router.navigate(['/agentos', ns.id, 'edit'])
+    void this.router.navigate(['/agentos', ns.id])
   }
 
   // --- Star ---

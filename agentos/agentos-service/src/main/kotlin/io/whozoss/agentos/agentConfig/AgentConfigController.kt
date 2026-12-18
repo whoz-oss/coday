@@ -3,11 +3,13 @@ package io.whozoss.agentos.agentConfig
 import tools.jackson.databind.ObjectMapper
 import org.springframework.beans.factory.annotation.Qualifier
 import io.swagger.v3.oas.annotations.Operation
+import io.whozoss.agentos.agent.AgentModelNotResolvedException
 import io.whozoss.agentos.agent.AgentService
 import io.whozoss.agentos.configFile.agentFileModel
 import io.whozoss.agentos.entity.EntityCrudDelegate
 import io.whozoss.agentos.entity.GetByIdsRequest
 import io.whozoss.agentos.exception.ResourceNotFoundException
+import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.permissions.EntityType
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.api.agentConfig.AgentConfigApi
@@ -49,8 +51,10 @@ import java.util.UUID
  *
  * Authorization is declared via `@PreAuthorize` on each endpoint:
  * - READ: namespace MEMBER (transitive permission via `[:BELONGS_TO]`)
- * - WRITE/DELETE: namespace ADMIN (FR17/18/19)
- * - CREATE: namespace ADMIN (target namespace from payload)
+ * - update/delete/enable/disable/export: namespace MAINTAINER or ADMIN (`MAINTAIN`); deploying an agent stays
+ *   a namespace ADMIN action ([io.whozoss.agentos.namespace.NamespaceController.deployAgents]), and this
+ *   controller's DTO carries no deployment field, so a maintainer cannot deploy through it
+ * - CREATE: namespace MAINTAINER or ADMIN (target namespace from payload)
  *
  * The `update` override preserves [AgentConfig.namespaceId] from the persisted entity
  * (mass-assignment guard); permission is checked declaratively before the body runs.
@@ -58,7 +62,7 @@ import java.util.UUID
  * **Platform agents** (namespaceId = null): the `@PreAuthorize` annotations on [create],
  * [update], and [delete] delegate to [PermissionServiceImpl.hasPermission] with a null
  * entityId. [PermissionServiceImpl] enforces the rule: READ is open to any authenticated
- * user; WRITE/DELETE with a null entityId return `false` for non-super-admins. Super-admins
+ * user; MAINTAIN/WRITE/DELETE with a null entityId return `false` for non-super-admins. Super-admins
  * bypass all checks via the `user.isAdmin` flag and are therefore the only callers who can
  * create, update, or delete platform-level agents.
  */
@@ -112,14 +116,14 @@ class AgentConfigController(
     ): List<AgentConfigDto> = agentConfigService.findByNamespace(null, withDisabled = withDisabled).map(::toDto)
 
     @PostMapping(consumes = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#resource.namespaceId, 'Namespace', 'WRITE')")
+    @PreAuthorize("hasPermission(#resource.namespaceId, 'Namespace', 'MAINTAIN')")
     @ResponseStatus(HttpStatus.CREATED)
     override fun create(
         @Valid @RequestBody resource: AgentConfigDto,
     ): AgentConfigDto = crud.create(resource)
 
     @PutMapping("/{id}", consumes = [MediaType.APPLICATION_JSON_VALUE])
-    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'MAINTAIN')")
     override fun update(
         @PathVariable id: UUID,
         @Valid @RequestBody resource: AgentConfigDto,
@@ -153,14 +157,14 @@ class AgentConfigController(
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'DELETE')")
+    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'MAINTAIN')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     override fun delete(
         @PathVariable id: UUID,
     ) = crud.delete(id)
 
     @PostMapping("/{id}/enable")
-    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'MAINTAIN')")
     override fun enable(
         @PathVariable id: UUID,
     ): AgentConfigDto {
@@ -169,7 +173,7 @@ class AgentConfigController(
     }
 
     @PostMapping("/{id}/disable")
-    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'MAINTAIN')")
     override fun disable(
         @PathVariable id: UUID,
     ): AgentConfigDto {
@@ -194,7 +198,7 @@ class AgentConfigController(
             "Scope metadata (`id`, `namespaceId`, `enabled`, `advancedExecution`, `externalMetadata`) is intentionally omitted.",
     )
     @GetMapping("/{id}/export", produces = [MediaType.APPLICATION_YAML_VALUE])
-    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'MAINTAIN')")
     @HideOnAccessDenied
     fun export(
         @PathVariable id: UUID,
@@ -230,11 +234,15 @@ class AgentConfigController(
                 )
         val resolvedUserId = if (withUserOverlay) userService.getCurrentUser().metadata.id else null
         val definition =
-            agentService.resolveDefinition(
-                agentConfigId = id,
-                namespaceId = resolvedNamespaceId,
-                userId = resolvedUserId,
-            )
+            try {
+                agentService.resolveDefinition(
+                    agentConfigId = id,
+                    namespaceId = resolvedNamespaceId,
+                    userId = resolvedUserId,
+                )
+            } catch (e: AgentModelNotResolvedException) {
+                throw UnprocessableEntityException(e.message.orEmpty())
+            }
         return AgentDefinitionDto(
             agentConfigId = definition.agentConfigId,
             name = definition.name,
@@ -266,9 +274,10 @@ class AgentConfigController(
      * not a complete loop configuration: the `act` block is missing and is left to the caller.
      * The LLM is resolved from the agent's own model configuration.
      *
-     * Authorization: WRITE on the AgentConfig, declarative. For a namespace-scoped agent it is held by the namespace
-     * ADMINs, the bar of `POST /api/scheduled-prompts/generate`: the call is billed to the namespace's model, and its
-     * output is only useful to someone who can configure a loop there. For a platform agent it is super-admin only.
+     * Authorization: MAINTAIN on the AgentConfig, declarative. For a namespace-scoped agent it is held by the namespace
+     * MAINTAINERs and ADMINs, the bar of `POST /api/scheduled-prompts/generate`: the call is billed to the namespace's
+     * model, and its output is only useful to someone who can configure a loop there. For a platform agent it is
+     * super-admin only.
      *
      * The [LoopConfigGenerationRequest.searchToolName] must match a tool available to
      * this agent. When it does not, the response has `loopConfig = null` and a descriptive
@@ -288,7 +297,7 @@ class AgentConfigController(
         "/{id}/loop-config/generate",
         consumes = [MediaType.APPLICATION_JSON_VALUE],
     )
-    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'WRITE')")
+    @PreAuthorize("hasPermission(#id, 'AgentConfig', 'MAINTAIN')")
     @HideOnAccessDenied
     suspend fun generateLoopConfig(
         @PathVariable id: UUID,

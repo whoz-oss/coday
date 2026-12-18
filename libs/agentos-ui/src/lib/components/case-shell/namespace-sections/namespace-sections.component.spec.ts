@@ -32,7 +32,6 @@ const view = (namespace: NamespaceListItem, extra: Partial<NamespaceSectionView>
   active: false,
   cases: null,
   workspaces: {},
-  canConfigure: false,
   canSwitchListMode: false,
   listMode: 'mine',
   ...extra,
@@ -246,10 +245,10 @@ describe('NamespaceSectionsComponent', () => {
       expect(button(el, 'Unstar Me')).toBeNull()
     })
 
-    it('offers the settings only where the caller may configure the namespace', () => {
-      const el = render([view(ns('a', 'Alpha'), { canConfigure: true }), view(ns('b', 'Bravo'))])
+    it('offers the settings on every namespace', () => {
+      const el = render([view(ns('a', 'Alpha')), view(ns('b', 'Bravo'))])
 
-      expect(button(el, 'Configure Bravo')).toBeNull()
+      expect(button(el, 'Configure Bravo')).not.toBeNull()
       button(el, 'Configure Alpha')!.click()
 
       expect(actions).toEqual([{ kind: 'configure', namespaceId: 'a' }])
@@ -646,7 +645,7 @@ describe('NamespaceSectionsComponent', () => {
     })
 
     it('has no star, no settings and no desktop name/chevron buttons in the header', () => {
-      const el = renderMobile([view(ns('a', 'Alpha'), { canConfigure: true })])
+      const el = renderMobile([view(ns('a', 'Alpha'))])
 
       expect(button(el, 'Star Alpha')).toBeNull()
       expect(button(el, 'Configure Alpha')).toBeNull()
@@ -675,16 +674,21 @@ describe('NamespaceSectionsComponent', () => {
       expect(sheet(el)).toBeNull()
     })
 
-    it('offers New case, favorite and Collapse, in that order, for an ordinary namespace', () => {
+    it('offers New case, favorite, Configure and Collapse, in that order, for an ordinary namespace', () => {
       const el = renderMobile([view(ns('a', 'Alpha'), { expanded: true, cases: [] })])
 
       open(el)
 
-      expect(sheetItems(el)).toEqual(['add New case in Alpha', 'star_border Add to favorites', 'unfold_less Collapse'])
+      expect(sheetItems(el)).toEqual([
+        'add New case in Alpha',
+        'star_border Add to favorites',
+        'settings Configure Alpha',
+        'unfold_less Collapse',
+      ])
     })
 
-    it('offers Configure only where the caller may, between favorite and Collapse', () => {
-      const el = renderMobile([view(ns('a', 'Alpha'), { canConfigure: true })])
+    it('offers Configure on every namespace, between favorite and Expand', () => {
+      const el = renderMobile([view(ns('a', 'Alpha'))])
 
       open(el)
 
@@ -731,7 +735,7 @@ describe('NamespaceSectionsComponent', () => {
       { label: 'Configure Alpha', action: { kind: 'configure', namespaceId: 'a' } },
       { label: 'Expand', action: { kind: 'toggle', namespaceId: 'a' } },
     ])('emits the action of "$label" and closes the sheet', ({ label, action }) => {
-      const el = renderMobile([view(ns('a', 'Alpha'), { canConfigure: true })])
+      const el = renderMobile([view(ns('a', 'Alpha'))])
       open(el)
 
       sheetItem(el, label).click()

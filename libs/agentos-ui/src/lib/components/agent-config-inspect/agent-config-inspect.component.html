@@ -3,7 +3,9 @@
     <button dsButton variant="ghost" type="button" title="Back to agent configs" (click)="back()">
       &larr; Agent configs
     </button>
-    <a headerMeta class="ds-link" [routerLink]="editRoute()">Edit config &rarr;</a>
+    @if (canMaintain()) {
+      <a headerMeta class="ds-link" [routerLink]="editRoute()">Edit config &rarr;</a>
+    }
   </ds-section-header>
 
   @if (isLoading()) {
@@ -15,11 +17,13 @@
       <ds-notice>{{ exportError() }}</ds-notice>
     }
     <ds-card heading="General">
-      <div class="ds-inline">
-        <button dsButton type="button" [disabled]="isExporting()" (click)="exportYaml()">
-          {{ isExporting() ? 'Exporting…' : 'Export as YAML' }}
-        </button>
-      </div>
+      @if (canMaintain()) {
+        <div class="ds-inline">
+          <button dsButton type="button" [disabled]="isExporting()" (click)="exportYaml()">
+            {{ isExporting() ? 'Exporting…' : 'Export as YAML' }}
+          </button>
+        </div>
+      }
       <dl dsDefinitionList>
         <dt>Name</dt>
         <dd>{{ def.name }}</dd>

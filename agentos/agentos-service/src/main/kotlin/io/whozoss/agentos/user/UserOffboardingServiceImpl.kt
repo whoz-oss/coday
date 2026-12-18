@@ -2,7 +2,6 @@ package io.whozoss.agentos.user
 
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.EntityType
-import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.userGroup.UserGroupRepository
 import mu.KLogging
@@ -27,16 +26,11 @@ class UserOffboardingServiceImpl(
         userGroupRepository.removeUserFromGroupsInNamespace(userIdStr, namespaceId)
 
         runCatching {
-            permissionService.revokePermission(userIdStr, EntityType.NAMESPACE, namespaceIdStr, PermissionRelation.ADMIN)
-        }.onFailure { e -> logger.warn(e) { "Failed to revoke ADMIN on namespace $namespaceId for user $userIdStr" } }
-
-        runCatching {
-            permissionService.revokePermission(userIdStr, EntityType.NAMESPACE, namespaceIdStr, PermissionRelation.MEMBER)
-        }.onFailure { e -> logger.warn(e) { "Failed to revoke MEMBER on namespace $namespaceId for user $userIdStr" } }
+            permissionService.applyShareBatch(EntityType.NAMESPACE, namespaceIdStr, listOf(userIdStr to null))
+        }.onFailure { e -> logger.warn(e) { "Failed to revoke permissions on namespace $namespaceId for user $userIdStr" } }
 
         // removeUserFromGroupsInNamespace bypasses the permission cache (direct Cypher write on
-        // MEMBER|ADMIN edges); revokePermission already clears the cache per-call, but that
-        // does not help if the user held no namespace relation at all.
+        // the group edges); applyShareBatch clears the whole cache, but not when the revoke failed.
         permissionService.clearUserCache(userIdStr)
         logger.info { "Revoked group and namespace access for user $userIdStr on namespace $namespaceId" }
     }

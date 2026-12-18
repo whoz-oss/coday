@@ -224,6 +224,8 @@ tasks.withType<Test> {
     // Disable JVM fast-throw optimisation so MockK can read the ClassCastException
     // message and auto-hint the correct type for mocked calls.
     jvmArgs("-XX:-OmitStackTraceInFastThrow")
+    // A system property outranks the AGENTOS_SECURITY_MODE environment variable: the suite must not depend on the developer shell.
+    systemProperty("agentos.security.mode", "local")
 }
 
 // ========================================

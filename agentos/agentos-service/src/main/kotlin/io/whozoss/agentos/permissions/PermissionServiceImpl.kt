@@ -1,5 +1,6 @@
 package io.whozoss.agentos.permissions
 
+import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.user.UserService
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
@@ -50,7 +51,7 @@ class PermissionServiceImpl(
             }
 
             // 2. Platform-scope check (entityId = null means the entity belongs to no namespace).
-            //    READ is open to any authenticated user; WRITE/DELETE are super-admin only
+            //    READ is open to any authenticated user; MAINTAIN/WRITE/DELETE are super-admin only
             //    (already handled by the bypass above, so we deny here for non-admins).
             if (entityId == null) {
                 val granted = action == Action.READ
@@ -87,14 +88,7 @@ class PermissionServiceImpl(
         entityId: String,
         action: Action,
     ): Boolean {
-        // Determine required relation based on action
-        val requiredRelation =
-            when (action) {
-                Action.READ -> PermissionRelation.MEMBER
-
-                // MEMBER or ADMIN can READ
-                Action.WRITE, Action.DELETE -> PermissionRelation.ADMIN // Only ADMIN can WRITE/DELETE
-            }
+        val requiredRelation = action.minimumRelation
 
         // Check direct permission first
         if (permissionRepository.hasDirectPermission(userId, entityType, entityId, requiredRelation)) {
@@ -118,6 +112,7 @@ class PermissionServiceImpl(
         entityId: String,
         relation: PermissionRelation,
     ) {
+        requireRelationAllowedOn(entityType, relation)
         try {
             permissionRepository.grantPermission(userId, entityType, entityId, relation)
             // Invalidate entire cache: transitive permissions can affect any user in the namespace
@@ -164,12 +159,7 @@ class PermissionServiceImpl(
         action: Action,
     ): List<String> =
         try {
-            val requiredRelation =
-                when (action) {
-                    Action.READ -> PermissionRelation.MEMBER
-                    Action.WRITE, Action.DELETE -> PermissionRelation.ADMIN // Only ADMIN can WRITE/DELETE
-                }
-            permissionRepository.listEntitiesForUser(userId, entityType, requiredRelation)
+            permissionRepository.listEntitiesForUser(userId, entityType, action.minimumRelation)
         } catch (e: Exception) {
             logger.error(e) { "Failed to list entities for user=$userId, type=$entityType, action=$action" }
             emptyList() // Fail-closed: return empty list on error
@@ -183,47 +173,10 @@ class PermissionServiceImpl(
     ): Set<String> {
         if (ids.isEmpty()) return emptySet()
         return try {
-            val requiredRelation =
-                when (action) {
-                    Action.READ -> PermissionRelation.MEMBER
-                    Action.WRITE, Action.DELETE -> PermissionRelation.ADMIN // Only ADMIN can WRITE/DELETE
-                }
-            permissionRepository.filterVisibleIds(userId, entityType, ids, requiredRelation)
+            permissionRepository.filterVisibleIds(userId, entityType, ids, action.minimumRelation)
         } catch (e: Exception) {
             logger.error(e) { "Failed to filter visible ids for user=$userId, type=$entityType, action=$action" }
             emptySet() // Fail-closed: any error denies access
-        }
-    }
-
-    override fun promoteMemberToAdmin(
-        userId: String,
-        entityType: EntityType,
-        entityId: String,
-    ): Boolean {
-        return try {
-            val promoted = permissionRepository.promoteMemberToAdmin(userId, entityType, entityId)
-            permissionCache.clear()
-            logger.info { "Promoted MEMBER to ADMIN for user=$userId on $entityType:$entityId (hadMember=$promoted)" }
-            promoted
-        } catch (e: Exception) {
-            logger.error(e) { "Failed to promote MEMBER to ADMIN: user=$userId, entity=$entityType:$entityId" }
-            throw e
-        }
-    }
-
-    override fun demoteAdminToMember(
-        userId: String,
-        entityType: EntityType,
-        entityId: String,
-    ): Boolean {
-        return try {
-            val demoted = permissionRepository.demoteAdminToMember(userId, entityType, entityId)
-            permissionCache.clear()
-            logger.info { "Demoted ADMIN to MEMBER for user=$userId on $entityType:$entityId (hadAdmin=$demoted)" }
-            demoted
-        } catch (e: Exception) {
-            logger.error(e) { "Failed to demote ADMIN to MEMBER: user=$userId, entity=$entityType:$entityId" }
-            throw e
         }
     }
 
@@ -239,12 +192,24 @@ class PermissionServiceImpl(
             throw e
         }
 
+    override fun listRelationsForUser(
+        userId: String,
+        entityType: EntityType,
+    ): Map<String, PermissionRelation> =
+        try {
+            permissionRepository.listRelationsForUser(userId, entityType)
+        } catch (e: Exception) {
+            logger.error(e) { "Failed to list relations of user=$userId on type=$entityType" }
+            throw e
+        }
+
     override fun applyShareBatch(
         entityType: EntityType,
         entityId: String,
         entries: List<Pair<String, PermissionRelation?>>,
     ): List<String> {
         if (entries.isEmpty()) return emptyList()
+        entries.forEach { (_, relation) -> relation?.let { requireRelationAllowedOn(entityType, it) } }
         return try {
             val result = permissionRepository.applyShareBatch(entityType, entityId, entries)
             // Sharing affects multiple users — invalidate the whole cache.
@@ -254,6 +219,16 @@ class PermissionServiceImpl(
         } catch (e: Exception) {
             logger.error(e) { "Failed to apply share batch on $entityType:$entityId" }
             throw e
+        }
+    }
+
+    /** MAINTAINER is a namespace role: refusing it here, before any write, covers every grant path at once. */
+    private fun requireRelationAllowedOn(
+        entityType: EntityType,
+        relation: PermissionRelation,
+    ) {
+        if (relation == PermissionRelation.MAINTAINER && entityType != EntityType.NAMESPACE) {
+            throw UnprocessableEntityException("The MAINTAINER role exists on namespaces only, not on ${entityType.label}")
         }
     }
 

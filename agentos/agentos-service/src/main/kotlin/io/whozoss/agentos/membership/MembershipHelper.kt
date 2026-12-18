@@ -58,7 +58,7 @@ internal fun findInviteesOutsideNamespace(
 
 /**
  * The users among [users] who are guests of an entity of [namespaceId]: not super-admin and holding no relation
- * (ADMIN or MEMBER) on the namespace. A guest is computed, never stored. Super-admins are never guests, because they
+ * (ADMIN, MAINTAINER or MEMBER) on the namespace. A guest is computed, never stored. Super-admins are never guests, because they
  * can read the namespace anyway. One batch lookup; none when there is nobody to look up.
  *
  * Shared by the case members listing, the guest-ADMIN rule ([findGuestAdmins]) and
@@ -101,9 +101,10 @@ internal fun findGuestAdmins(
 }
 
 /**
- * Resolves the users holding a direct ADMIN or MEMBER relation on [entityId] for the
- * given [entityType], with role precedence ADMIN > MEMBER for a user holding both
- * (should not normally happen given the single-relation invariant, but defended anyway).
+ * Resolves the users holding a direct ADMIN, MAINTAINER (namespaces only) or MEMBER relation on [entityId]
+ * for the given [entityType]. [MemberItem.role] is the user's actual relation; with role precedence
+ * ADMIN > MAINTAINER > MEMBER for a user holding several (should not normally happen given the
+ * single-relation invariant, but defended anyway).
  *
  * Shared by [NamespaceMembershipController], [CaseMembershipController], and
  * [NamespacePermissionServiceImpl.updateMembers] (which needs the current-state snapshot
@@ -120,15 +121,17 @@ internal fun resolveMembers(
     guestNamespaceId: UUID? = null,
 ): List<MemberItem> {
     val entityIdString = entityId.toString()
-    val adminUserIds =
-        permissionService
-            .listUsersWithPermission(entityType, entityIdString, PermissionRelation.ADMIN)
-            .toSet()
-    val memberUserIds =
-        permissionService
-            .listUsersWithPermission(entityType, entityIdString, PermissionRelation.MEMBER)
-            .toSet()
-    val allUserIds = adminUserIds + memberUserIds
+    // Weakest first, so a stronger relation overwrites a weaker one held by the same user.
+    val roleByUserId = mutableMapOf<String, PermissionRelation>()
+    PermissionRelation.entries
+        .asReversed()
+        .filter { it != PermissionRelation.MAINTAINER || entityType == EntityType.NAMESPACE }
+        .forEach { relation ->
+            permissionService
+                .listUsersWithPermission(entityType, entityIdString, relation)
+                .forEach { roleByUserId[it] = relation }
+        }
+    val allUserIds = roleByUserId.keys
     if (allUserIds.isEmpty()) return emptyList()
 
     val uuids =
@@ -159,7 +162,7 @@ internal fun resolveMembers(
             email = user.email,
             firstname = user.firstname,
             lastname = user.lastname,
-            role = if (userIdString in adminUserIds) "ADMIN" else "MEMBER",
+            role = roleByUserId.getValue(userIdString).name,
             guest = user.metadata.id in guestIds,
         )
     }

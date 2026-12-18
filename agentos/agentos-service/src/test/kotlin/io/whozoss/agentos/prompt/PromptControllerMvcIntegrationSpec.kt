@@ -82,7 +82,7 @@ class PromptControllerMvcIntegrationSpec : StringSpec() {
             every { permissionService.hasPermission(any(), any(), any(), any()) } returns false
             every { namespaceService.findById(namespaceId) } returns ns
             every {
-                permissionService.hasPermission(aliceId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.WRITE)
+                permissionService.hasPermission(aliceId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.MAINTAIN)
             } returns true
             every {
                 permissionService.hasPermission(aliceId.toString(), EntityType.NAMESPACE, namespaceId.toString(), Action.READ)
@@ -309,7 +309,7 @@ class PromptControllerMvcIntegrationSpec : StringSpec() {
                 ),
             )
             every {
-                permissionService.hasPermission(aliceId.toString(), EntityType.PROMPT, created.id.toString(), Action.WRITE)
+                permissionService.hasPermission(aliceId.toString(), EntityType.PROMPT, created.id.toString(), Action.MAINTAIN)
             } returns true
 
             mockMvc.perform(
@@ -334,7 +334,7 @@ class PromptControllerMvcIntegrationSpec : StringSpec() {
                 ),
             )
             every {
-                permissionService.hasPermission(aliceId.toString(), EntityType.PROMPT, created.id.toString(), Action.DELETE)
+                permissionService.hasPermission(aliceId.toString(), EntityType.PROMPT, created.id.toString(), Action.MAINTAIN)
             } returns true
 
             mockMvc.perform(delete("/api/prompts/${created.id}"))

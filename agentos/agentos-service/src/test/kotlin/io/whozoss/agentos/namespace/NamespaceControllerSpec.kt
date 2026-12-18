@@ -9,6 +9,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
@@ -34,7 +35,7 @@ import java.util.UUID
  * - `listAll` permission-filtered listing ( — branches on `User.isAdmin`,
  *   delegates to `NamespaceService.findIdsVisibleTo` to avoid N+1)
  * - `create` auto-grants ADMIN to the creator
- * - `delete` cascade-revokes ADMIN/MEMBER relations before service.delete
+ * - `delete` cascade-revokes every namespace relation, in one batch call, before service.delete
  * - `update` 404-on-missing path
  */
 class NamespaceControllerSpec : StringSpec({
@@ -200,7 +201,7 @@ class NamespaceControllerSpec : StringSpec({
         every { userService.getCurrentUser() } returns regularUser
         every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.READ) } returns listOf(member.id)
         every { namespaceService.findByIds(listOf(member.id)) } returns listOf(member)
-        every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.WRITE) } returns emptyList()
+        every { permissionService.listRelationsForUser(regularUserId.toString(), EntityType.NAMESPACE) } returns emptyMap()
         every { namespaceService.resolveAdminCaseListing(member) } returns AdminCaseListing.SWITCH
 
         controller.listAll().single().adminCaseListingEffective shouldBe AdminCaseListing.SWITCH
@@ -213,21 +214,28 @@ class NamespaceControllerSpec : StringSpec({
         controller.listAll() shouldBe emptyList()
     }
 
-    "listAll assigns role=ADMIN for namespaces in the WRITE set, role=MEMBER otherwise" {
+    "listAll labels each namespace with the caller's actual relation: ADMIN, MAINTAINER or MEMBER" {
         val adminNs = ns(name = "admin-ns")
+        val maintainerNs = ns(name = "maintainer-ns")
         val memberNs = ns(name = "member-ns")
         every { userService.getCurrentUser() } returns regularUser
         every {
             namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.READ)
-        } returns listOf(adminNs.id, memberNs.id)
-        every { namespaceService.findByIds(listOf(adminNs.id, memberNs.id)) } returns listOf(adminNs, memberNs)
+        } returns listOf(adminNs.id, maintainerNs.id, memberNs.id)
         every {
-            namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.WRITE)
-        } returns listOf(adminNs.id)
+            namespaceService.findByIds(listOf(adminNs.id, maintainerNs.id, memberNs.id))
+        } returns listOf(adminNs, maintainerNs, memberNs)
+        every { permissionService.listRelationsForUser(regularUserId.toString(), EntityType.NAMESPACE) } returns
+            mapOf(
+                adminNs.id.toString() to PermissionRelation.ADMIN,
+                maintainerNs.id.toString() to PermissionRelation.MAINTAINER,
+                memberNs.id.toString() to PermissionRelation.MEMBER,
+            )
 
         val result = controller.listAll().associate { it.id to it.role }
 
         result[adminNs.id] shouldBe "ADMIN"
+        result[maintainerNs.id] shouldBe "MAINTAINER"
         result[memberNs.id] shouldBe "MEMBER"
     }
 
@@ -251,7 +259,7 @@ class NamespaceControllerSpec : StringSpec({
         every { userService.getCurrentUser() } returns regularUser
         every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.READ) } returns listOf(starred.id, other.id)
         every { namespaceService.findByIds(listOf(starred.id, other.id)) } returns listOf(starred, other)
-        every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.WRITE) } returns emptyList()
+        every { permissionService.listRelationsForUser(regularUserId.toString(), EntityType.NAMESPACE) } returns emptyMap()
         every { favoriteService.listFavoriteIds(regularUserId.toString(), EntityType.NAMESPACE) } returns setOf(starred.id.toString())
 
         controller.listAll().associate { it.id to it.favorite } shouldBe mapOf(starred.id to true, other.id to false)
@@ -274,7 +282,8 @@ class NamespaceControllerSpec : StringSpec({
         every { userService.getCurrentUser() } returns regularUser
         every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.READ) } returns listOf(mine.id, shared.id)
         every { namespaceService.findByIds(listOf(mine.id, shared.id)) } returns listOf(mine, shared)
-        every { namespaceService.findIdsVisibleTo(regularUserId.toString(), Action.WRITE) } returns listOf(mine.id)
+        every { permissionService.listRelationsForUser(regularUserId.toString(), EntityType.NAMESPACE) } returns
+            mapOf(mine.id.toString() to PermissionRelation.ADMIN)
 
         controller.listAll().associate { it.id to it.personal } shouldBe mapOf(mine.id to true, shared.id to false)
     }
@@ -493,7 +502,7 @@ class NamespaceControllerSpec : StringSpec({
     // delete — cascade revoke
     // -------------------------------------------------------------------------
 
-    "delete cascade-revokes ADMIN and MEMBER relations BEFORE service.delete" {
+    "delete cascade-revokes every relation of the affected users in ONE batch call BEFORE service.delete" {
         val entity = ns()
         val userA = UUID.randomUUID().toString()
         val userB = UUID.randomUUID().toString()
@@ -503,22 +512,18 @@ class NamespaceControllerSpec : StringSpec({
         every {
             permissionService.listUsersWithPermission(EntityType.NAMESPACE, entity.id.toString(), null)
         } returns listOf(userA, userB)
-        every { permissionService.revokePermission(any(), any(), any(), any()) } just Runs
+        every { permissionService.applyShareBatch(any(), any(), any()) } returns listOf(userA, userB)
 
         controller.delete(entity.id)
 
-        verify(exactly = 1) { namespaceService.delete(entity.id) }
-        listOf(userA, userB).forEach { uid ->
-            verify(exactly = 1) {
-                permissionService.revokePermission(uid, EntityType.NAMESPACE, entity.id.toString(), PermissionRelation.ADMIN)
-            }
-            verify(exactly = 1) {
-                permissionService.revokePermission(uid, EntityType.NAMESPACE, entity.id.toString(), PermissionRelation.MEMBER)
-            }
+        verifyOrder {
+            permissionService.applyShareBatch(EntityType.NAMESPACE, entity.id.toString(), listOf(userA to null, userB to null))
+            namespaceService.delete(entity.id)
         }
+        verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
     }
 
-    "delete dedups affected users (cascade loops each user only once)" {
+    "delete dedups affected users" {
         val entity = ns()
         val userA = UUID.randomUUID().toString()
         every { namespaceService.findById(entity.id) } returns entity
@@ -527,16 +532,11 @@ class NamespaceControllerSpec : StringSpec({
         every {
             permissionService.listUsersWithPermission(EntityType.NAMESPACE, entity.id.toString(), null)
         } returns listOf(userA, userA)
-        every { permissionService.revokePermission(any(), any(), any(), any()) } just Runs
+        every { permissionService.applyShareBatch(any(), any(), any()) } returns listOf(userA)
 
         controller.delete(entity.id)
 
-        verify(exactly = 1) {
-            permissionService.revokePermission(userA, EntityType.NAMESPACE, entity.id.toString(), PermissionRelation.ADMIN)
-        }
-        verify(exactly = 1) {
-            permissionService.revokePermission(userA, EntityType.NAMESPACE, entity.id.toString(), PermissionRelation.MEMBER)
-        }
+        verify(exactly = 1) { permissionService.applyShareBatch(EntityType.NAMESPACE, entity.id.toString(), listOf(userA to null)) }
     }
 
     "delete throws 404 when namespace not found" {
@@ -544,7 +544,7 @@ class NamespaceControllerSpec : StringSpec({
         every { namespaceService.findById(id) } returns null
 
         shouldThrow<ResourceNotFoundException> { controller.delete(id) }
-        verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
+        verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
     }
 
     "delete re-raises when listUsersWithPermission fails (no orphan relations)" {
@@ -558,39 +558,22 @@ class NamespaceControllerSpec : StringSpec({
         shouldThrow<RuntimeException> { controller.delete(entity.id) }
 
         verify(exactly = 0) { namespaceService.delete(any()) }
-        verify(exactly = 0) { permissionService.revokePermission(any(), any(), any(), any()) }
+        verify(exactly = 0) { permissionService.applyShareBatch(any(), any(), any()) }
     }
 
-    "delete continues cascade when an individual revoke fails" {
+    "delete still deletes the namespace when the batch revoke fails" {
         val entity = ns()
         val userA = UUID.randomUUID().toString()
-        val userB = UUID.randomUUID().toString()
         every { namespaceService.findById(entity.id) } returns entity
         every { userService.getCurrentUser() } returns superAdmin
         every { namespaceService.delete(entity.id) } returns true
         every {
             permissionService.listUsersWithPermission(EntityType.NAMESPACE, entity.id.toString(), null)
-        } returns listOf(userA, userB)
-        every {
-            permissionService.revokePermission(userA, EntityType.NAMESPACE, entity.id.toString(), PermissionRelation.ADMIN)
-        } throws RuntimeException("transient")
-        every {
-            permissionService.revokePermission(userA, EntityType.NAMESPACE, entity.id.toString(), PermissionRelation.MEMBER)
-        } just Runs
-        every {
-            permissionService.revokePermission(userB, EntityType.NAMESPACE, entity.id.toString(), PermissionRelation.ADMIN)
-        } just Runs
-        every {
-            permissionService.revokePermission(userB, EntityType.NAMESPACE, entity.id.toString(), PermissionRelation.MEMBER)
-        } just Runs
+        } returns listOf(userA)
+        every { permissionService.applyShareBatch(any(), any(), any()) } throws RuntimeException("transient")
 
         controller.delete(entity.id)
 
-        verify(exactly = 1) {
-            permissionService.revokePermission(userB, EntityType.NAMESPACE, entity.id.toString(), PermissionRelation.ADMIN)
-        }
-        verify(exactly = 1) {
-            permissionService.revokePermission(userB, EntityType.NAMESPACE, entity.id.toString(), PermissionRelation.MEMBER)
-        }
+        verify(exactly = 1) { namespaceService.delete(entity.id) }
     }
 })

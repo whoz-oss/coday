@@ -22,12 +22,13 @@ interface PermissionService {
      *
      * **Platform-scoped entities** ([entityId] = null): these entities have no parent namespace.
      * - READ is granted to any authenticated user.
-     * - WRITE / DELETE require super-admin (`user.isAdmin`).
+     * - MAINTAIN / WRITE / DELETE require super-admin (`user.isAdmin`).
      *
      * @param userId The ID of the user to check permissions for
      * @param entityType The type of entity (e.g., "Namespace", "Case", "AgentConfig")
      * @param entityId The ID of the specific entity, or null for platform-scoped entities
-     * @param action The action to perform (READ, WRITE, DELETE)
+     * @param action The action to perform (READ, MAINTAIN, WRITE, DELETE); [Action.minimumRelation] gives the
+     *   weakest relation that passes
      * @return true if permission is granted, false otherwise (fail-closed)
      */
     fun hasPermission(
@@ -43,7 +44,9 @@ interface PermissionService {
      * @param userId The ID of the user to grant permission to
      * @param entityType The type of entity
      * @param entityId The ID of the entity
-     * @param relation The type of relationship (ADMIN or MEMBER)
+     * @param relation The type of relationship (ADMIN, MAINTAINER or MEMBER); the other roles of the user on the
+     *   entity are replaced. MAINTAINER is accepted on a Namespace only: any other entity type is refused with
+     *   [io.whozoss.agentos.exception.UnprocessableEntityException] before anything is written.
      */
     fun grantPermission(
         userId: String,
@@ -118,7 +121,8 @@ interface PermissionService {
      * @param userId The ID of the user
      * @param entityType The entity type to filter (e.g. `"AgentConfig"`)
      * @param ids The candidate ids
-     * @param action The required action (`READ` → MEMBER+ADMIN, `WRITE`/`DELETE` → ADMIN)
+     * @param action The required action ([Action.minimumRelation]: `READ` → MEMBER and above, `MAINTAIN` →
+     *   MAINTAINER and above, `WRITE`/`DELETE` → ADMIN)
      * @return Subset of `ids` the user can access. Fail-closed (empty set) on error.
      */
     fun filterVisibleIds(
@@ -127,34 +131,6 @@ interface PermissionService {
         ids: Collection<String>,
         action: Action,
     ): Set<String>
-
-    /**
-     * Atomically promotes a [:MEMBER] relation to [:ADMIN].
-     *
-     * The [:STARRED] edge (if any) is a separate relationship and survives untouched.
-     *
-     * @return true if a [:MEMBER] edge was found and promoted; false if the user had
-     *   no MEMBER relation (no-op: no [:ADMIN] edge is created).
-     */
-    fun promoteMemberToAdmin(
-        userId: String,
-        entityType: EntityType,
-        entityId: String,
-    ): Boolean
-
-    /**
-     * Atomically demotes a [:ADMIN] relation to [:MEMBER].
-     *
-     * The [:STARRED] edge (if any) is a separate relationship and survives untouched.
-     *
-     * @return true if a [:ADMIN] edge was found and demoted; false if the user had
-     *   no ADMIN relation (no-op: no [:MEMBER] edge is created).
-     */
-    fun demoteAdminToMember(
-        userId: String,
-        entityType: EntityType,
-        entityId: String,
-    ): Boolean
 
     /**
      * Clears the permission cache for a specific user.
@@ -185,13 +161,25 @@ interface PermissionService {
     ): Map<String, PermissionRelation>
 
     /**
+     * Returns [userId]'s current direct [PermissionRelation] on every entity of [entityType] they hold one on
+     * (no transitive lookup, no super-admin bypass), so a role label comes from the relation itself and never
+     * from READ/WRITE sets. An entity the user holds no relation on is absent.
+     */
+    fun listRelationsForUser(
+        userId: String,
+        entityType: EntityType,
+    ): Map<String, PermissionRelation>
+
+    /**
      * Batch-apply share entries on an entity in a single Cypher round-trip per role group.
      * Each entry is a (userId, targetRole?) pair:
      * - targetRole = [PermissionRelation.ADMIN] → ensure user has ADMIN (promote from MEMBER,
      *   or create directly)
      * - targetRole = [PermissionRelation.MEMBER] → ensure user has MEMBER (demote from ADMIN,
      *   or create directly)
-     * - targetRole = null → revoke all relations (ADMIN and MEMBER)
+     * - targetRole = [PermissionRelation.MAINTAINER] → ensure user has MAINTAINER (namespaces only, refused with
+     *   [io.whozoss.agentos.exception.UnprocessableEntityException] on any other entity type before any write)
+     * - targetRole = null → revoke all relations (ADMIN, MAINTAINER and MEMBER)
      *
      * Non-existent User nodes are silently skipped — the Cypher MATCH filters them out.
      * Invalidates the permission cache after a successful write.

@@ -33,7 +33,7 @@ data class AuthorizedScope(
  * | namespaceId | userId   | layer            | required permission                       |
  * |-------------|----------|------------------|---------------------------------------------|
  * | null        | null     | platform         | search/effective: authenticated; create: Super Admin |
- * | non-null    | null     | namespace-shared | READ (search/effective) / WRITE (create) on the namespace |
+ * | non-null    | null     | namespace-shared | READ (search/effective) / MAINTAIN (create) on the namespace |
  * | null        | non-null | user-global      | authenticated (always the caller's own scope) |
  * | non-null    | non-null | user x namespace | READ on the namespace (the user owns the record) |
  *
@@ -152,7 +152,7 @@ class OverlayScopeAuthorizer(
                 }
             }
             resolvedNs != null -> {
-                val authzAction = if (resolvedUser != null) Action.READ else Action.WRITE
+                val authzAction = if (resolvedUser != null) Action.READ else Action.MAINTAIN
                 val granted =
                     permissionService.hasPermission(
                         userId = me.toString(),

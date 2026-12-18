@@ -74,17 +74,15 @@
                 }}</span>
               </button>
             }
-            @if (section.canConfigure) {
-              <button
-                type="button"
-                class="namespace-section__action"
-                [title]="'Configure ' + section.namespace.name"
-                [attr.aria-label]="'Configure ' + section.namespace.name"
-                (click)="emit({ kind: 'configure', namespaceId: section.namespace.id })"
-              >
-                <span class="material-icons" aria-hidden="true">settings</span>
-              </button>
-            }
+            <button
+              type="button"
+              class="namespace-section__action"
+              [title]="'Configure ' + section.namespace.name"
+              [attr.aria-label]="'Configure ' + section.namespace.name"
+              (click)="emit({ kind: 'configure', namespaceId: section.namespace.id })"
+            >
+              <span class="material-icons" aria-hidden="true">settings</span>
+            </button>
           </span>
 
           <!-- New case: on hover and keyboard focus (transparent, not removed, so Tab still reaches it). -->
@@ -277,16 +275,14 @@
         {{ sheet.namespace.favorite ? 'Remove from favorites' : 'Add to favorites' }}
       </button>
     }
-    @if (sheet.canConfigure) {
-      <button
-        type="button"
-        class="namespace-sections__sheet-item"
-        (click)="sheetAction({ kind: 'configure', namespaceId: sheet.namespace.id })"
-      >
-        <span class="material-icons" aria-hidden="true">settings</span>
-        Configure {{ sheet.namespace.name }}
-      </button>
-    }
+    <button
+      type="button"
+      class="namespace-sections__sheet-item"
+      (click)="sheetAction({ kind: 'configure', namespaceId: sheet.namespace.id })"
+    >
+      <span class="material-icons" aria-hidden="true">settings</span>
+      Configure {{ sheet.namespace.name }}
+    </button>
     <button
       type="button"
       class="namespace-sections__sheet-item"

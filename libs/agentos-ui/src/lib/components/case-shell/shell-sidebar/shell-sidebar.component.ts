@@ -200,8 +200,6 @@ export class ShellSidebarComponent {
   readonly namespaces = input.required<NamespaceListItem[]>()
   readonly showNsPicker = input.required<boolean>()
   readonly nsMenuOpen = input.required<boolean>()
-  /** Whether the current user may open the settings of the selected namespace. */
-  readonly canConfigureNamespace = input(false)
   /**
    * "All at once" mode: no namespace picker, every namespace is a section of the case list (a badge when compact).
    * Off: today's picker and single case list.

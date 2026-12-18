@@ -401,6 +401,23 @@ abstract class AbstractPromptPersistenceSpec : StringSpec() {
             result.first().name shouldBe "ns-member-prompt"
         }
 
+        "namespace-scoped prompt without agentConfigId IS returned when user is MAINTAINER of the namespace" {
+            val ns = namespaceRepo.save(namespace())
+            val alice = userRepo.save(user("alice@example.com"))
+            driver.session().use { session ->
+                session.run(
+                    "MATCH (u:User {id: \$uid}) MATCH (n:Namespace {id: \$nid}) MERGE (u)-[:MAINTAINER]->(n)",
+                    mapOf("uid" to alice.id.toString(), "nid" to ns.id.toString()),
+                )
+            }
+            promptRepo.save(prompt(ns.id, "ns-maintainer-prompt"))
+
+            val result = promptRepo.findEffective(ns.id, alice.id)
+
+            result shouldHaveSize 1
+            result.first().name shouldBe "ns-maintainer-prompt"
+        }
+
         "namespace-scoped prompt without agentConfigId IS returned when user is ADMIN of the namespace" {
             val ns = namespaceRepo.save(namespace())
             val alice = userRepo.save(user("alice@example.com"))
