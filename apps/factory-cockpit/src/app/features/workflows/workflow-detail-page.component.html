@@ -45,11 +45,17 @@
               (click)="deleteWorkflow()"
               [disabled]="deleting()"
               [attr.aria-label]="
-                'Delete workflow ' + (def.title || def.workflowType) + ' ' + def.workflowType + '@' + def.version
+                (hasRepoCopy() ? 'Archive registry copy ' : 'Delete workflow ') +
+                (def.title || def.workflowType) +
+                ' ' +
+                def.workflowType +
+                '@' +
+                def.version
               "
               data-delete-workflow
             >
-              <mat-icon>delete_outline</mat-icon>{{ deleting() ? 'Deleting…' : 'Delete workflow' }}
+              <mat-icon>delete_outline</mat-icon
+              >{{ deleting() ? 'Deleting…' : hasRepoCopy() ? 'Archive registry copy' : 'Delete workflow' }}
             </button>
           }
         </div>

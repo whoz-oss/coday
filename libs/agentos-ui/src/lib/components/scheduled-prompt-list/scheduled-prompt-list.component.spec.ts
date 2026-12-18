@@ -32,6 +32,7 @@ describe('ScheduledPromptListComponent', () => {
     planning: { startDate: '2026-12-02', endType: SchedulerEndType.NEVER },
     enabled: true,
     worktree: false,
+    targetUserIds: [],
     removed: false,
     nextRunAt: '2026-12-02T14:30:00Z',
     ...overrides,

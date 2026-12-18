@@ -197,6 +197,7 @@ class ScheduledPromptController(
             planning = resource.planning.toDomain(),
             enabled = resource.enabled,
             worktree = resource.worktree,
+            targetUserIds = resource.targetUserIds.distinct(),
             nextRunAt = java.time.Instant.EPOCH,
             externalMetadata = resource.externalMetadata,
             flowConfiguration = resource.flowConfiguration.orNull(),
@@ -331,6 +332,7 @@ class ScheduledPromptController(
             planning = resource.planning.toDomain(),
             enabled = resource.enabled,
             worktree = resource.worktree,
+            targetUserIds = resource.targetUserIds.distinct(),
             externalMetadata = resource.externalMetadata,
             flowConfiguration = resource.flowConfiguration.orNull(),
         )
@@ -391,6 +393,7 @@ internal fun toDto(entity: ScheduledPrompt, promptContent: String): ScheduledPro
         ),
         enabled = entity.enabled,
         worktree = entity.worktree,
+        targetUserIds = entity.targetUserIds,
         nextRunAt = entity.nextRunAt,
         lastRunAt = entity.lastRunAt,
         createdBy = entity.metadata.createdBy,

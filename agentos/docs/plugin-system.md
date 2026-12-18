@@ -139,8 +139,9 @@ parameters:
 
 Both tools take files only (directories are refused), every path must stay under `projectDirectory`, and
 `timeoutSeconds` (1 to 270) is mandatory. A report lists at most 200 violations, then says how many were left out
-(`... N more violation(s) not shown (X total)`), the counts of its header staying the real totals. A run that leaves violations is answered as a `KTLINT_FAILURE` whose text
-is the report; `KTLINT_ERROR` means the tool itself could not run (bad path, timeout, interruption). The `.editorconfig`
+(`... N more violation(s) not shown (X total)`), the counts of its header staying the real totals. A `ktlint_check` that finds violations and a `ktlint_format` that ran
+are both a success, whose report lists the violations found or left (they are an answer, not a failure of the tool; the files
+of a format are already rewritten); `KTLINT_ERROR` means the tool itself could not run (bad path, timeout, interruption). The `.editorconfig`
 of the target project applies. A missing,
 relative or nonexistent `projectDirectory` registers no tool and logs an error.
 

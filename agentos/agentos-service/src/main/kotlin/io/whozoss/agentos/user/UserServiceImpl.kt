@@ -59,6 +59,8 @@ class UserServiceImpl(
         limit: Int,
     ): List<User> = userRepository.search(query, limit)
 
+    override fun findActiveByEmail(email: String): List<User> = userRepository.findActiveByEmail(email)
+
     @Transactional(readOnly = true)
     override fun findPage(
         filters: UsersListFilters,

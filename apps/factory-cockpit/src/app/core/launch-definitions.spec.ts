@@ -3,10 +3,12 @@ import {
   INTEGER_PATTERN,
   LEGACY_TICKET_INPUT,
   TICKET_PATTERN,
+  blockedReasonLabel,
   compareSemver,
   declaredInputs,
   groupLaunchWorkflows,
   provenanceLabel,
+  sourceHashes,
 } from './launch-definitions'
 
 function definition(
@@ -81,6 +83,58 @@ describe('provenanceLabel', () => {
     expect(provenanceLabel(undefined)).toBe('Registry')
     expect(provenanceLabel(null)).toBe('Registry')
     expect(provenanceLabel([])).toBe('Registry')
+  })
+})
+
+describe('blockedReasonLabel', () => {
+  it('explains each known reason', () => {
+    expect(blockedReasonLabel('WORKFLOW_DEFINITION_CONFLICT')).toContain('different content')
+    expect(blockedReasonLabel('WORKFLOW_DEFINITION_CONFLICT')).toContain('new version')
+    expect(blockedReasonLabel('WORKFLOW_DEFINITION_VERSION_ARCHIVED')).toContain('registry copy')
+    expect(blockedReasonLabel('WORKFLOW_DEFINITION_VERSION_ARCHIVED')).toContain('archived')
+    expect(blockedReasonLabel('WORKFLOW_DEFINITION_VERSION_ARCHIVED')).toContain('new version')
+    expect(blockedReasonLabel('WORKFLOW_DEFINITION_DEPRECATED')).toBe('This version is archived.')
+    expect(blockedReasonLabel('WORKSTREAM_BOUNDARY_VIOLATION')).toBe('This workflow is not allowed in this workstream.')
+  })
+
+  it('stays generic without a code and quotes an unknown one', () => {
+    expect(blockedReasonLabel(undefined)).toBe('Not launchable.')
+    expect(blockedReasonLabel(null)).toBe('Not launchable.')
+    expect(blockedReasonLabel('SOMETHING_NEW')).toBe('Not launchable (SOMETHING_NEW).')
+  })
+})
+
+describe('sourceHashes', () => {
+  it('reads a registry row: its hash is the registry one, the file hash is repoDefinitionHash', () => {
+    expect(
+      sourceHashes(
+        definition('t', '1.0.0', {
+          sources: ['REGISTRY', 'REPO'],
+          definitionHash: 'r'.repeat(64),
+          repoDefinitionHash: 'f'.repeat(64),
+        })
+      )
+    ).toEqual({ registry: 'r'.repeat(64), repo: 'f'.repeat(64) })
+  })
+
+  it('reads a repository row: its hash is the file one, the registry hash is registryDefinitionHash', () => {
+    expect(
+      sourceHashes(
+        definition('t', '1.0.0', {
+          sources: ['REPO'],
+          definitionHash: 'f'.repeat(64),
+          registryDefinitionHash: 'r'.repeat(64),
+        })
+      )
+    ).toEqual({ registry: 'r'.repeat(64), repo: 'f'.repeat(64) })
+  })
+
+  it('keeps a missing hash null, and treats an absent source as the registry (older backend)', () => {
+    expect(sourceHashes(definition('t', '1.0.0', { sources: ['REPO'] }))).toEqual({
+      registry: null,
+      repo: 'a'.repeat(64),
+    })
+    expect(sourceHashes(definition('t', '1.0.0'))).toEqual({ registry: 'a'.repeat(64), repo: null })
   })
 })
 

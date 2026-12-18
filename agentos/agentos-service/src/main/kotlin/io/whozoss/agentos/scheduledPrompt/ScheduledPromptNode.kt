@@ -67,6 +67,8 @@ data class ScheduledPromptNode(
     val enabled: Boolean = true,
     /** Null on nodes written before the option existed: read as false. */
     val worktree: Boolean? = null,
+    /** Null on nodes written before the option existed: read as empty (all members). */
+    val targetUserIds: List<String>? = null,
     val nextRunAt: Instant,
     val lastRunAt: Instant? = null,
     val tripleKey: String,
@@ -110,6 +112,7 @@ data class ScheduledPromptNode(
             ),
             enabled = enabled,
             worktree = worktree ?: false,
+            targetUserIds = targetUserIds.orEmpty().map { UUID.fromString(it) },
             nextRunAt = nextRunAt,
             lastRunAt = lastRunAt,
             externalMetadata = externalMetadataJson?.let { MAPPER.readValue(it, EXTERNAL_METADATA_TYPE) },
@@ -144,6 +147,7 @@ data class ScheduledPromptNode(
                 maxOccurrenceCount = scheduledPrompt.planning.maxOccurrenceCount,
                 enabled = scheduledPrompt.enabled,
                 worktree = scheduledPrompt.worktree,
+                targetUserIds = scheduledPrompt.targetUserIds.map { it.toString() },
                 nextRunAt = scheduledPrompt.nextRunAt,
                 lastRunAt = scheduledPrompt.lastRunAt,
                 tripleKey = computeTripleKey(scheduledPrompt.namespaceId, scheduledPrompt.userId, scheduledPrompt.name),
