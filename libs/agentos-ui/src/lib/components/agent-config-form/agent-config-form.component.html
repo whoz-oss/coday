@@ -32,7 +32,9 @@
           [error]="
             nameControl.hasError('agentName') && (nameControl.dirty || nameControl.touched)
               ? 'Invalid name: use only letters (A-Z, a-z), digits (0-9), hyphen (-) and underscore (_).'
-              : null
+              : nameControl.hasError('agentNameReserved') && (nameControl.dirty || nameControl.touched)
+                ? 'Invalid name: \'all\' is reserved for mentioning every member of a case.'
+                : null
           "
         >
           <input

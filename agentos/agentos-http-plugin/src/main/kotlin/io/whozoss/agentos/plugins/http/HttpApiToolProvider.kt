@@ -108,7 +108,8 @@ class HttpApiToolProvider @JvmOverloads constructor(
             urlPolicy = services.urlPolicy,
             client = services.client,
         )
-        logger.info {
+        // DEBUG: one line per integration and per agent run (the total is logged by AgentServiceImpl).
+        logger.debug {
             "$INTEGRATION_TYPE integration '$configName': providing ${catalogue.operations.size} tool(s), " +
                 "auth=${if (provider == null) "none" else "resolved by the first call"}"
         }

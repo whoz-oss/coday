@@ -68,6 +68,19 @@ describe('ComposerStatusComponent', () => {
     expect(state.textContent).toContain('Recording · 00:03')
   })
 
+  it('renders a broadcast notice as a status with the campaign icon, next to the team hint', () => {
+    const fixture = render({
+      state: { kind: 'broadcast', text: '@all will notify a large number of people (12)' },
+      hint: { parts: [{ key: '@', label: 'agent or teammate' }] },
+    })
+    const state = el(fixture).querySelector('.composer-status__state--broadcast')!
+
+    expect(state.getAttribute('role')).toBe('status')
+    expect(state.querySelector('.composer-status__icon')!.textContent).toBe('campaign')
+    expect(state.textContent).toContain('@all will notify a large number of people (12)')
+    expect(el(fixture).querySelector('kbd')!.textContent).toBe('@')
+  })
+
   it('renders a warning, a hand and a guest state with their icon', () => {
     const iconOf = (status: ComposerStatus): string | null =>
       el(render(status)).querySelector('.composer-status__icon')!.textContent

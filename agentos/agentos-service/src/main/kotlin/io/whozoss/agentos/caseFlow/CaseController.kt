@@ -204,6 +204,7 @@ class CaseController(
                 runCostThreshold = resource.runCostThreshold,
                 reasoningEffort = resource.reasoningEffort,
                 modelName = resource.modelName?.trim()?.takeIf { it.isNotEmpty() },
+                delegation = resource.delegation ?: true,
                 parentCaseId = resource.parentCaseId,
             )
         val saved = caseService.create(domain, resource.worktree)
@@ -256,6 +257,7 @@ class CaseController(
                     // reasoningEffort is not changed here: an absent field must not erase the
                     // override, and null is a meaningful value. See setReasoningEffort.
                     // modelName is not changed here for the same reason. See setModel.
+                    // delegation is not changed here: it is set at creation only.
                     // summary and summaryMessageCount are not changed here either: they belong to
                     // CaseSummaryService, a client cannot overwrite them.
                     // invitedAgentNames is not changed here either: see PUT /api/cases/{caseId}/agents
@@ -559,6 +561,7 @@ internal fun toDto(entity: Case) =
         runCostThreshold = entity.runCostThreshold,
         reasoningEffort = entity.reasoningEffort,
         modelName = entity.modelName,
+        delegation = entity.delegation,
         summary = entity.summary,
         invitedAgentNames = entity.invitedAgentNames,
         created = entity.metadata.created,

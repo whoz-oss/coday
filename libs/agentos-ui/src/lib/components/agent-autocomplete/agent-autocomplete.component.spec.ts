@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { AgentConfig } from '@whoz-oss/agentos-api-client'
-import { MemberMention } from '../composer-autocomplete/member-mention'
+import { EveryoneMention, MemberMention } from '../composer-autocomplete/member-mention'
 import { AgentAutocompleteComponent } from './agent-autocomplete.component'
 
 const agent = (name: string, description?: string): AgentConfig => ({ id: name, name, description }) as AgentConfig
@@ -16,10 +16,15 @@ describe('AgentAutocompleteComponent', () => {
   let selected: AgentConfig[]
   let mentioned: MemberMention[]
 
-  function render(agents: AgentConfig[], members: MemberMention[] = []): HTMLElement {
+  function render(
+    agents: AgentConfig[],
+    members: MemberMention[] = [],
+    everyone: EveryoneMention | null = null
+  ): HTMLElement {
     fixture = TestBed.createComponent(AgentAutocompleteComponent)
     fixture.componentRef.setInput('agents', agents)
     fixture.componentRef.setInput('members', members)
+    fixture.componentRef.setInput('everyone', everyone)
     selected = []
     mentioned = []
     fixture.componentInstance.selected.subscribe((a) => selected.push(a))
@@ -143,6 +148,122 @@ describe('AgentAutocompleteComponent', () => {
 
       fixture.componentInstance.navigate('Enter')
       expect(selected.map((a) => a.name)).toEqual(['Bob'])
+    })
+  })
+
+  describe('with the @all row', () => {
+    const everyone = (n: number): EveryoneMention => ({
+      people: Array.from({ length: n }, (_, i) => ({
+        id: `u-${i}`,
+        label: `Person ${i + 1}`,
+        initials: `P${i + 1}`,
+        avatarUrl: null,
+      })),
+    })
+
+    it('is the first option of the People group, never under Agents', () => {
+      const host = render([agent('Archay')], [person('alice')], everyone(3))
+
+      const order = Array.from(host.querySelectorAll('li')).map((li) => li.textContent!.trim().split(/\s+/)[0])
+
+      expect(order).toEqual(['Agents', '@Archay', 'People', '@all', '@alice'])
+      expect(names(host)).toEqual(['@Archay', '@all', '@alice'])
+    })
+
+    it('describes who it notifies, with the avatar stack in the description cell', () => {
+      const host = render([], [person('alice')], everyone(6))
+      const row = options(host)[0]!
+
+      const description = row.querySelector('.agent-autocomplete__description')!
+      expect(description.textContent).toContain('All members (6)')
+      expect(description.querySelector('ds-avatar-stack')).not.toBeNull()
+      expect(row.children).toHaveLength(2)
+    })
+
+    it('is an option with aria-selected and an accessible name listing the people', () => {
+      const host = render([], [person('alice')], everyone(6))
+      const row = options(host)[0]!
+
+      expect(row.getAttribute('role')).toBe('option')
+      expect(row.getAttribute('aria-selected')).toBe('true')
+      expect(row.getAttribute('aria-label')).toBe(
+        'Mention all 6 members: Person 1, Person 2, Person 3, Person 4 and 2 others'
+      )
+    })
+
+    it('is grouped under People even when no person matches', () => {
+      const host = render([], [], everyone(3))
+
+      expect(headings(host).map((heading) => heading.textContent!.trim())).toEqual(['People'])
+      expect(names(host)).toEqual(['@all'])
+    })
+
+    it('walks the agents, then @all, then the people with the arrows', () => {
+      const host = render([agent('Archay')], [person('alice')], everyone(3))
+      const component = fixture.componentInstance
+      expect(active(host)).toEqual(['@Archay'])
+
+      component.navigate('ArrowDown')
+      fixture.detectChanges()
+      expect(active(host)).toEqual(['@all'])
+
+      component.navigate('ArrowDown')
+      fixture.detectChanges()
+      expect(active(host)).toEqual(['@alice'])
+
+      component.navigate('ArrowDown')
+      fixture.detectChanges()
+      expect(active(host)).toEqual(['@alice'])
+    })
+
+    it('emits memberSelected with the handle all on Enter', () => {
+      render([agent('Archay')], [person('alice')], everyone(3))
+      const component = fixture.componentInstance
+
+      component.navigate('ArrowDown')
+      component.navigate('Enter')
+
+      expect(mentioned.map((m) => m.handle)).toEqual(['all'])
+      expect(selected).toEqual([])
+    })
+
+    it('still emits the person on Enter once past the @all row', () => {
+      render([agent('Archay')], [person('alice')], everyone(3))
+      const component = fixture.componentInstance
+
+      component.navigate('ArrowDown')
+      component.navigate('ArrowDown')
+      component.navigate('Enter')
+
+      expect(mentioned.map((m) => m.handle)).toEqual(['alice'])
+    })
+
+    it('is the active option on Enter when it is alone', () => {
+      render([], [], everyone(3))
+
+      fixture.componentInstance.navigate('Enter')
+
+      expect(mentioned.map((m) => m.handle)).toEqual(['all'])
+    })
+
+    it('emits memberSelected with the handle all on a click', () => {
+      const host = render([], [person('alice')], everyone(3))
+
+      options(host)[0]!.click()
+
+      expect(mentioned.map((m) => m.handle)).toEqual(['all'])
+    })
+
+    it('follows the mouse with the same indices as the keyboard', () => {
+      const host = render([agent('Archay')], [person('alice')], everyone(3))
+
+      options(host)[2]!.dispatchEvent(new Event('mouseenter'))
+      fixture.detectChanges()
+      expect(active(host)).toEqual(['@alice'])
+
+      options(host)[1]!.dispatchEvent(new Event('mouseenter'))
+      fixture.detectChanges()
+      expect(active(host)).toEqual(['@all'])
     })
   })
 })

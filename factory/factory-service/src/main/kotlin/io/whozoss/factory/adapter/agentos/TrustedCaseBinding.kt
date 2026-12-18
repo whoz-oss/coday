@@ -56,6 +56,13 @@ data class TrustedCaseBinding(
      */
     val modelName: String? = null,
     /**
+     * Whether the agent of a case created by this binding may delegate to its sub-agents (AgentOS `delegation`). Sent
+     * on creation only: an existing case is never updated. `false` by default because Factory follows only the events
+     * of its own cases, so a delegated sub-case would be out of its sight unless the step author opts in
+     * (`responsibility.delegation`). The key is always sent explicitly, since the AgentOS default is `true`.
+     */
+    val delegation: Boolean = false,
+    /**
      * Tenant of the durable attempt. Required to read or write execution-bound metadata (observed model):
      * attempt and case ids derive from workflow/step ids only, so they are NOT unique across tenants.
      * `null` (legacy entry points) disables that metadata rather than guessing a tenant.

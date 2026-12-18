@@ -99,7 +99,7 @@ object WorkflowProjectionValidator {
                     return invalid(WorkflowErrorCodes.INVALID_PROJECTION, "$base.responsibility")
                 }
                 val responsibilityRecord = responsibility.entries.associate { it.key.toString() to it.value }
-                if (responsibilityRecord.keys.any { it !in setOf("kind", "name", "model") } ||
+                if (responsibilityRecord.keys.any { it !in setOf("kind", "name", "model", "delegation") } ||
                     ResponsibilityKind.fromWire(responsibilityRecord["kind"] as? String) == null
                 ) {
                     return invalid(WorkflowErrorCodes.INVALID_PROJECTION, "$base.responsibility")
@@ -112,6 +112,19 @@ object WorkflowProjectionValidator {
                     }
                     if (!ModelIdentifier.isValid(responsibilityModel)) {
                         return invalid(WorkflowErrorCodes.INVALID_PROJECTION, "$base.responsibility.model")
+                    }
+                }
+                // Optional delegation opt-in: agent steps only, a boolean. `false` is accepted and dropped from the
+                // normalized form (only `true` is kept), like the definition.
+                val responsibilityDelegation = responsibilityRecord["delegation"]
+                if (responsibilityDelegation != null) {
+                    if (responsibilityDelegation !is Boolean) {
+                        return invalid(WorkflowErrorCodes.INVALID_PROJECTION, "$base.responsibility.delegation")
+                    }
+                    if (responsibilityDelegation &&
+                        ResponsibilityKind.fromWire(responsibilityRecord["kind"] as? String) != ResponsibilityKind.AGENT
+                    ) {
+                        return invalid(WorkflowErrorCodes.INVALID_PROJECTION, "$base.responsibility")
                     }
                 }
                 val responsibilityName = responsibilityRecord["name"]
@@ -160,6 +173,7 @@ object WorkflowProjectionValidator {
                     "kind" to (responsibilityRecord["kind"] as String),
                     "name" to responsibilityRecord["name"],
                     "model" to responsibilityRecord["model"],
+                    "delegation" to (responsibilityRecord["delegation"] as? Boolean)?.takeIf { it },
                 ).filterValues { it != null }
             }
             // Optional multi-lane timeline attributes: explicit `lane` wins,

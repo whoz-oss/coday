@@ -164,13 +164,13 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
         .catch(next)
     })
   }
+  // No line per proxied request: AgentOS and the Factory log the requests that matter themselves, and the UI polls
+  // (workspaces, case streams) made this the largest log of the stack. An upstream cut mid-response is still logged
+  // (proxy-abort.ts).
   app.use(
     '/api/agentos',
     createAgentOsProxy(agentosTarget, {
-      onProxyReq: (proxyReq, req) => {
-        debugLog('AGENTOS', `[PROXY] ${req.method} ${req.url}`)
-        forwardIdentity(proxyReq, req)
-      },
+      onProxyReq: (proxyReq, req) => forwardIdentity(proxyReq, req),
     })
   )
   // Factory exposes its API with the /api/factory prefix already, so the complete request path is
@@ -180,10 +180,7 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
   if (!factoryDisabled) {
     app.use(
       createFactoryProxy(factoryTarget, {
-        onProxyReq: (proxyReq, req) => {
-          debugLog('FACTORY', `[PROXY] ${req.method} ${req.url}`)
-          forwardIdentity(proxyReq, req)
-        },
+        onProxyReq: (proxyReq, req) => forwardIdentity(proxyReq, req),
       })
     )
   }
@@ -263,7 +260,6 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
         return
       }
       const requested = req.path === '/factory' || req.path.startsWith('/factory/') ? factoryIndexPath : indexPath
-      debugLog('ROUTER', `Serving index.html for client route: ${req.path}`)
       // Read and send the file manually to avoid Express sendFile issues in bundled code
       fs.readFile(requested, 'utf8', (err, data) => {
         if (err) {

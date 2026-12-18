@@ -987,7 +987,7 @@ class CaseServiceImpl(
                     ) != null
                 when {
                     stillAvailable -> {
-                        logger.info { "Re-using last selected agent: $lastSelectedName" }
+                        logger.debug { "Re-using last selected agent: $lastSelectedName" }
                         listOf(agentSelectedEvent(lastSelectedName, namespaceId, caseId))
                     }
 
@@ -1129,7 +1129,8 @@ class CaseServiceImpl(
         val agentResolutionStartedAtNanos = if (logger.isDebugEnabled) System.nanoTime() else 0L
         val agent =
             try {
-                agentService.findAgentByName(agentName, context, this)
+                // A case without delegation passes no sub-case manager: its agents get no delegation tool.
+                agentService.findAgentByName(agentName, context, this.takeIf { storedCase?.delegation ?: true })
             } catch (e: AdvancedExecutionNotSupportedException) {
                 // A configuration error the user can act on: show it in the case, not only in the logs.
                 // Rethrown so the turn fails exactly like any other resolution failure (case in ERROR,

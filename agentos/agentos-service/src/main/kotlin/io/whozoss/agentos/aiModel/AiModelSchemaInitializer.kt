@@ -35,7 +35,7 @@ class AiModelSchemaInitializer(
             .query(
                 "CREATE INDEX ai_model_provider_id IF NOT EXISTS FOR (m:AiModel) ON (m.aiProviderId)",
             ).run()
-        logger.info { "[AiModelSchema] index 'ai_model_provider_id' ensured" }
+        logger.debug { "[AiModelSchema] index 'ai_model_provider_id' ensured" }
     }
 
     private fun ensureNamespaceIdIndex() {
@@ -43,7 +43,7 @@ class AiModelSchemaInitializer(
             .query(
                 "CREATE INDEX ai_model_namespace_id IF NOT EXISTS FOR (m:AiModel) ON (m.namespaceId)",
             ).run()
-        logger.info { "[AiModelSchema] index 'ai_model_namespace_id' ensured" }
+        logger.debug { "[AiModelSchema] index 'ai_model_namespace_id' ensured" }
     }
 
     companion object : KLogging()
