@@ -47,7 +47,9 @@ Encode the agreed flow using the same canonical JSON as the Cockpit composer; sh
 
 Each block requires unique `id`, nonblank `name` (at most 256 characters), a `responsibility` object with `kind` (`agent`, `human` or `code`) and `name`, and `dependsOn: []` or predecessor IDs. The responsibility name is nonblank and at most 256 characters; for an agent it must be the actual enabled agent name in the intended namespace. Never invent a catalog. Use separate blocks for separate agents. All references must exist, be unique and form an acyclic graph. Preserve existing human/code responsibilities and plugin routing unless explicitly asked to change them.
 
-Agent steps run without delegation: Factory creates every step case with AgentOS `delegation: false`, because it follows the events of the step case only. An agent that has `subAgents` keeps its tools but gets no delegation tool and is told so. Write each mission so that the agent of the step can do it with its own tools, and put work that needs another agent in its own step instead of expecting a sub-agent to do it.
+Agent steps run without delegation by default: Factory creates the step case with AgentOS `delegation: false`, because it follows the events of the step case only. An agent that has `subAgents` keeps its tools but gets no delegation tool and is told so. Write each mission so that the agent of the step can do it with its own tools, and put work that needs another agent in its own step instead of expecting a sub-agent to do it.
+
+`responsibility.delegation: true` (agent steps only, **beta**) lets the agent of that step delegate to its `subAgents`. Use it only when the user asks for it, for example to test delegation in a workflow, and say what it implies: Factory does not follow the sub-cases, only the result the agent reports, and a delegation that stays longer than the inactivity budget of the step without any event in the step case can make Factory stop the step. Omit the key otherwise; `false` is the same as absent.
 
 New agent blocks must have all three contract fields together:
 

@@ -204,6 +204,9 @@
           @if (step.responsibility?.model) {
             · model: {{ step.responsibility?.model }}
           }
+          @if (step.responsibility?.delegation === true) {
+            · delegation (beta)
+          }
         </p>
         <p>Inputs from dependencies: {{ step.dependsOn?.join(', ') || 'None (entry step)' }}</p>
         @if (step.decision; as decision) {
@@ -301,6 +304,18 @@
               <p class="sf-muted" id="model-help">
                 Leave empty to use the agent's own model. The name must exist in AgentOS for the execution namespace,
                 otherwise the step fails when it starts.
+              </p>
+              <mat-checkbox
+                [checked]="step.responsibility?.delegation === true"
+                (change)="state.setDelegation($event.checked)"
+                aria-describedby="delegation-help"
+                data-block-delegation
+                >Allow delegation (beta)</mat-checkbox
+              >
+              <p class="sf-muted" id="delegation-help">
+                Off by default: the agent works without its sub-agents. When on, it may hand work to them in sub-cases.
+                Beta: Factory follows only the step case, not the sub-cases. A delegation that runs longer than the
+                inactivity budget of the step without any event in the step case can make Factory stop the step.
               </p>
             } @else if (step.responsibility?.kind === 'human') {
               <label
