@@ -3,7 +3,9 @@ package io.whozoss.agentos.permissions
 import io.whozoss.agentos.caseFlow.CaseNodeNeo4jRepository
 import io.whozoss.agentos.namespace.NamespaceNodeNeo4jRepository
 import mu.KLogging
+import org.springframework.dao.TransientDataAccessException
 import java.time.ZonedDateTime
+import kotlin.random.Random
 
 /**
  * Neo4j implementation of [FavoriteRepository].
@@ -20,7 +22,10 @@ class Neo4jFavoriteRepository(
     private val caseNodeNeo4jRepository: CaseNodeNeo4jRepository,
     private val namespaceNodeNeo4jRepository: NamespaceNodeNeo4jRepository,
 ) : FavoriteRepository {
-    companion object : KLogging()
+    companion object : KLogging() {
+        private const val MAX_TRANSIENT_ATTEMPTS = 5
+        private const val RETRY_BACKOFF_MS = 20L
+    }
 
     override fun setFavorite(
         userId: String,
@@ -48,13 +53,6 @@ class Neo4jFavoriteRepository(
                     }
                 }
 
-                EntityType.NAMESPACE -> {
-                    when (favorite) {
-                        true -> namespaceNodeNeo4jRepository.mergeFavorite(userId = userId, namespaceId = entityId) > 0
-                        false -> namespaceNodeNeo4jRepository.clearFavorite(userId = userId, namespaceId = entityId) > 0
-                    }
-                }
-
                 else -> {
                     logger.warn { "setFavorite not supported for entityType=$entityType" }
                     false
@@ -64,6 +62,70 @@ class Neo4jFavoriteRepository(
             logger.error(e) { "Error setting favorite=$favorite for user=$userId on $entityType:$entityId" }
             throw e
         }
+
+    override fun replaceFavorite(
+        userId: String,
+        entityType: EntityType,
+        entityId: String,
+    ): Boolean =
+        try {
+            when (entityType) {
+                EntityType.NAMESPACE ->
+                    retryTransient { namespaceNodeNeo4jRepository.replaceFavorite(userId, entityId) } > 0
+
+                else -> {
+                    logger.warn { "replaceFavorite not supported for entityType=$entityType" }
+                    false
+                }
+            }
+        } catch (e: Exception) {
+            logger.error(e) { "Error replacing favorite for user=$userId on $entityType:$entityId" }
+            throw e
+        }
+
+    override fun replaceFavoriteIfUnchanged(
+        userId: String,
+        entityType: EntityType,
+        entityId: String,
+        expectedIds: Set<String>,
+    ): Boolean =
+        try {
+            when (entityType) {
+                EntityType.NAMESPACE ->
+                    retryTransient {
+                        namespaceNodeNeo4jRepository.replaceFavoriteIfUnchanged(userId, entityId, expectedIds.toList())
+                    } > 0
+
+                else -> {
+                    logger.warn { "replaceFavoriteIfUnchanged not supported for entityType=$entityType" }
+                    false
+                }
+            }
+        } catch (e: Exception) {
+            logger.error(e) { "Error replacing favorite if unchanged for user=$userId on $entityType:$entityId" }
+            throw e
+        }
+
+    /**
+     * Runs one of the two favorite writes, retrying it when Neo4j aborts the transaction with a transient error.
+     * These writes take a lock, and Neo4j may abort a transaction waiting on one (deadlock, lock timeout) with an
+     * error the client is expected to retry; an SDN `@Query` outside a managed `executeWrite` never retries by
+     * itself. Both writes are safe to replay (idempotent replace; the compare-and-set re-reads under the lock), and
+     * each attempt must be its own transaction: no `@Transactional` on the callers.
+     */
+    private fun <T> retryTransient(write: () -> T): T {
+        var attempt = 1
+        while (true) {
+            try {
+                return write()
+            } catch (e: TransientDataAccessException) {
+                if (attempt >= MAX_TRANSIENT_ATTEMPTS) throw e
+                logger.debug(e) { "Transient Neo4j error on a favorite write, attempt $attempt, retrying" }
+                Thread.sleep(RETRY_BACKOFF_MS * attempt + Random.nextLong(RETRY_BACKOFF_MS))
+                attempt++
+            }
+        }
+    }
 
     override fun listDirectRelations(
         userId: String,

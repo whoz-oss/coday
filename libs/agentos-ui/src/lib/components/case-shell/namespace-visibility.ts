@@ -3,6 +3,9 @@ import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
 /** Above this number of namespaces, the lists collapse to personal + starred + open, with a "Show N more" toggle. */
 export const NAMESPACE_VISIBILITY_THRESHOLD = 5
 
+/** Tooltip and accessible label of every namespace star: the star marks the one favorite, the landing namespace. */
+export const FAVORITE_NAMESPACE_LABEL = 'Default namespace when accessing Coday'
+
 /** Alphabetical order, insensitive to case and accents, with numbers in numeric order ("ns 2" before "ns 10"). */
 export const compareNamespaceNames = (a: Pick<NamespaceListItem, 'name'>, b: Pick<NamespaceListItem, 'name'>): number =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })

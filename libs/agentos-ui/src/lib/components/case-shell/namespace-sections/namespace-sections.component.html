@@ -53,27 +53,19 @@
 
           <!-- Star and settings: on hover and keyboard focus, in place of the count. -->
           <span class="namespace-section__actions">
-            @if (!section.namespace.personal) {
-              <button
-                type="button"
-                class="namespace-section__action"
-                [class.namespace-section__action--on]="section.namespace.favorite"
-                [attr.aria-pressed]="section.namespace.favorite"
-                [title]="section.namespace.favorite ? 'Remove from favorites' : 'Add to favorites'"
-                [attr.aria-label]="(section.namespace.favorite ? 'Unstar ' : 'Star ') + section.namespace.name"
-                (click)="
-                  emit({
-                    kind: 'star-namespace',
-                    namespaceId: section.namespace.id,
-                    starred: !section.namespace.favorite,
-                  })
-                "
-              >
-                <span class="material-icons" aria-hidden="true">{{
-                  section.namespace.favorite ? 'star' : 'star_border'
-                }}</span>
-              </button>
-            }
+            <button
+              type="button"
+              class="namespace-section__action"
+              [class.namespace-section__action--on]="section.namespace.favorite"
+              [attr.aria-pressed]="section.namespace.favorite"
+              [title]="starLabel"
+              [attr.aria-label]="starLabel"
+              (click)="onStar(section.namespace)"
+            >
+              <span class="material-icons" aria-hidden="true">{{
+                section.namespace.favorite ? 'star' : 'star_border'
+              }}</span>
+            </button>
             @if (section.canConfigure) {
               <button
                 type="button"
@@ -261,22 +253,15 @@
       <span class="material-icons" aria-hidden="true">add</span>
       New case in {{ sheet.namespace.name }}
     </button>
-    @if (!sheet.namespace.personal) {
-      <button
-        type="button"
-        class="namespace-sections__sheet-item"
-        (click)="
-          sheetAction({
-            kind: 'star-namespace',
-            namespaceId: sheet.namespace.id,
-            starred: !sheet.namespace.favorite,
-          })
-        "
-      >
-        <span class="material-icons" aria-hidden="true">{{ sheet.namespace.favorite ? 'star' : 'star_border' }}</span>
-        {{ sheet.namespace.favorite ? 'Remove from favorites' : 'Add to favorites' }}
-      </button>
-    }
+    <button
+      type="button"
+      class="namespace-sections__sheet-item"
+      [attr.aria-pressed]="sheet.namespace.favorite"
+      (click)="onStar(sheet.namespace, true)"
+    >
+      <span class="material-icons" aria-hidden="true">{{ sheet.namespace.favorite ? 'star' : 'star_border' }}</span>
+      {{ starLabel }}
+    </button>
     @if (sheet.canConfigure) {
       <button
         type="button"

@@ -621,5 +621,42 @@ class Neo4jPersistenceConfiguration {
             }
         }
 
+    /**
+     * One-time migration: a user now has exactly one favorite namespace, so every namespace favorite stored under
+     * the previous "several stars" rule is cleared. Case favorites (`WATCHES` to a `Case`) are not touched.
+     *
+     * The favorite is then resolved and persisted lazily by `NamespaceController.listAll`: from the user's next
+     * load it is the first namespace of their list (personal first, then by name).
+     *
+     * Idempotency is guaranteed by a `(:CompletedMigration {id: 'singleNamespaceFavorite20261217'})` flag node, with
+     * the same pattern as [initCaseReadAt]: a favorite set after the first run survives later restarts.
+     */
+    @Bean
+    fun resetNamespaceFavorites(neo4jClient: Neo4jClient): CommandLineRunner =
+        CommandLineRunner {
+            val result =
+                neo4jClient
+                    .query(
+                        """
+                        MERGE (flag:CompletedMigration {id: 'singleNamespaceFavorite20261217'})
+                        ON CREATE SET flag.isNew = true
+                        WITH flag
+                        WHERE flag.isNew = true
+                        REMOVE flag.isNew
+                        WITH count(flag) AS guard
+                        OPTIONAL MATCH (:User)-[w:WATCHES]->(:Namespace)
+                        WHERE guard > 0 AND w.favorite = true
+                        SET w.favorite = false
+                        RETURN count(w) AS reset
+                        """.trimIndent(),
+                    ).fetch()
+                    .one()
+            val count = result.map { it["reset"] as Long }.orElse(0L) ?: 0L
+            when {
+                count > 0L -> logger.info { "[Migration] Reset $count namespace favorite(s): one is now resolved per user" }
+                else -> logger.debug { "[Migration] singleNamespaceFavorite20261217 nothing to reset" }
+            }
+        }
+
     companion object : KLogging()
 }

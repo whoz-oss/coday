@@ -41,13 +41,26 @@ describe('backTarget', () => {
     expect(service.backTarget()).toEqual({ id: 'b', name: 'Beta' })
   })
 
-  it('falls back to the first namespace, like the cases view, when none was visited', () => {
+  it('falls back to the first namespace, like the cases view, when none was visited and none is the favorite', () => {
     const { service, listAllNamespace } = setup()
 
     service.loadBackTarget()
 
     expect(listAllNamespace).toHaveBeenCalledTimes(1)
     expect(service.backTarget()).toEqual({ id: 'a', name: 'Alpha' })
+  })
+
+  it('falls back to the favorite namespace when none was visited', () => {
+    const { service } = setup({
+      list: of([
+        { id: 'a', name: 'Alpha', favorite: false },
+        { id: 'b', name: 'Beta', favorite: true },
+      ]),
+    })
+
+    service.loadBackTarget()
+
+    expect(service.backTarget()).toEqual({ id: 'b', name: 'Beta' })
   })
 
   it('prefers the active namespace over the default one', () => {

@@ -24,14 +24,16 @@ interface NamespaceApi : EntityCrudApi<NamespaceDto> {
     fun listAll(): List<NamespaceListItem>
 
     /**
-     * PUT /api/namespaces/{id}/star — star the namespace for the caller only. Idempotent.
-     * The caller needs READ on the namespace; an unknown or removed namespace is a 404.
+     * PUT /api/namespaces/{id}/star — make the namespace the caller's favorite (the default namespace when accessing
+     * Coday), replacing the previous one. Idempotent. The caller needs READ on the namespace (403 otherwise); an
+     * authorized but unknown or removed namespace is a 404.
      */
     fun starNamespace(id: UUID)
 
     /**
-     * DELETE /api/namespaces/{id}/star — remove the namespace from the caller's starred ones. Idempotent.
-     * The caller needs READ on the namespace; an unknown or removed namespace is a 404.
+     * DELETE /api/namespaces/{id}/star — no longer supported: a user always has exactly one favorite namespace,
+     * which can be replaced but not cleared. Always answers 409 (403 without READ) and writes nothing. Kept so the
+     * published contract does not change.
      */
     fun unstarNamespace(id: UUID)
 

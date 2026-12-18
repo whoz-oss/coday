@@ -596,13 +596,24 @@ export class SetupStateService {
   }
 
   /**
-   * Where the loading page hands over: always the personal namespace of the user. The id is known to a server that ran
-   * the apply since it started; otherwise it is looked up in AgentOS (personal namespaces are keyed `user:<externalId>`).
-   * Only when that fails does the app pick the user's first namespace by itself.
+   * Where the loading page hands over: the favorite namespace of the user, the one Coday opens on. When the list cannot
+   * be read or none is flagged (an older server), the personal namespace: its id is known to a server that ran the
+   * apply since it started, otherwise it is looked up in AgentOS (personal namespaces are keyed `user:<externalId>`).
+   * Only when that fails does the app pick a namespace by itself.
    */
   async loadingTarget(): Promise<LandingTarget> {
-    const ns = this.namespaceId() ?? (await this.personalNamespaceId())
+    const ns = (await this.favoriteNamespaceId()) ?? this.namespaceId() ?? (await this.personalNamespaceId())
     return { path: '/home', queryParams: ns ? { ns } : {} }
+  }
+
+  private async favoriteNamespaceId(): Promise<string | null> {
+    try {
+      const list = await firstValueFrom(this.namespaces.listAllNamespace())
+      return list.find((namespace) => namespace.favorite === true)?.id ?? null
+    } catch (err) {
+      console.warn('Could not look up the favorite namespace', err)
+      return null
+    }
   }
 
   private async personalNamespaceId(): Promise<string | null> {

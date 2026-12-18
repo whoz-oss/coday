@@ -14,7 +14,7 @@ import {
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router } from '@angular/router'
 import { AdminCaseListing, Case, NamespaceControllerService, NamespaceListItem } from '@whoz-oss/agentos-api-client'
-import { catchError, debounceTime, filter, map, merge, of, pairwise, skip } from 'rxjs'
+import { catchError, debounceTime, filter, finalize, map, merge, of, pairwise, skip } from 'rxjs'
 import { CaseChatComponent } from '../case-chat/case-chat.component'
 import { CaseHomeComponent } from '../case-home/case-home.component'
 import { ContinueCaseDialogComponent } from '../continue-case-dialog/continue-case-dialog.component'
@@ -305,7 +305,7 @@ export class CaseShellComponent {
 
   /**
    * The namespaces of the "All at once" sidebar, decided by the one visibility rule (see [visibleNamespaces]): every
-   * namespace up to the threshold or once expanded, else the pinned ones (personal, starred, open). A search adds the
+   * namespace up to the threshold or once expanded, else the pinned ones (favorite, personal, open). A search adds the
    * hidden namespaces whose name contains it, and only by name: the sections then match their case titles, but the
    * lists of the others are not loaded, so a search never reaches hundreds of namespaces while collapsed.
    */
@@ -336,7 +336,8 @@ export class CaseShellComponent {
   }
 
   /**
-   * The sections in display order, without their cases: personal, starred, then the others, a divider between groups.
+   * The sections in display order, without their cases: the favorite, then the personal namespace, then the others, a
+   * divider between groups.
    * Kept apart from [sections] so that the loading of a list does not recompute what decides which lists to hold.
    */
   private readonly sectionPlan = computed(() => {
@@ -474,7 +475,8 @@ export class CaseShellComponent {
       .subscribe((width) => localStorage.setItem('agentos.sidebar.width', String(width)))
 
     // Sync selectedNamespace whenever namespaces load or the ?ns param changes.
-    // When no ?ns is present, auto-select the personal namespace (else the first one by name) and update the URL.
+    // When no ?ns is present, auto-select the favorite namespace (else the personal one, else the first by name) and
+    // update the URL.
     // A link that names a case only (`?case=<uuid>`, what a case reference opens) is given the namespace of that case
     // instead, and keeps its case when it cannot be resolved (the chat then shows its usual unavailable state).
     effect(() => {
@@ -501,7 +503,12 @@ export class CaseShellComponent {
       }
       if (!nsList.length) return
       this.shellContext.rememberNamespaceNames(nsList)
-      const defaultNamespace = nsList.find((ns) => ns.personal) ?? [...nsList].sort(compareNamespaceNames)[0]
+      // The favorite is the namespace the user lands on. A server that does not flag one yet (rolling deploy) leaves the
+      // former rule: personal, else first by name. A known `?ns` is never replaced by it.
+      const defaultNamespace =
+        nsList.find((ns) => ns.favorite) ??
+        nsList.find((ns) => ns.personal) ??
+        [...nsList].sort(compareNamespaceNames)[0]
 
       if (nsId) {
         const found = nsList.find((ns) => ns.id === nsId)
@@ -643,24 +650,39 @@ export class CaseShellComponent {
     void this.router.navigate(['/agentos', nsId, 'edit'])
   }
 
+  /** Id of the namespace whose favorite save is in flight; star clicks are ignored meanwhile. */
+  private readonly favoriteSavePending = signal<string | null>(null)
+
   /**
-   * Star or unstar a namespace for the current user. The list is patched at once and put back if the server refuses,
-   * so the star never lags behind the click.
+   * Make a namespace the favorite (the star is radio-style: it replaces the previous favorite and cannot be cleared).
+   * The list is patched at once and put back if the server refuses, so the star never lags behind the click. Clicking the
+   * current favorite does nothing, and one save runs at a time.
    */
   protected onNamespaceStarToggled(event: { id: string; starred: boolean }): void {
-    const patch = (favorite: boolean): void =>
-      this.namespaces.update((list) => list.map((ns) => (ns.id === event.id ? { ...ns, favorite } : ns)))
-    patch(event.starred)
-    const request = event.starred
-      ? this.namespaceController.starNamespace(event.id)
-      : this.namespaceController.unstarNamespace(event.id)
-    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      error: (err) => {
-        patch(!event.starred)
-        console.error(`[CaseShell] Failed to update star for namespace ${event.id}:`, err)
-        alert('Could not update the favorite namespace. Please try again.')
-      },
-    })
+    if (this.favoriteSavePending()) return
+    const confirmed = this.namespaces().find((ns) => ns.favorite)?.id ?? null
+    if (confirmed === event.id) return
+    // Items whose flag does not change keep their object: the selected namespace identity relies on it (see the effect
+    // that follows the `?ns` parameter).
+    const markFavorite = (id: string | null): void =>
+      this.namespaces.update((list) =>
+        list.map((ns) => (!!ns.favorite === (ns.id === id) ? ns : { ...ns, favorite: ns.id === id }))
+      )
+    this.favoriteSavePending.set(event.id)
+    markFavorite(event.id)
+    this.namespaceController
+      .starNamespace(event.id)
+      .pipe(
+        finalize(() => this.favoriteSavePending.set(null)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe({
+        error: (err) => {
+          markFavorite(confirmed)
+          console.error(`[CaseShell] Failed to set namespace ${event.id} as favorite:`, err)
+          alert('Could not change the default namespace. Please try again.')
+        },
+      })
   }
 
   protected toggleNsMenu(event?: Event): void {

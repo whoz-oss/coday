@@ -17,12 +17,13 @@ import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
 import { recencyWindowStart } from '../../case-drawer/case-visibility'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { namespaceInitials } from './namespace-order'
+import { FAVORITE_NAMESPACE_LABEL } from '../namespace-visibility'
 import { searchQueryOf, sectionMatches } from './namespace-sections'
 
 /** What the sections component draws for one namespace. Built by the shell, which owns the data. */
 export interface NamespaceSectionView {
   namespace: NamespaceListItem
-  /** A divider is drawn above: this section opens a new group (personal / starred / others). */
+  /** A divider is drawn above: this section opens a new group (favorite / personal / others). */
   separatorBefore: boolean
   expanded: boolean
   /** The namespace of the URL (`?ns`): marked, and always expanded. */
@@ -99,6 +100,7 @@ export class NamespaceSectionsComponent {
 
   protected readonly listModeOptions: ReadonlyArray<SegmentedOption<CaseListMode>> = LIST_MODE_OPTIONS
   protected readonly listModeHint = LIST_MODE_HINT
+  protected readonly starLabel = FAVORITE_NAMESPACE_LABEL
 
   /**
    * The search the sections apply: the text of the sidebar once it is long enough (see [searchQueryOf]). Under it, no
@@ -178,6 +180,16 @@ export class NamespaceSectionsComponent {
 
   protected emit(action: NamespaceSectionAction): void {
     this.action.emit(action)
+  }
+
+  /**
+   * The star of a namespace: asks to make it the favorite. The favorite itself is already it, so nothing is emitted for
+   * it. From the mobile sheet (`fromSheet`), the sheet closes either way, like any of its actions.
+   */
+  protected onStar(namespace: NamespaceListItem, fromSheet = false): void {
+    if (fromSheet) this.closeSheet()
+    if (namespace.favorite) return
+    this.emit({ kind: 'star-namespace', namespaceId: namespace.id, starred: true })
   }
 
   // ── Mobile bottom sheet ──────────────────────────────────────

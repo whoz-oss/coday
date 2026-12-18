@@ -226,24 +226,33 @@ describe('NamespaceSectionsComponent', () => {
       expect(actions).toEqual([{ kind: 'create', namespaceId: 'a' }])
     })
 
-    it.each([
-      { favorite: false, label: 'Star Alpha', starred: true },
-      { favorite: true, label: 'Unstar Alpha', starred: false },
-    ])('asks to star or unstar the namespace ($label)', ({ favorite, label, starred }) => {
-      const el = render([view(ns('a', 'Alpha', { favorite }))])
+    it('asks to make a namespace the favorite from its star, labelled with the default namespace text', () => {
+      const el = render([view(ns('a', 'Alpha', { favorite: false }))])
 
-      const star = button(el, label)!
-      expect(star.getAttribute('aria-pressed')).toBe(String(favorite))
+      const star = button(el, 'Default namespace when accessing Coday')!
+      expect(star.getAttribute('aria-pressed')).toBe('false')
+      expect(star.getAttribute('title')).toBe('Default namespace when accessing Coday')
       star.click()
 
-      expect(actions).toEqual([{ kind: 'star-namespace', namespaceId: 'a', starred }])
+      expect(actions).toEqual([{ kind: 'star-namespace', namespaceId: 'a', starred: true }])
     })
 
-    it('offers no star on the personal namespace', () => {
+    it('emits nothing from the star of the favorite namespace, which stays pressed', () => {
+      const el = render([view(ns('a', 'Alpha', { favorite: true }))])
+
+      const star = button(el, 'Default namespace when accessing Coday')!
+      expect(star.getAttribute('aria-pressed')).toBe('true')
+      star.click()
+
+      expect(actions).toEqual([])
+    })
+
+    it('offers the star on the personal namespace too', () => {
       const el = render([view(ns('me', 'Me', { personal: true }))])
 
-      expect(button(el, 'Star Me')).toBeNull()
-      expect(button(el, 'Unstar Me')).toBeNull()
+      button(el, 'Default namespace when accessing Coday')!.click()
+
+      expect(actions).toEqual([{ kind: 'star-namespace', namespaceId: 'me', starred: true }])
     })
 
     it('offers the settings only where the caller may configure the namespace', () => {
@@ -648,7 +657,7 @@ describe('NamespaceSectionsComponent', () => {
     it('has no star, no settings and no desktop name/chevron buttons in the header', () => {
       const el = renderMobile([view(ns('a', 'Alpha'), { canConfigure: true })])
 
-      expect(button(el, 'Star Alpha')).toBeNull()
+      expect(button(el, 'Default namespace when accessing Coday')).toBeNull()
       expect(button(el, 'Configure Alpha')).toBeNull()
       expect(el.querySelector('.namespace-section__actions')).toBeNull()
       expect(el.querySelector('.namespace-section__toggle')).toBeNull()
@@ -675,59 +684,70 @@ describe('NamespaceSectionsComponent', () => {
       expect(sheet(el)).toBeNull()
     })
 
-    it('offers New case, favorite and Collapse, in that order, for an ordinary namespace', () => {
+    it('offers New case, the default namespace star and Collapse, in that order, for an ordinary namespace', () => {
       const el = renderMobile([view(ns('a', 'Alpha'), { expanded: true, cases: [] })])
 
       open(el)
 
-      expect(sheetItems(el)).toEqual(['add New case in Alpha', 'star_border Add to favorites', 'unfold_less Collapse'])
+      expect(sheetItems(el)).toEqual([
+        'add New case in Alpha',
+        'star_border Default namespace when accessing Coday',
+        'unfold_less Collapse',
+      ])
     })
 
-    it('offers Configure only where the caller may, between favorite and Collapse', () => {
+    it('offers Configure only where the caller may, between the star and Collapse', () => {
       const el = renderMobile([view(ns('a', 'Alpha'), { canConfigure: true })])
 
       open(el)
 
       expect(sheetItems(el)).toEqual([
         'add New case in Alpha',
-        'star_border Add to favorites',
+        'star_border Default namespace when accessing Coday',
         'settings Configure Alpha',
         'unfold_more Expand',
       ])
     })
 
-    it('offers no favorite for the personal namespace', () => {
+    it('offers the star for the personal namespace too', () => {
       const el = renderMobile([view(ns('me', 'Me', { personal: true }))])
 
       open(el)
+      sheetItem(el, 'Default namespace when accessing Coday').click()
 
-      expect(sheetItems(el).some((item) => item.includes('favorites'))).toBe(false)
+      expect(actions).toEqual([{ kind: 'star-namespace', namespaceId: 'me', starred: true }])
     })
 
-    it('reads the favorite label from the namespace, and unstars a starred one', () => {
+    it('shows the favorite as pressed, and emits nothing from it but closes the sheet', () => {
       const el = renderMobile([view(ns('a', 'Alpha', { favorite: true }))])
 
       open(el)
-      expect(sheetItems(el)[1]).toBe('star Remove from favorites')
-      sheetItem(el, 'Remove from favorites').click()
+      expect(sheetItems(el)[1]).toBe('star Default namespace when accessing Coday')
+      expect(sheetItem(el, 'Default namespace').getAttribute('aria-pressed')).toBe('true')
+      sheetItem(el, 'Default namespace').click()
+      fixture.detectChanges()
 
-      expect(actions).toEqual([{ kind: 'star-namespace', namespaceId: 'a', starred: false }])
+      expect(actions).toEqual([])
+      expect(sheet(el)).toBeNull()
     })
 
     it('follows a new favorite state while the sheet is open', () => {
       const el = renderMobile([view(ns('a', 'Alpha'))])
       open(el)
-      expect(sheetItems(el)[1]).toBe('star_border Add to favorites')
+      expect(sheetItems(el)[1]).toBe('star_border Default namespace when accessing Coday')
 
       fixture.componentRef.setInput('sections', [view(ns('a', 'Alpha', { favorite: true }))])
       fixture.detectChanges()
 
-      expect(sheetItems(el)[1]).toBe('star Remove from favorites')
+      expect(sheetItems(el)[1]).toBe('star Default namespace when accessing Coday')
     })
 
     it.each([
       { label: 'New case in Alpha', action: { kind: 'create', namespaceId: 'a' } },
-      { label: 'Add to favorites', action: { kind: 'star-namespace', namespaceId: 'a', starred: true } },
+      {
+        label: 'Default namespace when accessing Coday',
+        action: { kind: 'star-namespace', namespaceId: 'a', starred: true },
+      },
       { label: 'Configure Alpha', action: { kind: 'configure', namespaceId: 'a' } },
       { label: 'Expand', action: { kind: 'toggle', namespaceId: 'a' } },
     ])('emits the action of "$label" and closes the sheet', ({ label, action }) => {

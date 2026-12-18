@@ -12,7 +12,7 @@ const ns = (id: string, name: string, extra: Partial<NamespaceListItem> = {}): N
 
 const ids = (groups: NamespaceListItem[][]): string[][] => groups.map((group) => group.map((item) => item.id))
 
-/** Six namespaces, one over the threshold: Me (personal), Alpha (starred), then Bravo..Echo. */
+/** Six namespaces, one over the threshold: Me (personal), Alpha (favorite), then Bravo..Echo. */
 const six = (): NamespaceListItem[] => [
   ns('e', 'Echo'),
   ns('me', 'Me', { personal: true }),
@@ -24,7 +24,7 @@ const six = (): NamespaceListItem[] => [
 
 describe('buildNamespaceMenu', () => {
   describe('up to the threshold', () => {
-    it('groups every namespace: personal, starred, then the others, alphabetically', () => {
+    it('groups every namespace: favorite, personal, then the others, alphabetically', () => {
       const menu = buildNamespaceMenu(
         [
           ns('c', 'Charlie'),
@@ -37,7 +37,7 @@ describe('buildNamespaceMenu', () => {
         false
       )
 
-      expect(ids(menu.groups)).toEqual([['me'], ['s'], ['a', 'c']])
+      expect(ids(menu.groups)).toEqual([['s'], ['me'], ['a', 'c']])
       expect(menu.hidden).toEqual([])
       expect(menu.collapsible).toBe(false)
       expect(menu.filtering).toBe(false)
@@ -87,10 +87,10 @@ describe('buildNamespaceMenu', () => {
   })
 
   describe('above the threshold', () => {
-    it('collapsed: shows the personal, starred and open namespaces, and counts the others as hidden', () => {
+    it('collapsed: shows the favorite, personal and open namespaces, and counts the others as hidden', () => {
       const menu = buildNamespaceMenu(six(), '', 'c', false)
 
-      expect(ids(menu.groups)).toEqual([['me'], ['a'], ['c']])
+      expect(ids(menu.groups)).toEqual([['a'], ['me'], ['c']])
       expect(menu.hidden.map((item) => item.id).sort()).toEqual(['b', 'd', 'e'])
       expect(menu.collapsible).toBe(true)
       expect(menu.filtering).toBe(false)
@@ -99,7 +99,7 @@ describe('buildNamespaceMenu', () => {
     it('expanded: shows every namespace, hides none, stays collapsible', () => {
       const menu = buildNamespaceMenu(six(), '', null, true)
 
-      expect(ids(menu.groups)).toEqual([['me'], ['a'], ['b', 'c', 'd', 'e']])
+      expect(ids(menu.groups)).toEqual([['a'], ['me'], ['b', 'c', 'd', 'e']])
       expect(menu.hidden).toEqual([])
       expect(menu.collapsible).toBe(true)
     })
@@ -140,8 +140,19 @@ describe('buildNamespaceMenu', () => {
       const menu = buildNamespaceMenu(all, '   ', null, false)
 
       expect(menu.filtering).toBe(false)
-      expect(ids(menu.groups)).toEqual([['me'], ['a']])
+      expect(ids(menu.groups)).toEqual([['a'], ['me']])
       expect(menu.hidden).toHaveLength(4)
+    })
+
+    it('keeps the favorite first under a filter it matches', () => {
+      const menu = buildNamespaceMenu(
+        [ns('a', 'Alpha'), ns('b', 'Bravo'), ns('z', 'Brasserie', { favorite: true })],
+        'bra',
+        null,
+        false
+      )
+
+      expect(ids(menu.groups)).toEqual([['z'], ['b']])
     })
 
     it('keeps the personal namespace first when it matches', () => {
