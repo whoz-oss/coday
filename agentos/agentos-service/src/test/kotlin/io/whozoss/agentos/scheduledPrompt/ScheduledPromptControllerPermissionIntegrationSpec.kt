@@ -201,6 +201,87 @@ class ScheduledPromptControllerPermissionIntegrationSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // POST /run-test — Namespace WRITE, like /generate
+        // -------------------------------------------------------------------------
+
+        "POST run-test returns 403 for namespace MEMBER (READ only, WRITE required)" {
+            permissionService.grantPermission(
+                alice.id.toString(),
+                EntityType.NAMESPACE,
+                namespace.id.toString(),
+                PermissionRelation.MEMBER,
+            )
+
+            mockMvc.perform(
+                post("/api/scheduled-prompts/run-test")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(testRunPayload(namespace.id, agentConfig.id, """{"search": {"tool": "SearchItems"}, "act": {"agentName": "Reporter"}}""")),
+            ).andExpect(status().isForbidden)
+        }
+
+        "POST run-test returns 403 for user with no namespace permission" {
+            mockMvc.perform(
+                post("/api/scheduled-prompts/run-test")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(testRunPayload(namespace.id, agentConfig.id, """{"search": {"tool": "SearchItems"}, "act": {"agentName": "Reporter"}}""")),
+            ).andExpect(status().isForbidden)
+        }
+
+        "POST run-test returns 400 when the flowConfiguration is not a JSON object" {
+            permissionService.grantPermission(
+                alice.id.toString(),
+                EntityType.NAMESPACE,
+                namespace.id.toString(),
+                PermissionRelation.ADMIN,
+            )
+
+            mockMvc.perform(
+                post("/api/scheduled-prompts/run-test")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(testRunPayload(namespace.id, agentConfig.id, "[1, 2]")),
+            ).andExpect(status().isBadRequest)
+        }
+
+        "POST run-test returns 400 when maxCases is out of range" {
+            permissionService.grantPermission(
+                alice.id.toString(),
+                EntityType.NAMESPACE,
+                namespace.id.toString(),
+                PermissionRelation.ADMIN,
+            )
+
+            listOf(0, 11).forEach { maxCases ->
+                mockMvc.perform(
+                    post("/api/scheduled-prompts/run-test")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                            testRunPayload(
+                                namespace.id,
+                                agentConfig.id,
+                                """{"search": {"tool": "SearchItems"}, "act": {"agentName": "Reporter"}}""",
+                                maxCases = maxCases,
+                            ),
+                        ),
+                ).andExpect(status().isBadRequest)
+            }
+        }
+
+        "POST run-test returns 422 for an agent that is not a LOOP agent, and creates no case" {
+            permissionService.grantPermission(
+                alice.id.toString(),
+                EntityType.NAMESPACE,
+                namespace.id.toString(),
+                PermissionRelation.ADMIN,
+            )
+
+            mockMvc.perform(
+                post("/api/scheduled-prompts/run-test")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(testRunPayload(namespace.id, agentConfig.id, """{"search": {"tool": "SearchItems"}, "act": {"agentName": "Reporter"}}""")),
+            ).andExpect(status().isUnprocessableEntity)
+        }
+
+        // -------------------------------------------------------------------------
         // PUT (update) — @PreAuthorize("hasPermission(#id, 'ScheduledPrompt', 'WRITE')")
         //
         // This is the key regression guard: without SCHEDULED_PROMPT in
@@ -501,6 +582,12 @@ class ScheduledPromptControllerPermissionIntegrationSpec : StringSpec() {
     // -------------------------------------------------------------------------
     // Payload builders
     // -------------------------------------------------------------------------
+
+    private fun testRunPayload(namespaceId: UUID, agentConfigId: UUID, flowConfigurationJson: String, maxCases: Int? = null): String =
+        """
+        {"namespaceId": "$namespaceId", "agentConfigId": "$agentConfigId", "promptContent": "Review this item.",
+         "name": "Weekly report", ${maxCases?.let { "\"maxCases\": $it, " } ?: ""}"flowConfiguration": $flowConfigurationJson}
+        """.trimIndent()
 
     private fun createPayload(namespaceId: UUID, agentConfigId: UUID, name: String = "sp-${UUID.randomUUID()}"): String =
         """

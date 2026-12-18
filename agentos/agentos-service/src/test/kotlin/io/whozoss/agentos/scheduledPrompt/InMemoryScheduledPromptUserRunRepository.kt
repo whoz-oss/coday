@@ -57,6 +57,9 @@ class InMemoryScheduledPromptUserRunRepository(
         return created
     }
 
+    override fun findTargetUserIds(agentConfigId: UUID, namespaceId: UUID): List<UUID> =
+        targetUserIdsProvider(agentConfigId, namespaceId).toList()
+
     override fun claimBatch(leaseDuration: Duration, limit: Int): List<ScheduledPromptUserRun> {
         val now = Instant.now()
         val claimable = store.values

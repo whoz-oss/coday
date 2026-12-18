@@ -54,6 +54,13 @@ interface ScheduledPromptUserRunRepository {
     fun materialize(runId: UUID, agentConfigId: UUID, namespaceId: UUID): Int
 
     /**
+     * Read-only twin of [materialize]: the ids of the users [agentConfigId] is deployed to in [namespaceId], resolved
+     * by the same rules (same non-removed, enabled agent; same two deployment paths; same exclusion of super-admins),
+     * without creating anything. Empty when the agent is disabled, removed or deployed to nobody.
+     */
+    fun findTargetUserIds(agentConfigId: UUID, namespaceId: UUID): List<UUID>
+
+    /**
      * Claim up to [limit] available UserRuns for execution.
      *
      * Selects the oldest PENDING entries, OR RUNNING entries whose [leaseUntil] has expired

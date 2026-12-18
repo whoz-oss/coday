@@ -17,9 +17,11 @@ import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.workflow.AgentLoopPayload
+import io.whozoss.agentos.workflow.InvalidLoopPayloadException
 import io.whozoss.agentos.workflow.LoopRunContext
 import io.whozoss.agentos.workflow.LoopRunOutcome
 import io.whozoss.agentos.workflow.LoopWorkflowRunnerService
+import io.whozoss.agentos.workflow.parseLoopPayload
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import mu.KLogging
@@ -82,6 +84,9 @@ class AgentLoop(
     internal val triggerUserExternalId: String? get() = triggerUser?.externalId
 
     internal fun findTool(name: String): StandardTool<*>? = resolvedTools.singleOrNull { it.name == name }
+
+    /** The tools this agent resolved for its user, among which a loop run looks up its search and start tools. */
+    internal val tools: Collection<StandardTool<*>> get() = resolvedTools
 
     override fun run(
         events: List<CaseEvent>,
@@ -208,26 +213,10 @@ class AgentLoop(
                         "No flowConfiguration in the context of the triggering message and no loopConfig on this agent.",
                     )
             }
-        return try {
-            val payload = objectMapper.treeToValue(node, AgentLoopPayload::class.java)
-            if (payload.search.tool.isBlank()) throw InvalidLoopPayloadException("The $source has a blank 'search.tool' field.")
-            if (payload.act.agentName.isBlank()) throw InvalidLoopPayloadException("The $source has a blank 'act.agentName' field.")
-            logger.info { "[AgentLoop] '$name': payload resolved from $source (tool=${payload.search.tool})" }
-            payload
-        } catch (e: InvalidLoopPayloadException) {
-            throw e
-        } catch (e: Exception) {
-            throw InvalidLoopPayloadException(
-                "The $source could not be parsed as a valid AgentLoopPayload: ${e.message}",
-                e,
-            )
+        return parseLoopPayload(objectMapper, node, source).also {
+            logger.info { "[AgentLoop] '$name': payload resolved from $source (tool=${it.search.tool})" }
         }
     }
-
-    private class InvalidLoopPayloadException(
-        message: String,
-        cause: Exception? = null,
-    ) : IllegalArgumentException(message, cause)
 
     companion object : KLogging() {
         /**

@@ -5,6 +5,37 @@ import org.springframework.data.neo4j.repository.query.Query
 import java.time.Instant
 
 /**
+ * The part of the Cypher that resolves the deployment targets of an agent: the distinct ids (`userId`) of the
+ * non-removed users the agent is deployed to, for the parameters `$agentConfigId` and `$namespaceId`.
+ *
+ * It is shared by [ScheduledPromptUserRunNodeNeo4jRepository.materialize] (which creates one UserRun per user) and
+ * [ScheduledPromptUserRunNodeNeo4jRepository.findDeployedUserIds] (which only reads them), so that both always
+ * agree on who an agent is deployed to.
+ */
+private const val DEPLOYED_TARGET_USERS_CYPHER: String =
+    $$"""
+    MATCH (a:AgentConfig {id: $agentConfigId})
+      WHERE NOT COALESCE(a.removed, false) AND a.enabled = true
+    MATCH (ns:Namespace {id: $namespaceId})
+      WHERE NOT COALESCE(ns.removed, false)
+    CALL {
+        WITH a, ns
+        MATCH (a)-[:DEPLOYED_TO]->(g:UserGroup)-[:BELONGS_TO]->(ns)
+          WHERE NOT COALESCE(g.removed, false)
+        MATCH (u:User)-[:MEMBER|ADMIN]->(g)
+          WHERE NOT COALESCE(u.removed, false)
+        RETURN u.id AS userId
+        UNION
+        WITH a, ns
+        MATCH (a)-[:DEPLOYED_TO]->(ns)
+        MATCH (u:User)-[:MEMBER|ADMIN]->(ns)
+          WHERE NOT COALESCE(u.removed, false)
+        RETURN u.id AS userId
+    }
+    WITH DISTINCT userId
+    """
+
+/**
  * Spring Data Neo4j repository for [ScheduledPromptUserRunNode].
  */
 interface ScheduledPromptUserRunNodeNeo4jRepository : Neo4jRepository<ScheduledPromptUserRunNode, String> {
@@ -27,44 +58,34 @@ interface ScheduledPromptUserRunNodeNeo4jRepository : Neo4jRepository<ScheduledP
      * Both paths are resolved via a `CALL { UNION }` subquery that traverses the graph
      * starting from the agent — no full User scan. `UNION` deduplicates users found via
      * both paths. Then MERGEs a PENDING [ScheduledPromptUserRunNode] for each distinct eligible user.
+     * The resolution itself is [DEPLOYED_TARGET_USERS_CYPHER], shared with [findDeployedUserIds].
      *
      * Safe to replay on crash — MERGE is idempotent on the composite UNIQUE `(runId, userId)` constraint.
      *
      * Returns the number of UserRuns created (0 when all already existed or no users found).
      */
     @Query(
-        $$"""
-        MATCH (a:AgentConfig {id: $agentConfigId})
-          WHERE NOT COALESCE(a.removed, false) AND a.enabled = true
-        MATCH (ns:Namespace {id: $namespaceId})
-          WHERE NOT COALESCE(ns.removed, false)
-        CALL {
-            WITH a, ns
-            MATCH (a)-[:DEPLOYED_TO]->(g:UserGroup)-[:BELONGS_TO]->(ns)
-              WHERE NOT COALESCE(g.removed, false)
-            MATCH (u:User)-[:MEMBER|ADMIN]->(g)
-              WHERE NOT COALESCE(u.removed, false)
-            RETURN u.id AS userId
-            UNION
-            WITH a, ns
-            MATCH (a)-[:DEPLOYED_TO]->(ns)
-            MATCH (u:User)-[:MEMBER|ADMIN]->(ns)
-              WHERE NOT COALESCE(u.removed, false)
-            RETURN u.id AS userId
-        }
-        WITH DISTINCT userId
-        MERGE (ur:ScheduledPromptUserRun {runId: $runId, userId: userId})
-        ON CREATE SET
-            ur.id       = randomUUID(),
-            ur.status   = 'PENDING',
-            ur.version  = 0,
-            ur.created  = datetime(),
-            ur.modified = datetime(),
-            ur.removed  = null
-        RETURN count(ur)
-        """,
+        DEPLOYED_TARGET_USERS_CYPHER +
+            $$"""
+            MERGE (ur:ScheduledPromptUserRun {runId: $runId, userId: userId})
+            ON CREATE SET
+                ur.id       = randomUUID(),
+                ur.status   = 'PENDING',
+                ur.version  = 0,
+                ur.created  = datetime(),
+                ur.modified = datetime(),
+                ur.removed  = null
+            RETURN count(ur)
+            """,
     )
     fun materialize(runId: String, agentConfigId: String, namespaceId: String): Int
+
+    /**
+     * Read-only twin of [materialize]: the ids of the users [agentConfigId] is deployed to in [namespaceId], by the
+     * same resolution ([DEPLOYED_TARGET_USERS_CYPHER]), without writing anything.
+     */
+    @Query(DEPLOYED_TARGET_USERS_CYPHER + "RETURN userId ORDER BY userId")
+    fun findDeployedUserIds(agentConfigId: String, namespaceId: String): List<String>
 
     /**
      * Read-only query returning up to [limit] claimable UserRuns, ordered oldest-first.

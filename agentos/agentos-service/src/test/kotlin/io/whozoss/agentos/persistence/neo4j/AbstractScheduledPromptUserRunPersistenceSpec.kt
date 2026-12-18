@@ -254,6 +254,62 @@ abstract class AbstractScheduledPromptUserRunPersistenceSpec : StringSpec() {
         }
 
         // -------------------------------------------------------------------------
+        // findTargetUserIds — the read-only twin of materialize: same users, nothing written
+        // -------------------------------------------------------------------------
+
+        "findTargetUserIds returns the users materialize creates for, across both deployment paths, without writing" {
+            val runId = UUID.randomUUID()
+            val ns = namespaceRepo.save(namespace())
+            val agent = agentConfigRepo.save(agentConfig(ns.id))
+            val group = userGroupRepo.save(userGroup(ns.id))
+            val inGroup = userRepo.save(user("user-a@example.com"))
+            val inBoth = userRepo.save(user("user-b@example.com"))
+            val inNamespace = userRepo.save(user("user-c@example.com"))
+            val outside = userRepo.save(user("user-d@example.com"))
+            userGroupRepo.addAgents(group.id, listOf(agent.id))
+            userGroupRepo.addUsers(group.id, listOf("user-a@example.com", "user-b@example.com"))
+            driver.session().use { session ->
+                session.run(
+                    "MATCH (a:AgentConfig {id: \$agentId}) MATCH (ns:Namespace {id: \$nsId}) MERGE (a)-[:DEPLOYED_TO]->(ns)",
+                    mapOf("agentId" to agent.id.toString(), "nsId" to ns.id.toString()),
+                )
+                listOf(inBoth, inNamespace).forEach { member ->
+                    session.run(
+                        "MATCH (u:User {id: \$userId}) MATCH (ns:Namespace {id: \$nsId}) MERGE (u)-[:MEMBER]->(ns)",
+                        mapOf("userId" to member.id.toString(), "nsId" to ns.id.toString()),
+                    )
+                }
+            }
+
+            val found = userRunRepo.findTargetUserIds(agent.id, ns.id)
+            userRunRepo.findByRunId(runId).shouldBeEmpty() // reading wrote nothing
+            val created = userRunRepo.materialize(runId, agent.id, ns.id)
+
+            found.toSet() shouldBe setOf(inGroup.id, inBoth.id, inNamespace.id)
+            found.size shouldBe 3 // deduplicated
+            found.contains(outside.id) shouldBe false
+            found.size shouldBe created
+            userRunRepo.findByRunId(runId).map { it.userId }.toSet() shouldBe found.toSet()
+        }
+
+        "findTargetUserIds is empty where materialize creates nothing: disabled, soft-deleted or undeployed agent" {
+            val ns = namespaceRepo.save(namespace())
+            val disabled = agentConfigRepo.save(agentConfig(ns.id, "disabled-agent").copy(enabled = false))
+            val removed = agentConfigRepo.save(agentConfig(ns.id, "removed-agent"))
+            val undeployed = agentConfigRepo.save(agentConfig(ns.id, "undeployed-agent"))
+            val group = userGroupRepo.save(userGroup(ns.id))
+            userRepo.save(user("user-a@example.com"))
+            userGroupRepo.addAgents(group.id, listOf(disabled.id, removed.id))
+            userGroupRepo.addUsers(group.id, listOf("user-a@example.com"))
+            agentConfigRepo.delete(removed.id)
+
+            listOf(disabled, removed, undeployed).forEach { agent ->
+                userRunRepo.findTargetUserIds(agent.id, ns.id).shouldBeEmpty()
+                userRunRepo.materialize(UUID.randomUUID(), agent.id, ns.id) shouldBe 0
+            }
+        }
+
+        // -------------------------------------------------------------------------
         // materialize — Namespace deployment path
         // -------------------------------------------------------------------------
 

@@ -3,6 +3,7 @@ package io.whozoss.agentos.workflow
 import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
 
 /**
  * SEARCH configuration: which tool to call and what parameters to pass.
@@ -59,3 +60,34 @@ data class AgentLoopAct(
     @JsonAlias("promptTemplate")
     val prompt: String,
 )
+
+/** A loop payload that is missing or invalid. */
+internal class InvalidLoopPayloadException(
+    message: String,
+    cause: Exception? = null,
+) : IllegalArgumentException(message, cause)
+
+/**
+ * Parses [node] as an [AgentLoopPayload], the one rule for every loop run (real or test): a blank `search.tool` or
+ * `act.agentName` is invalid. [source] says where the payload comes from, for the error message.
+ *
+ * @throws InvalidLoopPayloadException when [node] is not a valid payload.
+ */
+internal fun parseLoopPayload(
+    objectMapper: ObjectMapper,
+    node: JsonNode,
+    source: String,
+): AgentLoopPayload =
+    try {
+        val payload = objectMapper.treeToValue(node, AgentLoopPayload::class.java)
+        if (payload.search.tool.isBlank()) throw InvalidLoopPayloadException("The $source has a blank 'search.tool' field.")
+        if (payload.act.agentName.isBlank()) throw InvalidLoopPayloadException("The $source has a blank 'act.agentName' field.")
+        payload
+    } catch (e: InvalidLoopPayloadException) {
+        throw e
+    } catch (e: Exception) {
+        throw InvalidLoopPayloadException(
+            "The $source could not be parsed as a valid AgentLoopPayload: ${e.message}",
+            e,
+        )
+    }

@@ -3126,6 +3126,30 @@ paths:
         description
       tags:
       - scheduled-prompt-controller
+  /api/scheduled-prompts/run-test:
+    post:
+      description: "Runs the search of the loop, then starts REAL cases for the first\
+        \ entities, up to maxCases (5 when absent, 10 at most), one at a time and\
+        \ directly (not through the loop tool queue). The result is one case, which\
+        \ the caller can open, listing the started cases. No scheduled prompt is created\
+        \ or changed. Requires WRITE on the namespace."
+      operationId: runTestScheduledPrompt
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduledPromptTestRunRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledPromptTestRunResult"
+          description: OK
+      summary: Run a scheduled prompt that drives a LOOP agent on a small sample
+      tags:
+      - scheduled-prompt-controller
   /api/scheduled-prompts/search:
     post:
       operationId: searchScheduledPrompt
@@ -6387,6 +6411,65 @@ components:
         withRemoved:
           type: boolean
           default: false
+    ScheduledPromptTestRunRequest:
+      type: object
+      properties:
+        agentConfigId:
+          type: string
+          format: uuid
+        flowConfiguration:
+          $ref: "#/components/schemas/JsonNode"
+          description: "Flow configuration of the scheduled prompt, a JSON object:\
+            \ `{ search: { tool, params }, act: { agentName } }`."
+        maxCases:
+          type:
+          - integer
+          - "null"
+          format: int32
+          description: "Maximum number of cases the test run starts (1 to 10, 5 when\
+            \ absent)."
+          maximum: 10
+          minimum: 1
+        name:
+          type:
+          - string
+          - "null"
+          description: "Name of the scheduled prompt, shown in the title of the case."
+          maxLength: 200
+          minLength: 0
+        namespaceExternalId:
+          type:
+          - string
+          - "null"
+        namespaceId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        promptContent:
+          type: string
+          maxLength: 4000
+          minLength: 0
+      required:
+      - agentConfigId
+      - flowConfiguration
+      - promptContent
+    ScheduledPromptTestRunResult:
+      type: object
+      properties:
+        caseId:
+          type: string
+          format: uuid
+        completed:
+          type: boolean
+        warnings:
+          type: array
+          items:
+            type: string
+      required:
+      - caseId
+      - completed
+      - warnings
     Skill:
       type: object
       properties:
