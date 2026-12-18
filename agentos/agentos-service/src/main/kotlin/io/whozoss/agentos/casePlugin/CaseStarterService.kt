@@ -126,7 +126,7 @@ class CaseStarterService(
 
         val sessionContext = resolveSessionContext(targetUser = targetUser, request = request)
 
-        val case = createCase(request = request, callerCase = callerCase, callerCase.projectId)
+        val case = createCase(request = request, callerCase = callerCase)
         startConversation(
             case = case,
             targetUser = targetUser,
@@ -293,7 +293,7 @@ class CaseStarterService(
                 title = (request.title?.takeIf { it.isNotBlank() } ?: request.prompt).take(MAX_TITLE_LENGTH),
                 originCaseId = request.callerCaseId,
                 scheduledPromptId = callerCase.scheduledPromptId,
-                projectId = projectId,
+                projectId = callerCase.projectId,
             ),
         )
 
