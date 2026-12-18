@@ -96,6 +96,20 @@ class RunCostControllerIntegrationSpec : StringSpec() {
             }
         }
 
+        "a reader cannot adjust the threshold, an editor can, and a non positive value is refused" {
+            adjust(case.id, 10.0, 12.0).andExpect(status().isForbidden)
+            cases.findById(case.id)!!.runCostThreshold shouldBe 10.0
+
+            permissions.grantPermission(reader.id.toString(), EntityType.CASE, case.id.toString(), PermissionRelation.ADMIN)
+            adjust(case.id, 10.0, 12.0)
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.runCostThreshold").value(12.0))
+            cases.findById(case.id)!!.runCostThreshold shouldBe 12.0
+            adjust(case.id, 12.0, 0.0).andExpect(status().isBadRequest)
+            adjust(case.id, 10.0, 13.0).andExpect(status().isConflict)
+            cases.findById(case.id)!!.runCostThreshold shouldBe 12.0
+        }
+
         "an editor confirms once and the doubled threshold survives a fresh read" {
             permissions.grantPermission(reader.id.toString(), EntityType.CASE, case.id.toString(), PermissionRelation.ADMIN)
             val usage = UsageAccumulator()
@@ -339,6 +353,13 @@ class RunCostControllerIntegrationSpec : StringSpec() {
         }
         return child
     }
+
+    private fun adjust(caseId: UUID, expected: Double, threshold: Double) =
+        mvc.perform(
+            post("/api/cases/$caseId/run-cost/threshold")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"expectedThreshold":$expected,"threshold":$threshold}"""),
+        )
 
     private fun confirm(caseId: UUID, threshold: Double = 10.0) =
         mvc.perform(

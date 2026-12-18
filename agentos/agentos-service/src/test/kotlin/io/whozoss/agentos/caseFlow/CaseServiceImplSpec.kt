@@ -5070,6 +5070,7 @@ class CaseServiceImplSpec :
                 finished.llmUsage.shouldBeNull()
                 finished.contextTokens.shouldBeNull()
                 finished.contextWindow.shouldBeNull()
+                finished.costWindow.shouldBeNull()
                 service.isCostPaused(case.id) shouldBe false
                 service.interruptCase(case.id)
             } finally {

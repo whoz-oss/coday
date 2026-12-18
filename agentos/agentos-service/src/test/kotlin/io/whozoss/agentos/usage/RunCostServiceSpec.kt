@@ -15,6 +15,7 @@ import io.whozoss.agentos.chat.UsageAccumulator
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.sdk.api.usageRecord.CostBreakdownDto
+import io.whozoss.agentos.sdk.api.usageRecord.CostWindowDto
 import io.whozoss.agentos.sdk.usage.LlmUsage
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
@@ -432,6 +433,132 @@ class RunCostServiceSpec :
             } finally {
                 service.stop(root.id)
                 registration.finish {}
+            }
+        }
+
+        "raising the threshold during a session updates the case and the session and the next call is not gated" {
+            val (service, case, saved) = fixture()
+            val usage = UsageAccumulator()
+            val registration = service.register(case.id, usage)
+            try {
+                usage.record(LlmUsage(totalTokens = 1, estimatedCostUsd = 9.0))
+
+                service.adjustThreshold(case.id, 10.0, 11.0).runCostThreshold shouldBe 11.0
+
+                saved.getValue(case.id).runCostThreshold shouldBe 11.0
+                usage.record(LlmUsage(totalTokens = 1, estimatedCostUsd = 1.5))
+                usage.beforeCall().isDone shouldBe true
+            } finally {
+                registration.finish {}
+            }
+        }
+
+        "raising the threshold above the spent cost releases the pending confirmation" {
+            val (service, case, _) = fixture()
+            val usage = UsageAccumulator()
+            val registration = service.register(case.id, usage)
+            try {
+                usage.record(LlmUsage(totalTokens = 1, estimatedCostUsd = 10.5))
+                val pending = usage.beforeCall()
+                pending.isDone shouldBe false
+
+                val state = service.adjustThreshold(case.id, 10.0, 11.0)
+
+                pending.isDone shouldBe true
+                pending.isCompletedExceptionally shouldBe false
+                state.paused shouldBe false
+            } finally {
+                registration.finish {}
+            }
+        }
+
+        "a threshold still at or below the spent cost is refused and the case stays paused" {
+            val (service, case, saved) = fixture()
+            val usage = UsageAccumulator()
+            val registration = service.register(case.id, usage)
+            try {
+                usage.record(LlmUsage(totalTokens = 1, estimatedCostUsd = 12.0))
+                val pending = usage.beforeCall()
+
+                listOf(12.0, 11.0).forEach { value ->
+                    shouldThrow<ResponseStatusException> { service.adjustThreshold(case.id, 10.0, value) }
+                        .statusCode shouldBe HttpStatus.BAD_REQUEST
+                }
+
+                pending.isDone shouldBe false
+                service.state(case.id).paused shouldBe true
+                saved.getValue(case.id).runCostThreshold shouldBe 10.0
+            } finally {
+                service.stop(case.id)
+                registration.finish {}
+            }
+        }
+
+        "a non positive or non finite threshold is refused" {
+            val (service, case, saved) = fixture()
+
+            listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY).forEach { value ->
+                shouldThrow<ResponseStatusException> { service.adjustThreshold(case.id, 10.0, value) }
+                    .statusCode shouldBe HttpStatus.BAD_REQUEST
+            }
+            saved.getValue(case.id).runCostThreshold shouldBe 10.0
+        }
+
+        "an adjustment from a stale threshold is a conflict" {
+            val (service, case, saved) = fixture()
+
+            shouldThrow<ResponseStatusException> { service.adjustThreshold(case.id, 5.0, 11.0) }
+                .statusCode shouldBe HttpStatus.CONFLICT
+            saved.getValue(case.id).runCostThreshold shouldBe 10.0
+        }
+
+        "an unlimited case cannot be adjusted" {
+            val (service, case, saved) = fixture(null)
+
+            shouldThrow<ResponseStatusException> { service.adjustThreshold(case.id, 10.0, 11.0) }
+                .statusCode shouldBe HttpStatus.CONFLICT
+            saved.getValue(case.id).runCostThreshold shouldBe null
+        }
+
+        "without a live session the adjusted threshold is persisted and read back" {
+            val (service, case, saved) = fixture()
+
+            service.adjustThreshold(case.id, 10.0, 12.0).runCostThreshold shouldBe 12.0
+
+            saved.getValue(case.id).runCostThreshold shouldBe 12.0
+            service.state(case.id).runCostThreshold shouldBe 12.0
+        }
+
+        "the cost window is null without a session or when usage is disabled" {
+            val (service, case, _) = fixture()
+            service.window(case.id) shouldBe null
+
+            val disabled = RunCostService(mockk(), mockk(), mockk(), mockk())
+            disabled.window(case.id) shouldBe null
+        }
+
+        "the cost window carries the live cost, threshold and split, delegated work included" {
+            val (service, parent, saved) = fixture()
+            val child = Case(namespaceId = parent.namespaceId, parentCaseId = parent.id, runCostThreshold = 100.0)
+            saved[child.id] = child
+            val parentUsage = UsageAccumulator()
+            val childUsage = UsageAccumulator()
+            val parentRegistration = service.register(parent.id, parentUsage)
+            val childRegistration = service.register(child.id, childUsage)
+            try {
+                parentUsage.record(LlmUsage(totalTokens = 1, estimatedCostUsd = 2.0), split = CostSplit(1.0, 0.5, 0.5))
+                childUsage.record(LlmUsage(totalTokens = 1, estimatedCostUsd = 4.0), split = CostSplit(2.0, 1.0, 1.0))
+
+                service.window(parent.id) shouldBe
+                    CostWindowDto(
+                        cost = 6.0,
+                        unknownCostCount = 0,
+                        threshold = 10.0,
+                        breakdown = CostBreakdownDto(3.0, 1.5, 1.5),
+                    )
+            } finally {
+                childRegistration.finish {}
+                parentRegistration.finish {}
             }
         }
     })

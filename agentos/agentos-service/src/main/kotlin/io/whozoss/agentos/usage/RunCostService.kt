@@ -10,6 +10,7 @@ import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.usageRecord.CostBreakdownDto
+import io.whozoss.agentos.sdk.api.usageRecord.CostWindowDto
 import io.whozoss.agentos.sdk.api.usageRecord.PausedCostDto
 import io.whozoss.agentos.sdk.api.usageRecord.RunCostDto
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
@@ -185,6 +186,56 @@ class RunCostService(
         if (snapshot(session).cost < next) {
             session.confirmation = null
             pending.complete(null)
+        }
+        return state(caseId)
+    }
+
+    /**
+     * Live cost window of a case (since the latest user message, delegated work included) with its threshold,
+     * or null when usage tracking is off, no window is live, or its history could not be read.
+     * In memory only: no database I/O under the monitor.
+     */
+    @Synchronized
+    fun window(caseId: UUID): CostWindowDto? {
+        val session = if (usageConfig.enabled) sessions[caseId] else null
+        return session?.takeUnless { it.historyUnavailable }?.let {
+            val state = snapshot(it)
+            CostWindowDto(state.cost, state.unknownCostCount, state.runCostThreshold, state.costBreakdown)
+        }
+    }
+
+    /**
+     * Sets the threshold of the current window. The optimistic precondition guards against a stale client, and a
+     * pending confirmation is released when the new threshold is above what is already spent.
+     */
+    @Synchronized
+    fun adjustThreshold(
+        caseId: UUID,
+        expectedThreshold: Double,
+        threshold: Double,
+    ): RunCostDto {
+        requireEnabled()
+        if (!threshold.isFinite() || threshold <= 0) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Set a positive budget")
+        }
+        val case = getCase(caseId)
+        val session = sessions[caseId]
+        val current = if (session != null) session.threshold else resolveThreshold(case)
+        if (current == null || current != expectedThreshold) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "The threshold changed; refresh before adjusting")
+        }
+        val spent = snapshot(session ?: newSession(case)).cost
+        if (threshold <= spent) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "The budget must stay above what is already spent")
+        }
+        cases.saveChange(case) { it.copy(runCostThreshold = threshold) }
+        if (session != null) {
+            session.threshold = threshold
+            val pending = session.confirmation
+            if (pending != null) {
+                session.confirmation = null
+                pending.complete(null)
+            }
         }
         return state(caseId)
     }

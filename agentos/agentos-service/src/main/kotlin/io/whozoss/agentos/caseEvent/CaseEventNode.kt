@@ -125,6 +125,13 @@ class AgentFinishedEventNode(
     val contextTokens: Long? = null,
     /** Context window of the model that ran; null when not configured or on older nodes. */
     val contextWindow: Long? = null,
+    // CostWindowDto stored flat; null on nodes persisted before the cost window existed.
+    val windowCost: Double? = null,
+    val windowUnknownCostCount: Long? = null,
+    val windowThreshold: Double? = null,
+    val windowInputCost: Double? = null,
+    val windowOutputCost: Double? = null,
+    val windowCacheCost: Double? = null,
     created: Instant = Instant.now(),
     createdBy: String? = null,
     modified: Instant = Instant.now(),

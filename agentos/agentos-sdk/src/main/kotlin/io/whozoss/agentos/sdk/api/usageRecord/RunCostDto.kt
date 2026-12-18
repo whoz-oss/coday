@@ -34,6 +34,15 @@ data class CostBreakdownDto(
     }
 }
 
+/** Cost of one cost window (since the latest user message, delegated work included) and the threshold guarding it. */
+data class CostWindowDto(
+    val cost: Double,
+    val unknownCostCount: Long,
+    /** Effective threshold of the window; null = no limit. */
+    val threshold: Double?,
+    val breakdown: CostBreakdownDto = CostBreakdownDto.ZERO,
+)
+
 data class PausedCostDto(
     val caseId: UUID,
     val cost: Double,
@@ -48,12 +57,23 @@ data class ContinueCostRequest(
     val expectedThreshold: Double,
 )
 
+data class AdjustCostThresholdRequest(
+    /** Threshold the client saw (optimistic check, same rule as [ContinueCostRequest]). */
+    val expectedThreshold: Double,
+    val threshold: Double,
+)
+
 interface RunCostApi {
     fun getRunCost(caseId: UUID): RunCostDto
 
     fun continueCostRun(
         caseId: UUID,
         request: ContinueCostRequest,
+    ): RunCostDto
+
+    fun adjustCostThreshold(
+        caseId: UUID,
+        request: AdjustCostThresholdRequest,
     ): RunCostDto
 
     fun stopCostRun(caseId: UUID)
