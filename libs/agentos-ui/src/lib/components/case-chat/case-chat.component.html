@@ -735,11 +735,16 @@
                user: nothing else can be posted until it is taken. The draft and the staged files are kept. -->
           <agentos-cost-pause-card />
         } @else {
-          @if (autocomplete.atSuggestions().length > 0 || autocomplete.memberSuggestions().length > 0) {
+          @if (
+            autocomplete.atSuggestions().length > 0 ||
+            autocomplete.memberSuggestions().length > 0 ||
+            autocomplete.everyoneSuggestion()
+          ) {
             <div class="case-chat__autocomplete">
               <agentos-agent-autocomplete
                 [agents]="autocomplete.atSuggestions()"
                 [members]="autocomplete.memberSuggestions()"
+                [everyone]="autocomplete.everyoneSuggestion()"
                 (selected)="onAgentSelected($event)"
                 (memberSelected)="onMemberMentioned($event)"
                 (dismissed)="closeAtAutocomplete()"
