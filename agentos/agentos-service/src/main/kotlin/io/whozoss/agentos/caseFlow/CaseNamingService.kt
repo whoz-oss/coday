@@ -10,6 +10,7 @@ import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.CaseUpdatedEvent
 import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
+import io.whozoss.agentos.util.coRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import mu.KLogging
@@ -125,7 +126,7 @@ class CaseNamingService(
             Title:
         """.trimIndent()
 
-        return runCatching {
+        return coRunCatching {
             val chatClient =
                 chatClientProvider.getChatClient(
                     model.forUtilityCall(),
