@@ -135,4 +135,27 @@ class ExchangeControllerBoundarySpec : StringSpec({
         verify(exactly = 0) { f.storage.move(any(), any(), any()) }
         verify(exactly = 0) { f.storage.deleteDirectory(any(), any()) }
     }
+
+    "the SDK content read still goes through the resolver's directory, and the archive overload reads in the archive" {
+        val f = Fixture()
+
+        f.controller.getCaseFileContent(f.case.id, "report.txt")
+        f.controller.getCaseFileContent(f.case.id, "inner/n.md", "docs/a.zip")
+        f.controller.extractCaseArchive(f.case.id, ExchangeArchiveExtractRequest("docs/a.zip"))
+
+        verify(exactly = 1) { f.storage.readContent(f.root.path, "report.txt") }
+        verify(exactly = 1) { f.storage.readArchiveContent(f.root.path, "docs/a.zip", "inner/n.md") }
+        verify(exactly = 1) { f.storage.extractArchive(f.root.path, "docs/a.zip") }
+    }
+
+    "an extraction on a directory owned by another case needs the owner's WRITE" {
+        val f = Fixture()
+        val ownerId = UUID.randomUUID()
+        f.root = f.root.copy(ownerCaseId = ownerId)
+        every { f.permissions.hasPermission(f.user.id.toString(), EntityType.CASE, ownerId.toString(), any()) } returns false
+
+        shouldThrow<AccessDeniedException> { f.controller.extractCaseArchive(f.case.id, ExchangeArchiveExtractRequest("a.zip")) }
+
+        verify(exactly = 0) { f.storage.extractArchive(any(), any()) }
+    }
 })

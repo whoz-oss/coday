@@ -19,27 +19,39 @@ describe('ExchangeItemComponent actions menu', () => {
   })
 
   function setup(
-    inputs: { canWrite?: boolean; canRename?: boolean; movable?: boolean; missing?: boolean; path?: string } = {}
+    inputs: {
+      canWrite?: boolean
+      canRename?: boolean
+      movable?: boolean
+      missing?: boolean
+      path?: string
+      filename?: string
+      canExtract?: boolean
+    } = {}
   ) {
     const fixture = TestBed.createComponent(ExchangeItemComponent)
     fixture.componentRef.setInput('row', {
       ...row,
       path: inputs.path ?? row.path,
+      filename: inputs.filename ?? row.filename,
       missing: inputs.missing,
     })
     fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.CASE)
     fixture.componentRef.setInput('canWrite', inputs.canWrite ?? false)
     fixture.componentRef.setInput('canRename', inputs.canRename ?? false)
     fixture.componentRef.setInput('movable', inputs.movable ?? false)
+    fixture.componentRef.setInput('canExtract', inputs.canExtract ?? false)
     const emitted = {
       view: jest.fn(),
       download: jest.fn(),
+      extract: jest.fn(),
       rename: jest.fn(),
       move: jest.fn(),
       delete: jest.fn(),
     }
     fixture.componentInstance.viewRequested.subscribe(emitted.view)
     fixture.componentInstance.downloadRequested.subscribe(emitted.download)
+    fixture.componentInstance.extractRequested.subscribe(emitted.extract)
     fixture.componentInstance.renameRequested.subscribe(emitted.rename)
     fixture.componentInstance.moveRequested.subscribe(emitted.move)
     fixture.componentInstance.deleteRequested.subscribe(emitted.delete)
@@ -86,6 +98,53 @@ describe('ExchangeItemComponent actions menu', () => {
     const { el, trigger } = setup({ canWrite: true, canRename: true, movable: true, missing: true })
     expect(trigger()).toBeNull()
     expect(el.querySelector('.exchange-item__actions')).toBeNull()
+  })
+
+  describe('extract', () => {
+    const zip = { path: 'docs/report.zip', filename: 'report.zip' }
+
+    function zipSetup(inputs: { canExtract?: boolean; missing?: boolean; filename?: string } = {}) {
+      const ctx = setup({ ...zip, ...inputs })
+      const trigger = ctx.el.querySelector<HTMLButtonElement>('[data-track="ExchangeItem-menu_CASE:docs/report.zip"]')
+      const open = () => {
+        trigger!.click()
+        ctx.fixture.detectChanges()
+      }
+      return { ...ctx, trigger: () => trigger, open }
+    }
+
+    it('offers Extract right after Download on a zip file, named after the folder it creates', () => {
+      const { open, items } = zipSetup({ canExtract: true })
+      open()
+      expect(items()).toEqual(['Copy relative path', 'Download', 'Extract to "report/"'])
+    })
+
+    it('offers Extract whatever the case of the extension', () => {
+      const { open, items } = zipSetup({ canExtract: true, filename: 'Bundle.ZIP' })
+      open()
+      expect(items()).toContain('Extract to "Bundle/"')
+    })
+
+    it('offers no Extract without the right to, on another file, or on a missing row', () => {
+      const reader = zipSetup({ canExtract: false })
+      reader.open()
+      expect(reader.items()).not.toContain('Extract to "report/"')
+
+      const other = setup({ canExtract: true })
+      other.open()
+      expect(other.items().some((label) => label.startsWith('Extract'))).toBe(false)
+
+      const missing = zipSetup({ canExtract: true, missing: true })
+      expect(missing.trigger()).toBeNull()
+    })
+
+    it('emits extractRequested when Extract is chosen', () => {
+      const { open, fixture, emitted } = zipSetup({ canExtract: true })
+      open()
+      document.querySelector<HTMLButtonElement>('[data-track="ExchangeItem-extract_CASE:docs/report.zip"]')!.click()
+      fixture.detectChanges()
+      expect(emitted.extract).toHaveBeenCalledTimes(1)
+    })
   })
 
   it.each([

@@ -25,6 +25,9 @@ Storage and user-facing limits, bound from the `agentos.exchange` prefix (Spring
 | `agentos.exchange.mount-root` | `AGENTOS_EXCHANGE_MOUNT_ROOT` | `data/exchange/` | Root directory for all exchange files. Relative paths resolve against the JVM working directory. |
 | `agentos.exchange.allowed-upload-extensions` | `AGENTOS_EXCHANGE_ALLOWED_UPLOAD_EXTENSIONS` | text / doc / data / image / code set | Extensions allowed for user uploads (lowercase, no dot; empty = allow any). A disallowed type is rejected with 400. |
 | `agentos.exchange.read-max-size-bytes` | `AGENTOS_EXCHANGE_READ_MAX_SIZE_BYTES` | `104857600` (100 MB) | Max size the read/download endpoints load into memory (larger is rejected with 422). Also caps the agent read tools on the same directories, in whole megabytes with a floor of 1. |
+| `agentos.exchange.extract.max-entries` | `AGENTOS_EXCHANGE_EXTRACT_MAX_ENTRIES` | `10000` | Most entries a zip archive may hold to be extracted (more is rejected with 422). |
+| `agentos.exchange.extract.max-total-size-bytes` | `AGENTOS_EXCHANGE_EXTRACT_MAX_TOTAL_SIZE_BYTES` | `524288000` (500 MB) | Most bytes an extraction may write, counted as they are written (more is rejected with 422). |
+| `agentos.exchange.extract.max-depth` | `AGENTOS_EXCHANGE_EXTRACT_MAX_DEPTH` | `20` | Deepest folder an extraction may create, in path segments (matches the depth the recursive manifest walks). |
 
 Upload size limits are global Spring multipart settings (they also bound plugin-jar uploads),
 raised from Spring's 1 MB default:
@@ -86,6 +89,7 @@ sit under their owning resource:
 | `DELETE /api/cases/{caseId}/files?path=` | case | Case `WRITE` |
 | `POST /api/cases/{caseId}/folders` (JSON `{ path }`) | case | Case `WRITE` |
 | `POST /api/cases/{caseId}/files/move` (JSON `{ from, to }`) | case | Case `WRITE` |
+| `POST /api/cases/{caseId}/files/extract` (JSON `{ path }`) | case | Case `WRITE` |
 | `GET /api/cases/{caseId}/folders/summary?path=` | case | Case `READ` |
 | `DELETE /api/cases/{caseId}/folders?path=` | case | Case `WRITE` |
 | `GET /api/namespaces/{namespaceId}/files/manifest` | namespace | Namespace `READ` |
@@ -95,6 +99,7 @@ sit under their owning resource:
 | `DELETE /api/namespaces/{namespaceId}/files?path=` | namespace | Namespace `WRITE` |
 | `POST /api/namespaces/{namespaceId}/folders` (JSON `{ path }`) | namespace | Namespace `WRITE` |
 | `POST /api/namespaces/{namespaceId}/files/move` (JSON `{ from, to }`) | namespace | Namespace `WRITE` |
+| `POST /api/namespaces/{namespaceId}/files/extract` (JSON `{ path }`) | namespace | Namespace `WRITE` |
 | `GET /api/namespaces/{namespaceId}/folders/summary?path=` | namespace | Namespace `READ` |
 | `DELETE /api/namespaces/{namespaceId}/folders?path=` | namespace | Namespace `WRITE` |
 
@@ -102,6 +107,10 @@ The manifest reports the caller's capability: `NONE`, `READ`, or `READ_WRITE`. N
 (upload/delete) require Namespace `WRITE` (namespace admin / super-admin); plain members are read-only.
 Downloads emit a plain `filename="..."` for ASCII names and
 add RFC 5987 `filename*=UTF-8''...` only for non-ASCII names.
+
+`GET .../files/directory`, `GET .../files/content` and `GET .../files/download` accept an optional
+`archive` query parameter: the path of a `.zip` file of the scope, whose content is then read in place
+(see [Archives](#archives)). No write route accepts it.
 
 ### File manager routes
 
@@ -116,6 +125,7 @@ startup). They exist for both scopes and follow the same gates as the existing w
 | `POST .../files/move` | Moves or renames a file or a folder (a rename is a move to the same parent). The destination's parent must exist. | 400 root / inside itself / link / protected entries / bad name, 404 source or parent missing, 409 destination exists |
 | `GET .../folders/summary?path=` | Counts what a folder holds (`files`, `directories`, the folder itself excluded), for the confirmation before a delete. Changes nothing. | 400 not a folder / root / protected entries, 404 missing or hidden |
 | `DELETE .../folders?path=` | Deletes a folder and everything in it, answering `Deleted N items`. | 400 not a folder / root / protected entries (nothing deleted), 404 missing |
+| `POST .../files/extract` | Extracts the zip archive `path` into a folder named after it (without `.zip`), next to it, and answers that folder. The archive is kept. | 400 not a zip / corrupt / unsafe or conflicting entry names, 404 archive missing, 409 the folder exists, 422 extraction limit exceeded |
 
 Every case has its **own** exchange directory, whether its family is equipped with a Git worktree or not,
 and whatever the case hierarchy is: a sub-case never sees its parent's files, and no file access depends on
@@ -436,6 +446,24 @@ is what keeps the name as written; without it Spring lower-cases the key and spl
 
 - Built-in integrations and tool resolution: [plugin-system.md](plugin-system.md)
 - Persistence roots and the `data/` layout: [../AGENTOS.md](../AGENTOS.md)
+
+## Archives
+
+A `.zip` can be uploaded like any other file (`zip` is in the default upload allow-list). Passing its path as
+`archive` to the directory, content and download routes reads it **in place**: `path` is then relative to the
+archive root, and so are the paths in the listing. An archive is read-only by construction, since no write
+route takes `archive`. The routes keep their shapes, and the `ExchangeApi` SDK contract is unchanged.
+
+- Entry names are decoded as UTF-8, with a CP437 fallback for old archivers. Folders the zip does not name are
+  synthesized. `__MACOSX` and `.DS_Store` are hidden, and so is any entry whose name is unsafe (absolute, `..`,
+  reserved such as `.git`).
+- An entry is read through the read cap on its *decompressed* size, never its declared size (a decompression
+  bomb answers 422). A nested archive is a plain file: it is not browsable.
+- `POST .../files/extract` unpacks the archive into a sibling folder named after it. The whole archive is
+  validated first, then written to a hidden staging folder renamed in one step, so a refusal or a failure
+  leaves nothing behind, and an existing folder is never touched (409). Limits: `agentos.exchange.extract.*`.
+- Every entry is written as a regular file or a folder. A symbolic link of the archive becomes a small regular
+  file holding the link text: no link is ever created or followed.
 
 ## Directory browsing
 

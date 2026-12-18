@@ -74,6 +74,80 @@ describe('Exchange file list rename', () => {
   })
 })
 
+describe('Exchange file list zip archives', () => {
+  beforeEach(() => TestBed.configureTestingModule({ imports: [ExchangeFileListComponent] }))
+  afterEach(() => TestBed.resetTestingModule())
+
+  const rows = [{ path: 'docs/report.zip', filename: 'report.zip', meta: '', icon: 'folder_zip' }]
+
+  it('relays an extraction of a zip with the scope-qualified file', () => {
+    const fixture = TestBed.createComponent(ExchangeFileListComponent)
+    fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.CASE)
+    fixture.componentRef.setInput('canExtract', true)
+    fixture.componentRef.setInput('rows', rows)
+    const extracted = jest.fn()
+    fixture.componentInstance.extractRequested.subscribe(extracted)
+    fixture.detectChanges()
+    fixture.nativeElement.querySelector('[data-track="ExchangeItem-menu_CASE:docs/report.zip"]').click()
+    fixture.detectChanges()
+
+    document.querySelector<HTMLButtonElement>('[data-track="ExchangeItem-extract_CASE:docs/report.zip"]')!.click()
+
+    expect(extracted).toHaveBeenCalledWith({ scope: ExchangeFileEntryScopeEnum.CASE, path: 'docs/report.zip' })
+  })
+
+  it('offers no extraction by default', () => {
+    const fixture = TestBed.createComponent(ExchangeFileListComponent)
+    fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.CASE)
+    fixture.componentRef.setInput('rows', rows)
+    fixture.detectChanges()
+    fixture.nativeElement.querySelector('[data-track="ExchangeItem-menu_CASE:docs/report.zip"]').click()
+    fixture.detectChanges()
+
+    expect(document.querySelector('[data-track="ExchangeItem-extract_CASE:docs/report.zip"]')).toBeNull()
+  })
+
+  it('adds the archive to every ref of the rows inside it, and highlights only a file of the same archive', () => {
+    const fixture = TestBed.createComponent(ExchangeFileListComponent)
+    fixture.componentRef.setInput('scope', ExchangeFileEntryScopeEnum.CASE)
+    fixture.componentRef.setInput('archive', 'docs/report.zip')
+    fixture.componentRef.setInput('rows', [{ path: 'sub/n.md', filename: 'n.md', meta: '', icon: 'description' }])
+    const selected = jest.fn()
+    const downloaded = jest.fn()
+    fixture.componentInstance.fileSelected.subscribe(selected)
+    fixture.componentInstance.downloadRequested.subscribe(downloaded)
+    fixture.detectChanges()
+
+    fixture.nativeElement.querySelector('.exchange-item__main').click()
+    expect(selected).toHaveBeenCalledWith({
+      scope: ExchangeFileEntryScopeEnum.CASE,
+      path: 'sub/n.md',
+      archive: 'docs/report.zip',
+    })
+
+    fixture.nativeElement.querySelector('[data-track="ExchangeItem-menu_CASE:sub/n.md"]').click()
+    fixture.detectChanges()
+    document.querySelector<HTMLButtonElement>('[data-track="ExchangeItem-download_CASE:sub/n.md"]')!.click()
+    expect(downloaded).toHaveBeenCalledWith({
+      scope: ExchangeFileEntryScopeEnum.CASE,
+      path: 'sub/n.md',
+      archive: 'docs/report.zip',
+    })
+
+    const isActive = () => fixture.nativeElement.querySelector('.exchange-item--active') !== null
+    fixture.componentRef.setInput('activeFile', { scope: ExchangeFileEntryScopeEnum.CASE, path: 'sub/n.md' })
+    fixture.detectChanges()
+    expect(isActive()).toBe(false)
+    fixture.componentRef.setInput('activeFile', {
+      scope: ExchangeFileEntryScopeEnum.CASE,
+      path: 'sub/n.md',
+      archive: 'docs/report.zip',
+    })
+    fixture.detectChanges()
+    expect(isActive()).toBe(true)
+  })
+})
+
 describe('Exchange file Git indicators', () => {
   beforeEach(() => TestBed.configureTestingModule({ imports: [ExchangeFileListComponent] }))
 

@@ -1255,3 +1255,196 @@ describe('ExchangeDrawerComponent directory controls', () => {
     fixture.destroy()
   }))
 })
+
+describe('ExchangeDrawerComponent zip archives', () => {
+  const CASE = ExchangeFileEntryScopeEnum.CASE
+  const NS = ExchangeFileEntryScopeEnum.NAMESPACE
+  const folder = (path: string) => ({ path, name: path.split('/').pop() as string, directory: true })
+  const file = (path: string) => ({ path, name: path.split('/').pop() as string, directory: false, size: 1 })
+
+  /** A drawer on the real listing (a zip next to a folder), or inside the archive `docs/report.zip`. */
+  function setup(options: { write?: boolean; archive?: boolean } = {}) {
+    const { write = true, archive = false } = options
+    TestBed.resetTestingModule()
+    TestBed.configureTestingModule({ imports: [ExchangeDrawerComponent] })
+    const fixture = TestBed.createComponent(ExchangeDrawerComponent)
+    const inside = archive ? 'docs/report.zip' : null
+    for (const scope of ['case', 'namespace']) {
+      fixture.componentRef.setInput(`${scope}Status`, 'ready')
+      fixture.componentRef.setInput(`${scope}SectionVisible`, true)
+      fixture.componentRef.setInput(`canWrite${scope === 'case' ? 'Case' : 'Namespace'}`, write)
+      fixture.componentRef.setInput(`${scope}Archive`, inside)
+    }
+    const entries = archive
+      ? { folders: [folder('sub')], files: [file('sub.md'), file('inner.zip')] }
+      : { folders: [folder('docs')], files: [file('docs/report.zip'), file('notes.md')] }
+    fixture.componentRef.setInput('caseFolders', entries.folders)
+    fixture.componentRef.setInput('caseFiles', entries.files)
+    fixture.componentRef.setInput('namespaceFolders', entries.folders)
+    fixture.componentRef.setInput('namespaceFiles', entries.files)
+    if (archive) {
+      const crumbs = [
+        { label: 'docs', path: 'docs' },
+        { label: 'report.zip', path: '', archive: 'docs/report.zip' },
+      ]
+      fixture.componentRef.setInput('caseBreadcrumb', crumbs)
+      fixture.componentRef.setInput('namespaceBreadcrumb', crumbs)
+    }
+    const opened = jest.fn()
+    const selected = jest.fn()
+    const extracted = jest.fn()
+    const downloaded = jest.fn()
+    fixture.componentInstance.folderOpened.subscribe(opened)
+    fixture.componentInstance.fileSelected.subscribe(selected)
+    fixture.componentInstance.extractRequested.subscribe(extracted)
+    fixture.componentInstance.downloadRequested.subscribe(downloaded)
+    fixture.detectChanges()
+    const el = fixture.nativeElement as HTMLElement
+    const section = (name: 'case' | 'namespace') =>
+      el.querySelector<HTMLElement>(`[data-track="ExchangeDrawer-${name}Section"]`)!
+    return { fixture, el, section, opened, selected, extracted, downloaded }
+  }
+
+  describe.each([
+    ['case', CASE],
+    ['namespace', NS],
+  ] as const)('%s section', (name, scope) => {
+    it('opens a zip file as a read-only folder instead of previewing it', () => {
+      const { section, opened, selected } = setup()
+
+      section(name).querySelector<HTMLElement>('.exchange-item__main[data-exchange-path="docs/report.zip"]')!.click()
+
+      expect(opened).toHaveBeenCalledWith({ scope, path: '', archive: 'docs/report.zip' })
+      expect(selected).not.toHaveBeenCalled()
+    })
+
+    it('still previews an ordinary file', () => {
+      const { section, opened, selected } = setup()
+
+      section(name).querySelector<HTMLElement>('.exchange-item__main[data-exchange-path="notes.md"]')!.click()
+
+      expect(selected).toHaveBeenCalledWith({ scope, path: 'notes.md' })
+      expect(opened).not.toHaveBeenCalled()
+    })
+
+    it('offers Extract on a zip of the listing to a writer only', () => {
+      const writer = setup({ write: true })
+      writer
+        .section(name)
+        .querySelector<HTMLButtonElement>(`[data-track="ExchangeItem-menu_${scope}:docs/report.zip"]`)!
+        .click()
+      writer.fixture.detectChanges()
+      expect(document.querySelector(`[data-track="ExchangeItem-extract_${scope}:docs/report.zip"]`)).not.toBeNull()
+      TestBed.resetTestingModule()
+
+      const reader = setup({ write: false })
+      reader
+        .section(name)
+        .querySelector<HTMLButtonElement>(`[data-track="ExchangeItem-menu_${scope}:docs/report.zip"]`)!
+        .click()
+      reader.fixture.detectChanges()
+      expect(document.querySelector(`[data-track="ExchangeItem-extract_${scope}:docs/report.zip"]`)).toBeNull()
+    })
+
+    describe('inside an archive', () => {
+      it('is read-only: the badge says so, with no Upload, no Create folder, no Download all and no filter', () => {
+        const { section, el } = setup({ archive: true })
+        const root = section(name)
+
+        expect(root.textContent).toContain('Archive · read-only')
+        expect(root.querySelector('[title="Upload a file"]')).toBeNull()
+        expect(root.querySelector('input[type="search"]')).toBeNull()
+        expect(root.querySelector(`[data-track="ExchangeDrawer-${name}Menu"]`)).toBeNull()
+        expect(el.querySelector('.exchange-drawer__name-form')).toBeNull()
+      })
+
+      it('has no folder menu, no drag source and no drop target on the folders', () => {
+        const { section } = setup({ archive: true })
+        const row = section(name).querySelector<HTMLElement>('.exchange-drawer__folder-row')!
+
+        expect(row.querySelector('ds-kebab-menu')).toBeNull()
+        expect(row.getAttribute('draggable')).not.toBe('true')
+      })
+
+      it('opens a folder of the archive with the archive', () => {
+        const { section, opened } = setup({ archive: true })
+
+        section(name).querySelector<HTMLButtonElement>('.exchange-drawer__folder')!.click()
+
+        expect(opened).toHaveBeenCalledWith({ scope, path: 'sub', archive: 'docs/report.zip' })
+      })
+
+      it('emits the archive with the file it opens, so that the viewer reads it from there', () => {
+        const { section, selected } = setup({ archive: true })
+
+        section(name).querySelector<HTMLElement>('.exchange-item__main[data-exchange-path="sub.md"]')!.click()
+
+        expect(selected).toHaveBeenCalledWith({ scope, path: 'sub.md', archive: 'docs/report.zip' })
+      })
+
+      it('treats a nested zip as a plain file, previewed as such', () => {
+        const { section, selected, opened } = setup({ archive: true })
+
+        section(name).querySelector<HTMLElement>('.exchange-item__main[data-exchange-path="inner.zip"]')!.click()
+
+        expect(selected).toHaveBeenCalledWith({ scope, path: 'inner.zip', archive: 'docs/report.zip' })
+        expect(opened).not.toHaveBeenCalled()
+      })
+
+      it('carries the archive on a download, and offers no write action on the rows', () => {
+        const { section, downloaded, fixture } = setup({ archive: true })
+        section(name).querySelector<HTMLButtonElement>(`[data-track="ExchangeItem-menu_${scope}:sub.md"]`)!.click()
+        fixture.detectChanges()
+
+        expect(document.querySelector(`[data-track="ExchangeItem-rename_${scope}:sub.md"]`)).toBeNull()
+        expect(document.querySelector(`[data-track="ExchangeItem-delete_${scope}:sub.md"]`)).toBeNull()
+        expect(document.querySelector(`[data-track="ExchangeItem-extract_${scope}:inner.zip"]`)).toBeNull()
+        document.querySelector<HTMLButtonElement>(`[data-track="ExchangeItem-download_${scope}:sub.md"]`)!.click()
+        expect(downloaded).toHaveBeenCalledWith({ scope, path: 'sub.md', archive: 'docs/report.zip' })
+      })
+
+      it('offers Extract in the header to a writer, naming the folder it creates', () => {
+        const { section, extracted, fixture } = setup({ archive: true, write: true })
+        const button = section(name).querySelector<HTMLButtonElement>(`[data-track="ExchangeDrawer-${name}Extract"]`)
+
+        expect(button).not.toBeNull()
+        expect(button!.getAttribute('title')).toBe('Extract to "report/"')
+        button!.click()
+        fixture.detectChanges()
+
+        expect(extracted).toHaveBeenCalledWith({ scope, path: 'docs/report.zip' })
+      })
+
+      it('offers no Extract to a reader', () => {
+        const { section } = setup({ archive: true, write: false })
+
+        expect(section(name).querySelector(`[data-track="ExchangeDrawer-${name}Extract"]`)).toBeNull()
+        expect(section(name).textContent).toContain('Archive · read-only')
+      })
+    })
+  })
+
+  it('shows why the archive was left, as an alert', () => {
+    const { fixture, el } = setup()
+    fixture.componentRef.setInput('caseArchiveError', 'This archive could not be opened.')
+    fixture.detectChanges()
+
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain('This archive could not be opened.')
+  })
+
+  it('does not offer the selection composer in the viewer on an entry of an archive', () => {
+    const { fixture } = setup({ archive: true })
+    fixture.componentRef.setInput('contentStatus', 'ready')
+    fixture.componentRef.setInput('selectedContent', 'inside')
+    fixture.componentRef.setInput('activeFile', { scope: CASE, path: 'sub.md', archive: 'docs/report.zip' })
+    fixture.detectChanges()
+
+    const viewer = fixture.debugElement.query(By.directive(ExchangeContentViewerComponent))
+    expect(viewer.componentInstance.selectionActions()).toBe(false)
+
+    fixture.componentRef.setInput('activeFile', { scope: CASE, path: 'notes.md' })
+    fixture.detectChanges()
+    const real = fixture.debugElement.query(By.directive(ExchangeContentViewerComponent))
+    expect(real.componentInstance.selectionActions()).toBe(true)
+  })
+})

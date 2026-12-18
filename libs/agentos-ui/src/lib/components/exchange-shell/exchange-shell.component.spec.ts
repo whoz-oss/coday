@@ -4,6 +4,7 @@ import { By } from '@angular/platform-browser'
 import { ExchangeControllerService, ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
 import { BehaviorSubject, of, Subject, throwError } from 'rxjs'
 import { CaseWorkspaceService } from '../../services/case-workspace.service'
+import { ExchangeArchiveApiService } from '../../services/exchange-archive-api.service'
 import { MAX_VIEWABLE_SIZE } from '../../services/exchange-content.utils'
 import {
   ExchangeStateService,
@@ -2288,5 +2289,200 @@ describe('ExchangeShellComponent editing', () => {
       .componentInstance.selectionActionRequested.emit(action)
 
     expect(received).toHaveBeenCalledWith(action)
+  })
+})
+
+describe('ExchangeShellComponent zip archives', () => {
+  // The chosen sort is persisted: an earlier test of this file may have left MODIFIED behind.
+  beforeEach(() => localStorage.clear())
+
+  const inArchive = (path: string, extra: object = {}) => ({
+    path,
+    name: path.split('/').pop()!,
+    filename: path.split('/').pop()!,
+    size: 10,
+    lastModified: '2026-01-01T00:00:00Z',
+    directory: false,
+    ...extra,
+  })
+  const archiveListing = (entries: ReturnType<typeof inArchive>[], capability = 'READ_WRITE') => ({
+    ...listing,
+    capability,
+    entries,
+    totalEntries: entries.length,
+  })
+  const zip = { path: 'docs/report.zip', name: 'report.zip', filename: 'report.zip', directory: false, size: 5 }
+
+  function setup(capability = 'READ_WRITE') {
+    // The listings echo the requested folder, as the server does: the browsed path comes from the answer.
+    const api = {
+      browseCaseFilesExchange: jest
+        .fn()
+        .mockImplementation((_id: string, path: string) => of({ ...archiveListing([zip], capability), path })),
+      browseNamespaceFilesExchange: jest.fn().mockReturnValue(of(listing)),
+      getCaseFilesManifestExchange: jest.fn().mockReturnValue(of({ files: [] })),
+      getNamespaceFilesManifestExchange: jest.fn().mockReturnValue(of({ files: [] })),
+      getCaseFileContentExchange: jest.fn().mockReturnValue(of({ content: 'real', etag: 'r1' })),
+      getNamespaceFileContentExchange: jest.fn().mockReturnValue(of({ content: 'real', etag: 'r2' })),
+      downloadCaseFileExchange: jest.fn().mockReturnValue(of(new Blob(['real']))),
+      deleteCaseFileExchange: jest.fn().mockReturnValue(of({ success: true })),
+      updateCaseFileContentExchange: jest.fn(),
+    }
+    const archiveApi = {
+      browse: jest
+        .fn()
+        .mockImplementation((_scope: string, _id: string, _archive: string, path: string) =>
+          of({ ...archiveListing([inArchive('sub/n.md')], capability), path })
+        ),
+      content: jest.fn().mockReturnValue(of({ content: 'inside', etag: 'a1', size: 6 })),
+      download: jest.fn().mockReturnValue(of(new Blob(['png']))),
+      extract: jest.fn().mockReturnValue(of({ path: 'docs/report', name: 'report', directory: true })),
+    }
+    TestBed.configureTestingModule({
+      imports: [ExchangeShellComponent],
+      providers: [
+        { provide: ActivatedRoute, useValue: { queryParams: new BehaviorSubject({ ns: 'ns-1', case: 'c-1' }) } },
+        { provide: ExchangeControllerService, useValue: api },
+        { provide: ExchangeArchiveApiService, useValue: archiveApi },
+        { provide: CaseWorkspaceService, useValue: { watch: jest.fn(), enabled$: of(false) } },
+      ],
+    })
+    const fixture = TestBed.createComponent(ExchangeShellComponent)
+    fixture.componentRef.setInput('active', true)
+    fixture.detectChanges()
+    const drawer = fixture.debugElement.query(By.directive(ExchangeDrawerComponent)).componentInstance
+    return {
+      fixture,
+      shell: fixture.componentInstance,
+      api,
+      archiveApi,
+      drawer,
+      state: TestBed.inject(ExchangeStateService),
+    }
+  }
+
+  it('opens a zip of the listing as a folder, browsing it through the archive service', () => {
+    const { fixture, drawer, archiveApi, api } = setup()
+    api.browseCaseFilesExchange.mockClear()
+
+    drawer.folderOpened.emit({ scope: CASE, path: '', archive: 'docs/report.zip' })
+    fixture.detectChanges()
+
+    expect(archiveApi.browse).toHaveBeenCalledWith('cases', 'c-1', 'docs/report.zip', '', 0, 'NAME')
+    expect(api.browseCaseFilesExchange).not.toHaveBeenCalled()
+    expect(fixture.nativeElement.textContent).toContain('Archive · read-only')
+  })
+
+  it('reads an entry of the archive through the archive service, with the archive in the ref', () => {
+    const { shell, archiveApi, api, state } = setup()
+    state.browseCase('', 'docs/report.zip')
+    const ref = { scope: CASE, path: 'sub/n.md', archive: 'docs/report.zip' }
+
+    shell['onFileSelected'](ref)
+
+    expect(archiveApi.content).toHaveBeenCalledWith('cases', 'c-1', 'docs/report.zip', 'sub/n.md')
+    expect(api.getCaseFileContentExchange).not.toHaveBeenCalled()
+    expect(shell['selectedContent']()).toBe('inside')
+    expect(shell['selectedFile']()).toEqual(ref)
+  })
+
+  it('previews an image of the archive from the archive download', () => {
+    const create = jest.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview')
+    jest.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+    const { shell, archiveApi, api, state } = setup()
+    archiveApi.browse.mockReturnValue(of(archiveListing([inArchive('img/p.png')])))
+    state.browseCase('img', 'docs/report.zip')
+
+    shell['onFileSelected']({ scope: CASE, path: 'img/p.png', archive: 'docs/report.zip' })
+
+    expect(archiveApi.download).toHaveBeenCalledWith('cases', 'c-1', 'docs/report.zip', 'img/p.png')
+    expect(api.downloadCaseFileExchange).not.toHaveBeenCalled()
+    expect(create).toHaveBeenCalled()
+    create.mockRestore()
+  })
+
+  it('never makes an entry of an archive editable, whatever the rights', () => {
+    const { shell, state } = setup('READ_WRITE')
+    state.browseCase('', 'docs/report.zip')
+
+    shell['onFileSelected']({ scope: CASE, path: 'sub/n.md', archive: 'docs/report.zip' })
+
+    expect(shell['canEditSelected']()).toBe(false)
+  })
+
+  it('looks an entry of an archive up in the archive listing only', () => {
+    const { shell, archiveApi, api } = setup()
+    // Not browsing that archive: the entry is unlisted, so a list click rule refuses it and nothing is read.
+    shell['onFileSelected']({ scope: CASE, path: 'sub/n.md', archive: 'other.zip' })
+
+    expect(shell['canViewSelected']()).toBe(false)
+    expect(archiveApi.content).not.toHaveBeenCalled()
+    expect(api.getCaseFileContentExchange).not.toHaveBeenCalled()
+  })
+
+  it('downloads an entry of the archive with its archive', async () => {
+    const { shell, archiveApi } = setup()
+    jest
+      .spyOn(TestBed.inject(ExchangeStateService) as unknown as { saveBlob: () => void }, 'saveBlob')
+      .mockImplementation(() => undefined)
+
+    await shell['onDownload']({ scope: CASE, path: 'img/p.png', archive: 'docs/report.zip' })
+
+    expect(archiveApi.download).toHaveBeenCalledWith('cases', 'c-1', 'docs/report.zip', 'img/p.png')
+  })
+
+  it('extracts, then shows the new folder instead of the archive', async () => {
+    const { fixture, shell, archiveApi, state } = setup()
+    state.browseCase('', 'docs/report.zip')
+
+    await shell['onExtract']({ scope: CASE, path: 'docs/report.zip' })
+    fixture.detectChanges()
+
+    expect(archiveApi.extract).toHaveBeenCalledWith('cases', 'c-1', 'docs/report.zip')
+    expect(state.caseBrowseArchive()).toBeNull()
+    expect(state.caseBrowsePath()).toBe('docs/report')
+    expect(shell['actionError']()).toBeNull()
+  })
+
+  it('says why an extraction failed', async () => {
+    const { shell, archiveApi } = setup()
+    archiveApi.extract.mockReturnValue(throwError(() => ({ status: 409 })))
+
+    await shell['onExtract']({ scope: CASE, path: 'docs/report.zip' })
+
+    expect(shell['actionError']()).toBe('A folder named "report" already exists.')
+  })
+
+  it('does not extract on a forbidden scope', async () => {
+    const { fixture, shell, api, archiveApi, state } = setup()
+    api.browseCaseFilesExchange.mockReturnValue(throwError(() => ({ status: 403 })))
+    state.refreshCase()
+    fixture.detectChanges()
+
+    await shell['onExtract']({ scope: CASE, path: 'docs/report.zip' })
+
+    expect(archiveApi.extract).not.toHaveBeenCalled()
+  })
+
+  it('closes the viewer of an entry when its archive is deleted', async () => {
+    const { shell, state } = setup()
+    state.browseCase('', 'docs/report.zip')
+    shell['onFileSelected']({ scope: CASE, path: 'sub/n.md', archive: 'docs/report.zip' })
+    expect(shell['selectedFile']()).not.toBeNull()
+
+    shell['onDeleteRequest']({ scope: CASE, path: 'docs/report.zip' })
+    await shell['onConfirmDelete']()
+
+    expect(shell['selectedFile']()).toBeNull()
+  })
+
+  it('does not treat the same path of another archive as the open file', () => {
+    const { shell, state } = setup()
+    state.browseCase('', 'docs/report.zip')
+    shell['onFileSelected']({ scope: CASE, path: 'sub/n.md', archive: 'docs/report.zip' })
+
+    shell['onFileSelected']({ scope: CASE, path: 'sub/n.md', archive: 'other.zip' })
+
+    expect(shell['selectedFile']()).toEqual({ scope: CASE, path: 'sub/n.md', archive: 'other.zip' })
   })
 })

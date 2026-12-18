@@ -6,11 +6,11 @@
       data-track="ExchangeFolderNav-back"
       [title]="'Back to ' + up.label"
       [attr.aria-label]="'Back to ' + up.label"
-      [agentosExchangeDropTarget]="targetOf(up.path)"
+      [agentosExchangeDropTarget]="targetOf(up.path, up.archive)"
       [canWrite]="canWrite()"
       (moveDropped)="moveDropped.emit($event)"
       (filesDropped)="filesDropped.emit($event)"
-      (click)="navigated.emit(up.path)"
+      (click)="navigate(up.path, up.archive)"
     >
       <span class="material-icons" aria-hidden="true">arrow_back</span>
       Back
@@ -27,21 +27,21 @@
         [canWrite]="canWrite()"
         (moveDropped)="moveDropped.emit($event)"
         (filesDropped)="filesDropped.emit($event)"
-        (click)="navigated.emit('')"
+        (click)="navigate('')"
       >
         root
       </button>
-      @for (segment of ancestors(); track segment.path) {
+      @for (segment of ancestors(); track $index) {
         <span class="folder-nav__sep" aria-hidden="true">/</span>
         <button
           type="button"
           class="folder-nav__crumb"
           [attr.data-track]="'ExchangeFolderNav-ancestor_' + segment.path"
-          [agentosExchangeDropTarget]="targetOf(segment.path)"
+          [agentosExchangeDropTarget]="targetOf(segment.path, segment.archive)"
           [canWrite]="canWrite()"
           (moveDropped)="moveDropped.emit($event)"
           (filesDropped)="filesDropped.emit($event)"
-          (click)="navigated.emit(segment.path)"
+          (click)="navigate(segment.path, segment.archive)"
         >
           {{ segment.label }}
         </button>
