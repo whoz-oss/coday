@@ -171,6 +171,8 @@ export interface PendingAttachment {
   error?: string
   /** Scope the file was actually uploaded to; recorded at upload time, drives the mention. */
   uploadedScope?: ExchangeScope
+  /** Name the server stored the file under (cleaned at upload); drives the mention. */
+  uploadedName?: string
 }
 
 /**
@@ -199,7 +201,9 @@ export function isNamespaceTargeted(text: string, canWriteNamespace: boolean): b
  */
 export function buildAttachmentMention(attachments: PendingAttachment[]): string {
   const namesFor = (scope: ExchangeScope): string[] =>
-    attachments.filter((attachment) => attachment.uploadedScope === scope).map((attachment) => attachment.file.name)
+    attachments
+      .filter((attachment) => attachment.uploadedScope === scope)
+      .map((attachment) => attachment.uploadedName ?? attachment.file.name)
 
   const lines: string[] = []
   const caseNames = namesFor(ExchangeFileEntryScopeEnum.CASE)

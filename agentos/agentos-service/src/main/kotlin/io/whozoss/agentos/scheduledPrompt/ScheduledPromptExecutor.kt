@@ -306,7 +306,8 @@ class ScheduledPromptExecutor(
      * Materialise [ScheduledPromptUserRun]s for all target users of [run].
      *
      * Delegates to a single Cypher INSERT-SELECT that resolves all deployment-target
-     * users via two paths (UserGroup deployment, Namespace deployment) and MERGEs one
+     * users (narrowed to [ScheduledPrompt.targetUserIds] when it is not empty) via two paths
+     * (UserGroup deployment, Namespace deployment) and MERGEs one
      * PENDING UserRun per distinct user — entirely inside Neo4j, no JVM heap pressure.
      *
      * Safe to call multiple times for the same Run (idempotent via MERGE).
@@ -348,7 +349,12 @@ class ScheduledPromptExecutor(
                 }
 
                 else -> {
-                    userRunRepository.materialize(run.id, scheduledPrompt.agentConfigId, namespaceId)
+                    userRunRepository.materialize(
+                        run.id,
+                        scheduledPrompt.agentConfigId,
+                        namespaceId,
+                        scheduledPrompt.targetUserIds.toSet(),
+                    )
                 }
             }
 

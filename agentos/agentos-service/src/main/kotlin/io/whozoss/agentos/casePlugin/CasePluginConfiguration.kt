@@ -26,6 +26,8 @@ import org.springframework.context.annotation.Configuration
  *   `CaseService`.
  * - [CaseHistoryService]: the past cases (`ListCases`, `SearchCases`). Like [CaseToolService], it injects
  *   repositories and services rather than `CaseService`.
+ * - [CasePluginConfigProperties]: the instance switch of `FreeCaseStarterForUser`
+ *   ([CasePluginConfigProperties.forUserEnabled]).
  */
 @Configuration
 class CasePluginConfiguration(
@@ -33,6 +35,7 @@ class CasePluginConfiguration(
     private val caseStarterService: CaseStarterService,
     private val caseSharingService: CaseSharingService,
     private val caseHistoryService: CaseHistoryService,
+    private val casePluginConfigProperties: CasePluginConfigProperties,
 ) {
     @Bean
     fun caseToolPlugin(): ToolPlugin =
@@ -42,5 +45,6 @@ class CasePluginConfiguration(
             caseSharingService = caseSharingService,
             caseHistoryService = caseHistoryService,
             caseToolService = caseToolService,
+            forUserEnabled = casePluginConfigProperties.forUserEnabled,
         )
 }

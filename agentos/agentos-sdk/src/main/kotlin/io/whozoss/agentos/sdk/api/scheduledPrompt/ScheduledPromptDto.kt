@@ -175,6 +175,12 @@ data class ScheduledPromptDto(
      * namespace's automation is. True requires one: the run fails when none can be created.
      */
     val worktree: Boolean = false,
+    /**
+     * Namespace members this scheduled prompt runs for. Empty (default) = every member the agent is deployed to.
+     * Non-empty = only those of them: a listed user who is not (or no longer) a deployment target gets nothing.
+     * Namespace scope only (422 on a platform prompt). Replaced as a whole on PUT.
+     */
+    val targetUserIds: List<UUID> = emptyList(),
     /** Next scheduled run time (UTC). Read-only: calculated by the backend, ignored on POST/PUT. */
     val nextRunAt: Instant? = null,
     /** Last time this scheduled prompt was triggered. Read-only. Null until first run. */

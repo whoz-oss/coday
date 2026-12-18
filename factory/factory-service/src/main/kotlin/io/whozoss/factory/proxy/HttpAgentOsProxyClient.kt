@@ -130,7 +130,13 @@ class HttpAgentOsProxyClient(
             validate(remote)
         } catch (error: RestClientResponseException) {
             if (error.statusCode.value() != 409) throw error
-            validate(read() ?: error("Conflicting AgentOS root case cannot be read"))
+            // After a conflict the root case must exist; if it does not, AgentOS refused the creation and says why.
+            val existing = read()
+                ?: throw io.whozoss.factory.workspace.TerminalWorkspaceAdoptionException(
+                    "AgentOS refused to create the run root case (HTTP 409): " +
+                        error.responseBodyAsString.trim().take(500).ifBlank { "no details" },
+                )
+            validate(existing)
         }
     }
 

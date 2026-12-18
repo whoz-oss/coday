@@ -1007,13 +1007,14 @@ export class ExchangeStateService {
 
   /**
    * Upload [file] into [directory], by default the folder being browsed at the time of the call. A batch passes the
-   * folder it captured at its start, so every file goes where the user was when choosing them.
+   * folder it captured at its start, so every file goes where the user was when choosing them. On success the
+   * result carries the stored entry: the server cleans the name, so `entry.filename` may differ from `file.name`.
    */
   async uploadFile(
     scope: ExchangeScope,
     file: File,
     directory: string = this.currentDirectory(scope)
-  ): Promise<{ success: boolean; error?: string }> {
+  ): Promise<{ success: boolean; error?: string; entry?: ExchangeFileEntry }> {
     const id = this.idOf(scope)
     if (!id) return { success: false, error: 'No active scope' }
     const uploading = this.uploadingOf(scope)
@@ -1022,10 +1023,10 @@ export class ExchangeStateService {
     const upload$ = this.apiOf(scope).upload(id, file, path)
     return new Promise((resolve) => {
       upload$.subscribe({
-        next: () => {
+        next: (entry) => {
           uploading.set(false)
           if (id === this.idOf(scope)) this.refreshScope(scope)
-          resolve({ success: true })
+          resolve({ success: true, entry })
         },
         error: (err: { status?: number; message?: string; error?: { message?: string } }) => {
           uploading.set(false)

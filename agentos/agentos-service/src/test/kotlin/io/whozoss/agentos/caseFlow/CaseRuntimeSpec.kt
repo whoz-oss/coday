@@ -2442,5 +2442,275 @@ class CaseRuntimeSpec : StringSpec() {
             // In progress during the run that requested it, no longer once that run has ended.
             toolRunningPerRun shouldBe listOf(true, false)
         }
+
+        // -------------------------------------------------------------------------
+        // An answer posted while the asking turn is still closing must resume the agent
+        // -------------------------------------------------------------------------
+
+        "an answer posted while the asking turn is still running resumes the agent exactly once" {
+            val agentName = "asking-agent"
+            val agentId = UUID.nameUUIDFromBytes(agentName.toByteArray())
+            val caseId = UUID.randomUUID()
+            val savedEvents = CopyOnWriteArrayList<CaseEvent>()
+            val runCalls = mutableListOf<String>()
+            val answerer = Actor("user-1", "User", ActorRole.USER)
+            lateinit var question: QuestionEvent
+            lateinit var runtime: CaseRuntime
+            runtime =
+                CaseRuntime(
+                    id = caseId,
+                    namespaceId = namespaceId,
+                    caseCreatedAt = Instant.EPOCH,
+                    updateStatusCallback = { _, _ -> },
+                    storeEvent = { event -> savedEvents.add(event); event },
+                    selectAgent = { _, _ -> listOf(agentSelectedEvent(caseId, agentName)) },
+                    isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+                    runAgent = { name, _, _, _, _ ->
+                        runCalls += name
+                        runtime.pushEvents(
+                            listOf(AgentFinishedEvent(namespaceId = namespaceId, caseId = caseId, agentId = agentId, agentName = name)),
+                        )
+                        if (runCalls.size == 1) {
+                            // Like AgentInterruptHandler: the agent finishes, then the question is emitted.
+                            question =
+                                QuestionEvent(
+                                    namespaceId = namespaceId,
+                                    caseId = caseId,
+                                    agentId = agentId,
+                                    agentName = name,
+                                    question = "What is your choice?",
+                                )
+                            runtime.pushEvents(listOf(question))
+                            // The user answers at once, while this turn has not released the runtime yet:
+                            // the answer's own run() finds the runtime in flight and returns.
+                            runtime.addUserMessage(answerer, listOf(MessageContent.Text("yes")), answerToEventId = question.id)
+                            runtime.run()
+                        }
+                    },
+                )
+            runtime.addUserMessage(userActor, userMessage)
+
+            runtime.run()
+
+            runCalls shouldBe listOf(agentName, agentName)
+            savedEvents.filterIsInstance<AgentSelectedEvent>().filter { it.questionId == question.id } shouldHaveSize 1
+            runtime.statusFlow.value shouldBe CaseStatus.IDLE
+        }
+
+        "an answer posted while the idle status is being published resumes the agent" {
+            val agentName = "asking-agent"
+            val agentId = UUID.nameUUIDFromBytes(agentName.toByteArray())
+            val caseId = UUID.randomUUID()
+            val savedEvents = CopyOnWriteArrayList<CaseEvent>()
+            val runCalls = mutableListOf<String>()
+            val answerer = Actor("user-1", "User", ActorRole.USER)
+            var answered = false
+            // Assigned by the first runAgent call, which always precedes the first IDLE status callback.
+            lateinit var question: QuestionEvent
+            lateinit var runtime: CaseRuntime
+            runtime =
+                CaseRuntime(
+                    id = caseId,
+                    namespaceId = namespaceId,
+                    caseCreatedAt = Instant.EPOCH,
+                    updateStatusCallback = { _, status ->
+                        // The window between the end of the turn loop and the release of the runtime.
+                        if (status == CaseStatus.IDLE && !answered) {
+                            answered = true
+                            runtime.addUserMessage(answerer, listOf(MessageContent.Text("yes")), answerToEventId = question.id)
+                        }
+                    },
+                    storeEvent = { event -> savedEvents.add(event); event },
+                    selectAgent = { _, _ -> listOf(agentSelectedEvent(caseId, agentName)) },
+                    isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+                    runAgent = { name, _, _, _, _ ->
+                        runCalls += name
+                        runtime.pushEvents(
+                            listOf(AgentFinishedEvent(namespaceId = namespaceId, caseId = caseId, agentId = agentId, agentName = name)),
+                        )
+                        if (runCalls.size == 1) {
+                            question =
+                                QuestionEvent(
+                                    namespaceId = namespaceId,
+                                    caseId = caseId,
+                                    agentId = agentId,
+                                    agentName = name,
+                                    question = "What is your choice?",
+                                )
+                            runtime.pushEvents(listOf(question))
+                        }
+                    },
+                )
+            runtime.addUserMessage(userActor, userMessage)
+
+            runtime.run()
+
+            runCalls shouldBe listOf(agentName, agentName)
+            savedEvents.filterIsInstance<AgentSelectedEvent>().filter { it.questionId == question.id } shouldHaveSize 1
+            runtime.statusFlow.value shouldBe CaseStatus.IDLE
+        }
+
+        "a turn ending on an unanswered question does not run again" {
+            val agentName = "asking-agent"
+            val agentId = UUID.nameUUIDFromBytes(agentName.toByteArray())
+            val caseId = UUID.randomUUID()
+            val runCalls = mutableListOf<String>()
+            lateinit var runtime: CaseRuntime
+            runtime =
+                CaseRuntime(
+                    id = caseId,
+                    namespaceId = namespaceId,
+                    caseCreatedAt = Instant.EPOCH,
+                    updateStatusCallback = { _, _ -> },
+                    storeEvent = { it },
+                    selectAgent = { _, _ -> listOf(agentSelectedEvent(caseId, agentName)) },
+                    isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+                    runAgent = { name, _, _, _, _ ->
+                        runCalls += name
+                        runtime.pushEvents(
+                            listOf(
+                                AgentFinishedEvent(namespaceId = namespaceId, caseId = caseId, agentId = agentId, agentName = name),
+                                QuestionEvent(
+                                    namespaceId = namespaceId,
+                                    caseId = caseId,
+                                    agentId = agentId,
+                                    agentName = name,
+                                    question = "What is your choice?",
+                                ),
+                            ),
+                        )
+                    },
+                )
+            runtime.addUserMessage(userActor, userMessage)
+
+            runtime.run()
+
+            runCalls shouldBe listOf(agentName)
+            runtime.statusFlow.value shouldBe CaseStatus.IDLE
+        }
+
+        "an answer stored in a turn that is killed does not resume the agent" {
+            val agentName = "asking-agent"
+            val agentId = UUID.nameUUIDFromBytes(agentName.toByteArray())
+            val caseId = UUID.randomUUID()
+            val runCalls = mutableListOf<String>()
+            val answerer = Actor("user-1", "User", ActorRole.USER)
+            lateinit var runtime: CaseRuntime
+            runtime =
+                CaseRuntime(
+                    id = caseId,
+                    namespaceId = namespaceId,
+                    caseCreatedAt = Instant.EPOCH,
+                    updateStatusCallback = { _, _ -> },
+                    storeEvent = { it },
+                    selectAgent = { _, _ -> listOf(agentSelectedEvent(caseId, agentName)) },
+                    isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+                    runAgent = { name, _, _, _, _ ->
+                        runCalls += name
+                        val question =
+                            QuestionEvent(
+                                namespaceId = namespaceId,
+                                caseId = caseId,
+                                agentId = agentId,
+                                agentName = name,
+                                question = "What is your choice?",
+                            )
+                        runtime.pushEvents(
+                            listOf(
+                                AgentFinishedEvent(namespaceId = namespaceId, caseId = caseId, agentId = agentId, agentName = name),
+                                question,
+                            ),
+                        )
+                        runtime.addUserMessage(answerer, listOf(MessageContent.Text("yes")), answerToEventId = question.id)
+                        runtime.requestKill()
+                    },
+                )
+            runtime.addUserMessage(userActor, userMessage)
+
+            runtime.run()
+
+            runCalls shouldBe listOf(agentName)
+            runtime.statusFlow.value shouldBe CaseStatus.KILLED
+        }
+
+        "an answer stored in a turn that is stopped does not resume the agent" {
+            val outcome = runTurnStoppedAfterAnswer { it.requestInterrupt() }
+
+            outcome.runCalls shouldBe listOf("asking-agent")
+            outcome.questionResumed shouldBe false
+            outcome.finalStatus shouldBe CaseStatus.IDLE
+        }
+
+        "an answer stored in a turn that is stopped by a shutdown does not resume the agent" {
+            val outcome = runTurnStoppedAfterAnswer { it.requestShutdownStop() }
+
+            outcome.runCalls shouldBe listOf("asking-agent")
+            outcome.questionResumed shouldBe false
+            outcome.finalStatus shouldBe CaseStatus.IDLE
+        }
+    }
+
+    /** What [runTurnStoppedAfterAnswer] observed once the run returned. */
+    private data class StoppedTurnOutcome(
+        val runCalls: List<String>,
+        val questionResumed: Boolean,
+        val finalStatus: CaseStatus,
+    )
+
+    /**
+     * Runs a turn in which the agent asks a question, the user answers it while the turn is still in flight, then
+     * [stop] is requested. The answer's own launch is skipped by the in-flight guard, so only the re-check of
+     * [CaseRuntime.run] could resume the agent, and it must not after a stop.
+     */
+    private suspend fun runTurnStoppedAfterAnswer(stop: (CaseRuntime) -> Unit): StoppedTurnOutcome {
+        val agentName = "asking-agent"
+        val agentId = UUID.nameUUIDFromBytes(agentName.toByteArray())
+        val caseId = UUID.randomUUID()
+        val savedEvents = CopyOnWriteArrayList<CaseEvent>()
+        val runCalls = mutableListOf<String>()
+        val answerer = Actor("user-1", "User", ActorRole.USER)
+        lateinit var question: QuestionEvent
+        lateinit var runtime: CaseRuntime
+        runtime =
+            CaseRuntime(
+                id = caseId,
+                namespaceId = namespaceId,
+                caseCreatedAt = Instant.EPOCH,
+                updateStatusCallback = { _, _ -> },
+                storeEvent = { event -> savedEvents.add(event); event },
+                selectAgent = { _, _ -> listOf(agentSelectedEvent(caseId, agentName)) },
+                isAgentAuthorized = TRUE_FOR_ANY_AGENTS,
+                runAgent = { name, _, _, _, _ ->
+                    runCalls += name
+                    runtime.pushEvents(
+                        listOf(AgentFinishedEvent(namespaceId = namespaceId, caseId = caseId, agentId = agentId, agentName = name)),
+                    )
+                    if (runCalls.size == 1) {
+                        question =
+                            QuestionEvent(
+                                namespaceId = namespaceId,
+                                caseId = caseId,
+                                agentId = agentId,
+                                agentName = name,
+                                question = "What is your choice?",
+                            )
+                        runtime.pushEvents(listOf(question))
+                        // The answer's own run() finds the runtime in flight and returns at once.
+                        runtime.addUserMessage(answerer, listOf(MessageContent.Text("yes")), answerToEventId = question.id)
+                        runtime.run()
+                        stop(runtime)
+                    }
+                },
+            )
+        runtime.addUserMessage(userActor, userMessage)
+
+        // A shutdown stop cancels the turn job: the outcome is read whether or not run() rethrows it.
+        runCatching { runtime.run() }
+
+        return StoppedTurnOutcome(
+            runCalls = runCalls,
+            questionResumed = savedEvents.filterIsInstance<AgentSelectedEvent>().any { it.questionId == question.id },
+            finalStatus = runtime.statusFlow.value,
+        )
     }
 }

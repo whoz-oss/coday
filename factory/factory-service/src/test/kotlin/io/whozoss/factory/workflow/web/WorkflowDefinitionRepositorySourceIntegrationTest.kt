@@ -6,6 +6,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.whozoss.factory.Neo4jDomainIntegrationTest
 import io.whozoss.factory.proxy.AgentOsProxyClient
+import io.whozoss.factory.workflow.domain.CanonicalHash
 import io.whozoss.factory.workflow.persistence.WorkflowRepository
 import io.whozoss.factory.workstream.domain.Workstream
 import io.whozoss.factory.workstream.domain.WorkstreamStatus
@@ -188,6 +189,74 @@ class WorkflowDefinitionRepositorySourceIntegrationTest : Neo4jDomainIntegration
         val refused = launch("launch-conflict")
         assertThat(refused.statusCode).isEqualTo(HttpStatus.CONFLICT)
         assertThat(errorCode(refused)).isEqualTo("WORKFLOW_DEFINITION_CONFLICT")
+    }
+
+    @Test
+    fun `a run pinned to the registry copy keeps it and relaunches on it after a differing file appears`() {
+        assertThat(post("/api/factory/workflow-definitions", definition("From the registry")).statusCode).isEqualTo(HttpStatus.CREATED)
+        val registryHash = workflowRepository.findDefinition(scope, type, "1.0.0")!!.definitionHash
+        val created = launch("pinned-active", mapOf("definitionVersion" to "1.0.0", "definitionHash" to registryHash))
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+
+        writeFile("From the repository")
+        val source = data(created)["workflowId"] as String
+        val relaunched = post("/api/factory/workflows/$source/relaunch", mapOf("namespaceId" to namespace), "pinned-active-relaunch")
+
+        assertThat(relaunched.statusCode).isEqualTo(HttpStatus.CREATED)
+        assertThat((data(relaunched)["instance"] as Map<*, *>)["definitionHash"]).isEqualTo(registryHash)
+        assertThat(workflowRepository.findDefinition(scope, type, "1.0.0")?.definitionHash).isEqualTo(registryHash)
+    }
+
+    @Test
+    fun `a run pinned to an archived registry copy is never relaunched from a differing file`() {
+        assertThat(post("/api/factory/workflow-definitions", definition("From the registry")).statusCode).isEqualTo(HttpStatus.CREATED)
+        val registryHash = workflowRepository.findDefinition(scope, type, "1.0.0")!!.definitionHash
+        val created = launch("pinned-archived", mapOf("definitionVersion" to "1.0.0", "definitionHash" to registryHash))
+        assertThat(created.statusCode).isEqualTo(HttpStatus.CREATED)
+        val source = data(created)["workflowId"] as String
+        makeTerminal(source)
+
+        val archived = restTemplate.exchange(
+            "/api/factory/workflow-definitions/$type/1.0.0",
+            HttpMethod.DELETE,
+            HttpEntity<Void>(headers()),
+            jsonType(),
+        )
+        assertThat(archived.statusCode).isEqualTo(HttpStatus.OK)
+        writeFile("From the repository")
+
+        val relaunched = post("/api/factory/workflows/$source/relaunch", mapOf("namespaceId" to namespace), "pinned-archived-relaunch")
+        assertThat(relaunched.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat(errorCode(relaunched)).isEqualTo("WORKFLOW_DEFINITION_DEPRECATED")
+
+        val fileRow = items(listCatalog()).single { it["workflowType"] == type }
+        assertThat(fileRow).containsEntry("sources", listOf("REPO")).containsEntry("launchable", false)
+            .containsEntry("blockedReason", "WORKFLOW_DEFINITION_VERSION_ARCHIVED")
+            .containsEntry("registryDefinitionHash", registryHash)
+
+        val unpinned = launch("archived-unpinned")
+        assertThat(unpinned.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat(errorCode(unpinned)).isEqualTo("WORKFLOW_DEFINITION_CONFLICT")
+        assertThat(workflowRepository.findDefinition(scope, type, "1.0.0")?.definitionHash).isEqualTo(registryHash)
+    }
+
+    /** Moves a run to `failed`, as `WorkflowControllerHttpTest` does, so that archiving its definition is allowed. */
+    private fun makeTerminal(workflowId: String) {
+        val current = workflowRepository.findInstance(scope, namespace, workflowId)!!
+        val next = current.copy(revision = current.revision + 1, instance = current.instance + ("status" to "failed"))
+        assertThat(workflowRepository.updateInstance(scope, namespace, workflowId, current.revision, next)).isTrue()
+        val projection = workflowRepository.findProjection(scope, namespace, workflowId)!!
+        val failed = projection.projection + ("status" to "failed")
+        workflowRepository.publishProjection(
+            scope,
+            projection.copy(
+                revision = 0,
+                status = "failed",
+                projection = failed,
+                projectionHash = CanonicalHash.workflowProjectionHash(failed),
+            ),
+            null,
+        )
     }
 
     @Test

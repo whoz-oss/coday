@@ -116,6 +116,12 @@
                 >
               }
             </div>
+            @if (isConflict(definition)) {
+              <p class="wf-card__note sf-mono" data-workflow-conflict-hashes>{{ conflictHashes(definition) }}</p>
+              @if (blockedReason(definition); as reason) {
+                <p class="wf-card__note" data-workflow-blocked-reason>{{ reason }}</p>
+              }
+            }
           </div>
           <span class="wf-card__hash sf-mono" data-workflow-hash [title]="definition.definitionHash ?? ''">
             {{ shortHash(definition) }}

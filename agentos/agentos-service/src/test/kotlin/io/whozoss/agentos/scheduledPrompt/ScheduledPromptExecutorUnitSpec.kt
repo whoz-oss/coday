@@ -314,6 +314,53 @@ class ScheduledPromptExecutorUnitSpec : StringSpec() {
             userRuns.map { it.userId }.toSet() shouldBe setOf(userId1, userId2)
         }
 
+        "Phase A: materialise hands the prompt's selected users to the repository, none by default" {
+            forAll(
+                row(listOf(userId1), setOf(userId1)),
+                row(emptyList<UUID>(), emptySet<UUID>()),
+            ) { selection, expectedTargets ->
+                val sp = makeScheduledPrompt().copy(targetUserIds = selection)
+                val run = makeRun(sp)
+                val runRepo = InMemoryScheduledPromptRunRepository().also { it.insert(run) }
+                val userRunRepo =
+                    mockk<ScheduledPromptUserRunRepository>().also {
+                        every { it.materialize(run.id, agentId, namespaceId, expectedTargets) } returns 1
+                    }
+
+                executor(
+                    spRepo = makeSpRepo(sp),
+                    runRepo = runRepo,
+                    userRunRepo = userRunRepo,
+                    promptService = mockk(relaxed = true),
+                    caseService = mockk(relaxed = true),
+                    permissionService = mockk(relaxed = true),
+                    userService = mockk(relaxed = true),
+                ).materialize(run, sp, makeAgentConfig())
+
+                verify(exactly = 1) { userRunRepo.materialize(run.id, agentId, namespaceId, expectedTargets) }
+            }
+        }
+
+        "Phase A: a selection narrows the users reached, so a LOOP agent deployed to two users passes with one selected" {
+            val sp = makeScheduledPrompt().copy(targetUserIds = listOf(userId1))
+            val run = makeRun(sp)
+            val runRepo = InMemoryScheduledPromptRunRepository().also { it.insert(run) }
+            val userRunRepo = makeUserRunRepo(setOf(userId1, userId2))
+
+            executor(
+                spRepo = makeSpRepo(sp),
+                runRepo = runRepo,
+                userRunRepo = userRunRepo,
+                promptService = mockk(relaxed = true),
+                caseService = mockk(relaxed = true),
+                permissionService = mockk(relaxed = true),
+                userService = mockk(relaxed = true),
+            ).materialize(run, sp, makeAgentConfig().copy(executionMode = ExecutionMode.LOOP))
+
+            userRunRepo.all().map { it.userId } shouldBe listOf(userId1)
+            runRepo.findById(run.id)!!.status shouldBe RunStatus.RUNNING
+        }
+
         "Phase A: materialise transitions Run to RUNNING" {
             val sp = makeScheduledPrompt()
             val run = makeRun(sp)

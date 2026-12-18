@@ -182,6 +182,7 @@ describe('WorkflowsPageComponent', () => {
           sources: ['REGISTRY', 'REPO'],
           conflict: true,
           launchable: false,
+          blockedReason: 'WORKFLOW_DEFINITION_CONFLICT',
         },
         { workflowType: 'legacy', version: '1.0.0', definitionHash: 'f'.repeat(64) },
       ],
@@ -220,6 +221,51 @@ describe('WorkflowsPageComponent', () => {
       expect(marker.getAttribute('title')).toContain('eeeeeeeeeeee')
     })
 
+    it('shows both hashes and the reason on a conflicting card only', async () => {
+      const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(catalog)) })
+      const { host } = await setup(api)
+      expect(host.querySelectorAll('[data-workflow-conflict-hashes]')).toHaveLength(1)
+      const card = query<HTMLElement>(host, '[data-workflow-card="clash@1.0.0"]')
+      expect(query(card, '[data-workflow-conflict-hashes]').textContent).toContain(
+        'Registry dddddddddddd · Repo eeeeeeeeeeee'
+      )
+      expect(query(card, '[data-workflow-blocked-reason]').textContent).toContain('different content')
+      expect(
+        host.querySelector('[data-workflow-card="registry-only@1.0.0"] [data-workflow-conflict-hashes]')
+      ).toBeNull()
+      expect(host.querySelectorAll('[data-workflow-blocked-reason]')).toHaveLength(1)
+    })
+
+    it('names the registry and file hashes of a repository row whose registry copy is archived', async () => {
+      const api = createApi({
+        getWorkflowDefinitions: jest.fn().mockReturnValue(
+          of({
+            items: [
+              {
+                workflowType: 'late',
+                version: '1.0.0',
+                definitionHash: 'e'.repeat(64),
+                registryDefinitionHash: 'd'.repeat(64),
+                sources: ['REPO'],
+                namespaceIds: [NS],
+                conflict: true,
+                launchable: false,
+                blockedReason: 'WORKFLOW_DEFINITION_VERSION_ARCHIVED',
+              },
+            ],
+          })
+        ),
+      })
+      const { host } = await setup(api)
+      const card = query<HTMLElement>(host, '[data-workflow-card="late@1.0.0"]')
+      expect(query(card, '[data-workflow-conflict-hashes]').textContent).toContain(
+        'Registry dddddddddddd · Repo eeeeeeeeeeee'
+      )
+      const reason = query(card, '[data-workflow-blocked-reason]').textContent ?? ''
+      expect(reason).toContain('archived')
+      expect(reason).toContain('new version')
+    })
+
     it('lists the diagnostics of unusable repository files in a warning panel', async () => {
       const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(catalog)) })
       const { host } = await setup(api)
@@ -236,8 +282,9 @@ describe('WorkflowsPageComponent', () => {
       const api = createApi({ getWorkflowDefinitions: jest.fn().mockReturnValue(of(definitions)) })
       const { host } = await setup(api)
       expect(host.querySelector('[data-workflow-diagnostics]')).toBeNull()
-      expect(host.querySelector('[data-workflow-repository-info]')).toBeNull()
       expect(host.querySelector('[data-workflow-conflict]')).toBeNull()
+      expect(host.querySelector('[data-workflow-conflict-hashes]')).toBeNull()
+      expect(host.querySelector('[data-workflow-blocked-reason]')).toBeNull()
     })
 
     describe('unavailable repository source', () => {

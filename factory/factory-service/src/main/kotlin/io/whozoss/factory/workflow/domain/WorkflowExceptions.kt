@@ -49,6 +49,14 @@ object WorkflowErrorCodes {
     const val WORKFLOW_DEFINITION_DEPRECATED = "WORKFLOW_DEFINITION_DEPRECATED"
 
     /**
+     * Catalog `blockedReason` only, never thrown: a repository file whose `type@version` is archived in the registry
+     * with a different content. Archived versions are kept forever and never reactivated, so the file cannot be
+     * launched; the fix is to publish it under a new version. A launch attempt is refused with
+     * [WORKFLOW_DEFINITION_CONFLICT].
+     */
+    const val WORKFLOW_DEFINITION_VERSION_ARCHIVED = "WORKFLOW_DEFINITION_VERSION_ARCHIVED"
+
+    /**
      * 409 — archiving a definition is refused because at least one non-terminal run (pending, ready, running,
      * waiting, blocked or needs_research) pins it. Finished, failed, cancelled and destroyed runs never block.
      */

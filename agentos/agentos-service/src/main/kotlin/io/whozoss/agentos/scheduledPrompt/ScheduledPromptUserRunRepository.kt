@@ -45,13 +45,14 @@ interface ScheduledPromptUserRunRepository {
      *
      * Super-admins are excluded unless they are also members of a deployed group/namespace.
      *
-     * Then MERGEs a PENDING [ScheduledPromptUserRun] for each distinct user.
+     * Then MERGEs a PENDING [ScheduledPromptUserRun] for each distinct user. When [targetUserIds] is not empty,
+     * only the resolved users whose id is in it get a UserRun (filter, never addition).
      *
      * Safe to replay on crash — MERGE is idempotent on the composite UNIQUE `(runId, userId)` constraint.
      *
      * Returns the number of UserRuns created (0 when all already existed or no users found).
      */
-    fun materialize(runId: UUID, agentConfigId: UUID, namespaceId: UUID): Int
+    fun materialize(runId: UUID, agentConfigId: UUID, namespaceId: UUID, targetUserIds: Set<UUID> = emptySet()): Int
 
     /**
      * Claim up to [limit] available UserRuns for execution.

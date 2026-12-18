@@ -6,7 +6,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner'
 import { MatSlideToggleModule } from '@angular/material/slide-toggle'
 import { WorkflowDefinition, WorkflowDefinitionDiagnostic } from '../../core/factory-api.service'
 import { FactoryStore } from '../../core/factory.store'
-import { provenanceLabel } from '../../core/launch-definitions'
+import { blockedReasonLabel, provenanceLabel, sourceHashes } from '../../core/launch-definitions'
 import { ShellState } from '../../core/shell-state'
 import { WorkflowDefinitionsStateService } from '../../core/workflow-definitions-state.service'
 
@@ -94,10 +94,23 @@ export class WorkflowsPageComponent {
     return definition.conflict === true
   }
 
+  /** Both hashes of a conflict, shortened and named by source, e.g. `Registry dddddddddddd · Repo eeeeeeeeeeee`. */
+  protected conflictHashes(definition: WorkflowDefinition): string {
+    const short = (hash: string | null): string => (hash ? hash.slice(0, 12) : 'unknown')
+    const { registry, repo } = sourceHashes(definition)
+    return `Registry ${short(registry)} · Repo ${short(repo)}`
+  }
+
+  /** Why a conflicting definition cannot be launched; empty when it can. */
+  protected blockedReason(definition: WorkflowDefinition): string {
+    return definition.launchable === false ? blockedReasonLabel(definition.blockedReason) : ''
+  }
+
   /** Tooltip of the conflict chip: both hashes, shortened. */
   protected conflictHint(definition: WorkflowDefinition): string {
-    const short = (hash: unknown): string => (typeof hash === 'string' && hash ? hash.slice(0, 12) : 'unknown')
-    return `Registry and repository hold different content for this version. Registry ${short(definition.definitionHash)}, repository ${short(definition.repoDefinitionHash)}.`
+    const short = (hash: string | null): string => (hash ? hash.slice(0, 12) : 'unknown')
+    const { registry, repo } = sourceHashes(definition)
+    return `Registry and repository hold different content for this version. Registry ${short(registry)}, repository ${short(repo)}.`
   }
 
   protected definitionKey(definition: WorkflowDefinition): string {

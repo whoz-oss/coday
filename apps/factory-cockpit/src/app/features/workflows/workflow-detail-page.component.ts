@@ -65,6 +65,8 @@ export class WorkflowDetailPageComponent {
     return !sources?.length || sources.includes('REGISTRY')
   })
   protected readonly provenance = computed(() => provenanceLabel(this.state.definition()?.registrySources))
+  /** A repository file also holds this version: archiving then only concerns the registry copy. */
+  protected readonly hasRepoCopy = computed(() => !!this.state.definition()?.registrySources?.includes('REPO'))
   /** The two buttons of a human gate, in display order. */
   protected readonly checkpointButtons: readonly ('approve' | 'reject')[] = ['approve', 'reject']
 
@@ -74,12 +76,16 @@ export class WorkflowDetailPageComponent {
     const { workflowType, version } = definition
     if (!workflowType || !version) return
     this.deleting.set(true)
+    const repoCopy = this.hasRepoCopy()
+    const archiveMessage =
+      'Archive this registered version? It will be hidden from the Workflows list by default and can no longer be selected for new runs. Existing runs, including completed, failed, cancelled and destroyed ones, are not deleted or changed and stay readable. Archiving is refused while an active workflow uses this version or an active parent Run may use it from its frozen catalog. To use it again, edit it and save a new version.'
     const data: ConfirmDialogData = {
-      title: 'Delete workflow',
+      title: repoCopy ? 'Archive registry copy' : 'Delete workflow',
       detail: `${definition.title || workflowType} · ${workflowType}@${version}`,
-      message:
-        'Archive this registered version? It will be hidden from the Workflows list by default and can no longer be selected for new runs. Existing runs, including completed, failed, cancelled and destroyed ones, are not deleted or changed and stay readable. Archiving is refused while an active workflow uses this version or an active parent Run may use it from its frozen catalog. To use it again, edit it and save a new version.',
-      confirmLabel: 'Archive workflow',
+      message: repoCopy
+        ? `Only the registry copy is archived. The repository file is not changed and this version stays unavailable for new runs; to use the file, publish it under a new version. ${archiveMessage}`
+        : archiveMessage,
+      confirmLabel: repoCopy ? 'Archive registry copy' : 'Archive workflow',
       destructive: true,
     }
     this.dialog

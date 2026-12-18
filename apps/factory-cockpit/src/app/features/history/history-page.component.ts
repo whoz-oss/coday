@@ -12,16 +12,42 @@ import { MatSort, MatSortModule } from '@angular/material/sort'
 import { MatTableDataSource, MatTableModule } from '@angular/material/table'
 import { FactoryStore } from '../../core/factory.store'
 import { aggregateCosts, figuresOf } from '../../core/cost-aggregation'
-import { FactoryRun } from '../../core/models'
+import { FactoryRun, Tone } from '../../core/models'
 import { FrPaginatorIntl } from '../../core/paginator-intl.fr'
 import { ShellState } from '../../core/shell-state'
 import { UsdPipe } from '../../shared/pipes/format.pipes'
 import { PhaseBarComponent } from '../../shared/ui/phase-bar.component'
 import { StatusChipComponent } from '../../shared/ui/status-chip.component'
+import { RUN_STATUS_LABELS, RUN_STATUS_OPTIONS, RunStatusKey, runStatusKey } from '../workstreams/run-status-filter'
 
-type StatusFilter = 'all' | 'working' | 'destroyed'
+type StatusFilter = 'all' | RunStatusKey
+
+/** Chip look of one effective status; only `running` spins. */
+interface StatusChipPresentation {
+  tone: Tone
+  icon: string
+  spin: boolean
+}
+
+const STATUS_CHIP: Record<RunStatusKey, StatusChipPresentation> = {
+  running: { tone: 'blue', icon: 'progress_activity', spin: true },
+  pending: { tone: 'neutral', icon: 'schedule', spin: false },
+  waiting_human: { tone: 'amber', icon: 'person_alert', spin: false },
+  blocked: { tone: 'amber', icon: 'block', spin: false },
+  failed: { tone: 'red', icon: 'close', spin: false },
+  succeeded: { tone: 'green', icon: 'check', spin: false },
+  destroyed: { tone: 'neutral', icon: 'delete', spin: false },
+}
 
 interface Row extends FactoryRun {
+  /**
+   * Effective status, as on the Workstreams page. `FactoryRun.status` is the lifecycle (working/destroyed)
+   * and says nothing about whether the run is actually running.
+   */
+  statusKey: RunStatusKey
+  /** Pre-computed so the template never indexes a Record with the untyped `matCellDef` row. */
+  statusLabel: string
+  statusChip: StatusChipPresentation
   /** Null means Factory explicitly could not obtain run analytics. */
   cost: number | null
   unknownCostCount: number | null
@@ -53,31 +79,52 @@ interface Row extends FactoryRun {
 export class HistoryPageComponent {
   protected readonly store = inject(FactoryStore)
 
+  protected readonly statusOptions = RUN_STATUS_OPTIONS
+
   protected readonly columns = ['run', 'namespace', 'branch', 'status', 'phases', 'cost', 'actions']
   protected readonly query = signal('')
   protected readonly status = signal<StatusFilter>('all')
 
   /** Run-oriented history: one row per real Factory run. */
   protected readonly rows = computed<Row[]>(() =>
-    this.store.runs().map((run) => ({
-      ...run,
-      cost: figuresOf(run).cost,
-      unknownCostCount: figuresOf(run).unknownCostCount,
-    }))
+    this.store.runs().map((run) => {
+      const statusKey = runStatusKey(run)
+      const figures = figuresOf(run)
+      return {
+        ...run,
+        statusKey,
+        statusLabel: RUN_STATUS_LABELS[statusKey],
+        statusChip: STATUS_CHIP[statusKey],
+        cost: figures.cost,
+        unknownCostCount: figures.unknownCostCount,
+      }
+    })
   )
 
-  protected readonly counts = computed(() => ({
-    all: this.rows().length,
-    working: this.rows().filter((r) => r.status !== 'destroyed').length,
-    destroyed: this.rows().filter((r) => r.status === 'destroyed').length,
-  }))
+  protected readonly counts = computed<Record<StatusFilter, number>>(() => {
+    const counts: Record<StatusFilter, number> = {
+      all: 0,
+      running: 0,
+      pending: 0,
+      waiting_human: 0,
+      blocked: 0,
+      failed: 0,
+      succeeded: 0,
+      destroyed: 0,
+    }
+    for (const row of this.rows()) {
+      counts.all++
+      counts[row.statusKey]++
+    }
+    return counts
+  })
 
   protected readonly filtered = computed(() => {
     const q = this.query().trim().toLowerCase()
     const st = this.status()
     return this.rows().filter(
       (r) =>
-        (st === 'all' || (st === 'working' ? r.status !== 'destroyed' : r.status === 'destroyed')) &&
+        (st === 'all' || r.statusKey === st) &&
         (!q || [r.title, r.branch, r.id, r.run?.workflow].some((v) => v?.toLowerCase().includes(q)))
     )
   })
@@ -111,12 +158,12 @@ export class HistoryPageComponent {
       name: row.title,
       cost: row.cost,
       unknownCostCount: row.unknownCostCount,
-      active: row.status !== 'destroyed',
+      running: row.statusKey === 'running',
       pct: Math.max((row.cost / max) * 100, 0.5),
     }))
   })
 
-  protected readonly dataSource = new MatTableDataSource<Row>([])
+  protected readonly dataSource = this.createDataSource()
   private readonly sort = viewChild(MatSort)
   private readonly paginator = viewChild(MatPaginator)
 
@@ -131,6 +178,17 @@ export class HistoryPageComponent {
     })
   }
 
+  /** Only the status column is overridden (effective status, chip order); every other column keeps Material's default. */
+  private createDataSource(): MatTableDataSource<Row> {
+    const dataSource = new MatTableDataSource<Row>([])
+    const defaultAccessor = dataSource.sortingDataAccessor
+    const rank = new Map(RUN_STATUS_OPTIONS.map((option, index) => [option.value, index]))
+    dataSource.sortingDataAccessor = (row, column) =>
+      column === 'status' ? (rank.get(row.statusKey) ?? 0) : defaultAccessor(row, column)
+    return dataSource
+  }
+
+  /** CSV status is the effective status key (running, waiting_human, failed, destroyed…), not the lifecycle one. */
   protected exportCsv(): void {
     const lines = [
       'run_id;namespace_id;project;branch;status;workflow;cost_usd',
@@ -140,7 +198,7 @@ export class HistoryPageComponent {
           r.namespaceId ?? '',
           r.project,
           r.branch ?? '',
-          r.status,
+          r.statusKey,
           r.run?.workflow ?? r.title,
           r.cost?.toFixed(4) ?? '',
         ].join(';')

@@ -13,6 +13,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.whozoss.agentos.casePlugin.CasePluginConfigProperties
 import io.whozoss.agentos.casePlugin.CaseStarterOutput
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -77,6 +78,7 @@ class LoopWorkflowRunnerUnitSpec :
         class Fixture(
             objectMapper: ObjectMapper,
             maxItems: Int = 50,
+            forUserEnabled: Boolean = true,
         ) {
             val userService = mockk<UserService>()
             val calls = mutableListOf<Call>()
@@ -101,6 +103,7 @@ class LoopWorkflowRunnerUnitSpec :
                     objectMapper = objectMapper,
                     userService = userService,
                     limitsConfig = LimitsConfigProperties(agentLoopMaxItems = maxItems),
+                    casePluginConfig = CasePluginConfigProperties(forUserEnabled = forUserEnabled),
                 )
 
             fun success(id: UUID): ToolExecutionResult =
@@ -269,6 +272,18 @@ class LoopWorkflowRunnerUnitSpec :
             f.runner
                 .run(payload, context(listOf(searchTool(listOf("a")), f.starterTool), user = null)) { true }
                 .reason() shouldContain "identified user"
+        }
+
+        "aborts, naming the setting, when the instance does not enable starting cases for other users: nothing is searched nor started" {
+            val f = Fixture(objectMapper, forUserEnabled = false)
+            val search = searchTool(listOf("alice"))
+
+            val reason = f.run(search).reason()
+
+            reason shouldContain "agentos.case-plugin.for-user-enabled"
+            reason shouldContain "AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED"
+            coVerify(exactly = 0) { search.executeWithJson(any(), any()) }
+            f.calls shouldBe emptyList()
         }
 
         "aborts when FreeCaseStarter is not among the agent tools, before searching" {

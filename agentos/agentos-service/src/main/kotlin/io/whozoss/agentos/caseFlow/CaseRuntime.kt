@@ -591,15 +591,52 @@ class CaseRuntime(
      * - Kill requested ([requestKill] called): transitions to [CaseStatus.KILLED].
      *   Terminal — the service evicts the runtime.
      * - Max iterations reached: transitions to [CaseStatus.ERROR]. Terminal.
+     *
+     * When the turn ends while an answered question is still waiting for its resumption (see
+     * [answeredQuestionAwaiting]), another turn is run before returning. A stopped turn (Stop, shutdown stop or Kill)
+     * is never followed by an automatic one.
      */
     suspend fun run(owner: Admission? = null) {
+        var claimed = runOnce(owner)
+        // The explicit admission, if any, belonged to the first turn and has been released with it.
+        while (claimed && answeredQuestionAwaiting()) {
+            logger.info { "[CaseRuntime $id] An answer arrived while the previous turn was closing, resuming" }
+            claimed = runOnce(null)
+        }
+    }
+
+    /**
+     * Whether an answered question still has to resume its agent, in a runtime that can still run.
+     *
+     * An answer stored while the asking turn is closing (its [AgentFinishedEvent] is out and the UI is unlocked, but
+     * [runInFlight] is not yet released) is not resumed by its own launch: the in-flight guard of [runOnce] skips it, or
+     * the launch gate drops it. The pre-flight of [executeTurn] only looks at the answers stored before the turn
+     * started, so [run] checks again once the turn has released the runtime. The answer is added to the log before its
+     * launch tries to claim the runtime, so either that launch claims it, or this check, which follows the release, sees
+     * the answer. The pre-flight is idempotent (the claim is the [AgentSelectedEvent.questionId]), so seeing it twice
+     * resumes it once.
+     *
+     * Never true after a stop of any kind: a Stop or a shutdown stop ends the turn as [CaseStatus.IDLE], so the status
+     * alone does not tell it, but [stopRequest] is only reset by the next claim and still records it here. A stopped
+     * turn must not be followed by an automatic one; the answered question then waits for the next user message.
+     */
+    private fun answeredQuestionAwaiting(): Boolean =
+        !isStopRequested() && !_statusFlow.value.isTerminal() && findQuestionsToResume(conversation()).isNotEmpty()
+
+    /**
+     * One turn of [run]: claims the runtime, runs the turn and releases the runtime.
+     *
+     * @return true when this call claimed the runtime and ran a turn, false when it did nothing (not the owner of the
+     * admission, or a run is already in-flight).
+     */
+    private suspend fun runOnce(owner: Admission?): Boolean {
         val context = currentCoroutineContext()
         val claimed =
             synchronized(this) {
                 // A launch admitted by a CaseLaunchGate can be cancelled by Stop or Kill before it
                 // starts. Claiming the runtime and resetting the stop request must be atomic with that.
                 context.ensureActive()
-                if (owner != null && !ownsAdmission(owner)) return
+                if (owner != null && !ownsAdmission(owner)) return false
                 if (!runInFlight.compareAndSet(false, true)) {
                     false
                 } else {
@@ -609,7 +646,7 @@ class CaseRuntime(
             }
         if (!claimed) {
             logger.debug { "[CaseRuntime $id] run() already in-flight, skipping" }
-            return
+            return false
         }
 
         try {
@@ -634,6 +671,7 @@ class CaseRuntime(
                 if (owner != null && admission === owner && !admissionWriting) admission = null
             }
         }
+        return true
     }
 
     /**

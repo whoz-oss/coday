@@ -28,7 +28,13 @@ import { MatSelectModule } from '@angular/material/select'
 import { FactoryApiError, WorkflowInputDefinition } from '../../core/factory-api.service'
 import { LaunchStateService } from '../../core/launch-state.service'
 import { FactoryStore } from '../../core/factory.store'
-import { INTEGER_PATTERN, TICKET_PATTERN, declaredInputs, provenanceLabel } from '../../core/launch-definitions'
+import {
+  INTEGER_PATTERN,
+  TICKET_PATTERN,
+  blockedReasonLabel,
+  declaredInputs,
+  provenanceLabel,
+} from '../../core/launch-definitions'
 import { ShellState } from '../../core/shell-state'
 
 /** Human-readable, non-fabricated launch error message. */
@@ -100,6 +106,8 @@ export class LaunchPageComponent {
 
   protected readonly definitions = this.launchState.definitions
   protected readonly workflows = this.launchState.workflows
+  /** Versions listed but not launchable: shown disabled, with the reason. */
+  protected readonly blocked = this.launchState.blocked
   protected readonly namespaces = this.launchState.namespaces
   protected readonly submitting = this.launchState.submitting
   protected readonly successMessage = signal<string | null>(null)
@@ -112,6 +120,7 @@ export class LaunchPageComponent {
   protected readonly showVersions = signal(false)
 
   protected readonly provenanceLabel = provenanceLabel
+  protected readonly blockedReasonLabel = blockedReasonLabel
 
   protected readonly form = inject(NonNullableFormBuilder).group({
     workflowType: ['', Validators.required],

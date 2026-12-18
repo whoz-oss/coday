@@ -508,4 +508,103 @@ class ExchangeController(
     ) = exchangeCapabilityService.caseCapability(currentUserId(), caseId, root)
 
     private fun currentUserId(): String = userService.getCurrentUser().id.toString()
+
+    /**
+     * The name the uploaded file is stored under: the multipart filename cleaned to plain ASCII (accents and
+     * special characters replaced, see [ExchangeUploadNames]) so the agent tools can reach it. The response
+     * carries the stored name. It is a name, not a path: the cleaned name never holds a separator, and the target
+     * folder comes from the `path` query parameter.
+     */
+    private fun uploadFilename(file: MultipartFile): String =
+        file.originalFilename
+            ?.takeIf { it.isNotBlank() }
+            ?.let { ExchangeUploadNames.clean(it) }
+            ?: throw BadRequestException("Uploaded file must have a filename")
+
+    /**
+     * Translate storage-layer failures into the project's `@ResponseStatus` exceptions:
+     * - [FileExistsException] / [FileAlreadyExistsException] (create-only collision) -> 409 [ConflictException]
+     * - [ExchangeEditConflictException] (the file changed since the editor opened it) -> 409 [ConflictException]
+     * - a missing target -> 404 [ResourceNotFoundException] ([NoSuchFileException]).
+     * - a non-UTF-8 file read -> 400 [BadRequestException] ([CharacterCodingException]).
+     * - a file above the read limit -> 422 [UnprocessableEntityException] ([ExchangeFileTooLargeException]).
+     * - an invalid path (traversal, over-long segment, blank, illegal chars) -> 400 [BadRequestException]
+     *   ([InvalidExchangePathException]).
+     * - any other I/O failure -> 400 [BadRequestException] ([IOException]; generic message, since the
+     *   raw one carries the absolute path).
+     */
+    private fun <T> mapStorageErrors(block: () -> T): T =
+        try {
+            block()
+        } catch (e: FileExistsException) {
+            logger.debug(e) { "Exchange conflict (FileExistsException): ${e.message}" }
+            throw ConflictException(e.message ?: "File already exists", e)
+        } catch (e: ExchangeEditConflictException) {
+            logger.debug(e) { "Exchange edit conflict: ${e.message}" }
+            throw ConflictException(e.message ?: "The file was modified since it was opened", e)
+        } catch (e: FileAlreadyExistsException) {
+            // Generic message on purpose: a raw FileAlreadyExistsException carries the absolute server
+            // path and must not leak in the 409 body.
+            logger.debug(e) { "Exchange conflict (FileAlreadyExistsException): ${e.message}" }
+            throw ConflictException("File already exists", e)
+        } catch (e: NoSuchFileException) {
+            // Generic message on purpose: NoSuchFileException.message is the absolute server path.
+            logger.warn(e) { "Exchange file not found (NoSuchFileException): ${e.message}" }
+            throw ResourceNotFoundException("File not found")
+        } catch (e: CharacterCodingException) {
+            logger.warn(e) { "Exchange file encoding error (CharacterCodingException)" }
+            throw BadRequestException("File is not valid UTF-8 text and cannot be displayed")
+        } catch (e: ExchangeFileTooLargeException) {
+            logger.warn(e) { "Exchange file too large: ${e.message}" }
+            throw UnprocessableEntityException(e.message ?: "File is too large to read")
+        } catch (e: IOException) {
+            // Generic message on purpose: a raw FileSystemException carries the absolute server path.
+            logger.warn(e) { "Exchange I/O error (${e::class.simpleName}): ${e.message}" }
+            throw BadRequestException("Invalid file operation")
+        } catch (e: InvalidExchangePathException) {
+            logger.warn(e) { "Exchange invalid path: ${e.message}" }
+            throw BadRequestException(e.message ?: "Invalid path")
+        }
+
+    /** Build an attachment download response, deriving a header-safe filename from [path]. */
+    private fun downloadResponse(
+        payload: Pair<ByteArray, String?>,
+        path: String,
+    ): ResponseEntity<ByteArray> {
+        val (bytes, mimeType) = payload
+        val contentType =
+            mimeType?.let { runCatching { MediaType.parseMediaType(it) }.getOrNull() }
+                ?: MediaType.APPLICATION_OCTET_STREAM
+        // Keep a clean `filename="report.txt"` for ASCII names (interoperable everywhere); only
+        // switch to RFC 5987 `filename*=UTF-8''...` for names with non-ASCII chars.
+        val filename = dispositionFilename(path)
+        val isAscii = filename.all { it.code in 0x20..0x7E }
+        val disposition =
+            ContentDisposition
+                .attachment()
+                .let { if (isAscii) it.filename(filename) else it.filename(filename, StandardCharsets.UTF_8) }
+                .build()
+        return ResponseEntity.ok()
+            .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+            .contentType(contentType)
+            .body(bytes)
+    }
+
+    /**
+     * Leaf filename safe for a `Content-Disposition` header: drop any path components and
+     * strip quotes and CR/LF so a crafted path cannot inject header tokens.
+     */
+    private fun dispositionFilename(path: String): String =
+        path
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace("\"", "")
+            .replace("\r", "")
+            .replace("\n", "")
+            .ifBlank { "download" }
+
+    companion object : KLogging() {
+        /** Upper bound on a requested page, so one call cannot ask for a whole repository. */
+        private const val MAX_PAGE_SIZE = 500
+    }
 }

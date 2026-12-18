@@ -1,6 +1,7 @@
 package io.whozoss.agentos.workflow
 
 import tools.jackson.databind.ObjectMapper
+import io.whozoss.agentos.casePlugin.CasePluginConfigProperties
 import io.whozoss.agentos.casePlugin.CaseStarterOutput
 import io.whozoss.agentos.casePlugin.CaseStarterRefusal
 import io.whozoss.agentos.casePlugin.FreeCaseStarterForUserTool
@@ -25,14 +26,17 @@ import java.util.UUID
  * ## Flow
  *
  * 1. Guard: the triggering user must be identified.
- * 2. Guard: the `FreeCaseStarterForUser` tool must be among the agent's tools, i.e. a `CASE` integration is bound
+ * 2. Guard: the instance must enable starting cases for other users
+ *    ([CasePluginConfigProperties.forUserEnabled], off by default). Otherwise the run aborts with an error naming
+ *    the setting, before searching: no case is created.
+ * 3. Guard: the `FreeCaseStarterForUser` tool must be among the agent's tools, i.e. a `CASE` integration is bound
  *    to the loop agent. Checked before searching, so a misconfigured loop fails at once instead of after a
  *    search whose results it could not use. Whether the triggering user is an ADMIN of the namespace is not
  *    checked here: a loop whose end users are all the triggering user does not need it. Without it, every
  *    other end user is refused by the tool (`FORBIDDEN`) and counted as failed.
- * 3. SEARCH: call the Search tool with [AgentLoopSearch.params] (first page only) and
+ * 4. SEARCH: call the Search tool with [AgentLoopSearch.params] (first page only) and
  *    parse its structured output as [SearchResult].
- * 4. ACT, for at most [LimitsConfigProperties.agentLoopMaxItems] entities:
+ * 5. ACT, for at most [LimitsConfigProperties.agentLoopMaxItems] entities:
  *    a. resolve the end-user via [UserService.findByExternalId] — skip if unknown;
  *    b. call the `FreeCaseStarterForUser` tool, **as the triggering user**, naming the end-user as the target and handing the
  *       entity over as its `sessionContext` (`activeContext`). The start checks that the end-user has the agent
@@ -54,7 +58,8 @@ import java.util.UUID
  *
  * ## What a loop agent needs
  *
- * The integration providing the search tool the payload calls, and a `CASE` integration granting
+ * The instance must enable starting cases for other users ([CasePluginConfigProperties.forUserEnabled]), and the
+ * agent needs the integration providing the search tool the payload calls, and a `CASE` integration granting
  * `FreeCaseStarterForUser`. The user the loop runs as must be an ADMIN of the namespace to start cases for other
  * users. When a scheduled prompt starts the loop agent, it must be deployed to a single user (the scheduler fails the
  * run otherwise, since it would run the loop once per user). Grant the loop agent only what its loops need: what
@@ -65,6 +70,7 @@ class LoopWorkflowRunnerService(
     private val objectMapper: ObjectMapper,
     private val userService: UserService,
     private val limitsConfig: LimitsConfigProperties,
+    private val casePluginConfig: CasePluginConfigProperties,
 ) {
     suspend fun run(
         payload: AgentLoopPayload,
@@ -74,6 +80,10 @@ class LoopWorkflowRunnerService(
         val triggerUser =
             context.triggerUser
                 ?: return LoopRunOutcome.Aborted("An AgentLoop must be triggered by an identified user.")
+
+        if (!casePluginConfig.forUserEnabled) {
+            return LoopRunOutcome.Aborted(FOR_USER_DISABLED_REASON)
+        }
 
         val starterMatches = lookupTool(context.tools, FreeCaseStarterForUserTool.TOOL_NAME)
         val act = payload.act ?: return executeToolOnly(payload.search, context, triggerUser)
@@ -358,7 +368,14 @@ class LoopWorkflowRunnerService(
         ) : SearchOutcome
     }
 
-    companion object : KLogging()
+    companion object : KLogging() {
+        /** Why a run aborts when the instance does not enable starting cases for other users: names the setting. */
+        internal val FOR_USER_DISABLED_REASON =
+            "Starting cases for other users is disabled on this instance, so an AgentLoop cannot run. " +
+                "Set '${CasePluginConfigProperties.PROPERTY_FOR_USER_ENABLED}' to true " +
+                "(env ${CasePluginConfigProperties.ENV_FOR_USER_ENABLED}=true) to enable " +
+                "'${FreeCaseStarterForUserTool.TOOL_NAME}'."
+    }
 }
 
 /**
