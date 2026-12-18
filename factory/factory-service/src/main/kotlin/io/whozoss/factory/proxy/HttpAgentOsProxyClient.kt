@@ -14,7 +14,8 @@ import org.springframework.web.client.RestClientResponseException
  * `factory/src/adapters/agentos/agentos-http-client.ts` +
  * `agentos-runtime-observer.ts`. Propagates the trusted `X-External-User-Id`
  * header; an AgentOS 404 resolves to `null`, any other failure to
- * [AgentOsUnavailableException] (502).
+ * [AgentOsUnavailableException] (502). The cumulative-usage read is the exception: [readCumulativeUsage] keeps
+ * the HTTP status in a typed [CumulativeUsageRead], and [getCumulativeUsage] maps every failure to `null`.
  *
  * The agent-turn transport is HTTP only and reaches the real AgentOS routes:
  * `POST /api/cases` (create), `POST /api/cases/{id}/messages` (post the brief),
@@ -58,22 +59,56 @@ class HttpAgentOsProxyClient(
 
     private class AgentOsNotFound : RuntimeException()
 
-    override fun getCumulativeUsage(caseIds: List<String>, externalUserId: String, includeBreakdown: Boolean): CumulativeUsageDto? = try {
-        require(caseIds.isNotEmpty())
+    override fun getCumulativeUsage(caseIds: List<String>, externalUserId: String, includeBreakdown: Boolean): CumulativeUsageDto? =
+        (readCumulativeUsage(caseIds, externalUserId, includeBreakdown) as? CumulativeUsageRead.Available)?.usage
+
+    /**
+     * Typed case-tree usage read. It does not go through [relay], which loses the HTTP status. One WARN line per
+     * failure carries the status or a reason code and the number of ids; it never carries a response body, a header
+     * or the external user id.
+     */
+    override fun readCumulativeUsage(caseIds: List<String>, externalUserId: String, includeBreakdown: Boolean): CumulativeUsageRead {
         // Validate identifiers before embedding them in a URI; never relay arbitrary query text.
-        val ids = caseIds.distinct().map { java.util.UUID.fromString(it).toString() }
-        val breakdownQuery = if (includeBreakdown) "&includeBreakdown=true" else ""
-        relay(
-            "/api/usage-records/aggregate/case-trees?caseIds=${ids.joinToString(",")}$breakdownQuery",
-            externalUserId,
-            object : ParameterizedTypeReference<CumulativeUsageDto>() {},
-        )
-    } catch (error: Exception) {
-        logger.warn { "Cumulative usage unavailable (${error.javaClass.simpleName})" }
-        null
+        val ids = runCatching { caseIds.distinct().map { java.util.UUID.fromString(it).toString() } }.getOrNull()
+        return when {
+            ids == null || ids.isEmpty() -> failedRead("INVALID_CASE_ID", caseIds.size)
+            else -> try {
+                val breakdownQuery = if (includeBreakdown) "&includeBreakdown=true" else ""
+                val spec = client.get().uri("/api/usage-records/aggregate/case-trees?caseIds=${ids.joinToString(",")}$breakdownQuery")
+                if (externalUserId.isNotBlank()) spec.header("X-External-User-Id", externalUserId)
+                val body = spec.retrieve().body(object : ParameterizedTypeReference<CumulativeUsageDto>() {})
+                when (body) {
+                    null -> failedRead("EMPTY_BODY", ids.size)
+                    else -> CumulativeUsageRead.Available(body)
+                }
+            } catch (error: RestClientResponseException) {
+                val status = error.statusCode.value()
+                when (status) {
+                    403, 404 -> {
+                        logger.warn { "Cumulative usage rejected (HTTP $status) for ${ids.size} case ids" }
+                        CumulativeUsageRead.Rejected(status)
+                    }
+                    else -> failedRead("HTTP_$status", ids.size)
+                }
+            } catch (_: Exception) {
+                failedRead("TRANSPORT", ids.size)
+            }
+        }
     }
 
-    override fun ensureRunRootCase(caseId: String, namespaceId: String, title: String, externalUserId: String, modelName: String?) {
+    private fun failedRead(reason: String, idCount: Int): CumulativeUsageRead.Failed {
+        logger.warn { "Cumulative usage unavailable ($reason) for $idCount case ids" }
+        return CumulativeUsageRead.Failed(reason)
+    }
+
+    override fun ensureRunRootCase(
+        caseId: String,
+        namespaceId: String,
+        title: String,
+        externalUserId: String,
+        modelName: String?,
+        delegation: Boolean,
+    ) {
         require(externalUserId.isNotBlank()) { "Authenticated provisioning identity is required" }
         fun read(): Map<String, Any?>? = try {
             relay("/api/cases/$caseId", externalUserId, object : ParameterizedTypeReference<Map<String, Any?>>() {})
@@ -93,6 +128,9 @@ class HttpAgentOsProxyClient(
             body["worktree"] = true
             // Optional model override: only when declared, so a root case without one keeps the historical body.
             if (!modelName.isNullOrBlank()) body["modelName"] = modelName
+            // Always explicit (AgentOS defaults to true). False unless the entry step opted in: Factory follows the
+            // events of its own cases only.
+            body["delegation"] = delegation
             val remote = client.post().uri("/api/cases")
                 .header("X-External-User-Id", externalUserId)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -102,7 +140,13 @@ class HttpAgentOsProxyClient(
             validate(remote)
         } catch (error: RestClientResponseException) {
             if (error.statusCode.value() != 409) throw error
-            validate(read() ?: error("Conflicting AgentOS root case cannot be read"))
+            // After a conflict the root case must exist; if it does not, AgentOS refused the creation and says why.
+            val existing = read()
+                ?: throw io.whozoss.factory.workspace.TerminalWorkspaceAdoptionException(
+                    "AgentOS refused to create the run root case (HTTP 409): " +
+                        error.responseBodyAsString.trim().take(500).ifBlank { "no details" },
+                )
+            validate(existing)
         }
     }
 
@@ -263,6 +307,9 @@ class HttpAgentOsProxyClient(
         return parent.toString()
     }
 
+    override fun resolveConfigPath(namespaceId: String, externalUserId: String?): String? =
+        (fetchNamespace(namespaceId, externalUserId)?.get("configPath") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
     override fun resolveRunStoreRoot(namespaceId: String, externalUserId: String?): String? {
         val repoRoot = resolveRepoRoot(namespaceId, externalUserId) ?: return null
         return java.nio.file.Path.of(repoRoot, "forge", "factory-runs").toString()
@@ -338,6 +385,9 @@ class HttpAgentOsProxyClient(
         body["namespaceId"] = namespaceId
         body["title"] = title
         if (!caseId.isNullOrBlank()) body["id"] = caseId
+        // Legacy agent-turn path: no step settings here (no model either), and Factory follows the events of this
+        // case only, so no delegation.
+        body["delegation"] = false
         val spec = client.post()
             .uri("/api/cases")
             .contentType(MediaType.APPLICATION_JSON)

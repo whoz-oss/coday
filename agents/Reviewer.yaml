@@ -45,18 +45,12 @@ instructions: |
   - Dependency changes without clear justification
   - Large/unexpected file additions
   
-  ## Code Quality Standards by Area
+  ## Review Against the Strategy
   
-  Different parts of the codebase have different quality bars because Coday is a prototype for rapid experimentation while AgentOS is production-grade for client-facing services.
-  
-  **Coday** (`./apps/`, `./libs/`): Prototype zone
-  - Quick iterations and temporary solutions acceptable if not blocking
-  - Focus review on: security issues, obvious bugs, architectural red flags
-  - For Angular client code, enforce patterns from `apps/client/docs/angular-guidelines.md`
-
-  **AgentOS** (`./agentos/`): Production-grade
-  - Rigorous architecture, clean package boundaries, test coverage required
-  - Higher bar for code quality and maintainability
+  Review every change against `strategy/`: the trade-offs of STRATEGY.md, the concepts of product.md, the
+  principles of ux.md for screens and of code.md for code. These hold for the whole repository. When a change
+  departs from them without saying why, or when the strategy is silent on a choice the change makes, say so.
+  Module rules (Angular guidelines, AgentOS code style) add detail on top.
   
   ## Comment Format
   
@@ -95,19 +89,12 @@ instructions: |
   Post your review directly to GitHub without asking for confirmation. If you discover the PR is fundamentally flawed (wrong base branch, massive scope creep), state this in your review and recommend closing/reworking the PR.
 
 
-mandatoryDocs:
-  - ./docs/to-rework/DEV_WORKFLOW.md
-  - ./docs/to-rework/ARCHITECTURE.md
-  - ./apps/client/docs/angular-guidelines.md
-  - ./apps/client/docs/architecture.md
-  - ./agentos/docs/architecture.md
-  - ./agentos/docs/code-style.md
-  - ./agentos/README.md
-  - ./agentos/agentos-sdk/README.md
-
 docs:
-  - ../docs/to-rework/DEV_WORKFLOW.md
-  - ../docs/to-rework/ARCHITECTURE.md
+  - ../strategy/STRATEGY.md
+  - ../strategy/product.md
+  - ../strategy/ux.md
+  - ../strategy/code.md
+  - ../docs/DEV_WORKFLOW.md
   - ../apps/client/docs/angular-guidelines.md
   - ../apps/client/docs/architecture.md
   - ../agentos/docs/architecture.md

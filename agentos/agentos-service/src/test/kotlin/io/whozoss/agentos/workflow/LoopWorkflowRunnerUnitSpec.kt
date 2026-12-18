@@ -13,6 +13,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.whozoss.agentos.casePlugin.CasePluginConfigProperties
 import io.whozoss.agentos.casePlugin.CaseStarterOutput
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -77,6 +78,7 @@ class LoopWorkflowRunnerUnitSpec :
         class Fixture(
             objectMapper: ObjectMapper,
             maxItems: Int = 50,
+            forUserEnabled: Boolean = true,
         ) {
             val userService = mockk<UserService>()
             val calls = mutableListOf<Call>()
@@ -101,6 +103,7 @@ class LoopWorkflowRunnerUnitSpec :
                     objectMapper = objectMapper,
                     userService = userService,
                     limitsConfig = LimitsConfigProperties(agentLoopMaxItems = maxItems),
+                    casePluginConfig = CasePluginConfigProperties(forUserEnabled = forUserEnabled),
                 )
 
             fun success(id: UUID): ToolExecutionResult =
@@ -193,6 +196,18 @@ class LoopWorkflowRunnerUnitSpec :
                 .reason() shouldContain "identified user"
         }
 
+        "aborts, naming the setting, when the instance does not enable starting cases for other users: nothing is searched nor started" {
+            val f = Fixture(objectMapper, forUserEnabled = false)
+            val search = searchTool(listOf("alice"))
+
+            val reason = f.run(search).reason()
+
+            reason shouldContain "agentos.case-plugin.for-user-enabled"
+            reason shouldContain "AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED"
+            coVerify(exactly = 0) { search.executeWithJson(any(), any()) }
+            f.calls shouldBe emptyList()
+        }
+
         "aborts when FreeCaseStarter is not among the agent tools, before searching" {
             val f = Fixture(objectMapper)
             val search = searchTool(listOf("a"))
@@ -222,6 +237,23 @@ class LoopWorkflowRunnerUnitSpec :
             outcome.started shouldBe 1
         }
 
+        "aborts, without executing any tool, when FreeCaseStarterForUser is ambiguous" {
+            val f = Fixture(objectMapper)
+            val search = searchTool(listOf("a"))
+            fun starter(name: String) = mockk<StandardTool<*>>().also { every { it.name } returns name }
+            val first = starter("CASE_A__FreeCaseStarterForUser")
+            val second = starter("CASE_B__FreeCaseStarterForUser")
+
+            val reason = f.runner.run(payload, context(listOf(search, first, second))) { true }.reason()
+
+            reason shouldContain "ambiguous"
+            reason shouldContain "CASE_A__FreeCaseStarterForUser"
+            reason shouldContain "CASE_B__FreeCaseStarterForUser"
+            coVerify(exactly = 0) { search.executeWithJson(any(), any()) }
+            coVerify(exactly = 0) { first.executeWithJson(any(), any()) }
+            coVerify(exactly = 0) { second.executeWithJson(any(), any()) }
+        }
+
         // -------------------------------------------------------------------------
         // SEARCH phase failures
         // -------------------------------------------------------------------------
@@ -231,6 +263,47 @@ class LoopWorkflowRunnerUnitSpec :
 
             f.runner.run(payload, context(listOf(f.starterTool))) { true }.reason() shouldContain
                 "Search tool 'SearchTalents' is not available"
+        }
+
+        "finds the search tool under its integration prefix" {
+            val f = Fixture(objectMapper)
+            f.knownUser("alice")
+            val prefixed =
+                mockk<StandardTool<*>>().also { tool ->
+                    every { tool.name } returns "USER_GROUP__SearchTalents"
+                    coEvery { tool.executeWithJson(any(), any()) } returns
+                        ToolExecutionResult(
+                            output = "ok",
+                            success = true,
+                            structuredOutput =
+                                objectMapper.readTree(
+                                    """{"data": [{"entityType": "TALENT", "entityId": "t", "targets": [{"entityType": "User", "entityId": "alice"}]}], "metadata": {"totalCount": 1, "next": null}}""",
+                                ),
+                        )
+                }
+
+            val outcome =
+                f.runner
+                    .run(payload, context(listOf(prefixed, f.starterTool))) { true }
+                    .shouldBeInstanceOf<LoopRunOutcome.Completed>()
+
+            outcome.started shouldBe 1
+        }
+
+        "aborts, without executing any tool, when the search tool is ambiguous" {
+            val f = Fixture(objectMapper)
+            fun prefixed(name: String) = mockk<StandardTool<*>>().also { every { it.name } returns name }
+            val first = prefixed("USER_GROUP_A__SearchTalents")
+            val second = prefixed("USER_GROUP_B__SearchTalents")
+
+            val reason = f.runner.run(payload, context(listOf(first, second, f.starterTool))) { true }.reason()
+
+            reason shouldContain "ambiguous"
+            reason shouldContain "USER_GROUP_A__SearchTalents"
+            reason shouldContain "USER_GROUP_B__SearchTalents"
+            coVerify(exactly = 0) { first.executeWithJson(any(), any()) }
+            coVerify(exactly = 0) { second.executeWithJson(any(), any()) }
+            f.calls shouldBe emptyList()
         }
 
         "aborts when the search tool throws" {

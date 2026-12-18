@@ -45,14 +45,26 @@ class OutcomeTransitionCiTest {
         ),
     )
 
-    private fun ciEvidence(outcome: String = "fail", verdict: String = "failed", executionId: String = "exec-ci") = WorkflowEvidenceItem(
+    private val checkFailure = mapOf("name" to "validate-jvm", "conclusion" to "failure", "url" to "https://ci/1", "summary" to "2 tests failed", "logExcerpt" to "FAILED SomeTest")
+
+    private val conflictFacts = mapOf(
+        "repository" to "acme/widgets", "prNumber" to 7, "prUrl" to "https://github.com/acme/widgets/pull/7",
+        "baseRef" to "main", "baseSha" to "1111111122222222", "headRef" to "feat/x", "headSha" to "abcdef0123456789",
+        "mergeableState" to "dirty",
+    )
+
+    private fun ciEvidence(
+        outcome: String = "fail",
+        verdict: String = "failed",
+        executionId: String = "exec-ci",
+        failedChecks: List<Map<String, Any?>> = listOf(checkFailure),
+        extra: Map<String, Any?> = emptyMap(),
+    ) = WorkflowEvidenceItem(
         "ev-ci", "ns", "wf", "ci", "ci-checks", outcome, mapOf("kind" to "factory-ci-checks"),
         mapOf(
             "stepId" to "ci", "executionId" to executionId, "verdict" to verdict, "prNumber" to 7, "headSha" to "abcdef0123456789",
-            "failedChecks" to listOf(
-                mapOf("name" to "validate-jvm", "conclusion" to "failure", "url" to "https://ci/1", "summary" to "2 tests failed", "logExcerpt" to "FAILED SomeTest"),
-            ),
-        ),
+            "failedChecks" to failedChecks,
+        ) + extra,
         null, null,
     )
 
@@ -93,6 +105,75 @@ class OutcomeTransitionCiTest {
         verify(exactly = 1) { submissions.submit(scope, "ns", "wf", "/repo", any(), null) }
         // Replay of the same advance never opens a second cycle for the same verdict.
         assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isFalse()
+    }
+
+    @Test
+    fun `a confirmed merge conflict of the current execution creates one cycle with the references to merge the base branch`() {
+        fixture(ciEvidence(failedChecks = emptyList(), extra = mapOf("failureReasons" to listOf("merge_conflict"), "conflict" to conflictFacts)))
+        assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isTrue()
+
+        val correction = instance.projection["correction"] as Map<*, *>
+        assertThat(correction["cycleNumber"]).isEqualTo(1)
+        assertThat(correction["returnTargetStepId"]).isEqualTo("design")
+        assertThat(correction["resultId"]).isEqualTo("ci:ev-ci")
+        val context = instance.projection["correctionContext"] as Map<*, *>
+        assertThat(context["summary"].toString()).isEqualTo("Merge conflict on PR #7 with main")
+        val finding = (context["findings"] as List<*>).single().toString()
+        assertThat(finding).contains("PR_MERGE_CONFLICT", "feat/x@abcdef01", "main@11111111")
+        val artifact = (context["artifacts"] as List<*>).single() as Map<*, *>
+        assertThat(artifact["kind"]).isEqualTo("pr-merge-conflict")
+        assertThat(artifact["encoding"]).isEqualTo("markdown")
+        assertThat(artifact["content"].toString()).contains(
+            "acme/widgets", "https://github.com/acme/widgets/pull/7", "feat/x", "abcdef0123456789", "main", "1111111122222222", "dirty",
+            "Merge `origin/main` into `feat/x`",
+        )
+        assertThat(context["instruction"].toString())
+            .contains("merge the base branch into the pull request branch", "no force push")
+            .doesNotContain("CI of the pull request failed")
+        verify(exactly = 1) { submissions.submit(scope, "ns", "wf", "/repo", any(), null) }
+        assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isFalse()
+    }
+
+    @Test
+    fun `a conflict together with a red CI hands both diagnoses to the architect`() {
+        fixture(ciEvidence(extra = mapOf("failureReasons" to listOf("merge_conflict", "ci_failed"), "conflict" to conflictFacts)))
+        assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isTrue()
+
+        val context = instance.projection["correctionContext"] as Map<*, *>
+        assertThat(context["summary"].toString()).contains("Merge conflict on PR #7 with main", "CI failed: validate-jvm")
+        assertThat((context["findings"] as List<*>).map { it.toString() }).anyMatch { it.contains("PR_MERGE_CONFLICT") }
+            .anyMatch { it.contains("CI_CHECK_FAILED") }
+        assertThat((context["artifacts"] as List<*>).map { (it as Map<*, *>)["kind"] }).containsExactly("pr-merge-conflict", "ci-failure-logs")
+        assertThat(context["instruction"].toString()).contains("CI of the pull request failed", "merge the base branch")
+    }
+
+    @Test
+    fun `legacy CI evidence without failureReasons keeps the red CI behaviour`() {
+        fixture(ciEvidence())
+        assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isTrue()
+        val context = instance.projection["correctionContext"] as Map<*, *>
+        assertThat((context["artifacts"] as List<*>).single().toString()).contains("ci-failure-logs")
+        assertThat(context["instruction"].toString()).doesNotContain("conflicts with its base branch")
+    }
+
+    @Test
+    fun `a conflict verdict of an older execution or an approval wait never returns`() {
+        fixture(ciEvidence(executionId = "exec-ci-previous", failedChecks = emptyList(), extra = mapOf("failureReasons" to listOf("merge_conflict"), "conflict" to conflictFacts)))
+        assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isFalse()
+        fixture(ciEvidence(outcome = "pending", verdict = "pending", failedChecks = emptyList(), extra = mapOf("category" to "approval_required", "reason" to "PR_APPROVAL_REQUIRED")))
+        assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isFalse()
+        verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `an exhausted budget with a merge conflict waits for a human instead of returning`() {
+        fixture(ciEvidence(failedChecks = emptyList(), extra = mapOf("failureReasons" to listOf("merge_conflict"), "conflict" to conflictFacts)))
+        val region = CanonicalHash.sha256Hex(listOf("ci", "design").sorted().joinToString("\n"))
+        instance = instance.copy(projection = instance.projection + ("correctionCounts" to mapOf(region to 2)))
+        assertThat(service.advance(scope, "ns", "wf", steps, "/repo", null)).isTrue()
+        assertThat((instance.projection["correction"] as Map<*, *>)["status"]).isEqualTo("waiting_human")
+        verify(exactly = 1) { interactions.insert(scope, any()) }
+        verify(exactly = 0) { submissions.submit(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test

@@ -14,6 +14,14 @@ Execution is split into two phases handled by `SchedulerScanner` and `ScheduledP
   a Case per user, injects the prompt, and monitors the launch. This loop runs
   independently of the claim tick and is kept alive by a watchdog (see below).
 
+## Target members
+
+By default a namespace scheduled prompt runs for every user the agent is deployed to in the namespace (through a
+user group of the namespace or the namespace itself). `targetUserIds` narrows that set: when it is not empty, only
+the listed users who are also deployment targets get a UserRun. A listed user who lost access, or was removed, is
+skipped silently. The filter is applied in the materialisation query, so "run now" honours it too. A LOOP agent must
+still reach a single user: selecting one member satisfies it. Platform prompts refuse a selection (422).
+
 ## Recurrence units
 
 | Unit | Slots | `interval` |

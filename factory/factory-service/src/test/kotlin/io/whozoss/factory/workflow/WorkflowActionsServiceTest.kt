@@ -380,8 +380,11 @@ class WorkflowActionsServiceTest {
         // Withheld for red CI under fail.return, but allowed under fail.block
         val returnStep = ciStep + ("outcomeTransitions" to mapOf("fail" to mapOf("action" to "return", "target" to "ci")))
         assertThat(evaluate(def = definitionFor(returnStep), evidence = listOf(failureEvidence("CI_CHECKS_FAILED"))).allowedActions).isEmpty()
+        assertThat(evaluate(def = definitionFor(returnStep), evidence = listOf(failureEvidence("PR_MERGE_CONFLICT"))).allowedActions).isEmpty()
         val blockStep = ciStep + ("outcomeTransitions" to mapOf("fail" to mapOf("action" to "block")))
         assertThat(evaluate(def = definitionFor(blockStep), evidence = listOf(failureEvidence("CI_CHECKS_FAILED"))).allowedActions)
+            .extracting("stepKind").containsExactly("code")
+        assertThat(evaluate(def = definitionFor(blockStep), evidence = listOf(failureEvidence("PR_MERGE_CONFLICT"))).allowedActions)
             .extracting("stepKind").containsExactly("code")
 
         // Withheld for exhausted correction budget

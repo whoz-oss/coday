@@ -13,6 +13,8 @@ import io.whozoss.factory.workflow.domain.WorkflowStatuses
 import io.whozoss.factory.workflow.domain.WorkflowStepStateRecord
 import io.whozoss.factory.workflow.domain.WorkflowTransitionRequest
 import io.whozoss.factory.workflow.domain.workflowException
+import io.whozoss.factory.workflow.sse.WorkflowRunFinished
+import io.whozoss.factory.workflow.sse.WorkflowRunFinishedNotifier
 import org.springframework.context.annotation.Primary
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
@@ -40,6 +42,7 @@ class Neo4jWorkflowRepository(
     private val objectMapper: ObjectMapper,
     private val archiveGuard: WorkflowDefinitionArchiveGuard,
     private val definitionCreator: WorkflowDefinitionCreator,
+    private val runFinishedNotifier: WorkflowRunFinishedNotifier? = null,
 ) : WorkflowRepository {
 
     // ------------------------------------------------------------------
@@ -427,8 +430,8 @@ class Neo4jWorkflowRepository(
         record: WorkflowProjectionRecord,
         expectedRevision: Int?,
     ): ProjectionPublishResult {
-        val existing = projections.findById(projectionId(scope, record.namespaceId, record.workflowId)).orElse(null)
-        if (existing == null) {
+        val id = projectionId(scope, record.namespaceId, record.workflowId)
+        if (projections.findById(id).orElse(null) == null) {
             if (expectedRevision != null && expectedRevision != 0) {
                 return ProjectionPublishResult.Conflict(WorkflowErrorCodes.REVISION_CONFLICT)
             }
@@ -443,6 +446,9 @@ class Neo4jWorkflowRepository(
             )
             return ProjectionPublishResult.Changed(record.copy(revision = 1, lifecycleState = "active"))
         }
+        projections.lockForUpdate(id)
+        val existing = projections.findById(id).orElse(null)
+            ?: return ProjectionPublishResult.Conflict(WorkflowErrorCodes.WORKFLOW_NOT_FOUND)
         val current = existing.toDomain(objectMapper)
         if (current.lifecycleState == "purged") {
             return ProjectionPublishResult.Conflict(WorkflowErrorCodes.WORKFLOW_PURGED)
@@ -450,9 +456,15 @@ class Neo4jWorkflowRepository(
         if (expectedRevision != null && expectedRevision != current.revision) {
             return ProjectionPublishResult.Conflict(WorkflowErrorCodes.REVISION_CONFLICT)
         }
+        val incomingRevision = (record.instance?.get("revision") as? Number)?.toLong()
+        val storedRevision = (current.instance?.get("revision") as? Number)?.toLong()
+        if (incomingRevision != null && storedRevision != null && incomingRevision < storedRevision) {
+            return ProjectionPublishResult.Idempotent(current)
+        }
         if (current.projectionHash == record.projectionHash && current.status == record.status) {
             return ProjectionPublishResult.Idempotent(current)
         }
+        val transitioned = !WorkflowStatuses.isTerminal(current.status) && WorkflowStatuses.isTerminal(record.status)
         val nextRevision = current.revision + 1
         // Known, accepted window: `existing.displayTitle` is read above and the whole node is saved below, so a
         // rename landing in between can be overwritten. A rename is a retryable display action; a Cypher-level
@@ -469,6 +481,9 @@ class Neo4jWorkflowRepository(
                 displayTitle = existing.displayTitle,
             ),
         )
+        if (transitioned) {
+            runFinishedNotifier?.notify(WorkflowRunFinished(scope, record.namespaceId, record.workflowId, record.status))
+        }
         return ProjectionPublishResult.Changed(record.copy(revision = nextRevision, displayTitle = existing.displayTitle))
     }
 

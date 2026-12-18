@@ -94,6 +94,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
     private val toolResolverService: ToolResolverService = mockk()
     private val aiModelService: AiModelService = mockk()
     private val aiProviderService: AiProviderService = mockk()
+    private val agentModelResolver = AgentModelResolver(aiModelService, aiProviderService)
     private val namespaceService: NamespaceService = mockk()
     private val integrationConfigService: IntegrationConfigService = mockk(relaxed = true)
     private val userService: UserService = mockk(relaxed = true)
@@ -139,8 +140,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         AgentServiceImpl(
             chatClientProvider = chatClientProvider,
             toolResolverService = toolResolverService,
-            aiModelService = aiModelService,
-            aiProviderService = aiProviderService,
+            agentModelResolver = agentModelResolver,
             namespaceService = namespaceService,
             integrationConfigService = integrationConfigService,
             userService = userService,
@@ -177,8 +177,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         AgentServiceImpl(
             chatClientProvider = chatClientProvider,
             toolResolverService = ToolResolverService(toolRegistryService),
-            aiModelService = aiModelService,
-            aiProviderService = aiProviderService,
+            agentModelResolver = agentModelResolver,
             namespaceService = namespaceService,
             integrationConfigService = integrationConfigService,
             userService = userService,
@@ -432,6 +431,35 @@ class AgentServiceImplUnitSpec : StringSpec() {
                     (testScheduler.currentTime - started) shouldBe expectedSeconds * 1000L
                     verify(exactly = 1) { manager.interruptCase(childId) }
                 }
+            }
+        }
+
+        "a run without a sub-case manager gets no delegation tool and tells an agent that had sub-agents" {
+            for ((delegation, subAgents) in listOf(true to listOf("child"), false to listOf("child"), false to null)) {
+                val name = "deleg-$delegation-${subAgents != null}"
+                val config = agentConfig(name = name, instructions = "Delegate when useful.").copy(subAgents = subAgents)
+                val model = modelConfig(alias = "sonnet")
+                val provider = providerConfig()
+                every { agentConfigService.findByName(namespaceId, name) } returns config
+                every { agentConfigService.findByNamespace(namespaceId, withDisabled = false) } returns
+                    listOf(agentConfig(name = "child"))
+                every { aiModelService.findAiModel(namespaceId, "sonnet") } returns model
+                every { aiProviderService.getById(aiProviderId) } returns provider
+                every { chatClientProvider.getChatClient(model, provider, any(), promptCacheTtl = any()) } returns
+                    mockk(relaxed = true)
+
+                val agent =
+                    agentService.findAgentByName(
+                        name,
+                        context,
+                        mockk<SubCaseManager>(relaxed = true).takeIf { delegation },
+                    ) as AgentSimple
+                val field = AgentSimple::class.java.getDeclaredField("tools").apply { isAccessible = true }
+                val delegationTools = (field.get(agent) as Collection<*>).filterIsInstance<DelegationTool>()
+
+                delegationTools.size shouldBe if (delegation && subAgents != null) 1 else 0
+                val told = (agent.instructions ?: "").contains("Delegation disabled")
+                told shouldBe (!delegation && subAgents != null)
             }
         }
 
@@ -1053,8 +1081,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = integrationConfigService,
                     userService = userService,
@@ -1482,8 +1509,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = integrationConfigService,
                     userService = userService,
@@ -1814,8 +1840,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
                 AgentServiceImpl(
                     chatClientProvider = chatClientProvider,
                     toolResolverService = toolResolverService,
-                    aiModelService = aiModelService,
-                    aiProviderService = aiProviderService,
+                    agentModelResolver = agentModelResolver,
                     namespaceService = namespaceService,
                     integrationConfigService = localIntegrationService,
                     userService = userService,

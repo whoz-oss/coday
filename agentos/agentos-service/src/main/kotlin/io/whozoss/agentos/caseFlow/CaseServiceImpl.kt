@@ -808,17 +808,29 @@ class CaseServiceImpl(
         val agentNameCache = mutableMapOf<UUID, String?>()
 
         fun resolvedText(cmd: ResolvedCommand): String {
-            val agentConfigId = cmd.agentConfigId ?: return cmd.text
-            // Don't prefix if the content already starts with an @mention.
-            if (cmd.text.trimStart().startsWith("@")) return cmd.text
-            val agentName =
-                agentNameCache.getOrPut(agentConfigId) {
-                    agentConfigService
-                        .findById(agentConfigId)
-                        ?.takeIf { !it.metadata.removed }
-                        ?.name
+            val agentConfigId = cmd.agentConfigId
+            return when {
+                agentConfigId == null -> cmd.text
+
+                // Don't prefix when the text already carries a mention selectAgent will honour (plain or
+                // chip form). Anything else starting with "@" ("@ x", "@@x", "@!x") is not a mention
+                // for selectAgent, so the prompt's own agent is prefixed to keep it the one that runs.
+                AgentMention.extractName(cmd.text) != null -> cmd.text
+
+                else -> {
+                    val agentName =
+                        agentNameCache.getOrPut(agentConfigId) {
+                            agentConfigService
+                                .findById(agentConfigId)
+                                ?.takeIf { !it.metadata.removed }
+                                ?.name
+                        }
+                    when {
+                        agentName != null -> "@$agentName ${cmd.text}"
+                        else -> cmd.text
+                    }
                 }
-            return if (agentName != null) "@$agentName ${cmd.text}" else cmd.text
+            }
         }
 
         when {
@@ -996,7 +1008,7 @@ class CaseServiceImpl(
                     ) != null
                 when {
                     stillAvailable -> {
-                        logger.info { "Re-using last selected agent: $lastSelectedName" }
+                        logger.debug { "Re-using last selected agent: $lastSelectedName" }
                         listOf(agentSelectedEvent(lastSelectedName, namespaceId, caseId))
                     }
 
@@ -1139,7 +1151,8 @@ class CaseServiceImpl(
         val agentResolutionStartedAtNanos = if (logger.isDebugEnabled) System.nanoTime() else 0L
         val agent =
             try {
-                agentService.findAgentByName(agentName, context, this)
+                // A case without delegation passes no sub-case manager: its agents get no delegation tool.
+                agentService.findAgentByName(agentName, context, this.takeIf { storedCase?.delegation ?: true })
             } catch (e: AdvancedExecutionNotSupportedException) {
                 // A configuration error the user can act on: show it in the case, not only in the logs.
                 // Rethrown so the turn fails exactly like any other resolution failure (case in ERROR,

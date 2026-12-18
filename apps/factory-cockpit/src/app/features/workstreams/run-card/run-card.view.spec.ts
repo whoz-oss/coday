@@ -311,9 +311,10 @@ describe('toRunCardView', () => {
       expect(view.menuItems).toEqual([])
     })
 
-    it('uses the final cost of the teardown when known', () => {
-      const gone = toRunCardView({ ...destroyed(), run: undefined, finalCostUsd: 3.25 })
+    it('shows summary cost for a destroyed run and a dash when unavailable', () => {
+      const gone = toRunCardView({ ...destroyed(), run: undefined, costUsd: 3.25, unknownCostCount: 0 })
       expect(gone.meta).toContain('$3.25')
+      expect(toRunCardView({ ...destroyed(), run: undefined, costUsd: null }).meta).toContain('—')
     })
   })
 
@@ -357,7 +358,7 @@ describe('toRunCardView', () => {
 
     it('reads the run figures when there is no summary', () => {
       const view = toRunCardView({ ...createRun('running'), run: undefined, costUsd: 4, durationSec: 12 })
-      expect(view.meta).toEqual(['ABC-1 › feat-x', 'adw_simple_sdlc', '$4.00', '12.00s'])
+      expect(view.meta).toEqual(['ABC-1 › feat-x', 'adw_simple_sdlc', '? $4.00', '12.00s'])
     })
   })
 

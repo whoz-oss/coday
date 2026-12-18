@@ -26,7 +26,9 @@ class WorkspaceProcessGuardSpec : StringSpec({
         val script = directory.resolve("inspector.sh")
         script.writeText("#!/bin/sh\n$command\n")
         Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"))
-        return WorkspaceProcessGuard(script.toString(), Duration.ofSeconds(1))
+        // 5 s, not 1 s: on a loaded machine (parallel Gradle tests, endpoint security scanning a fresh script),
+        // starting the shell script alone can take over a second, and every inspection then reads as a timeout.
+        return WorkspaceProcessGuard(script.toString(), Duration.ofSeconds(5))
     }
     fun assertStopped(process: ProcessHandle) {
         val deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()

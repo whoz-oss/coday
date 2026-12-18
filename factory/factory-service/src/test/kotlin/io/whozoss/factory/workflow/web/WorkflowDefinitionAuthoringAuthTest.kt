@@ -13,6 +13,7 @@ import io.whozoss.factory.web.JwtTokenVerifier
 import io.whozoss.factory.web.MembershipResolver
 import io.whozoss.factory.web.security.AuthIdentityResolver
 import io.whozoss.factory.workflow.persistence.WorkflowDefinitionCreator
+import io.whozoss.factory.workflow.service.WorkflowDefinitionCatalog
 import io.whozoss.factory.workflow.service.WorkflowService
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
@@ -37,7 +38,7 @@ class WorkflowDefinitionAuthoringAuthTest {
         ),
         membership,
     )
-    private val mvc = MockMvcBuilders.standaloneSetup(WorkflowDefinitionController(service, mapper, creator))
+    private val mvc = MockMvcBuilders.standaloneSetup(WorkflowDefinitionController(service, mapper, creator, mockk<WorkflowDefinitionCatalog>(relaxed = true)))
         .setCustomArgumentResolvers(AuthenticatedUserArgumentResolver())
         .addFilters<StandaloneMockMvcBuilder>(filter)
         .build()

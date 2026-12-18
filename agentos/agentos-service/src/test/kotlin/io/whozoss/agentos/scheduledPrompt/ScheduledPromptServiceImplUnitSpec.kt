@@ -1,7 +1,12 @@
 package io.whozoss.agentos.scheduledPrompt
 
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.StringNode
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
+import io.kotest.data.forAll
+import io.kotest.data.row
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -21,6 +26,7 @@ import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.prompt.Prompt
 import io.whozoss.agentos.prompt.PromptService
+import io.whozoss.agentos.sdk.api.agentConfig.ExecutionMode
 import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerEndType
 import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerUnit
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -92,6 +98,7 @@ class ScheduledPromptServiceImplUnitSpec : StringSpec() {
         planning: Planning = planning(),
         agentId: UUID = agentConfigId,
         pId: UUID = promptId,
+        targetUserIds: List<UUID> = emptyList(),
     ) = ScheduledPrompt(
         metadata = EntityMetadata(id = UUID.randomUUID()),
         namespaceId = nsId,
@@ -103,6 +110,7 @@ class ScheduledPromptServiceImplUnitSpec : StringSpec() {
         recurrence = recurrence,
         planning = planning,
         enabled = enabled,
+        targetUserIds = targetUserIds,
         // nextRunAt sentinel — overwritten by the service on create/update
         nextRunAt = Instant.EPOCH,
     )
@@ -161,6 +169,43 @@ class ScheduledPromptServiceImplUnitSpec : StringSpec() {
             val svc = newService()
             svc.create(sp(name = "Daily Digest"))
             svc.create(sp(name = "Weekly Report")).name shouldBe "Weekly Report"
+        }
+
+        // -------------------------------------------------------------------------
+        // targetUserIds (#2227): namespace scope only
+        // -------------------------------------------------------------------------
+
+        "create saves a namespace scheduled prompt with a selection of users" {
+            val targets = listOf(UUID.randomUUID(), UUID.randomUUID())
+            newService().create(sp(targetUserIds = targets)).targetUserIds shouldBe targets
+        }
+
+        "create refuses a selection of users on a platform scheduled prompt" {
+            every { agentConfigService.findById(agentConfigId) } returns defaultAgent(nsId = null)
+            shouldThrow<UnprocessableEntityException> {
+                newService().create(sp(nsId = null, targetUserIds = listOf(UUID.randomUUID())))
+            }.message.orEmpty() shouldContain "targetUserIds"
+        }
+
+        "create accepts a platform scheduled prompt without a selection" {
+            every { agentConfigService.findById(agentConfigId) } returns defaultAgent(nsId = null)
+            newService().create(sp(nsId = null)).targetUserIds shouldBe emptyList()
+        }
+
+        "update replaces the selection of a namespace scheduled prompt" {
+            val svc = newService()
+            val created = svc.create(sp(targetUserIds = listOf(UUID.randomUUID())))
+            val newTargets = listOf(UUID.randomUUID())
+            svc.update(created.copy(targetUserIds = newTargets)).targetUserIds shouldBe newTargets
+        }
+
+        "update refuses a selection of users on a platform scheduled prompt" {
+            every { agentConfigService.findById(agentConfigId) } returns defaultAgent(nsId = null)
+            val svc = newService()
+            val created = svc.create(sp(nsId = null))
+            shouldThrow<UnprocessableEntityException> {
+                svc.update(created.copy(targetUserIds = listOf(UUID.randomUUID())))
+            }
         }
 
         // -------------------------------------------------------------------------
@@ -562,6 +607,51 @@ class ScheduledPromptServiceImplUnitSpec : StringSpec() {
 
         "promptTemplateId round-trips" {
             newService().create(sp()).promptTemplateId shouldBe promptId
+        }
+
+        // -------------------------------------------------------------------------
+        // flowConfiguration — only for LOOP agents
+        // -------------------------------------------------------------------------
+
+        val flowConfiguration: JsonNode =
+            ObjectMapper().readTree("""{"search": {"tool": "searchAgentUsers"}, "act": {"agentName": "Caretaker"}}""")
+
+        fun agentWithMode(mode: ExecutionMode) = defaultAgent().copy(executionMode = mode)
+
+        "flowConfiguration is refused with 422 when it is not for a LOOP agent or not a JSON object, on create and on update" {
+            forAll(
+                row(ExecutionMode.ADVANCED, flowConfiguration, "only allowed for a LOOP agent"),
+                row(ExecutionMode.LOOP, StringNode.valueOf("not an object"), "must be a JSON object"),
+                row(ExecutionMode.LOOP, ObjectMapper().readTree("[1, 2]"), "must be a JSON object"),
+            ) { mode, config, expectedMessage ->
+                every { agentConfigService.findById(agentConfigId) } returns agentWithMode(mode)
+                val svc = newService()
+                val saved = svc.create(sp(name = "sp-existing"))
+
+                listOf<() -> Unit>(
+                    { svc.create(sp(name = "sp-new").copy(flowConfiguration = config)) },
+                    { svc.update(saved.copy(flowConfiguration = config)) },
+                ).forEach { call ->
+                    shouldThrow<UnprocessableEntityException> { call() }.message shouldContain expectedMessage
+                }
+            }
+        }
+
+        "flowConfiguration on a LOOP agent is saved on create" {
+            every { agentConfigService.findById(agentConfigId) } returns agentWithMode(ExecutionMode.LOOP)
+
+            newService().create(sp().copy(flowConfiguration = flowConfiguration)).flowConfiguration shouldBe flowConfiguration
+        }
+
+        "flowConfiguration on a LOOP agent is saved on update, and a null one clears it" {
+            every { agentConfigService.findById(agentConfigId) } returns agentWithMode(ExecutionMode.LOOP)
+            val svc = newService()
+            val saved = svc.create(sp())
+
+            val withConfig = svc.update(saved.copy(flowConfiguration = flowConfiguration))
+
+            withConfig.flowConfiguration shouldBe flowConfiguration
+            svc.update(withConfig.copy(flowConfiguration = null)).flowConfiguration.shouldBeNull()
         }
 
         // -------------------------------------------------------------------------

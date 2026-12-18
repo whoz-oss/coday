@@ -40,18 +40,36 @@
         data-launch-workflow-type="true"
       >
         @for (workflow of workflows(); track workflow.workflowType) {
-          <mat-option [value]="workflow.workflowType">{{ workflow.workflowType }}</mat-option>
+          <mat-option [value]="workflow.workflowType" data-launch-workflow-option
+            >{{ workflow.workflowType }}
+            <span class="provenance sf-muted" data-launch-provenance>{{
+              provenanceLabel(workflow.versions[0]?.sources)
+            }}</span></mat-option
+          >
+        }
+        @for (item of blocked(); track item.workflowType + ' ' + item.version) {
+          <mat-option
+            [value]="'blocked:' + item.workflowType + '@' + item.version"
+            [disabled]="true"
+            data-launch-blocked-option
+            >{{ item.workflowType }}&#64;{{ item.version }}
+            <span class="blocked-reason sf-muted" data-launch-blocked-reason>{{
+              blockedReasonLabel(item.blockedReason)
+            }}</span></mat-option
+          >
         }
       </mat-select>
       @if (form.controls.workflowType.hasError('required')) {
         <mat-error>Workflow is required.</mat-error>
       }
       <mat-hint data-launch-version-summary="true">{{
-        definitionsLoading()
+        definitionsLoading() || launchTargetsLoading()
           ? 'Loading workflows…'
-          : workflows().length === 0
-            ? 'No workflow is available.'
-            : versionSummary()
+          : awaitingWorkstream()
+            ? 'Select a workstream first'
+            : workflows().length === 0
+              ? 'No workflow is available.'
+              : versionSummary()
       }}</mat-hint>
     </mat-form-field>
 
@@ -73,7 +91,8 @@
             <mat-select formControlName="version" data-launch-version="true">
               @for (definition of selectedWorkflow()?.versions ?? []; track definition.version; let first = $first) {
                 <mat-option [value]="first ? '' : definition.version"
-                  >{{ definition.version }}{{ first ? ' (latest)' : '' }}</mat-option
+                  >{{ definition.version }}{{ first ? ' (latest)' : '' }} ·
+                  {{ provenanceLabel(definition.sources) }}</mat-option
                 >
               }
             </mat-select>

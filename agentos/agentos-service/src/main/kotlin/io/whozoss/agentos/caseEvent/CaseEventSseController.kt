@@ -10,6 +10,7 @@ import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.security.declarative.HideOnAccessDenied
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.util.sendOpenFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -112,6 +114,8 @@ class CaseEventSseController(
             ?: throw ResourceNotFoundException("Case $caseId not found")
 
         val emitter = SseEmitter(0L) // Infinite timeout
+        // History is replayed in the background and may be empty: the headers would wait for a frame (sendOpenFrame).
+        emitter.sendOpenFrame()
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
         startCaseJob(
@@ -173,7 +177,8 @@ class CaseEventSseController(
 
         fun invalidateForSaturation(cause: Throwable) {
             if (invalidated.compareAndSet(false, true)) {
-                logger.warn(cause) { "SSE live buffer saturated for case $caseId; closing connection for durable replay" }
+                // Expected under load and handled (the browser reconnects and replays): one line, no stack trace.
+                logger.warn { "SSE live buffer saturated for case $caseId; closing connection for durable replay" }
                 emitter.completeWithError(cause)
                 scope.cancel()
             }
@@ -232,7 +237,13 @@ class CaseEventSseController(
                 logger.debug { "SSE collector cancelled for case $caseId" }
                 throw e
             } catch (error: Exception) {
-                logger.error("Error in event stream for case $caseId", error)
+                if (invalidated.get() || error.isClientGone()) {
+                    // The client left (closed tab, reload, network) or the connection was just closed for replay:
+                    // the normal end of a stream, not an error.
+                    logger.debug { "SSE stream for case $caseId ended: ${error.message}" }
+                } else {
+                    logger.error(error) { "Error in event stream for case $caseId" }
+                }
                 emitter.completeWithError(error)
             }
         }
@@ -351,6 +362,13 @@ class CaseEventSseController(
 
     private class SseConnectionSaturatedException(caseId: UUID) :
         IllegalStateException("SSE live buffer saturated for case $caseId; reconnect to replay durable events")
+
+    /**
+     * A write that failed because the client is gone (closed tab, reload, network): Spring wraps the broken pipe in
+     * [AsyncRequestNotUsableException]. Deliberately narrow, so that a serialization bug still logs as an error.
+     */
+    private fun Throwable.isClientGone(): Boolean =
+        generateSequence(this) { it.cause }.any { it is AsyncRequestNotUsableException }
 
     companion object : KLogging() {
         const val CASE_EVENT_CHANNEL = "case-event"

@@ -29,8 +29,10 @@ data class Case(
      */
     val parentCaseId: UUID? = null,
     /**
-     * Id of the [io.whozoss.agentos.scheduledPrompt.ScheduledPrompt] that triggered this case.
-     * Null for cases started by a human user or a delegation tool.
+     * Id of the [io.whozoss.agentos.scheduledPrompt.ScheduledPrompt] that triggered this case: the case of a
+     * scheduled run, or a case started from it with a `FreeCaseStarter` tool, which inherits it
+     * ([io.whozoss.agentos.casePlugin.CaseStarterService]). Null for cases started by a human user or a
+     * delegation tool.
      */
     val scheduledPromptId: UUID? = null,
     /**
@@ -86,6 +88,16 @@ data class Case(
      * model only when the delegating agent passes one explicitly.
      */
     val modelName: String? = null,
+    /**
+     * Whether the agents of this case may delegate to sub-agents.
+     *
+     * **`false` takes the delegation tool away from every agent of the case**, whatever its
+     * [io.whozoss.agentos.agentConfig.AgentConfig.subAgents]; `true` grants nothing beyond them. Set at creation only
+     * and read at the start of each agent run. Sub-cases do not inherit it: a case without delegation starts none
+     * through the delegation tool. A caller that only follows the events of one case (the Factory) sets it to
+     * `false`, so no work happens out of its sight, without stripping `subAgents` from agents that are shared.
+     */
+    val delegation: Boolean = true,
     /**
      * Short LLM-written summary of what the case is about and where it stands, kept up to date by
      * [CaseSummaryService] and used by the case search. Null until the first summary is generated.

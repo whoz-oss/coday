@@ -157,6 +157,41 @@ class CaseControllerSpec :
             toDto(caseEntity()).modelName shouldBe null
         }
 
+        "toDto maps delegation, true unless the case disables it" {
+            toDto(caseEntity()).delegation shouldBe true
+            toDto(caseEntity().copy(delegation = false)).delegation shouldBe false
+        }
+
+        "create keeps delegation as given, absent meaning true" {
+            every { userService.getCurrentUser() } returns caller
+            every { permissionService.grantPermission(any(), any(), any(), any()) } just Runs
+            val seen = mutableListOf<Boolean>()
+            every { caseService.create(any(), any()) } answers {
+                seen.add(firstArg<Case>().delegation)
+                caseEntity()
+            }
+
+            controller.create(caseResource(id = null).copy(delegation = false))
+            controller.create(caseResource(id = null).copy(delegation = true))
+            controller.create(caseResource(id = null))
+
+            seen shouldBe listOf(false, true, true)
+        }
+
+        "update keeps delegation: PUT /api/cases/{id} does not touch it" {
+            val existing = caseEntity().copy(delegation = false)
+            every { userService.getCurrentUser() } returns caller
+            every { caseService.edit(existing.metadata.id, any()) } answers {
+                val saved = secondArg<(Case) -> Case>()(existing)
+                saved.delegation shouldBe false
+                saved
+            }
+
+            controller.update(existing.metadata.id, caseResource(id = existing.metadata.id).copy(delegation = true))
+
+            verify(exactly = 1) { caseService.edit(existing.metadata.id, any()) }
+        }
+
         // -------------------------------------------------------------------------
         // create — happy path + auto-grant
         // -------------------------------------------------------------------------

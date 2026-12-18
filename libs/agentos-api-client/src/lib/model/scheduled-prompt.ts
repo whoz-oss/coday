@@ -17,6 +17,7 @@ export interface ScheduledPrompt {
   description?: string
   enabled: boolean
   externalMetadata?: { [key: string]: any }
+  flowConfiguration?: any | null
   id?: string
   lastRunAt?: string
   name: string
@@ -26,6 +27,7 @@ export interface ScheduledPrompt {
   promptContent: string
   recurrence: Recurrence
   removed: boolean
+  targetUserIds: Array<string>
   updatedBy?: string
   updatedOn?: string
   userId?: string | null

@@ -35,10 +35,26 @@ object WorkflowErrorCodes {
     const val WORKFLOW_DEFINITION_MISMATCH = "WORKFLOW_DEFINITION_MISMATCH"
 
     /**
+     * 409 — the same `workflowType@version` exists in the registry and in a repository file with different content
+     * (different canonical hash). Neither source wins: the identity cannot be launched until one side is fixed
+     * (published versions are immutable, so the fix is a new version). Falls in the `else` branch of
+     * [workflowStatusCode].
+     */
+    const val WORKFLOW_DEFINITION_CONFLICT = "WORKFLOW_DEFINITION_CONFLICT"
+
+    /**
      * 409 — the workflow definition is archived (`DEPRECATED`): it cannot start a new run and an archived
      * `type@version` is never reactivated by a re-registration. Existing runs that pin it are unaffected.
      */
     const val WORKFLOW_DEFINITION_DEPRECATED = "WORKFLOW_DEFINITION_DEPRECATED"
+
+    /**
+     * Catalog `blockedReason` only, never thrown: a repository file whose `type@version` is archived in the registry
+     * with a different content. Archived versions are kept forever and never reactivated, so the file cannot be
+     * launched; the fix is to publish it under a new version. A launch attempt is refused with
+     * [WORKFLOW_DEFINITION_CONFLICT].
+     */
+    const val WORKFLOW_DEFINITION_VERSION_ARCHIVED = "WORKFLOW_DEFINITION_VERSION_ARCHIVED"
 
     /**
      * 409 — archiving a definition is refused because at least one non-terminal run (pending, ready, running,

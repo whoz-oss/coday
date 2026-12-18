@@ -2,7 +2,7 @@
   <header class="page-head">
     <div class="titles">
       <h1>Workflows</h1>
-      <p class="sf-muted">Registered workflow definitions and their governed steps.</p>
+      <p class="sf-muted">Workflow definitions from the registry and the selected workstream's repository.</p>
     </div>
     <a mat-flat-button class="sf-primary" routerLink="/workflows/new" data-new-workflow>New workflow</a>
     <mat-slide-toggle
@@ -27,6 +27,58 @@
     </div>
   }
 
+  @if (problems().length > 0) {
+    <section
+      class="banner banner--warn diagnostics"
+      role="alert"
+      aria-label="Repository workflow problems"
+      data-workflow-diagnostics
+    >
+      <mat-icon aria-hidden="true">warning</mat-icon>
+      <div>
+        <p class="diagnostics__title">Some repository workflow files cannot be used and are never launched.</p>
+        <ul class="diagnostics__list">
+          @for (diagnostic of problems(); track $index) {
+            <li data-workflow-diagnostic>
+              <span class="sf-mono">{{ diagnostic.path ?? 'repository' }}</span> –
+              <span class="sf-mono">{{ diagnostic.code }}</span>
+              @if (diagnostic.message) {
+                : {{ diagnostic.message }}
+              }
+            </li>
+          }
+        </ul>
+      </div>
+    </section>
+  }
+
+  @if (unavailableSources().length > 0) {
+    <section
+      class="banner banner--info diagnostics"
+      role="status"
+      aria-label="Unavailable repository workflow sources"
+      data-workflow-repository-info
+    >
+      <mat-icon aria-hidden="true">info</mat-icon>
+      <div>
+        <p class="diagnostics__title">Repository workflows could not be loaded from some sources.</p>
+        <p class="diagnostics__note">
+          Workflows that loaded successfully remain available; normal launch validation still applies.
+        </p>
+        <ul class="diagnostics__list">
+          @for (diagnostic of unavailableSources(); track $index) {
+            <li data-workflow-repository-unavailable>
+              <span data-workflow-repository-namespace>{{ unavailableSourceLabel(diagnostic) }}</span>
+              @if (diagnostic.message) {
+                – {{ diagnostic.message }}
+              }
+            </li>
+          }
+        </ul>
+      </div>
+    </section>
+  }
+
   @if (loading()) {
     <div class="state" data-workflow-loading="true">
       <mat-progress-spinner diameter="32" mode="indeterminate" />
@@ -44,6 +96,7 @@
           class="wf-card"
           [class.wf-card--archived]="isArchived(definition)"
           [routerLink]="detailLink(definition)"
+          [queryParams]="detailQueryParams(definition)"
           [attr.data-workflow-card]="definitionKey(definition)"
           [attr.data-workflow-card-link]="definitionKey(definition)"
         >
@@ -54,6 +107,20 @@
             </p>
             @if (isArchived(definition)) {
               <span class="wf-card__archived" data-workflow-archived-badge>Archived</span>
+            }
+            <div class="wf-card__chips">
+              <span class="wf-chip" data-workflow-provenance>{{ provenance(definition) }}</span>
+              @if (isConflict(definition)) {
+                <span class="wf-chip wf-chip--conflict" data-workflow-conflict [title]="conflictHint(definition)"
+                  >Conflict</span
+                >
+              }
+            </div>
+            @if (isConflict(definition)) {
+              <p class="wf-card__note sf-mono" data-workflow-conflict-hashes>{{ conflictHashes(definition) }}</p>
+              @if (blockedReason(definition); as reason) {
+                <p class="wf-card__note" data-workflow-blocked-reason>{{ reason }}</p>
+              }
             }
           </div>
           <span class="wf-card__hash sf-mono" data-workflow-hash [title]="definition.definitionHash ?? ''">

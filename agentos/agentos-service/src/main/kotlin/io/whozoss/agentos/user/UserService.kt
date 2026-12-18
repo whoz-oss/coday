@@ -1,6 +1,10 @@
 package io.whozoss.agentos.user
 
 import io.whozoss.agentos.entity.EntityService
+import io.whozoss.agentos.pagination.KeysetPage
+import io.whozoss.agentos.pagination.KeysetPaging
+import io.whozoss.agentos.sdk.api.common.CursorPaged
+import io.whozoss.agentos.sdk.api.user.UsersListFilters
 
 /**
  * Service for managing [User] entities.
@@ -35,6 +39,12 @@ interface UserService : EntityService<User, String> {
 
     fun findByExternalIds(externalIds: Set<String>): List<User>
 
+    /** One page of the non-removed users matching [filters], sorted by external id (see [KeysetPaging]). */
+    fun findPage(filters: UsersListFilters, request: CursorPaged): KeysetPage<User>
+
+    /** Number of non-removed users matching [filters]. */
+    fun countMatching(filters: UsersListFilters): Long
+
     /**
      * Non-removed users whose externalId, email, first name or last name contains [query], case-insensitive,
      * at most [limit]. No permission logic here: the caller gates and filters the result.
@@ -43,6 +53,13 @@ interface UserService : EntityService<User, String> {
         query: String,
         limit: Int,
     ): List<User>
+
+    /**
+     * Non-removed users whose email equals [email] (trimmed, case-insensitive); at most 2, enough to tell a unique match
+     * from an ambiguous one. Never creates a user; used by the chat bridge only. Emails are stored trimmed and lower-cased
+     * on create and update: a user stored earlier with another casing is found only once saved again.
+     */
+    fun findActiveByEmail(email: String): List<User>
 
     /**
      * Resolve the user matching [externalId], auto-creating one on first access.

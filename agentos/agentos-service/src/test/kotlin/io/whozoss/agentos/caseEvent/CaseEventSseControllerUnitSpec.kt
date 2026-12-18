@@ -4,6 +4,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -19,13 +20,13 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import io.whozoss.agentos.util.bufferedFrames
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
-import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.time.Instant
 import java.util.UUID
@@ -69,20 +70,13 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             message = "something happened",
         )
 
-    /** What was written to an emitter no client is attached to yet: Spring buffers it, in order. */
-    fun SseEmitter.written(): String {
-        val field = ResponseBodyEmitter::class.java.getDeclaredField("earlySendAttempts").apply { isAccessible = true }
-        return (field.get(this) as Collection<*>)
-            .joinToString("") { (it as ResponseBodyEmitter.DataWithMediaType).data.toString() }
-    }
-
     /** Waits until what the emitter holds satisfies [condition]; fails after two seconds. */
     suspend fun SseEmitter.writtenWhere(condition: (String) -> Boolean): String =
         withTimeout(2000) {
-            var text = written()
+            var text = bufferedFrames()
             while (!condition(text)) {
                 delay(10)
-                text = written()
+                text = bufferedFrames()
             }
             text
         }
@@ -341,6 +335,30 @@ class CaseEventSseControllerUnitSpec : StringSpec() {
             latch.await(2, TimeUnit.SECONDS)
             verify(timeout = 2000, exactly = 1) { caseEventService.findByParent(caseId) }
             verify(exactly = 1) { caseService.findActiveRuntime(caseId) }
+        }
+
+        "the stream writes a frame before the handler returns, so that its response headers leave at once" {
+            val caseId = UUID.randomUUID()
+            val activeCase =
+                mockk<CaseRuntime> {
+                    every { events } returns MutableSharedFlow<CaseEvent>()
+                    every { deliveryFailureCount } returns MutableStateFlow(0L)
+                }
+            val caseService =
+                mockk<CaseService> {
+                    every { findById(caseId, any()) } returns mockk<Case>()
+                    every { findActiveRuntime(caseId) } returns activeCase
+                }
+            // An idle case with no history: without the open frame, nothing would be written before its next event.
+            val caseEventService = mockk<CaseEventService> { every { findByParent(caseId) } returns emptyList() }
+            val controller =
+                CaseEventSseController(
+                    caseService = caseService,
+                    caseEventService = caseEventService,
+                    caseConfig = CaseConfigProperties(sseHeartbeatIntervalMs = Long.MAX_VALUE),
+                )
+
+            controller.streamEvents(caseId, includePreviousEvents = false).bufferedFrames() shouldStartWith ":open"
         }
 
         // -------------------------------------------------------------------------

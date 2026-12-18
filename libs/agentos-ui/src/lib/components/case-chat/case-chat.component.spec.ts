@@ -17,6 +17,7 @@ import { fakeAsync, TestBed, tick } from '@angular/core/testing'
 import { ActivatedRoute, Router } from '@angular/router'
 import {
   ActorRoleEnum,
+  AgentConfig,
   AgentFinishedEvent,
   AgentRunningEvent,
   AnswerEvent,
@@ -64,6 +65,7 @@ import { USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { UserStateService } from '../../services/user-state.service'
 import { ComposerAttachmentsService } from '../composer-attachments/composer-attachments.service'
 import { ComposerAutocompleteService } from '../composer-autocomplete/composer-autocomplete.service'
+import { filterMemberMentions } from '../composer-autocomplete/member-mention'
 import { EFFORT_OPTIONS } from '../composer-autocomplete/effort-command'
 import { AGENT_MODEL_CHOICE } from '../composer-autocomplete/model-command'
 import { SideQuestionApiService } from '../../services/side-question-api.service'
@@ -472,6 +474,80 @@ describe('CaseChatComponent — submit with attachments', () => {
 
       shareCase(ref, 1)
       expect(ref.instance['mentionableMembers']()).toEqual([])
+    })
+
+    it('offers @all to the other people of a shared case, from two of them, and to nobody otherwise', () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set(people(3))
+
+      shareCase(ref, 3)
+      expect(ref.instance['everyone']()?.people.map((person) => person.id)).toEqual(['u-1', 'u-2'])
+
+      ref.instance['memberDirectory'].set(people(2))
+      expect(ref.instance['everyone']()).toBeNull()
+
+      ref.instance['memberDirectory'].set(people(3))
+      shareCase(ref, 1)
+      expect(ref.instance['everyone']()).toBeNull()
+    })
+
+    it('keeps a member whose handle is `all` among the @all recipients, without a row of their own', () => {
+      const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+      userState.currentUser.set({ id: 'u-0' } as User)
+      const ref = makeComponent()
+      ref.instance['memberDirectory'].set([
+        { id: 'u-0', email: 'me@example.com' } as MemberItem,
+        { id: 'u-1', email: 'all@example.com' } as MemberItem,
+        { id: 'u-2', email: 'bob@example.com' } as MemberItem,
+      ])
+      shareCase(ref, 3)
+
+      expect(ref.instance['everyone']()?.people.map((person) => person.id)).toEqual(['u-1', 'u-2'])
+      expect(filterMemberMentions(ref.instance['mentionableMembers'](), '').map((member) => member.id)).toEqual(['u-2'])
+    })
+
+    describe('an agent named all', () => {
+      it('is not addressed by a leading @all in a shared case, typed or picked', () => {
+        const ref = makeComponent()
+        shareCase(ref)
+        ref.instance['invitedAgents'].set([{ name: 'all', description: '' }])
+        ref.instance['inputValue'].set('@all hi')
+        expect(ref.instance['addressedAgent']()).toBeNull()
+
+        ref.instance['selectedTeamAgent'].set('all')
+        expect(ref.instance['addressedAgent']()).toBeNull()
+      })
+
+      it('is still addressed in a room without other people, and another agent still is in a shared case', () => {
+        const room = makeComponent()
+        room.instance['invitedAgents'].set([{ name: 'all', description: '' }])
+        room.instance['inputValue'].set('@all hi')
+        expect(room.instance['addressedAgent']()).toBe('all')
+
+        const team = makeComponent()
+        shareCase(team)
+        team.instance['invitedAgents'].set([{ name: 'Architect', description: '' }])
+        team.instance['inputValue'].set('@Architect hi')
+        expect(team.instance['addressedAgent']()).toBe('Architect')
+      })
+    })
+
+    it('closes the whole @ list when an agent is picked while @all is offered', () => {
+      const ref = makeComponent()
+      const autocomplete = ref.instance['autocomplete']
+      autocomplete.atSuggestions.set([{ id: 'a-1', name: 'Alfred' } as AgentConfig])
+      autocomplete.memberSuggestions.set([{ id: 'u-1', handle: 'alice', label: 'Alice', email: '' }])
+      autocomplete.everyoneSuggestion.set({ people: [{ id: 'u-1', label: 'Alice', initials: 'AL', avatarUrl: null }] })
+      ref.instance['inputValue'].set('@al')
+
+      ref.instance['onAgentSelected']({ id: 'a-1', name: 'Alfred' } as AgentConfig)
+
+      // The dropdown is rendered while one of these is not empty: all three must be.
+      expect(autocomplete.atSuggestions()).toEqual([])
+      expect(autocomplete.memberSuggestions()).toEqual([])
+      expect(autocomplete.everyoneSuggestion()).toBeNull()
     })
 
     it('mentions a person without calling an agent: the message stays a message to the team', async () => {
@@ -8801,6 +8877,65 @@ describe('CaseChatComponent — submit with attachments', () => {
 
         ref.instance['handRaises'].set([{ agentName: 'Architect', reason: 'r', raisedAt: '2026-01-01T10:00:00Z' }])
         expect(ref.instance['composerStatus']()?.state?.text).toBe('Architect raised a hand')
+      })
+
+      describe('the @all broadcast notice', () => {
+        /** A shared case of [count] members, the current user (u-0) included. */
+        function shareWith(count: number): ComponentRef<CaseChatComponent> {
+          const userState = TestBed.inject(UserStateService) as unknown as { currentUser: WritableSignal<User | null> }
+          userState.currentUser.set({ id: 'u-0' } as User)
+          const ref = makeComponent()
+          ref.instance['memberDirectory'].set(
+            Array.from({ length: count }, (_, i) => ({ id: `u-${i}`, email: `user${i}@example.com` }) as MemberItem)
+          )
+          shareCase(ref, count)
+          return ref
+        }
+
+        it('warns that @all notifies a large number of people, and still lets the message be sent', async () => {
+          const ref = shareWith(12)
+          ref.instance['inputValue'].set('@all hi')
+
+          const status = ref.instance['composerStatus']()
+
+          expect(status?.state).toEqual({ kind: 'broadcast', text: '@all will notify a large number of people (11)' })
+          expect(status?.hint?.parts[0]?.key).toBe('@')
+
+          await ref.instance['submit']()
+
+          expect(http.post).toHaveBeenCalledWith('/api/cases/c-1/messages', {
+            content: '@all hi',
+            userId: 'default-user',
+            mode: 'HUMAN',
+          })
+        })
+
+        it('does not warn at ten people, nor without @all in the draft', () => {
+          const ref = shareWith(11)
+          ref.instance['inputValue'].set('@all hi')
+          expect(ref.instance['composerStatus']()?.state).toBeNull()
+
+          const large = shareWith(12)
+          large.instance['inputValue'].set('hi @bob')
+          expect(large.instance['composerStatus']()?.state).toBeNull()
+        })
+
+        it('goes away once @all is removed from the draft', () => {
+          const ref = shareWith(12)
+          ref.instance['inputValue'].set('@all hi')
+          expect(ref.instance['composerStatus']()?.state?.kind).toBe('broadcast')
+
+          ref.instance['inputValue'].set('hi')
+          expect(ref.instance['composerStatus']()?.state).toBeNull()
+        })
+
+        it('gives way to an error', () => {
+          const ref = shareWith(12)
+          ref.instance['inputValue'].set('@all hi')
+          ref.instance['sendError'].set('The message was not sent.')
+
+          expect(ref.instance['composerStatus']()?.state?.kind).toBe('error')
+        })
       })
     })
   })

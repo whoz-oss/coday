@@ -18,6 +18,7 @@ import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.security.declarative.AgentOsAuthentication
 import io.whozoss.agentos.user.UserService
+import io.whozoss.agentos.util.sendOpenFrame
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -129,12 +130,19 @@ class GlobalCaseEventSseController(
         logger.debug { "Client connecting to global event stream for user: $userId" }
 
         val emitter = SseEmitter(0L) // Infinite timeout
+        // Nothing else is sent before an event or the first heartbeat: the headers would wait as long (sendOpenFrame).
+        emitter.sendOpenFrame()
         // Child of streamsJob: cancelling this scope ends only this connection, cancelling streamsJob ends them all.
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob(streamsJob))
         val childJobs = mutableMapOf<UUID, Job>() // mutated only from the reconciliation coroutine
 
         // While this connection is open the user is counted as connected: the presence count stays accurate.
+        // Counted out when the scope ends, once, however it ends: an emitter callback, a failed write or a shutdown.
+        // The emitter callbacks alone do not cover every end: Spring wires them only after it has flushed the open
+        // frame, so a client already gone by then leaves none of them registered. And onError is followed by
+        // onCompletion, which would count the same connection out twice.
         activeCompanionSessionRegistry.markConnected(userId)
+        scope.coroutineContext[Job]?.invokeOnCompletion { activeCompanionSessionRegistry.markDisconnected(userId) }
 
         startCaseListUpdateJob(scope, userId, authentication, emitter)
         startNotificationJob(scope, userId, emitter)
@@ -143,19 +151,16 @@ class GlobalCaseEventSseController(
 
         emitter.onCompletion {
             logger.debug { "Global SSE emitter completed for user $userId" }
-            activeCompanionSessionRegistry.markDisconnected(userId)
             scope.cancel()
         }
 
         emitter.onTimeout {
             logger.debug { "Global SSE emitter timed out for user $userId" }
-            activeCompanionSessionRegistry.markDisconnected(userId)
             scope.cancel()
         }
 
         emitter.onError { throwable ->
             logger.debug { "Global SSE emitter error for user $userId: ${throwable.message}" }
-            activeCompanionSessionRegistry.markDisconnected(userId)
             scope.cancel()
         }
 
@@ -253,9 +258,9 @@ class GlobalCaseEventSseController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Completing the emitter is what lets Spring fire onCompletion, and with it
-                // markDisconnected: cancelling the scope alone kills the heartbeat too, so nothing
-                // would ever write to the socket again and the user would stay marked connected.
+                // Completing the emitter is what ends the response: cancelling the scope alone kills
+                // the heartbeat too, so nothing would ever write to the socket again and the request
+                // would stay open. Cancelling the scope stops the other writers and counts the user out.
                 logger.debug { "Failed to send a case-list update for user $userId: ${e.message}" }
                 emitter.completeWithError(e)
                 scope.cancel()
@@ -346,9 +351,9 @@ class GlobalCaseEventSseController(
                 // per-case cancel would tear down the whole multi-case stream.
                 throw e
             } catch (e: Exception) {
-                // Write failed — socket is dead. Complete the emitter so that onCompletion runs
-                // markDisconnected, then tear down the whole connection (all collectors + poll loop
-                // + heartbeat share this scope).
+                // Write failed — socket is dead. Complete the emitter so that the response ends, then
+                // tear down the whole connection (all collectors + poll loop + heartbeat share this
+                // scope), which also counts the user out.
                 logger.debug { "Failed to send event for case ${runtime.id}: ${e.message}" }
                 emitter.completeWithError(e)
                 scope.cancel()
@@ -382,9 +387,9 @@ class GlobalCaseEventSseController(
                             .comment("keep-alive"),
                     )
                 } catch (e: Exception) {
-                    // Same as the collectors: without completing the emitter, onCompletion and its
-                    // markDisconnected never run, and an idle user, whose only writer is this
-                    // heartbeat, would stay counted as connected.
+                    // Same as the collectors: the emitter is completed so that the response ends, and
+                    // the scope cancelled so that an idle user, whose only writer is this heartbeat,
+                    // is counted out.
                     logger.debug { "Heartbeat write failed for user $userId — client likely disconnected" }
                     emitter.completeWithError(e)
                     scope.cancel()

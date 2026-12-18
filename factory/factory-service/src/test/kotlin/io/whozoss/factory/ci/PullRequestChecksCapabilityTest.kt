@@ -19,6 +19,7 @@ class PullRequestChecksCapabilityTest {
 
     private lateinit var server: HttpServer
     private val sha = "0123456789abcdef0123456789abcdef01234567"
+    private val baseSha = "fedcba9876543210fedcba9876543210fedcba98"
     private val routes = HashMap<String, (HttpExchange) -> Unit>()
     private val requests = mutableListOf<Pair<String, String?>>()
 
@@ -44,18 +45,23 @@ class PullRequestChecksCapabilityTest {
         exchange.responseBody.use { it.write(bytes) }
     }
 
-    private fun capability(token: String = "secret-token", repository: String = ""): PullRequestChecksCapability {
-        val properties = GitHubChecksProperties(token = token, apiBaseUrl = "http://127.0.0.1:${server.address.port}", repository = repository, requestTimeoutMs = 3_000)
-        return PullRequestChecksCapability(properties, GitHubChecksClient(properties))
+    /** Credential resolver stand-in: the key of workstream `ws`, replaceable per test. */
+    private var resolution: GitHubCredentialResolution =
+        GitHubCredentialResolution.Resolved(GitHubCredential("key-1", "Whoz CI", "secret-token"))
+    private val resolved = mutableListOf<Pair<String, String>>()
+    private val resolver = GitHubCredentialResolver { organizationId, workstreamId ->
+        resolved += organizationId to workstreamId
+        resolution
+    }
+    private val runContext = PullRequestChecksContext(null, null, null, "org", "ws")
+
+    private fun capability(repository: String = ""): PullRequestChecksCapability {
+        val properties = GitHubChecksProperties(apiBaseUrl = "http://127.0.0.1:${server.address.port}", repository = repository, requestTimeoutMs = 3_000)
+        return PullRequestChecksCapability(properties, GitHubChecksClient(properties), resolver)
     }
 
-    /** Blank configured token, `gh auth token` fallback enabled and answered by [ghToken] (never the host's `gh`). */
-    private fun ghFallbackCapability(ghToken: String): PullRequestChecksCapability {
-        val properties = GitHubChecksProperties(
-            token = "", ghCliFallback = true, apiBaseUrl = "http://127.0.0.1:${server.address.port}", requestTimeoutMs = 3_000,
-        ).useGhTokenSupplier { ghToken }
-        return PullRequestChecksCapability(properties, GitHubChecksClient(properties))
-    }
+    private fun props(allowedRepositories: List<String> = emptyList()) =
+        GitHubChecksProperties(apiBaseUrl = "http://127.0.0.1:${server.address.port}", allowedRepositories = allowedRepositories)
 
     private fun git(origin: String? = "https://github.com/acme/widgets.git", branch: String? = "feat/ci", head: String? = sha) {
         val dir = Files.createDirectories(repo.resolve(".git"))
@@ -74,13 +80,30 @@ class PullRequestChecksCapabilityTest {
     private fun run(id: Long, name: String, status: String, conclusion: String?, app: String = "github-actions") =
         """{"id":$id,"name":"$name","status":"$status","conclusion":${conclusion?.let { "\"$it\"" }},"html_url":"https://ci/$id","app":{"slug":"$app"},"output":{"summary":"summary of $name"}}"""
 
-    private fun serve(pull: String = pull(), runs: List<String> = emptyList(), statuses: String = "[]") {
+    private fun detail(mergeable: String = "true", state: String = "clean", headSha: String = sha) =
+        """{"number":7,"mergeable":$mergeable,"mergeable_state":"$state","head":{"ref":"feat/ci","sha":"$headSha"},"base":{"ref":"main","sha":"$baseSha"}}"""
+
+    private fun graphql(decision: String?) =
+        """{"data":{"repository":{"pullRequest":{"reviewDecision":${decision?.let { "\"$it\"" } ?: "null"}}}}}"""
+
+    private fun cleanDetail() = detail()
+
+    /** Defaults describe a mergeable PR (`clean`) on which no review is required (`reviewDecision` null). */
+    private fun serve(
+        pull: String = pull(),
+        runs: List<String> = emptyList(),
+        statuses: String = "[]",
+        detail: String = cleanDetail(),
+        reviewDecision: String? = null,
+    ) {
         routes["/repos/acme/widgets/pulls"] = { reply(it, 200, pull) }
+        routes["/repos/acme/widgets/pulls/7"] = { reply(it, 200, detail) }
+        routes["/graphql"] = { reply(it, 200, graphql(reviewDecision)) }
         routes["/repos/acme/widgets/commits/$sha/check-runs"] = { reply(it, 200, """{"total_count":${runs.size},"check_runs":[${runs.joinToString(",")}]}""") }
         routes["/repos/acme/widgets/commits/$sha/status"] = { reply(it, 200, """{"state":"success","statuses":$statuses}""") }
     }
 
-    private fun check() = capability().check("ci", repo)
+    private fun check() = capability().check("ci", repo, runContext)
 
     private fun pendingReason(outcome: CapabilityOutcome) = (outcome as CapabilityOutcome.ExternalPending).reason
     private fun refusedCode(outcome: CapabilityOutcome) = (outcome as CapabilityOutcome.CodeRefused).code
@@ -88,9 +111,9 @@ class PullRequestChecksCapabilityTest {
     @Test
     fun `remote facts resolve repository and branch without trusting cached head`() {
         val proxy = io.mockk.mockk<io.whozoss.factory.proxy.AgentOsProxyClient>()
-        val context = PullRequestChecksContext("ns", "root", "alice")
-        val properties = GitHubChecksProperties(token = "t", apiBaseUrl = "http://127.0.0.1:${server.address.port}")
-        val remote = PullRequestChecksCapability(properties, GitHubChecksClient(properties), proxy)
+        val context = PullRequestChecksContext("ns", "root", "alice", "org", "ws")
+        val properties = props()
+        val remote = PullRequestChecksCapability(properties, GitHubChecksClient(properties), resolver, proxy)
         io.mockk.every { proxy.fetchWorkspaceChanges("root", "alice") } returns mapOf(
             "equipped" to true, "status" to "READY", "branch" to "feat/ci", "git" to mapOf("headSha" to "f".repeat(40)))
         serve(runs = listOf(run(1, "a", "completed", "success")))
@@ -112,9 +135,9 @@ class PullRequestChecksCapabilityTest {
 
     @Test fun `remote check uses current PR head and local git takes precedence`() {
         val proxy = io.mockk.mockk<io.whozoss.factory.proxy.AgentOsProxyClient>()
-        val context = PullRequestChecksContext("ns", "root", "alice")
-        val props = GitHubChecksProperties(token = "t", apiBaseUrl = "http://127.0.0.1:${server.address.port}")
-        val remote = PullRequestChecksCapability(props, GitHubChecksClient(props), proxy)
+        val context = PullRequestChecksContext("ns", "root", "alice", "org", "ws")
+        val remoteProps = props()
+        val remote = PullRequestChecksCapability(remoteProps, GitHubChecksClient(remoteProps), resolver, proxy)
         io.mockk.every { proxy.fetchNamespaceGit("ns", "alice") } returns mapOf("repositoryUrl" to "https://github.com/acme/widgets.git")
         io.mockk.every { proxy.fetchWorkspaceChanges("root", "alice") } returns mapOf("equipped" to true, "status" to "READY", "branch" to "feat/ci", "git" to mapOf("headSha" to "f".repeat(40)))
         serve(runs = listOf(run(1, "a", "completed", "success")))
@@ -130,8 +153,8 @@ class PullRequestChecksCapabilityTest {
     @Test fun `remote repository outside allow list is refused before GitHub`() {
         val proxy = io.mockk.mockk<io.whozoss.factory.proxy.AgentOsProxyClient>()
         io.mockk.every { proxy.fetchNamespaceGit("ns", "alice") } returns mapOf("repositoryUrl" to "git@github.com:other/repo.git")
-        val props = GitHubChecksProperties(token = "t", apiBaseUrl = "http://127.0.0.1:${server.address.port}", allowedRepositories = listOf("acme/widgets"))
-        val outcome = PullRequestChecksCapability(props, GitHubChecksClient(props), proxy).check("ci", repo, PullRequestChecksContext("ns", "root", "alice"))
+        val restrictedProps = props(allowedRepositories = listOf("acme/widgets"))
+        val outcome = PullRequestChecksCapability(restrictedProps, GitHubChecksClient(restrictedProps), resolver, proxy).check("ci", repo, PullRequestChecksContext("ns", "root", "alice", "org", "ws"))
         assertThat(refusedCode(outcome)).isEqualTo("CI_REPOSITORY_NOT_ALLOWED")
         assertThat(requests).isEmpty()
     }
@@ -241,14 +264,15 @@ class PullRequestChecksCapabilityTest {
     fun `a repository outside the allow list is refused before any call`() {
         git(origin = "https://github.com/evil/other.git"); serve()
         val restricted = PullRequestChecksCapability(
-            GitHubChecksProperties(token = "t", apiBaseUrl = "http://127.0.0.1:${server.address.port}", allowedRepositories = listOf("Acme/Widgets")),
-            GitHubChecksClient(GitHubChecksProperties(token = "t", apiBaseUrl = "http://127.0.0.1:${server.address.port}")),
+            props(allowedRepositories = listOf("Acme/Widgets")),
+            GitHubChecksClient(props()),
+            resolver,
         )
-        assertThat(refusedCode(restricted.check("ci", repo))).isEqualTo("CI_REPOSITORY_NOT_ALLOWED")
+        assertThat(refusedCode(restricted.check("ci", repo, runContext))).isEqualTo("CI_REPOSITORY_NOT_ALLOWED")
         assertThat(requests).isEmpty()
 
         git(); serve(runs = listOf(run(1, "a", "completed", "success")))
-        assertThat((restricted.check("ci", repo) as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
+        assertThat((restricted.check("ci", repo, runContext) as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
     }
 
     @Test
@@ -311,33 +335,61 @@ class PullRequestChecksCapabilityTest {
     }
 
     @Test
-    fun `a missing token is refused without any call`() {
+    fun `a workstream without a key is refused before any git read or GitHub call`() {
         git(); serve()
-        assertThat(refusedCode(capability(token = "").check("ci", repo))).isEqualTo("CI_GITHUB_NOT_CONFIGURED")
+        resolution = GitHubCredentialResolution.Missing("ws")
+
+        val outcome = capability().check("ci", repo, runContext) as CapabilityOutcome.CodeRefused
+
+        assertThat(outcome.code).isEqualTo("CI_GITHUB_KEY_MISSING")
+        assertThat(outcome.message).contains("workstream 'ws'", "Admin page")
         assertThat(requests).isEmpty()
     }
 
     @Test
-    fun `a blank token is replaced by the gh cli token and sent as the bearer credential`() {
+    fun `a check without run identity or with no context is refused as having no key and resolves nothing`() {
+        git(); serve()
+
+        assertThat(refusedCode(capability().check("ci", repo))).isEqualTo("CI_GITHUB_KEY_MISSING")
+        assertThat(refusedCode(capability().check("ci", repo, PullRequestChecksContext("ns", "root", "alice")))).isEqualTo("CI_GITHUB_KEY_MISSING")
+        assertThat(resolved).isEmpty()
+        assertThat(requests).isEmpty()
+    }
+
+    @Test
+    fun `a key whose token cannot be decrypted is refused with its name and never replaced`() {
+        git(); serve()
+        resolution = GitHubCredentialResolution.Unreadable("key-1", "Whoz CI")
+
+        val outcome = capability().check("ci", repo, runContext) as CapabilityOutcome.CodeRefused
+
+        assertThat(outcome.code).isEqualTo("CI_GITHUB_KEY_UNREADABLE")
+        assertThat(outcome.message).contains("'Whoz CI'", "cannot be decrypted")
+        assertThat(requests).isEmpty()
+    }
+
+    @Test
+    fun `the credential is resolved for the organization and the workstream of the run at every poll`() {
         git(); serve(runs = listOf(run(1, "a", "completed", "success")))
-        val outcome = ghFallbackCapability("gh-cli-token\n").check("ci", repo) as CapabilityOutcome.CiChecksCompleted
-        assertThat(outcome.passed).isTrue()
-        assertThat(requests.map { it.second }.distinct()).containsExactly("Bearer gh-cli-token")
+        val capability = capability()
+
+        capability.check("ci", repo, runContext)
+        resolution = GitHubCredentialResolution.Resolved(GitHubCredential("key-1", "Whoz CI", "rotated-token"))
+        capability.check("ci", repo, runContext)
+
+        assertThat(resolved).containsExactly("org" to "ws", "org" to "ws")
+        assertThat(requests.map { it.second }.distinct()).containsExactly("Bearer secret-token", "Bearer rotated-token")
     }
 
     @Test
-    fun `a blank token and a blank gh cli token is refused without any call`() {
-        git(); serve()
-        val outcome = ghFallbackCapability("  ").check("ci", repo) as CapabilityOutcome.CodeRefused
-        assertThat(outcome.code).isEqualTo("CI_GITHUB_NOT_CONFIGURED")
-        assertThat(outcome.message).contains("FACTORY_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "gh CLI")
-        assertThat(requests).isEmpty()
-    }
-
-    @Test
-    fun `an authentication error is refused and not retried as pending`() {
+    fun `an authentication error is refused naming the key and not retried as pending`() {
         git(); routes["/repos/acme/widgets/pulls"] = { reply(it, 401, """{"message":"Bad credentials"}""") }
-        assertThat(refusedCode(check())).isEqualTo("CI_GITHUB_REFUSED")
+
+        val outcome = check() as CapabilityOutcome.CodeRefused
+
+        assertThat(outcome.code).isEqualTo("CI_GITHUB_REFUSED")
+        assertThat(outcome.message).contains("GitHub key 'Whoz CI'", "HTTP 401").doesNotContain("secret-token")
+        assertThat(requests.map { it.second }.distinct()).containsExactly("Bearer secret-token")
     }
 
     @Test
@@ -362,8 +414,8 @@ class PullRequestChecksCapabilityTest {
         assertThat((check() as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
 
         git(origin = null); serve(runs = listOf(run(1, "a", "completed", "success")))
-        assertThat(refusedCode(capability().check("ci", repo))).isEqualTo("CI_REPOSITORY_UNRESOLVED")
-        assertThat((capability(repository = "acme/widgets").check("ci", repo) as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
+        assertThat(refusedCode(capability().check("ci", repo, runContext))).isEqualTo("CI_REPOSITORY_UNRESOLVED")
+        assertThat((capability(repository = "acme/widgets").check("ci", repo, runContext) as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
     }
 
     @Test
@@ -373,38 +425,190 @@ class PullRequestChecksCapabilityTest {
     }
 
     @Test
-    fun `the admin token wins over the configured token for every call`() {
-        git(); serve(runs = listOf(run(1, "a", "completed", "success")))
-        val properties = GitHubChecksProperties(
-            token = "env-token", apiBaseUrl = "http://127.0.0.1:${server.address.port}", requestTimeoutMs = 3_000,
-        )
-        properties.adminToken = "admin-token"
-
-        val outcome = PullRequestChecksCapability(properties, GitHubChecksClient(properties)).check("ci", repo)
-
-        assertThat((outcome as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
-        assertThat(requests.map { it.second }.distinct()).containsExactly("Bearer admin-token")
-    }
-
-    @Test
-    fun `an admin token alone is enough and a token set later is used without a restart`() {
-        git(); serve(runs = listOf(run(1, "a", "completed", "success")))
-        val properties = GitHubChecksProperties(token = "", apiBaseUrl = "http://127.0.0.1:${server.address.port}", requestTimeoutMs = 3_000)
-        val capability = PullRequestChecksCapability(properties, GitHubChecksClient(properties))
-        assertThat(refusedCode(capability.check("ci", repo))).isEqualTo("CI_GITHUB_NOT_CONFIGURED")
-        assertThat(requests).isEmpty()
-
-        properties.adminToken = "admin-token"
-
-        assertThat((capability.check("ci", repo) as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
-        assertThat(requests.map { it.second }.distinct()).containsExactly("Bearer admin-token")
-    }
-
-    @Test
     fun `the token is only sent as a bearer credential to the API`() {
         git(); serve(runs = listOf(run(1, "a", "completed", "success")))
         check()
         assertThat(requests).isNotEmpty()
         assertThat(requests.map { it.second }.distinct()).containsExactly("Bearer secret-token")
+    }
+
+    private val green = listOf(run(1, "validate-jvm", "completed", "success"))
+    private val red = listOf(run(2, "validate-jvm", "completed", "failure"))
+
+    @Test
+    fun `a confirmed conflict with green checks fails with the references to merge the base branch`() {
+        git(); serve(runs = green, detail = detail("false", "dirty"))
+
+        val outcome = check() as CapabilityOutcome.CiChecksCompleted
+
+        assertThat(outcome.passed).isFalse()
+        assertThat(outcome.failedChecks).isEmpty()
+        assertThat(outcome.conflict).isEqualTo(
+            mapOf(
+                "repository" to "acme/widgets", "prNumber" to 7, "prUrl" to "https://github.com/acme/widgets/pull/7",
+                "baseRef" to "main", "baseSha" to baseSha, "headRef" to "feat/ci", "headSha" to sha, "mergeableState" to "dirty",
+            ),
+        )
+        assertThat(outcome.pullRequestState).containsEntry("mergeable", false).containsEntry("mergeableState", "dirty")
+    }
+
+    @Test
+    fun `a confirmed conflict fails even when no check was reported or checks are still running`() {
+        git(); serve(runs = emptyList(), detail = detail("false", "dirty"))
+        val none = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(none.passed).isFalse()
+        assertThat(none.conflict).isNotNull()
+        assertThat(none.failedChecks).isEmpty()
+
+        serve(runs = listOf(run(1, "a", "in_progress", null), run(2, "b", "completed", "failure")), detail = detail("false", "dirty"))
+        val running = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(running.passed).isFalse()
+        assertThat(running.conflict).isNotNull()
+        // Checks are not settled: no failed check is claimed and no log is downloaded.
+        assertThat(running.failedChecks).isEmpty()
+        assertThat(running.checks).hasSize(2)
+    }
+
+    @Test
+    fun `a conflict together with a red CI reports both reasons`() {
+        git(); serve(runs = red, detail = detail("false", "dirty"))
+
+        val outcome = check() as CapabilityOutcome.CiChecksCompleted
+
+        assertThat(outcome.passed).isFalse()
+        assertThat(outcome.conflict).isNotNull()
+        assertThat(outcome.failedChecks.map { it["name"] }).containsExactly("validate-jvm")
+    }
+
+    @Test
+    fun `an unknown mergeability keeps polling then passes once GitHub answers`() {
+        git()
+        serve(runs = green, detail = detail("null", "unknown"))
+        val computing = check() as CapabilityOutcome.ExternalPending
+        assertThat(computing.reason).isEqualTo("PR_MERGEABILITY_UNKNOWN")
+        assertThat(computing.category).isEqualTo("github_computing")
+
+        serve(runs = green, detail = detail("true", "clean"))
+        assertThat((check() as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
+    }
+
+    @Test
+    fun `an unknown mergeability never masks running or red checks`() {
+        git()
+        serve(runs = listOf(run(1, "a", "in_progress", null)), detail = detail("null", "unknown"))
+        assertThat(pendingReason(check())).isEqualTo("CI_CHECKS_PENDING")
+        serve(runs = red, detail = detail("null", "unknown"))
+        val failed = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(failed.passed).isFalse()
+        assertThat(failed.conflict).isNull()
+    }
+
+    @Test
+    fun `a required review is awaited until approved`() {
+        git()
+        serve(runs = green, reviewDecision = "REVIEW_REQUIRED")
+        val waiting = check() as CapabilityOutcome.ExternalPending
+        assertThat(waiting.reason).isEqualTo("PR_APPROVAL_REQUIRED")
+        assertThat(waiting.category).isEqualTo("approval_required")
+        assertThat(waiting.facts).containsEntry("reviewDecision", "REVIEW_REQUIRED").containsEntry("mergeableState", "clean")
+
+        serve(runs = green, reviewDecision = "APPROVED")
+        val approved = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(approved.passed).isTrue()
+        assertThat(approved.pullRequestState).containsEntry("reviewDecision", "APPROVED")
+    }
+
+    @Test
+    fun `no review decision means no approval is imposed`() {
+        git(); serve(runs = green, reviewDecision = null)
+        assertThat((check() as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
+    }
+
+    @Test
+    fun `requested changes keep the step waiting for an approval`() {
+        git(); serve(runs = green, reviewDecision = "CHANGES_REQUESTED")
+        val waiting = check() as CapabilityOutcome.ExternalPending
+        assertThat(waiting.reason).isEqualTo("PR_CHANGES_REQUESTED")
+        assertThat(waiting.category).isEqualTo("approval_required")
+    }
+
+    @Test
+    fun `a blocked or behind state with mergeable true is neither a conflict nor a wait`() {
+        git()
+        listOf("blocked", "behind", "unstable", "has_hooks").forEach { state ->
+            serve(runs = green, detail = detail("true", state), reviewDecision = "APPROVED")
+            val outcome = check() as CapabilityOutcome.CiChecksCompleted
+            assertThat(outcome.passed).isTrue()
+            assertThat(outcome.conflict).isNull()
+            assertThat(outcome.pullRequestState).containsEntry("mergeableState", state)
+        }
+    }
+
+    @Test
+    fun `a blocked state alone is never a conflict even with red checks`() {
+        git(); serve(runs = red, detail = detail("true", "blocked"))
+        val outcome = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(outcome.passed).isFalse()
+        assertThat(outcome.conflict).isNull()
+    }
+
+    @Test
+    fun `a pending review never masks a red CI nor a conflict`() {
+        git()
+        serve(runs = red, reviewDecision = "REVIEW_REQUIRED")
+        val failed = check() as CapabilityOutcome.CiChecksCompleted
+        assertThat(failed.passed).isFalse()
+        assertThat(failed.failedChecks).hasSize(1)
+        serve(runs = green, detail = detail("false", "dirty"), reviewDecision = "REVIEW_REQUIRED")
+        assertThat((check() as CapabilityOutcome.CiChecksCompleted).conflict).isNotNull()
+        // The review is only read when it can decide.
+        requests.clear()
+        serve(runs = red, reviewDecision = "REVIEW_REQUIRED")
+        check()
+        assertThat(requests.map { it.first }).doesNotContain("/graphql")
+    }
+
+    @Test
+    fun `running checks wait with the ci_running category`() {
+        git(); serve(runs = listOf(run(1, "a", "in_progress", null)))
+        val outcome = check() as CapabilityOutcome.ExternalPending
+        assertThat(outcome.reason).isEqualTo("CI_CHECKS_PENDING")
+        assertThat(outcome.category).isEqualTo("ci_running")
+    }
+
+    @Test
+    fun `a pull request head that moved between the list and the detail read is pending`() {
+        git(); serve(runs = green, detail = detail(headSha = "e".repeat(40)))
+        val outcome = check() as CapabilityOutcome.ExternalPending
+        assertThat(outcome.reason).isEqualTo("PR_HEAD_CHANGED")
+        assertThat(outcome.category).isEqualTo("github_computing")
+    }
+
+    @Test
+    fun `GitHub failures while reading the state or the review stay transient or refused`() {
+        git(); serve(runs = green)
+        routes["/repos/acme/widgets/pulls/7"] = { reply(it, 503, "{}") }
+        val transient = check() as CapabilityOutcome.ExternalPending
+        assertThat(transient.reason).startsWith("CI_GITHUB_TRANSIENT")
+        assertThat(transient.category).isEqualTo("github_unavailable")
+        routes["/repos/acme/widgets/pulls/7"] = { reply(it, 404, "{}") }
+        assertThat(refusedCode(check())).isEqualTo("CI_GITHUB_REFUSED")
+
+        serve(runs = green)
+        routes["/graphql"] = { reply(it, 200, """{"errors":[{"type":"FORBIDDEN"}]}""") }
+        assertThat(refusedCode(check())).isEqualTo("CI_GITHUB_REFUSED")
+        routes["/graphql"] = { reply(it, 502, "{}") }
+        assertThat(pendingReason(check())).startsWith("CI_GITHUB_TRANSIENT")
+        routes["/graphql"] = { reply(it, 200, """{"errors":[{"type":"INTERNAL"}]}""") }
+        assertThat(pendingReason(check())).startsWith("CI_GITHUB_TRANSIENT")
+    }
+
+    @Test
+    fun `the pull request state is re-read at every poll`() {
+        git(); serve(runs = green, detail = detail("false", "dirty"))
+        assertThat((check() as CapabilityOutcome.CiChecksCompleted).conflict).isNotNull()
+        serve(runs = green, detail = detail("true", "clean"))
+        assertThat((check() as CapabilityOutcome.CiChecksCompleted).passed).isTrue()
+        assertThat(requests.count { it.first == "/repos/acme/widgets/pulls/7" }).isEqualTo(2)
     }
 }

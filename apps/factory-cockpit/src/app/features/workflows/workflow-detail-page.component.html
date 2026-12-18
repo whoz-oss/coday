@@ -14,6 +14,9 @@
       @if (state.definition()?.title; as title) {
         <p class="sf-muted" data-workflow-detail-title>{{ title }}</p>
       }
+      @if (!state.creating() && state.definition()) {
+        <p class="sf-muted" data-workflow-detail-provenance>Source: {{ provenance() }}</p>
+      }
     </div>
   </header>
   @if (state.loading()) {
@@ -34,7 +37,7 @@
           <button mat-flat-button class="sf-primary" (click)="state.edit()" [disabled]="deleting()" data-edit-workflow>
             Edit workflow
           </button>
-          @if (!archived()) {
+          @if (!archived() && inRegistry()) {
             <button
               mat-stroked-button
               class="sf-danger"
@@ -42,11 +45,17 @@
               (click)="deleteWorkflow()"
               [disabled]="deleting()"
               [attr.aria-label]="
-                'Delete workflow ' + (def.title || def.workflowType) + ' ' + def.workflowType + '@' + def.version
+                (hasRepoCopy() ? 'Archive registry copy ' : 'Delete workflow ') +
+                (def.title || def.workflowType) +
+                ' ' +
+                def.workflowType +
+                '@' +
+                def.version
               "
               data-delete-workflow
             >
-              <mat-icon>delete_outline</mat-icon>{{ deleting() ? 'Deleting…' : 'Delete workflow' }}
+              <mat-icon>delete_outline</mat-icon
+              >{{ deleting() ? 'Deleting…' : hasRepoCopy() ? 'Archive registry copy' : 'Delete workflow' }}
             </button>
           }
         </div>
@@ -56,6 +65,12 @@
         <p class="sf-muted">
           Read-only definition. Editing saves a new immutable version; existing runs keep their version and hash.
         </p>
+        @if (!inRegistry()) {
+          <p class="sf-muted" data-workflow-repo-only>
+            This definition comes from a repository file. It is copied into the registry when a run is launched, and it
+            can only be archived once it is there.
+          </p>
+        }
         @if (archived()) {
           <p class="sf-muted" data-workflow-archived>
             <span class="wf-archived-badge">Archived</span>
@@ -195,6 +210,9 @@
           @if (step.responsibility?.model) {
             · model: {{ step.responsibility?.model }}
           }
+          @if (step.responsibility?.delegation === true) {
+            · delegation (beta)
+          }
         </p>
         <p>Inputs from dependencies: {{ step.dependsOn?.join(', ') || 'None (entry step)' }}</p>
         @if (step.decision; as decision) {
@@ -292,6 +310,18 @@
               <p class="sf-muted" id="model-help">
                 Leave empty to use the agent's own model. The name must exist in AgentOS for the execution namespace,
                 otherwise the step fails when it starts.
+              </p>
+              <mat-checkbox
+                [checked]="step.responsibility?.delegation === true"
+                (change)="state.setDelegation($event.checked)"
+                aria-describedby="delegation-help"
+                data-block-delegation
+                >Allow delegation (beta)</mat-checkbox
+              >
+              <p class="sf-muted" id="delegation-help">
+                Off by default: the agent works without its sub-agents. When on, it may hand work to them in sub-cases.
+                Beta: Factory follows only the step case, not the sub-cases. A delegation that runs longer than the
+                inactivity budget of the step without any event in the step case can make Factory stop the step.
               </p>
             } @else if (step.responsibility?.kind === 'human') {
               <label

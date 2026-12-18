@@ -474,13 +474,14 @@ class WorkflowAgentContinuationTest {
     }
 
     @Test
-    fun `a history that cannot be scoped by a baseline is stale and fails closed`() {
+    fun `a history that cannot be scoped by any captured baseline is stale, fails closed and keeps its reason`() {
         stubPause(history = null)
 
         val error = failure { continueAgent() }
 
         assertThat(error.errorCode).isEqualTo(WorkflowErrorCodes.AGENT_CONTINUATION_STALE)
         assertThat(error.statusCode).isEqualTo(409)
+        assertThat(error.message).isEqualTo("The agent pause cannot be verified for this attempt.")
         verify(exactly = 0) { adapter.postContinuation(any(), any(), any()) }
     }
 

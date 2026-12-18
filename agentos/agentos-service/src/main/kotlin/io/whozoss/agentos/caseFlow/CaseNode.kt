@@ -22,6 +22,9 @@ import java.util.UUID
  *
  * [invitedAgentNames] is stored as a list property only when it is not empty, so that the nodes of cases without a
  * room carry no extra property.
+ *
+ * [delegation] is stored only when it is `false`: a node without it (every case created before the setting existed)
+ * reads as `true`, so no migration is needed.
  */
 @Node("Case")
 data class CaseNode(
@@ -37,6 +40,7 @@ data class CaseNode(
     val runCostThreshold: Double? = null,
     val reasoningEffort: String? = null,
     val modelName: String? = null,
+    val delegation: Boolean? = null,
     val summary: String? = null,
     val summaryMessageCount: Int? = null,
     val invitedAgentNames: List<String>? = null,
@@ -72,6 +76,7 @@ data class CaseNode(
             runCostThreshold = runCostThreshold,
             reasoningEffort = reasoningEffort?.let(ReasoningEffort::valueOf),
             modelName = modelName,
+            delegation = delegation ?: true,
             summary = summary,
             summaryMessageCount = summaryMessageCount,
             invitedAgentNames = invitedAgentNames.orEmpty(),
@@ -92,6 +97,7 @@ data class CaseNode(
                 runCostThreshold = case.runCostThreshold,
                 reasoningEffort = case.reasoningEffort?.name,
                 modelName = case.modelName,
+                delegation = case.delegation.takeUnless { it },
                 summary = case.summary,
                 summaryMessageCount = case.summaryMessageCount,
                 invitedAgentNames = case.invitedAgentNames.takeIf { it.isNotEmpty() },

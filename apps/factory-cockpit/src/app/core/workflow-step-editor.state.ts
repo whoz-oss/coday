@@ -94,6 +94,14 @@ export function validateStructure(
       if (!MODEL_ID.test(model))
         return `${step.id}: model must be an alias or API model name (letters, digits, . _ : / -), up to 128 characters.`
     }
+    // Same rules as the Factory validators: absent, null and false mean no delegation on any step (and are dropped
+    // from the stored definition); true is an agent-step opt-in only.
+    const delegation: unknown = step.responsibility?.delegation
+    if (delegation !== undefined && delegation !== null) {
+      if (typeof delegation !== 'boolean') return `${step.id}: delegation must be true or false.`
+      if (delegation && step.responsibility?.kind !== 'agent')
+        return `${step.id}: delegation can only be set on an agent step.`
+    }
     if (step.dependsOn?.some((id) => !ids.has(id))) return `${step.id}: missing predecessor.`
     if (step.checkpoint) {
       if (step.responsibility?.kind !== 'human') return `${step.id}: checkpoint settings only apply to a human step.`
@@ -622,12 +630,13 @@ export class WorkflowStepEditorState {
   setAgent(name: string): void {
     const step = this.selected()
     if (step?.responsibility?.kind === 'agent' && this.agents().includes(name)) {
-      // The optional model override is a property of the step, not of the chosen agent: keep it.
+      // The model override and the delegation opt-in belong to the step, not to the chosen agent: keep them.
       this.updateBlock({
         responsibility: {
           kind: 'agent',
           name,
           ...(step.responsibility.model ? { model: step.responsibility.model } : {}),
+          ...(step.responsibility.delegation ? { delegation: true } : {}),
         },
       })
     }
@@ -641,8 +650,23 @@ export class WorkflowStepEditorState {
     const step = this.selected()
     if (step?.responsibility?.kind !== 'agent') return
     const model = raw.trim()
-    const { kind, name } = step.responsibility
-    this.updateBlock({ responsibility: { kind, name, ...(model ? { model } : {}) } })
+    const { kind, name, delegation } = step.responsibility
+    this.updateBlock({
+      responsibility: { kind, name, ...(model ? { model } : {}), ...(delegation ? { delegation: true } : {}) },
+    })
+  }
+
+  /**
+   * Opt-in delegation of an agent step to its sub-agents. Off removes the key entirely, so an unchanged step
+   * serializes exactly like a legacy one (never `delegation: false`).
+   */
+  setDelegation(enabled: boolean): void {
+    const step = this.selected()
+    if (step?.responsibility?.kind !== 'agent') return
+    const { kind, name, model } = step.responsibility
+    this.updateBlock({
+      responsibility: { kind, name, ...(model ? { model } : {}), ...(enabled ? { delegation: true } : {}) },
+    })
   }
 
   addHumanContract(): void {
@@ -741,7 +765,7 @@ export class WorkflowStepEditorState {
     this.error.set(null)
   }
 
-  load(type: string, version: string): void {
+  load(type: string, version: string, namespaceId?: string): void {
     if (!type || !version) {
       this.error.set('Missing route parameters (type or version).')
       return
@@ -749,23 +773,24 @@ export class WorkflowStepEditorState {
     this.loading.set(true)
     this.saved.set(null)
     this.error.set(null)
-    this.api
-      .getWorkflowDefinition(type, version)
-      .pipe(finalize(() => this.loading.set(false)))
-      .subscribe({
-        next: (definition) => {
-          this.baseline = definition
-          this.definition.set(definition)
-          this.creating.set(false)
-          this.editing.set(false)
-          this.drafts.set({})
-          this.structureDirty.set(false)
-          this.selectedId.set(definition.steps?.[0]?.id ?? null)
-          this.targetVersion.set('')
-          this.newCodeStepIds.set(new Set())
-        },
-        error: (error: FactoryApiError) => this.error.set(error.message || 'Unable to load workflow definition.'),
-      })
+    // Without a destination the call keeps its historical two-argument shape.
+    const request = namespaceId
+      ? this.api.getWorkflowDefinition(type, version, namespaceId)
+      : this.api.getWorkflowDefinition(type, version)
+    request.pipe(finalize(() => this.loading.set(false))).subscribe({
+      next: (definition) => {
+        this.baseline = definition
+        this.definition.set(definition)
+        this.creating.set(false)
+        this.editing.set(false)
+        this.drafts.set({})
+        this.structureDirty.set(false)
+        this.selectedId.set(definition.steps?.[0]?.id ?? null)
+        this.targetVersion.set('')
+        this.newCodeStepIds.set(new Set())
+      },
+      error: (error: FactoryApiError) => this.error.set(error.message || 'Unable to load workflow definition.'),
+    })
   }
 
   select(id: string): void {
@@ -843,8 +868,9 @@ export class WorkflowStepEditorState {
         return authored
       }),
     }
-    // Registry status is read-only metadata: it must never reach the authored payload (the backend rejects it).
+    // Registry status and provenance are read-only metadata: they must never reach the authored payload (the backend rejects them).
     delete definition.registryStatus
+    delete definition.registrySources
     this.saving.set(true)
     this.error.set(null)
     this.api
@@ -862,6 +888,8 @@ export class WorkflowStepEditorState {
             version: record.version ?? definition.version,
             // A newly saved version is always active, even when the edited one was archived.
             registryStatus: 'ACTIVE' as const,
+            // The saved version lives in the registry only (a repository file is never written by Factory).
+            registrySources: ['REGISTRY' as const],
           }
           this.baseline = savedDefinition
           this.definition.set(savedDefinition)
