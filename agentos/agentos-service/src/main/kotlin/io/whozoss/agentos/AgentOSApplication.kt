@@ -8,8 +8,8 @@ import io.whozoss.agentos.chat.AiProviderErrorProperties
 import io.whozoss.agentos.chat.AiProviderProperties
 import io.whozoss.agentos.chat.AnthropicProperties
 import io.whozoss.agentos.chat.RequestyPromptCacheProperties
+import io.whozoss.agentos.chatbridge.ChatBridgeProperties
 import io.whozoss.agentos.codayAgent.CodayAgentProperties
-import io.whozoss.agentos.searcherAgent.SearcherAgentProperties
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.config.PersistenceConfigProperties
 import io.whozoss.agentos.config.UsageConfigProperties
@@ -17,12 +17,12 @@ import io.whozoss.agentos.exchange.ExchangeStorageConfigProperties
 import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
 import io.whozoss.agentos.git.core.GitExecutionProperties
 import io.whozoss.agentos.integrationConfig.IntegrationsProperties
-import io.whozoss.agentos.chatbridge.ChatBridgeProperties
 import io.whozoss.agentos.memory.MemoryConfigProperties
 import io.whozoss.agentos.prompt.PromptBatchTranslationProperties
 import io.whozoss.agentos.prompt.PromptTranslationCacheProperties
 import io.whozoss.agentos.queryUser.QueryUserConfigProperties
 import io.whozoss.agentos.scheduledPrompt.SchedulerProperties
+import io.whozoss.agentos.searcherAgent.SearcherAgentProperties
 import io.whozoss.agentos.service.config.AgentOsPluginsConfigProperties
 import io.whozoss.agentos.user.PersonalNamespaceProperties
 import io.whozoss.agentos.userGroup.UserGroupToolConfigProperties

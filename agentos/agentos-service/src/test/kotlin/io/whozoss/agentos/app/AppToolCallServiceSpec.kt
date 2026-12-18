@@ -1,6 +1,5 @@
 package io.whozoss.agentos.app
 
-import com.fasterxml.jackson.databind.JsonNode
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -33,6 +32,7 @@ import io.whozoss.agentos.tool.ToolRegistryService
 import io.whozoss.agentos.tool.ToolResolverService
 import io.whozoss.agentos.user.User
 import org.pf4j.PluginManager
+import tools.jackson.databind.JsonNode
 import java.util.UUID
 
 class AppToolCallServiceSpec :

@@ -168,11 +168,15 @@ internal class ExchangeScopeOperations(
     }
 
     /**
-     * The multipart filename. It is a name, not a path: the storage refuses one that holds a separator,
-     * `.` or `..` (400), and the target folder comes from the `path` query parameter.
+     * The name the uploaded file is stored under: the multipart filename cleaned to plain ASCII (accents and
+     * special characters replaced, see [ExchangeUploadNames]) so the agent tools can reach it. The response
+     * carries the stored name. It is a name, not a path: the cleaned name never holds a separator, and the target
+     * folder comes from the `path` query parameter.
      */
     private fun uploadFilename(file: MultipartFile): String =
-        file.originalFilename?.takeIf { it.isNotBlank() }
+        file.originalFilename
+            ?.takeIf { it.isNotBlank() }
+            ?.let { ExchangeUploadNames.clean(it) }
             ?: throw BadRequestException("Uploaded file must have a filename")
 
     /**
