@@ -32,14 +32,14 @@ const validClaims = (overrides: object = {}) => ({
 
 describe('createCfAccessVerifier', () => {
   const k1 = keyPair('k1')
-  let fetchKeys: jest.MockedFunction<KeyFetcher>
+  let fetchKeys: jest.Mock<ReturnType<KeyFetcher>, Parameters<KeyFetcher>>
   let now: number
 
   const verifier = () => createCfAccessVerifier(config, { fetchKeys, now: () => now })
 
   beforeEach(() => {
     now = NOW_MS
-    fetchKeys = jest.fn(async () => [k1.jwk]) as jest.MockedFunction<KeyFetcher>
+    fetchKeys = jest.fn<ReturnType<KeyFetcher>, Parameters<KeyFetcher>>(async () => [k1.jwk])
   })
 
   it('returns the email of a token signed by the team, for the application, unexpired', async () => {
