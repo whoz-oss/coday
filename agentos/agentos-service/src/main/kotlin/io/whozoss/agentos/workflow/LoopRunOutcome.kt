@@ -23,9 +23,9 @@ sealed interface LoopRunOutcome {
      * @param overLimit    Entities ignored because [maxItems] was reached.
      * @param interrupted  True when a kill/interrupt stopped the run early.
      * @param searchFailure Why a page after the first failed, when [searchStop] is [SearchStop.PAGE_FAILED].
-     * @param simulatedStarts Null for a real run. For a test run, which starts nothing: one line per entity for which a
-     *   case would be started, in place of [startedCaseIds] (see [LoopTestRunService]). It also changes the wording of
-     *   [summary].
+     * @param caseLimit Null for a real run. For a test run (see [LoopTestRunService]), which starts real cases but only
+     *   a few: the number of started cases at which it stops. It adds a line at the top of [summary], and a bullet when
+     *   the limit left entities unprocessed.
      */
     data class Completed(
         val searchTool: String,
@@ -44,46 +44,42 @@ sealed interface LoopRunOutcome {
         val interrupted: Boolean,
         val searchFailure: String? = null,
         val unknownOutcome: Int = 0,
-        val simulatedStarts: List<String>? = null,
+        val caseLimit: Int? = null,
     ) : LoopRunOutcome {
-        /** True for a test run, which starts nothing. */
-        val isSimulation: Boolean get() = simulatedStarts != null
+        /** Cases started. */
+        val started: Int get() = startedCaseIds.size
 
-        /** Cases started, or, for a test run, cases that would be started. */
-        val started: Int get() = simulatedStarts?.size ?: startedCaseIds.size
+        /**
+         * Entities a test run did not look at because it stopped at [caseLimit]. Every entity looked at is counted in
+         * exactly one of started, [noAgentAccess], [failed] and [unknownOutcome]; [overLimit] ones were never candidates.
+         */
+        val notProcessedAfterCaseLimit: Int
+            get() = if (caseLimit == null) 0 else (returned - overLimit - started - noAgentAccess - failed - unknownOutcome).coerceAtLeast(0)
 
         /** True when the search left a cursor unused, whatever the reason. */
         val hasMorePages: Boolean get() = searchStop.hasMorePages
 
         fun summary(): String =
             buildString {
-                append(if (isSimulation) "Would start" else "Started")
-                append(" $started case(s) with '$targetAgent' out of $returned entity/entities ")
+                caseLimit?.let { append("Test run, limited to $it started case(s).\n") }
+                append("Started $started case(s) with '$targetAgent' out of $returned entity/entities ")
                 append("returned by '$searchTool' over $pages page(s)")
                 totalCount?.let { append(" (totalCount=$it)") }
                 append('.')
                 if (noAgentAccess > 0) append("\n- Refused, user cannot access '$targetAgent': $noAgentAccess")
-                if (failed > 0) {
-                    append(if (isSimulation) "\n- Refused for another reason, the start would fail: $failed" else "\n- Failed to start: $failed")
-                }
+                if (failed > 0) append("\n- Failed to start: $failed")
                 if (duplicates > 0) append("\n- Ignored, returned more than once by the search: $duplicates")
                 if (unknownOutcome > 0) append("\n- Could not determine whether a case was started: $unknownOutcome")
                 if (overLimit > 0) append("\n- Not processed, over the limit of $maxItems per run: $overLimit")
+                if (notProcessedAfterCaseLimit > 0) {
+                    append("\n- Test run stopped after $started started case(s); $notProcessedAfterCaseLimit entity/entities not processed.")
+                }
                 searchStop.summaryLine(this@Completed)?.let { append("\n- ").append(it) }
                 if (interrupted && searchStop != SearchStop.INTERRUPTED) append("\n- Interrupted before all entities were processed.")
                 if (startedCaseIds.isNotEmpty()) {
                     append("\n\nStarted cases (first 10):")
                     startedCaseIds.take(10).forEach { append("\n- $it") }
                     if (startedCaseIds.size > 10) append("\n- ... and ${startedCaseIds.size - 10} more")
-                }
-                simulatedStarts?.let { wouldStart ->
-                    if (wouldStart.isNotEmpty()) {
-                        append("\n\nCases would be started for (first 10):")
-                        wouldStart.take(10).forEach { append("\n- $it") }
-                        if (wouldStart.size > 10) append("\n- ... and ${wouldStart.size - 10} more")
-                    }
-                    append("\n\nThis is a test run: nothing was started. ")
-                    append("Failures at start time (for example a user context that cannot be resolved) cannot be predicted by a simulation.")
                 }
             }
     }

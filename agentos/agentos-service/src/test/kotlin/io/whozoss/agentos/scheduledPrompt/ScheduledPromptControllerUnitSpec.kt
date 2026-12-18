@@ -663,13 +663,14 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
     // runTest — authorized like generate (Namespace WRITE), then delegated
     // -------------------------------------------------------------------------
 
-    fun testRunRequest(name: String? = "weekly check") =
+    fun testRunRequest(name: String? = "weekly check", maxCases: Int? = null) =
         io.whozoss.agentos.sdk.api.scheduledPrompt.ScheduledPromptTestRunRequest(
             namespaceId = namespaceId,
             agentConfigId = agentConfigId,
             promptContent = "Review this item.",
             flowConfiguration = ObjectMapper().readTree("""{"search": {"tool": "SearchItems"}, "act": {"agentName": "Reporter"}}"""),
             name = name,
+            maxCases = maxCases,
         )
 
     "runTest delegates to the test run service with the authorized namespace and the caller" {
@@ -693,9 +694,45 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         captured.captured.promptContent shouldBe "Review this item."
         captured.captured.flowConfiguration shouldBe request.flowConfiguration
         captured.captured.name shouldBe "weekly check"
+        // absent: the service applies the default, the controller passes nothing
+        captured.captured.maxCases shouldBe null
     }
 
-    "runTest is refused without Namespace READ, before any simulation" {
+    "runTest passes maxCases to the test run service, and reports a completed run as completed" {
+        val caseId = UUID.randomUUID()
+        val captured = slot<io.whozoss.agentos.workflow.LoopTestRunRequest>()
+        coEvery { loopTestRunService.run(capture(captured)) } returns
+            io.whozoss.agentos.workflow.LoopTestRunResult(
+                caseId = caseId,
+                outcome =
+                    io.whozoss.agentos.workflow.LoopRunOutcome.Completed(
+                        searchTool = "SearchItems",
+                        returned = 0,
+                        pages = 1,
+                        totalCount = 0,
+                        searchStop = io.whozoss.agentos.workflow.SearchStop.EXHAUSTED,
+                        duplicates = 0,
+                        startedCaseIds = emptyList(),
+                        noAgentAccess = 0,
+                        failed = 0,
+                        overLimit = 0,
+                        maxItems = 50,
+                        maxPages = 20,
+                        targetAgent = "Reporter",
+                        interrupted = false,
+                        caseLimit = 3,
+                    ),
+            )
+
+        val result = controller.runTest(testRunRequest(maxCases = 3))
+
+        result.caseId shouldBe caseId
+        result.completed shouldBe true
+        result.warnings shouldBe emptyList()
+        captured.captured.maxCases shouldBe 3
+    }
+
+    "runTest is refused without Namespace READ, before any run" {
         every { userService.getCurrentUser() } returns regularUser()
         every { permissionService.hasPermission(any(), any(), any(), any()) } returns false
 
@@ -704,7 +741,7 @@ class ScheduledPromptControllerUnitSpec : StringSpec({
         coVerify(exactly = 0) { loopTestRunService.run(any()) }
     }
 
-    "runTest requires WRITE on the namespace: Namespace READ alone is refused, before any simulation" {
+    "runTest requires WRITE on the namespace: Namespace READ alone is refused, before any run" {
         every { userService.getCurrentUser() } returns regularUser()
         every { permissionService.hasPermission(any(), any(), any(), Action.READ) } returns true
         every { permissionService.hasPermission(any(), any(), any(), Action.WRITE) } returns false

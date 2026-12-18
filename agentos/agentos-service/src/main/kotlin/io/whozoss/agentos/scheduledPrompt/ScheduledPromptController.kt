@@ -304,19 +304,24 @@ class ScheduledPromptController(
     // -------------------------------------------------------------------------
 
     /**
-     * Simulates a scheduled prompt that drives a LOOP agent, from the content of an unsaved form. Starts nothing for
-     * anyone and touches no scheduled prompt: it only writes one case, which the caller can open, holding what the
-     * real run would have done (the search, and the cases it would start).
+     * Runs a scheduled prompt that drives a LOOP agent on a small sample, from the content of an unsaved form. The
+     * search runs, then REAL cases are started for the first entities, up to `maxCases` (see
+     * [ScheduledPromptTestRunRequest.DEFAULT_MAX_CASES] and [ScheduledPromptTestRunRequest.MAX_CASES_LIMIT]), so that
+     * their conversations can be read. No scheduled prompt is touched: it writes one case, which the caller can open,
+     * holding what the loop did (the search, the start calls, and the ids of the started cases).
+     *
+     * The whole run is synchronous: the response comes back once the cases are started.
      *
      * Authorized like [generate]: Namespace **WRITE**, since one can only test what one could create. The caller is
      * the ADMIN of the case that holds the result. Needs the request body, hence no declarative `@PreAuthorize`
      * (see the class KDoc).
      */
     @Operation(
-        summary = "Simulate a scheduled prompt that drives a LOOP agent",
-        description = "Runs the search of the loop and decides, without starting anything, which cases it would start. " +
-            "The result is one case, worded as a simulation, that the caller can open. Nothing is queued and no " +
-            "scheduled prompt is created or changed. Requires WRITE on the namespace.",
+        summary = "Run a scheduled prompt that drives a LOOP agent on a small sample",
+        description = "Runs the search of the loop, then starts REAL cases for the first entities, up to maxCases " +
+            "(5 when absent, 10 at most), one at a time and directly (not through the loop tool queue). The result " +
+            "is one case, which the caller can open, listing the started cases. No scheduled prompt is created or " +
+            "changed. Requires WRITE on the namespace.",
     )
     @PostMapping("/run-test", consumes = [MediaType.APPLICATION_JSON_VALUE])
     @PreAuthorize("isAuthenticated()")
@@ -343,6 +348,7 @@ class ScheduledPromptController(
                     promptContent = request.promptContent,
                     flowConfiguration = request.flowConfiguration,
                     name = request.name,
+                    maxCases = request.maxCases,
                 ),
             )
         }

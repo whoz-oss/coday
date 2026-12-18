@@ -3128,9 +3128,10 @@ paths:
       - scheduled-prompt-controller
   /api/scheduled-prompts/run-test:
     post:
-      description: "Runs the search of the loop and decides, without starting anything,\
-        \ which cases it would start. The result is one case, worded as a simulation,\
-        \ that the caller can open. Nothing is queued and no scheduled prompt is created\
+      description: "Runs the search of the loop, then starts REAL cases for the first\
+        \ entities, up to maxCases (5 when absent, 10 at most), one at a time and\
+        \ directly (not through the loop tool queue). The result is one case, which\
+        \ the caller can open, listing the started cases. No scheduled prompt is created\
         \ or changed. Requires WRITE on the namespace."
       operationId: runTestScheduledPrompt
       requestBody:
@@ -3146,7 +3147,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ScheduledPromptTestRunResult"
           description: OK
-      summary: Simulate a scheduled prompt that drives a LOOP agent
+      summary: Run a scheduled prompt that drives a LOOP agent on a small sample
       tags:
       - scheduled-prompt-controller
   /api/scheduled-prompts/search:
@@ -6420,6 +6421,15 @@ components:
           $ref: "#/components/schemas/JsonNode"
           description: "Flow configuration of the scheduled prompt, a JSON object:\
             \ `{ search: { tool, params }, act: { agentName } }`."
+        maxCases:
+          type:
+          - integer
+          - "null"
+          format: int32
+          description: "Maximum number of cases the test run starts (1 to 10, 5 when\
+            \ absent)."
+          maximum: 10
+          minimum: 1
         name:
           type:
           - string

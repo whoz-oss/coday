@@ -20,7 +20,6 @@ import io.whozoss.agentos.caseFlow.CaseConfigProperties
 import io.whozoss.agentos.caseFlow.CaseNamingService
 import io.whozoss.agentos.caseFlow.CaseServiceImpl
 import io.whozoss.agentos.caseFlow.InMemoryCaseRepository
-import io.whozoss.agentos.casePlugin.CaseStarterService
 import io.whozoss.agentos.config.LimitsConfigProperties
 import io.whozoss.agentos.config.UsageConfigProperties
 import io.whozoss.agentos.delegation.SubCaseManager
@@ -48,6 +47,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -56,7 +56,7 @@ import java.util.UUID
  *
  * A test run writes its events directly and puts the case back to IDLE through the live runtime. This spec checks
  * that the case really ends IDLE (in memory and in storage) and that the user can then send a follow-up message,
- * which runs an agent as in any other case.
+ * which runs an agent as in any other case. The search finds nothing, so no case is started.
  */
 class LoopTestRunCaseLifecycleUnitSpec :
     StringSpec({
@@ -169,7 +169,6 @@ class LoopTestRunCaseLifecycleUnitSpec :
                 agentService = agentService,
                 subCaseManager = mockk<SubCaseManager>(),
                 userRunRepository = InMemoryScheduledPromptUserRunRepository { _, _ -> setOf(loopUser.id) },
-                caseStarterService = mockk<CaseStarterService>(),
                 caseService = caseService,
                 caseEventService = events,
                 permissionService = mockk<PermissionService>(relaxed = true),
@@ -198,6 +197,11 @@ class LoopTestRunCaseLifecycleUnitSpec :
                 caseService.getCaseRuntime(caseId).statusFlow.value shouldBe CaseStatus.IDLE
                 caseService.getById(caseId).status shouldBe CaseStatus.IDLE
                 events.findByParent(caseId).filterIsInstance<AgentFinishedEvent>() shouldHaveSize 1
+
+                // Events are ordered by timestamp: a message must come after the last event of the run. The run may
+                // end within the same millisecond as its last event, so wait for the clock to move past it.
+                val lastEventAt = events.findByParent(caseId).maxOf { it.timestamp }
+                while (!Instant.now().isAfter(lastEventAt)) delay(1)
 
                 // A follow-up message runs the agent it mentions, and the case comes back to IDLE
                 caseService.addMessage(

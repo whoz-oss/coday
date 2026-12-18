@@ -169,7 +169,7 @@ class LoopWorkflowRunnerService(
             calls.mapNotNull { (item, request) ->
                 results[request.toolRequestId]
                     ?.takeUnless { it.errorType == LoopToolErrorCode.CANCELLED.name }
-                    ?.let { startOutcome(result = it, item = item, context = context) }
+                    ?.let { startOutcome(result = it, item = item, loopCaseId = context.caseId, objectMapper = objectMapper) }
             }
 
         val startedCaseIds = outcomes.filterIsInstance<ItemOutcome.Started>().map { it.caseId }
@@ -217,78 +217,72 @@ class LoopWorkflowRunnerService(
         )
     }
 
-    /**
-     * What a `FreeCaseStarter` result means for the loop. A refusal because the agent is not deployed to the end user
-     * counts as no agent access; anything else is a failure. A refusal that comes from the
-     * integration or from the triggering user (not an ADMIN of the namespace, agent outside
-     * the allowlist) hits every entity alike: it shows in
-     * the log with its reason, and in the summary as failures.
-     */
-    private fun startOutcome(
-        result: ToolExecutionResult,
-        item: SearchResultItem,
-        context: LoopRunContext,
-    ): ItemOutcome =
-        when {
-            !result.success -> failedStartOutcome(result, item)
-
-            else ->
-                startedCaseId(result)
-                    ?.let { caseId ->
-                        logger.info {
-                            "[LoopWorkflowRunner] Started case $caseId for entity '${item.entityId}' " +
-                                "(agent=${result.metadata["agentName"]}, loopCase=${context.caseId})"
-                        }
-                        ItemOutcome.Started(caseId)
-                    }
-                    ?: ItemOutcome.Failed.also {
-                        logger.error {
-                            "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' reported success " +
-                                "without a case id for entity '${item.entityId}': ${result.output}"
-                        }
-                    }
-        }
-
-    private fun failedStartOutcome(
-        result: ToolExecutionResult,
-        item: SearchResultItem,
-    ): ItemOutcome =
-        when (result.errorType) {
-            LoopToolErrorCode.OUTCOME_UNKNOWN.name -> ItemOutcome.UnknownExecutionOutcome
-
-            CaseStarterRefusal.AGENT_NOT_AVAILABLE.name -> {
-                logger.warn { "[LoopWorkflowRunner] Agent not available for entity '${item.entityId}': ${result.output}" }
-                ItemOutcome.NoAgentAccess
-            }
-
-            else -> {
-                logger.error {
-                    "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' refused " +
-                        "entity '${item.entityId}' (${result.errorType}): ${result.output}"
-                }
-                ItemOutcome.Failed
-            }
-        }
-
-    /** The new case id, from the structured output of the tool ([CaseStarterOutput]); null if unreadable. */
-    private fun startedCaseId(result: ToolExecutionResult): UUID? =
-        result.structuredOutput
-            ?.let { runCatching { objectMapper.treeToValue(it, CaseStarterOutput::class.java) }.getOrNull() }
-            ?.caseId
-
-    private sealed interface ItemOutcome {
-        data class Started(
-            val caseId: UUID,
-        ) : ItemOutcome
-
-        data object UnknownExecutionOutcome : ItemOutcome
-
-        data object NoAgentAccess : ItemOutcome
-
-        data object Failed : ItemOutcome
-    }
-
     companion object : KLogging() {
+        /**
+         * What a `FreeCaseStarterForUser` result means for the loop. A refusal because the agent is not deployed to the
+         * end user counts as no agent access; anything else is a failure. A refusal that comes from the integration or
+         * from the triggering user (not an ADMIN of the namespace, agent outside the allowlist) hits every entity
+         * alike: it shows in the log with its reason, and in the summary as failures.
+         *
+         * Shared with the test run ([LoopTestRunService]), which must read the result of the start exactly as the real
+         * run does. [loopCaseId] is the loop's own case, for the log only.
+         */
+        internal fun startOutcome(
+            result: ToolExecutionResult,
+            item: SearchResultItem,
+            loopCaseId: UUID,
+            objectMapper: ObjectMapper,
+        ): ItemOutcome =
+            when {
+                !result.success -> failedStartOutcome(result, item)
+
+                else ->
+                    startedCaseId(result, objectMapper)
+                        ?.let { caseId ->
+                            logger.info {
+                                "[LoopWorkflowRunner] Started case $caseId for entity '${item.entityId}' " +
+                                    "(agent=${result.metadata["agentName"]}, loopCase=$loopCaseId)"
+                            }
+                            ItemOutcome.Started(caseId)
+                        }
+                        ?: ItemOutcome.Failed.also {
+                            logger.error {
+                                "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' reported success " +
+                                    "without a case id for entity '${item.entityId}': ${result.output}"
+                            }
+                        }
+            }
+
+        private fun failedStartOutcome(
+            result: ToolExecutionResult,
+            item: SearchResultItem,
+        ): ItemOutcome =
+            when (result.errorType) {
+                LoopToolErrorCode.OUTCOME_UNKNOWN.name -> ItemOutcome.UnknownExecutionOutcome
+
+                CaseStarterRefusal.AGENT_NOT_AVAILABLE.name -> {
+                    logger.warn { "[LoopWorkflowRunner] Agent not available for entity '${item.entityId}': ${result.output}" }
+                    ItemOutcome.NoAgentAccess
+                }
+
+                else -> {
+                    logger.error {
+                        "[LoopWorkflowRunner] '${FreeCaseStarterForUserTool.TOOL_NAME}' refused " +
+                            "entity '${item.entityId}' (${result.errorType}): ${result.output}"
+                    }
+                    ItemOutcome.Failed
+                }
+            }
+
+        /** The new case id, from the structured output of the tool ([CaseStarterOutput]); null if unreadable. */
+        private fun startedCaseId(
+            result: ToolExecutionResult,
+            objectMapper: ObjectMapper,
+        ): UUID? =
+            result.structuredOutput
+                ?.let { runCatching { objectMapper.treeToValue(it, CaseStarterOutput::class.java) }.getOrNull() }
+                ?.caseId
+
         /**
          * The `FreeCaseStarterForUser` input for [item]; null when its end user cannot be resolved. Shared with the
          * test run ([LoopTestRunService]), which must resolve the end user of each entity exactly as the real run.
@@ -340,6 +334,19 @@ class LoopWorkflowRunnerService(
                     "${starterMatches.map { it.name }}. Grant it through a single CASE integration."
             }
     }
+}
+
+/** What the start of a case for one entity came to, as the loop counts it (see [LoopWorkflowRunnerService.startOutcome]). */
+internal sealed interface ItemOutcome {
+    data class Started(
+        val caseId: UUID,
+    ) : ItemOutcome
+
+    data object UnknownExecutionOutcome : ItemOutcome
+
+    data object NoAgentAccess : ItemOutcome
+
+    data object Failed : ItemOutcome
 }
 
 /**

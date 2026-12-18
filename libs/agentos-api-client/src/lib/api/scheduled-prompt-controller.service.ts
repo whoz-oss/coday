@@ -641,8 +641,8 @@ export class ScheduledPromptControllerService extends BaseService {
   }
 
   /**
-   * Simulate a scheduled prompt that drives a LOOP agent
-   * Runs the search of the loop and decides, without starting anything, which cases it would start. The result is one case, worded as a simulation, that the caller can open. Nothing is queued and no scheduled prompt is created or changed. Requires WRITE on the namespace.
+   * Run a scheduled prompt that drives a LOOP agent on a small sample
+   * Runs the search of the loop, then starts REAL cases for the first entities, up to maxCases (5 when absent, 10 at most), one at a time and directly (not through the loop tool queue). The result is one case, which the caller can open, listing the started cases. No scheduled prompt is created or changed. Requires WRITE on the namespace.
    * @param scheduledPromptTestRunRequest
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.

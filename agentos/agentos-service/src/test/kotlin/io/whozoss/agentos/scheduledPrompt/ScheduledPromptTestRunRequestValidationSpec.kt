@@ -22,6 +22,7 @@ class ScheduledPromptTestRunRequestValidationSpec :
             promptContent: String = "Review this item.",
             flowConfiguration: com.fasterxml.jackson.databind.JsonNode = validFlow,
             name: String? = null,
+            maxCases: Int? = null,
         ) = ScheduledPromptTestRunRequest(
             namespaceId = namespaceId,
             namespaceExternalId = namespaceExternalId,
@@ -29,6 +30,7 @@ class ScheduledPromptTestRunRequestValidationSpec :
             promptContent = promptContent,
             flowConfiguration = flowConfiguration,
             name = name,
+            maxCases = maxCases,
         )
 
         fun messages(request: ScheduledPromptTestRunRequest) = validator.validate(request).map { it.message }
@@ -62,5 +64,23 @@ class ScheduledPromptTestRunRequestValidationSpec :
         "an oversized flow configuration is refused" {
             val big = mapper.createObjectNode().put("x", "y".repeat(ScheduledPromptTestRunRequest.MAX_FLOW_CONFIGURATION_LENGTH))
             messages(request(flowConfiguration = big)) shouldHaveSize 1
+        }
+
+        "maxCases is optional, and the default and the limit are the named constants" {
+            ScheduledPromptTestRunRequest.DEFAULT_MAX_CASES shouldBe 5
+            ScheduledPromptTestRunRequest.MAX_CASES_LIMIT shouldBe 10
+            messages(request(maxCases = null)).shouldBeEmpty()
+        }
+
+        "maxCases from 1 to the limit is accepted" {
+            messages(request(maxCases = 1)).shouldBeEmpty()
+            messages(request(maxCases = ScheduledPromptTestRunRequest.MAX_CASES_LIMIT)).shouldBeEmpty()
+        }
+
+        "maxCases below 1 or above the limit is refused" {
+            messages(request(maxCases = 0)) shouldBe listOf("maxCases must be at least 1")
+            messages(request(maxCases = -1)) shouldBe listOf("maxCases must be at least 1")
+            messages(request(maxCases = ScheduledPromptTestRunRequest.MAX_CASES_LIMIT + 1)) shouldBe
+                listOf("maxCases must be at most ${ScheduledPromptTestRunRequest.MAX_CASES_LIMIT}")
         }
     })

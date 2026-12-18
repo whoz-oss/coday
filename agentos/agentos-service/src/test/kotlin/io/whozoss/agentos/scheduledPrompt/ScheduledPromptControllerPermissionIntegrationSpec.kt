@@ -242,6 +242,30 @@ class ScheduledPromptControllerPermissionIntegrationSpec : StringSpec() {
             ).andExpect(status().isBadRequest)
         }
 
+        "POST run-test returns 400 when maxCases is out of range" {
+            permissionService.grantPermission(
+                alice.id.toString(),
+                EntityType.NAMESPACE,
+                namespace.id.toString(),
+                PermissionRelation.ADMIN,
+            )
+
+            listOf(0, 11).forEach { maxCases ->
+                mockMvc.perform(
+                    post("/api/scheduled-prompts/run-test")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                            testRunPayload(
+                                namespace.id,
+                                agentConfig.id,
+                                """{"search": {"tool": "SearchItems"}, "act": {"agentName": "Reporter"}}""",
+                                maxCases = maxCases,
+                            ),
+                        ),
+                ).andExpect(status().isBadRequest)
+            }
+        }
+
         "POST run-test returns 422 for an agent that is not a LOOP agent, and creates no case" {
             permissionService.grantPermission(
                 alice.id.toString(),
@@ -559,10 +583,10 @@ class ScheduledPromptControllerPermissionIntegrationSpec : StringSpec() {
     // Payload builders
     // -------------------------------------------------------------------------
 
-    private fun testRunPayload(namespaceId: UUID, agentConfigId: UUID, flowConfigurationJson: String): String =
+    private fun testRunPayload(namespaceId: UUID, agentConfigId: UUID, flowConfigurationJson: String, maxCases: Int? = null): String =
         """
         {"namespaceId": "$namespaceId", "agentConfigId": "$agentConfigId", "promptContent": "Review this item.",
-         "name": "Weekly report", "flowConfiguration": $flowConfigurationJson}
+         "name": "Weekly report", ${maxCases?.let { "\"maxCases\": $it, " } ?: ""}"flowConfiguration": $flowConfigurationJson}
         """.trimIndent()
 
     private fun createPayload(namespaceId: UUID, agentConfigId: UUID, name: String = "sp-${UUID.randomUUID()}"): String =

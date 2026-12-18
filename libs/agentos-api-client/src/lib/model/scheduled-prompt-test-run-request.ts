@@ -12,6 +12,10 @@ export interface ScheduledPromptTestRunRequest {
   agentConfigId: string
   flowConfiguration: any | null
   /**
+   * Maximum number of cases the test run starts (1 to 10, 5 when absent).
+   */
+  maxCases?: number | null
+  /**
    * Name of the scheduled prompt, shown in the title of the case.
    */
   name?: string | null
