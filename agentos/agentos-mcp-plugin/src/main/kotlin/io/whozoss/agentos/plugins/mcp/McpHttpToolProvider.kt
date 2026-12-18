@@ -68,7 +68,7 @@ class McpHttpToolProvider : ToolPlugin {
                 connection.close()
                 return emptyList()
             }
-            logger.info { "MCP_HTTP integration '$configName': providing ${connection.tools.size} tool(s)" }
+            logger.debug { "MCP_HTTP integration '$configName': providing ${connection.tools.size} tool(s)" }
             // The connection stays open for the duration of the agent run.
             // McpTool holds a McpConnectionPort reference; callers are responsible for
             // invoking McpConnectionPort.close() when the agent run completes.

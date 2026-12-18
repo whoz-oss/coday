@@ -160,7 +160,8 @@ export async function startAgentosService(ctx: OrchestratorContext): Promise<Sta
       sink.write('')
       identityEmail = await waitUntil(() => readIdentityEmail(configDir), { intervalMs: 1_000, signal: ctx.signal })
       if (!identityEmail) return null
-      sink.write(`[agentos] Identity received (${identityEmail}), starting AgentOS...`)
+      // The email itself is personal data: the log only says that the identity arrived.
+      sink.write('[agentos] Identity received, starting AgentOS...')
     }
   }
 

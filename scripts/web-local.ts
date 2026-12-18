@@ -201,7 +201,7 @@ async function main(): Promise<void> {
   log(`install dir    : ${install}   (the installed packages, like npx; recreated on every run)`)
   log(`configDir      : ${configDir}   (kept between runs; your ~/.coday is NOT touched)`)
   log(`files folder   : ${filesFolder}   (proposed by the wizard instead of ~/Coday)`)
-  log(`logs           : ${path.join(configDir, 'logs')}/{server,agentos,factory}.log`)
+  log(`logs           : ${path.join(configDir, 'logs')}/{server,agentos,factory}-<YYYY-MM-DD>.log   (kept 30 days)`)
   log(
     firstRun
       ? 'state          : FIRST RUN (no setupDone in web-setup.json): the wizard will show at /welcome'

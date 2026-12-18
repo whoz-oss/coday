@@ -136,7 +136,8 @@ class ExchangeToolGrantService(
             null -> emptyList()
             else -> {
                 Files.createDirectories(root)
-                logger.info {
+                // DEBUG: one line per exchange and per agent run, and the path holds the OS user name.
+                logger.debug {
                     "Granting $configName (FILE_ACCESS, readOnly=$readOnly, " +
                         "scopeGuidance=${scopeGuidance != null}) " +
                         "to agent '${toolContext.agentName}' at $root"

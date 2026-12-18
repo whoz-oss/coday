@@ -1,12 +1,23 @@
 package io.whozoss.agentos.plugin.filesystem
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 const val WAIT_DELAY_MS = 5000L
 
@@ -304,6 +315,112 @@ class FilesystemYamlCacheUnitSpec :
             first.clear() shouldBe 2
 
             second.clear() shouldBe 1
+        }
+
+        // --- Reporting of unparsable files: once per version of the file and per day ---
+
+        /** The WARN lines of the cache while [block] runs. */
+        fun parseWarnings(block: () -> Unit): List<String> {
+            val logger = LoggerFactory.getLogger(FilesystemYamlCache::class.java) as Logger
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            try {
+                block()
+            } finally {
+                logger.detachAppender(appender)
+                appender.stop()
+            }
+            return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+        }
+
+        // Fails like Jackson: the location of the error on a second line of the message.
+        val jacksonLikeParser: (Path) -> String? = { file ->
+            val content = Files.readString(file).trim()
+            if (content.startsWith("bad")) {
+                throw RuntimeException("Cannot deserialize value of type `ArrayList`\n at [Source: (File); line: 6, column: 5]")
+            }
+            content
+        }
+
+        "an unparsable file is reported once, with the whole parser message on one line" {
+            val dir = tempDir()
+            writeYaml(dir, "bad.yaml", "bad")
+            val cache = FilesystemYamlCache(dir, jacksonLikeParser, ttl = Duration.ZERO)
+
+            val warnings = parseWarnings { repeat(3) { cache.getAll() } }
+
+            warnings shouldHaveSize 1
+            warnings.single() shouldContain "bad.yaml"
+            warnings.single() shouldContain "Cannot deserialize value of type `ArrayList` at [Source: (File); line: 6, column: 5]"
+        }
+
+        "an unparsable file is reported again once it changed, and forgotten once it parses" {
+            val dir = tempDir()
+            val file = writeYaml(dir, "agent.yaml", "bad one")
+            val cache = FilesystemYamlCache(dir, jacksonLikeParser, ttl = Duration.ZERO)
+            fun touch(content: String) {
+                Files.writeString(file, content)
+                // Some file systems keep the modification time to the second: make the change visible.
+                Files.setLastModifiedTime(file, FileTime.fromMillis(Files.getLastModifiedTime(file).toMillis() + 2_000))
+            }
+
+            val warnings =
+                parseWarnings {
+                    cache.getAll()
+                    touch("bad two")
+                    cache.getAll()
+                    touch("good")
+                    cache.getAll() shouldBe listOf("good")
+                    touch("bad three")
+                    cache.getAll()
+                }
+
+            warnings shouldHaveSize 3
+        }
+
+        "an unparsable file is reported again on the next day, so each day's log says it is skipped" {
+            val dir = tempDir()
+            writeYaml(dir, "bad.yaml", "bad")
+            var now = Instant.parse("2026-12-18T10:00:00Z")
+            val clock =
+                object : Clock() {
+                    override fun getZone(): ZoneId = ZoneOffset.UTC
+
+                    override fun withZone(zone: ZoneId): Clock = this
+
+                    override fun instant(): Instant = now
+                }
+            val cache = FilesystemYamlCache(dir, jacksonLikeParser, ttl = Duration.ZERO, clock = clock)
+
+            val warnings =
+                parseWarnings {
+                    cache.getAll()
+                    now = Instant.parse("2026-12-18T23:00:00Z")
+                    cache.getAll()
+                    now = Instant.parse("2026-12-19T00:05:00Z")
+                    cache.getAll()
+                }
+
+            warnings shouldHaveSize 2
+        }
+
+        "a deleted unparsable file is forgotten: recreated identical, it is reported again" {
+            val dir = tempDir()
+            val file = writeYaml(dir, "bad.yaml", "bad")
+            val modified = Files.getLastModifiedTime(file)
+            val cache = FilesystemYamlCache(dir, jacksonLikeParser, ttl = Duration.ZERO)
+
+            val warnings =
+                parseWarnings {
+                    cache.getAll()
+                    Files.delete(file)
+                    cache.getAll()
+                    writeYaml(dir, "bad.yaml", "bad")
+                    Files.setLastModifiedTime(file, modified)
+                    cache.getAll()
+                }
+
+            warnings shouldHaveSize 2
         }
     })
 

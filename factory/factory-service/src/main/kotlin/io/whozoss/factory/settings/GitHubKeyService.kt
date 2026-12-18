@@ -98,7 +98,9 @@ class GitHubKeyService(
         if (store.nameTaken(organizationId, GitHubKeyStore.nameKey(cleanName), null)) throw GitHubKeyStore.nameConflict(cleanName)
         val status = verifyOrReject(token)
         val stored = store.insert(organizationId, UUID.randomUUID().toString(), cleanName, token, status, actorId, Instant.now().toString())
-        logger.info { "GitHub key '${stored.name}' (${stored.keyId}) created by $actorId (${status.status})" }
+        // No actor in the log lines of this class: the actor id is the user's email (personal data). Who did what is
+        // persisted with the key and its assignments (createdBy / updatedBy / assignedBy).
+        logger.info { "GitHub key '${stored.name}' (${stored.keyId}) created (${status.status})" }
         return dto(stored, emptyList())
     }
 
@@ -119,7 +121,7 @@ class GitHubKeyService(
         val stored =
             store.update(organizationId, keyId, cleanName, token, status, actorId, Instant.now().toString())
                 ?: throw keyNotFound(keyId)
-        logger.info { "GitHub key '${stored.name}' ($keyId) updated by $actorId (token replaced: ${token != null})" }
+        logger.info { "GitHub key '${stored.name}' ($keyId) updated (token replaced: ${token != null})" }
         return dto(stored, assignedWorkstreams(organizationId, keyId))
     }
 
@@ -223,7 +225,7 @@ class GitHubKeyService(
                 moved.toList() to store.releaseExcept(organizationId, keyId, requested).sorted()
             }
         logger.info {
-            "GitHub key $keyId assigned to ${requested.size} workstream(s) by $actorId " +
+            "GitHub key $keyId assigned to ${requested.size} workstream(s) " +
                 "(${namespaces.size} namespace(s) resolved, transferred ${transferred.size}, unassigned ${unassigned.size})"
         }
         val current = snapshot(organizationId)
@@ -246,7 +248,7 @@ class GitHubKeyService(
                 if (!store.lockKey(organizationId, keyId)) throw keyNotFound(keyId)
                 store.deleteKey(organizationId, keyId).sorted()
             }
-        logger.info { "GitHub key $keyId deleted by $actorId (${unassigned.size} workstream(s) left without key)" }
+        logger.info { "GitHub key $keyId deleted (${unassigned.size} workstream(s) left without key)" }
         return GitHubKeyDeletionDto(keyId, unassigned)
     }
 

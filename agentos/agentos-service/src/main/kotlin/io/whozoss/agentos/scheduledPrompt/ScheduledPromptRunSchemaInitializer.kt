@@ -38,7 +38,7 @@ class ScheduledPromptRunSchemaInitializer(
                 "CREATE CONSTRAINT scheduled_prompt_run_id_unique IF NOT EXISTS " +
                     "FOR (r:ScheduledPromptRun) REQUIRE r.id IS UNIQUE",
             ).run()
-        logger.info { "[ScheduledPromptRunSchema] constraint 'scheduled_prompt_run_id_unique' ensured" }
+        logger.debug { "[ScheduledPromptRunSchema] constraint 'scheduled_prompt_run_id_unique' ensured" }
     }
 
     private fun ensureSlotUniqueConstraint() {
@@ -47,7 +47,7 @@ class ScheduledPromptRunSchemaInitializer(
                 "CREATE CONSTRAINT scheduled_prompt_run_slot_unique IF NOT EXISTS " +
                     "FOR (r:ScheduledPromptRun) REQUIRE (r.scheduledPromptId, r.scheduledFor) IS UNIQUE",
             ).run()
-        logger.info { "[ScheduledPromptRunSchema] constraint 'scheduled_prompt_run_slot_unique' ensured" }
+        logger.debug { "[ScheduledPromptRunSchema] constraint 'scheduled_prompt_run_slot_unique' ensured" }
     }
 
     private fun ensureScheduledPromptIdIndex() {
@@ -55,7 +55,7 @@ class ScheduledPromptRunSchemaInitializer(
             .query(
                 "CREATE INDEX scheduled_prompt_run_sp_id IF NOT EXISTS FOR (r:ScheduledPromptRun) ON (r.scheduledPromptId)",
             ).run()
-        logger.info { "[ScheduledPromptRunSchema] index 'scheduled_prompt_run_sp_id' ensured" }
+        logger.debug { "[ScheduledPromptRunSchema] index 'scheduled_prompt_run_sp_id' ensured" }
     }
 
     private fun ensureStatusIndex() {
@@ -63,7 +63,7 @@ class ScheduledPromptRunSchemaInitializer(
             .query(
                 "CREATE INDEX scheduled_prompt_run_status IF NOT EXISTS FOR (r:ScheduledPromptRun) ON (r.status)",
             ).run()
-        logger.info { "[ScheduledPromptRunSchema] index 'scheduled_prompt_run_status' ensured" }
+        logger.debug { "[ScheduledPromptRunSchema] index 'scheduled_prompt_run_status' ensured" }
     }
 
     companion object : KLogging()

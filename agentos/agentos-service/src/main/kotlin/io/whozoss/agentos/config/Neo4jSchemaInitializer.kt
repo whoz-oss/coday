@@ -22,52 +22,52 @@ class Neo4jSchemaInitializer(
                 "CREATE CONSTRAINT user_group_name_namespace_unique IF NOT EXISTS " +
                     "FOR (g:ActiveUserGroup) REQUIRE (g.name, g.namespaceId) IS UNIQUE",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Constraint user_group_name_namespace_unique ensured" }
+        logger.debug { "[Neo4jSchemaInitializer] Constraint user_group_name_namespace_unique ensured" }
 
         neo4jClient
             .query(
                 "CREATE CONSTRAINT namespace_external_id_unique IF NOT EXISTS " +
                     "FOR (n:ActiveNamespace) REQUIRE n.externalId IS UNIQUE",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Constraint namespace_external_id_unique ensured" }
+        logger.debug { "[Neo4jSchemaInitializer] Constraint namespace_external_id_unique ensured" }
 
         neo4jClient
             .query(
                 "CREATE CONSTRAINT user_external_id_unique IF NOT EXISTS " +
                     "FOR (u:ActiveUser) REQUIRE u.externalId IS UNIQUE",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Constraint user_external_id_unique ensured" }
+        logger.debug { "[Neo4jSchemaInitializer] Constraint user_external_id_unique ensured" }
 
         neo4jClient
             .query(
                 "CREATE INDEX namespace_externalId IF NOT EXISTS FOR (n:Namespace) ON (n.externalId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index namespace_externalId created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index namespace_externalId created" }
 
         neo4jClient
             .query(
                 "CREATE INDEX user_externalId IF NOT EXISTS FOR (u:User) ON (u.externalId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index user_externalId created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index user_externalId created" }
 
         // Not unique: a duplicated email must stay representable, the chat bridge refuses to guess between users.
         neo4jClient
             .query(
                 "CREATE INDEX user_email IF NOT EXISTS FOR (u:User) ON (u.email)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index user_email created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index user_email created" }
 
         neo4jClient
             .query(
                 "CREATE TEXT INDEX user_email_text_index IF NOT EXISTS FOR (u:User) ON (u.email)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index user_email_text_index created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index user_email_text_index created" }
 
         neo4jClient
             .query(
                 "CREATE TEXT INDEX user_externalId_text_index IF NOT EXISTS FOR (u:User) ON (u.externalId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index user_externalId_text_index created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index user_externalId_text_index created" }
 
         // Index on MessageEvent.caseId
         // queries to sort conversations by last-message date without scanning all events.
@@ -75,7 +75,7 @@ class Neo4jSchemaInitializer(
             .query(
                 "CREATE INDEX message_event_caseId IF NOT EXISTS FOR (e:MessageEvent) ON (e.caseId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index message_event_caseId created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index message_event_caseId created" }
 
         // Index on CaseEvent.caseId (generic label) — the MessageEvent sub-label index above
         // is not used when queries match on the base CaseEvent label.
@@ -83,43 +83,43 @@ class Neo4jSchemaInitializer(
             .query(
                 "CREATE INDEX case_event_case_id IF NOT EXISTS FOR (e:CaseEvent) ON (e.caseId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index case_event_case_id created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index case_event_case_id created" }
 
         neo4jClient
             .query(
                 "CREATE INDEX case_namespace_id IF NOT EXISTS FOR (c:Case) ON (c.namespaceId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index case_namespace_id created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index case_namespace_id created" }
 
         neo4jClient
             .query(
                 "CREATE INDEX case_parent_case_id IF NOT EXISTS FOR (c:Case) ON (c.parentCaseId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index case_parent_case_id created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index case_parent_case_id created" }
 
         neo4jClient
             .query(
                 "CREATE INDEX agent_config_namespace_id IF NOT EXISTS FOR (a:AgentConfig) ON (a.namespaceId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index agent_config_namespace_id created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index agent_config_namespace_id created" }
 
         neo4jClient
             .query(
                 "CREATE INDEX user_group_namespace_id IF NOT EXISTS FOR (g:UserGroup) ON (g.namespaceId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index user_group_namespace_id created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index user_group_namespace_id created" }
 
         neo4jClient
             .query(
                 "CREATE INDEX feedback_case_id IF NOT EXISTS FOR (f:Feedback) ON (f.caseId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index feedback_case_id created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index feedback_case_id created" }
 
         neo4jClient
             .query(
                 "CREATE INDEX feedback_case_event_id IF NOT EXISTS FOR (f:Feedback) ON (f.caseEventId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index feedback_case_event_id created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index feedback_case_event_id created" }
 
         // ── Per-node id uniqueness constraints ──────────────────────────────
         // Every node label that carries an `id` property gets a UNIQUE
@@ -163,7 +163,7 @@ class Neo4jSchemaInitializer(
                     "CREATE CONSTRAINT $constraintName IF NOT EXISTS " +
                         "FOR (n:$label) REQUIRE n.id IS UNIQUE",
                 ).run()
-            logger.info { "[Neo4jSchemaInitializer] Constraint $constraintName ensured" }
+            logger.debug { "[Neo4jSchemaInitializer] Constraint $constraintName ensured" }
         }
 
         // Skill doubleKey uniqueness constraint: enforces uniqueness on (namespaceId, lowercased name)
@@ -173,14 +173,14 @@ class Neo4jSchemaInitializer(
                 "CREATE CONSTRAINT skill_double_key_unique IF NOT EXISTS " +
                     "FOR (s:Skill) REQUIRE s.doubleKey IS UNIQUE",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Constraint skill_double_key_unique ensured" }
+        logger.debug { "[Neo4jSchemaInitializer] Constraint skill_double_key_unique ensured" }
 
         // Index on Skill.namespaceId: accelerates property-based lookup for namespace-scoped and platform skills.
         neo4jClient
             .query(
                 "CREATE INDEX skill_namespace_id IF NOT EXISTS FOR (s:Skill) ON (s.namespaceId)",
             ).run()
-        logger.info { "[Neo4jSchemaInitializer] Index skill_namespace_id created" }
+        logger.debug { "[Neo4jSchemaInitializer] Index skill_namespace_id created" }
 
         // Backfill @Version on AgentConfig nodes created before the version field was introduced.
         // Spring Data Neo4j's optimistic-locking check generates MATCH WHERE version = ?
@@ -212,6 +212,8 @@ class Neo4jSchemaInitializer(
         if (backfilledEnabled > 0L) {
             logger.info { "[Neo4jSchemaInitializer] Backfilled enabled=false on $backfilledEnabled AgentConfig node(s)" }
         }
+        // One line at INFO; the detail of each constraint and index (about ninety, idempotent) is at DEBUG.
+        logger.info { "[Neo4jSchemaInitializer] Schema ensured" }
     }
 
     companion object : KLogging()

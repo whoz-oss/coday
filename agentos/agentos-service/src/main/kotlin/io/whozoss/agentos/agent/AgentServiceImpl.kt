@@ -644,8 +644,9 @@ class AgentServiceImpl(
         loopConfig: tools.jackson.databind.JsonNode? = null,
         maxToolRounds: Int? = null,
     ): Agent {
-        logger.info { "Creating agent '$agentName' for namespace ${context.namespaceId} (userId=${context.userId}) mode=$executionMode" }
-        logger.info { "Loaded ${resolvedTools.size} tool(s) for agent '$agentName'" }
+        logger.debug { "Creating agent '$agentName' for namespace ${context.namespaceId} (userId=${context.userId}) mode=$executionMode" }
+        // The one line per agent run at INFO: "Running agent" / "Agent finished" (CaseServiceImpl) frame it.
+        logger.info { "Loaded ${resolvedTools.size} tool(s) for agent '$agentName' (mode=$executionMode)" }
         logger.debug { "Tools for '$agentName': ${resolvedTools.map { it.name }}" }
         logger.trace { "Tools detail for '$agentName':\n" + resolvedTools.joinToString("\n") { "  - ${it.name}: ${it.description}" } }
         logger.trace { "Final instructions for '$agentName':\n$resolvedInstructions" }
