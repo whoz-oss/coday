@@ -76,7 +76,17 @@ class GitWorkspaceStatusService(
             { progress -> progress.branch?.let { observePullRequest(current, it, progress) } ?: progress },
         ).fold(Observation(current.branchName, GitWorkspaceSummary(observedAt = clock.instant()))) { progress, step ->
             if (progress.failed) progress else attempt(current, progress, step)
+        }.also { reportRecovery(current, it) }
+
+    /**
+     * The status poll runs on every workspace every few seconds: a failure is reported when it starts (WARN in
+     * [attempt]) and its end here, not on each pass. The previous state is the summary persisted by the last poll.
+     */
+    private fun reportRecovery(current: CaseResourceBinding, observation: Observation) {
+        if (!observation.failed && current.summary?.error != null) {
+            logger.info { "Git status available again for case ${current.rootCaseId}" }
         }
+    }
 
     private fun attempt(
         current: CaseResourceBinding,
@@ -88,9 +98,14 @@ class GitWorkspaceStatusService(
         } catch (e: Exception) {
             // Never translate unavailable/stale data into NONE or CLOSED. Fixed public wording: the
             // persisted error is returned by the API. The log keeps the exception message (the runner and
-            // GitHubApi never put credentials in it); the stack trace stays at DEBUG: this runs on every poll of
-            // every workspace, and an offline machine or an unreachable remote repeats it for hours.
-            logger.warn { "Git status unavailable for case ${current.rootCaseId}: ${e.message}" }
+            // GitHubApi never put credentials in it). This runs on every poll of every workspace: WARN only when
+            // the status becomes unavailable (the previous poll had no error), DEBUG while it stays so, and the
+            // stack trace always at DEBUG. The end of the failure is reported by [reportRecovery].
+            if (current.summary?.error == null) {
+                logger.warn { "Git status unavailable for case ${current.rootCaseId}: ${e.message}" }
+            } else {
+                logger.debug { "Git status still unavailable for case ${current.rootCaseId}: ${e.message}" }
+            }
             logger.debug(e) { "Git status failure for case ${current.rootCaseId}" }
             progress.copy(summary = progress.summary.copy(prState = PrState.UNKNOWN, error = STATUS_UNAVAILABLE))
         }

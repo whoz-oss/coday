@@ -5,6 +5,9 @@
 
   <springProperty name="SERVICE_NAME" source="spring.application.name"/>
 
+  <!-- Drops a few repeated library messages, one by one, in every profile (see the class). -->
+  <turboFilter class="io.whozoss.agentos.logging.KnownNoiseTurboFilter"/>
+
   <!--
     Profile: docker
     Logs JSON to stdout; collected by Filebeat on the host.
