@@ -294,7 +294,9 @@ paths:
       description: >-
         When called with an empty body `{}` (or `workflowId: null`), clears the item's `workflowId`, increments `reopenCount`
         (so a new Factory `Idempotency-Key` is generated), and sets the item back to `TICKETED` / `DETECTED` so the next sweep
-        (`sweep_watch`) starts a fresh Factory run. When called with `workflowId: "<id>"`, delegates to `attach_run`.
+        (`sweep_watch`) starts a fresh Factory run. Refused (409) while the item's current run is not known to be over
+        (the item is not FAILED and Factory does not confirm a failed / cancelled run): re-read the run first.
+        When called with `workflowId: "<id>"`, delegates to `attach_run`.
       parameters:
         - name: id
           in: path
@@ -314,6 +316,7 @@ paths:
       responses:
         '200': { description: The updated item. }
         '404': { description: No such item for this user. }
+        '409': { description: The item's run is not known to be over; nothing was reset. }
   /api/durable/steering/items/{id}/resolve:
     post:
       operationId: resolve_item

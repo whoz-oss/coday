@@ -415,6 +415,37 @@ class SteeringServiceTest {
     }
 
     @Test
+    fun `reset_item_workflow never forgets a run that may still be alive`() {
+        val id = f.service.createWatch("alice", f.request().copy(mode = WatchMode.FIX)).id
+        val at = Instant.parse("2026-01-01T09:00:00Z")
+        fun save(itemId: String, status: IncidentStatus, workflowId: String?) = f.incidents.save(
+            WorkItem(
+                id = itemId, watchId = id, fingerprint = "jira:$itemId", sourceKind = SourceKind.JIRA,
+                title = "[$itemId] Broken", externalKey = itemId, jiraKey = itemId,
+                status = status, workflowId = workflowId, firstSeen = at, lastSeen = at, createdAt = at, updatedAt = at,
+            ),
+        )
+
+        // A run Factory says is running: refused, nothing changes.
+        save("CS-1", IncidentStatus.FIXING, "wf-live")
+        f.factory.states["wf-live"] = io.whozoss.durable.factory.WorkflowState(true, "running", null, null)
+        val refused = assertFailsWith<IllegalStateException> { f.service.resetItemWorkflow("alice", "CS-1") }
+        assertTrue("second run" in refused.message!!, refused.message)
+        assertEquals("wf-live", f.incidents.findById("CS-1")!!.workflowId)
+        assertEquals(0, f.incidents.findById("CS-1")!!.reopenCount)
+
+        // The same item once Factory confirms the run was cancelled: reset.
+        f.factory.states["wf-live"] = io.whozoss.durable.factory.WorkflowState(true, "cancelled", null, null)
+        assertNull(f.service.resetItemWorkflow("alice", "CS-1").workflowId)
+
+        // A FAILED item is trusted without asking Factory, and an item without a run has nothing to forget.
+        save("CS-2", IncidentStatus.FAILED, "wf-dead")
+        assertNull(f.service.resetItemWorkflow("alice", "CS-2").workflowId)
+        save("CS-3", IncidentStatus.DETECTED, null)
+        assertEquals(1, f.incidents.findById("CS-3")!!.let { f.service.resetItemWorkflow("alice", "CS-3"); f.incidents.findById("CS-3")!!.reopenCount })
+    }
+
+    @Test
     fun `dispatch_case launches and reads a case in another authorised namespace, and refuses forbidden ones`() {
         val dispatched = f.service.dispatchCase(
             owner = "alice",

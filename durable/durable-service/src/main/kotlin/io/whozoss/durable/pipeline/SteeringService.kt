@@ -530,11 +530,20 @@ class SteeringService(
     /**
      * Re-arms an item for a fresh Factory attempt (`workflowId = null`, `reopenCount + 1`, status back to `TICKETED` / `DETECTED`), or attaches it
      * to a specific [workflowId] in Factory (and reconciles its status immediately).
+     *
+     * A reset forgets the item's run, so the next sweep starts another one: it is refused (409) while that run is not known to be over
+     * ([SweepService.runIsOver]: FAILED item, or Factory confirms it failed / was cancelled), otherwise two runs would work on the same ticket.
      */
     fun resetItemWorkflow(owner: String, itemId: String, workflowId: String? = null): SteeringItemView {
         val targetWorkflowId = workflowId?.trim()?.takeIf { it.isNotEmpty() }
         if (targetWorkflowId != null) return attachRun(owner, itemId, targetWorkflowId)
         val item = ownedItem(owner, itemId)
+        val runOver = item.workflowId == null || item.status == IncidentStatus.FAILED || sweepService?.runIsOver(item) == true
+        check(runOver) {
+            "${item.externalKey ?: item.id} is ${item.status} on Factory workflow ${item.workflowId}, which is not known to be over: " +
+                "resetting it now would start a second run. Re-read the run; reset only after it failed or was cancelled, " +
+                "or use attach_run to follow another run."
+        }
         val watch = watchService.get(item.watchId)
         val all = incidents.findByWatch(watch.id)
         val now = Instant.now()

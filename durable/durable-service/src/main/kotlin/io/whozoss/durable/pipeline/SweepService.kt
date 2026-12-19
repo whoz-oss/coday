@@ -797,6 +797,16 @@ class SweepService(
         }
     }
 
+    /**
+     * True when the item's run may be forgotten for a new attempt: it has no run, the sweep saw its run fail, or Factory confirms the run
+     * is over (failed / cancelled, no pull request). Any doubt (Factory unreachable, run still going) is false, so a reset never starts a
+     * second run next to one that is still alive.
+     */
+    fun runIsOver(incident: WorkItem): Boolean {
+        val workflowId = incident.workflowId ?: return true
+        return incident.status == IncidentStatus.FAILED || endedInFactory(incident, workflowId)
+    }
+
     /** True only when Factory answers that the run exists, ended failed / cancelled and opened no pull request. Any doubt is false. */
     private fun endedInFactory(incident: WorkItem, workflowId: String): Boolean {
         val watch = watches.findById(incident.watchId) ?: return false

@@ -39,6 +39,13 @@ data class SequencingQuestion(
     val open: Boolean get() = answeredChoice == null
 }
 
+/**
+ * One failed Factory attempt of an item, as the sweep saw it: kept so the supervisor can tell a second failure with the same cause (stop
+ * retrying, ask a human) from a new one. [reason] is Factory's text, untrusted, stored bounded.
+ */
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class FailedAttempt(val workflowId: String, val reason: String, val at: String)
+
 /** The answers of a [SequencingQuestion]. */
 object SequencingChoice {
     /** Keep (or put) the item behind its blocker(s), until their pull request is merged. */
@@ -84,12 +91,15 @@ data class RunSequencingState(
      * orders or releases it via `sequence_item` (or the user answers/unblocks it).
      */
     val awaitingSupervisorOrder: Boolean = false,
+    /** The last failed attempts, oldest first, at most [MAX_FAILED_ATTEMPTS]: one per workflow, survives reopen and retry. */
+    val failedAttempts: List<FailedAttempt> = emptyList(),
 ) {
     fun toAttributes(attributes: Map<String, Any?>): Map<String, Any?> =
         attributes + (KEY to MAPPER.convertValue(this, object : TypeReference<Map<String, Any?>>() {}))
 
     companion object {
         const val KEY = "sequencing"
+        const val MAX_FAILED_ATTEMPTS = 3
         private val MAPPER = jacksonObjectMapper()
 
         /** The state stored on an item, or null when there is none (or it is unreadable: the item is then simply not sequenced). */
