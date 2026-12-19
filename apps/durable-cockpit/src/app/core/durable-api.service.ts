@@ -1,6 +1,7 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
 import { Observable, Subject, catchError, map, of, tap, throwError } from 'rxjs'
+import { ActivityPeriod, Me, RunRecord, WeekPoint } from './activity'
 import {
   FALLBACK_SOURCE_KINDS,
   detectKind,
@@ -292,6 +293,35 @@ export class DurableApiService {
       watchId,
       ...(comment?.trim() ? { comment: comment.trim() } : {}),
     })
+  }
+
+  /** Who the service sees behind the proxy, and whether it is a read-only viewer (management). */
+  me(): Observable<Me> {
+    return this.http.get<Me>(`${BASE}/me`)
+  }
+
+  /** The figures of a period; [from] and [to] are ISO dates (UTC, `to` excluded). */
+  activitySummary(from: string, to: string): Observable<ActivityPeriod> {
+    return this.http.get<ActivityPeriod>(`${BASE}/activity/summary`, { params: { from, to } })
+  }
+
+  /** The last [weeks] ISO weeks, oldest first. */
+  activityWeekly(weeks: number): Observable<WeekPoint[]> {
+    return this.http.get<WeekPoint[]>(`${BASE}/activity/weekly`, { params: { weeks } })
+  }
+
+  activityRuns(from: string, to: string): Observable<RunRecord[]> {
+    return this.http.get<RunRecord[]>(`${BASE}/activity/runs`, { params: { from, to } })
+  }
+
+  /** The weekly digest as it would be posted (plain text); posts nothing. */
+  activityDigest(): Observable<string> {
+    return this.http.get(`${BASE}/activity/digest`, { responseType: 'text' })
+  }
+
+  /** The CSV export of a period, for a plain download link. */
+  activityCsvUrl(from: string, to: string): string {
+    return `${BASE}/activity/runs.csv?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
   }
 
   /** Makes an item wait for others to merge; an empty list releases it. */

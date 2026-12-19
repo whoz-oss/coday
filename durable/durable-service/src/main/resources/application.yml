@@ -86,6 +86,9 @@ durable:
     max-baseline-releases: ${DURABLE_FACTORY_MAX_BASELINE_RELEASES:10}
   security:
     api-token: ${DURABLE_API_TOKEN:}
+    # Read-only viewers (management): identities set by the proxy (X-External-User-Id / x-forwarded-email), comma separated.
+    # They only see the Activity page; every other API call is refused (403). Blank = none.
+    viewers: ${DURABLE_VIEWERS:}
     # Agent steering (CODAY_DURABLE business tools): `<owner>=<sha256 hex of the bearer token>`, comma separated. Blank = disabled.
     agent-credentials: ${DURABLE_AGENT_CREDENTIALS:}
     # Namespaces each owner's agent may name: `<owner>=<ns>,<ns>;<owner>=<ns>`. Blank = no owner may use any namespace.

@@ -209,6 +209,12 @@ data class DurableProperties(
     data class Security(
         /** When set, every /api/... call must carry `Authorization: Bearer <token>`. */
         val apiToken: String = "",
+        /**
+         * Read-only viewers of the cockpit (management): identities as the authenticating proxy sets them (`X-External-User-Id`, else
+         * `x-forwarded-email`), comma separated, case-insensitive. A viewer may only read the activity figures (GET `/api/durable/activity/...`
+         * and `/api/durable/me`); every other API call answers 403. Blank = no viewer: every identity keeps the full cockpit, as before.
+         */
+        val viewers: String = "",
         val bindHost: String = "127.0.0.1",
         /**
          * Personal credentials of the agent steering routes (every route under the steering prefix), as `<owner>=<sha256 hex of the

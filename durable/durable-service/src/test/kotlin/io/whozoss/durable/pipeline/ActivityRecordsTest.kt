@@ -328,4 +328,37 @@ class ActivityRecordsTest {
         assertTrue(records.find("wf-3")!!.missing.any { it.startsWith("pullRequest") })
         assertEquals(Triple("acme", "app", 7), io.whozoss.durable.github.GithubPullRequestReader.parse("https://GitHub.com/acme/app/pull/7/files", setOf("github.com")))
     }
+
+    @Test
+    fun `stages give a median and a 90th percentile on the runs where both ends are known, and the weekly trend counts each week`() {
+        val base = now.minus(Duration.ofHours(10))
+        listOf(1L, 2L, 3L, 4L, 20L).forEachIndexed { i, hours ->
+            records.insert(
+                RunRecord(
+                    key = "r$i", outcome = RunOutcome.PULL_REQUEST, detectedAt = base, ticketedAt = base.plus(Duration.ofHours(hours)),
+                    runEndedAt = now, recordedAt = now, agentActiveMs = 60_000L * (i + 1), merged = i < 2,
+                    prOpenedAt = base, prClosedAt = if (i < 2) base.plus(Duration.ofHours(5)) else null,
+                ),
+            )
+        }
+        records.insert(record("old", RunOutcome.FAILED, 1.0, ended = now.minus(Duration.ofDays(14))))
+        val period = activity().period(now.minus(Duration.ofDays(1)), now.plus(Duration.ofDays(1)))
+        val ticket = period.stages.single { it.stage == "detection-to-ticket" }
+        assertEquals(5, ticket.count)
+        assertEquals(Duration.ofHours(3).toMillis(), ticket.medianMs)
+        assertEquals(Duration.ofHours(20).toMillis(), ticket.p90Ms, "the slow one shows in the 90th percentile")
+        val endToEnd = period.stages.single { it.stage == "end-to-end" }
+        assertEquals(2, endToEnd.count, "only the merged runs")
+        assertEquals(0, period.stages.single { it.stage == "pr-to-first-review" }.count, "no review known: no figure, not zero")
+        assertNull(period.stages.single { it.stage == "pr-to-first-review" }.medianMs)
+
+        val weeks = activity().weekly(4)
+        assertEquals(4, weeks.size)
+        assertEquals(Instant.parse("2026-12-14T00:00:00Z"), weeks.last().from)
+        assertEquals(5, weeks.last().runs)
+        assertEquals(2, weeks.last().merged)
+        assertEquals(1, weeks[1].failed)
+        assertEquals(20L, ActivityService.percentile(listOf(1, 2, 3, 4, 20), 90))
+        assertEquals(1L, ActivityService.percentile(listOf(1), 90))
+    }
 }

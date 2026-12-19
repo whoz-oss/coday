@@ -1,7 +1,8 @@
 # coday-durable : suivi de l'activité et goulots d'étranglement
 
-Statut : **lots 1 et 2 codés** (fiches de run, suivi des PR dans GitHub, routes `/api/durable/activity/*`, récapitulatif prêt mais
-non envoyé tant qu'aucun canal n'est configuré). Lots 3 (page du cockpit, accès lecture seule) et 4 (vue goulots) à faire. Décisions en § 11.
+Statut : **lots 1, 2 et 3 codés** (fiches de run, suivi des PR dans GitHub, routes `/api/durable/activity/*`, récapitulatif prêt mais
+non envoyé tant qu'aucun canal n'est configuré, page « Activity » du cockpit, accès en lecture seule). Lot 4 (vue goulots) à faire.
+Décisions en § 11.
 
 ## 1. Objectif
 
@@ -211,9 +212,12 @@ Prises le 2026-12-19 :
 1. **Périmètre : toute l'activité Factory** (portée `ALL` de la surveillance des exécutions), pas seulement les runs
    lancés par durable. Les runs lancés ailleurs ont une fiche sans la partie « avant le run » (§ 5).
 2. **La direction a accès au cockpit.** Conséquence : il faut un accès **en lecture seule** à la page « Activity »
-   (aujourd'hui le cockpit est en loopback ou derrière le proxy avec `DURABLE_API_TOKEN`, qui ouvre tout). À prévoir
-   au lot 3 : un rôle lecteur qui ne voit que les routes de lecture des métriques, et aucune action (ni balayage, ni
-   watch, ni superviseur).
+   (aujourd'hui le cockpit est en loopback ou derrière le proxy avec `DURABLE_API_TOKEN`, qui ouvre tout). Fait au
+   lot 3 : `durable.security.viewers` (`DURABLE_VIEWERS`) liste les identités lectrices, lues dans l'en-tête que pose
+   le proxy de Coday (`X-External-User-Id`, ou `x-forwarded-email`) ; un lecteur n'a que les `GET` de
+   `/api/durable/activity` et `/api/durable/me`, tout le reste répond 403 (ni balayage, ni watch, ni superviseur, ni
+   envoi du récapitulatif). Le cockpit ne lui montre que la page « Activity ». Une identité absente de la liste garde
+   l'accès complet : la liste restreint, elle n'ouvre rien de plus que le proxy.
 3. **Pas de cibles pour l'instant** : on observe et on accumule les fiches. Les tendances sont affichées sans
    couleur « bon / mauvais ». Des cibles pourront être ajoutées plus tard sans changer les fiches.
 4. **Pas de comparaison temps humain / coût des agents.** Le temps humain reste affiché en heures, agrégé par étape

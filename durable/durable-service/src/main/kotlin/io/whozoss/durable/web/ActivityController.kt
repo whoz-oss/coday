@@ -3,6 +3,7 @@ package io.whozoss.durable.web
 import io.whozoss.durable.domain.RunRecord
 import io.whozoss.durable.pipeline.ActivityPeriod
 import io.whozoss.durable.pipeline.ActivityService
+import io.whozoss.durable.pipeline.WeekPoint
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -19,7 +20,7 @@ import java.time.ZoneOffset
 /**
  * The activity figures (docs/activity-metrics-design.md): the frozen run records of a period, its figures, a CSV export and the weekly digest.
  * Reads only, except `POST /activity/digest`, which posts to Slack and is refused while no digest channel is configured. Same protection as the
- * other cockpit routes (`DURABLE_API_TOKEN` / proxy); the read-only access for management is lot 3.
+ * other cockpit routes (`DURABLE_API_TOKEN` / proxy); the read-only viewers (`durable.security.viewers`) may call the GETs only ([ViewerFilter]).
  *
  * [from] and [to] are ISO dates (`2026-12-14`, UTC, `to` excluded) or instants; default: the last 28 days.
  */
@@ -37,6 +38,11 @@ class ActivityController(private val activity: ActivityService) {
         val (start, end) = range(from, to)
         return activity.period(start, end)
     }
+
+    /** The last `weeks` ISO weeks (1 to 52, default 12), oldest first: the trend of the Activity page. */
+    @GetMapping("/weekly")
+    fun weekly(@RequestParam(required = false) weeks: Int?): List<WeekPoint> =
+        activity.weekly((weeks ?: 12).coerceIn(1, 52))
 
     @GetMapping("/runs.csv", produces = ["text/csv"])
     fun csv(@RequestParam(required = false) from: String?, @RequestParam(required = false) to: String?): ResponseEntity<String> {

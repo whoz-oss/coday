@@ -1,9 +1,10 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, OnDestroy, inject, signal } from '@angular/core'
+import { ChangeDetectionStrategy, Component, DestroyRef, OnDestroy, computed, inject, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router'
 import { ThemePickerComponent } from '@whoz-oss/design-system'
 import { DurableApiService } from './core/durable-api.service'
 import { ModuleManifest } from './core/models'
+import { RoleService } from './core/role'
 import { statusClass } from './shared/pills'
 import { SupervisorDrawerComponent } from './shared/supervisor/supervisor-drawer.component'
 import { SupervisorDrawerService } from './shared/supervisor/supervisor-drawer.service'
@@ -19,17 +20,26 @@ import { SupervisorDrawerService } from './shared/supervisor/supervisor-drawer.s
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="topbar">
-      <a class="brand" routerLink="/watches" title="Watches">
+      <a class="brand" [routerLink]="operator() ? '/watches' : '/activity'" title="Home">
         <img src="favicon.svg" alt="" width="26" height="26" />
         <span class="brand-text">coday-durable</span>
       </a>
       <nav class="links" aria-label="coday-durable navigation">
-        <a routerLink="/watches" routerLinkActive="active" ariaCurrentWhenActive="page">Watches</a>
-        <a routerLink="/connections" routerLinkActive="active" ariaCurrentWhenActive="page">Connections</a>
-        <a routerLink="/admin" routerLinkActive="active" ariaCurrentWhenActive="page">Admin</a>
+        @if (operator()) {
+          <a routerLink="/watches" routerLinkActive="active" ariaCurrentWhenActive="page">Watches</a>
+        }
+        <a routerLink="/activity" routerLinkActive="active" ariaCurrentWhenActive="page">Activity</a>
+        @if (operator()) {
+          <a routerLink="/connections" routerLinkActive="active" ariaCurrentWhenActive="page">Connections</a>
+          <a routerLink="/admin" routerLinkActive="active" ariaCurrentWhenActive="page">Admin</a>
+        }
       </nav>
       <div class="right">
-        @if (manifest(); as m) {
+        @if (viewer()) {
+          <span class="muted" title="Read-only access: the activity figures only">Read-only</span>
+        }
+        @if (!operator()) {
+        } @else if (manifest(); as m) {
           <a
             class="config"
             routerLink="/admin"
@@ -47,29 +57,31 @@ import { SupervisorDrawerService } from './shared/supervisor/supervisor-drawer.s
             <span [class]="status('bad')">Service unreachable</span>
           </a>
         }
-        <button
-          class="btn btn-secondary btn-sm agent-toggle"
-          [class.on]="drawer.open()"
-          [attr.aria-pressed]="drawer.open()"
-          (click)="drawer.toggle()"
-          title="Supervisor agent: sequencing of the Factory runs"
-        >
-          <span class="material-icons ico lg" aria-hidden="true">smart_toy</span>
-          Agent
-          @if (drawer.openQuestions() > 0) {
-            <span class="badge" [attr.aria-label]="drawer.openQuestions() + ' open questions'">{{
-              drawer.openQuestions()
-            }}</span>
-          }
-        </button>
+        @if (operator()) {
+          <button
+            class="btn btn-secondary btn-sm agent-toggle"
+            [class.on]="drawer.open()"
+            [attr.aria-pressed]="drawer.open()"
+            (click)="drawer.toggle()"
+            title="Supervisor agent: sequencing of the Factory runs"
+          >
+            <span class="material-icons ico lg" aria-hidden="true">smart_toy</span>
+            Agent
+            @if (drawer.openQuestions() > 0) {
+              <span class="badge" [attr.aria-label]="drawer.openQuestions() + ' open questions'">{{
+                drawer.openQuestions()
+              }}</span>
+            }
+          </button>
+        }
         <ds-theme-picker />
       </div>
     </header>
-    <div class="layout" [class.with-drawer]="drawer.open()" [style.--drawer-width.px]="drawer.width()">
+    <div class="layout" [class.with-drawer]="operator() && drawer.open()" [style.--drawer-width.px]="drawer.width()">
       <main class="page">
         <router-outlet />
       </main>
-      @if (drawer.open()) {
+      @if (operator() && drawer.open()) {
         <dc-supervisor-drawer />
       }
     </div>
@@ -254,13 +266,22 @@ export class ShellComponent implements OnDestroy {
   protected readonly manifest = signal<ModuleManifest | null>(null)
   protected readonly down = signal(false)
   protected readonly status = statusClass
+  private readonly roles = inject(RoleService)
+  /** Until the role is known, nothing of the operators is shown nor started (a viewer would only get 403s). */
+  protected readonly operator = computed(() => this.roles.role() === 'OPERATOR')
+  protected readonly viewer = computed(() => this.roles.role() === 'VIEWER')
+  private started = false
 
   constructor() {
-    this.loadManifest()
-    // The pills tell what the service is configured with: saving the Admin settings can change it.
-    this.api.settingsSaved$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.loadManifest())
-    // The badge of open questions lives in the topbar, drawer open or not.
-    this.drawer.start()
+    this.roles.role$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((role) => {
+      if (role !== 'OPERATOR' || this.started) return
+      this.started = true
+      this.loadManifest()
+      // The pills tell what the service is configured with: saving the Admin settings can change it.
+      this.api.settingsSaved$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.loadManifest())
+      // The badge of open questions lives in the topbar, drawer open or not.
+      this.drawer.start()
+    })
   }
 
   private loadManifest(): void {
@@ -274,7 +295,7 @@ export class ShellComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.drawer.stop()
+    if (this.started) this.drawer.stop()
   }
 
   protected configItems(m: ModuleManifest): { label: string; ok: boolean }[] {

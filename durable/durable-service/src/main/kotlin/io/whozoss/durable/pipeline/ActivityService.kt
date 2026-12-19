@@ -50,9 +50,27 @@ data class ActivityPeriod(
     val prToMergeMedianMs: Long? = null,
     /** Detection (durable runs) to merge. */
     val endToEndMedianMs: Long? = null,
+    val stages: List<StageStat> = emptyList(),
 )
 
 data class FailureGroup(val cause: String, val runs: Int, val costUsd: Double)
+
+/**
+ * Time spent in one stage of the chain (docs/activity-metrics-design.md § 6.2), over the runs of the period where both ends are known: median and
+ * 90th percentile (the mean would hide the items stuck for days). [count] says on how many runs it is computed.
+ */
+data class StageStat(val stage: String, val label: String, val medianMs: Long?, val p90Ms: Long?, val count: Int)
+
+/** One week of the trend (Monday 00:00 UTC). */
+data class WeekPoint(
+    val from: Instant,
+    val runs: Int,
+    val failed: Int,
+    val pullRequests: Int,
+    val merged: Int,
+    val costUsd: Double,
+    val costKnown: Int,
+)
 
 /**
  * The activity figures (docs/activity-metrics-design.md § 6 to 8): per period, a CSV export of the records, and the weekly digest. Pure reads,
@@ -104,6 +122,40 @@ class ActivityService(
             prToFirstReviewMedianMs = median(runs.mapNotNull { r -> between(r.prOpenedAt, r.firstReviewAt) }),
             prToMergeMedianMs = median(mergedRuns(runs).mapNotNull { r -> between(r.prOpenedAt, r.prClosedAt) }),
             endToEndMedianMs = median(mergedRuns(runs).mapNotNull { r -> between(r.detectedAt, r.prClosedAt) }),
+            stages = stages(runs),
+        )
+    }
+
+    /** The last [count] ISO weeks up to the one containing now, oldest first. */
+    fun weekly(count: Int): List<WeekPoint> {
+        val (currentFrom, _) = weekOf(clock.instant())
+        return (count - 1 downTo 0).map { back ->
+            val from = currentFrom.minus(Duration.ofDays(7L * back))
+            val runs = records(from, from.plus(Duration.ofDays(7)))
+            val priced = runs.filter { it.costUsd != null }
+            WeekPoint(
+                from = from,
+                runs = runs.size,
+                failed = runs.count { it.outcome == RunOutcome.FAILED },
+                pullRequests = runs.count { it.outcome == RunOutcome.PULL_REQUEST },
+                merged = runs.count { it.merged == true },
+                costUsd = priced.sumOf { it.costUsd!! },
+                costKnown = priced.size,
+            )
+        }
+    }
+
+    private fun stages(runs: List<RunRecord>): List<StageStat> {
+        fun stat(stage: String, label: String, values: List<Long>) = StageStat(stage, label, median(values), percentile(values, 90), values.size)
+        val merged = mergedRuns(runs)
+        return listOf(
+            stat("detection-to-ticket", "Detection → ticket", runs.mapNotNull { between(it.detectedAt, it.ticketedAt) }),
+            stat("ticket-to-run", "Ticket → run started", runs.mapNotNull { between(it.ticketedAt, it.runStartedAt) }),
+            stat("run-agent", "Run: agent working", runs.mapNotNull { it.agentActiveMs }),
+            stat("run-human-wait", "Run: waiting for a human", runs.mapNotNull { it.humanWaitMs }),
+            stat("pr-to-first-review", "PR opened → first review", runs.mapNotNull { between(it.prOpenedAt, it.firstReviewAt) }),
+            stat("review-to-merge", "First review → merged", merged.mapNotNull { between(it.firstReviewAt, it.prClosedAt) }),
+            stat("end-to-end", "Detection → merged (end to end)", merged.mapNotNull { between(it.detectedAt, it.prClosedAt) }),
         )
     }
 
@@ -217,6 +269,14 @@ class ActivityService(
             "prOpenedAt", "firstReviewAt", "prClosedAt", "merged", "reviews", "changesRequested", "commits", "humanCommits", "additions", "deletions",
             "changedFiles", "complete", "missing",
         )
+
+        /** Nearest-rank percentile: a value that really occurred, never an interpolation. */
+        internal fun percentile(values: List<Long>, p: Int): Long? {
+            if (values.isEmpty()) return null
+            val sorted = values.sorted()
+            val rank = kotlin.math.ceil(p / 100.0 * sorted.size).toInt().coerceIn(1, sorted.size)
+            return sorted[rank - 1]
+        }
 
         internal fun median(values: List<Long>): Long? {
             if (values.isEmpty()) return null
