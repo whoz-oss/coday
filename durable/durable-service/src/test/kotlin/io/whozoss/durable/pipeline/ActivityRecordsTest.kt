@@ -238,4 +238,94 @@ class ActivityRecordsTest {
         assertEquals(2L, ActivityService.median(listOf(3, 1, 2)))
         assertEquals(2L, ActivityService.median(listOf(1, 2, 3, 2)))
     }
+
+    // --- lot 2: the pull request of a recorded run, read in GitHub until it closes -----------------------------------------------
+
+    private val github = io.whozoss.durable.support.FakeGithub()
+    private val json = com.fasterxml.jackson.databind.ObjectMapper()
+
+    private fun prReader() = io.whozoss.durable.github.GithubPullRequestReader(DurableProperties(), io.whozoss.durable.github.GithubClient(DurableProperties(), github))
+
+    private fun prRecorder() = RunRecorder(DurableProperties(), records, factory, clock, prReader())
+
+    private fun pull(number: Int, state: String, mergedAt: String? = null) {
+        github.pulls[number] = json.createObjectNode().also { n ->
+            n.put("number", number).put("state", state).put("merged", mergedAt != null).put("created_at", "2026-12-16T11:10:00Z")
+            n.putObject("user").put("login", "factory-agent")
+            if (mergedAt != null) n.put("merged_at", mergedAt)
+            n.put("commits", 3).put("additions", 40).put("deletions", 5).put("changed_files", 2)
+        }
+        github.reviews[number] = listOf(
+            review("alice", "CHANGES_REQUESTED", "2026-12-16T13:00:00Z"),
+            review("alice", "APPROVED", "2026-12-16T15:00:00Z"),
+            review("copilot[bot]", "COMMENTED", "2026-12-16T11:15:00Z"),
+            review("factory-agent", "COMMENTED", "2026-12-16T11:20:00Z"),
+        )
+        github.commits[number] = listOf(commit("factory-agent"), commit("factory-agent"), commit("bob"))
+    }
+
+    private fun review(login: String, state: String, at: String) = json.createObjectNode().also { r ->
+        r.putObject("user").put("login", login).put("type", if (login.endsWith("[bot]")) "Bot" else "User")
+        r.put("state", state).put("submitted_at", at)
+    }
+
+    private fun commit(login: String) = json.createObjectNode().also { c -> c.putObject("author").put("login", login).put("type", "User") }
+
+    @Test
+    fun `the PR of a recorded run is followed until it is merged, people only, then frozen`() {
+        val url = "https://github.com/acme/app/pull/7"
+        val item = launched("CS-1", IncidentStatus.IN_REVIEW, "wf-1", pr = url)
+        factory.attempts["wf-1"] = listOf(attempt("a1"))
+        factory.costs["wf-1"] = cost(1.0)
+        pull(7, "open")
+
+        prRecorder().recordFinished(watch, listOf(item))
+        val open = records.find("wf-1")!!
+        assertNull(open.merged, "an open PR has no outcome yet")
+        assertNull(open.prClosedAt)
+        assertEquals(2, open.reviews, "the bot and the PR author are not reviewers")
+        assertEquals(1, open.changesRequested)
+        assertEquals(Instant.parse("2026-12-16T13:00:00Z"), open.firstReviewAt)
+        assertEquals(1, open.humanCommits)
+
+        // Read again only after the recheck delay.
+        pull(7, "closed", mergedAt = "2026-12-16T16:00:00Z")
+        prRecorder().recordFinished(watch, listOf(item))
+        assertNull(records.find("wf-1")!!.merged)
+        clock.now = now.plus(Duration.ofMinutes(61))
+        prRecorder().recordFinished(watch, listOf(item))
+        val merged = records.find("wf-1")!!
+        assertEquals(true, merged.merged)
+        assertEquals(Instant.parse("2026-12-16T16:00:00Z"), merged.prClosedAt)
+
+        // Frozen: never read again.
+        val reads = github.called("getPullRequest").size
+        clock.now = now.plus(Duration.ofDays(2))
+        prRecorder().recordFinished(watch, listOf(item))
+        assertEquals(reads, github.called("getPullRequest").size)
+
+        val week = activity().period(now.minus(Duration.ofDays(1)), now.plus(Duration.ofDays(1)))
+        assertEquals(1, week.pullRequestsMerged)
+        assertEquals(0, week.mergedWithoutHumanCommit, "bob touched it up")
+        assertEquals(Duration.ofMinutes(290).toMillis(), week.prToMergeMedianMs) // 11:10 -> 16:00
+        assertContains(activity().digest(now), "PRs: 1 merged, 0 closed without merge, 0 still open · 0 of 1 merged without a human commit")
+    }
+
+    @Test
+    fun `a PR GitHub cannot read keeps what was known and says so, an unknown host is never fetched`() {
+        val item = launched("CS-2", IncidentStatus.IN_REVIEW, "wf-2", pr = "https://github.com/acme/app/pull/404")
+        factory.attempts["wf-2"] = listOf(attempt("a1"))
+        factory.costs["wf-2"] = cost(1.0)
+        prRecorder().recordFinished(watch, listOf(item)) // GitHub answers 404
+        assertTrue("pullRequest" in records.find("wf-2")!!.missing)
+
+        val elsewhere = launched("CS-3", IncidentStatus.IN_REVIEW, "wf-3", pr = "https://evil.example.com/acme/app/pull/1")
+        factory.attempts["wf-3"] = listOf(attempt("a1"))
+        factory.costs["wf-3"] = cost(1.0)
+        val calls = github.calls.size
+        prRecorder().recordFinished(watch, listOf(elsewhere))
+        assertEquals(calls, github.calls.size)
+        assertTrue(records.find("wf-3")!!.missing.any { it.startsWith("pullRequest") })
+        assertEquals(Triple("acme", "app", 7), io.whozoss.durable.github.GithubPullRequestReader.parse("https://GitHub.com/acme/app/pull/7/files", setOf("github.com")))
+    }
 }

@@ -24,6 +24,11 @@ class FakeGithub(private val integration: String = "GITHUB") : AppTools {
     val runs = mutableListOf<ObjectNode>()
     val jobs = mutableMapOf<Long, List<ObjectNode>>()
 
+    /** Pull requests by number (the answer of getPullRequest), their reviews and commits. */
+    val pulls = mutableMapOf<Int, ObjectNode>()
+    val reviews = mutableMapOf<Int, List<ObjectNode>>()
+    val commits = mutableMapOf<Int, List<ObjectNode>>()
+
     /** Set: every call fails with this result (a missing integration, a refused token, GitHub down...). */
     var failEvery: AppToolResult? = null
 
@@ -147,6 +152,9 @@ class FakeGithub(private val integration: String = "GITHUB") : AppTools {
                     it.putArray("jobs").addAll(list)
                 })
             }
+            "getPullRequest" -> ok(pulls[(payload["pull_number"] as Number).toInt()] ?: return notFound())
+            "listPullRequestReviews" -> ok(mapper.createArrayNode().addAll(pageOf(reviews[(payload["pull_number"] as Number).toInt()].orEmpty(), payload)))
+            "listPullRequestCommits" -> ok(mapper.createArrayNode().addAll(pageOf(commits[(payload["pull_number"] as Number).toInt()].orEmpty(), payload)))
             else -> AppToolResult(false, "", errorType = "TOOL_NOT_AVAILABLE", errorMessage = "no tool $toolName")
         }
     }

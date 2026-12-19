@@ -1,6 +1,7 @@
 # coday-durable : suivi de l'activité et goulots d'étranglement
 
-Statut : **note de conception, rien n'est codé.** Les décisions ouvertes sont en fin de note (§ 11).
+Statut : **lots 1 et 2 codés** (fiches de run, suivi des PR dans GitHub, routes `/api/durable/activity/*`, récapitulatif prêt mais
+non envoyé tant qu'aucun canal n'est configuré). Lots 3 (page du cockpit, accès lecture seule) et 4 (vue goulots) à faire. Décisions en § 11.
 
 ## 1. Objectif
 
@@ -60,10 +61,11 @@ s'en sert pas : les durées sont additionnées à partir des tentatives.
 
 ## 4. Ce qui manque
 
-1. **Le devenir des PR.** La spec `github-readonly.yaml` a `getPullRequest` (qui donne `merged_at`, `commits`,
-   `review_comments`, `additions`, `deletions`, `changed_files`). Il faut ajouter `listPullRequestReviews` (nombre de
-   tours de relecture, première relecture) et `listPullRequestCommits` (un commit d'un humain après ceux de l'agent =
-   PR retouchée).
+1. **Le devenir des PR** (fait, lot 2). `getPullRequest` (keepPaths complétés : `closed_at`, `commits`, `additions`,
+   `deletions`, `user.type`), plus `listPullRequestReviews` et `listPullRequestCommits` ajoutés à la spec. Une relecture ou
+   un commit ne compte que s'il vient d'une personne : ni l'auteur de la PR (l'identité de l'agent), ni un bot.
+   **Limite :** si Factory ouvre les PR avec le token d'une personne, les commits de cette personne ne sont pas vus comme
+   des retouches humaines.
 2. **Une fiche figée par run** (§ 5) : Factory répond run par run et peut purger ses données ; rien n'additionne sur
    une semaine.
 3. **Le coût du superviseur** (son case AgentOS), lu comme celui d'un run, par semaine.

@@ -27,6 +27,10 @@ data class DurableProperties(
         val enabled: Boolean = true,
         /** Executions recorded at most per sweep (each costs a few Factory reads); the others are recorded by the next sweeps. */
         val maxRecordsPerSweep: Int = 10,
+        /** Pull requests read in GitHub at most per sweep (3 calls each), to follow the PRs of recorded runs until they close. */
+        val maxPullRequestReadsPerSweep: Int = 10,
+        /** An open PR is read again at most this often. */
+        val pullRequestRecheckMinutes: Long = 60,
         val digestChannel: String = "",
     )
 

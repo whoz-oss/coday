@@ -132,6 +132,9 @@ durable:
     # Frozen records of finished Factory executions (activity metrics), written at the end of each sweep.
     enabled: ${DURABLE_ACTIVITY_ENABLED:true}
     max-records-per-sweep: ${DURABLE_ACTIVITY_MAX_RECORDS_PER_SWEEP:10}
+    # Pull requests of recorded runs followed in GitHub until they close (3 GitHub reads each), and how often an open one is read again.
+    max-pull-request-reads-per-sweep: ${DURABLE_ACTIVITY_MAX_PR_READS_PER_SWEEP:10}
+    pull-request-recheck-minutes: ${DURABLE_ACTIVITY_PR_RECHECK_MINUTES:60}
     # Slack channel of the weekly digest; blank = preview only, never sent.
     digest-channel: ${DURABLE_ACTIVITY_DIGEST_CHANNEL:}
   supervisor:

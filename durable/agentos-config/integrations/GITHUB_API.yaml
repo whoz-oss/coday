@@ -14,13 +14,14 @@
 # "GitHub read-only through AgentOS". Static BEARER_TOKEN settings also depend on the AgentOS service turning the
 # setting into a credential (StaticCredentialFactory); a call ending in AUTH_MISSING means it does not.
 #
-# Tools are named GITHUB_API__<operationId> (13 operations, all GET). Bind them to an agent with an explicit allowlist:
+# Tools are named GITHUB_API__<operationId> (15 operations, all GET). Bind them to an agent with an explicit allowlist:
 # see ../agents/GithubRead.template.yaml.
 #
 # coday-durable (GitHub WATCHES: kinds GITHUB_ISSUES and GITHUB_ACTIONS) reads through the SAME integration, as an AgentOS app
 # (agentos.apps.registrations `coday-durable`), with the Auth Setting GITHUB_TOKEN of the watch owner. It calls seven of the
 # operations: searchIssues, getIssue, listIssueComments, listWorkflowRuns, listWorkflowRunsForWorkflow, getWorkflowRun,
-# listWorkflowRunJobs. Keep the `keepPaths` below: the watches need `number`, `repository_url`, `html_url`, `updated_at`,
+# listWorkflowRunJobs; and, for the activity records (outcome of the pull requests of Factory runs), getPullRequest,
+# listPullRequestReviews and listPullRequestCommits. Keep the `keepPaths` below: the watches need `number`, `repository_url`, `html_url`, `updated_at`,
 # `labels`, `comments`, `pull_request` (issues) and `id`, `status`, `conclusion`, `run_attempt`, `html_url` (runs). If you rename the
 # integration, set AGENTOS_APP_CODAY_DURABLE_GITHUB there and DURABLE_GITHUB_INTEGRATION on coday-durable.
 # GitHub Enterprise Server: set baseUrl to https://<host>/api/v3 (and the document `servers` is then ignored); data residency:
@@ -72,6 +73,10 @@ parameters:
     - operationId: listPullRequests
       keepPaths: ["number", "title", "state", "draft", "html_url", "user.login", "head.ref", "head.sha", "base.ref", "created_at", "updated_at", "merged_at"]
     - operationId: getPullRequest
-      keepPaths: ["number", "title", "state", "draft", "merged", "mergeable", "mergeable_state", "body", "html_url", "user.login", "head.ref", "head.sha", "base.ref", "requested_reviewers.*.login", "comments", "review_comments", "changed_files", "created_at", "updated_at", "merged_at"]
+      keepPaths: ["number", "title", "state", "draft", "merged", "mergeable", "mergeable_state", "body", "html_url", "user.login", "user.type", "head.ref", "head.sha", "base.ref", "requested_reviewers.*.login", "comments", "review_comments", "commits", "additions", "deletions", "changed_files", "created_at", "updated_at", "closed_at", "merged_at"]
+    - operationId: listPullRequestReviews
+      keepPaths: ["id", "user.login", "user.type", "state", "submitted_at"]
+    - operationId: listPullRequestCommits
+      keepPaths: ["sha", "author.login", "author.type", "commit.author.date"]
     - operationId: listCheckRunsForRef
       keepPaths: ["total_count", "check_runs.*.id", "check_runs.*.name", "check_runs.*.status", "check_runs.*.conclusion", "check_runs.*.started_at", "check_runs.*.completed_at", "check_runs.*.html_url", "check_runs.*.app.slug"]

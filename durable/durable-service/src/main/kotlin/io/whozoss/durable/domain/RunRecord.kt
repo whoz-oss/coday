@@ -56,13 +56,24 @@ data class RunRecord(
     val tokensIn: Long? = null,
     val tokensOut: Long? = null,
     val tokensCached: Long? = null,
-    // -- the pull request (open date from the item; merge, reviews and commits: lot 2, GitHub)
+    // -- the pull request (from GitHub, followed until it is closed; then frozen like the rest)
     val pullRequestUrl: String? = null,
     val prOpenedAt: Instant? = null,
+    /** Merge date of a merged PR, close date of an abandoned one; null while it is open. */
     val prClosedAt: Instant? = null,
     val merged: Boolean? = null,
-    val reviewRounds: Int? = null,
+    val firstReviewAt: Instant? = null,
+    /** Submitted reviews by people (not the PR author, not bots). */
+    val reviews: Int? = null,
+    val changesRequested: Int? = null,
+    val commits: Int? = null,
+    /** Commits somebody other than the PR author (the agent's identity) and bots added: the PR was touched up by a human. */
     val humanCommits: Int? = null,
+    val additions: Int? = null,
+    val deletions: Int? = null,
+    val changedFiles: Int? = null,
+    /** Last read of the PR in GitHub, so an open PR is read at most once per `durable.activity.pull-request-recheck-minutes`. */
+    val prCheckedAt: Instant? = null,
     // -- the record itself
     val recordedAt: Instant,
     /** What could not be read (`attempts`, `cost`, `fragments`, `pullRequest`...): the values above are then null, never guessed. */

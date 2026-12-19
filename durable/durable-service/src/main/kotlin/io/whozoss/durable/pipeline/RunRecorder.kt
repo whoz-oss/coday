@@ -12,6 +12,7 @@ import io.whozoss.durable.domain.factoryNamespaceId
 import io.whozoss.durable.factory.FactoryAttempt
 import io.whozoss.durable.factory.FactoryRunCost
 import io.whozoss.durable.factory.FactorySupervision
+import io.whozoss.durable.github.PullRequestReader
 import io.whozoss.durable.store.RunRecordRepository
 import mu.KLogging
 import org.springframework.stereotype.Service
@@ -36,6 +37,8 @@ class RunRecorder(
     private val records: RunRecordRepository,
     private val factory: FactorySupervision,
     private val clock: Clock,
+    /** Follows the PR of a recorded run until it closes (lot 2); null = PRs are not followed (fixtures, or no GitHub). */
+    private val pullRequests: PullRequestReader? = null,
 ) {
     private val props = properties.activity
 
@@ -60,7 +63,60 @@ class RunRecorder(
             }
         }
         if (budget <= 0) logger.info { "[Activity] record budget spent for watch ${watch.id}: the other finished runs are recorded by the next sweeps" }
-        return written
+        return written + followPullRequests(watch, items)
+    }
+
+    /**
+     * Reads in GitHub the PR of each recorded run whose PR is not closed yet, at most once per `pull-request-recheck-minutes` and
+     * `max-pull-request-reads-per-sweep` per sweep. Once closed (merged or abandoned) the PR part is frozen and never read again. A read that
+     * fails keeps what was known and names `pullRequest` in `missing` (removed by the next good read).
+     */
+    private fun followPullRequests(watch: Watch, items: List<WorkItem>): Int {
+        val reader = pullRequests ?: return 0
+        val now = clock.instant()
+        val recheck = java.time.Duration.ofMinutes(props.pullRequestRecheckMinutes.coerceAtLeast(1))
+        var budget = props.maxPullRequestReadsPerSweep
+        var updated = 0
+        for (item in items) {
+            if (budget <= 0) break
+            val url = item.pullRequestUrl ?: continue
+            val key = item.workflowId ?: continue
+            val record = records.find(key) ?: continue
+            if (record.prClosedAt != null || record.merged == true) continue
+            if (record.prCheckedAt != null && record.prCheckedAt.plus(recheck) > now) continue
+            budget--
+            val next = runCatching { reader.read(watch, url) }
+                .map { facts ->
+                    if (facts == null) {
+                        record.copy(pullRequestUrl = url, prCheckedAt = now, missing = (record.missing + "pullRequest (not a known GitHub URL)").distinct())
+                    } else {
+                        record.copy(
+                            pullRequestUrl = url,
+                            prOpenedAt = facts.openedAt ?: record.prOpenedAt,
+                            prClosedAt = facts.closedAt?.takeIf { facts.closed || facts.merged },
+                            merged = if (facts.closed || facts.merged) facts.merged else null,
+                            firstReviewAt = facts.firstReviewAt,
+                            reviews = facts.reviews,
+                            changesRequested = facts.changesRequested,
+                            commits = facts.commits,
+                            humanCommits = facts.humanCommits,
+                            additions = facts.additions,
+                            deletions = facts.deletions,
+                            changedFiles = facts.changedFiles,
+                            prCheckedAt = now,
+                            missing = (record.missing.filterNot { it.startsWith("pullRequest") || it.startsWith("reviews") || it.startsWith("commit") } +
+                                facts.missing).distinct(),
+                        )
+                    }
+                }
+                .getOrElse {
+                    logger.warn { "[Activity] pull request $url not read: ${it.message}" }
+                    record.copy(prCheckedAt = now, missing = (record.missing + "pullRequest").distinct())
+                }
+            records.replace(next)
+            updated++
+        }
+        return updated
     }
 
     /** What a finished execution is, from the item alone (no I/O); null while it runs or when the item has none. */

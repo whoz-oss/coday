@@ -39,6 +39,17 @@ data class ActivityPeriod(
     val costPerPullRequest: Double?,
     val topFailures: List<FailureGroup>,
     val incomplete: Int,
+    /** PRs (of the runs of the period) merged / closed without merge / still open, as last read in GitHub. */
+    val pullRequestsMerged: Int = 0,
+    val pullRequestsAbandoned: Int = 0,
+    val pullRequestsOpen: Int = 0,
+    /** Merged PRs nobody but the agent committed to, among the merged PRs whose commits are known. */
+    val mergedWithoutHumanCommit: Int = 0,
+    val mergedCommitsKnown: Int = 0,
+    val prToFirstReviewMedianMs: Long? = null,
+    val prToMergeMedianMs: Long? = null,
+    /** Detection (durable runs) to merge. */
+    val endToEndMedianMs: Long? = null,
 )
 
 data class FailureGroup(val cause: String, val runs: Int, val costUsd: Double)
@@ -85,8 +96,21 @@ class ActivityService(
             costPerPullRequest = if (prs > 0 && priced.isNotEmpty()) cost / prs else null,
             topFailures = failureGroups(runs.filter { it.outcome == RunOutcome.FAILED }),
             incomplete = runs.count { !it.complete },
+            pullRequestsMerged = mergedRuns(runs).size,
+            pullRequestsAbandoned = runs.count { it.merged == false },
+            pullRequestsOpen = runs.count { it.outcome == RunOutcome.PULL_REQUEST && it.merged == null },
+            mergedWithoutHumanCommit = mergedRuns(runs).count { it.humanCommits == 0 },
+            mergedCommitsKnown = mergedRuns(runs).count { it.humanCommits != null },
+            prToFirstReviewMedianMs = median(runs.mapNotNull { r -> between(r.prOpenedAt, r.firstReviewAt) }),
+            prToMergeMedianMs = median(mergedRuns(runs).mapNotNull { r -> between(r.prOpenedAt, r.prClosedAt) }),
+            endToEndMedianMs = median(mergedRuns(runs).mapNotNull { r -> between(r.detectedAt, r.prClosedAt) }),
         )
     }
+
+    private fun mergedRuns(runs: List<RunRecord>) = runs.filter { it.merged == true }
+
+    private fun between(from: Instant?, to: Instant?): Long? =
+        if (from == null || to == null || to < from) null else Duration.between(from, to).toMillis()
 
     /** The ISO week (Monday 00:00 UTC) containing [at]. */
     fun weekOf(at: Instant): Pair<Instant, Instant> {
@@ -108,6 +132,17 @@ class ActivityService(
             appendLine(" · ${week.ticketsCreated} tickets created")
             val outcomes = week.byOutcome.entries.joinToString(", ") { (o, n) -> "$n ${o.name.lowercase().replace('_', ' ')}" }
             if (outcomes.isNotEmpty()) appendLine("Outcomes: $outcomes")
+            if (week.pullRequestsMerged + week.pullRequestsAbandoned + week.pullRequestsOpen > 0) {
+                append("PRs: ${week.pullRequestsMerged} merged, ${week.pullRequestsAbandoned} closed without merge, ${week.pullRequestsOpen} still open")
+                if (week.mergedCommitsKnown > 0) append(" · ${week.mergedWithoutHumanCommit} of ${week.mergedCommitsKnown} merged without a human commit")
+                appendLine()
+            }
+            if (week.prToFirstReviewMedianMs != null || week.prToMergeMedianMs != null) {
+                appendLine(
+                    "Median PR: first review after ${duration(week.prToFirstReviewMedianMs)}, merged after ${duration(week.prToMergeMedianMs)}" +
+                        (week.endToEndMedianMs?.let { " · detection to merge ${duration(it)}" } ?: ""),
+                )
+            }
             if (week.timingKnown > 0) {
                 appendLine(
                     "Median run: agent working ${duration(week.agentActiveMedianMs)}, waiting for a human ${duration(week.humanWaitMedianMs)}" +
@@ -142,7 +177,8 @@ class ActivityService(
                 r.key, r.kind, r.workflowType, r.namespace, r.workstream, r.origin, r.watchId, r.itemId, r.source, r.category, r.critical, r.jiraKey,
                 r.attempt, r.detectedAt, r.ticketedAt, r.runStartedAt, r.runEndedAt, r.outcome, r.agentActiveMs, r.humanWaitMs, r.agentAttempts,
                 r.retries, r.failureCode, r.failureCause, r.costUsd, r.unknownCostCount, r.tokensIn, r.tokensOut, r.tokensCached, r.pullRequestUrl,
-                r.prOpenedAt, r.complete, r.missing.joinToString(";"),
+                r.prOpenedAt, r.firstReviewAt, r.prClosedAt, r.merged, r.reviews, r.changesRequested, r.commits, r.humanCommits, r.additions, r.deletions,
+                r.changedFiles, r.complete, r.missing.joinToString(";"),
             )
             appendLine(values.joinToString(",") { csvCell(it) })
         }
@@ -178,7 +214,8 @@ class ActivityService(
             "key", "kind", "workflowType", "namespace", "workstream", "origin", "watchId", "itemId", "source", "category", "critical", "jiraKey",
             "attempt", "detectedAt", "ticketedAt", "runStartedAt", "runEndedAt", "outcome", "agentActiveMs", "humanWaitMs", "agentAttempts",
             "retries", "failureCode", "failureCause", "costUsd", "unknownCostCount", "tokensIn", "tokensOut", "tokensCached", "pullRequestUrl",
-            "prOpenedAt", "complete", "missing",
+            "prOpenedAt", "firstReviewAt", "prClosedAt", "merged", "reviews", "changesRequested", "commits", "humanCommits", "additions", "deletions",
+            "changedFiles", "complete", "missing",
         )
 
         internal fun median(values: List<Long>): Long? {

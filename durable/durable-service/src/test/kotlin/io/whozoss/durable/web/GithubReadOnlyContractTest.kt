@@ -19,9 +19,9 @@ class GithubReadOnlyContractTest {
     private val expectedOperations = setOf(
         "searchIssues", "listRepoIssues", "getIssue", "listIssueComments", "getRepository",
         "listWorkflowRuns", "listWorkflowRunsForWorkflow", "getWorkflowRun", "listWorkflowRunJobs", "getWorkflowJob",
-        "listPullRequests", "getPullRequest", "listCheckRunsForRef",
+        "listPullRequests", "getPullRequest", "listPullRequestReviews", "listPullRequestCommits", "listCheckRunsForRef",
     )
-    private val pullRequestAndChecks = setOf("listPullRequests", "getPullRequest", "listCheckRunsForRef")
+    private val pullRequestAndChecks = setOf("listPullRequests", "getPullRequest", "listPullRequestReviews", "listPullRequestCommits", "listCheckRunsForRef")
 
     private val yaml = YAMLMapper()
 
@@ -88,6 +88,8 @@ class GithubReadOnlyContractTest {
             "getWorkflowJob" to "/repos/{owner}/{repo}/actions/jobs/{job_id}",
             "listPullRequests" to "/repos/{owner}/{repo}/pulls",
             "getPullRequest" to "/repos/{owner}/{repo}/pulls/{pull_number}",
+            "listPullRequestReviews" to "/repos/{owner}/{repo}/pulls/{pull_number}/reviews",
+            "listPullRequestCommits" to "/repos/{owner}/{repo}/pulls/{pull_number}/commits",
             "listCheckRunsForRef" to "/repos/{owner}/{repo}/commits/{ref}/check-runs",
         )
         expected.forEach { (id, path) -> assertEquals(path, byId(id).second, id) }
@@ -110,7 +112,7 @@ class GithubReadOnlyContractTest {
         assertEquals(
             setOf(
                 "searchIssues", "listRepoIssues", "listIssueComments", "listWorkflowRuns", "listWorkflowRunsForWorkflow",
-                "listWorkflowRunJobs", "listPullRequests", "listCheckRunsForRef",
+                "listWorkflowRunJobs", "listPullRequests", "listPullRequestReviews", "listPullRequestCommits", "listCheckRunsForRef",
             ),
             lists.map { it.third.path("operationId").asText() }.toSet(),
         )

@@ -31,6 +31,9 @@ class GithubApiException(val errorType: String?, message: String, val notFound: 
  * | [workflowRuns] | `listWorkflowRuns` / `listWorkflowRunsForWorkflow` | `{owner, repo, [workflow_id], branch, event, actor, per_page, page}` → `{total_count, workflow_runs}` |
  * | [workflowRun] | `getWorkflowRun` | `{owner, repo, run_id}` |
  * | [runJobs] | `listWorkflowRunJobs` | `{owner, repo, run_id, filter: latest, per_page}` → `{total_count, jobs}` |
+ * | [pullRequest] | `getPullRequest` | `{owner, repo, pull_number}` |
+ * | [pullRequestReviews] | `listPullRequestReviews` | `{owner, repo, pull_number, per_page, page}` → `[review]` |
+ * | [pullRequestCommits] | `listPullRequestCommits` | `{owner, repo, pull_number, per_page, page}` → `[commit]` |
  *
  * An answer cut by the integration's `maxResponseChars` is refused with [TRUNCATED] (never guessed at). The response envelope is
  * read strictly: a list operation must carry its array, else [UNREADABLE].
@@ -118,6 +121,33 @@ class GithubClient(
             mapOf("owner" to owner, "repo" to repo, "run_id" to runId, "filter" to "latest", "per_page" to MAX_PAGE),
         )
         return list(node, "jobs", action)
+    }
+
+    /** One pull request (state, merged, merged_at, closed_at, author, commits count). Activity records only. */
+    fun pullRequest(namespaceId: String, user: String?, owner: String, repo: String, number: Int): JsonNode =
+        call(
+            namespaceId, user, "getPullRequest", "read the pull request $owner/$repo#$number",
+            mapOf("owner" to owner, "repo" to repo, "pull_number" to number),
+        )
+
+    /** The submitted reviews of a pull request, first page of [MAX_PAGE] (activity records: rounds, first review date). */
+    fun pullRequestReviews(namespaceId: String, user: String?, owner: String, repo: String, number: Int): List<JsonNode> {
+        val action = "read the reviews of $owner/$repo#$number"
+        val node = call(
+            namespaceId, user, "listPullRequestReviews", action,
+            mapOf("owner" to owner, "repo" to repo, "pull_number" to number, "per_page" to MAX_PAGE, "page" to 1),
+        )
+        return list(node, "", action)
+    }
+
+    /** The commits of a pull request, first page of [MAX_PAGE] (activity records: commits a human added after the agent). */
+    fun pullRequestCommits(namespaceId: String, user: String?, owner: String, repo: String, number: Int): List<JsonNode> {
+        val action = "read the commits of $owner/$repo#$number"
+        val node = call(
+            namespaceId, user, "listPullRequestCommits", action,
+            mapOf("owner" to owner, "repo" to repo, "pull_number" to number, "per_page" to MAX_PAGE, "page" to 1),
+        )
+        return list(node, "", action)
     }
 
     private fun call(namespaceId: String, user: String?, operationId: String, action: String, payload: Map<String, Any?>): JsonNode {
