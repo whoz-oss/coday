@@ -44,6 +44,7 @@ class ActivityRecordsTest {
     private val incidents = InMemoryIncidentRepository()
     private val notifier = RecordingNotifier()
     private val checkpoints = InMemoryCheckpointRepository()
+    private val judgeLedger = io.whozoss.durable.support.InMemoryJudgeLedger()
     private val watch = Watch(
         id = "w1", name = "Bugs", namespaceId = "ns", owner = "alice", createdAt = now, updatedAt = now,
         actions = WatchActions(mode = WatchMode.FIX),
@@ -53,7 +54,7 @@ class ActivityRecordsTest {
         RunRecorder(DurableProperties(activity = DurableProperties.Activity(enabled = enabled, maxRecordsPerSweep = max)), records, factory, clock)
 
     private fun activity(channel: String = "") =
-        ActivityService(DurableProperties(activity = DurableProperties.Activity(digestChannel = channel)), records, watches, incidents, notifier, clock, checkpoints)
+        ActivityService(DurableProperties(activity = DurableProperties.Activity(digestChannel = channel)), records, watches, incidents, notifier, clock, checkpoints, judgeLedger)
 
     private fun attempt(id: String, number: Int = 1, active: Long? = 600_000, waiting: Long? = 0, failure: String? = null) = FactoryAttempt(
         attemptId = id, stepId = "fix", attemptNumber = number, status = if (failure == null) "succeeded" else "failed", failureCode = failure,
@@ -430,5 +431,79 @@ class ActivityRecordsTest {
         assertTrue(again.alreadySent)
         assertEquals(1, notifier.messages.size)
         assertContains(notifier.messages.single().second, "week 50")
+    }
+
+    private fun tracked(
+        key: String,
+        status: IncidentStatus,
+        watchId: String = "w1",
+        jira: Boolean = true,
+        workflow: Boolean = false,
+        pr: Boolean = false,
+        kind: SourceKind = SourceKind.DATADOG_LOGS,
+        reopened: Int = 0,
+    ) = incidents.save(
+        WorkItem(
+            id = "id-$key", watchId = watchId, fingerprint = "fp:$key", sourceKind = kind, title = key, jiraKey = if (jira) key else null,
+            status = status, workflowId = if (workflow) "wf-$key" else null, pullRequestUrl = if (pr) "https://github.com/acme/app/pull/1" else null,
+            reopenCount = reopened, firstSeen = now, lastSeen = now, createdAt = now.minus(Duration.ofHours(1)), updatedAt = now,
+            history = listOf(StatusChange(IncidentStatus.DETECTED, now.minus(Duration.ofHours(1)))) +
+                listOfNotNull(StatusChange(IncidentStatus.FIXING, now).takeIf { workflow }),
+        ),
+    )
+
+    @Test
+    fun `the funnel follows the items detected in the period, says why each one stopped, and keeps those on their way apart`() {
+        watches.save(watch.copy(id = "w2", name = "Alerts", actions = WatchActions(mode = WatchMode.ALERT)))
+        tracked("N-1", IncidentStatus.NOT_CODE, jira = false)
+        tracked("M-1", IncidentStatus.MUTED, jira = false)
+        tracked("A-1", IncidentStatus.DETECTED, watchId = "w2", jira = false)
+        tracked("T-1", IncidentStatus.TICKETED)
+        tracked("I-1", IncidentStatus.NEEDS_INFO)
+        tracked("F-1", IncidentStatus.FAILED, workflow = true)
+        tracked("C-1", IncidentStatus.IN_REVIEW, workflow = true, pr = true)
+        tracked("R-1", IncidentStatus.RESOLVED, workflow = true, pr = true, reopened = 1)
+        tracked("X-1", IncidentStatus.FAILED, kind = SourceKind.FACTORY_RUNS)
+        fun run(key: String, item: String, outcome: RunOutcome, attempt: Int, cost: Double, merged: Boolean? = null) = records.insert(
+            RunRecord(
+                key = key, origin = RunOrigin.DURABLE, itemId = "id-$item", outcome = outcome, attempt = attempt, costUsd = cost,
+                merged = merged, runEndedAt = now, recordedAt = now,
+            ),
+        )
+        run("r-f", "F-1", RunOutcome.FAILED, 1, 1.0)
+        run("r-c", "C-1", RunOutcome.PULL_REQUEST, 1, 1.0, merged = false)
+        run("r-r1", "R-1", RunOutcome.FAILED, 1, 2.0)
+        run("r-r2", "R-1", RunOutcome.PULL_REQUEST, 2, 1.5, merged = true)
+        repeat(2) {
+            judgeLedger.record(
+                io.whozoss.durable.domain.JudgeCall(
+                    id = "j$it", sweepId = null, incidentFingerprint = null, command = "triage", version = "1", model = "m",
+                    tokensIn = 10, tokensOut = 5, usd = 0.05, ok = true, answer = null, at = now.minus(Duration.ofMinutes(5)),
+                ),
+            )
+        }
+
+        val p = activity().period(now.minus(Duration.ofDays(1)), now.plus(Duration.ofSeconds(1)))
+        val steps = p.funnel.associateBy { it.step }
+        assertEquals(listOf(8, 6, 5, 3, 2, 1), p.funnel.map { it.count }, "the Factory executions item is not a delivery")
+        assertEquals(listOf(FunnelLoss("Noise, infra or third party", 1), FunnelLoss("Muted", 1)), steps.getValue("kept").losses)
+        assertEquals(listOf(FunnelLoss("Alert-only watch", 1)), steps.getValue("ticketed").losses)
+        assertEquals(listOf(FunnelLoss("Ticket incomplete", 1)), steps.getValue("run").losses)
+        assertEquals(1, steps.getValue("run").inProgress, "a ticket waiting for its run is not lost")
+        assertEquals(listOf(FunnelLoss("Run failed", 1)), steps.getValue("pull-request").losses)
+        assertEquals(listOf(FunnelLoss("PR closed without merge", 1)), steps.getValue("merged").losses)
+
+        val q = assertNotNull(p.quality)
+        assertEquals(3, q.itemsWithRuns)
+        assertEquals(listOf(1, 1, 1), listOf(q.prFirstAttempt, q.prAfterRetry, q.failedOnly))
+        assertEquals(1, q.reopened)
+
+        val c = assertNotNull(p.costSplit)
+        assertEquals(5.5, c.factoryRunsUsd)
+        assertEquals(3.0, c.failedRunsUsd)
+        assertEquals(2, c.judgeCalls)
+        assertEquals(0.1, c.judgeUsd!!, 1e-9)
+        assertNull(c.supervisorUsd, "not measured by durable: said, never zero")
+        assertContains(activity().digest(now), "Funnel: 8 detected → 6 kept by triage → 5 ticket → 3 run started → 2 pull request → 1 merged")
     }
 }

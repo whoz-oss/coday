@@ -154,6 +154,38 @@ const RUNS_SHOWN = 100
         </div>
       </section>
 
+      @if (p.funnel?.length) {
+        <section class="card-blueprint stack" dsBlueprint aria-labelledby="funnel-title">
+          <div class="row">
+            <h2 id="funnel-title">Funnel</h2>
+            <span class="muted">items detected over the period, and where each one stopped</span>
+          </div>
+          <ol class="funnel">
+            @for (f of p.funnel; track f.step) {
+              <li>
+                <div class="row stage-head">
+                  <span>{{ f.label }}</span>
+                  <b class="figures">{{ f.count }}</b>
+                </div>
+                <div class="track" aria-hidden="true">
+                  <div class="fill" [style.width.%]="bar(f.count, funnelMax(p))"></div>
+                </div>
+                @if (f.losses.length || f.inProgress) {
+                  <div class="muted small">
+                    @for (l of f.losses; track l.reason) {
+                      <span class="loss">−{{ l.count }} {{ l.reason }}</span>
+                    }
+                    @if (f.inProgress) {
+                      <span class="loss">{{ f.inProgress }} on their way</span>
+                    }
+                  </div>
+                }
+              </li>
+            }
+          </ol>
+        </section>
+      }
+
       <div class="grid two">
         <section class="card-blueprint stack" dsBlueprint aria-labelledby="stages-title">
           <h2 id="stages-title">Where the time goes</h2>
@@ -208,6 +240,36 @@ const RUNS_SHOWN = 100
             <dt>PR to first review (median)</dt>
             <dd>{{ duration(p.prToFirstReviewMedianMs) }}</dd>
           </dl>
+          @if (p.quality; as q) {
+            <h2>Quality</h2>
+            <dl class="facts">
+              <dt title="Items durable launched a run for, with a run recorded over the period">
+                PR at the first attempt
+              </dt>
+              <dd>{{ ratio(q.prFirstAttempt, q.itemsWithRuns) }}</dd>
+              <dt>PR after a failed attempt</dt>
+              <dd>{{ ratio(q.prAfterRetry, q.itemsWithRuns) }}</dd>
+              <dt>Only failures so far</dt>
+              <dd>{{ ratio(q.failedOnly, q.itemsWithRuns) }}</dd>
+              <dt title="Items of the period that came back after being resolved">Came back after resolution</dt>
+              <dd>{{ q.reopened }}</dd>
+              <dt>Changes requested per merged PR (median)</dt>
+              <dd>{{ q.reviewRoundsMedian ?? dash }}</dd>
+            </dl>
+          }
+          @if (p.costSplit; as c) {
+            <h2>Cost</h2>
+            <dl class="facts">
+              <dt [title]="'Cost known for ' + c.factoryRunsKnown + ' of ' + p.runs + ' runs'">Factory runs</dt>
+              <dd>{{ usd(c.factoryRunsUsd, c.factoryRunsKnown, p.runs) }}</dd>
+              <dt>of which on failed runs</dt>
+              <dd>{{ usd(c.failedRunsUsd) }}</dd>
+              <dt>Judge</dt>
+              <dd>{{ usd(c.judgeUsd) }}{{ c.judgeCalls !== null ? ' · ' + c.judgeCalls + ' calls' : '' }}</dd>
+              <dt title="The supervisor agent runs in AgentOS: durable does not measure its cost">Supervisor</dt>
+              <dd>not measured</dd>
+            </dl>
+          }
         </section>
       </div>
     } @else if (!error()) {
@@ -402,6 +464,16 @@ const RUNS_SHOWN = 100
     .findings .material-icons {
       color: var(--color-accent-700, #416180);
     }
+    .funnel {
+      display: grid;
+      gap: 12px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .loss {
+      margin-right: 12px;
+    }
     .small {
       margin: 8px 0 0;
       font-size: 12px;
@@ -581,6 +653,11 @@ export class ActivityComponent {
       next: (text) => this.digest.set(text),
       error: (e) => this.digest.set(`Could not read the digest: ${errorMessage(e)}`),
     })
+  }
+
+  /** The bars of the funnel are against the items detected (its first step). */
+  protected funnelMax(p: ActivityPeriod): number {
+    return p.funnel?.[0]?.count ?? 0
   }
 
   protected findingIcon(f: Finding): string {

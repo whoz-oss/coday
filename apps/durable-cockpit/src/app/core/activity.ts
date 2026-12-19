@@ -38,6 +38,38 @@ export interface Bottlenecks {
   notEnoughData: string[]
 }
 
+export interface FunnelLoss {
+  reason: string
+  count: number
+}
+
+export interface FunnelStep {
+  step: string
+  label: string
+  count: number
+  losses: FunnelLoss[]
+  inProgress: number
+}
+
+export interface Quality {
+  itemsWithRuns: number
+  prFirstAttempt: number
+  prAfterRetry: number
+  failedOnly: number
+  reopened: number
+  reviewRoundsMedian: number | null
+}
+
+/** Supervisor cost is not measured by durable: always null. */
+export interface CostSplit {
+  factoryRunsUsd: number
+  factoryRunsKnown: number
+  judgeUsd: number | null
+  judgeCalls: number | null
+  supervisorUsd: number | null
+  failedRunsUsd: number
+}
+
 export interface ActivityPeriod {
   from: string
   to: string
@@ -63,6 +95,9 @@ export interface ActivityPeriod {
   prToMergeMedianMs: number | null
   endToEndMedianMs: number | null
   stages: StageStat[]
+  funnel?: FunnelStep[]
+  quality?: Quality | null
+  costSplit?: CostSplit | null
 }
 
 export interface WeekPoint {

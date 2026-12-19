@@ -69,6 +69,8 @@ class InMemoryJudgeLedger : JudgeLedger {
     }
     override fun findBySweep(sweepId: String): List<JudgeCall> = calls.filter { it.sweepId == sweepId }
     override fun countSince(since: Instant): Int = calls.count { it.at >= since }
+    override fun usageBetween(from: Instant, to: Instant): io.whozoss.durable.store.JudgeUsage =
+        calls.filter { it.at >= from && it.at < to }.let { io.whozoss.durable.store.JudgeUsage(it.size, it.sumOf { c -> c.usd }) }
 }
 
 /** Same write-once contract as the Neo4j store. */

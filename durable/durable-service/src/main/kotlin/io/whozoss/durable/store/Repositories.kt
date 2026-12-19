@@ -72,7 +72,12 @@ interface JudgeLedger {
     fun record(call: JudgeCall)
     fun findBySweep(sweepId: String): List<JudgeCall>
     fun countSince(since: Instant): Int
+
+    /** Calls and dollars of the judge between [from] (included) and [to] (excluded); null when the ledger cannot tell. */
+    fun usageBetween(from: Instant, to: Instant): JudgeUsage? = null
 }
+
+data class JudgeUsage(val calls: Int, val usd: Double)
 
 /** Per-phase checkpoint payloads, so a sweep resumes after the last completed phase. */
 interface CheckpointRepository {

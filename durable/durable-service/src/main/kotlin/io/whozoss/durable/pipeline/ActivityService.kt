@@ -1,6 +1,7 @@
 package io.whozoss.durable.pipeline
 
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.RunOutcome
 import io.whozoss.durable.domain.RunRecord
@@ -9,6 +10,7 @@ import io.whozoss.durable.domain.WatchMode
 import io.whozoss.durable.notify.Notifier
 import io.whozoss.durable.store.CheckpointRepository
 import io.whozoss.durable.store.IncidentRepository
+import io.whozoss.durable.store.JudgeLedger
 import io.whozoss.durable.store.RunRecordRepository
 import io.whozoss.durable.store.WatchRepository
 import org.springframework.stereotype.Service
@@ -53,6 +55,45 @@ data class ActivityPeriod(
     /** Detection (durable runs) to merge. */
     val endToEndMedianMs: Long? = null,
     val stages: List<StageStat> = emptyList(),
+    /** Where the items detected in the period went (§ 6.1). */
+    val funnel: List<FunnelStep> = emptyList(),
+    val quality: Quality? = null,
+    val costSplit: CostSplit? = null,
+)
+
+/**
+ * One step of the funnel, over the items durable detected in the period (monitoring-only sources excluded): how many reached it, and among
+ * those that reached the step before but not this one, why ([losses], for good) or that they are still on their way ([inProgress]).
+ */
+data class FunnelStep(val step: String, val label: String, val count: Int, val losses: List<FunnelLoss> = emptyList(), val inProgress: Int = 0)
+
+data class FunnelLoss(val reason: String, val count: Int)
+
+/**
+ * What comes back (§ 6.3). Per durable item with a recorded run in the period: a PR at the first attempt, a PR after a failed attempt, only
+ * failures so far. [reopened]: items of the period that came back after being resolved. [reviewRoundsMedian]: changes requested per merged PR.
+ */
+data class Quality(
+    val itemsWithRuns: Int,
+    val prFirstAttempt: Int,
+    val prAfterRetry: Int,
+    val failedOnly: Int,
+    val reopened: Int,
+    val reviewRoundsMedian: Int?,
+)
+
+/**
+ * Where the money went (§ 6.4): Factory runs (known for [factoryRunsKnown] runs), the judge (from its ledger; null when it cannot tell), and
+ * the supervisor, which durable does not measure (its agent runs in AgentOS): always null, said, never zero.
+ */
+data class CostSplit(
+    val factoryRunsUsd: Double,
+    val factoryRunsKnown: Int,
+    val judgeUsd: Double?,
+    val judgeCalls: Int?,
+    val supervisorUsd: Double? = null,
+    /** Spent on runs that failed: the cost of the failures. */
+    val failedRunsUsd: Double,
 )
 
 data class FailureGroup(val cause: String, val runs: Int, val costUsd: Double)
@@ -111,6 +152,7 @@ class ActivityService(
     private val notifier: Notifier,
     private val clock: Clock,
     private val checkpoints: CheckpointRepository,
+    private val judgeLedger: JudgeLedger,
 ) {
     private val props = properties.activity
 
@@ -147,6 +189,110 @@ class ActivityService(
             prToMergeMedianMs = median(mergedRuns(runs).mapNotNull { r -> between(r.prOpenedAt, r.prClosedAt) }),
             endToEndMedianMs = median(mergedRuns(runs).mapNotNull { r -> between(r.detectedAt, r.prClosedAt) }),
             stages = stages(runs),
+            funnel = funnel(from, to, runs),
+            quality = quality(from, to, runs),
+            costSplit = costSplit(from, to, runs),
+        )
+    }
+
+    /** The items detected in the period, by the date they were created; monitoring sources (Factory executions, GitHub Actions) are not a delivery. */
+    private fun cohort(from: Instant, to: Instant) = watches.findAll().flatMap { w ->
+        incidents.findByWatch(w.id).filter { it.createdAt >= from && it.createdAt < to && it.sourceKind !in MONITORING && it.status != IncidentStatus.BASELINE }
+            .map { w to it }
+    }
+
+    private fun funnel(from: Instant, to: Instant, runs: List<RunRecord>): List<FunnelStep> {
+        val items = cohort(from, to)
+        if (items.isEmpty()) return emptyList()
+        val mergedItems = runs.filter { it.merged == true }.mapNotNull { it.itemId }.toSet()
+        fun io.whozoss.durable.domain.WorkItem.reached(status: IncidentStatus) = this.status == status || history.any { it.status == status }
+        fun io.whozoss.durable.domain.WorkItem.noise() =
+            status == IncidentStatus.NOT_CODE || category in setOf(IncidentCategory.NOISE, IncidentCategory.INFRA, IncidentCategory.THIRD_PARTY)
+
+        val kept = items.filter { (_, i) -> !i.noise() && !(i.status == IncidentStatus.MUTED && i.jiraKey == null) }
+        val ticketed = kept.filter { (_, i) -> i.jiraKey != null }
+        val run = ticketed.filter { (_, i) -> i.workflowId != null || i.reached(IncidentStatus.FIXING) }
+        val pr = run.filter { (_, i) -> i.pullRequestUrl != null || i.reached(IncidentStatus.IN_REVIEW) }
+        val merged = pr.filter { (_, i) -> i.id in mergedItems }
+        fun losses(vararg pairs: Pair<String, Int>) = pairs.filter { it.second > 0 }.map { FunnelLoss(it.first, it.second) }
+
+        val notKept = items - kept.toSet()
+        val notTicketed = kept - ticketed.toSet()
+        val notRun = ticketed - run.toSet()
+        val noPr = run - pr.toSet()
+        val notMerged = pr - merged.toSet()
+        val closedUnmerged = runs.filter { it.merged == false }.mapNotNull { it.itemId }.toSet()
+        return listOf(
+            FunnelStep("detected", "Detected", items.size),
+            FunnelStep(
+                "kept", "Kept by triage", kept.size,
+                losses("Noise, infra or third party" to notKept.count { (_, i) -> i.noise() }, "Muted" to notKept.count { (_, i) -> !i.noise() }),
+            ),
+            FunnelStep(
+                "ticketed", "Ticket", ticketed.size,
+                losses(
+                    "Alert-only watch" to notTicketed.count { (w, _) -> w.actions.mode == WatchMode.ALERT },
+                    "Closed before a ticket" to notTicketed.count { (w, i) -> w.actions.mode != WatchMode.ALERT && !i.status.open },
+                ),
+                inProgress = notTicketed.count { (w, i) -> w.actions.mode != WatchMode.ALERT && i.status.open },
+            ),
+            FunnelStep(
+                "run", "Run started", run.size,
+                losses(
+                    "Ticket incomplete" to notRun.count { (_, i) -> i.status == IncidentStatus.NEEDS_INFO },
+                    "No automatic fix (watch not in FIX)" to notRun.count { (w, i) -> w.actions.mode != WatchMode.FIX && i.status != IncidentStatus.NEEDS_INFO },
+                    "Closed before a run" to notRun.count { (w, i) -> w.actions.mode == WatchMode.FIX && !i.status.open },
+                ),
+                inProgress = notRun.count { (w, i) -> w.actions.mode == WatchMode.FIX && i.status.open && i.status != IncidentStatus.NEEDS_INFO },
+            ),
+            FunnelStep(
+                "pull-request", "Pull request", pr.size,
+                losses(
+                    "Run failed" to noPr.count { (_, i) -> i.status == IncidentStatus.FAILED },
+                    "Closed without a PR" to noPr.count { (_, i) -> !i.status.open && i.status != IncidentStatus.FAILED },
+                ),
+                inProgress = noPr.count { (_, i) -> i.status.open },
+            ),
+            FunnelStep(
+                "merged", "Merged", merged.size,
+                losses("PR closed without merge" to notMerged.count { (_, i) -> i.id in closedUnmerged }),
+                inProgress = notMerged.count { (_, i) -> i.id !in closedUnmerged },
+            ),
+        )
+    }
+
+    private fun quality(from: Instant, to: Instant, runs: List<RunRecord>): Quality {
+        val byItem = runs.filter { it.itemId != null && it.origin == io.whozoss.durable.domain.RunOrigin.DURABLE }.groupBy { it.itemId!! }
+        var first = 0
+        var after = 0
+        var failedOnly = 0
+        byItem.values.forEach { item ->
+            val firstPr = item.filter { it.outcome == RunOutcome.PULL_REQUEST }.minByOrNull { it.attempt ?: 1 }
+            when {
+                firstPr == null -> if (item.any { it.outcome == RunOutcome.FAILED }) failedOnly++
+                (firstPr.attempt ?: 1) <= 1 && item.none { it.outcome == RunOutcome.FAILED && (it.attempt ?: 1) < (firstPr.attempt ?: 1) } -> first++
+                else -> after++
+            }
+        }
+        return Quality(
+            itemsWithRuns = byItem.size,
+            prFirstAttempt = first,
+            prAfterRetry = after,
+            failedOnly = failedOnly,
+            reopened = cohort(from, to).count { (_, i) -> i.reopenCount > 0 },
+            reviewRoundsMedian = median(mergedRuns(runs).mapNotNull { it.changesRequested?.toLong() })?.toInt(),
+        )
+    }
+
+    private fun costSplit(from: Instant, to: Instant, runs: List<RunRecord>): CostSplit {
+        val priced = runs.filter { it.costUsd != null }
+        val judge = runCatching { judgeLedger.usageBetween(from, to) }.getOrNull()
+        return CostSplit(
+            factoryRunsUsd = priced.sumOf { it.costUsd!! },
+            factoryRunsKnown = priced.size,
+            judgeUsd = judge?.usd,
+            judgeCalls = judge?.calls,
+            failedRunsUsd = priced.filter { it.outcome == RunOutcome.FAILED }.sumOf { it.costUsd!! },
         )
     }
 
@@ -302,6 +448,7 @@ class ActivityService(
             append(" · ${week.runs} Factory runs (${trend(week.runs, before.runs)})")
             append(" · ${week.pullRequests} PRs opened (${trend(week.pullRequests, before.pullRequests)})")
             appendLine(" · ${week.ticketsCreated} tickets created")
+            if (week.funnel.isNotEmpty()) appendLine("Funnel: " + week.funnel.joinToString(" → ") { "${it.count} ${it.label.lowercase()}" })
             val outcomes = week.byOutcome.entries.joinToString(", ") { (o, n) -> "$n ${o.name.lowercase().replace('_', ' ')}" }
             if (outcomes.isNotEmpty()) appendLine("Outcomes: $outcomes")
             if (week.pullRequestsMerged + week.pullRequestsAbandoned + week.pullRequestsOpen > 0) {
@@ -399,6 +546,8 @@ class ActivityService(
     companion object {
         private const val MAX_RECORDS = 5000
         private const val END_TO_END = "end-to-end"
+        /** Sources that watch something else's runs: their items are not deliveries and stay out of the funnel. */
+        private val MONITORING = setOf(SourceKind.FACTORY_RUNS, SourceKind.GITHUB_ACTIONS)
         private const val WIP_DAYS = 90L
         private val WINDOW: Duration = Duration.ofDays(28)
         private const val MIN_RUNS = 5

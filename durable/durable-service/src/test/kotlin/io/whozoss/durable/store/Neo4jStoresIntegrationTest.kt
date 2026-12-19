@@ -178,6 +178,10 @@ class Neo4jStoresIntegrationTest {
         ledger.record(JudgeCall("c1", "s1", "fp", "criticality", "1", "m", 100, 20, 0.001, true, "{}", at = now))
         assertEquals(1, ledger.findBySweep("s1").size)
         assertEquals(1, ledger.countSince(now.minusSeconds(1)))
+        ledger.record(JudgeCall("c2", "s1", "fp", "criticality", "1", "m", 100, 20, 0.002, true, "{}", at = now.minusSeconds(3600)))
+        val usage = ledger.usageBetween(now.minusSeconds(60), now.plusSeconds(60))
+        assertEquals(1, usage.calls, "an older call is outside the period")
+        assertEquals(0.001, usage.usd, 1e-12)
 
         val checkpoints = Neo4jCheckpointRepository(client)
         checkpoints.save("s1", "GATHER", "[1]")

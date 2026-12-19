@@ -308,6 +308,15 @@ class Neo4jJudgeLedger(
         client.query("MATCH (c:DurableJudgeCall) WHERE c.at >= ${'$'}since RETURN count(c) AS n")
             .bind(since.toString()).to("since")
             .fetchAs(Long::class.java).one().orElse(0L).toInt()
+
+    override fun usageBetween(from: Instant, to: Instant): JudgeUsage {
+        // `at` is an ISO instant: compared again on the parsed value, the string bound only narrows the read.
+        val calls = client.query("MATCH (c:DurableJudgeCall) WHERE c.at >= ${'$'}from AND c.at <= ${'$'}to RETURN c.doc AS doc")
+            .bindAll(mapOf("from" to from.toString(), "to" to to.toString()))
+            .fetchAs(String::class.java).all().map { mapper.readValue<JudgeCall>(it) }
+            .filter { it.at >= from && it.at < to }
+        return JudgeUsage(calls.size, calls.sumOf { it.usd })
+    }
 }
 
 @Repository

@@ -1,7 +1,8 @@
 # coday-durable : suivi de l'activité et goulots d'étranglement
 
 Statut : **lots 1 à 4 codés** (fiches de run, suivi des PR dans GitHub, routes `/api/durable/activity/*`, page « Activity » du
-cockpit, accès en lecture seule, vue goulots, encours, envoi hebdomadaire). Le récapitulatif n'est envoyé qu'une fois un canal
+cockpit, accès en lecture seule, vue goulots, encours, envoi hebdomadaire), plus l'entonnoir (§ 6.1), la qualité (§ 6.3) et la
+répartition du coût (§ 6.4). Le récapitulatif n'est envoyé qu'une fois un canal
 Slack configuré. Décisions en § 11.
 
 ## 1. Objectif
@@ -156,6 +157,19 @@ direction.
 - Nombre de questions posées par les agents et le superviseur, par étape et par type.
 - Temps d'attente cumulé par étape.
 - Ce chiffre montre **où la chaîne dépend des humains**, pas qui répond lentement.
+
+### 6.6 Ce qui est codé pour 6.1, 6.3 et 6.4
+
+- **Entonnoir** : les items **détectés pendant la période** (date de création), sources de surveillance exclues (exécutions
+  Factory, GitHub Actions : ce ne sont pas des livraisons), baseline exclue. Étapes : détecté → gardé par le tri → ticket →
+  run lancé → PR → mergée. Pour chaque étape, les pertes avec leur raison (bruit / infra / tiers, mis en sourdine, watch en
+  alerte seule, ticket incomplet, watch pas en FIX, run échoué, PR fermée sans merge...) et, à part, ceux **encore en
+  route** : un ticket qui attend son run n'est pas perdu. Pas encore de filtres par source / watch dans la page.
+- **Qualité** : par item lancé par durable ayant un run sur la période, PR du premier coup / après une relance / échecs
+  seulement ; items revenus après résolution ; demandes de changement par PR mergée (médiane). « Mergée sans retouche
+  humaine » était déjà là (lot 2).
+- **Coût** : runs Factory (dont runs échoués), juge (lu dans son registre d'appels). Le **superviseur n'est pas mesuré**
+  par durable (son agent tourne dans AgentOS) : affiché « not measured », jamais zéro.
 
 ## 7. La vue « goulots »
 
