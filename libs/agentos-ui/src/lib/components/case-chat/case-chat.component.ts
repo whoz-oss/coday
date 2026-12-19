@@ -2152,6 +2152,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
               this.messageHtmlCache.set(event.id, this.renderMarkdown(text))
             }
             if (msg.actor.role === 'AGENT') {
+              // The agent's words now are an event of the conversation (the text before its tool calls is stored as a
+              // message of its own, as is the answer): the streaming bubble that showed them gives way to it.
+              this.streamingText.set('')
               this.caseState.notifyAgentMessageEvent(msg)
             } else {
               this.refreshFilesCarriedBy(msg)
