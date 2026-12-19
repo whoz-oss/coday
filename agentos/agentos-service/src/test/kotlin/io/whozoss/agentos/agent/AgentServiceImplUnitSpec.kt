@@ -210,8 +210,7 @@ class AgentServiceImplUnitSpec : StringSpec() {
         AgentServiceImpl(
             chatClientProvider = chatClientProvider,
             toolResolverService = toolResolverService,
-            aiModelService = aiModelService,
-            aiProviderService = aiProviderService,
+            agentModelResolver = agentModelResolver,
             namespaceService = namespaceService,
             integrationConfigService = integrationConfigService,
             userService = userService,
