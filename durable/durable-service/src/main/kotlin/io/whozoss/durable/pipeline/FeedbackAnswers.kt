@@ -32,7 +32,8 @@ object FeedbackAnswers {
     private val MENTIONS = Regex("<[!@#][^>]*>|@(?:channel|here|everyone)\\b", RegexOption.IGNORE_CASE)
     const val REPLY_MAX = 1500
 
-    fun parse(text: String, task: FeedbackTask): Parsed {
+    /** [allowQuestion]: NEEDS_INFO (one question to the author, in `reply`) is allowed: only in round 1, when the watch asks authors. */
+    fun parse(text: String, task: FeedbackTask, allowQuestion: Boolean = false): Parsed {
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
         if (start < 0 || end <= start) return Parsed.Invalid("the answer holds no JSON object")
@@ -43,8 +44,9 @@ object FeedbackAnswers {
         }
         if (!node.isObject) return Parsed.Invalid("the answer is not a JSON object")
         val declared = node.path("outcome").asText("").trim().uppercase().replace('-', '_').replace(' ', '_')
-        val outcome = FeedbackOutcome.entries.firstOrNull { it.name == declared }?.takeIf { it in ALLOWED.getValue(task) }
-            ?: return Parsed.Invalid("outcome '${declared.take(40)}' is not one of ${ALLOWED.getValue(task).joinToString()}")
+        val allowed = ALLOWED.getValue(task) + if (allowQuestion) setOf(FeedbackOutcome.NEEDS_INFO) else emptySet()
+        val outcome = FeedbackOutcome.entries.firstOrNull { it.name == declared }?.takeIf { it in allowed }
+            ?: return Parsed.Invalid("outcome '${declared.take(40)}' is not one of ${allowed.joinToString()}")
         val ticket = node.path("ticket").textValue()?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
         val needsTicket = outcome == FeedbackOutcome.EXISTING || outcome == FeedbackOutcome.CREATED
         if (needsTicket && (ticket == null || !TICKET.matches(ticket))) return Parsed.Invalid("outcome $outcome without a valid Jira key")

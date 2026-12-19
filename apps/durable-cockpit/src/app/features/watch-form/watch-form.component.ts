@@ -347,6 +347,22 @@ const AGENTS_DEBOUNCE_MS = 300
                   <input class="input" type="number" min="0" max="500" formControlName="feedbackMaxPerDay" />
                 </label>
               </div>
+              <div class="cols">
+                <label class="check">
+                  <input type="checkbox" formControlName="feedbackAskAuthor" />
+                  May ask the author one question in the thread
+                  <small
+                    >When the architect or the bug-analysis run cannot conclude without them; asked once, then it
+                    concludes.</small
+                  >
+                </label>
+                @if (form.value.feedbackAskAuthor) {
+                  <label class="field">
+                    Hours the author has to answer
+                    <input class="input" type="number" min="1" max="336" formControlName="feedbackInfoWaitHours" />
+                  </label>
+                }
+              </div>
             }
             <div class="cols">
               <label class="field">
@@ -1008,6 +1024,8 @@ export class WatchFormComponent implements OnInit {
     feedbackMaxPerDay: [20],
     feedbackTriagers: [''],
     feedbackHoldMinutes: [30],
+    feedbackAskAuthor: [true],
+    feedbackInfoWaitHours: [48],
   })
 
   /** The form values as a signal, for what the template derives from them (the OnPush view does not follow the form by itself). */
@@ -1524,6 +1542,8 @@ export class WatchFormComponent implements OnInit {
         feedbackMaxPerDay: routing?.maxPerDay ?? 20,
         feedbackTriagers: (routing?.triagers ?? []).join(', '),
         feedbackHoldMinutes: routing?.holdMinutes ?? 30,
+        feedbackAskAuthor: routing?.askAuthor ?? true,
+        feedbackInfoWaitHours: routing?.infoWaitHours ?? 48,
       })
     }
     if (kind === KIND_FACTORY_RUNS) {
@@ -1618,6 +1638,8 @@ export class WatchFormComponent implements OnInit {
                   .map((t) => t.trim())
                   .filter((t) => t.length > 0),
                 holdMinutes: Number(v.feedbackHoldMinutes),
+                askAuthor: Boolean(v.feedbackAskAuthor),
+                infoWaitHours: Number(v.feedbackInfoWaitHours),
               }
             : undefined,
       },

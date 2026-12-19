@@ -262,7 +262,15 @@ export function itemFeedback(item: Incident): FeedbackTriage | undefined {
 /** Where the routing of a feedback message stands (`attributes.feedbackRouting`), as the service stored it. */
 export interface FeedbackRoutingView {
   task: 'EVOLUTION' | 'QUESTION' | 'BUG'
-  phase: 'QUEUED' | 'ASKED' | 'ANSWERED' | 'REPLIED' | 'SIMULATED' | 'WAITING_FACTORY' | 'UNAVAILABLE'
+  phase:
+    | 'QUEUED'
+    | 'ASKED'
+    | 'ANSWERED'
+    | 'REPLIED'
+    | 'SIMULATED'
+    | 'WAITING_FACTORY'
+    | 'WAITING_AUTHOR'
+    | 'UNAVAILABLE'
   agent?: string
   outcome?: string
   ticket?: string
@@ -272,11 +280,25 @@ export interface FeedbackRoutingView {
   /** The Factory run a bug report started, and its last known status. */
   workflowId?: string
   workflowStatus?: string
+  /** The one question asked to the author in the thread, and what came back. */
+  question?: string
+  questionUncertain: boolean
+  authorAnswer?: string
+  authorSilent: boolean
   unavailableReason?: string
   lastError?: string
 }
 
-const ROUTE_PHASES = ['QUEUED', 'ASKED', 'ANSWERED', 'REPLIED', 'SIMULATED', 'WAITING_FACTORY', 'UNAVAILABLE'] as const
+const ROUTE_PHASES = [
+  'QUEUED',
+  'ASKED',
+  'ANSWERED',
+  'REPLIED',
+  'SIMULATED',
+  'WAITING_FACTORY',
+  'WAITING_AUTHOR',
+  'UNAVAILABLE',
+] as const
 const ROUTE_TASKS = ['EVOLUTION', 'QUESTION', 'BUG'] as const
 
 const ROUTE_PHASE_LABELS: Record<FeedbackRoutingView['phase'], string> = {
@@ -286,6 +308,7 @@ const ROUTE_PHASE_LABELS: Record<FeedbackRoutingView['phase'], string> = {
   REPLIED: 'Author answered in the thread',
   SIMULATED: 'Simulated: nothing was sent',
   WAITING_FACTORY: 'With the Factory bug-analysis run',
+  WAITING_AUTHOR: "Waiting for the author's answer",
   UNAVAILABLE: 'Not routed',
 }
 
@@ -308,6 +331,10 @@ export function itemFeedbackRouting(item: Incident): FeedbackRoutingView | undef
     preview: text(r['preview']),
     workflowId: text(r['workflowId']),
     workflowStatus: text(r['workflowStatus']),
+    question: text(r['question']),
+    questionUncertain: r['questionUncertain'] === true,
+    authorAnswer: text(r['authorAnswer']),
+    authorSilent: r['authorSilent'] === true,
     unavailableReason: text(r['unavailableReason']),
     lastError: text(r['lastError']),
   }

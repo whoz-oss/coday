@@ -1,7 +1,7 @@
 # coday-durable : retours utilisateurs depuis un channel Slack
 
-Statut : **lots 1 à 3 et 4a codés (lecture, tri, évolutions et questions vers l'architecte, bugs vers le run Factory
-`bug-analysis`, réponse dans le fil, corrections des triagers par réaction, § 14) ; le workflow `bug-analysis` reste
+Statut : **lots 1 à 4 codés (lecture, tri, évolutions et questions vers l'architecte, bugs vers le run Factory
+`bug-analysis`, réponse dans le fil, corrections des triagers par réaction, une question à l'auteur, § 14) ; le workflow `bug-analysis` reste
 à créer côté Factory.** Décisions en § 12.
 
 Ce qui est codé (`SlackChannelAdapter`, `SlackReader`, `FeedbackTriagePolicy`, commande jev `feedback`) :
@@ -185,7 +185,8 @@ un retour à classer). Même bloc délimité que pour le superviseur (`<<<DURABL
 ## 6. Doublons et informations manquantes
 
 > Écrit avant les décisions du 2026-12-19 : les doublons sont désormais cherchés par l'architecte ou le run `bug-analysis`
-> (§ 7), pas par durable. Les informations manquantes restent à faire (lot 4b).
+> (§ 7), pas par durable. Les informations manquantes sont codées autrement (lot 4b, § 7.3) : c'est l'architecte ou le
+> run qui décide qu'il lui manque quelque chose, pas le juge. Le texte ci-dessous est gardé pour l'historique.
 
 **Doublon.** Avant de créer, recherche Jira dans `jiraProject`, tickets non fermés, sur les `keywords` du juge
 (`JIRA__searchIssues`, JQL `text ~`), au plus N résultats. Le juge compare le retour à ces candidats et répond
@@ -244,6 +245,9 @@ Contrat accepté le 2026-12-19. Le workflow s'appelle **`bug-analysis`** (régla
   `durable-feedback-<sha256(watch|message)>` : un démarrage refusé ou incertain est retenté avec la même clé, la Factory
   ne crée pas de second run ; au plus quelques tentatives.
 - **Travail** : analyser ; chercher un bug existant ; créer un ticket Bug si besoin ; ou conclure « pas un bug ».
+- **Une question** (§ 7.3) : le run peut finir par `{"outcome":"NEEDS_INFO","reply":"<question>"}` sans rien créer ;
+  durable pose la question puis lance un second run, dont la description contient la question et la réponse (ou
+  l'absence de réponse), et qui doit conclure.
 - **Résultat** : quand le run est `completed`, durable lit les tentatives du run (`…/attempts`, champ `caseId`), de la
   plus récente à la plus ancienne, et dans chaque case AgentOS le dernier message d'agent qui contient un JSON de la
   même forme que l'architecte (`EXISTING|CREATED|NOT_A_REQUEST`, `ticket`, `reply`), vérifié par `FeedbackAnswers`.
@@ -251,6 +255,27 @@ Contrat accepté le 2026-12-19. Le workflow s'appelle **`bug-analysis`** (régla
 - **Échecs** : run `failed`/`cancelled`, pas de verdict lisible, ou pas fini après 24 h : l'item passe « Not routed »
   et l'équipe est prévenue une fois ; durable n'annule jamais le run.
 - L'app coday-durable doit pouvoir lire les cases du run (namespace Factory).
+
+### 7.3 Une question à l'auteur (lot 4b, codé)
+
+Réglage `askAuthor` (oui par défaut) et `infoWaitHours` (48 h par défaut).
+
+- L'architecte, ou le run `bug-analysis`, peut répondre `{"outcome":"NEEDS_INFO","reply":"<une question>"}` quand il ne
+  peut pas conclure sans quelque chose que seul l'auteur sait (étapes, environnement, résultat attendu). Il ne crée
+  rien dans ce cas. **Une seule fois par message.**
+- La question part dans le fil, avec la même règle « au plus une fois » que les réponses (§ 9). L'item passe
+  « en attente de l'auteur ».
+- À chaque balayage, durable lit le fil (`conversations.replies`) : seules comptent les réponses de l'auteur du
+  message, postées après la question (masquées, 2 000 caractères au plus). Une lecture qui échoue attend le balayage
+  suivant.
+- Tour 2, après la réponse de l'auteur, ou après `infoWaitHours` sans réponse :
+  - évolution ou question : un second message dans **le même case** de l'architecte (marqueur
+    `[durable-feedback:<case>:2]`), avec la réponse de l'auteur en bloc non fiable ;
+  - bug : un **second run** `bug-analysis` (clé d'idempotence `…-2`), dont la description contient la question et la
+    réponse.
+  Dans les deux cas, `NEEDS_INFO` n'est plus accepté : un second `NEEDS_INFO` fait passer l'item « Not routed », et
+  l'auteur n'a jamais deux questions.
+- Le verdict final suit ensuite le chemin habituel (réponse dans le fil, TICKETED ou RESOLVED).
 
 ## 8. Correction humaine et apprentissage (lot 4a, codé : `FeedbackCorrectionService`)
 
@@ -299,7 +324,8 @@ jamais refait, l'item le dit (« à vérifier dans le fil »). Pas de réaction 
 ## 10. Slack et AgentOS
 
 **Spec `slack-chat.yaml`** : `conversations.history` (lot 1) et `thread_ts` sur `chat.postMessage` (lot 3a) sont
-ajoutés. Plus tard : `conversations.replies` (lire les fils), `reactions.add`. Les réactions des triagers (lot 4a) viennent avec
+ajoutés. `conversations.replies` (lot 4b) lit le fil d'un message pour la réponse de l'auteur (mêmes scopes que l'historique).
+Plus tard : `reactions.add`. Les réactions des triagers (lot 4a) viennent avec
 `conversations.history` ; si elles n'apparaissent pas, ajouter `reactions:read`.
 
 **Droits de l'app Slack** (bot) : `channels:history` (et `groups:history` si le channel est privé),
@@ -336,8 +362,10 @@ Prises le 2026-12-19 :
 7. **Corrections** (lot 4a) : réactions des triagers sur le message, lues dans tous les modes ; en ON, attente de
    30 minutes par défaut avant transmission ; après transmission, rien n'est défait, l'équipe est prévenue.
 
-Encore ouvertes : réaction posée par durable sur le message (accusé de lecture) ; lecture des réponses de l'auteur
-dans le fil et question pour les informations manquantes (lot 4b).
+8. **Infos manquantes** (lot 4b) : c'est l'architecte ou le run qui pose la question (`NEEDS_INFO`), une seule fois ;
+   48 h pour répondre par défaut ; ensuite il conclut avec ce qu'il a.
+
+Encore ouvertes : réaction posée par durable sur le message (accusé de lecture) ; souvenirs coday-memory partagés.
 
 ## 13. Ce que fait le superviseur des retours : les instructions de la watch
 
@@ -359,8 +387,8 @@ pas les modifier lui-même (aucun outil de pilotage ne les écrit).
 3. **Orientation et réponses** : 3a (codé) évolutions et questions vers l'architecte, réponse unique dans le fil,
    modes OFF/SIMULATE/ON, plafond par jour ; 3b (codé) bugs vers le run Factory `bug-analysis` (§ 7.2), qui sert dès que le workflow existe.
 4. **Questions et corrections** : 4a (codé) corrections des `triagers` par réaction, attente avant transmission,
-   précédents donnés au juge ; 4b informations manquantes (question à l'auteur dans le fil, lecture de sa réponse) ;
-   souvenirs du superviseur.
+   précédents donnés au juge ; 4b (codé) une question à l'auteur dans le fil (§ 7.3). Pas encore : souvenirs du
+   superviseur.
 
 Chaque lot est utilisable seul ; les lots 1 et 2 n'écrivent rien nulle part, donc peuvent tourner tout de suite sur
 le vrai channel.

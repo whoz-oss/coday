@@ -92,6 +92,9 @@ enum class FeedbackRoutingMode { OFF, SIMULATE, ON }
  * [triagers]: the Slack user ids whose reactions correct the triage ([FeedbackCorrection]), in every mode, OFF included (that is how the
  * triage is measured before anything is sent). [holdMinutes]: under ON, how long after its posting a message waits before it is handed
  * over, so that a triager can correct it first; only while [triagers] is not empty (nobody to wait for otherwise).
+ *
+ * [askAuthor]: the architect or the bug-analysis run may ask the author ONE question in the thread when it cannot conclude without them
+ * (outcome NEEDS_INFO); durable reads the thread, and after the author's answer, or [infoWaitHours] without one, asks for the conclusion.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class FeedbackRouting(
@@ -103,8 +106,11 @@ data class FeedbackRouting(
     val maxPerDay: Int = 20,
     val triagers: List<String> = emptyList(),
     val holdMinutes: Int = DEFAULT_HOLD_MINUTES,
+    val askAuthor: Boolean = true,
+    val infoWaitHours: Int = DEFAULT_INFO_WAIT_HOURS,
 ) {
     companion object {
+        const val DEFAULT_INFO_WAIT_HOURS = 48
         const val DEFAULT_BUG_WORKFLOW = "bug-analysis"
         const val DEFAULT_HOLD_MINUTES = 30
     }
@@ -162,7 +168,8 @@ enum class FeedbackTask {
 /**
  * Where the routing of a message stands. QUEUED: nothing sent. ASKED: the question is (or may be) in the architect's case. ANSWERED: its
  * checked answer is stored, the reply is not sent yet. REPLIED: the author got it in the thread. SIMULATED: shown only (mode SIMULATE).
- * WAITING_FACTORY: a bug, with the Factory bug-analysis run (being started while [FeedbackRoutingState.workflowId] is null). UNAVAILABLE:
+ * WAITING_FACTORY: a bug, with the Factory bug-analysis run (being started while [FeedbackRoutingState.workflowId] is null). WAITING_AUTHOR:
+ * the one question to the author is in the thread, durable reads the thread for the answer. UNAVAILABLE:
  * given up, with the reason; nothing more is sent.
  */
 enum class FeedbackRoutePhase(val final: Boolean) {
@@ -172,11 +179,15 @@ enum class FeedbackRoutePhase(val final: Boolean) {
     REPLIED(true),
     SIMULATED(true),
     WAITING_FACTORY(false),
+    WAITING_AUTHOR(false),
     UNAVAILABLE(true),
 }
 
-/** What the architect concluded. EXISTING / CREATED carry a ticket key; the others only a reply. */
-enum class FeedbackOutcome { EXISTING, CREATED, NOT_A_REQUEST, ANSWERED, CANNOT_ANSWER }
+/**
+ * What the architect (or the bug-analysis run) concluded. EXISTING / CREATED carry a ticket key; the others only a reply. NEEDS_INFO: the
+ * reply is ONE question to the author, allowed once per message ([FeedbackRouting.askAuthor]); the answer comes back in round 2.
+ */
+enum class FeedbackOutcome { EXISTING, CREATED, NOT_A_REQUEST, ANSWERED, CANNOT_ANSWER, NEEDS_INFO }
 
 /**
  * The routing of one feedback item, stored in its `attributes` under [KEY]. Written by code only; every text in it is scrubbed and bounded.
@@ -210,6 +221,20 @@ data class FeedbackRoutingState(
     /** The team was told in the watch's Slack channel that this message could not be routed (once). */
     val teamTold: Boolean = false,
     val lastError: String? = null,
+    /**
+     * The one question to the author (lot 4b): [round] 1 = the first hand-over, 2 = after the author answered (or stayed silent). The
+     * question went in the thread at [questionAt] ([questionTs], or [questionUncertain] when Slack gave no clear answer: it is never sent
+     * again). [authorAnswer]: what the author replied, scrubbed; [authorSilent]: no answer within the wait. [followUpAt]: when round 2 started
+     * (the architect asked again in the same case, or a second Factory run), the start of its timeout.
+     */
+    val round: Int = 1,
+    val question: String? = null,
+    val questionAt: String? = null,
+    val questionTs: String? = null,
+    val questionUncertain: Boolean = false,
+    val authorAnswer: String? = null,
+    val authorSilent: Boolean = false,
+    val followUpAt: String? = null,
 ) {
     fun toAttributes(attributes: Map<String, Any?>): Map<String, Any?> =
         attributes + (KEY to MAPPER.convertValue(this, object : TypeReference<Map<String, Any?>>() {}))

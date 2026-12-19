@@ -378,6 +378,25 @@ describe('feedback routing', () => {
     ).toBeUndefined()
   })
 
+  it('reads the question asked to the author and their answer', () => {
+    const r = itemFeedbackRouting(
+      item({
+        attributes: {
+          feedbackRouting: {
+            task: 'EVOLUTION',
+            phase: 'WAITING_AUTHOR',
+            question: 'Which columns?',
+            authorSilent: false,
+          },
+        },
+      })
+    )!
+    expect(r.question).toBe('Which columns?')
+    expect(r.authorAnswer).toBeUndefined()
+    expect(r.authorSilent).toBe(false)
+    expect(routePhaseLabel(r.phase)).toBe("Waiting for the author's answer")
+  })
+
   it('reads the Factory run a bug report started', () => {
     const bug = item({
       attributes: {

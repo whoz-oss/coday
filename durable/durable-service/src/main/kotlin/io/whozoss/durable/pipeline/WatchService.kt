@@ -455,6 +455,7 @@ class WatchService(
                 "actions.feedbackRouting.triagers are Slack user ids (U0123ABCD: profile, ⋮, Copy member ID), got: " +
                     routing.triagers.first { !SLACK_USER.matches(slackUserId(it)) }.take(40)
             routing.holdMinutes !in 0..MAX_HOLD_MINUTES -> "actions.feedbackRouting.holdMinutes must be between 0 and $MAX_HOLD_MINUTES"
+            routing.infoWaitHours !in 1..MAX_INFO_WAIT_HOURS -> "actions.feedbackRouting.infoWaitHours must be between 1 and $MAX_INFO_WAIT_HOURS"
             else -> null
         }
 
@@ -464,6 +465,7 @@ class WatchService(
         private val SLACK_USER = Regex("^[UW][A-Z0-9]{2,20}$")
         const val MAX_TRIAGERS = 30
         const val MAX_HOLD_MINUTES = 1440
+        const val MAX_INFO_WAIT_HOURS = 336
 
         const val MAX_FEEDBACK_PER_DAY = 500
 

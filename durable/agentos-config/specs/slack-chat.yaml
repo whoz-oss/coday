@@ -2,6 +2,8 @@
 # Tool names (integration `SLACK`): `SLACK__postMessage` (write, needs `allowMutations: true`) and `SLACK__conversationsHistory` (read:
 # the feedback channel source, needs the bot scope `channels:history`, or `groups:history` for a private channel, and the bot in the channel).
 # The answers to a feedback message are `postMessage` with `thread_ts` (scope `chat:write`, the bot in the channel).
+# `SLACK__conversationsReplies` (read, same scopes as the history) reads the thread of a feedback message: the author's answer to the one
+# question durable may ask them.
 openapi: 3.0.3
 info:
   title: Slack Web API (chat.postMessage and conversations.history subset)
@@ -28,6 +30,24 @@ paths:
       responses:
         "200":
           description: "{ ok, messages: [{ type, subtype?, user?, bot_id?, text, ts, thread_ts?, reply_count?, latest_reply?, edited?, files? }], has_more, response_metadata: { next_cursor }, error? }"
+          content:
+            application/json:
+              schema:
+                type: object
+  /conversations.replies:
+    get:
+      operationId: conversationsReplies
+      summary: Read the thread of a message, oldest first, the message itself included (read only)
+      parameters:
+        - { name: channel, in: query, required: true, schema: { type: string }, description: "Channel id (C0123ABCD)." }
+        - { name: ts, in: query, required: true, schema: { type: string }, description: "ts of the thread's root message." }
+        - { name: oldest, in: query, schema: { type: string }, description: "Only messages after this ts." }
+        - { name: inclusive, in: query, schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+        - { name: cursor, in: query, schema: { type: string }, description: "response_metadata.next_cursor of the previous page." }
+      responses:
+        "200":
+          description: "{ ok, messages: [{ type, subtype?, user?, bot_id?, text, ts, thread_ts }], has_more, response_metadata: { next_cursor }, error? }"
           content:
             application/json:
               schema:

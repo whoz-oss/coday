@@ -212,6 +212,10 @@ export interface FeedbackRouting {
   triagers?: string[]
   /** Under ON, minutes a message waits for the triagers before it is handed over. */
   holdMinutes?: number
+  /** The architect or the bug-analysis run may ask the author one question in the thread. */
+  askAuthor?: boolean
+  /** Hours the author has to answer that question. */
+  infoWaitHours?: number
 }
 
 /** Upper bound of WatchActions.supervisorInstructions (same as the service). */

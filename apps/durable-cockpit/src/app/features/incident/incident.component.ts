@@ -289,6 +289,23 @@ import {
                     }
                   </dd>
                 }
+                @if (r.question) {
+                  <dt>Asked the author</dt>
+                  <dd style="white-space: pre-line">
+                    {{ r.question }}
+                    @if (r.questionUncertain) {
+                      <span class="bad"> (Slack gave no clear answer: check the thread; it is not sent again)</span>
+                    }
+                  </dd>
+                  <dt>Author</dt>
+                  @if (r.authorAnswer) {
+                    <dd style="white-space: pre-line">{{ r.authorAnswer }}</dd>
+                  } @else if (r.authorSilent) {
+                    <dd class="muted">No answer in time: concluded without it</dd>
+                  } @else {
+                    <dd class="muted">No answer yet</dd>
+                  }
+                }
                 @if (r.outcome) {
                   <dt>Outcome</dt>
                   <dd>
