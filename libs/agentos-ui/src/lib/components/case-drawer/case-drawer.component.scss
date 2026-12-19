@@ -25,14 +25,36 @@
   // Sub-group label (Favorites, Today, Yesterday...): the quietest text of the list, under the level-2 titles of the
   // section (Projects, Recent, 11px). It tells groups apart and must not compete with the case titles. It was
   // --color-neutral-700, which is nearly as bright as the text in the dark skins.
+  // A rule runs from the left edge to the right edge of the row column, broken by the text: a short stub before it, the
+  // rest of the width after it. The text stays on the column of the markers (8 + 6 + 8 = 22px).
   &__group-label {
-    padding: 12px 22px 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 8px 4px;
     font-size: 10px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
+    white-space: nowrap;
     color: var(--color-text-tertiary, var(--color-neutral-500));
     font-family: var(--font-heading);
     font-weight: 600;
+
+    &::before,
+    &::after {
+      content: '';
+      height: 1px;
+      background: var(--color-divider);
+    }
+
+    &::before {
+      flex: none;
+      width: 6px;
+    }
+
+    &::after {
+      flex: 1;
+    }
   }
 
   &__empty {
@@ -283,7 +305,8 @@
     border: 1px solid transparent;
     background: transparent;
     cursor: pointer;
-    border-radius: var(--radius-md, 0);
+    // Square, in every state (hover, selected, hot): a flat list. The 1px border stays, transparent, so that no title moves.
+    border-radius: 0;
     transition:
       background 100ms,
       border-color 100ms,
@@ -294,9 +317,9 @@
       background: color-mix(in srgb, var(--color-text) 6%, transparent);
     }
 
+    // The selected case: a fill only, no border and no corners.
     &--active {
       background: var(--color-accent-100);
-      border-color: var(--color-accent-200);
       color: var(--color-accent-900);
 
       &:hover {
@@ -308,20 +331,23 @@
       }
     }
 
-    // Hot rows. `live`: the case runs (or waits to), or a case below it does: a solid accent bar on the left and a light
-    // tint. `recent`: it has just finished, a quieter dashed bar and no tint, which goes out by itself after the window.
-    // The bar is drawn inside the row (an inset shadow), so the geometry of the row and of its title does not move. The
-    // active row keeps its own fill, the bar stays on it.
-    &--live {
-      box-shadow: inset 3px 0 0 var(--color-accent);
+    // Hot rows: a tint, nothing on the edge. `live`: the case runs (or waits to), or a case below it does. `recent`: it has
+    // just finished, a lighter tint, which goes out by itself after the window. What the agent is doing is read on the
+    // marker before the title (the loader, or the dot of an unread answer). The selected row keeps its own fill.
+    &--live:not(.case-tree-node__row--active) {
+      background: color-mix(in srgb, var(--color-accent) 8%, transparent);
 
-      &:not(.case-tree-node__row--active) {
-        background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+      &:hover {
+        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
       }
     }
 
-    &--recent {
-      box-shadow: inset 2px 0 0 color-mix(in srgb, var(--color-accent) 55%, transparent);
+    &--recent:not(.case-tree-node__row--active) {
+      background: color-mix(in srgb, var(--color-accent) 4%, transparent);
+
+      &:hover {
+        background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+      }
     }
   }
 
@@ -404,7 +430,8 @@
     text-align: left;
   }
 
-  // Case title text
+  // Case title text. Read: between the text and the secondary text, so that it stays brighter than the section titles
+  // (Projects, Recent, Today...). Unread: the full text colour, and bold, so that it stands out of the others.
   &__name {
     min-width: 0;
     overflow: hidden;
@@ -412,11 +439,13 @@
     white-space: nowrap;
     font-size: 15px;
     font-weight: 400;
+    color: color-mix(in srgb, var(--color-text) 55%, var(--color-text-secondary));
 
-    // Something the user has not seen yet: a notification of the case is unread. Bold, and a dot in the marker spot
-    // (see __unread-dot) once the case is no longer running.
+    // Something the user has not seen yet: a notification of the case is unread. Bold, the brightest title, and a dot in
+    // the marker spot (see __unread-dot) once the case is no longer running.
     &--unread {
       font-weight: 700;
+      color: var(--color-text);
     }
   }
 

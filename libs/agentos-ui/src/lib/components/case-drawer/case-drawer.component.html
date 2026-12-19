@@ -284,7 +284,8 @@
           <span class="case-tree-node__title">
             <!--
               Marker, before the title: the status of the case while it is not idle (the loader of a running case), else
-              a dot while its last answer is unread. When the agent finishes, the dot takes the spot of the loader. The
+              a dot while its last answer is unread. When the agent finishes, the dot takes the spot of the loader. A stopped
+              (KILLED), failed (ERROR) or waiting (PENDING) case keeps its own icon over the dot. The
               marker hangs in the padding of the row, out of flow, so the titles start on the same column on every
               row, with or without one; it sits inside this button, so a click on it opens the case.
             -->
