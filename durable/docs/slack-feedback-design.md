@@ -1,7 +1,8 @@
 # coday-durable : retours utilisateurs depuis un channel Slack
 
-Statut : **lots 1 à 3 codés (lecture, tri, évolutions et questions vers l'architecte, bugs vers le run Factory
-`bug-analysis`, réponse dans le fil, § 14) ; le workflow `bug-analysis` reste à créer côté Factory.** Décisions en § 12.
+Statut : **lots 1 à 3 et 4a codés (lecture, tri, évolutions et questions vers l'architecte, bugs vers le run Factory
+`bug-analysis`, réponse dans le fil, corrections des triagers par réaction, § 14) ; le workflow `bug-analysis` reste
+à créer côté Factory.** Décisions en § 12.
 
 Ce qui est codé (`SlackChannelAdapter`, `SlackReader`, `FeedbackTriagePolicy`, commande jev `feedback`) :
 
@@ -183,6 +184,9 @@ un retour à classer). Même bloc délimité que pour le superviseur (`<<<DURABL
 
 ## 6. Doublons et informations manquantes
 
+> Écrit avant les décisions du 2026-12-19 : les doublons sont désormais cherchés par l'architecte ou le run `bug-analysis`
+> (§ 7), pas par durable. Les informations manquantes restent à faire (lot 4b).
+
 **Doublon.** Avant de créer, recherche Jira dans `jiraProject`, tickets non fermés, sur les `keywords` du juge
 (`JIRA__searchIssues`, JQL `text ~`), au plus N résultats. Le juge compare le retour à ces candidats et répond
 `{ duplicateOf: "PROD-123" | null, confidence }`. On ne retient un doublon qu'en HIGH ; en dessous, on crée un ticket
@@ -248,35 +252,40 @@ Contrat accepté le 2026-12-19. Le workflow s'appelle **`bug-analysis`** (régla
   et l'équipe est prévenue une fois ; durable n'annule jamais le run.
 - L'app coday-durable doit pouvoir lire les cases du run (namespace Factory).
 
-## 8. Correction humaine et apprentissage
+## 8. Correction humaine et apprentissage (lot 4a, codé : `FeedbackCorrectionService`)
 
-**Correction par réaction**, sans endpoint interactif : un des `triagers` réagit sur la réponse de durable dans le
-fil.
+**Correction par réaction**, sans endpoint interactif : une des personnes listées dans la watch (`triagers`, ids de
+membre Slack) réagit sur **le message de l'utilisateur** (pas sur une réponse de durable : il n'y en a pas encore
+quand le tri compte).
 
 | Réaction | Effet |
 |---|---|
-| `:bug:` | reclasser en bug (type Jira changé, label mis à jour) |
-| `:bulb:` | reclasser en évolution |
-| `:x:` | ce n'est pas un ticket : ticket fermé avec un commentaire, item muet |
-| `:link:` + réponse « PROD-123 » | c'est un doublon de PROD-123 |
+| `:bug:` (ou `:beetle:`) | c'est un bug |
+| `:bulb:` | c'est une évolution |
+| `:question:` (ou `:grey_question:`) | c'est une question |
+| `:x:` | ce n'est pas un retour : item muet, rien n'est envoyé |
 
-Les réactions sont lues avec le fil (`conversations.replies` les renvoie). Seules celles des `triagers` comptent.
-`classifiedBy = HUMAN` : durable ne reclasse plus jamais cet item seul.
+- **Lecture** : au début de chaque balayage (RECONCILE), un `conversations.history` relit les messages des 7 derniers
+  jours qui ont un item (200 au plus par channel) ; les réactions viennent avec les messages, pas d'appel par item. Une
+  lecture qui échoue ne corrige rien, le balayage continue.
+- Seules les réactions des `triagers` comptent ; deux triagers qui ne sont pas d'accord ne corrigent rien.
+- La classe du triager gagne pour de bon (`classifiedBy = HUMAN`, confiance HIGH) : le juge ne reclasse plus jamais
+  l'item. `judgeClassification` garde ce que le juge avait dit (identique pour une confirmation). Un triager qui change
+  sa réaction change la classe.
+- **Attente** : en mode ON, un message que personne n'a corrigé attend `holdMinutes` (30 par défaut) après sa
+  publication avant d'être transmis, pour laisser le temps de corriger ; seulement si la watch a des triagers. Une
+  correction met fin à l'attente.
+- **Avant la transmission** : la correction décide. `:x:` met l'item en MUTED ; corriger un item que le juge avait
+  rendu muet le remet en route ; une simulation est refaite avec la nouvelle classe.
+- **Après la transmission** : durable ne défait rien (il n'écrit aucun ticket). L'item le dit (« à vérifier ») et
+  l'équipe est prévenue une fois dans le channel de la watch, pour vérifier le ticket et la réponse à la main.
+- Les corrections sont lues dans tous les modes, OFF compris : c'est comme ça qu'on mesure le tri avant d'envoyer quoi
+  que ce soit.
 
-**Apprentissage.** Chaque correction est envoyée au superviseur (message `[durable-supervisor-event]`, retour et
-correction dans le bloc de données). Le superviseur en fait un souvenir coday-memory (type `PREFERENCE`), avec les
-mots du correcteur et la règle qu'il en tire, par exemple :
-
-```
-name: feedback-triage-lenteur-export
-description: tri des retours Slack, lenteur de l'export = bug, pas évolution
-content: Un retour « l'export est lent » est un BUG (correction de U0456EFGH, 2026-12-18, sur PROD-321).
-  Why: le temps d'export fait partie du contrat du produit.
-  How to apply: lenteur d'une fonction existante → BUG ; demande d'une fonction nouvelle → EVOLUTION.
-```
-
-Au tri suivant, durable joint au juge les souvenirs pertinents (recherche coday-memory sur les `keywords`) comme
-**précédents**, pas comme ordres. La règle du § 5 reste celle qui décide.
+**Apprentissage** : à chaque tri, durable joint au juge les 8 dernières corrections de la watch (le juge s'était
+trompé) comme **précédents** (`state.precedents` de la commande jev `feedback` : texte masqué, 300 caractères, classe
+du triager, classe à éviter). Ce sont des données, pas des ordres ; les critères de la commande restent ce qui décide.
+Plus tard (à décider) : souvenirs coday-memory par le superviseur, partagés entre watches.
 
 ## 9. Réponses dans Slack
 
@@ -290,7 +299,8 @@ jamais refait, l'item le dit (« à vérifier dans le fil »). Pas de réaction 
 ## 10. Slack et AgentOS
 
 **Spec `slack-chat.yaml`** : `conversations.history` (lot 1) et `thread_ts` sur `chat.postMessage` (lot 3a) sont
-ajoutés. Plus tard : `conversations.replies` (lire les fils), `reactions.add`.
+ajoutés. Plus tard : `conversations.replies` (lire les fils), `reactions.add`. Les réactions des triagers (lot 4a) viennent avec
+`conversations.history` ; si elles n'apparaissent pas, ajouter `reactions:read`.
 
 **Droits de l'app Slack** (bot) : `channels:history` (et `groups:history` si le channel est privé),
 `reactions:read`, `reactions:write`, `chat:write`. Le bot doit être **invité dans le channel**. Ajouter des droits
@@ -323,8 +333,11 @@ Prises le 2026-12-19 :
 
 6. **Workflow des bugs** : `bug-analysis`, description passée dans le run, verdict lu dans ses cases (§ 7.2).
 
-Encore ouvertes : réactions sur le message ; lecture
-des réponses de l'auteur dans le fil (lot 4).
+7. **Corrections** (lot 4a) : réactions des triagers sur le message, lues dans tous les modes ; en ON, attente de
+   30 minutes par défaut avant transmission ; après transmission, rien n'est défait, l'équipe est prévenue.
+
+Encore ouvertes : réaction posée par durable sur le message (accusé de lecture) ; lecture des réponses de l'auteur
+dans le fil et question pour les informations manquantes (lot 4b).
 
 ## 13. Ce que fait le superviseur des retours : les instructions de la watch
 
@@ -345,7 +358,9 @@ pas les modifier lui-même (aucun outil de pilotage ne les écrit).
    les items ne sont jamais critiques, l'alerte n'a rien à dire tant que rien n'est fait.
 3. **Orientation et réponses** : 3a (codé) évolutions et questions vers l'architecte, réponse unique dans le fil,
    modes OFF/SIMULATE/ON, plafond par jour ; 3b (codé) bugs vers le run Factory `bug-analysis` (§ 7.2), qui sert dès que le workflow existe.
-4. **Questions et corrections** : informations manquantes, réactions des `triagers`, souvenirs du superviseur.
+4. **Questions et corrections** : 4a (codé) corrections des `triagers` par réaction, attente avant transmission,
+   précédents donnés au juge ; 4b informations manquantes (question à l'auteur dans le fil, lecture de sa réponse) ;
+   souvenirs du superviseur.
 
 Chaque lot est utilisable seul ; les lots 1 et 2 n'écrivent rien nulle part, donc peuvent tourner tout de suite sur
 le vrai channel.

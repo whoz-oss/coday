@@ -186,6 +186,29 @@ class JevJudgeTest {
     }
 
     @Test
+    fun `feedback, the triagers' corrections go in the state as precedents, bounded, and never in a question`() {
+        reply = { systemOne(feedbackAnswers("BUG", 0.9)) }
+        val many = (1..12).map {
+            io.whozoss.durable.domain.FeedbackPrecedent(
+                "slow export $it " + "x".repeat(400),
+                io.whozoss.durable.domain.FeedbackClass.BUG,
+                io.whozoss.durable.domain.FeedbackClass.EVOLUTION,
+            )
+        }
+        judge().feedback(feedback, JudgeScope("s1"), many)
+        val sent = requests.last()
+        val precedents = sent.path("state").path("precedents")
+        assertEquals(8, precedents.size())
+        assertEquals("BUG", precedents[0].path("classifiedByAPerson").asText())
+        assertEquals("EVOLUTION", precedents[0].path("notThis").asText())
+        assertEquals(300, precedents[0].path("text").asText().length)
+        assertFalse("slow export" in sent.path("questions").toString())
+
+        judge().feedback(feedback, JudgeScope("s2"))
+        assertFalse(requests.last().path("state").has("precedents"), "none: no field")
+    }
+
+    @Test
     fun `feedback, no answer when jev fails, the message is then left untriaged`() {
         reply = { 500 to "{}" }
         assertNull(judge().feedback(feedback, JudgeScope("s1")).value)

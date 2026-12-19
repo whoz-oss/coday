@@ -319,6 +319,29 @@ describe('feedback triage', () => {
     expect(itemAttributeRows(triaged).map((r) => r.label)).toEqual(['Channel'])
   })
 
+  it('reads a triager correction, which wins in the label', () => {
+    const f = itemFeedback(
+      item({
+        attributes: {
+          feedback: {
+            classification: 'EVOLUTION',
+            confidence: 'HIGH',
+            decision: 'TICKET',
+            classifiedBy: 'HUMAN',
+            judgeClassification: 'BUG',
+            correctedBy: 'U0123ABCD',
+            correctedLate: true,
+          },
+        },
+      })
+    )!
+    expect(f.byTriager).toBe(true)
+    expect(f.judgeClassification).toBe('BUG')
+    expect(f.correctedBy).toBe('U0123ABCD')
+    expect(f.correctedLate).toBe(true)
+    expect(feedbackClassLabel(f)).toBe('Evolution · set by a triager')
+  })
+
   it('is undefined while not triaged, or when the state is unreadable', () => {
     expect(itemFeedback(item({ attributes: {} }))).toBeUndefined()
     expect(

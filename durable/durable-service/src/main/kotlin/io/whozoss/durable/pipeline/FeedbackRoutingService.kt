@@ -80,6 +80,7 @@ class FeedbackRoutingService(
         val stored = FeedbackRoutingState.of(item.attributes)?.takeUnless { mode == FeedbackRoutingMode.ON && it.phase == FeedbackRoutePhase.SIMULATED }
         val run = Run(watch, item, clock.instant(), triage, stored ?: FeedbackRoutingState(task = task, caseId = caseIdOf(watch, item)))
         if (run.st.phase.final) return DiagnosisStep.Done(run.st.phase.name.lowercase())
+        held(run, mode, stored)?.let { return it }
         return when (mode) {
             FeedbackRoutingMode.OFF -> DiagnosisStep.Done("routing off")
             FeedbackRoutingMode.SIMULATE -> simulate(run)
@@ -94,6 +95,18 @@ class FeedbackRoutingService(
                 else -> DiagnosisStep.Done(run.st.phase.name.lowercase())
             }
         }
+    }
+
+    /**
+     * Under ON, a message nobody corrected yet waits [FeedbackRouting.holdMinutes] after its posting before it is handed over, so that a
+     * triager can correct it first (lot 4a); only while the watch has triagers, and never once something went out.
+     */
+    private fun held(run: Run, mode: FeedbackRoutingMode, stored: FeedbackRoutingState?): DiagnosisStep? {
+        val settings = run.watch.actions.feedbackRouting
+        if (mode != FeedbackRoutingMode.ON || settings.triagers.isEmpty() || settings.holdMinutes <= 0) return null
+        if (run.triage.classifiedBy == FeedbackState.HUMAN || FeedbackCorrectionService.handedOver(stored)) return null
+        val until = run.item.firstSeen.plus(Duration.ofMinutes(settings.holdMinutes.toLong()))
+        return if (run.now < until) DiagnosisStep.Waiting("held for the triagers until $until") else null
     }
 
     // ---------------------------------------------------------------------------------------

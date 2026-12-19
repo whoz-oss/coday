@@ -89,6 +89,8 @@ class SweepService(
     private val runRecorder: RunRecorder? = null,
     /** Hands the triaged Slack feedback messages over and answers them; null in fixtures that never route (the action is then refused). */
     private val feedbackRouting: FeedbackRoutingService? = null,
+    /** Reads the triagers' corrections of the Slack feedback messages; null in fixtures that never correct. */
+    private val feedbackCorrections: FeedbackCorrectionService? = null,
 ) {
     private val sweepProps = properties.sweep
 
@@ -158,7 +160,7 @@ class SweepService(
     private fun execute(initialWatch: Watch, initial: Sweep): SweepRun {
         var watch = initialWatch
         var sweep = initial
-        val scope = JudgeScope(sweep.id, watch.namespaceId, watch.owner)
+        val scope = JudgeScope(sweep.id, watch.namespaceId, watch.owner, watch.id)
         try {
             for (phase in SweepPhase.entries) {
                 if (sweep.phase(phase).status == PhaseStatus.DONE) continue
@@ -219,7 +221,9 @@ class SweepService(
             val ticketKey = incident.jiraKey ?: incident.externalKey
             // Check Factory for FIXING / TICKETED / DETECTED, and also for FAILED so that a run manually relaunched in Factory
             // for the same ticket is automatically adopted instead of leaving the item stuck on the old failed run.
-            if (incident.status in setOf(IncidentStatus.FIXING, IncidentStatus.TICKETED, IncidentStatus.DETECTED, IncidentStatus.FAILED) && (incident.workflowId != null || ticketKey != null)) {
+            // A Slack feedback message without its ticket yet has no Factory run of its own: its `<channel>/<ts>` key is not a ticket.
+            val feedbackWithoutTicket = incident.sourceKind == SourceKind.SLACK_CHANNEL && incident.jiraKey == null
+            if (!feedbackWithoutTicket && incident.status in setOf(IncidentStatus.FIXING, IncidentStatus.TICKETED, IncidentStatus.DETECTED, IncidentStatus.FAILED) && (incident.workflowId != null || ticketKey != null)) {
                 val initialState = if (incident.status == IncidentStatus.FAILED) {
                     null
                 } else {
@@ -304,7 +308,8 @@ class SweepService(
                 resolved++
             }
         }
-        return "$prs PR, $failed failed workflow, $resolved resolved"
+        val corrections = feedbackCorrections?.reconcile(watch)
+        return "$prs PR, $failed failed workflow, $resolved resolved" + corrections?.let { ", $it" }.orEmpty()
     }
 
     private fun gather(watch: Watch, sweep: Sweep): Triple<Watch, Sweep, String> {

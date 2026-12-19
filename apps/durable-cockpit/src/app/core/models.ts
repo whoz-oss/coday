@@ -208,6 +208,10 @@ export interface FeedbackRouting {
   /** Factory workflow a bug report starts; empty = `bug-analysis`. */
   bugWorkflowType?: string
   maxPerDay?: number
+  /** Slack member ids whose reactions correct the triage. */
+  triagers?: string[]
+  /** Under ON, minutes a message waits for the triagers before it is handed over. */
+  holdMinutes?: number
 }
 
 /** Upper bound of WatchActions.supervisorInstructions (same as the service). */

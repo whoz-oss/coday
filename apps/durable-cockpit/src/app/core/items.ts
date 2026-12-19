@@ -205,6 +205,15 @@ export interface FeedbackTriage {
   probability?: number
   decision: 'MUTE' | 'ANSWER' | 'TICKET' | 'TICKET_DOUBTFUL'
   at?: string
+  /** Set by a triager's reaction on the message: their class wins over the judge's for good. */
+  byTriager: boolean
+  /** What the judge had said, when a triager set the class (equal to it for a confirmation). */
+  judgeClassification?: FeedbackTriage['classification']
+  /** Slack id of the triager. */
+  correctedBy?: string
+  correctedAt?: string
+  /** The correction came after the message was handed over: nothing was changed, the ticket is to check by hand. */
+  correctedLate: boolean
 }
 
 const FEEDBACK_CLASSES = ['BUG', 'EVOLUTION', 'QUESTION', 'NOISE'] as const
@@ -236,7 +245,18 @@ export function itemFeedback(item: Incident): FeedbackTriage | undefined {
   const decision = FEEDBACK_DECISIONS.find((d) => d === r['decision'])
   if (!classification || !confidence || !decision) return undefined
   const probability = typeof r['probability'] === 'number' ? r['probability'] : undefined
-  return { classification, confidence, decision, probability, at: text(r['at']) }
+  return {
+    classification,
+    confidence,
+    decision,
+    probability,
+    at: text(r['at']),
+    byTriager: r['classifiedBy'] === 'HUMAN',
+    judgeClassification: FEEDBACK_CLASSES.find((c) => c === r['judgeClassification']),
+    correctedBy: text(r['correctedBy']),
+    correctedAt: text(r['correctedAt']),
+    correctedLate: r['correctedLate'] === true,
+  }
 }
 
 /** Where the routing of a feedback message stands (`attributes.feedbackRouting`), as the service stored it. */
@@ -299,7 +319,13 @@ export function routePhaseLabel(phase: FeedbackRoutingView['phase']): string {
 
 /** "Bug · high confidence" */
 export function feedbackClassLabel(triage: FeedbackTriage): string {
+  if (triage.byTriager) return `${FEEDBACK_CLASS_LABELS[triage.classification]} · set by a triager`
   return `${FEEDBACK_CLASS_LABELS[triage.classification]} · ${triage.confidence.toLowerCase()} confidence`
+}
+
+/** "Bug", the name of a class. */
+export function feedbackClassName(classification: FeedbackTriage['classification']): string {
+  return FEEDBACK_CLASS_LABELS[classification]
 }
 
 export function feedbackDecisionLabel(decision: FeedbackTriage['decision']): string {

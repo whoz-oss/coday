@@ -5,6 +5,7 @@ import { BlueprintDirective, EmptyStateComponent, SpinnerComponent, TableDirecti
 import { DurableApiService, errorMessage } from '../../core/durable-api.service'
 import {
   feedbackClassLabel,
+  feedbackClassName,
   feedbackDecisionLabel,
   itemAttributeRows,
   itemFeedback,
@@ -224,13 +225,45 @@ import {
           <h2>Feedback triage</h2>
           @if (feedback(); as f) {
             <dl>
-              <dt>Judge</dt>
-              <dd>
-                {{ feedbackClass(f) }}
-                @if (f.probability !== undefined) {
-                  <span class="muted">(P = {{ f.probability | number: '1.2-2' }})</span>
+              @if (f.byTriager) {
+                <dt>Triager</dt>
+                <dd>
+                  {{ feedbackClassName(f.classification) }}
+                  @if (f.correctedBy) {
+                    <span class="muted">
+                      · <code>{{ f.correctedBy }}</code></span
+                    >
+                  }
+                  @if (f.correctedAt) {
+                    <span class="muted"> · {{ time(f.correctedAt) }}</span>
+                  }
+                </dd>
+                @if (f.judgeClassification) {
+                  <dt>Judge</dt>
+                  <dd class="muted">
+                    @if (f.judgeClassification === f.classification) {
+                      Confirmed: the judge said the same
+                    } @else {
+                      Said {{ feedbackClassName(f.judgeClassification) }}: corrected
+                    }
+                  </dd>
                 }
-              </dd>
+                @if (f.correctedLate && f.judgeClassification !== f.classification) {
+                  <dt>Check</dt>
+                  <dd class="bad">
+                    Corrected after the message was handed over: nothing was changed. Check its ticket and the answer by
+                    hand.
+                  </dd>
+                }
+              } @else {
+                <dt>Judge</dt>
+                <dd>
+                  {{ feedbackClass(f) }}
+                  @if (f.probability !== undefined) {
+                    <span class="muted">(P = {{ f.probability | number: '1.2-2' }})</span>
+                  }
+                </dd>
+              }
               <dt>Rules</dt>
               <dd>{{ feedbackDecision(f.decision) }}</dd>
               @if (f.at) {
@@ -513,6 +546,7 @@ export class IncidentComponent implements OnInit {
   })
   protected readonly routeLabel = routePhaseLabel
   protected readonly feedbackClass = feedbackClassLabel
+  protected readonly feedbackClassName = feedbackClassName
   protected readonly feedbackDecision = feedbackDecisionLabel
 
   protected readonly diagnosis = computed(() => {

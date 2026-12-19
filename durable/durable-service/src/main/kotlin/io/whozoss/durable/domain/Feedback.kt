@@ -38,6 +38,11 @@ data class FeedbackAnswer(val classification: FeedbackClass, val confidence: Fee
 /**
  * The triage of a feedback item, stored in its `attributes` under [KEY] (like `sequencing`). Written once, at the first answer
  * of the judge: a message read again keeps it. [at] is an ISO instant, kept as text so the state stays a plain map.
+ *
+ * A triager (a Slack user listed in the watch, [FeedbackRouting.triagers]) may then correct it with a reaction on the message
+ * ([FeedbackCorrection]): [classifiedBy] becomes [HUMAN] and the judge never classifies the item again. [judgeClassification] keeps what
+ * the judge said (equal to [classification] when the triager confirmed it), [correctedBy] the Slack id of the triager.
+ * [correctedLate]: the correction came after the message was handed over, so it changed nothing in the routing (the ticket is to check).
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class FeedbackState(
@@ -47,13 +52,21 @@ data class FeedbackState(
     val decision: FeedbackDecision,
     val classifiedBy: String = JUDGE,
     val at: String,
+    val judgeClassification: FeedbackClass? = null,
+    val correctedBy: String? = null,
+    val correctedAt: String? = null,
+    val correctedLate: Boolean = false,
 ) {
+    /** True when a person disagreed with the judge (a confirmation is not a correction). */
+    val corrected: Boolean get() = classifiedBy == HUMAN && judgeClassification != null && judgeClassification != classification
+
     fun toAttributes(attributes: Map<String, Any?>): Map<String, Any?> =
         attributes + (KEY to MAPPER.convertValue(this, object : TypeReference<Map<String, Any?>>() {}))
 
     companion object {
         const val KEY = "feedback"
         const val JUDGE = "JUDGE"
+        const val HUMAN = "HUMAN"
         private val MAPPER = jacksonObjectMapper()
 
         /** The triage stored on an item, or null when it has none yet (or it is unreadable: the item is then triaged again). */
@@ -75,6 +88,10 @@ enum class FeedbackRoutingMode { OFF, SIMULATE, ON }
  * go out through; blank = the one of the Admin page. [jiraProjectKey]: where the architect looks for and creates the tickets; blank = the
  * project its own configuration uses. [bugWorkflowType]: the Factory workflow that analyses a bug (finds or creates its ticket, or concludes
  * it is not one); blank = [DEFAULT_BUG_WORKFLOW]. [maxPerDay]: messages handed over per day (UTC), the rest waits for the next day.
+ *
+ * [triagers]: the Slack user ids whose reactions correct the triage ([FeedbackCorrection]), in every mode, OFF included (that is how the
+ * triage is measured before anything is sent). [holdMinutes]: under ON, how long after its posting a message waits before it is handed
+ * over, so that a triager can correct it first; only while [triagers] is not empty (nobody to wait for otherwise).
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class FeedbackRouting(
@@ -84,11 +101,45 @@ data class FeedbackRouting(
     val slackIntegration: String? = null,
     val bugWorkflowType: String? = null,
     val maxPerDay: Int = 20,
+    val triagers: List<String> = emptyList(),
+    val holdMinutes: Int = DEFAULT_HOLD_MINUTES,
 ) {
     companion object {
         const val DEFAULT_BUG_WORKFLOW = "bug-analysis"
+        const val DEFAULT_HOLD_MINUTES = 30
     }
 }
+
+/**
+ * A triager's correction of a feedback message, read from the reactions on it (docs/slack-feedback-design.md § 8): `:bug:` bug, `:bulb:`
+ * evolution, `:question:` question, `:x:` not feedback (muted, nothing sent). Only the reactions of [FeedbackRouting.triagers] count;
+ * triagers who disagree (two different classes) correct nothing.
+ */
+data class FeedbackCorrection(val classification: FeedbackClass, val by: String) {
+    companion object {
+        val REACTIONS: Map<String, FeedbackClass> = mapOf(
+            "bug" to FeedbackClass.BUG,
+            "beetle" to FeedbackClass.BUG,
+            "bulb" to FeedbackClass.EVOLUTION,
+            "question" to FeedbackClass.QUESTION,
+            "grey_question" to FeedbackClass.QUESTION,
+            "x" to FeedbackClass.NOISE,
+        )
+
+        /** The correction carried by the reactions (`name`, `users`) of a message, or null (none, or triagers who disagree). Pure. */
+        fun of(reactions: List<Pair<String, List<String>>>, triagers: Collection<String>): FeedbackCorrection? {
+            if (triagers.isEmpty()) return null
+            val votes = reactions.mapNotNull { (name, users) ->
+                val cls = REACTIONS[name.substringBefore("::")] ?: return@mapNotNull null
+                users.firstOrNull { it in triagers }?.let { cls to it }
+            }
+            return votes.map { it.first }.distinct().singleOrNull()?.let { cls -> FeedbackCorrection(cls, votes.first { it.first == cls }.second) }
+        }
+    }
+}
+
+/** An earlier message of the watch classified by a person, shown to the judge as a precedent (data, not an order). */
+data class FeedbackPrecedent(val text: String, val classification: FeedbackClass, val judgeSaid: FeedbackClass?)
 
 /** Who handles a triaged message: the architect for an evolution or a question, the Factory bug-analysis run for a bug. */
 enum class FeedbackTask {

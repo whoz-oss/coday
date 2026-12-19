@@ -7,6 +7,7 @@ import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.agentos.AppTools
 import io.whozoss.durable.domain.FeedbackAnswer
+import io.whozoss.durable.domain.FeedbackPrecedent
 import io.whozoss.durable.domain.FeedbackClass
 import io.whozoss.durable.domain.FeedbackConfidence
 import io.whozoss.durable.domain.IncidentCategory
@@ -182,12 +183,23 @@ class JevJudge(
      * A feedback message: its scrubbed text (the first sample, written by a user, so data) and how many files and replies it has. The
      * level of confidence is the code's, from the thresholds of the command's policy.
      */
-    override fun feedback(message: Candidate, scope: JudgeScope): Judged<FeedbackAnswer?> {
+    override fun feedback(message: Candidate, scope: JudgeScope, precedents: List<FeedbackPrecedent>): Judged<FeedbackAnswer?> {
         val state = mapper.createObjectNode().apply {
             putObject("message").apply {
                 put("text", (message.evidence.firstOrNull()?.message ?: message.title).take(FEEDBACK_MAX))
                 (message.attributes["files"] as? Number)?.let { put("files", it.toInt()) }
                 (message.attributes["replyCount"] as? Number)?.takeIf { it.toInt() > 0 }?.let { put("replies", it.toInt()) }
+            }
+            if (precedents.isNotEmpty()) {
+                putArray("precedents").apply {
+                    precedents.take(PRECEDENTS_MAX).forEach { p ->
+                        addObject().apply {
+                            put("text", p.text.take(PRECEDENT_TEXT_MAX))
+                            put("classifiedByAPerson", p.classification.name)
+                            p.judgeSaid?.takeIf { it != p.classification }?.let { put("notThis", it.name) }
+                        }
+                    }
+                }
             }
         }
         val result = ask(feedbackCommand, state, message.fingerprint, scope) ?: return Judged(null, null)
@@ -288,6 +300,8 @@ class JevJudge(
         private const val SUMMARY_MAX = 300
         private const val TICKET_MAX = 3000
         private const val FEEDBACK_MAX = 3000
+        private const val PRECEDENTS_MAX = 8
+        private const val PRECEDENT_TEXT_MAX = 300
 
         /** Catalog price of ~typesafe/jev-latest: $0.042 per million input tokens, output free. */
         const val JEV_INPUT_USD_PER_MILLION = 0.042

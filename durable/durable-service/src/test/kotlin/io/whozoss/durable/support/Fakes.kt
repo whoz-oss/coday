@@ -100,9 +100,17 @@ class FakeJudge(
     /** What the judge says of a feedback message (null = it cannot answer). Cannot answer unless a test says otherwise. */
     var feedbackAnswer: (Candidate) -> io.whozoss.durable.domain.FeedbackAnswer? = { null }
 
-    override fun feedback(message: Candidate, scope: JudgeScope): Judged<io.whozoss.durable.domain.FeedbackAnswer?> {
+    /** The precedents given with each feedback question, in order. */
+    val feedbackPrecedents = mutableListOf<List<io.whozoss.durable.domain.FeedbackPrecedent>>()
+
+    override fun feedback(
+        message: Candidate,
+        scope: JudgeScope,
+        precedents: List<io.whozoss.durable.domain.FeedbackPrecedent>,
+    ): Judged<io.whozoss.durable.domain.FeedbackAnswer?> {
         calls++
         feedbackAsked += message
+        feedbackPrecedents += precedents
         val answer = feedbackAnswer(message)
         return Judged(answer, answer?.let { JudgeVerdict("feedback", "1", it.classification.name, it.probability, "fake", at) })
     }

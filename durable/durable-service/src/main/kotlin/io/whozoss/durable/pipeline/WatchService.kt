@@ -312,6 +312,7 @@ class WatchService(
                     jiraProjectKey = r.jiraProjectKey?.trim()?.uppercase()?.takeIf { it.isNotEmpty() },
                     slackIntegration = r.slackIntegration?.trim()?.takeIf { it.isNotEmpty() },
                     bugWorkflowType = r.bugWorkflowType?.trim()?.takeIf { it.isNotEmpty() },
+                    triagers = r.triagers.map(::slackUserId).filter { it.isNotEmpty() }.distinct(),
                 )
             },
         )
@@ -448,8 +449,21 @@ class WatchService(
                 "actions.feedbackRouting.jiraProjectKey must be a Jira project key (ABC), got: ${routing.jiraProjectKey}"
             listOfNotNull(routing.architectAgent, routing.slackIntegration, routing.bugWorkflowType).any { it.length > 100 } ->
                 "actions.feedbackRouting: names are at most 100 characters"
+            routing.triagers.isNotEmpty() && kind != SourceKind.SLACK_CHANNEL -> "actions.feedbackRouting.triagers is only for a SLACK_CHANNEL watch"
+            routing.triagers.size > MAX_TRIAGERS -> "actions.feedbackRouting.triagers: at most $MAX_TRIAGERS people"
+            routing.triagers.map(::slackUserId).firstOrNull { !SLACK_USER.matches(it) } != null ->
+                "actions.feedbackRouting.triagers are Slack user ids (U0123ABCD: profile, ⋮, Copy member ID), got: " +
+                    routing.triagers.first { !SLACK_USER.matches(slackUserId(it)) }.take(40)
+            routing.holdMinutes !in 0..MAX_HOLD_MINUTES -> "actions.feedbackRouting.holdMinutes must be between 0 and $MAX_HOLD_MINUTES"
             else -> null
         }
+
+        /** A Slack user id as pasted: `U0123ABCD`, `@U0123ABCD` or `<@U0123ABCD>`. Pure. */
+        fun slackUserId(input: String): String = input.trim().removePrefix("<").removeSuffix(">").removePrefix("@").trim().uppercase()
+
+        private val SLACK_USER = Regex("^[UW][A-Z0-9]{2,20}$")
+        const val MAX_TRIAGERS = 30
+        const val MAX_HOLD_MINUTES = 1440
 
         const val MAX_FEEDBACK_PER_DAY = 500
 

@@ -1,6 +1,7 @@
 package io.whozoss.durable.pipeline
 
 import io.whozoss.durable.domain.FeedbackDecision
+import io.whozoss.durable.domain.FeedbackPrecedent
 import io.whozoss.durable.domain.FeedbackState
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
@@ -43,7 +44,7 @@ class FeedbackTriagePolicy(private val incidents: IncidentRepository, private va
 
     override fun triage(candidate: Candidate, existing: WorkItem?, scope: JudgeScope, now: Instant): TriageOutcome {
         if (existing != null && FeedbackState.of(existing.attributes) != null) return TriageOutcome(IncidentCategory.UNKNOWN, emptyList())
-        val judged = judge.feedback(candidate, scope)
+        val judged = judge.feedback(candidate, scope, precedents(scope))
         val answer = judged.value ?: return TriageOutcome(IncidentCategory.UNKNOWN, listOfNotNull(judged.verdict))
         val decision = FeedbackDecision.of(answer.classification, answer.confidence)
         val state = FeedbackState(
@@ -62,6 +63,29 @@ class FeedbackTriagePolicy(private val incidents: IncidentRepository, private va
             attributes = state.toAttributes(emptyMap()),
         )
     }
+
+    /**
+     * The last messages of the watch a triager corrected (the judge was wrong), newest first: shown to the judge as precedents. Read once per
+     * sweep and watch (the policy serves every watch, so only the last sweep of each is kept).
+     */
+    private fun precedents(scope: JudgeScope): List<FeedbackPrecedent> {
+        val watchId = scope.watchId ?: return emptyList()
+        precedentCache[watchId]?.takeIf { it.first == scope.sweepId }?.let { return it.second }
+        val found = incidents.findByWatch(watchId)
+            .asSequence()
+            .filter { it.sourceKind == SourceKind.SLACK_CHANNEL }
+            .mapNotNull { item -> FeedbackState.of(item.attributes)?.takeIf { it.corrected }?.let { item to it } }
+            .sortedByDescending { (_, st) -> st.correctedAt.orEmpty() }
+            .take(PRECEDENTS)
+            .map { (item, st) ->
+                FeedbackPrecedent(item.samples.firstOrNull()?.message ?: item.title.orEmpty(), st.classification, st.judgeClassification)
+            }
+            .toList()
+        precedentCache[watchId] = scope.sweepId to found
+        return found
+    }
+
+    private val precedentCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String?, List<FeedbackPrecedent>>>()
 
     /** The items of the watch still waiting for their triage, as candidates of this sweep; none while the judge is off. */
     private fun untriaged(watch: Watch, inBatch: Set<String>): List<Candidate> {
@@ -94,6 +118,8 @@ class FeedbackTriagePolicy(private val incidents: IncidentRepository, private va
     companion object {
         /** Items brought back for a triage the judge could not give earlier, per sweep: the rest waits for the next ones. */
         const val RETRIES_PER_SWEEP = 20
+        /** Corrections shown to the judge with each message. */
+        const val PRECEDENTS = 8
         private const val GATE_REASON = "feedback: classified by the judge, decided by the rules, nothing written"
         private const val RETRY_REASON = "feedback: not triaged yet, asked again"
     }

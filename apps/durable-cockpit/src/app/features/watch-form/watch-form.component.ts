@@ -348,6 +348,27 @@ const AGENTS_DEBOUNCE_MS = 300
                 </label>
               </div>
             }
+            <div class="cols">
+              <label class="field">
+                Triagers
+                <input class="input" formControlName="feedbackTriagers" placeholder="U0123ABCD, U0456EFGH" />
+                <small>
+                  Slack member ids (profile, ⋮, Copy member ID). Their reaction on a message corrects its triage:
+                  <code>:bug:</code> bug, <code>:bulb:</code> evolution, <code>:question:</code> question,
+                  <code>:x:</code> not feedback. The judge learns from their corrections. Read in every mode.
+                </small>
+              </label>
+              @if (form.value.feedbackMode === 'ON') {
+                <label class="field">
+                  Wait for the triagers (minutes)
+                  <input class="input" type="number" min="0" max="1440" formControlName="feedbackHoldMinutes" />
+                  <small
+                    >A message nobody corrected is handed over this long after it was posted; 0 = at once. Only with
+                    triagers.</small
+                  >
+                </label>
+              }
+            </div>
           </fieldset>
         }
         @if (isRuns() && kindKnown()) {
@@ -985,6 +1006,8 @@ export class WatchFormComponent implements OnInit {
     feedbackSlackIntegration: [''],
     feedbackBugWorkflowType: [''],
     feedbackMaxPerDay: [20],
+    feedbackTriagers: [''],
+    feedbackHoldMinutes: [30],
   })
 
   /** The form values as a signal, for what the template derives from them (the OnPush view does not follow the form by itself). */
@@ -1499,6 +1522,8 @@ export class WatchFormComponent implements OnInit {
         feedbackSlackIntegration: routing?.slackIntegration ?? '',
         feedbackBugWorkflowType: routing?.bugWorkflowType ?? '',
         feedbackMaxPerDay: routing?.maxPerDay ?? 20,
+        feedbackTriagers: (routing?.triagers ?? []).join(', '),
+        feedbackHoldMinutes: routing?.holdMinutes ?? 30,
       })
     }
     if (kind === KIND_FACTORY_RUNS) {
@@ -1588,6 +1613,11 @@ export class WatchFormComponent implements OnInit {
                 slackIntegration: blankToUndefined(v.feedbackSlackIntegration),
                 bugWorkflowType: blankToUndefined(v.feedbackBugWorkflowType),
                 maxPerDay: Number(v.feedbackMaxPerDay),
+                triagers: (v.feedbackTriagers ?? '')
+                  .split(/[\s,;]+/)
+                  .map((t) => t.trim())
+                  .filter((t) => t.length > 0),
+                holdMinutes: Number(v.feedbackHoldMinutes),
               }
             : undefined,
       },

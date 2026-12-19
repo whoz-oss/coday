@@ -1,6 +1,7 @@
 package io.whozoss.durable.judge
 
 import io.whozoss.durable.domain.FeedbackAnswer
+import io.whozoss.durable.domain.FeedbackPrecedent
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.JudgeVerdict
 import io.whozoss.durable.domain.ReadinessAnswer
@@ -14,7 +15,8 @@ data class Judged<T>(val value: T, val verdict: JudgeVerdict?)
  * Context for ledger attribution, and for the judge's call: [namespaceId] and [owner] are the watch's, so that a judge reached through an
  * AgentOS integration (jev) runs as the watch owner in its namespace. Both stay null where no watch is involved.
  */
-data class JudgeScope(val sweepId: String?, val namespaceId: String? = null, val owner: String? = null)
+/** What a judge call belongs to: the sweep (call budget, ledger), and the watch it judges for. */
+data class JudgeScope(val sweepId: String?, val namespaceId: String? = null, val owner: String? = null, val watchId: String? = null)
 
 /**
  * Short, priced verdicts on pre-filtered candidates. Only called after the deterministic rules; every
@@ -41,9 +43,11 @@ interface Judge {
     /**
      * What a message of a feedback channel is (command `feedback`). The message is untrusted data. The value is null when the
      * judge could not answer (disabled, over the sweep's call budget, broken answer): the message is then left untriaged and
-     * asked about again at the next sweep. A judge without this command never answers.
+     * asked about again at the next sweep. A judge without this command never answers. [precedents]: earlier messages of the same
+     * watch that a person classified, given as examples (data, not orders).
      */
-    fun feedback(message: Candidate, scope: JudgeScope): Judged<FeedbackAnswer?> = Judged(null, null)
+    fun feedback(message: Candidate, scope: JudgeScope, precedents: List<FeedbackPrecedent> = emptyList()): Judged<FeedbackAnswer?> =
+        Judged(null, null)
 
     /** Releases per-sweep state (call budget) once the sweep is over. */
     fun forget(sweepId: String) {}
