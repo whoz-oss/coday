@@ -481,6 +481,11 @@ agentos:
           - ${AGENTOS_APP_CODAY_DURABLE_FACTORY_AUTHORING:FACTORY_AUTHORING}__list_definitions
           - ${AGENTOS_APP_CODAY_DURABLE_SLACK:SLACK}__*
           - ${AGENTOS_APP_CODAY_DURABLE_JEV:JEV}__*
+          - ${AGENTOS_APP_CODAY_DURABLE_MEMORY:CODAY_MEMORY}__memory_search
+          - ${AGENTOS_APP_CODAY_DURABLE_MEMORY:CODAY_MEMORY}__memory_read
+          - ${AGENTOS_APP_CODAY_DURABLE_MEMORY:CODAY_MEMORY}__memory_save
+          - ${AGENTOS_APP_CODAY_DURABLE_MEMORY:CODAY_MEMORY}__memory_update
+          - ${AGENTOS_APP_CODAY_DURABLE_MEMORY:CODAY_MEMORY}__memory_invalidate
       - name: factory
         # Factory's branch and pull-request code steps, run in the workflow's root case (its worktree).
         # Override with env var: AGENTOS_APP_FACTORY_KEY

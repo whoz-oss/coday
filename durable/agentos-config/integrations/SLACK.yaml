@@ -1,22 +1,28 @@
-# AgentOS HTTP_API integration over Slack's `chat.postMessage` (spec in ../specs/slack-chat.yaml).
+# AgentOS HTTP_API integration over Slack's Web API (spec in ../specs/slack-chat.yaml).
 # Copy into <namespace configPath>/integrations/ (and the spec into <namespace configPath>/specs/).
 #
 # Credential: an Auth Setting named `SLACK_BOT_TOKEN` (type BEARER_TOKEN), holding the Slack bot token (`xoxb-...`)
-# with `chat:write`, plus `channels:history` (`groups:history` for a private channel) when a watch reads a feedback channel.
-# Used by coday-durable through AgentOS app tool calls (`SLACK__postMessage`, `SLACK__conversationsHistory`).
+# with `chat:write`, plus `channels:history` (`groups:history` for a private channel), `reactions:read` and `reactions:write`
+# when a watch reads and routes a feedback channel.
+# Used by coday-durable through AgentOS app tool calls (`SLACK__postMessage`, `SLACK__conversationsHistory`,
+# `SLACK__conversationsReplies`, `SLACK__reactionsAdd`).
 name: "SLACK"
 integrationType: "HTTP_API"
-description: "Slack chat.postMessage (coday-durable notifications) and conversations.history (feedback channel, read only)."
+description: "Slack chat.postMessage, reactions.add, conversations.history and conversations.replies for coday-durable notifications and feedback channels."
 authSettingName: "SLACK_BOT_TOKEN"
 parameters:
   spec: { file: "{{NAMESPACE_CONFIG_PATH}}/specs/slack-chat.yaml" }
   baseUrl: "https://slack.com/api"
   allowMutations: true
-  includeOperations: ["postMessage", "conversationsHistory"]
+  includeOperations: ["postMessage", "conversationsHistory", "conversationsReplies", "reactionsAdd"]
   responseFormat: "json"
   timeoutSeconds: 30
   operations:
-    # Feedback channel (read only): only what durable reads of a message; a page is 100 messages.
+    # Feedback channel (read only): only what durable reads of a message (reactions included for triager corrections); a page is 100 messages.
     - operationId: conversationsHistory
       maxResponseChars: 120000
-      keepPaths: ["ok", "error", "has_more", "response_metadata.next_cursor", "messages.*.type", "messages.*.subtype", "messages.*.user", "messages.*.bot_id", "messages.*.app_id", "messages.*.text", "messages.*.ts", "messages.*.thread_ts", "messages.*.reply_count", "messages.*.latest_reply", "messages.*.edited.ts", "messages.*.files.*.id"]
+      keepPaths: ["ok", "error", "has_more", "response_metadata.next_cursor", "messages.*.type", "messages.*.subtype", "messages.*.user", "messages.*.bot_id", "messages.*.app_id", "messages.*.text", "messages.*.ts", "messages.*.thread_ts", "messages.*.reply_count", "messages.*.latest_reply", "messages.*.edited.ts", "messages.*.files.*.id", "messages.*.reactions.*.name", "messages.*.reactions.*.users", "messages.*.reactions.*.count"]
+    # Feedback thread replies (read only): author answers and thread additions.
+    - operationId: conversationsReplies
+      maxResponseChars: 120000
+      keepPaths: ["ok", "error", "has_more", "response_metadata.next_cursor", "messages.*.type", "messages.*.subtype", "messages.*.user", "messages.*.bot_id", "messages.*.app_id", "messages.*.text", "messages.*.ts", "messages.*.thread_ts"]

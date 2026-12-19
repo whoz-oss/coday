@@ -134,6 +134,8 @@ tasks.withType<Test> {
     // harness load native helpers reflectively, which the JVM reports as a
     // warning unless native access is enabled for the unnamed module.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
+    // Neo4j 2026.x calls sun.misc.Unsafe::invokeCleaner on JDK 24/25; allow it quietly in test runs.
+    jvmArgs("--sun-misc-unsafe-memory-access=allow")
 }
 
 springBoot {

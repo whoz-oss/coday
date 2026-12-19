@@ -218,7 +218,7 @@ open class TicketTriagePolicy(
         val leftBaseline = existing?.status == IncidentStatus.BASELINE && candidate.readiness != null
         if (!leftBaseline && (existing?.status == IncidentStatus.BASELINE || (existing != null && leftTheSource(existing)))) {
             return if (candidate.critical) {
-                TriageOutcome(IncidentCategory.CODE, emptyList(), startStatus, if (existing?.status == IncidentStatus.BASELINE) leftBaselineNote else TRIAGED_NOTE)
+                TriageOutcome(IncidentCategory.CODE, emptyList(), startStatus, if (existing.status == IncidentStatus.BASELINE) leftBaselineNote else TRIAGED_NOTE)
             } else {
                 TriageOutcome(IncidentCategory.CODE, emptyList())
             }
