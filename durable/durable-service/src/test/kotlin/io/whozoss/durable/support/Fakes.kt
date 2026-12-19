@@ -166,6 +166,22 @@ class FakeFactory : FactoryWorkflows {
         owner: String?,
     ): io.whozoss.durable.factory.FactoryWorkflowMatch? = latestByTicket[ticket]
 
+    /** The `initialRequest` of every start that passed one, by idempotency key. */
+    val initialRequests = mutableMapOf<String, String>()
+
+    override fun start(
+        namespaceId: String,
+        workflowType: String,
+        title: String,
+        ticket: String,
+        idempotencyKey: String,
+        owner: String?,
+        initialRequest: String?,
+    ): WorkflowStart {
+        initialRequest?.let { initialRequests[idempotencyKey] = it }
+        return start(namespaceId, workflowType, title, ticket, idempotencyKey, owner)
+    }
+
     override fun start(namespaceId: String, workflowType: String, title: String, ticket: String, idempotencyKey: String): WorkflowStart {
         startError?.let { return WorkflowStart(null, it) }
         startNamespaces += namespaceId

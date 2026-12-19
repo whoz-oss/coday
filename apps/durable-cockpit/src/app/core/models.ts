@@ -205,6 +205,8 @@ export interface FeedbackRouting {
   jiraProjectKey?: string
   /** AgentOS integration the replies go out through; empty = the one of the Admin page. */
   slackIntegration?: string
+  /** Factory workflow a bug report starts; empty = `bug-analysis`. */
+  bugWorkflowType?: string
   maxPerDay?: number
 }
 

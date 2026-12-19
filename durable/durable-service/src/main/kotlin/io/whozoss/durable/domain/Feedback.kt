@@ -73,7 +73,8 @@ enum class FeedbackRoutingMode { OFF, SIMULATE, ON }
  * The routing settings of a feedback watch. [architectAgent]: the agent that handles evolutions (looks for an existing ticket, creates one
  * otherwise) and answers questions; blank = the default architect of the Admin page. [slackIntegration]: the AgentOS integration the replies
  * go out through; blank = the one of the Admin page. [jiraProjectKey]: where the architect looks for and creates the tickets; blank = the
- * project its own configuration uses. [maxPerDay]: messages handed over per day (UTC), the rest waits for the next day.
+ * project its own configuration uses. [bugWorkflowType]: the Factory workflow that analyses a bug (finds or creates its ticket, or concludes
+ * it is not one); blank = [DEFAULT_BUG_WORKFLOW]. [maxPerDay]: messages handed over per day (UTC), the rest waits for the next day.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class FeedbackRouting(
@@ -81,10 +82,15 @@ data class FeedbackRouting(
     val architectAgent: String? = null,
     val jiraProjectKey: String? = null,
     val slackIntegration: String? = null,
+    val bugWorkflowType: String? = null,
     val maxPerDay: Int = 20,
-)
+) {
+    companion object {
+        const val DEFAULT_BUG_WORKFLOW = "bug-analysis"
+    }
+}
 
-/** Who handles a triaged message: the architect for an evolution or a question, the Factory analysis run for a bug (lot 3b). */
+/** Who handles a triaged message: the architect for an evolution or a question, the Factory bug-analysis run for a bug. */
 enum class FeedbackTask {
     EVOLUTION,
     QUESTION,
@@ -105,7 +111,8 @@ enum class FeedbackTask {
 /**
  * Where the routing of a message stands. QUEUED: nothing sent. ASKED: the question is (or may be) in the architect's case. ANSWERED: its
  * checked answer is stored, the reply is not sent yet. REPLIED: the author got it in the thread. SIMULATED: shown only (mode SIMULATE).
- * WAITING_FACTORY: a bug, waiting for the Factory analysis (lot 3b). UNAVAILABLE: given up, with the reason; nothing more is sent.
+ * WAITING_FACTORY: a bug, with the Factory bug-analysis run (being started while [FeedbackRoutingState.workflowId] is null). UNAVAILABLE:
+ * given up, with the reason; nothing more is sent.
  */
 enum class FeedbackRoutePhase(val final: Boolean) {
     QUEUED(false),
@@ -143,6 +150,9 @@ data class FeedbackRoutingState(
     val replyAttempts: Int = 0,
     val replyTs: String? = null,
     val replyUncertain: Boolean = false,
+    /** A bug: the Factory bug-analysis run, and the status Factory gave at the last look. */
+    val workflowId: String? = null,
+    val workflowStatus: String? = null,
     /** Mode SIMULATE: who would get what. */
     val preview: String? = null,
     val unavailableReason: String? = null,

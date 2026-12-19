@@ -63,6 +63,8 @@ data class FactoryAttempt(
     val activeDurationMs: Long? = null,
     /** Closed WAITING_HUMAN intervals only. */
     val waitingDurationMs: Long? = null,
+    /** The AgentOS case the attempt's agent ran in (null when Factory does not give it). */
+    val caseId: String? = null,
 )
 
 /**

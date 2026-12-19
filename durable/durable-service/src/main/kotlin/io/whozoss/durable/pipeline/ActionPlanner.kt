@@ -48,7 +48,7 @@ object ActionPlanner {
 
     /**
      * The triaged Slack feedback messages to hand over (see [FeedbackRoutingService]), derived from the item's state: a new message of a
-     * watch whose routing is not OFF, until its routing ended. A bug waits for the Factory analysis run (lot 3b): not planned. Never capped
+     * watch whose routing is not OFF, until its routing ended (a bug: while its Factory bug-analysis run goes on). Never capped
      * by the workflow budget nor silenced by a storm: the routing has its own per-day limit.
      */
     private fun feedbackRoutes(incidents: List<WorkItem>, actions: WatchActions): List<RequiredAction> {
@@ -61,7 +61,6 @@ object ActionPlanner {
             when {
                 routing == null -> true
                 mode == FeedbackRoutingMode.ON && routing.phase == FeedbackRoutePhase.SIMULATED -> true
-                routing.phase == FeedbackRoutePhase.WAITING_FACTORY -> false
                 else -> !routing.phase.final
             }
         }.map { RequiredAction(it.id, ActionKind.ROUTE_FEEDBACK) }

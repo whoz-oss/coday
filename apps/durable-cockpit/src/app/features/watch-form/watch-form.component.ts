@@ -304,7 +304,8 @@ const AGENTS_DEBOUNCE_MS = 300
               <small class="hint" role="note">
                 An <b>evolution</b> goes to the architect, who looks for an existing ticket and creates one otherwise; a
                 <b>question</b> goes to the architect, who answers it. The author then gets the answer in the thread of
-                the message, in its language, once. A <b>bug</b> will go to a Factory analysis run (not available yet).
+                the message, in its language, once. A <b>bug</b> starts a Factory analysis run, which creates its ticket
+                or not; its verdict is answered the same way.
                 @if (form.value.feedbackMode === 'SIMULATE') {
                   Simulate: each item shows what would be sent, nothing is sent.
                 }
@@ -334,6 +335,13 @@ const AGENTS_DEBOUNCE_MS = 300
                   />
                   <small>Its bot must be in the channel, with <code>chat:write</code>.</small>
                 </label>
+                <label class="field">
+                  Bug analysis workflow
+                  <input class="input" formControlName="feedbackBugWorkflowType" placeholder="bug-analysis" />
+                  <small>Its last agent message must be the JSON verdict.</small>
+                </label>
+              </div>
+              <div class="cols">
                 <label class="field">
                   Messages handed over per day
                   <input class="input" type="number" min="0" max="500" formControlName="feedbackMaxPerDay" />
@@ -975,6 +983,7 @@ export class WatchFormComponent implements OnInit {
     feedbackAgent: [''],
     feedbackJiraProjectKey: [''],
     feedbackSlackIntegration: [''],
+    feedbackBugWorkflowType: [''],
     feedbackMaxPerDay: [20],
   })
 
@@ -1488,6 +1497,7 @@ export class WatchFormComponent implements OnInit {
         feedbackAgent: routing?.architectAgent ?? '',
         feedbackJiraProjectKey: routing?.jiraProjectKey ?? '',
         feedbackSlackIntegration: routing?.slackIntegration ?? '',
+        feedbackBugWorkflowType: routing?.bugWorkflowType ?? '',
         feedbackMaxPerDay: routing?.maxPerDay ?? 20,
       })
     }
@@ -1576,6 +1586,7 @@ export class WatchFormComponent implements OnInit {
                 architectAgent: blankToUndefined(v.feedbackAgent),
                 jiraProjectKey: blankToUndefined(v.feedbackJiraProjectKey)?.toUpperCase(),
                 slackIntegration: blankToUndefined(v.feedbackSlackIntegration),
+                bugWorkflowType: blankToUndefined(v.feedbackBugWorkflowType),
                 maxPerDay: Number(v.feedbackMaxPerDay),
               }
             : undefined,

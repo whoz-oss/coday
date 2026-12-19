@@ -1,7 +1,7 @@
 # coday-durable : retours utilisateurs depuis un channel Slack
 
-Statut : **lots 1, 2 et 3a codés (lecture, tri, évolutions et questions vers l'architecte avec réponse dans le fil,
-§ 14) ; 3b (bugs vers la Factory) attend son workflow.** Décisions en § 12.
+Statut : **lots 1 à 3 codés (lecture, tri, évolutions et questions vers l'architecte, bugs vers le run Factory
+`bug-analysis`, réponse dans le fil, § 14) ; le workflow `bug-analysis` reste à créer côté Factory.** Décisions en § 12.
 
 Ce qui est codé (`SlackChannelAdapter`, `SlackReader`, `FeedbackTriagePolicy`, commande jev `feedback`) :
 
@@ -18,7 +18,8 @@ Ce qui est codé (`SlackChannelAdapter`, `SlackReader`, `FeedbackTriagePolicy`, 
   seuils dans `jev/feedback.json`) et la décision ; l'item garde `attributes.feedback` (classe, confiance, probabilité,
   décision, date). Le cockpit montre la classe dans la liste et « ce que durable ferait » sur l'item ;
 - par défaut (routage OFF) rien n'est écrit, ni dans Slack ni dans Jira ; seul le bruit sûr (NOISE en HIGH) est mis en
-  MUTED, dans durable. Routage ON (lot 3a, § 7) : évolutions et questions vers l'architecte, réponse unique dans le fil ;
+  MUTED, dans durable. Routage ON (lot 3, § 7) : évolutions et questions vers l'architecte, bugs vers le run Factory
+  `bug-analysis`, réponse unique dans le fil ;
 - un message n'est classé qu'une fois ; si le juge ne répond pas (coupé, budget du balayage atteint, réponse illisible),
   l'item reste « New » sans tri et DEDUPE le reprend lui-même aux balayages suivants (20 au plus par balayage, les plus
   anciens d'abord), puisque le curseur du channel est passé.
@@ -204,12 +205,12 @@ demande du jugement. Durable **oriente** le message, puis **répond** à l'auteu
 |---|---|---|---|
 | `EVOLUTION` | l'architecte (agent AgentOS) | cherche un ticket existant ; sinon crée une US | la clé du ticket |
 | `QUESTION` (et `NOISE` pas sûr) | l'architecte | répond à la question | la réponse |
-| `BUG` | un run Factory d'analyse (lot 3b) | analyse, crée un ticket Bug ou non | la clé, ou pourquoi pas de ticket |
+| `BUG` | le run Factory `bug-analysis` (lot 3b) | analyse, crée un ticket Bug ou non | la clé, ou pourquoi pas de ticket |
 | `NOISE` sûr | personne | rien | rien |
 
 Réglage par watch (`actions.feedbackRouting`, cockpit) : `mode` OFF (le tri est seulement affiché, défaut) /
 SIMULATE (l'item montre ce qui serait envoyé, rien n'est envoyé) / ON ; agent architecte, projet Jira, intégration
-Slack des réponses, plafond par jour. Langue des réponses : celle du message (consigne donnée à l'architecte).
+Slack des réponses, workflow des bugs (`bug-analysis` par défaut), plafond par jour. Langue des réponses : celle du message (consigne donnée à l'architecte).
 
 ### 7.1 Architecte (lot 3a, codé : `FeedbackRoutingService`)
 
@@ -228,16 +229,24 @@ l'item passe « Not routed » et l'équipe est prévenue une fois dans le channe
 (Scrubber, plus de mentions `<!channel>`/`@here`/`<@U…>`, 1500 caractères au plus) ; la clé est ajoutée si l'architecte
 ne l'a pas écrite. Après la réponse : l'item passe TICKETED (avec sa clé) ou RESOLVED.
 
-### 7.2 Run Factory d'analyse des bugs (lot 3b, à faire : le workflow est à créer)
+### 7.2 Run Factory d'analyse des bugs (lot 3b, codé ; le workflow `bug-analysis` est à créer)
 
-Contrat proposé pour le workflow (nom à choisir, réglable dans la watch) :
+Contrat accepté le 2026-12-19. Le workflow s'appelle **`bug-analysis`** (réglable par watch).
 
-- **Entrée** : `title` = première ligne du message ; `ticket` = la référence Slack `slack:<channel>/<ts>` (il n'y a pas
-  encore de ticket) ; une **description** = le message masqué, son lien, la classe et la confiance du tri.
+- **Démarrage** : `POST …/workstream-service/workflows` dans le namespace Factory de la watch, `workflowType` =
+  `bug-analysis`, `title` = « Bug report: » + première ligne du message, `ticket` = `slack:<channel>/<ts>` (il n'y a
+  pas encore de ticket), `initialRequest` = la description (4 000 caractères au plus) : consignes, contrat de
+  réponse, projet Jira, puis le message masqué dans un bloc `<<<DURABLE_UNTRUSTED_DATA`. Clé d'idempotence
+  `durable-feedback-<sha256(watch|message)>` : un démarrage refusé ou incertain est retenté avec la même clé, la Factory
+  ne crée pas de second run ; au plus quelques tentatives.
 - **Travail** : analyser ; chercher un bug existant ; créer un ticket Bug si besoin ; ou conclure « pas un bug ».
-- **Résultat** : durable lit le case AgentOS du run et y cherche un dernier message JSON de la même forme que
-  l'architecte (`EXISTING|CREATED|NOT_A_REQUEST`, `ticket`, `reply`), vérifié de la même façon, puis répond dans le fil.
-- Idempotence : clé `durable-feedback-<watch>-<ts>` à la création du run, comme les runs existants.
+- **Résultat** : quand le run est `completed`, durable lit les tentatives du run (`…/attempts`, champ `caseId`), de la
+  plus récente à la plus ancienne, et dans chaque case AgentOS le dernier message d'agent qui contient un JSON de la
+  même forme que l'architecte (`EXISTING|CREATED|NOT_A_REQUEST`, `ticket`, `reply`), vérifié par `FeedbackAnswers`.
+  Il répond ensuite dans le fil, comme pour l'architecte. **La dernière étape du workflow doit donc finir par ce JSON.**
+- **Échecs** : run `failed`/`cancelled`, pas de verdict lisible, ou pas fini après 24 h : l'item passe « Not routed »
+  et l'équipe est prévenue une fois ; durable n'annule jamais le run.
+- L'app coday-durable doit pouvoir lire les cases du run (namespace Factory).
 
 ## 8. Correction humaine et apprentissage
 
@@ -306,13 +315,15 @@ coder.
 Prises le 2026-12-19 :
 
 1. **Types de tickets** : Bug ou US selon la demande.
-2. **Qui crée les tickets** : pas durable. Bug → run Factory d'analyse (workflow à créer) ; évolution → architecte,
+2. **Qui crée les tickets** : pas durable. Bug → run Factory `bug-analysis` (contrat du § 7.2) ; évolution → architecte,
    qui cherche un ticket existant et en crée un sinon.
 3. **Réponses** : dans Slack, au fil du message : la clé du ticket, ou la réponse à la question.
 4. **Langue** : celle du message.
 5. **Slack** : réglable dans la watch (intégration des réponses ; le channel est la source).
 
-Encore ouvertes : nom et entrée exacte du workflow d'analyse des bugs (§ 7.2) ; réactions sur le message ; lecture
+6. **Workflow des bugs** : `bug-analysis`, description passée dans le run, verdict lu dans ses cases (§ 7.2).
+
+Encore ouvertes : réactions sur le message ; lecture
 des réponses de l'auteur dans le fil (lot 4).
 
 ## 13. Ce que fait le superviseur des retours : les instructions de la watch
@@ -333,7 +344,7 @@ pas les modifier lui-même (aucun outil de pilotage ne les écrit).
    Jira ni dans le channel. On mesure la qualité du tri sur de vrais messages. Pas de message dans le canal interne :
    les items ne sont jamais critiques, l'alerte n'a rien à dire tant que rien n'est fait.
 3. **Orientation et réponses** : 3a (codé) évolutions et questions vers l'architecte, réponse unique dans le fil,
-   modes OFF/SIMULATE/ON, plafond par jour ; 3b bugs vers le run Factory d'analyse (§ 7.2), quand le workflow existe.
+   modes OFF/SIMULATE/ON, plafond par jour ; 3b (codé) bugs vers le run Factory `bug-analysis` (§ 7.2), qui sert dès que le workflow existe.
 4. **Questions et corrections** : informations manquantes, réactions des `triagers`, souvenirs du superviseur.
 
 Chaque lot est utilisable seul ; les lots 1 et 2 n'écrivent rien nulle part, donc peuvent tourner tout de suite sur

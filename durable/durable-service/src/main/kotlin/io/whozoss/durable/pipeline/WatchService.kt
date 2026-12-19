@@ -311,6 +311,7 @@ class WatchService(
                     architectAgent = r.architectAgent?.trim()?.takeIf { it.isNotEmpty() },
                     jiraProjectKey = r.jiraProjectKey?.trim()?.uppercase()?.takeIf { it.isNotEmpty() },
                     slackIntegration = r.slackIntegration?.trim()?.takeIf { it.isNotEmpty() },
+                    bugWorkflowType = r.bugWorkflowType?.trim()?.takeIf { it.isNotEmpty() },
                 )
             },
         )
@@ -445,7 +446,8 @@ class WatchService(
             routing.maxPerDay !in 0..MAX_FEEDBACK_PER_DAY -> "actions.feedbackRouting.maxPerDay must be between 0 and $MAX_FEEDBACK_PER_DAY"
             routing.jiraProjectKey?.trim()?.takeIf { it.isNotEmpty() }?.let { !JIRA_PROJECT.matches(it.uppercase()) } == true ->
                 "actions.feedbackRouting.jiraProjectKey must be a Jira project key (ABC), got: ${routing.jiraProjectKey}"
-            listOfNotNull(routing.architectAgent, routing.slackIntegration).any { it.length > 100 } -> "actions.feedbackRouting: names are at most 100 characters"
+            listOfNotNull(routing.architectAgent, routing.slackIntegration, routing.bugWorkflowType).any { it.length > 100 } ->
+                "actions.feedbackRouting: names are at most 100 characters"
             else -> null
         }
 

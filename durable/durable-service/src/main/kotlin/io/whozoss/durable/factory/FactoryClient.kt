@@ -63,6 +63,20 @@ interface FactoryWorkflows {
         start(namespaceId, workflowType, title, ticket, idempotencyKey)
 
     /**
+     * [start] with the run's [initialRequest] (Factory's free-text description of the work, at most [FactoryClient.INITIAL_REQUEST_MAX] characters): what
+     * the Slack feedback bug analysis passes, the message having no ticket yet. Implementations that cannot pass it keep the default.
+     */
+    fun start(
+        namespaceId: String,
+        workflowType: String,
+        title: String,
+        ticket: String,
+        idempotencyKey: String,
+        owner: String?,
+        initialRequest: String?,
+    ): WorkflowStart = start(namespaceId, workflowType, title, ticket, idempotencyKey, owner)
+
+    /**
      * Finds the latest workflow in Factory for [ticket] across active workstreams (or in [preferredNamespaceId]), so `RECONCILE` can
      * follow a run even when it was launched in another workstream/namespace or replaced by a newer run for the same ticket.
      */
@@ -309,6 +323,16 @@ class FactoryClient(
         ticket: String,
         idempotencyKey: String,
         owner: String?,
+    ): WorkflowStart = start(namespaceId, workflowType, title, ticket, idempotencyKey, owner, null)
+
+    override fun start(
+        namespaceId: String,
+        workflowType: String,
+        title: String,
+        ticket: String,
+        idempotencyKey: String,
+        owner: String?,
+        initialRequest: String?,
     ): WorkflowStart = try {
         val cleaned = workflowType.trim().ifEmpty { DEFAULT_WORKFLOW_TYPE }
         val type = cleaned.substringBefore('@').trim().ifEmpty { DEFAULT_WORKFLOW_TYPE }
@@ -318,11 +342,11 @@ class FactoryClient(
                 ?: return WorkflowStart(null, "Factory has no workflow definition $type@$wanted (or its definitions could not be read)")
         }
         try {
-            post(namespaceId, owner, type, title, ticket, idempotencyKey, pinned)
+            post(namespaceId, owner, type, title, ticket, idempotencyKey, pinned, initialRequest)
         } catch (e: StartRefused) {
             if (pinned != null || !e.ambiguous) throw e
             val latest = pinnable(namespaceId, owner, type).maxWithOrNull(Comparator { a, b -> compareVersions(a.version, b.version) }) ?: throw e
-            post(namespaceId, owner, type, title, ticket, idempotencyKey, latest)
+            post(namespaceId, owner, type, title, ticket, idempotencyKey, latest, initialRequest)
         }
     } catch (e: StartRefused) {
         WorkflowStart(null, e.message)
@@ -342,8 +366,10 @@ class FactoryClient(
         ticket: String,
         idempotencyKey: String,
         pin: FactoryWorkflowOption?,
+        initialRequest: String? = null,
     ): WorkflowStart {
         val body = mutableMapOf<String, Any>("workflowType" to type, "title" to title.take(200), "ticket" to ticket)
+        initialRequest?.trim()?.takeIf { it.isNotEmpty() }?.let { body["initialRequest"] = it.take(INITIAL_REQUEST_MAX) }
         val hash = pin?.definitionHash
         if (pin != null && !hash.isNullOrBlank()) {
             body["definitionVersion"] = pin.version
@@ -521,6 +547,7 @@ class FactoryClient(
                 completedAt = instantOf(a.path("completedAt")),
                 activeDurationMs = a.path("activeDurationMs").takeIf { it.isNumber }?.asLong(),
                 waitingDurationMs = a.path("waitingDurationMs").takeIf { it.isNumber }?.asLong(),
+                caseId = a.path("caseId").textValue()?.takeIf { it.isNotBlank() },
             )
         }
         return FactoryRead(items, data.path("truncated").asBoolean(false))
@@ -615,6 +642,9 @@ class FactoryClient(
 
     companion object : KLogging() {
         const val DEFAULT_WORKFLOW_TYPE = "bug-fix"
+
+        /** Factory's bound on a run's `initialRequest`. */
+        const val INITIAL_REQUEST_MAX = 4000
 
         private const val AMBIGUOUS_DEFINITION = "WORKFLOW_DEFINITION_AMBIGUOUS"
 

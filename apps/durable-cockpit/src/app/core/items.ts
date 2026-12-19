@@ -249,6 +249,9 @@ export interface FeedbackRoutingView {
   reply?: string
   replyUncertain: boolean
   preview?: string
+  /** The Factory run a bug report started, and its last known status. */
+  workflowId?: string
+  workflowStatus?: string
   unavailableReason?: string
   lastError?: string
 }
@@ -262,7 +265,7 @@ const ROUTE_PHASE_LABELS: Record<FeedbackRoutingView['phase'], string> = {
   ANSWERED: 'Answer ready, not posted yet',
   REPLIED: 'Author answered in the thread',
   SIMULATED: 'Simulated: nothing was sent',
-  WAITING_FACTORY: 'Waits for the Factory analysis run (not available yet)',
+  WAITING_FACTORY: 'With the Factory bug-analysis run',
   UNAVAILABLE: 'Not routed',
 }
 
@@ -283,6 +286,8 @@ export function itemFeedbackRouting(item: Incident): FeedbackRoutingView | undef
     reply: text(r['reply']),
     replyUncertain: r['replyUncertain'] === true,
     preview: text(r['preview']),
+    workflowId: text(r['workflowId']),
+    workflowStatus: text(r['workflowStatus']),
     unavailableReason: text(r['unavailableReason']),
     lastError: text(r['lastError']),
   }

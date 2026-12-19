@@ -247,6 +247,15 @@ import {
                     <span class="muted"> · {{ r.agent }}</span>
                   }
                 </dd>
+                @if (r.workflowId) {
+                  <dt>Factory run</dt>
+                  <dd>
+                    <code>{{ r.workflowId }}</code>
+                    @if (r.workflowStatus) {
+                      <span class="muted"> · {{ r.workflowStatus }}</span>
+                    }
+                  </dd>
+                }
                 @if (r.outcome) {
                   <dt>Outcome</dt>
                   <dd>

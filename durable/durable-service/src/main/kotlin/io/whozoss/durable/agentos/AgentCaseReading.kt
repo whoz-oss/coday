@@ -38,6 +38,10 @@ object AgentCaseReading {
         return Reading.Answered(text)
     }
 
+    /** The agent messages of a case, newest first (a Factory step's case, read once the run is over). */
+    fun agentMessages(events: List<CaseEventView>): List<String> =
+        events.filter { it.type == MESSAGE && it.role == AGENT && it.text.isNotBlank() }.map { it.text }.reversed()
+
     /** Whether the message carrying [marker] is already in the case (a post whose outcome was unknown did land). */
     fun posted(events: List<CaseEventView>, marker: String): Boolean = events.any { it.role == USER && marker in it.text }
 

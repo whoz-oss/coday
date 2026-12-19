@@ -354,4 +354,16 @@ describe('feedback routing', () => {
       itemFeedbackRouting(item({ attributes: { feedbackRouting: { task: 'X', phase: 'REPLIED' } } }))
     ).toBeUndefined()
   })
+
+  it('reads the Factory run a bug report started', () => {
+    const bug = item({
+      attributes: {
+        feedbackRouting: { task: 'BUG', phase: 'WAITING_FACTORY', workflowId: 'wf-9', workflowStatus: 'running' },
+      },
+    })
+    const r = itemFeedbackRouting(bug)!
+    expect(r.workflowId).toBe('wf-9')
+    expect(r.workflowStatus).toBe('running')
+    expect(routePhaseLabel(r.phase)).toBe('With the Factory bug-analysis run')
+  })
 })
