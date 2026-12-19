@@ -18,6 +18,8 @@ import {
   itemKind,
   itemOtherKey,
   itemProcessing,
+  feedbackClassLabel,
+  itemFeedback,
   itemReadinessMissing,
   itemReadinessReason,
   itemService,
@@ -276,6 +278,8 @@ export class WatchDetailComponent implements OnInit {
   protected readonly onlyMine = sourceOnlyMine
   protected readonly kindName = sourceKindLabel
   protected readonly readinessMissing = itemReadinessMissing
+  protected readonly feedbackOf = itemFeedback
+  protected readonly feedbackClass = feedbackClassLabel
   protected readonly readinessReason = itemReadinessReason
 
   protected readonly logs = computed(() => logLines(this.incidents()))

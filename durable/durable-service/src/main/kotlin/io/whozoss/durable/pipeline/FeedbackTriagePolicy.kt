@@ -1,28 +1,36 @@
 package io.whozoss.durable.pipeline
 
+import io.whozoss.durable.domain.FeedbackDecision
+import io.whozoss.durable.domain.FeedbackState
 import io.whozoss.durable.domain.IncidentCategory
+import io.whozoss.durable.domain.IncidentStatus
+import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.TriageProfile
 import io.whozoss.durable.domain.Watch
 import io.whozoss.durable.domain.WorkItem
+import io.whozoss.durable.judge.Judge
 import io.whozoss.durable.judge.JudgeScope
 import io.whozoss.durable.store.IncidentRepository
 import org.springframework.stereotype.Component
 import java.time.Instant
 
 /**
- * The `FEEDBACK` profile (Slack feedback channel, docs/slack-feedback-design.md), **lot 1**: no triage yet. No judge call, never critical,
- * category UNKNOWN: each root message becomes an item DETECTED, shown in the cockpit, and nothing else happens to it. The classification
- * (bug / evolution / question / noise), the duplicates and the tickets are lot 2 and 3. A message read again (a retried sweep, an edited
- * message) is the same item: deduplicated by its fingerprint.
+ * The `FEEDBACK` profile (Slack feedback channel, docs/slack-feedback-design.md), **lot 2: triage, still nothing written**. The judge
+ * says what a message is (bug / evolution / question / noise, command `feedback`), the rules of § 5 decide what durable would do
+ * ([FeedbackDecision]) and the item keeps both ([FeedbackState], attribute `feedback`): shown in the cockpit, nothing posted in Slack,
+ * no Jira ticket. Only noise the judge is sure of is muted, in durable. Never critical, so no alert either.
+ *
+ * A message is triaged once: read again (a retried sweep, an edited message) it keeps its triage. When the judge cannot answer
+ * (disabled, over the sweep's call budget, broken answer) the item stays DETECTED without triage, and since the channel's cursor
+ * has moved on, DEDUPE brings it back itself at the next sweeps (at most [RETRIES_PER_SWEEP], oldest first) until it is triaged.
+ * Duplicates with existing tickets and the tickets themselves are lot 3.
  */
 @Component
-class FeedbackTriagePolicy(private val incidents: IncidentRepository) : TriagePolicy {
+class FeedbackTriagePolicy(private val incidents: IncidentRepository, private val judge: Judge) : TriagePolicy {
     override val profile = TriageProfile.FEEDBACK
 
     override fun gate(candidates: List<Candidate>, watch: Watch, scope: JudgeScope): List<Candidate> =
-        candidates.map {
-            it.copy(critical = false, criticality = null, category = IncidentCategory.UNKNOWN, gateReason = "feedback: read only, not triaged yet")
-        }
+        candidates.map { it.copy(critical = false, criticality = null, category = IncidentCategory.UNKNOWN, gateReason = GATE_REASON) }
 
     override fun dedupe(candidates: List<Candidate>, watch: Watch, scope: JudgeScope): DedupeOutcome {
         val unique = candidates.distinctBy { it.fingerprint }
@@ -30,9 +38,63 @@ class FeedbackTriagePolicy(private val incidents: IncidentRepository) : TriagePo
             val known = incidents.findByFingerprint(watch.id, candidate.fingerprint)
             if (known == null) candidate else candidate.copy(incidentId = known.id, isNew = false)
         }
-        return DedupeOutcome(kept, duplicates = candidates.size - unique.size)
+        return DedupeOutcome(kept + untriaged(watch, kept.map { it.fingerprint }.toSet()), duplicates = candidates.size - unique.size)
     }
 
-    override fun triage(candidate: Candidate, existing: WorkItem?, scope: JudgeScope, now: Instant): TriageOutcome =
-        TriageOutcome(IncidentCategory.UNKNOWN, emptyList())
+    override fun triage(candidate: Candidate, existing: WorkItem?, scope: JudgeScope, now: Instant): TriageOutcome {
+        if (existing != null && FeedbackState.of(existing.attributes) != null) return TriageOutcome(IncidentCategory.UNKNOWN, emptyList())
+        val judged = judge.feedback(candidate, scope)
+        val answer = judged.value ?: return TriageOutcome(IncidentCategory.UNKNOWN, listOfNotNull(judged.verdict))
+        val decision = FeedbackDecision.of(answer.classification, answer.confidence)
+        val state = FeedbackState(
+            classification = answer.classification,
+            confidence = answer.confidence,
+            probability = answer.probability,
+            decision = decision,
+            at = now.toString(),
+        )
+        val muted = decision == FeedbackDecision.MUTE
+        return TriageOutcome(
+            category = if (muted) IncidentCategory.NOISE else IncidentCategory.UNKNOWN,
+            verdicts = listOfNotNull(judged.verdict),
+            status = if (muted) IncidentStatus.MUTED else null,
+            note = if (muted) "feedback: ${answer.classification} (${answer.confidence}), muted" else null,
+            attributes = state.toAttributes(emptyMap()),
+        )
+    }
+
+    /** The items of the watch still waiting for their triage, as candidates of this sweep; none while the judge is off. */
+    private fun untriaged(watch: Watch, inBatch: Set<String>): List<Candidate> {
+        if (!judge.enabled) return emptyList()
+        return incidents.findByWatch(watch.id, setOf(IncidentStatus.DETECTED))
+            .asSequence()
+            .filter { it.sourceKind == SourceKind.SLACK_CHANNEL && it.fingerprint !in inBatch && FeedbackState.of(it.attributes) == null }
+            .sortedBy { it.firstSeen }
+            .take(RETRIES_PER_SWEEP)
+            .map { item ->
+                Candidate(
+                    fingerprint = item.fingerprint,
+                    sourceId = item.sourceId.orEmpty(),
+                    sourceKind = item.sourceKind,
+                    title = item.title.orEmpty(),
+                    count = item.occurrences,
+                    firstSeen = item.firstSeen,
+                    lastSeen = item.lastSeen,
+                    evidence = item.samples,
+                    attributes = item.attributes,
+                    externalKey = item.externalKey,
+                    incidentId = item.id,
+                    isNew = false,
+                    gateReason = RETRY_REASON,
+                )
+            }
+            .toList()
+    }
+
+    companion object {
+        /** Items brought back for a triage the judge could not give earlier, per sweep: the rest waits for the next ones. */
+        const val RETRIES_PER_SWEEP = 20
+        private const val GATE_REASON = "feedback: classified by the judge, decided by the rules, nothing written"
+        private const val RETRY_REASON = "feedback: not triaged yet, asked again"
+    }
 }

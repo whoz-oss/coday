@@ -23,6 +23,11 @@ describe('watchStatusLabel', () => {
     expect(watchStatusLabel('MUTED', 'DATADOG_LOGS', 'left the source')).toBe('Muted')
   })
 
+  it('says a Slack feedback message is new, not ready: nothing is done with it yet', () => {
+    expect(watchStatusLabel('DETECTED', 'SLACK_CHANNEL')).toBe('New')
+    expect(watchStatusLabel('MUTED', 'SLACK_CHANNEL', 'feedback: NOISE (HIGH), muted')).toBe('Muted')
+  })
+
   it('describes a ticket by what it means for it', () => {
     const label = (status: IncidentStatus) => watchStatusLabel(status, 'JIRA')
     expect(label('DETECTED')).toBe('Ready')

@@ -5,6 +5,11 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.whozoss.durable.agentos.AppToolResult
 import io.whozoss.durable.config.DurableProperties
+import io.whozoss.durable.domain.FeedbackAnswer
+import io.whozoss.durable.domain.FeedbackClass
+import io.whozoss.durable.domain.FeedbackConfidence
+import io.whozoss.durable.domain.FeedbackDecision
+import io.whozoss.durable.domain.FeedbackState
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.SourceKind
 import io.whozoss.durable.domain.SweepTrigger
@@ -87,7 +92,7 @@ class SlackChannelTest {
     private val adapter = SlackChannelAdapter(SlackReader(properties, tools))
     private val service = SweepService(
         watches, InMemorySweepRepository(), incidents, InMemoryCheckpointRepository(), InMemoryJudgeLedger(), SourceAdapters(listOf(adapter)),
-        TriagePolicies(listOf(FeedbackTriagePolicy(incidents))), notifier, factory, tickets,
+        TriagePolicies(listOf(FeedbackTriagePolicy(incidents, judge))), notifier, factory, tickets,
         jacksonObjectMapper().registerModule(JavaTimeModule()), clock, properties,
     )
 
@@ -122,7 +127,7 @@ class SlackChannelTest {
     }
 
     @Test
-    fun `each root message of a person is an item, scrubbed, and nothing is written anywhere nor judged`() {
+    fun `each root message of a person is an item, scrubbed, and nothing is written anywhere`() {
         watch()
         post(-60, "Old message, before the watch: history, never treated")
         val bug = post(5, "Export fails for client@acme.com\nsteps: open the report, click export", extra = mapOf("reply_count" to 2, "latest_reply" to ts(7)))
@@ -145,7 +150,8 @@ class SlackChannelTest {
         assertEquals(2, first.attributes["replyCount"])
         assertEquals("https://acme.slack.com/archives/C0FEEDBACK/p${bug.replace(".", "")}", first.attributes["url"])
         assertTrue(items.none { it.critical })
-        assertEquals(0, judge.calls, "lot 1: no judge call")
+        assertEquals(items.map { it.fingerprint }.toSet(), judge.feedbackAsked.map { it.fingerprint }.toSet(), "each message asked to the judge")
+        assertTrue(items.all { FeedbackState.of(it.attributes) == null }, "the judge could not answer: no triage")
         assertTrue(notifier.sent.isEmpty(), "nothing told, the feedback channel included: ${notifier.sent}")
         assertTrue(tickets.created.isEmpty() && factory.starts.isEmpty())
         assertTrue(tools.calls.all { it.second == tool }, "only the read operation")
@@ -179,6 +185,92 @@ class SlackChannelTest {
         assertEquals((3 + burst).toInt(), incidents.items.size, "what was posted during the backfill comes next")
         assertEquals(ts(65), cursor())
         assertEquals(incidents.items.size, incidents.items.values.map { it.fingerprint }.distinct().size, "no item twice")
+    }
+
+    @Test
+    fun `the judge classifies, the rules decide, and nothing is written, only sure noise is muted, in durable`() {
+        watch()
+        val said = mapOf(
+            "Export fails with a 500" to FeedbackAnswer(FeedbackClass.BUG, FeedbackConfidence.HIGH, 0.93),
+            "Could we filter by date?" to FeedbackAnswer(FeedbackClass.EVOLUTION, FeedbackConfidence.LOW, 0.45),
+            "How do I share a report?" to FeedbackAnswer(FeedbackClass.QUESTION, FeedbackConfidence.MEDIUM, 0.6),
+            "thanks team!" to FeedbackAnswer(FeedbackClass.NOISE, FeedbackConfidence.HIGH, 0.95),
+            "hmm" to FeedbackAnswer(FeedbackClass.NOISE, FeedbackConfidence.LOW, 0.4),
+        )
+        judge.feedbackAnswer = { said[it.title] }
+        said.keys.forEachIndexed { i, text -> post(i + 1L, text, user = "U$i") }
+
+        sweep(30)
+
+        val byTitle = incidents.items.values.associateBy { it.title }
+        fun state(title: String) = FeedbackState.of(byTitle.getValue(title).attributes)!!
+        assertEquals(FeedbackDecision.TICKET, state("Export fails with a 500").decision)
+        assertEquals(FeedbackDecision.TICKET_DOUBTFUL, state("Could we filter by date?").decision)
+        assertEquals(FeedbackDecision.ANSWER, state("How do I share a report?").decision)
+        assertEquals(FeedbackDecision.MUTE, state("thanks team!").decision)
+        assertEquals(FeedbackDecision.ANSWER, state("hmm").decision, "unsure noise is answered, not muted")
+        assertEquals(IncidentStatus.MUTED, byTitle.getValue("thanks team!").status)
+        assertEquals(said.keys - "thanks team!", byTitle.values.filter { it.status == IncidentStatus.DETECTED }.map { it.title }.toSet())
+        assertEquals(FeedbackClass.BUG, state("Export fails with a 500").classification)
+        assertEquals(0.93, state("Export fails with a 500").probability)
+        assertTrue(byTitle.values.all { it.verdicts.single().command == "feedback" })
+        assertTrue(byTitle.values.none { it.critical })
+        assertTrue(notifier.sent.isEmpty() && tickets.created.isEmpty() && factory.starts.isEmpty())
+        assertTrue(tools.calls.all { it.second == tool }, "only the read operation")
+
+        // Read again or not, a triaged message is never asked about again.
+        val asked = judge.feedbackAsked.size
+        sweep(45)
+        assertEquals(asked, judge.feedbackAsked.size)
+    }
+
+    @Test
+    fun `a message the judge could not triage is asked about again at the next sweeps, though the channel is not read again`() {
+        watch()
+        post(5, "Export fails")
+        sweep(30)
+        val item = incidents.items.values.single()
+        assertNull(FeedbackState.of(item.attributes))
+        assertEquals(IncidentStatus.DETECTED, item.status)
+
+        judge.feedbackAnswer = { FeedbackAnswer(FeedbackClass.BUG, FeedbackConfidence.MEDIUM, 0.7) }
+        sweep(45)
+        assertEquals(ts(5), tools.calls.last().third["oldest"], "the channel is read from its cursor: the message is not in it")
+        val triaged = incidents.items.getValue(item.id)
+        assertEquals(FeedbackDecision.TICKET, FeedbackState.of(triaged.attributes)!!.decision)
+        assertEquals(1, incidents.items.size)
+        assertEquals(2, judge.feedbackAsked.size)
+        assertEquals(item.samples, triaged.samples, "the message is the same")
+    }
+
+    @Test
+    fun `while the judge is off nothing is asked again, and an item stays untriaged`() {
+        val off = FakeJudge(enabled = false)
+        val policy = FeedbackTriagePolicy(incidents, off)
+        watch()
+        post(5, "Export fails")
+        sweep(30)
+        val known = policy.dedupe(emptyList(), watches.findById("w1")!!, io.whozoss.durable.judge.JudgeScope("s"))
+        assertTrue(known.candidates.isEmpty())
+        val retried = FeedbackTriagePolicy(incidents, judge).dedupe(emptyList(), watches.findById("w1")!!, io.whozoss.durable.judge.JudgeScope("s"))
+        assertEquals(listOf(incidents.items.values.single().id), retried.candidates.map { it.incidentId })
+    }
+
+    @Test
+    fun `the rules of the design note, whatever the judge says`() {
+        val expected = mapOf(
+            (FeedbackClass.NOISE to FeedbackConfidence.HIGH) to FeedbackDecision.MUTE,
+            (FeedbackClass.NOISE to FeedbackConfidence.MEDIUM) to FeedbackDecision.ANSWER,
+            (FeedbackClass.NOISE to FeedbackConfidence.LOW) to FeedbackDecision.ANSWER,
+            (FeedbackClass.QUESTION to FeedbackConfidence.HIGH) to FeedbackDecision.ANSWER,
+            (FeedbackClass.QUESTION to FeedbackConfidence.LOW) to FeedbackDecision.ANSWER,
+            (FeedbackClass.BUG to FeedbackConfidence.HIGH) to FeedbackDecision.TICKET,
+            (FeedbackClass.BUG to FeedbackConfidence.MEDIUM) to FeedbackDecision.TICKET,
+            (FeedbackClass.BUG to FeedbackConfidence.LOW) to FeedbackDecision.TICKET_DOUBTFUL,
+            (FeedbackClass.EVOLUTION to FeedbackConfidence.MEDIUM) to FeedbackDecision.TICKET,
+            (FeedbackClass.EVOLUTION to FeedbackConfidence.LOW) to FeedbackDecision.TICKET_DOUBTFUL,
+        )
+        expected.forEach { (input, decision) -> assertEquals(decision, FeedbackDecision.of(input.first, input.second), "$input") }
     }
 
     @Test

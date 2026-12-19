@@ -224,6 +224,9 @@
                           >missing: {{ readinessMissing(i).join(', ') }}</small
                         >
                       }
+                      @if (feedbackOf(i); as f) {
+                        <small class="muted" style="display: block">{{ feedbackClass(f) }}</small>
+                      }
                       @if (i.status === 'MUTED' && readinessReason(i); as reason) {
                         <small class="muted" style="display: block">{{ reason }}</small>
                       }

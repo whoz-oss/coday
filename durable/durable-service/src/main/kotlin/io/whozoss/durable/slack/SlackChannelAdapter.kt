@@ -17,10 +17,10 @@ import java.net.URI
 import java.time.Instant
 
 /**
- * A Slack channel where users post their feedback (docs/slack-feedback-design.md), **lot 1: read only**. One candidate per root message
- * (`slack:<channel>:<ts>`, a reply belongs to its root and is not an item), its text scrubbed before it is stored. Nothing is ever written,
- * neither in the channel nor in Jira, and the judge is not called: the items are only shown in the cockpit, to see the real volume and noise
- * before the triage (lot 2) is switched on. The kind is alert-only and its items are never critical, so no Slack alert either.
+ * A Slack channel where users post their feedback (docs/slack-feedback-design.md): this adapter only reads. One candidate per root
+ * message (`slack:<channel>:<ts>`, a reply belongs to its root and is not an item), its text scrubbed before it is stored. Nothing is ever
+ * written, neither in the channel nor in Jira: the items and their triage ([io.whozoss.durable.pipeline.FeedbackTriagePolicy]) are only
+ * shown in the cockpit. The kind is alert-only and its items are never critical, so no Slack alert either.
  *
  * What can be pasted: the channel's link (`https://<workspace>.slack.com/archives/C0123ABCD`, also with a message part
  * `/p1700000000000200`, or `https://app.slack.com/client/T…/C0123ABCD`), or `slack:C0123ABCD`. A channel name (#feedback) is not resolved:
@@ -63,7 +63,7 @@ class SlackChannelAdapter(private val slack: SlackReader) : SourceAdapter {
         require(CHANNEL_ID.matches(source.query.trim())) { "A Slack channel id looks like C0123ABCD (got: ${source.query.take(40)})" }
         val unknown = source.config.keys - setOf(WORKSPACE)
         require(unknown.isEmpty()) {
-            "Unknown option(s) for a Slack channel: ${unknown.joinToString()} (lot 1 reads the channel only: nothing to set)"
+            "Unknown option(s) for a Slack channel: ${unknown.joinToString()} (the channel is only read for now: nothing to set)"
         }
         (source.config[WORKSPACE] as? String)?.let { require(WORKSPACE_HOST.matches(it)) { "workspace must be <name>.slack.com" } }
     }

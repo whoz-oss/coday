@@ -1,9 +1,9 @@
 # coday-durable : retours utilisateurs depuis un channel Slack
 
-Statut : **lot 1 codé (lecture seule, § 14), le reste est en conception.** Les décisions ouvertes sont listées en fin
-de note (§ 12).
+Statut : **lots 1 et 2 codés (lecture et tri, rien n'est écrit, § 14), le reste est en conception.** Les décisions
+ouvertes sont listées en fin de note (§ 12).
 
-Ce que fait le lot 1, tel que codé (`SlackChannelAdapter`, `SlackReader`, `FeedbackTriagePolicy`) :
+Ce qui est codé (`SlackChannelAdapter`, `SlackReader`, `FeedbackTriagePolicy`, commande jev `feedback`) :
 
 - source `SLACK_CHANNEL` (profil `FEEDBACK`, alert-only) : on colle le lien du channel
   (`https://<workspace>.slack.com/archives/C…`, `https://app.slack.com/client/T…/C…`) ou `slack:C…` ; le nom `#feedback`
@@ -12,10 +12,15 @@ Ce que fait le lot 1, tel que codé (`SlackChannelAdapter`, `SlackReader`, `Feed
   invité dans le channel) ; une erreur Slack (`not_in_channel`, `missing_scope`...) est expliquée au moment de l'inspect ;
 - un item par message racine d'une personne (`slack:<channel>:<ts>`), texte passé au `Scrubber`, auteur gardé comme id
   Slack ; bots (durable compris), messages système et réponses de fil ignorés ;
-- aucun juge, jamais critique, catégorie UNKNOWN : rien n'est écrit, ni dans Slack ni dans Jira ;
 - volume : au plus 200 messages par balayage (2 pages de 100) ; au-delà, la rafale est lue à rebours sur les balayages
-  suivants (curseur `B:<oldest>:<latest>:<newest>`), sans trou ni double lecture.
-
+  suivants (curseur `B:<oldest>:<latest>:<newest>`), sans trou ni double lecture ;
+- tri (§ 5) : le juge classe (BUG / EVOLUTION / QUESTION / NOISE), le code fixe la confiance (HIGH ≥ 0,8, MEDIUM ≥ 0,55,
+  seuils dans `jev/feedback.json`) et la décision ; l'item garde `attributes.feedback` (classe, confiance, probabilité,
+  décision, date). Le cockpit montre la classe dans la liste et « ce que durable ferait » sur l'item ;
+- rien n'est écrit, ni dans Slack ni dans Jira ; seul le bruit sûr (NOISE en HIGH) est mis en MUTED, dans durable ;
+- un message n'est classé qu'une fois ; si le juge ne répond pas (coupé, budget du balayage atteint, réponse illisible),
+  l'item reste « New » sans tri et DEDUPE le reprend lui-même aux balayages suivants (20 au plus par balayage, les plus
+  anciens d'abord), puisque le curseur du channel est passé.
 
 ## 1. Objectif
 
@@ -157,6 +162,10 @@ réponse structurée :
   "missing": ["navigateur", "étapes pour reproduire"], "keywords": ["export", "csv"] }
 ```
 
+Codé (lot 2) : jev ne rend que des réponses typées (choix, score, oui/non), pas de texte libre. La commande `feedback`
+pose donc une seule question à choix ; `summary`, `missing` et `keywords` viendront avec les lots 3 et 4 (questions
+oui/non par information attendue, comme `readiness`).
+
 **Les règles décident**, pas le juge :
 
 | Juge | Règle |
@@ -290,8 +299,9 @@ pas les modifier lui-même (aucun outil de pilotage ne les écrit).
 
 1. **Lecture seule** (codé) : spec Slack, adaptateur `SLACK_CHANNEL`, items visibles dans le cockpit, aucune écriture.
    Permet de voir le volume réel et le bruit. Pas encore : lecture des fils, messages modifiés dans `samples`.
-2. **Tri** : profil `FEEDBACK`, juge + règles, résultat affiché dans le cockpit et dans le canal interne, toujours
-   sans écrire ni dans Jira ni dans le channel. On mesure la qualité du tri sur de vrais messages.
+2. **Tri** (codé) : profil `FEEDBACK`, juge + règles, résultat affiché dans le cockpit, toujours sans écrire ni dans
+   Jira ni dans le channel. On mesure la qualité du tri sur de vrais messages. Pas de message dans le canal interne :
+   les items ne sont jamais critiques, l'alerte n'a rien à dire tant que rien n'est fait.
 3. **Tickets et réponses** : doublons, création Jira, réponses dans le fil, quotas.
 4. **Questions et corrections** : informations manquantes, réactions des `triagers`, souvenirs du superviseur.
 

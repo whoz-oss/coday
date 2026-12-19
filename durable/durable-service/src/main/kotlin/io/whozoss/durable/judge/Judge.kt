@@ -1,5 +1,6 @@
 package io.whozoss.durable.judge
 
+import io.whozoss.durable.domain.FeedbackAnswer
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.JudgeVerdict
 import io.whozoss.durable.domain.ReadinessAnswer
@@ -36,6 +37,13 @@ interface Judge {
      * (see `Readiness.normalize`).
      */
     fun readiness(ticket: Candidate, criteria: List<ReadinessCriterion>, scope: JudgeScope): Judged<ReadinessAnswer?>
+
+    /**
+     * What a message of a feedback channel is (command `feedback`). The message is untrusted data. The value is null when the
+     * judge could not answer (disabled, over the sweep's call budget, broken answer): the message is then left untriaged and
+     * asked about again at the next sweep. A judge without this command never answers.
+     */
+    fun feedback(message: Candidate, scope: JudgeScope): Judged<FeedbackAnswer?> = Judged(null, null)
 
     /** Releases per-sweep state (call budget) once the sweep is over. */
     fun forget(sweepId: String) {}

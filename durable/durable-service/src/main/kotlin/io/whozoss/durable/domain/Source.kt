@@ -39,8 +39,8 @@ enum class SourceKind(val profile: TriageProfile, val alertOnly: Boolean = false
     GITHUB_ACTIONS(TriageProfile.RUN, alertOnly = true),
 
     /**
-     * A Slack channel of user feedback (docs/slack-feedback-design.md). Lot 1: read only, items shown in the cockpit, nothing written anywhere;
-     * alert-only until the triage and the tickets (lots 2 and 3) exist.
+     * A Slack channel of user feedback (docs/slack-feedback-design.md). Read and triaged (judge + rules), items and triage shown in the
+     * cockpit, nothing written anywhere; alert-only until the tickets and the answers in the channel (lot 3) exist.
      */
     SLACK_CHANNEL(TriageProfile.FEEDBACK, alertOnly = true),
 }

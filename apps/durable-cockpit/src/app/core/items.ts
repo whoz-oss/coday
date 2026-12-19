@@ -182,6 +182,7 @@ const INTERNAL_ATTRIBUTES = [
   'assignmentHold',
   'failureDiagnosis',
   'sequencing',
+  'feedback',
 ]
 
 const PHASES: DiagnosisPhase[] = ['QUEUED', 'STARTING', 'ANALYSING', 'DIAGNOSED', 'UNAVAILABLE']
@@ -194,6 +195,56 @@ function text(value: unknown): string | undefined {
 
 function textList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length > 0) : []
+}
+
+/** The triage of a Slack feedback message (`attributes.feedback`): what the judge says it is, and what the rules would do with it. */
+export interface FeedbackTriage {
+  classification: 'BUG' | 'EVOLUTION' | 'QUESTION' | 'NOISE'
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW'
+  probability?: number
+  decision: 'MUTE' | 'ANSWER' | 'TICKET' | 'TICKET_DOUBTFUL'
+  at?: string
+}
+
+const FEEDBACK_CLASSES = ['BUG', 'EVOLUTION', 'QUESTION', 'NOISE'] as const
+const FEEDBACK_CONFIDENCES = ['HIGH', 'MEDIUM', 'LOW'] as const
+const FEEDBACK_DECISIONS = ['MUTE', 'ANSWER', 'TICKET', 'TICKET_DOUBTFUL'] as const
+
+const FEEDBACK_CLASS_LABELS: Record<FeedbackTriage['classification'], string> = {
+  BUG: 'Bug',
+  EVOLUTION: 'Evolution',
+  QUESTION: 'Question',
+  NOISE: 'Noise',
+}
+
+/** What durable would do: nothing is done yet, only shown (muting excepted, which stays in durable). */
+const FEEDBACK_DECISION_LABELS: Record<FeedbackTriage['decision'], string> = {
+  MUTE: 'Muted, no answer',
+  ANSWER: 'Would answer in the thread, no ticket',
+  TICKET: 'Would create a ticket',
+  TICKET_DOUBTFUL: 'Would create a ticket marked doubtful and mention the triagers',
+}
+
+/** The triage of a feedback item, read defensively; undefined while the judge has not answered (or for another kind). */
+export function itemFeedback(item: Incident): FeedbackTriage | undefined {
+  const raw = item.attributes?.['feedback']
+  if (!raw || typeof raw !== 'object') return undefined
+  const r = raw as Record<string, unknown>
+  const classification = FEEDBACK_CLASSES.find((c) => c === r['classification'])
+  const confidence = FEEDBACK_CONFIDENCES.find((c) => c === r['confidence'])
+  const decision = FEEDBACK_DECISIONS.find((d) => d === r['decision'])
+  if (!classification || !confidence || !decision) return undefined
+  const probability = typeof r['probability'] === 'number' ? r['probability'] : undefined
+  return { classification, confidence, decision, probability, at: text(r['at']) }
+}
+
+/** "Bug · high confidence" */
+export function feedbackClassLabel(triage: FeedbackTriage): string {
+  return `${FEEDBACK_CLASS_LABELS[triage.classification]} · ${triage.confidence.toLowerCase()} confidence`
+}
+
+export function feedbackDecisionLabel(decision: FeedbackTriage['decision']): string {
+  return FEEDBACK_DECISION_LABELS[decision]
 }
 
 /**

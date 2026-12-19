@@ -6,6 +6,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.config.DurableSettingsService
 import io.whozoss.durable.agentos.AppTools
+import io.whozoss.durable.domain.FeedbackAnswer
+import io.whozoss.durable.domain.FeedbackClass
+import io.whozoss.durable.domain.FeedbackConfidence
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.JudgeCall
 import io.whozoss.durable.domain.JudgeVerdict
@@ -66,6 +69,7 @@ class JevJudge(
     private val sameIncidentCommand = JevCommand.load(mapper, "same-incident")
     private val fixabilityCommand = JevCommand.load(mapper, "fixability")
     private val readinessCommand = JevCommand.load(mapper, "readiness")
+    private val feedbackCommand = JevCommand.load(mapper, "feedback")
 
     private val client: JevClient by lazy {
         clientOverride ?: JevClient("", "", mapper, Duration.ofSeconds(props.timeoutSeconds))
@@ -175,6 +179,33 @@ class JevJudge(
     }
 
     /**
+     * A feedback message: its scrubbed text (the first sample, written by a user, so data) and how many files and replies it has. The
+     * level of confidence is the code's, from the thresholds of the command's policy.
+     */
+    override fun feedback(message: Candidate, scope: JudgeScope): Judged<FeedbackAnswer?> {
+        val state = mapper.createObjectNode().apply {
+            putObject("message").apply {
+                put("text", (message.evidence.firstOrNull()?.message ?: message.title).take(FEEDBACK_MAX))
+                (message.attributes["files"] as? Number)?.let { put("files", it.toInt()) }
+                (message.attributes["replyCount"] as? Number)?.takeIf { it.toInt() > 0 }?.let { put("replies", it.toInt()) }
+            }
+        }
+        val result = ask(feedbackCommand, state, message.fingerprint, scope) ?: return Judged(null, null)
+        val answer = result.answers.path("classification")
+        val classification = runCatching { FeedbackClass.valueOf(answer.path("choice").asText()) }.getOrNull() ?: return Judged(null, null)
+        val probability = answer.path("confidence").asDouble()
+        val confidence = when {
+            probability >= feedbackCommand.policy.path("high_min").asDouble(0.8) -> FeedbackConfidence.HIGH
+            probability >= feedbackCommand.policy.path("medium_min").asDouble(0.55) -> FeedbackConfidence.MEDIUM
+            else -> FeedbackConfidence.LOW
+        }
+        val value = FeedbackAnswer(classification, confidence, probability)
+        val reason = feedbackCommand.questions.path("classification").path("criteria").path(classification.name).asText().trimEnd('.') +
+            " ($confidence, ${confidence(answer)})"
+        return Judged(value, verdict(feedbackCommand, classification.name, probability, reason))
+    }
+
+    /**
      * The evidence jev judges: structured fields and the normalised pattern only. Raw log samples are never sent
      * (confidentiality: free text may hold customer names or business data the scrubber cannot recognise).
      */
@@ -256,6 +287,7 @@ class JevJudge(
         private const val LOG_MAX = 600
         private const val SUMMARY_MAX = 300
         private const val TICKET_MAX = 3000
+        private const val FEEDBACK_MAX = 3000
 
         /** Catalog price of ~typesafe/jev-latest: $0.042 per million input tokens, output free. */
         const val JEV_INPUT_USD_PER_MILLION = 0.042

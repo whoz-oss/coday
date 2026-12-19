@@ -4,7 +4,10 @@ import { RouterLink } from '@angular/router'
 import { BlueprintDirective, EmptyStateComponent, SpinnerComponent, TableDirective } from '@whoz-oss/design-system'
 import { DurableApiService, errorMessage } from '../../core/durable-api.service'
 import {
+  feedbackClassLabel,
+  feedbackDecisionLabel,
   itemAttributeRows,
+  itemFeedback,
   itemDetail,
   itemDiagnosis,
   itemErrorType,
@@ -214,6 +217,38 @@ import {
         </section>
       </div>
 
+      @if (isFeedback()) {
+        <section class="card-blueprint" dsBlueprint style="margin-top: 16px" aria-label="Feedback triage">
+          <h2>Feedback triage</h2>
+          @if (feedback(); as f) {
+            <dl>
+              <dt>Judge</dt>
+              <dd>
+                {{ feedbackClass(f) }}
+                @if (f.probability !== undefined) {
+                  <span class="muted">(P = {{ f.probability | number: '1.2-2' }})</span>
+                }
+              </dd>
+              <dt>Rules</dt>
+              <dd>{{ feedbackDecision(f.decision) }}</dd>
+              @if (f.at) {
+                <dt>Triaged</dt>
+                <dd>{{ time(f.at) }}</dd>
+              }
+            </dl>
+            <small class="hint" role="note"
+              >Read only for now: nothing is posted in Slack and no Jira ticket is created. The judge classifies, the
+              rules decide.</small
+            >
+          } @else {
+            <p class="muted">
+              Not triaged yet: the judge has not answered (off, or over its budget for the sweep). Asked again at the
+              next sweep.
+            </p>
+          }
+        </section>
+      }
+
       @if (diagnosis(); as d) {
         <section class="card-blueprint" dsBlueprint style="margin-top: 16px" aria-label="Failure analysis">
           <h2>Failure analysis</h2>
@@ -400,6 +435,14 @@ export class IncidentComponent implements OnInit {
     return watchStatusLabel(status, this.isLog() ? undefined : this.kind(), note)
   }
   protected readonly tag = statusClass
+
+  protected readonly isFeedback = computed(() => this.kind() === 'SLACK_CHANNEL')
+  protected readonly feedback = computed(() => {
+    const i = this.incident()
+    return i ? itemFeedback(i) : undefined
+  })
+  protected readonly feedbackClass = feedbackClassLabel
+  protected readonly feedbackDecision = feedbackDecisionLabel
 
   protected readonly diagnosis = computed(() => {
     const i = this.incident()

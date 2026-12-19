@@ -1,6 +1,9 @@
 import { normalizeInspect, normalizeSourceKinds, FALLBACK_SOURCE_KINDS, fromDatadogInspection } from './inspect'
 import {
+  feedbackClassLabel,
+  feedbackDecisionLabel,
   itemAttributeRows,
+  itemFeedback,
   itemExternalLinks,
   itemHeadline,
   itemReadinessMissing,
@@ -289,5 +292,36 @@ describe('item documents', () => {
       'https://acme.atlassian.net/browse/PROJ-1'
     )
     expect(links.map((l) => l.url)).toEqual(['https://dd/logs', 'https://wiki/x'])
+  })
+})
+
+describe('feedback triage', () => {
+  it('reads the triage of a Slack message, and hides it from the attribute rows', () => {
+    const triaged = item({
+      sourceKind: 'SLACK_CHANNEL',
+      attributes: {
+        channel: 'C1',
+        feedback: {
+          classification: 'BUG',
+          confidence: 'LOW',
+          probability: 0.42,
+          decision: 'TICKET_DOUBTFUL',
+          at: '2026-12-19T10:00:00Z',
+        },
+      },
+    })
+    const f = itemFeedback(triaged)!
+    expect(f.decision).toBe('TICKET_DOUBTFUL')
+    expect(feedbackClassLabel(f)).toBe('Bug · low confidence')
+    expect(feedbackDecisionLabel('ANSWER')).toBe('Would answer in the thread, no ticket')
+    expect(itemAttributeRows(triaged).map((r) => r.label)).toEqual(['Channel'])
+  })
+
+  it('is undefined while not triaged, or when the state is unreadable', () => {
+    expect(itemFeedback(item({ attributes: {} }))).toBeUndefined()
+    expect(
+      itemFeedback(item({ attributes: { feedback: { classification: 'SPAM', confidence: 'HIGH', decision: 'MUTE' } } }))
+    ).toBeUndefined()
+    expect(itemFeedback(item({ attributes: { feedback: 'BUG' } }))).toBeUndefined()
   })
 })

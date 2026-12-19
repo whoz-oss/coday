@@ -94,6 +94,19 @@ class FakeJudge(
         return Judged(answer, answer?.let { JudgeVerdict("readiness", "1", it.verdict.name, null, it.reason, at) })
     }
 
+    /** The feedback messages asked about, in order. */
+    val feedbackAsked = mutableListOf<Candidate>()
+
+    /** What the judge says of a feedback message (null = it cannot answer). Cannot answer unless a test says otherwise. */
+    var feedbackAnswer: (Candidate) -> io.whozoss.durable.domain.FeedbackAnswer? = { null }
+
+    override fun feedback(message: Candidate, scope: JudgeScope): Judged<io.whozoss.durable.domain.FeedbackAnswer?> {
+        calls++
+        feedbackAsked += message
+        val answer = feedbackAnswer(message)
+        return Judged(answer, answer?.let { JudgeVerdict("feedback", "1", it.classification.name, it.probability, "fake", at) })
+    }
+
     override fun criticality(group: Candidate, scope: JudgeScope): Judged<Double?> {
         calls++
         val score = criticalityByService[group.service] ?: 0.2
