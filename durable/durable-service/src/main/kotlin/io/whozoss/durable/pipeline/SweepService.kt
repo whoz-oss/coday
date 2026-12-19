@@ -5,6 +5,7 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import io.whozoss.durable.config.DurableProperties
 import io.whozoss.durable.domain.ActionKind
 import io.whozoss.durable.domain.FailureResponse
+import io.whozoss.durable.domain.FeedbackRoutingMode
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.PhaseState
@@ -86,6 +87,8 @@ class SweepService(
     private val sequencing: RunSequencingService? = null,
     /** Writes the activity records of finished Factory executions; null in fixtures that never record. */
     private val runRecorder: RunRecorder? = null,
+    /** Hands the triaged Slack feedback messages over and answers them; null in fixtures that never route (the action is then refused). */
+    private val feedbackRouting: FeedbackRoutingService? = null,
 ) {
     private val sweepProps = properties.sweep
 
@@ -561,11 +564,35 @@ class SweepService(
     private fun act(watch: Watch, sweep: Sweep): Pair<Sweep, String> {
         // What the architect analyses may still START in this sweep: one budget for the whole ACT, built only if an analysis is planned.
         val diagnosisBudget by lazy { diagnosis?.budget(watch) }
-        val done = sweep.actions.map { action -> if (action.settled) action else perform(watch, action) { diagnosisBudget } }
+        val routingBudget by lazy { feedbackRouting?.budget(watch) }
+        val done = sweep.actions.map { action ->
+            when {
+                action.settled -> action
+                action.kind == ActionKind.ROUTE_FEEDBACK -> route(watch, action) { routingBudget }
+                else -> perform(watch, action) { diagnosisBudget }
+            }
+        }
         val failed = done.filter { !it.settled }
         val note = "${done.count { it.doneRef != null }} done, ${failed.size} failed" +
             failed.firstOrNull()?.error?.let { " (first: ${it.take(120)})" }.orEmpty()
         return sweep.copy(actions = done) to note
+    }
+
+    /**
+     * A triaged Slack feedback message, handed over and answered by [FeedbackRoutingService] (the one action a SLACK_CHANNEL item may carry,
+     * checked on the watch as it is now). Waiting is settled: the routing goes on at the next sweep.
+     */
+    private fun route(watch: Watch, action: RequiredAction, budget: () -> DiagnosisBudget?): RequiredAction {
+        val incident = incidents.findById(action.incidentId) ?: return action.copy(skippedReason = "incident deleted")
+        if (incident.sourceKind != SourceKind.SLACK_CHANNEL) return action.copy(skippedReason = "${action.kind} is only for Slack feedback")
+        if (watch.actions.feedbackRouting.mode == FeedbackRoutingMode.OFF) return action.copy(skippedReason = "feedback routing is off for this watch")
+        val service = feedbackRouting ?: return action.copy(error = "feedback routing is not available in this service")
+        val allowed = budget() ?: return action.copy(error = "feedback routing is not available in this service")
+        return when (val step = runCatching { service.advance(watch, incident, allowed) }.getOrElse { DiagnosisStep.Failed("feedback routing: ${it.message}") }) {
+            is DiagnosisStep.Done -> action.copy(doneRef = step.ref, error = null)
+            is DiagnosisStep.Waiting -> action.copy(doneRef = "waiting: ${step.ref}", error = null)
+            is DiagnosisStep.Failed -> action.copy(error = step.error)
+        }
     }
 
     private fun perform(watch: Watch, action: RequiredAction, diagnosisBudget: () -> DiagnosisBudget? = { null }): RequiredAction {
@@ -687,7 +714,7 @@ class SweepService(
             ActionKind.REQUEST_RETRY ->
                 action.copy(skippedReason = "${action.kind} is not supported yet")
             // Handled before the guards above (it is the one action an alert-only Factory kind may carry): never reached.
-            ActionKind.DIAGNOSE_FAILURE ->
+            ActionKind.DIAGNOSE_FAILURE, ActionKind.ROUTE_FEEDBACK ->
                 action.copy(skippedReason = "${action.kind} is handled before this point")
         }
     }

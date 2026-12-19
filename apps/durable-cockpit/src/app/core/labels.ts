@@ -81,6 +81,7 @@ export const ACTION_LABELS: Record<string, string> = {
   REQUEST_RETRY: 'Factory retry',
   NOTIFY: 'Slack notification',
   DIAGNOSE_FAILURE: 'Failure analysis',
+  ROUTE_FEEDBACK: 'Feedback handed over',
 }
 
 export const FAILURE_RESPONSE_LABELS: Record<FailureResponse, string> = {

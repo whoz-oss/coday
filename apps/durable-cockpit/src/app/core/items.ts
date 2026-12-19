@@ -183,6 +183,7 @@ const INTERNAL_ATTRIBUTES = [
   'failureDiagnosis',
   'sequencing',
   'feedback',
+  'feedbackRouting',
 ]
 
 const PHASES: DiagnosisPhase[] = ['QUEUED', 'STARTING', 'ANALYSING', 'DIAGNOSED', 'UNAVAILABLE']
@@ -217,12 +218,12 @@ const FEEDBACK_CLASS_LABELS: Record<FeedbackTriage['classification'], string> = 
   NOISE: 'Noise',
 }
 
-/** What durable would do: nothing is done yet, only shown (muting excepted, which stays in durable). */
+/** What the rules decided; who does it (the architect, the Factory analysis run) and whether it is done is the routing's. */
 const FEEDBACK_DECISION_LABELS: Record<FeedbackTriage['decision'], string> = {
   MUTE: 'Muted, no answer',
-  ANSWER: 'Would answer in the thread, no ticket',
-  TICKET: 'Would create a ticket',
-  TICKET_DOUBTFUL: 'Would create a ticket marked doubtful and mention the triagers',
+  ANSWER: 'Answer the author, no ticket',
+  TICKET: 'Find or create its ticket, answer the author with it',
+  TICKET_DOUBTFUL: 'Find or create its ticket, the triage being checked first (doubtful)',
 }
 
 /** The triage of a feedback item, read defensively; undefined while the judge has not answered (or for another kind). */
@@ -236,6 +237,59 @@ export function itemFeedback(item: Incident): FeedbackTriage | undefined {
   if (!classification || !confidence || !decision) return undefined
   const probability = typeof r['probability'] === 'number' ? r['probability'] : undefined
   return { classification, confidence, decision, probability, at: text(r['at']) }
+}
+
+/** Where the routing of a feedback message stands (`attributes.feedbackRouting`), as the service stored it. */
+export interface FeedbackRoutingView {
+  task: 'EVOLUTION' | 'QUESTION' | 'BUG'
+  phase: 'QUEUED' | 'ASKED' | 'ANSWERED' | 'REPLIED' | 'SIMULATED' | 'WAITING_FACTORY' | 'UNAVAILABLE'
+  agent?: string
+  outcome?: string
+  ticket?: string
+  reply?: string
+  replyUncertain: boolean
+  preview?: string
+  unavailableReason?: string
+  lastError?: string
+}
+
+const ROUTE_PHASES = ['QUEUED', 'ASKED', 'ANSWERED', 'REPLIED', 'SIMULATED', 'WAITING_FACTORY', 'UNAVAILABLE'] as const
+const ROUTE_TASKS = ['EVOLUTION', 'QUESTION', 'BUG'] as const
+
+const ROUTE_PHASE_LABELS: Record<FeedbackRoutingView['phase'], string> = {
+  QUEUED: 'Waiting to be handed over',
+  ASKED: 'With the architect',
+  ANSWERED: 'Answer ready, not posted yet',
+  REPLIED: 'Author answered in the thread',
+  SIMULATED: 'Simulated: nothing was sent',
+  WAITING_FACTORY: 'Waits for the Factory analysis run (not available yet)',
+  UNAVAILABLE: 'Not routed',
+}
+
+/** The routing of a feedback item, read defensively; undefined while nothing was routed. */
+export function itemFeedbackRouting(item: Incident): FeedbackRoutingView | undefined {
+  const raw = item.attributes?.['feedbackRouting']
+  if (!raw || typeof raw !== 'object') return undefined
+  const r = raw as Record<string, unknown>
+  const phase = ROUTE_PHASES.find((p) => p === r['phase'])
+  const task = ROUTE_TASKS.find((t) => t === r['task'])
+  if (!phase || !task) return undefined
+  return {
+    task,
+    phase,
+    agent: text(r['agent']),
+    outcome: text(r['outcome']),
+    ticket: text(r['ticket']),
+    reply: text(r['reply']),
+    replyUncertain: r['replyUncertain'] === true,
+    preview: text(r['preview']),
+    unavailableReason: text(r['unavailableReason']),
+    lastError: text(r['lastError']),
+  }
+}
+
+export function routePhaseLabel(phase: FeedbackRoutingView['phase']): string {
+  return ROUTE_PHASE_LABELS[phase]
 }
 
 /** "Bug · high confidence" */

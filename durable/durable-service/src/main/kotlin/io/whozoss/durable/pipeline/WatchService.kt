@@ -306,6 +306,13 @@ class WatchService(
             factoryNamespaceId = actions.factoryNamespaceId?.trim()?.takeIf { it.isNotEmpty() },
             factoryWorkstream = actions.factoryWorkstream?.trim()?.takeIf { it.isNotEmpty() },
             supervisorInstructions = actions.supervisorInstructions?.trim()?.takeIf { it.isNotEmpty() },
+            feedbackRouting = actions.feedbackRouting.let { r ->
+                r.copy(
+                    architectAgent = r.architectAgent?.trim()?.takeIf { it.isNotEmpty() },
+                    jiraProjectKey = r.jiraProjectKey?.trim()?.uppercase()?.takeIf { it.isNotEmpty() },
+                    slackIntegration = r.slackIntegration?.trim()?.takeIf { it.isNotEmpty() },
+                )
+            },
         )
 
     /** The adapter of each kind may check, with I/O, what the watch is about to read (the Factory executions adapter: its workstreams). */
@@ -326,6 +333,7 @@ class WatchService(
                 "actions.supervisorInstructions: at most ${io.whozoss.durable.domain.SUPERVISOR_INSTRUCTIONS_MAX} characters (got ${it.length})"
             }
         }
+        feedbackRoutingInvalid(input.kind, input.actions.feedbackRouting)?.let { throw IllegalArgumentException(it) }
         input.actions.factoryNamespaceId?.trim()?.takeIf { it.isNotEmpty() }?.let {
             require(UUID_FORMAT.matches(it)) { "actions.factoryNamespaceId must be a namespace id (UUID), got: $it" }
         }
@@ -429,6 +437,19 @@ class WatchService(
                 "Mode TICKET is not supported for GITHUB_ISSUES: use ALERT (Slack only) or FIX (Slack + Factory workflow)."
             else -> null
         }
+
+        /** What is wrong with the feedback routing of a watch, or null. Only a Slack feedback watch may turn it on. Pure. */
+        fun feedbackRoutingInvalid(kind: SourceKind, routing: io.whozoss.durable.domain.FeedbackRouting): String? = when {
+            routing.mode != io.whozoss.durable.domain.FeedbackRoutingMode.OFF && kind != SourceKind.SLACK_CHANNEL ->
+                "actions.feedbackRouting is only for a SLACK_CHANNEL watch"
+            routing.maxPerDay !in 0..MAX_FEEDBACK_PER_DAY -> "actions.feedbackRouting.maxPerDay must be between 0 and $MAX_FEEDBACK_PER_DAY"
+            routing.jiraProjectKey?.trim()?.takeIf { it.isNotEmpty() }?.let { !JIRA_PROJECT.matches(it.uppercase()) } == true ->
+                "actions.feedbackRouting.jiraProjectKey must be a Jira project key (ABC), got: ${routing.jiraProjectKey}"
+            listOfNotNull(routing.architectAgent, routing.slackIntegration).any { it.length > 100 } -> "actions.feedbackRouting: names are at most 100 characters"
+            else -> null
+        }
+
+        const val MAX_FEEDBACK_PER_DAY = 500
 
         fun dashboardId(input: String): String = DatadogLogsAdapter.dashboardId(input)
     }

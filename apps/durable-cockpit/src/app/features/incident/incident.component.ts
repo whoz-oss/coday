@@ -8,6 +8,8 @@ import {
   feedbackDecisionLabel,
   itemAttributeRows,
   itemFeedback,
+  itemFeedbackRouting,
+  routePhaseLabel,
   itemDetail,
   itemDiagnosis,
   itemErrorType,
@@ -235,11 +237,57 @@ import {
                 <dt>Triaged</dt>
                 <dd>{{ time(f.at) }}</dd>
               }
+              @if (routing(); as r) {
+                <dt>Routing</dt>
+                <dd>
+                  <span [class]="tag(r.phase === 'UNAVAILABLE' ? 'warn' : r.phase === 'REPLIED' ? 'ok' : '')">{{
+                    routeLabel(r.phase)
+                  }}</span>
+                  @if (r.agent) {
+                    <span class="muted"> · {{ r.agent }}</span>
+                  }
+                </dd>
+                @if (r.outcome) {
+                  <dt>Outcome</dt>
+                  <dd>
+                    {{ r.outcome }}
+                    @if (r.ticket) {
+                      · <code>{{ r.ticket }}</code>
+                    }
+                  </dd>
+                }
+                @if (r.reply) {
+                  <dt>Reply</dt>
+                  <dd style="white-space: pre-line">{{ r.reply }}</dd>
+                }
+                @if (r.replyUncertain) {
+                  <dt>Check</dt>
+                  <dd class="bad">
+                    Slack gave no clear answer: the reply may or may not be in the thread. It is not sent again.
+                  </dd>
+                }
+                @if (r.unavailableReason) {
+                  <dt>Why</dt>
+                  <dd class="bad">{{ r.unavailableReason }}</dd>
+                } @else if (r.lastError) {
+                  <dt>Last error</dt>
+                  <dd class="muted">{{ r.lastError }}</dd>
+                }
+              }
             </dl>
-            <small class="hint" role="note"
-              >Read only for now: nothing is posted in Slack and no Jira ticket is created. The judge classifies, the
-              rules decide.</small
-            >
+            @if (routing(); as r) {
+              @if (r.preview) {
+                <details>
+                  <summary>What would be sent</summary>
+                  <pre class="preview">{{ r.preview }}</pre>
+                </details>
+              }
+            } @else {
+              <small class="hint" role="note"
+                >Nothing is sent for this message: the watch only shows the triage, or the rules decided there is
+                nothing to do. The judge classifies, the rules decide.</small
+              >
+            }
           } @else {
             <p class="muted">
               Not triaged yet: the judge has not answered (off, or over its budget for the sweep). Asked again at the
@@ -418,6 +466,15 @@ import {
     .history li b {
       margin-right: 8px;
     }
+    .bad {
+      color: var(--color-danger, #b3261e);
+    }
+    .preview {
+      white-space: pre-wrap;
+      max-height: 320px;
+      overflow: auto;
+      font-size: 12px;
+    }
   `,
 })
 export class IncidentComponent implements OnInit {
@@ -441,6 +498,11 @@ export class IncidentComponent implements OnInit {
     const i = this.incident()
     return i ? itemFeedback(i) : undefined
   })
+  protected readonly routing = computed(() => {
+    const i = this.incident()
+    return i ? itemFeedbackRouting(i) : undefined
+  })
+  protected readonly routeLabel = routePhaseLabel
   protected readonly feedbackClass = feedbackClassLabel
   protected readonly feedbackDecision = feedbackDecisionLabel
 

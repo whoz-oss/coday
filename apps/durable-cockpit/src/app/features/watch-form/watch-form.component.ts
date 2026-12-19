@@ -27,6 +27,7 @@ import {
   DetectResult,
   FactoryWorkstreamOption,
   FailureAnalysis,
+  FeedbackRoutingMode,
   FailureResponse,
   isAlertOnlyKind,
   isGithubKind,
@@ -35,6 +36,7 @@ import {
   KIND_GITHUB_ACTIONS,
   KIND_GITHUB_ISSUES,
   KIND_JIRA,
+  KIND_SLACK_CHANNEL,
   NamespaceOption,
   ReadinessRules,
   SourceKind,
@@ -282,6 +284,61 @@ const AGENTS_DEBOUNCE_MS = 300
               @if (failureProblem(); as problem) {
                 <small class="bad" role="alert">{{ problem }}</small>
               }
+            }
+          </fieldset>
+        }
+        @if (isSlack() && kindKnown()) {
+          <fieldset class="stack analysis" aria-label="Feedback routing">
+            <legend>What happens to a triaged message</legend>
+            <div class="choices" role="radiogroup" aria-label="Feedback routing">
+              @for (m of feedbackModes; track m) {
+                <label class="choice" [class.on]="form.value.feedbackMode === m">
+                  <input type="radio" formControlName="feedbackMode" [value]="m" />
+                  {{ feedbackModeLabels[m] }}
+                </label>
+              }
+            </div>
+            @if (form.value.feedbackMode === 'OFF') {
+              <small class="hint">The triage is only shown here: nothing is sent to anybody (the default).</small>
+            } @else {
+              <small class="hint" role="note">
+                An <b>evolution</b> goes to the architect, who looks for an existing ticket and creates one otherwise; a
+                <b>question</b> goes to the architect, who answers it. The author then gets the answer in the thread of
+                the message, in its language, once. A <b>bug</b> will go to a Factory analysis run (not available yet).
+                @if (form.value.feedbackMode === 'SIMULATE') {
+                  Simulate: each item shows what would be sent, nothing is sent.
+                }
+              </small>
+              <div class="cols">
+                <label class="field">
+                  Architect agent
+                  <input class="input" formControlName="feedbackAgent" placeholder="the default architect when empty" />
+                  <small>Its name must be exact: AgentOS picks a mention by prefix.</small>
+                </label>
+                <label class="field">
+                  Jira project
+                  <input
+                    class="input"
+                    formControlName="feedbackJiraProjectKey"
+                    placeholder="PROD (empty = the architect's own)"
+                  />
+                </label>
+              </div>
+              <div class="cols">
+                <label class="field">
+                  Slack integration of the replies
+                  <input
+                    class="input"
+                    formControlName="feedbackSlackIntegration"
+                    placeholder="the Admin page's when empty"
+                  />
+                  <small>Its bot must be in the channel, with <code>chat:write</code>.</small>
+                </label>
+                <label class="field">
+                  Messages handed over per day
+                  <input class="input" type="number" min="0" max="500" formControlName="feedbackMaxPerDay" />
+                </label>
+              </div>
             }
           </fieldset>
         }
@@ -913,6 +970,12 @@ export class WatchFormComponent implements OnInit {
     failureResponse: ['ALERT_ONLY' as FailureResponse],
     architectAgent: [''],
     failureJiraProjectKey: [''],
+    // Slack feedback channels: what happens to a triaged message (off by default).
+    feedbackMode: ['OFF' as FeedbackRoutingMode],
+    feedbackAgent: [''],
+    feedbackJiraProjectKey: [''],
+    feedbackSlackIntegration: [''],
+    feedbackMaxPerDay: [20],
   })
 
   /** The form values as a signal, for what the template derives from them (the OnPush view does not follow the form by itself). */
@@ -999,6 +1062,13 @@ export class WatchFormComponent implements OnInit {
   protected readonly isGithubIssues = computed(() => this.kind() === KIND_GITHUB_ISSUES)
   protected readonly isRuns = computed(() => this.kind() === KIND_GITHUB_ACTIONS)
   protected readonly isFactory = computed(() => this.kind() === KIND_FACTORY_RUNS)
+  protected readonly isSlack = computed(() => this.kind() === KIND_SLACK_CHANNEL)
+  protected readonly feedbackModes: FeedbackRoutingMode[] = ['OFF', 'SIMULATE', 'ON']
+  protected readonly feedbackModeLabels: Record<FeedbackRoutingMode, string> = {
+    OFF: 'Show the triage only',
+    SIMULATE: 'Simulate',
+    ON: 'Hand over and answer',
+  }
   protected readonly waitDelays = [5, 10, 15]
   /** A Datadog widget query is read from the dashboard as it is, and so is a runs source (built from its filters); the others are queries you may refine. */
   protected readonly queryEditable = computed(
@@ -1411,6 +1481,16 @@ export class WatchFormComponent implements OnInit {
     this.selected.set(new Set(watch.sources.filter((s) => s.enabled).map((s) => s.id)))
     this.origin.set(origin)
     if (kind === KIND_GITHUB_ACTIONS) this.applyRunOptions(runOptionsOf(watch.sources[0]))
+    if (kind === KIND_SLACK_CHANNEL) {
+      const routing = watch.actions.feedbackRouting
+      this.form.patchValue({
+        feedbackMode: routing?.mode ?? 'OFF',
+        feedbackAgent: routing?.architectAgent ?? '',
+        feedbackJiraProjectKey: routing?.jiraProjectKey ?? '',
+        feedbackSlackIntegration: routing?.slackIntegration ?? '',
+        feedbackMaxPerDay: routing?.maxPerDay ?? 20,
+      })
+    }
     if (kind === KIND_FACTORY_RUNS) {
       // A watch stored before scopes existed reads ONE namespace: it is shown as such and never widened by an edit.
       this.legacyFactory.set(isLegacyFactoryActions(watch.actions))
@@ -1489,6 +1569,16 @@ export class WatchFormComponent implements OnInit {
         supervisorInstructions: v.mode === 'FIX' && !alertOnly ? blankToUndefined(v.supervisorInstructions) : undefined,
         ticketTransitions: jira && (onStart || onPullRequest) ? { onStart, onPullRequest } : undefined,
         failureAnalysis: factory ? this.failureAnalysisInput(v) : undefined,
+        feedbackRouting:
+          kind === KIND_SLACK_CHANNEL
+            ? {
+                mode: v.feedbackMode,
+                architectAgent: blankToUndefined(v.feedbackAgent),
+                jiraProjectKey: blankToUndefined(v.feedbackJiraProjectKey)?.toUpperCase(),
+                slackIntegration: blankToUndefined(v.feedbackSlackIntegration),
+                maxPerDay: Number(v.feedbackMaxPerDay),
+              }
+            : undefined,
       },
     }
   }

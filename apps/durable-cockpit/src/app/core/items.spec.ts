@@ -4,6 +4,8 @@ import {
   feedbackDecisionLabel,
   itemAttributeRows,
   itemFeedback,
+  itemFeedbackRouting,
+  routePhaseLabel,
   itemExternalLinks,
   itemHeadline,
   itemReadinessMissing,
@@ -313,7 +315,7 @@ describe('feedback triage', () => {
     const f = itemFeedback(triaged)!
     expect(f.decision).toBe('TICKET_DOUBTFUL')
     expect(feedbackClassLabel(f)).toBe('Bug · low confidence')
-    expect(feedbackDecisionLabel('ANSWER')).toBe('Would answer in the thread, no ticket')
+    expect(feedbackDecisionLabel('ANSWER')).toBe('Answer the author, no ticket')
     expect(itemAttributeRows(triaged).map((r) => r.label)).toEqual(['Channel'])
   })
 
@@ -323,5 +325,33 @@ describe('feedback triage', () => {
       itemFeedback(item({ attributes: { feedback: { classification: 'SPAM', confidence: 'HIGH', decision: 'MUTE' } } }))
     ).toBeUndefined()
     expect(itemFeedback(item({ attributes: { feedback: 'BUG' } }))).toBeUndefined()
+  })
+})
+
+describe('feedback routing', () => {
+  it('reads where the routing stands, and hides it from the attribute rows', () => {
+    const routed = item({
+      sourceKind: 'SLACK_CHANNEL',
+      attributes: {
+        feedbackRouting: {
+          task: 'EVOLUTION',
+          phase: 'REPLIED',
+          caseId: 'c',
+          agent: 'Architect',
+          outcome: 'EXISTING',
+          ticket: 'PROD-42',
+          reply: 'See PROD-42',
+          replyUncertain: true,
+        },
+      },
+    })
+    const r = itemFeedbackRouting(routed)!
+    expect(r.ticket).toBe('PROD-42')
+    expect(r.replyUncertain).toBe(true)
+    expect(routePhaseLabel(r.phase)).toBe('Author answered in the thread')
+    expect(itemAttributeRows(routed)).toEqual([])
+    expect(
+      itemFeedbackRouting(item({ attributes: { feedbackRouting: { task: 'X', phase: 'REPLIED' } } }))
+    ).toBeUndefined()
   })
 })

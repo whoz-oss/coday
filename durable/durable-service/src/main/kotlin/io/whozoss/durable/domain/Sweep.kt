@@ -49,13 +49,16 @@ enum class ActionKind {
      * see `FailureDiagnosisService`. Only for a watch that explicitly enabled it. Planned again, from the item's state, until the summary was sent.
      */
     DIAGNOSE_FAILURE,
+
+    /** A triaged Slack feedback message handed to the architect (or, lot 3b, the Factory), then answered in its thread. Performed in code. */
+    ROUTE_FEEDBACK,
     ;
 
     /**
      * Done in code and not worth a Slack message of its own once settled (a ticket move, a comment, a Slack message, an analysis step).
      * CREATE_TICKET and START_WORKFLOW are also done in code now, but their settling is announced by the sweep's "completed" message.
      */
-    val performedInCode: Boolean get() = this == TRANSITION_TICKET || this == COMMENT_TICKET || this == NOTIFY || this == DIAGNOSE_FAILURE
+    val performedInCode: Boolean get() = this == TRANSITION_TICKET || this == COMMENT_TICKET || this == NOTIFY || this == DIAGNOSE_FAILURE || this == ROUTE_FEEDBACK
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)

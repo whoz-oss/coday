@@ -2,6 +2,11 @@ package io.whozoss.durable.pipeline
 
 import io.whozoss.durable.domain.ActionKind
 import io.whozoss.durable.domain.FailureResponse
+import io.whozoss.durable.domain.FeedbackRoutePhase
+import io.whozoss.durable.domain.FeedbackRoutingMode
+import io.whozoss.durable.domain.FeedbackRoutingState
+import io.whozoss.durable.domain.FeedbackState
+import io.whozoss.durable.domain.FeedbackTask
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.ReadinessVerdict
@@ -38,7 +43,28 @@ object ActionPlanner {
         // by the workflow budget nor silenced by a storm (an incomplete ticket is never critical).
         val asks = askForInformation(incidents, actions)
         val work = planWork(incidents, actions, criticalThisSweep, workflowsStartedToday)
-        return Plan(asks + work.actions + runEvents(incidents, actions), work.notes)
+        return Plan(asks + work.actions + runEvents(incidents, actions) + feedbackRoutes(incidents, actions), work.notes)
+    }
+
+    /**
+     * The triaged Slack feedback messages to hand over (see [FeedbackRoutingService]), derived from the item's state: a new message of a
+     * watch whose routing is not OFF, until its routing ended. A bug waits for the Factory analysis run (lot 3b): not planned. Never capped
+     * by the workflow budget nor silenced by a storm: the routing has its own per-day limit.
+     */
+    private fun feedbackRoutes(incidents: List<WorkItem>, actions: WatchActions): List<RequiredAction> {
+        val mode = actions.feedbackRouting.mode
+        if (mode == FeedbackRoutingMode.OFF) return emptyList()
+        return incidents.filter { item ->
+            if (item.sourceKind.profile != TriageProfile.FEEDBACK || item.status != IncidentStatus.DETECTED) return@filter false
+            FeedbackState.of(item.attributes)?.let(FeedbackTask::of) ?: return@filter false
+            val routing = FeedbackRoutingState.of(item.attributes)
+            when {
+                routing == null -> true
+                mode == FeedbackRoutingMode.ON && routing.phase == FeedbackRoutePhase.SIMULATED -> true
+                routing.phase == FeedbackRoutePhase.WAITING_FACTORY -> false
+                else -> !routing.phase.final
+            }
+        }.map { RequiredAction(it.id, ActionKind.ROUTE_FEEDBACK) }
     }
 
     /**

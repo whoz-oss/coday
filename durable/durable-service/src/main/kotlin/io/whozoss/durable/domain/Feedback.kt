@@ -11,14 +11,15 @@ enum class FeedbackClass { BUG, EVOLUTION, QUESTION, NOISE }
 enum class FeedbackConfidence { HIGH, MEDIUM, LOW }
 
 /**
- * What durable would do with a feedback message, decided by the rules from the judge's class and confidence (§ 5). Lot 2 only
- * shows it: nothing is written in Slack or Jira yet, except [MUTE], which only mutes the item in durable.
+ * What the rules decide for a feedback message from the judge's class and confidence (§ 5). Durable never creates the ticket itself: the
+ * routing ([FeedbackRoutingMode]) hands an evolution or a question to the architect and a bug to the Factory analysis run, who find or
+ * create it; [TICKET_DOUBTFUL] tells them the triage is doubtful. [MUTE] only mutes the item in durable.
  */
 enum class FeedbackDecision(val label: String) {
     MUTE("muted, no answer"),
-    ANSWER("answer in the thread, no ticket"),
-    TICKET("ticket"),
-    TICKET_DOUBTFUL("ticket labelled durable-triage-doubtful, triagers mentioned"),
+    ANSWER("answer the author, no ticket"),
+    TICKET("find or create its ticket, answer the author with it"),
+    TICKET_DOUBTFUL("find or create its ticket, the triage being checked first"),
     ;
 
     companion object {
@@ -58,5 +59,105 @@ data class FeedbackState(
         /** The triage stored on an item, or null when it has none yet (or it is unreadable: the item is then triaged again). */
         fun of(attributes: Map<String, Any?>): FeedbackState? =
             (attributes[KEY] as? Map<*, *>)?.let { runCatching { MAPPER.convertValue(it, FeedbackState::class.java) }.getOrNull() }
+    }
+}
+
+/**
+ * What a watch of a Slack feedback channel does with a triaged message (docs/slack-feedback-design.md § 7, lot 3a). [OFF]: nothing, the
+ * triage is only shown. [SIMULATE]: the cockpit shows what would be sent (to whom, what), nothing is sent to anybody. [ON]: evolutions and
+ * questions go to the architect, and its answer goes back to the author in the message's thread.
+ */
+enum class FeedbackRoutingMode { OFF, SIMULATE, ON }
+
+/**
+ * The routing settings of a feedback watch. [architectAgent]: the agent that handles evolutions (looks for an existing ticket, creates one
+ * otherwise) and answers questions; blank = the default architect of the Admin page. [slackIntegration]: the AgentOS integration the replies
+ * go out through; blank = the one of the Admin page. [jiraProjectKey]: where the architect looks for and creates the tickets; blank = the
+ * project its own configuration uses. [maxPerDay]: messages handed over per day (UTC), the rest waits for the next day.
+ */
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class FeedbackRouting(
+    val mode: FeedbackRoutingMode = FeedbackRoutingMode.OFF,
+    val architectAgent: String? = null,
+    val jiraProjectKey: String? = null,
+    val slackIntegration: String? = null,
+    val maxPerDay: Int = 20,
+)
+
+/** Who handles a triaged message: the architect for an evolution or a question, the Factory analysis run for a bug (lot 3b). */
+enum class FeedbackTask {
+    EVOLUTION,
+    QUESTION,
+    BUG,
+    ;
+
+    companion object {
+        /** NOISE the judge is not sure of is answered like a question: the author gets an answer rather than silence. Null = nothing to do. */
+        fun of(state: FeedbackState): FeedbackTask? = when {
+            state.decision == FeedbackDecision.MUTE -> null
+            state.classification == FeedbackClass.BUG -> BUG
+            state.classification == FeedbackClass.EVOLUTION -> EVOLUTION
+            else -> QUESTION
+        }
+    }
+}
+
+/**
+ * Where the routing of a message stands. QUEUED: nothing sent. ASKED: the question is (or may be) in the architect's case. ANSWERED: its
+ * checked answer is stored, the reply is not sent yet. REPLIED: the author got it in the thread. SIMULATED: shown only (mode SIMULATE).
+ * WAITING_FACTORY: a bug, waiting for the Factory analysis (lot 3b). UNAVAILABLE: given up, with the reason; nothing more is sent.
+ */
+enum class FeedbackRoutePhase(val final: Boolean) {
+    QUEUED(false),
+    ASKED(false),
+    ANSWERED(false),
+    REPLIED(true),
+    SIMULATED(true),
+    WAITING_FACTORY(false),
+    UNAVAILABLE(true),
+}
+
+/** What the architect concluded. EXISTING / CREATED carry a ticket key; the others only a reply. */
+enum class FeedbackOutcome { EXISTING, CREATED, NOT_A_REQUEST, ANSWERED, CANNOT_ANSWER }
+
+/**
+ * The routing of one feedback item, stored in its `attributes` under [KEY]. Written by code only; every text in it is scrubbed and bounded.
+ * The reply is sent AT MOST once: [replyAttemptedAt] is saved before the call, and a call whose outcome is unknown is never repeated
+ * ([replyUncertain], to check by hand in the thread).
+ */
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class FeedbackRoutingState(
+    val task: FeedbackTask,
+    val phase: FeedbackRoutePhase = FeedbackRoutePhase.QUEUED,
+    val caseId: String,
+    val agent: String? = null,
+    val startedAt: String? = null,
+    val postedAt: String? = null,
+    val postUncertainSince: String? = null,
+    val postChecks: Int = 0,
+    val startAttempts: Int = 0,
+    val outcome: FeedbackOutcome? = null,
+    val ticket: String? = null,
+    val reply: String? = null,
+    val replyAttemptedAt: String? = null,
+    val replyAttempts: Int = 0,
+    val replyTs: String? = null,
+    val replyUncertain: Boolean = false,
+    /** Mode SIMULATE: who would get what. */
+    val preview: String? = null,
+    val unavailableReason: String? = null,
+    /** The team was told in the watch's Slack channel that this message could not be routed (once). */
+    val teamTold: Boolean = false,
+    val lastError: String? = null,
+) {
+    fun toAttributes(attributes: Map<String, Any?>): Map<String, Any?> =
+        attributes + (KEY to MAPPER.convertValue(this, object : TypeReference<Map<String, Any?>>() {}))
+
+    companion object {
+        const val KEY = "feedbackRouting"
+        private val MAPPER = jacksonObjectMapper()
+
+        fun of(attributes: Map<String, Any?>): FeedbackRoutingState? =
+            (attributes[KEY] as? Map<*, *>)?.let { runCatching { MAPPER.convertValue(it, FeedbackRoutingState::class.java) }.getOrNull() }
     }
 }

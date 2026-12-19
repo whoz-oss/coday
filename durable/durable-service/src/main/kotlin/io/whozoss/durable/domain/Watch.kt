@@ -278,6 +278,8 @@ data class WatchActions(
      * cannot change it (an agent does not rewrite its own instructions).
      */
     val supervisorInstructions: String? = null,
+    /** What a watch of a Slack feedback channel does with a triaged message (only `SLACK_CHANNEL` uses it); off by default. */
+    val feedbackRouting: FeedbackRouting = FeedbackRouting(),
 )
 
 /** Upper bound of [WatchActions.supervisorInstructions]. */

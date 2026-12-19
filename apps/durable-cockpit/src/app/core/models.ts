@@ -187,6 +187,25 @@ export interface WatchActions {
   holdMultiReadyForSupervisor?: boolean
   /** What the owner wants the Supervisor to do with this watch's results (at most SUPERVISOR_INSTRUCTIONS_MAX characters). */
   supervisorInstructions?: string
+  /** Slack feedback channels only; absent = OFF. */
+  feedbackRouting?: FeedbackRouting
+}
+
+/**
+ * What a watch of a Slack feedback channel does with a triaged message. OFF: nothing, the triage is only shown. SIMULATE: the item shows
+ * what would be sent, nothing is sent. ON: evolutions and questions go to the architect, its checked answer goes in the message's thread.
+ */
+export type FeedbackRoutingMode = 'OFF' | 'SIMULATE' | 'ON'
+
+export interface FeedbackRouting {
+  mode: FeedbackRoutingMode
+  /** Empty = the default architect of the Admin page. */
+  architectAgent?: string
+  /** Where the architect looks for and creates tickets; empty = its own configuration. */
+  jiraProjectKey?: string
+  /** AgentOS integration the replies go out through; empty = the one of the Admin page. */
+  slackIntegration?: string
+  maxPerDay?: number
 }
 
 /** Upper bound of WatchActions.supervisorInstructions (same as the service). */
