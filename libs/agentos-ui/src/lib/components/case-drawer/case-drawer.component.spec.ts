@@ -1009,7 +1009,7 @@ describe('CaseDrawerComponent', () => {
       const glyphsOf = (row: HTMLElement) => row.querySelectorAll('agentos-case-status-glyph')
       const selectOf = (row: HTMLElement) => row.querySelector('.case-tree-node__select')!
 
-      it('renders a glyph only on non-idle rows, after the title and before the actions, and no status label', () => {
+      it('renders a glyph only on non-idle rows, before the title and inside its button, and no status label', () => {
         const ref = makeComponentRef(family())
         ref.instance['toggleExpand'](new Event('click'), 'R')
         ref.instance['toggleExpand'](new Event('click'), 'C')
@@ -1024,23 +1024,28 @@ describe('CaseDrawerComponent', () => {
         expect(glyphsOf(rowOf(ref, 'G'))).toHaveLength(1)
         expect(host(ref).querySelector('.case-tree-node__status-label')).toBeNull()
 
-        const children = Array.from(rowOf(ref, 'G').children)
-        const indexOf = (cls: string) => children.findIndex((el) => el.classList.contains(cls))
-        expect(indexOf('case-tree-node__select')).toBeGreaterThanOrEqual(0)
-        expect(indexOf('case-tree-node__glyph')).toBeGreaterThan(indexOf('case-tree-node__select'))
-        expect(indexOf('case-tree-node__actions')).toBeGreaterThan(indexOf('case-tree-node__glyph'))
+        const row = rowOf(ref, 'G')
+        const select = selectOf(row)
+        const marker = select.querySelector('.case-tree-node__glyph')!
+        const name = select.querySelector('.case-tree-node__name')!
+        // In the title button (a click on it opens the case), and before the name.
+        expect(marker).not.toBeNull()
+        expect(marker.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(Array.from(row.children).some((child) => child.classList.contains('case-tree-node__glyph'))).toBe(false)
       })
 
-      it('puts the git badge before the glyph, the glyph before the actions', () => {
+      it('keeps the git badge, then the actions, after the title button, the glyph being before the title', () => {
         const ref = makeComponentRef([mk('Run', 'RUNNING')])
         ref.setInput('workspaces', { Run: { equipped: true } as WorkspaceView })
         render(ref)
 
-        const children = Array.from(rowOf(ref, 'Run').children)
+        const row = rowOf(ref, 'Run')
+        const children = Array.from(row.children)
         const indexOf = (cls: string) => children.findIndex((el) => el.classList.contains(cls))
-        expect(indexOf('case-tree-node__statuses')).toBeGreaterThanOrEqual(0)
-        expect(indexOf('case-tree-node__glyph')).toBeGreaterThan(indexOf('case-tree-node__statuses'))
-        expect(indexOf('case-tree-node__actions')).toBeGreaterThan(indexOf('case-tree-node__glyph'))
+        expect(indexOf('case-tree-node__select')).toBeGreaterThanOrEqual(0)
+        expect(indexOf('case-tree-node__statuses')).toBeGreaterThan(indexOf('case-tree-node__select'))
+        expect(indexOf('case-tree-node__actions')).toBeGreaterThan(indexOf('case-tree-node__statuses'))
+        expect(selectOf(row).querySelector('.case-tree-node__glyph')).not.toBeNull()
       })
 
       it('holds exactly one status glyph in an aria-hidden wrapper', () => {
@@ -2079,6 +2084,109 @@ describe('CaseDrawerComponent', () => {
 
         expect(rowByName(ref, 'a')).toBeDefined()
       })
+    })
+  })
+
+  describe('marker before the title: the loader of a running case, the dot of an unread answer', () => {
+    const mk = (id: string, status = 'IDLE', extra: Partial<Case> = {}): Case =>
+      ({ id, namespaceId: 'ns', title: id, status, ...extra }) as unknown as Case
+    const markerOf = (ref: ComponentRef<CaseDrawerComponent>, id: string) =>
+      rowByName(ref, id).querySelector<HTMLElement>('.case-tree-node__marker')
+    const drawn = (cases: Case[], unread: string[] = []) => {
+      const ref = makeComponentRef(cases)
+      ref.setInput('unreadCaseIds', new Set(unread))
+      render(ref)
+      return ref
+    }
+
+    it('has no marker on a case that is idle and read', () => {
+      expect(markerOf(drawn([mk('a')]), 'a')).toBeNull()
+    })
+
+    it('shows the loader, and no dot, on a running case', () => {
+      const marker = markerOf(drawn([mk('a', 'RUNNING')]), 'a')!
+
+      expect(marker.querySelector('agentos-case-status-glyph.is-running')).not.toBeNull()
+      expect(marker.querySelector('.case-tree-node__unread-dot')).toBeNull()
+    })
+
+    it('shows a dot, and no loader, on an idle case whose answer is unread', () => {
+      const marker = markerOf(drawn([mk('a')], ['a']), 'a')!
+
+      expect(marker.querySelector('.case-tree-node__unread-dot')).not.toBeNull()
+      expect(marker.querySelector('agentos-case-status-glyph')).toBeNull()
+    })
+
+    it('keeps the loader while the agent works, even when an earlier answer is still unread', () => {
+      const marker = markerOf(drawn([mk('a', 'RUNNING')], ['a']), 'a')!
+
+      expect(marker.querySelector('agentos-case-status-glyph.is-running')).not.toBeNull()
+      expect(marker.querySelector('.case-tree-node__unread-dot')).toBeNull()
+    })
+
+    it('swaps the loader for the dot, in the same spot, when the agent finishes with an unread answer', () => {
+      const ref = drawn([mk('a', 'RUNNING')], ['a'])
+      const before = markerOf(ref, 'a')!
+      expect(before.querySelector('agentos-case-status-glyph.is-running')).not.toBeNull()
+
+      ref.setInput('cases', [mk('a', 'IDLE')])
+      render(ref)
+
+      const after = markerOf(ref, 'a')!
+      expect(after.querySelector('agentos-case-status-glyph')).toBeNull()
+      expect(after.querySelector('.case-tree-node__unread-dot')).not.toBeNull()
+      // The same slot: one marker, before the name, in the title button.
+      expect(rowByName(ref, 'a').querySelectorAll('.case-tree-node__marker')).toHaveLength(1)
+    })
+
+    it('leaves nothing once the answer is read and the agent is idle', () => {
+      const ref = drawn([mk('a')], ['a'])
+      ref.setInput('unreadCaseIds', new Set<string>())
+      render(ref)
+
+      expect(markerOf(ref, 'a')).toBeNull()
+    })
+
+    it.each(['ERROR', 'KILLED', 'PENDING'])('keeps the status of a %s case over the dot: it matters more', (status) => {
+      const marker = markerOf(drawn([mk('a', status)], ['a']), 'a')!
+
+      expect(marker.querySelector('agentos-case-status-glyph')).not.toBeNull()
+      expect(marker.querySelector('.case-tree-node__unread-dot')).toBeNull()
+    })
+
+    it('sits in the title button, before the name, so that a click on it opens the case', () => {
+      const ref = drawn([mk('a', 'RUNNING')])
+      const opened: string[] = []
+      ref.instance.caseSelected.subscribe((id) => opened.push(id))
+      const select = rowByName(ref, 'a').querySelector('.case-tree-node__select')!
+      const marker = select.querySelector<HTMLElement>('.case-tree-node__marker')!
+      const name = select.querySelector('.case-tree-node__name')!
+
+      expect(marker.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      marker.click()
+
+      expect(opened).toEqual(['a'])
+    })
+
+    it('is hidden from assistive technologies, which read the status and "(unread)" in text', () => {
+      const running = drawn([mk('a', 'RUNNING')])
+      expect(markerOf(running, 'a')!.getAttribute('aria-hidden')).toBe('true')
+      expect(rowByName(running, 'a').querySelector('.case-tree-node__select')!.textContent).toContain('(running)')
+
+      const unread = drawn([mk('b')], ['b'])
+      expect(markerOf(unread, 'b')!.getAttribute('aria-hidden')).toBe('true')
+      expect(rowByName(unread, 'b').querySelector('.case-tree-node__select')!.textContent).toContain('(unread)')
+    })
+
+    it('puts the dot on a collapsed parent for an unread sub-case, and moves it to the sub-case once expanded', () => {
+      const ref = drawn([mk('P'), mk('K', 'IDLE', { parentCaseId: 'P' } as Partial<Case>)], ['K'])
+      expect(markerOf(ref, 'P')!.querySelector('.case-tree-node__unread-dot')).not.toBeNull()
+
+      ref.instance['toggleExpand'](new Event('click'), 'P')
+      render(ref)
+
+      expect(markerOf(ref, 'P')).toBeNull()
+      expect(markerOf(ref, 'K')!.querySelector('.case-tree-node__unread-dot')).not.toBeNull()
     })
   })
 })

@@ -281,12 +281,26 @@
         </div>
       } @else {
         <button type="button" class="case-tree-node__select" (click)="onItemSelected(node.id)">
-          <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">
-            @if (isUnread(node)) {
-              <span class="case-tree-node__unread-dot" aria-hidden="true"></span>
+          <span class="case-tree-node__title">
+            <!--
+              Marker, before the title: the status of the case while it is not idle (the loader of a running case), else
+              a dot while its last answer is unread. When the agent finishes, the dot takes the spot of the loader. The
+              marker hangs in the padding of the row, out of flow, so the titles start on the same column on every
+              row, with or without one; it sits inside this button, so a click on it opens the case.
+            -->
+            @if (lead.glyph) {
+              <span class="case-tree-node__marker case-tree-node__glyph" aria-hidden="true">
+                <agentos-case-status-glyph [status]="lead.status" [size]="16" />
+              </span>
+            } @else if (isUnread(node)) {
+              <span class="case-tree-node__marker" aria-hidden="true">
+                <span class="case-tree-node__unread-dot"></span>
+              </span>
             }
-            {{ node.name }}</span
-          >
+            <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">{{
+              node.name
+            }}</span>
+          </span>
           @if (lead.glyph) {
             <span class="sr-only">({{ lead.status.toLowerCase() }})</span>
           }
@@ -299,20 +313,10 @@
         </button>
       }
 
-      <!-- Git / PR badge, separate from actions; the case status is the glyph after it. -->
+      <!-- Git / PR badge, separate from actions. -->
       @if (workspaces()[node.id]; as view) {
         <span class="case-tree-node__statuses">
           <agentos-case-git-badge [view]="view" />
-        </span>
-      }
-
-      <!--
-        Case status, at the end of the row: own status of a leaf or an expanded parent, family status of a
-        collapsed parent. Nothing when IDLE (no reserved column).
-      -->
-      @if (lead.glyph) {
-        <span class="case-tree-node__glyph" aria-hidden="true">
-          <agentos-case-status-glyph [status]="lead.status" [size]="16" />
         </span>
       }
 

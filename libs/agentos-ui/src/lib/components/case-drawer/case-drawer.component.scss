@@ -269,7 +269,10 @@
     margin: 1px 8px;
     width: calc(100% - 16px);
     // Geometry of the start of the row (tree only), overridden as a whole by the mobile drawer
-    --case-row-start: 13px; // left padding at depth 0: 8 margin + 1 border + 13 = 22, the group label line
+    --case-marker-width: 20px; // room before the title for the marker: a 16px box and a 4px gap, see __marker
+    --case-row-start: calc(
+      13px + var(--case-marker-width)
+    ); // padding before the marker: 8 margin + 1 border + 13 = 22, the group label line, where the markers start
     --case-row-indent: 14px; // per depth level
     --case-toggle-left: 2px; // x of the hanging chevron in the padding box at depth 0
     // --case-tree-offset (inherited, default 0): set by a host that nests the list under its own label column (project tree, #2165)
@@ -337,7 +340,7 @@
     color: var(--color-neutral-500);
 
     // Hit area larger than the 10px drawing: 8px over the start padding on the left, up to the start of the
-    // title (x 13 at depth 0, shifting with the indent like the chevron) on the right, 8px above/below.
+    // marker (x 13 at depth 0, shifting with the indent like the chevron) on the right, 8px above/below.
     &::before {
       content: '';
       position: absolute;
@@ -353,10 +356,23 @@
     }
   }
 
-  // Case status at the end of the row, before the actions: holds <agentos-case-status-glyph>, rendered unless IDLE.
-  // Never hidden by the hover swap.
-  &__glyph {
-    flex: none;
+  // Title line: the marker hangs before the name, the name takes the width and ellipsizes.
+  &__title {
+    position: relative; // anchor of the hanging marker
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  // Status of the case (the loader of a running one, the mark of an error...) or the dot of an unread answer, before the
+  // title and on its line. It hangs in the room the row keeps for it (--case-marker-width), out of flow, so that the
+  // titles keep one column whatever the markers: no title moves when a case starts running or gets read. Never hidden
+  // by the hover swap. It is a descendant of the title button: a click on it opens the case.
+  &__marker {
+    position: absolute;
+    left: calc(-1 * var(--case-marker-width));
+    top: 50%;
+    transform: translateY(-50%);
     width: 16px;
     height: 16px;
     display: grid;
@@ -397,23 +413,20 @@
     font-size: 15px;
     font-weight: 400;
 
-    // Something the user has not seen yet: a notification of the case is unread. Bold, and a plain dot before the title
-    // (see __unread-dot): the bold alone was too discreet, and the same weight as a hot case would blur the two.
+    // Something the user has not seen yet: a notification of the case is unread. Bold, and a dot in the marker spot
+    // (see __unread-dot) once the case is no longer running.
     &--unread {
       font-weight: 700;
     }
   }
 
-  // The dot that says "an answer is waiting": a filled accent disc, on the title line. The only filled disc of a row, so
-  // it is not mistaken for the hot bar (a bar on the edge) nor for the status glyph (an outlined shape, at the end).
+  // The dot that says "an answer is waiting": a filled accent disc, in the marker spot. It takes the place of the loader
+  // when the agent finishes. The only filled disc of a row, so it is not mistaken for the hot bar (a bar on the edge).
   &__unread-dot {
-    display: inline-block;
     width: 8px;
     height: 8px;
-    margin-right: 6px;
     border-radius: 50%;
     background: var(--color-accent);
-    vertical-align: 1px;
   }
 
   // Case and PR statuses — visible by default, hidden on hover to give room to actions
@@ -484,15 +497,6 @@
     // centred, as when they were out of flow). A custom property rather than a second rule, so the
     // mobile mode (32px buttons) can change it without a specificity fight.
     margin-block: var(--case-actions-bleed, -12px);
-  }
-
-  // Actions in the flow: keep the status apart from the buttons so it does not read as one of them
-  &__row:not(.case-tree-node__row--editing):hover &__glyph,
-  &__row:not(.case-tree-node__row--editing):focus-within &__glyph,
-  &__row--active:not(.case-tree-node__row--editing) &__glyph,
-  &__row--confirming:not(.case-tree-node__row--editing) &__glyph,
-  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__glyph {
-    margin-right: 4px;
   }
 
   // Action buttons (star, stop, delete)
@@ -579,9 +583,11 @@
     padding-block: 0;
     padding-right: 0;
     gap: 8px;
-    // Tree at the start (chevron hanging in the padding, 14px per level), status at the end. The padding-left
-    // follows the same tokens, with the roomier mobile values.
-    --case-row-start: 24px; // also the room the chevron hit area takes on its left at depth 0
+    // Tree at the start (chevron hanging in the padding, 14px per level), then the marker, then the title. The
+    // padding-left follows the same tokens, with the roomier mobile values.
+    --case-row-start: calc(
+      24px + var(--case-marker-width)
+    ); // 24px: also the room the chevron hit area takes on its left at depth 0
     --case-row-indent: 14px;
     --case-toggle-left: 8px;
   }
@@ -596,7 +602,7 @@
     height: 44px;
 
     // Hit area 32 × 44: 8px over the start padding on the left, 12px over the padding on the right up to the
-    // start of the title button (x 24 at depth 0), which it never overlaps.
+    // start of the marker (x 24 at depth 0), which it never overlaps.
     &::before {
       content: '';
       inset: 0 -4px 0 -16px;

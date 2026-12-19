@@ -649,7 +649,7 @@ export class CaseDrawerComponent {
   protected readonly Status = CaseStatusEventStatusEnum
 
   /**
-   * What the row shows of the tree and the status: chevron, glyph status (shown at the end of the row, nothing for
+   * What the row shows of the tree and the status: chevron, glyph status (shown before the title, nothing for
    * IDLE). Expanded means the children are rendered under the row, which never happens in search mode (the list is
    * flat there).
    */
@@ -767,7 +767,7 @@ export function rowGlyphStatus(
   return node.children.length && !expanded ? compactGlyphStatus(node) : node.status
 }
 
-/** Tree and status shown by an expanded-list row: the chevron at the start, the glyph at the end. */
+/** Tree and status shown by an expanded-list row: the chevron at the start, then the glyph, before the title. */
 export interface CaseRowLead {
   /** The row has a chevron (the case has children). A leaf has none and no placeholder. */
   toggle: boolean

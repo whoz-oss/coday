@@ -4,9 +4,9 @@ import { expect, Locator, Page, test } from '@playwright/test'
 // chevron with a 44px-high touch area, the statuses always shown, and one always-visible "⋯" menu per row instead
 // of the hover-only actions. The desktop sidebar keeps its hover actions.
 //
-// Rows carry the tree at the start (chevron hanging in the row padding, out of flow, 14px per level) and the state at
-// the end (git badge, status glyph when not idle, then the actions); the chevron keeps a 44px-high touch area that
-// stops at the title.
+// Rows carry the tree at the start (chevron hanging in the row padding, out of flow, 14px per level) and the state
+// before the title (status glyph when not idle, or the dot of an unread answer, hanging in the padding too); the git
+// badge and the actions come after the title. The chevron keeps a 44px-high touch area that stops at the marker.
 
 const NAMESPACE_ID = '11111111-1111-4111-8111-111111111111'
 const PARENT_ID = '22222222-2222-4222-8222-222222222221'
@@ -115,10 +115,10 @@ async function hitClass(page: Page, x: number, y: number): Promise<string> {
 }
 
 /**
- * The status glyph sits on the title line, after the title. Rows without a glyph (IDLE) are skipped, and at least one
+ * The status glyph sits on the title line, before the title. Rows without a glyph (IDLE) are skipped, and at least one
  * row must have one.
  */
-async function expectGlyphsAfterTitles(rows: Locator): Promise<void> {
+async function expectGlyphsBeforeTitles(rows: Locator): Promise<void> {
   const count = await rows.count()
   expect(count).toBeGreaterThanOrEqual(2)
   let withGlyph = 0
@@ -129,9 +129,9 @@ async function expectGlyphsAfterTitles(rows: Locator): Promise<void> {
     withGlyph++
     const name = row.locator('.case-tree-node__name')
     expect(Math.abs((await centreY(name)) - (await centreY(glyph)))).toBeLessThanOrEqual(1)
-    const nameBox = await name.boundingBox()
-    if (!nameBox) throw new Error('title has no box: it is not rendered')
-    expect(await left(glyph)).toBeGreaterThan(nameBox.x + nameBox.width - 1)
+    const glyphBox = await glyph.boundingBox()
+    if (!glyphBox) throw new Error('glyph has no box: it is not rendered')
+    expect(await left(name)).toBeGreaterThan(glyphBox.x + glyphBox.width - 1)
   }
   expect(withGlyph).toBeGreaterThanOrEqual(1)
 }
@@ -234,13 +234,15 @@ for (const viewport of [
       expect(Math.abs(childX - parentX - 14)).toBeLessThanOrEqual(1)
     })
 
-    test('starts a top-level title 24px into the row', async ({ page }) => {
+    test('starts a top-level title 44px into the row, the marker 24px', async ({ page }) => {
       await openDrawer(page)
       const row = page.locator('.case-tree-node__row', { hasText: 'Running case' })
 
-      // The row has a 1px transparent border before its 24px of padding
+      // The row has a 1px transparent border before its 24px of start padding, the 20px of the marker, then the title
       const offset = (await left(row.locator('.case-tree-node__name'))) - (await left(row))
-      expect(Math.abs(offset - 25)).toBeLessThanOrEqual(1)
+      expect(Math.abs(offset - 45)).toBeLessThanOrEqual(1)
+      const marker = (await left(row.locator('.case-tree-node__glyph'))) - (await left(row))
+      expect(Math.abs(marker - 25)).toBeLessThanOrEqual(1)
     })
 
     test('shows a glyph only when not idle and a 44px "⋯" button on every row, without hover', async ({ page }) => {
@@ -264,17 +266,19 @@ for (const viewport of [
       await expect(rows.filter({ hasText: 'Quarterly planning' }).locator('.case-tree-node__glyph')).toHaveCount(0)
       await expect(rows.filter({ hasText: 'Quarterly planning' }).locator('agentos-case-status-glyph')).toHaveCount(0)
 
-      // Order at the end of the row: glyph, then the kebab
+      // The glyph is before the title, and the kebab ends the row
       const glyphBox = await running.locator('.case-tree-node__glyph').boundingBox()
+      const nameBox = await running.locator('.case-tree-node__name').boundingBox()
       const kebabBox = await running.locator('[data-track^="CaseDrawer-menu_"]').boundingBox()
-      if (!glyphBox || !kebabBox) throw new Error('glyph or kebab has no box: it is not rendered')
-      expect(glyphBox.x + glyphBox.width).toBeLessThanOrEqual(kebabBox.x + 1)
+      if (!glyphBox || !nameBox || !kebabBox) throw new Error('glyph, title or kebab has no box: it is not rendered')
+      expect(glyphBox.x + glyphBox.width).toBeLessThanOrEqual(nameBox.x + 1)
+      expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(kebabBox.x + 1)
     })
 
-    test('puts the status glyph after the title, on its line', async ({ page }) => {
+    test('puts the status glyph before the title, on its line', async ({ page }) => {
       await openDrawer(page)
 
-      await expectGlyphsAfterTitles(page.locator('.case-tree-node__row'))
+      await expectGlyphsBeforeTitles(page.locator('.case-tree-node__row'))
     })
 
     test('aligns parent and leaf titles at the same depth', async ({ page }) => {
@@ -343,7 +347,7 @@ test.describe('desktop sidebar', () => {
     await expect(row.locator('[title="Delete case"]')).toBeVisible()
     await expect(row.locator('[title^="Stop case"]')).toBeVisible()
     await expect(row.locator(`[data-track="CaseDrawer-menu_${RUNNING_ID}"]`)).toBeVisible()
-    // The status stays at rest and on hover, right before the actions
+    // The status stays at rest and on hover, before the title
     await expect(row.locator('.case-tree-node__glyph')).toBeVisible()
     await expect(row.locator('.case-tree-node__status-label')).toHaveCount(0)
   })
@@ -369,12 +373,12 @@ test.describe('desktop sidebar', () => {
     expect(await kebab.evaluate((el) => getComputedStyle(el).transform)).toBe('none')
   })
 
-  test('puts the status glyph after the title, on its line', async ({ page }) => {
+  test('puts the status glyph before the title, on its line', async ({ page }) => {
     await page.goto(`/home?ns=${NAMESPACE_ID}`)
     const rows = page.locator('agentos-shell-sidebar .case-tree-node__row')
     await expect(rows.first()).toBeVisible()
 
-    await expectGlyphsAfterTitles(rows)
+    await expectGlyphsBeforeTitles(rows)
   })
 
   test('starts a depth-0 title on the group-label line', async ({ page }) => {

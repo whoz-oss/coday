@@ -9,7 +9,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  // Level-2 title of the section, on the column of the case titles (22px), like "Recent".
+  // Level-2 title of the section, on the column of the case markers (22px), like "Recent".
   padding: 2px 12px 2px 22px;
 }
 
@@ -260,9 +260,10 @@
   padding: 0 0 0 8px;
 }
 
-// The cases of an unfolded node: their titles start on the column of the project name (45px in the row box).
+// The cases of an unfolded node: their titles start on the column of the project name (45px in the row box: 1 border +
+// 13 + the 20px of the marker + 11). The markers of the rows hang in those 20px, about under the project icon.
 .project-tree__cases {
-  --case-tree-offset: 31px;
+  --case-tree-offset: 11px;
 }
 
 // "No cases yet." / "Loading…" of an unfolded node: on the case title column (8 margin + 45).
@@ -322,9 +323,9 @@
     content: none;
   }
 
-  // Titles on the project name column: 1 + 24 (mobile row start) + offset = 77.
+  // Titles on the project name column: 1 + 44 (mobile row start, the marker's room included) + offset = 77.
   .project-tree__cases {
-    --case-tree-offset: 52px;
+    --case-tree-offset: 32px;
   }
 
   .project-tree__cases .project-tree__empty {

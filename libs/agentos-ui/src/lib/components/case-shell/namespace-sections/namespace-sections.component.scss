@@ -352,8 +352,8 @@
   }
 
   // "Recent": the title of the namespace-level cases, styled as the "Projects" title of the tree above it so that the two
-  // sit at the same level: level-2 titles, on the column of the case titles (22px: the 8px margin, 1px border and 13px
-  // padding of a case row).
+  // sit at the same level: level-2 titles, on the column of the case markers (22px: the 8px margin, 1px border and 13px
+  // padding of a case row), where the loader or the unread dot of a case hangs, the titles starting 20px after.
   &__recent-header {
     flex: none;
     display: flex;
