@@ -1,11 +1,13 @@
 package io.whozoss.durable.pipeline
 
 import com.fasterxml.jackson.databind.JsonNode
+import io.whozoss.durable.domain.FeedbackAdditions
 import io.whozoss.durable.domain.FeedbackClass
 import io.whozoss.durable.domain.FeedbackConfidence
 import io.whozoss.durable.domain.FeedbackCorrection
 import io.whozoss.durable.domain.FeedbackDecision
 import io.whozoss.durable.domain.FeedbackRoutePhase
+import io.whozoss.durable.domain.FeedbackRoutingMode
 import io.whozoss.durable.domain.FeedbackRoutingState
 import io.whozoss.durable.domain.FeedbackState
 import io.whozoss.durable.domain.IncidentCategory
@@ -16,7 +18,9 @@ import io.whozoss.durable.domain.WatchSource
 import io.whozoss.durable.domain.WorkItem
 import io.whozoss.durable.notify.Notifier
 import io.whozoss.durable.slack.SlackReadException
+import io.whozoss.durable.slack.SlackChannelAdapter
 import io.whozoss.durable.slack.SlackReader
+import io.whozoss.durable.slack.SlackThreadReplies
 import io.whozoss.durable.store.IncidentRepository
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
@@ -26,8 +30,15 @@ import java.time.Instant
 import mu.KLogging
 
 /**
- * The triagers' corrections of a Slack feedback watch (docs/slack-feedback-design.md § 8, lot 4a), read at the start of each sweep.
+ * The re-read of a Slack feedback channel at the start of each sweep: the triagers' corrections (docs/slack-feedback-design.md § 8, lot
+ * 4a) and what the authors added to their messages (§ 7.4). One `conversations.history` read per channel for both.
  *
+ * **Additions** (routing not OFF): an edited message replaces the text of its item; the author's own replies in its thread (read with
+ * `conversations.replies`, only when the thread moved, at most [MAX_THREAD_READS] threads per sweep) are kept with the item
+ * ([FeedbackAdditions]). Replies posted after durable's question to the author are its answer (§ 7.3), not additions. The routing hands
+ * them over ([FeedbackRoutingService]): in the question while nothing went yet, to the architect's case while it works.
+ *
+ * **Corrections**:
  * The triagers ([io.whozoss.durable.domain.FeedbackRouting.triagers]) react on a message: `:bug:`, `:bulb:`, `:question:`, `:x:`
  * ([FeedbackCorrection]). Durable reads the reactions again on the messages of the last [WINDOW] (one `conversations.history` read of at
  * most [MAX_MESSAGES] messages per channel, the reactions come with them) and the class a triager gave wins over the judge's, for good:
@@ -40,43 +51,111 @@ import mu.KLogging
  * corrects nothing and is only noted: the sweep goes on.
  */
 @Service
-class FeedbackCorrectionService(
+class FeedbackRereadService(
     private val slack: SlackReader,
     private val incidents: IncidentRepository,
     private val notifier: Notifier,
     private val clock: Clock,
+    private val threads: SlackThreadReplies,
 ) {
-    /** What this sweep corrected, for the RECONCILE note; null when the watch has no triager or no Slack source. */
+    /** What this sweep corrected and found added, for the RECONCILE note; null when there is nothing to re-read for. */
     fun reconcile(watch: Watch): String? {
         val triagers = watch.actions.feedbackRouting.triagers.toSet()
-        if (triagers.isEmpty()) return null
+        val additions = watch.actions.feedbackRouting.mode != FeedbackRoutingMode.OFF
+        if (triagers.isEmpty() && !additions) return null
         val sources = watch.sources.filter { it.kind == SourceKind.SLACK_CHANNEL }
         if (sources.isEmpty()) return null
         val now = clock.instant()
-        var corrected = 0
-        val errors = mutableListOf<String>()
+        val pass = Pass(watch, triagers, additions, now)
         for (source in sources) {
             try {
-                corrected += reconcile(watch, source, triagers, now)
+                reconcile(pass, source)
             } catch (e: SlackReadException) {
-                logger.warn { "[Feedback] corrections of ${watch.id}: ${e.message}" }
-                errors += e.message.orEmpty().take(160)
+                logger.warn { "[Feedback] re-read of ${watch.id}: ${e.message}" }
+                pass.errors += e.message.orEmpty().take(160)
             }
         }
         return buildString {
-            append("$corrected triage correction(s)")
-            if (errors.isNotEmpty()) append(", not read: ${errors.joinToString("; ")}")
+            append("${pass.corrected} triage correction(s)")
+            if (additions) append(", ${pass.added} message(s) with additions")
+            if (pass.errors.isNotEmpty()) append(", not read: ${pass.errors.joinToString("; ")}")
         }
     }
 
-    private fun reconcile(watch: Watch, source: WatchSource, triagers: Set<String>, now: Instant): Int {
+    private class Pass(val watch: Watch, val triagers: Set<String>, val additions: Boolean, val now: Instant) {
+        var corrected = 0
+        var added = 0
+        var threadReads = 0
+        val errors = mutableListOf<String>()
+    }
+
+    private fun reconcile(pass: Pass, source: WatchSource) {
+        val watch = pass.watch
         val items = incidents.findByWatch(watch.id, CORRECTABLE)
-            .filter { it.sourceKind == SourceKind.SLACK_CHANNEL && it.sourceId == source.id && it.firstSeen >= now.minus(WINDOW) }
+            .filter { it.sourceKind == SourceKind.SLACK_CHANNEL && it.sourceId == source.id && it.firstSeen >= pass.now.minus(WINDOW) }
             .filter { FeedbackState.of(it.attributes) != null && tsOf(it) != null }
-        if (items.isEmpty()) return 0
+        if (items.isEmpty()) return
         val oldest = items.minOf { BigDecimal(tsOf(it)!!) }.subtract(ONE_MICRO).toPlainString()
         val byTs = read(watch, source.query.trim(), oldest)
-        return items.count { item -> byTs[tsOf(item)]?.let { apply(watch, item, it, triagers, now) } == true }
+        for (item in items) {
+            val message = byTs[tsOf(item)] ?: continue
+            var current = item
+            apply(watch, item, message, pass.triagers, pass.now)?.let { (saved, changed) ->
+                current = saved
+                if (changed) pass.corrected++
+            }
+            if (pass.additions && add(pass, current, message)) pass.added++
+        }
+    }
+
+    /**
+     * Records what the author added to [item]: an edit of the message, their replies in its thread (before durable's question, if any).
+     * True when something new was found.
+     */
+    private fun add(pass: Pass, item: WorkItem, message: JsonNode): Boolean {
+        val before = FeedbackAdditions.of(item.attributes) ?: FeedbackAdditions()
+        var adds = before
+        var samples = item.samples
+        val stamp = pass.now.toString()
+        if (message.has("edited")) {
+            val text = Scrubber.scrub(message.path("text").asText("")).trim().take(EVIDENCE_MAX)
+            val first = samples.firstOrNull()
+            if (text.isNotEmpty() && first != null && text != first.message) {
+                val editTs = message.path("edited").path("ts").asText("").ifEmpty { SlackChannelAdapter.tsOf(pass.now) }
+                adds = adds.with(FeedbackAdditions.Entry(editTs, FeedbackAdditions.Kind.EDIT, text, stamp))
+                samples = listOf(first.copy(message = text)) + samples.drop(1)
+            }
+        }
+        val root = tsOf(item)!!
+        val author = item.attributes["author"] as? String
+        val channel = item.attributes["channel"] as? String
+        val readTs = before.threadReadTs ?: root
+        val latest = message.path("latest_reply").textValue()?.takeIf { TS.matches(it) }
+        if (author != null && channel != null && latest != null && BigDecimal(latest) > BigDecimal(readTs) && pass.threadReads < MAX_THREAD_READS) {
+            pass.threadReads++
+            val routing = pass.watch.actions.feedbackRouting
+            when (val thread = threads.thread(pass.watch.namespaceId, pass.watch.owner, routing.slackIntegration, channel, root, readTs)) {
+                is SlackThreadReplies.Thread.Failed -> pass.errors += thread.error.take(160)
+                is SlackThreadReplies.Thread.Read -> {
+                    // After durable's question, the author's replies are its answer (read by the routing), not additions.
+                    val asked = FeedbackRoutingState.of(item.attributes)?.questionAt?.let(Instant::parse)
+                    thread.messages
+                        .filter { it.path("user").asText() == author && !it.hasNonNull("bot_id") && it.path("text").asText().isNotBlank() }
+                        .filter { m -> TS.matches(m.path("ts").asText()) && (asked == null || SlackChannelAdapter.instantOf(m.path("ts").asText()) < asked) }
+                        .forEach { m ->
+                            adds = adds.with(FeedbackAdditions.Entry(m.path("ts").asText(), FeedbackAdditions.Kind.REPLY, Scrubber.scrub(m.path("text").asText()).trim(), stamp))
+                        }
+                    val newest = thread.messages.mapNotNull { it.path("ts").asText().takeIf { ts -> TS.matches(ts) } }.maxByOrNull { BigDecimal(it) }
+                    adds = adds.copy(threadReadTs = listOfNotNull(newest, latest).maxBy { BigDecimal(it) })
+                }
+            }
+        }
+        if (adds == before && samples == item.samples) return false
+        val found = adds.entries.size > before.entries.size
+        var next = item.copy(samples = samples, attributes = adds.toAttributes(item.attributes), updatedAt = pass.now)
+        if (found) next = next.withStatus(next.status, pass.now, "feedback: the author added to the message")
+        incidents.save(next)
+        return found
     }
 
     private fun read(watch: Watch, channel: String, oldest: String): Map<String, JsonNode> {
@@ -90,12 +169,12 @@ class FeedbackCorrectionService(
         return read.associateBy { it.path("ts").asText() }
     }
 
-    /** Applies the correction a message carries, if any and new. True when the item changed class. */
-    private fun apply(watch: Watch, item: WorkItem, message: JsonNode, triagers: Set<String>, now: Instant): Boolean {
+    /** Applies the correction a message carries, if any and new: the saved item, and whether it changed class; null when nothing changed. */
+    private fun apply(watch: Watch, item: WorkItem, message: JsonNode, triagers: Set<String>, now: Instant): Pair<WorkItem, Boolean>? {
         val reactions = message.path("reactions").map { r -> r.path("name").asText() to r.path("users").map { it.asText() } }
-        val correction = FeedbackCorrection.of(reactions, triagers) ?: return false
-        val state = FeedbackState.of(item.attributes) ?: return false
-        if (state.classifiedBy == FeedbackState.HUMAN && state.classification == correction.classification) return false
+        val correction = FeedbackCorrection.of(reactions, triagers) ?: return null
+        val state = FeedbackState.of(item.attributes) ?: return null
+        if (state.classifiedBy == FeedbackState.HUMAN && state.classification == correction.classification) return null
         val routing = FeedbackRoutingState.of(item.attributes)
         val late = handedOver(routing) || item.status !in BEFORE_HAND_OVER
         val next = state.copy(
@@ -124,9 +203,9 @@ class FeedbackCorrectionService(
         } else {
             saved = saved.withStatus(saved.status, now, note)
         }
-        incidents.save(saved)
+        val stored = incidents.save(saved)
         if (late && next.corrected) tellLate(watch, item, state.classification, correction.classification)
-        return state.classification != correction.classification
+        return stored to (state.classification != correction.classification)
     }
 
     /** The team checks the ticket by hand: durable undoes nothing it handed over. */
@@ -145,6 +224,9 @@ class FeedbackCorrectionService(
         /** How long after its posting a message can still be corrected. */
         val WINDOW: Duration = Duration.ofDays(7)
         const val MAX_MESSAGES = 200
+        /** Threads read per sweep for the authors' additions (only threads that moved): the others wait for the next sweep. */
+        const val MAX_THREAD_READS = 10
+        private const val EVIDENCE_MAX = 4000
         private const val PAGE = 100
         private val ONE_MICRO = BigDecimal("0.000001")
         private val CORRECTABLE = setOf(IncidentStatus.DETECTED, IncidentStatus.MUTED, IncidentStatus.TICKETED, IncidentStatus.RESOLVED)

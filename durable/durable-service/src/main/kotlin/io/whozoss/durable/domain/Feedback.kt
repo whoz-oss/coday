@@ -151,6 +151,37 @@ data class FeedbackCorrection(val classification: FeedbackClass, val by: String)
     }
 }
 
+/**
+ * What the author added to a feedback message after durable read it (docs/slack-feedback-design.md § 7.4): an edit of the message (it
+ * replaces the text of the item, the entry keeps what it became) or their own replies in its thread, scrubbed and bounded, oldest first.
+ * [threadReadTs]: the thread is read up to this reply. Stored in the item's `attributes` under [KEY].
+ */
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class FeedbackAdditions(val entries: List<Entry> = emptyList(), val threadReadTs: String? = null) {
+    enum class Kind { EDIT, REPLY }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class Entry(val ts: String, val kind: Kind, val text: String, val at: String)
+
+    /** With [entry], unless it is already there; the oldest go once there are more than [MAX_ENTRIES]. */
+    fun with(entry: Entry): FeedbackAdditions =
+        if (entries.any { it.ts == entry.ts && it.kind == entry.kind }) this
+        else copy(entries = (entries + entry.copy(text = entry.text.take(TEXT_MAX))).takeLast(MAX_ENTRIES))
+
+    fun toAttributes(attributes: Map<String, Any?>): Map<String, Any?> =
+        attributes + (KEY to MAPPER.convertValue(this, object : TypeReference<Map<String, Any?>>() {}))
+
+    companion object {
+        const val KEY = "feedbackAdditions"
+        const val MAX_ENTRIES = 10
+        const val TEXT_MAX = 1000
+        private val MAPPER = jacksonObjectMapper()
+
+        fun of(attributes: Map<String, Any?>): FeedbackAdditions? =
+            (attributes[KEY] as? Map<*, *>)?.let { runCatching { MAPPER.convertValue(it, FeedbackAdditions::class.java) }.getOrNull() }
+    }
+}
+
 /** An earlier message of the watch classified by a person, shown to the judge as a precedent (data, not an order). */
 data class FeedbackPrecedent(val text: String, val classification: FeedbackClass, val judgeSaid: FeedbackClass?)
 
@@ -245,6 +276,8 @@ data class FeedbackRoutingState(
     /** The acknowledgement reaction: put at [ackAt]; tried [ackAttempts] times (at most 3, it never holds the routing back). */
     val ackAt: String? = null,
     val ackAttempts: Int = 0,
+    /** How many of the author's additions ([FeedbackAdditions]) the architect or the run already got. */
+    val additionsSent: Int = 0,
 ) {
     fun toAttributes(attributes: Map<String, Any?>): Map<String, Any?> =
         attributes + (KEY to MAPPER.convertValue(this, object : TypeReference<Map<String, Any?>>() {}))

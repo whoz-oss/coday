@@ -5,6 +5,7 @@ import {
   itemAttributeRows,
   itemFeedback,
   itemFeedbackRouting,
+  itemFeedbackAdditions,
   qualityShare,
   routePhaseLabel,
   itemExternalLinks,
@@ -422,5 +423,25 @@ describe('triage quality', () => {
   it('shows the share the judge had right, or a dash while nothing is checked', () => {
     expect(qualityShare(0, 0)).toBe('—')
     expect(qualityShare(3, 2)).toBe('67 %')
+  })
+})
+
+describe('feedback additions', () => {
+  it('reads what the author added, skipping unreadable entries', () => {
+    const adds = itemFeedbackAdditions(
+      item({
+        attributes: {
+          feedbackAdditions: {
+            entries: [
+              { ts: '1.1', kind: 'EDIT', text: 'now with totals', at: '2026-12-19T10:00:00Z' },
+              { ts: '1.2', kind: 'REPLY', text: 'on Firefox' },
+              { ts: '1.3', kind: 'OTHER', text: 'x' },
+            ],
+          },
+        },
+      })
+    )
+    expect(adds.map((a) => a.kind)).toEqual(['EDIT', 'REPLY'])
+    expect(itemFeedbackAdditions(item({ attributes: {} }))).toEqual([])
   })
 })

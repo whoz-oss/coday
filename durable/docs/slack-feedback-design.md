@@ -277,6 +277,29 @@ Réglage `askAuthor` (oui par défaut) et `infoWaitHours` (48 h par défaut).
   l'auteur n'a jamais deux questions.
 - Le verdict final suit ensuite le chemin habituel (réponse dans le fil, TICKETED ou RESOLVED).
 
+### 7.4 Ce que l'auteur ajoute de lui-même (patch 0019)
+
+La relecture du channel au début de chaque balayage (`FeedbackRereadService`, ex-`FeedbackCorrectionService`) sert
+aussi, dès que le routage n'est pas OFF, à suivre les messages déjà lus pendant 7 jours :
+
+- **message modifié** : son texte remplace celui de l'item (masqué), l'ajout est gardé ;
+- **réponses de l'auteur dans le fil** : lues avec `conversations.replies`, seulement quand le fil a bougé
+  (`latest_reply`), 10 fils au plus par balayage. Les réponses d'autres personnes ne comptent pas, ni celles qui
+  suivent la question de durable (c'est la réponse du § 7.3).
+
+Les ajouts (10 au plus, 1 000 caractères chacun) vont :
+
+- **avant la transmission** : dans le message transmis (question à l'architecte, description du run) ;
+- **pendant que l'architecte travaille** : dans son case, une fois (marqueur `[durable-feedback-addition:<case>:<n>]`,
+  bloc non fiable). Il répond à nouveau s'il change d'avis, sans créer de second ticket. Sa dernière réponse est celle
+  qui compte ;
+- **pendant un run `bug-analysis`** : nulle part, le run ne peut pas les prendre. Ils sont gardés sur l'item et entrent
+  dans un second run s'il y en a un (§ 7.3) ;
+- **après la réponse** : gardés sur l'item seulement.
+
+Le cockpit les montre sur l'item, avec le nombre de ceux qui n'ont pas été transmis. Un message modifié n'est pas
+retrié.
+
 ## 8. Correction humaine et apprentissage (lot 4a, codé : `FeedbackCorrectionService`)
 
 **Correction par réaction**, sans endpoint interactif : une des personnes listées dans la watch (`triagers`, ids de

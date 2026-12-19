@@ -28,7 +28,7 @@ import io.whozoss.durable.domain.WatchSource
 import io.whozoss.durable.domain.WatchStatus
 import io.whozoss.durable.domain.WorkItem
 import io.whozoss.durable.pipeline.FeedbackAnswers
-import io.whozoss.durable.pipeline.FeedbackCorrectionService
+import io.whozoss.durable.pipeline.FeedbackRereadService
 import io.whozoss.durable.pipeline.FeedbackRoutingService
 import io.whozoss.durable.pipeline.FeedbackTriagePolicy
 import io.whozoss.durable.pipeline.SourceAdapters
@@ -105,7 +105,7 @@ class FeedbackCorrectionTest {
         TriagePolicies(listOf(FeedbackTriagePolicy(incidents, judge))), notifier, factory, FakeTickets(),
         jacksonObjectMapper().registerModule(JavaTimeModule()), clock, properties,
         feedbackRouting = routing,
-        feedbackCorrections = FeedbackCorrectionService(reader, incidents, notifier, clock),
+        feedbackReread = FeedbackRereadService(reader, incidents, notifier, clock, SlackThreadReplies(properties, tools)),
     )
 
     private fun watch(mode: FeedbackRoutingMode = FeedbackRoutingMode.ON, holdMinutes: Int = 30, triagers: List<String> = listOf("UTRIAGE1", "UTRIAGE2")) = Watch(

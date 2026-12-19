@@ -287,6 +287,8 @@ export interface FeedbackRoutingView {
   authorSilent: boolean
   /** When durable put its acknowledgement reaction on the message. */
   ackAt?: string
+  /** How many of the author's additions the architect or the run got. */
+  additionsSent: number
   unavailableReason?: string
   lastError?: string
 }
@@ -338,9 +340,31 @@ export function itemFeedbackRouting(item: Incident): FeedbackRoutingView | undef
     authorAnswer: text(r['authorAnswer']),
     authorSilent: r['authorSilent'] === true,
     ackAt: text(r['ackAt']),
+    additionsSent: typeof r['additionsSent'] === 'number' ? r['additionsSent'] : 0,
     unavailableReason: text(r['unavailableReason']),
     lastError: text(r['lastError']),
   }
+}
+
+/** What the author added after posting (`attributes.feedbackAdditions`): an edit of the message, or their replies in its thread. */
+export interface FeedbackAddition {
+  kind: 'EDIT' | 'REPLY'
+  text: string
+  at?: string
+}
+
+export function itemFeedbackAdditions(item: Incident): FeedbackAddition[] {
+  const raw = item.attributes?.['feedbackAdditions']
+  if (!raw || typeof raw !== 'object') return []
+  const entries = (raw as Record<string, unknown>)['entries']
+  if (!Array.isArray(entries)) return []
+  return entries.flatMap((e) => {
+    if (!e || typeof e !== 'object') return []
+    const r = e as Record<string, unknown>
+    const kind = r['kind'] === 'EDIT' || r['kind'] === 'REPLY' ? r['kind'] : undefined
+    const body = text(r['text'])
+    return kind && body ? [{ kind, text: body, at: text(r['at']) }] : []
+  })
 }
 
 export function routePhaseLabel(phase: FeedbackRoutingView['phase']): string {

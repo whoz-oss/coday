@@ -10,6 +10,7 @@ import {
   itemAttributeRows,
   itemFeedback,
   itemFeedbackRouting,
+  itemFeedbackAdditions,
   routePhaseLabel,
   itemDetail,
   itemDiagnosis,
@@ -269,6 +270,25 @@ import {
               @if (f.at) {
                 <dt>Triaged</dt>
                 <dd>{{ time(f.at) }}</dd>
+              }
+              @if (additions().length > 0) {
+                <dt>Added by the author</dt>
+                <dd>
+                  <ul style="margin: 0; padding-left: 1.2em">
+                    @for (a of additions(); track $index) {
+                      <li style="white-space: pre-line">
+                        <span class="muted">{{ a.kind === 'EDIT' ? 'Edited the message:' : 'In the thread:' }}</span>
+                        {{ a.text }}
+                      </li>
+                    }
+                  </ul>
+                  @if (additionsNotSent() > 0) {
+                    <span class="muted">
+                      {{ additionsNotSent() }} not handed over: a bug analysis in progress, or a message already
+                      answered, cannot take them.
+                    </span>
+                  }
+                </dd>
               }
               @if (routing(); as r) {
                 <dt>Routing</dt>
@@ -564,6 +584,15 @@ export class IncidentComponent implements OnInit {
   protected readonly routing = computed(() => {
     const i = this.incident()
     return i ? itemFeedbackRouting(i) : undefined
+  })
+  protected readonly additions = computed(() => {
+    const i = this.incident()
+    return i ? itemFeedbackAdditions(i) : []
+  })
+  /** Additions the architect or the run did not get: a bug analysis in progress cannot take them, nor a message already answered. */
+  protected readonly additionsNotSent = computed(() => {
+    const r = this.routing()
+    return r ? Math.max(0, this.additions().length - r.additionsSent) : 0
   })
   protected readonly routeLabel = routePhaseLabel
   protected readonly feedbackClass = feedbackClassLabel

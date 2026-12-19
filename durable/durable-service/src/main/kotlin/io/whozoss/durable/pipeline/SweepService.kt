@@ -90,7 +90,7 @@ class SweepService(
     /** Hands the triaged Slack feedback messages over and answers them; null in fixtures that never route (the action is then refused). */
     private val feedbackRouting: FeedbackRoutingService? = null,
     /** Reads the triagers' corrections of the Slack feedback messages; null in fixtures that never correct. */
-    private val feedbackCorrections: FeedbackCorrectionService? = null,
+    private val feedbackReread: FeedbackRereadService? = null,
 ) {
     private val sweepProps = properties.sweep
 
@@ -308,7 +308,7 @@ class SweepService(
                 resolved++
             }
         }
-        val corrections = feedbackCorrections?.reconcile(watch)
+        val corrections = feedbackReread?.reconcile(watch)
         return "$prs PR, $failed failed workflow, $resolved resolved" + corrections?.let { ", $it" }.orEmpty()
     }
 
