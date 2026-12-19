@@ -1783,7 +1783,7 @@ describe('CaseDrawerComponent', () => {
       ref.instance.showMoreRequested.subscribe(requested)
 
       expect(names(ref)).toEqual(['f'])
-      expect(more(ref).map((b) => b.textContent?.trim())).toEqual(['Show 2 more'])
+      expect(more(ref).map((b) => b.textContent?.trim())).toEqual(['Show 2 older cases'])
       more(ref)[0].click()
       expect(requested).toHaveBeenCalledTimes(1)
     })
@@ -1791,7 +1791,7 @@ describe('CaseDrawerComponent', () => {
     it('caps the size of the next batch at ten', () => {
       const ref = limited([friday('f'), ...Array.from({ length: 14 }, (_, i) => stale(`s${i}`))])
 
-      expect(more(ref)[0].textContent?.trim()).toBe('Show 10 more')
+      expect(more(ref)[0].textContent?.trim()).toBe('Show 10 older cases')
     })
 
     it('renders the revealed batches and offers Show less, which asks to fold', () => {
@@ -1816,7 +1816,7 @@ describe('CaseDrawerComponent', () => {
       expect(host(ref).querySelectorAll('.case-tree-node')).toHaveLength(0)
       expect(host(ref).querySelector('.case-drawer-list__empty')).toBeNull()
       const line = more(ref)[0].textContent?.replace(/\s+/g, ' ').trim() ?? ''
-      expect(line).toMatch(/^2 older · last activity .+/)
+      expect(line).toMatch(/^2 older cases · last activity .+/)
       more(ref)[0].click()
       expect(requested).toHaveBeenCalledTimes(1)
     })
@@ -1846,7 +1846,7 @@ describe('CaseDrawerComponent', () => {
       )
 
       expect(names(ref)).toHaveLength(5)
-      expect(more(ref)[0].textContent?.trim()).toBe('Show 2 more')
+      expect(more(ref)[0].textContent?.trim()).toBe('Show 2 older cases')
     })
 
     it('keeps an old unread case and the open case in view', () => {
@@ -1869,6 +1869,12 @@ describe('CaseDrawerComponent', () => {
       expect(more(ref)).toHaveLength(0)
     })
 
+    it('says case, not cases, for a single older case', () => {
+      const ref = limited([friday('f'), stale('s1')])
+
+      expect(more(ref)[0].textContent?.trim()).toBe('Show 1 older case')
+    })
+
     it('keeps the group labels of the shown rows: Friday reads Previous 7 days on a Monday', () => {
       const ref = limited([friday('f'), stale('s')])
       const labels = Array.from(host(ref).querySelectorAll('.case-drawer-list__group-label')).map((l) =>
@@ -1876,6 +1882,52 @@ describe('CaseDrawerComponent', () => {
       )
 
       expect(labels).toEqual(['Previous 7 days'])
+    })
+  })
+
+  describe('group labels', () => {
+    // Monday 9 June 2025, noon.
+    const NOW = new Date(2025, 5, 9, 12)
+    const mk = (id: string, modified: Date, extra: Partial<Case> = {}): Case =>
+      ({ id, namespaceId: 'ns', title: id, status: 'IDLE', modified: modified.toISOString(), ...extra }) as unknown as Case
+    const monday = (id: string): Case => mk(id, new Date(2025, 5, 9, 9))
+    const sunday = (id: string): Case => mk(id, new Date(2025, 5, 8, 9))
+    const stale = (id: string): Case => mk(id, new Date(2025, 4, 1, 9))
+    const labels = (ref: ComponentRef<CaseDrawerComponent>): string[] =>
+      Array.from(host(ref).querySelectorAll('.case-drawer-list__group-label')).map((l) => l.textContent?.trim() ?? '')
+    const drawn = (cases: Case[]) => {
+      const ref = makeComponentRef(cases)
+      render(ref)
+      return ref
+    }
+
+    beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
+    afterEach(() => jest.useRealTimers())
+
+    it('draws no label for a list that only holds today: a lone "Today" says nothing', () => {
+      expect(labels(drawn([monday('a'), monday('b')]))).toEqual([])
+    })
+
+    it('draws the labels as soon as the list holds several groups', () => {
+      expect(labels(drawn([monday('a'), sunday('b'), stale('c')]))).toEqual(['Today', 'Yesterday', 'Older'])
+    })
+
+    it('keeps the label of a lone older group: it says the list is stale', () => {
+      expect(labels(drawn([stale('c')]))).toEqual(['Older'])
+    })
+
+    it('keeps the Favorites label even when it is the only group', () => {
+      const favorite = mk('fav', new Date(2025, 5, 9, 9), { favorite: true })
+
+      expect(labels(drawn([favorite]))).toEqual(['Favorites'])
+    })
+
+    it('draws no label while a search is active, the list being flat then', () => {
+      const ref = makeComponentRef([monday('a'), sunday('b'), stale('c')])
+      ref.setInput('filterQuery', 'a')
+      render(ref)
+
+      expect(labels(ref)).toEqual([])
     })
   })
 })

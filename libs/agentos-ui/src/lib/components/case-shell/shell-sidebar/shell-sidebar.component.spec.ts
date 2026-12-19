@@ -489,7 +489,7 @@ describe('ShellSidebarComponent', () => {
       const focusSpy = searchInput ? jest.spyOn(searchInput, 'focus') : null
 
       const more = query<HTMLButtonElement>(ref, '.namespace-sections__more')!
-      expect(more.textContent).toContain('Show 1 more')
+      expect(more.textContent).toContain('Show 1 more namespace')
       more.click()
 
       expect(toggled).toBe(1)

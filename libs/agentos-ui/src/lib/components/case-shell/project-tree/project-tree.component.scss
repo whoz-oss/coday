@@ -9,7 +9,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 12px;
+  // Level-2 title of the section, on the column of the case titles (22px), like "Recent".
+  padding: 2px 12px 2px 22px;
 }
 
 .project-tree__title {
@@ -290,6 +291,10 @@
 }
 
 .project-tree--compact {
+  .project-tree__header {
+    padding-left: 12px;
+  }
+
   .project-tree__row {
     min-height: 44px;
     padding: 0;

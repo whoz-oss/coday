@@ -182,8 +182,8 @@
       <p class="case-drawer-list__empty">No cases yet.</p>
     } @else {
       @for (item of displayItems(); track item.id) {
-        <!-- Group label -->
-        @if (isFirstInGroup(item, displayItems())) {
+        <!-- Group label: only where the list has several groups (a lone "Today" under a title says nothing). -->
+        @if (showGroupLabels() && isFirstInGroup(item, displayItems())) {
           <div class="case-drawer-list__group-label">{{ item.groupLabel }}</div>
         }
         <!-- Row -->
@@ -195,9 +195,9 @@
         @if (hiddenCount() > 0) {
           <button type="button" class="case-drawer-list__more-btn" (click)="showMoreRequested.emit()">
             @if (displayItems().length === 0) {
-              {{ hiddenCount() }} older · last activity {{ lastActivity() }}
+              {{ hiddenCount() }} older {{ hiddenCount() === 1 ? 'case' : 'cases' }} · last activity {{ lastActivity() }}
             } @else {
-              Show {{ nextBatchSize() }} more
+              Show {{ nextBatchSize() }} older {{ nextBatchSize() === 1 ? 'case' : 'cases' }}
             }
           </button>
         }

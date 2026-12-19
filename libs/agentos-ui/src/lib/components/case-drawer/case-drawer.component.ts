@@ -211,6 +211,18 @@ export class CaseDrawerComponent {
   )
 
   /**
+   * Whether the group labels (Favorites, Today, Yesterday...) are drawn. A label tells the groups apart, so a list
+   * holding a lone "Today" draws none: it says nothing the section does not already. A lone older group keeps its label,
+   * because "Older" or "Previous 7 days" says the list is stale, and Favorites always keeps its own. Search draws no
+   * label (the list is flat there, ordered by the tree and not by group).
+   */
+  protected readonly showGroupLabels = computed(() => {
+    if (this.isSearchActive()) return false
+    const keys = new Set(this.displayItems().map((item) => item.groupKey))
+    return keys.size > 1 || !keys.has('today')
+  })
+
+  /**
    * Ancestors of the active case to auto-expand, recalculated when
    * rootItems() or activeCaseId() changes.
    */

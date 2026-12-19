@@ -91,8 +91,18 @@
   min-height: var(--namespace-section-header-height);
   overflow: hidden;
   border-left: 2px solid transparent;
+  // The header is a landmark: a filled band (surface-secondary is lighter than the page in every dark skin), tinted a
+  // little more under the pointer. Tokens only, so the three dark skins and the light ones follow.
+  --namespace-header-bg: var(--color-surface-secondary);
+  --namespace-header-bg-hover: color-mix(in srgb, var(--color-text) 7%, var(--color-surface-secondary));
 
-  // The namespace the user is working in.
+  // An open section carries a continuous rail from its header down to its last case, so that a case is read as part of
+  // the namespace above it, whatever the number of groups (Today, Yesterday...) and "Show N older cases" lines between.
+  &--expanded {
+    border-left-color: var(--color-divider);
+  }
+
+  // The namespace the user is working in: the rail takes the accent (after --expanded, which it overrides).
   &--active {
     border-left-color: var(--color-accent);
   }
@@ -106,11 +116,19 @@
     min-width: 0;
     min-height: var(--namespace-section-header-height);
     padding: 0 6px 0 2px;
+    background: var(--namespace-header-bg);
+    border-top: 1px solid var(--color-divider);
 
     &:hover,
     &:focus-within {
-      background: var(--color-bg-hover);
+      background: var(--namespace-header-bg-hover);
     }
+  }
+
+  // The first section of the list has nothing above it to separate from, and a group divider already draws the line.
+  &:first-child &__header,
+  .namespace-sections__sep + & &__header {
+    border-top-color: transparent;
   }
 
   // The active namespace, folded: its selected case is hidden, so the header carries the marker.
@@ -199,8 +217,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-family: var(--font-heading);
-    font-weight: 600;
-    font-size: 14px;
+    font-weight: 700;
+    // As big as the case titles below it (15px), and bolder: the name must out-weigh what it contains.
+    font-size: 15px;
   }
 
   &--active &__name {
@@ -321,6 +340,10 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    // Desktop: the cases, the group labels and the project tree are shifted as one block by 8px, so that the case titles
+    // and the labels start on the column of the namespace mark of the header (x 32), not before it (x 24). A uniform
+    // shift keeps the --case-tree-offset geometry of the project tree valid.
+    margin-left: 8px;
   }
 
   &__list-mode {
@@ -329,12 +352,13 @@
   }
 
   // "Recent": the title of the namespace-level cases, styled as the "Projects" title of the tree above it so that the two
-  // sit at the same level.
+  // sit at the same level: level-2 titles, on the column of the case titles (22px: the 8px margin, 1px border and 13px
+  // padding of a case row).
   &__recent-header {
     flex: none;
     display: flex;
     align-items: center;
-    padding: 2px 12px;
+    padding: 2px 12px 2px 22px;
   }
 
   &__recent-title {
@@ -365,8 +389,18 @@
 
     // No hover on a phone: the header only reacts to keyboard focus.
     &:hover:not(:focus-within) {
-      background: transparent;
+      background: var(--namespace-header-bg);
     }
+  }
+
+  // The mobile row has no 22px column to line up with: the titles keep the 12px of the project tree.
+  .namespace-section__recent-header {
+    padding-left: 12px;
+  }
+
+  // The mobile header is a full-width row: nothing to line up with, no room to spare.
+  .namespace-section__body {
+    margin-left: 0;
   }
 
   .namespace-section--active-collapsed > .namespace-section__header--mobile:hover:not(:focus-within) {

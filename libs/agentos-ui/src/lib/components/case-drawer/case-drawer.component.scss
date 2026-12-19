@@ -22,12 +22,15 @@
   flex-direction: column;
   padding: 4px 0 12px;
 
+  // Sub-group label (Favorites, Today, Yesterday...): the quietest text of the list, under the level-2 titles of the
+  // section (Projects, Recent, 11px). It tells groups apart and must not compete with the case titles. It was
+  // --color-neutral-700, which is nearly as bright as the text in the dark skins.
   &__group-label {
     padding: 12px 22px 4px;
     font-size: 10px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
-    color: var(--color-neutral-700);
+    color: var(--color-text-tertiary, var(--color-neutral-500));
     font-family: var(--font-heading);
     font-weight: 600;
   }

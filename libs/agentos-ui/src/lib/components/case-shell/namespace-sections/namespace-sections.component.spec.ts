@@ -564,7 +564,7 @@ describe('NamespaceSectionsComponent', () => {
       expect(rows(charlie)).toEqual(['title c-fri'])
       // Thursday is before the window of the whole sidebar: Bravo shows its header and one line.
       expect(rows(bravo)).toEqual([])
-      expect(label(moreButtons(bravo)[0])).toMatch(/^1 older · last activity /)
+      expect(label(moreButtons(bravo)[0])).toMatch(/^1 older case · last activity /)
     })
 
     it('reveals the hidden cases of one section only, and folds them back with Show less', () => {
@@ -576,18 +576,18 @@ describe('NamespaceSectionsComponent', () => {
       const section = (index: number): HTMLElement => bodies(el)[index]
 
       expect(rows(section(0))).toHaveLength(1)
-      expect(label(moreButtons(section(0))[0])).toBe('Show 10 more')
+      expect(label(moreButtons(section(0))[0])).toBe('Show 10 older cases')
 
       moreButtons(section(0))[0].click()
       fixture.detectChanges()
       expect(rows(section(0))).toHaveLength(11)
       expect(rows(section(1))).toHaveLength(1)
-      expect(moreButtons(section(0)).map(label)).toEqual(['Show 2 more', 'Show less'])
+      expect(moreButtons(section(0)).map(label)).toEqual(['Show 2 older cases', 'Show less'])
 
       moreButtons(section(0))[1].click()
       fixture.detectChanges()
       expect(rows(section(0))).toHaveLength(1)
-      expect(moreButtons(section(0)).map(label)).toEqual(['Show 10 more'])
+      expect(moreButtons(section(0)).map(label)).toEqual(['Show 10 older cases'])
     })
 
     it('keeps counting every root case in the header', () => {
@@ -734,15 +734,22 @@ describe('NamespaceSectionsComponent', () => {
     }
     const more = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-sections__more')
 
-    it('counts the hidden namespaces, and asks to show them on a click', () => {
+    it('counts the hidden namespaces by name, and asks to show them on a click', () => {
       const el = renderWithHidden([ns('x', 'X'), ns('y', 'Y')])
       let toggled = 0
       fixture.componentInstance.showAllToggled.subscribe(() => toggled++)
 
-      expect(more(el)?.textContent).toContain('Show 2 more')
+      expect(more(el)?.textContent?.replace(/\s+/g, ' ')).toContain('Show 2 more namespaces')
       expect(more(el)?.getAttribute('aria-expanded')).toBe('false')
       more(el)!.click()
       expect(toggled).toBe(1)
+    })
+
+    it('says namespace, not namespaces, for a single hidden one', () => {
+      const el = renderWithHidden([ns('x', 'X')])
+
+      expect(more(el)?.textContent?.replace(/\s+/g, ' ')).toContain('Show 1 more namespace')
+      expect(more(el)?.textContent).not.toContain('namespaces')
     })
 
     it('has no Search hint any more', () => {
