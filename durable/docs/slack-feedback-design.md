@@ -122,6 +122,14 @@ DETECTED ──classé NOISE─────────────────�
 Pas d'Events API : elle exige une URL publique joignable par Slack. Le polling au rythme des balayages suffit pour
 des retours utilisateurs et n'ajoute aucune infrastructure.
 
+**Variante étudiée : la loop AgentOS lit le channel et pousse les messages à durable.** La loop d'un ScheduledPrompt
+appelle un outil sans LLM ; elle pourrait appeler `conversations.history` puis passer chaque message à une route
+d'entrée de durable. Mêmes tokens (ceux enregistrés dans AgentOS), aucun gain de coût. On garde la lecture dans durable :
+le curseur (`ts` du dernier message lu), les relectures de fils et les bornes par balayage changent à chaque tick, et
+une loop aux paramètres fixes ne les porte pas ; durable sait aussi distinguer « rien de nouveau » de « Slack
+injoignable ». Si la loop savait un jour passer un curseur, la variante redeviendrait possible pour ce channel (rien
+n'y « disparaît », contrairement aux listes des watches).
+
 ## 5. Tri
 
 Le **juge** reçoit le message masqué (et les réponses de l'auteur) dans un bloc de données délimité, et rend une
@@ -251,7 +259,17 @@ coder.
 5. **Langue des réponses** dans le fil : celle du channel (français ?) ou celle du message.
 6. **Questions** : vers quoi renvoyer (doc, channel support) ou ne rien répondre.
 
-## 13. Découpage proposé
+## 13. Ce que fait le superviseur des retours : les instructions de la watch
+
+Depuis le patch 0008, une watch porte un champ **« Instructions for the Supervisor »** (`actions.supervisorInstructions`,
+1 500 caractères au plus, saisi dans le cockpit uniquement). Il est joint, délimité, aux messages que durable poste au
+superviseur pour cette watch (revue après balayage, run en échec), après les faits et avant les règles décidées en
+code. Pour la watch Slack, c'est là qu'on écrit par exemple : « une question d'usage : réponds dans le fil avec le lien
+de la doc ; un bug confirmé : prépare l'analyse et propose le ticket, ne lance pas de run sans mon accord ». Ces
+instructions guident l'agent, elles ne lèvent aucune règle de sécurité ni aucun quota du § 11, et le superviseur ne peut
+pas les modifier lui-même (aucun outil de pilotage ne les écrit).
+
+## 14. Découpage proposé
 
 1. **Lecture seule** : spec Slack, adaptateur `SLACK_CHANNEL`, items visibles dans le cockpit, aucune écriture.
    Permet de voir le volume réel et le bruit.

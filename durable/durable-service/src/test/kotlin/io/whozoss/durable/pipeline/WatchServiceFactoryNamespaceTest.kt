@@ -63,4 +63,15 @@ class WatchServiceFactoryNamespaceTest {
         assertFailsWith<IllegalArgumentException> { service.create(input("nope").copy(dashboard = "abc-def-ghi"), "me") }
         assertNull(watches.findById("w1")!!.actions.factoryNamespaceId)
     }
+
+    @Test
+    fun `the supervisor instructions are kept trimmed, blank is none, too long is refused`() {
+        watches.save(watch)
+        fun with(text: String?) = WatchInput(name = "Prod API", namespaceId = "ns", actions = WatchActions(supervisorInstructions = text))
+
+        assertEquals("Group by component.", service.update("w1", with("  Group by component. ")).actions.supervisorInstructions)
+        assertNull(service.update("w1", with("   ")).actions.supervisorInstructions)
+        val tooLong = assertFailsWith<IllegalArgumentException> { service.update("w1", with("x".repeat(1501))) }
+        assertTrue("at most 1500 characters" in tooLong.message!!)
+    }
 }

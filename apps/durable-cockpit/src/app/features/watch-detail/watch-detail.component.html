@@ -670,6 +670,10 @@
                   · holds multi-Ready batch for ordering
                 }
               </dd>
+              @if (s.watch.actions.supervisorInstructions) {
+                <dt>Supervisor instructions</dt>
+                <dd class="instructions">{{ s.watch.actions.supervisorInstructions }}</dd>
+              }
             }
             @if (s.watch.actions.factoryNamespaceId && !isFactory()) {
               <dt>Factory namespace</dt>

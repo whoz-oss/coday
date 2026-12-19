@@ -181,7 +181,12 @@ export interface WatchActions {
   supervisorWakeup?: SupervisorWakeup
   /** Mode FIX: when true and 2+ unsequenced Ready items arrive together in one sweep, hold them until the Supervisor orders them. */
   holdMultiReadyForSupervisor?: boolean
+  /** What the owner wants the Supervisor to do with this watch's results (at most SUPERVISOR_INSTRUCTIONS_MAX characters). */
+  supervisorInstructions?: string
 }
+
+/** Upper bound of WatchActions.supervisorInstructions (same as the service). */
+export const SUPERVISOR_INSTRUCTIONS_MAX = 1500
 
 export interface Watch {
   id: string

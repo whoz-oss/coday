@@ -106,6 +106,10 @@ const OPEN: IncidentStatus[] = ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW', '
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './watch-detail.component.html',
   styles: `
+    .instructions {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
     .notice {
       margin: 16px 0;
     }

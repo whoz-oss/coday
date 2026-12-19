@@ -300,11 +300,12 @@ class WatchService(
 
     fun list(): List<Watch> = watches.findAll()
 
-    /** A blank Factory destination is no destination: stored as null (the watch's namespace is used). */
+    /** A blank Factory destination is no destination: stored as null (the watch's namespace is used). Blank instructions are none. */
     private fun cleanActions(actions: WatchActions): WatchActions =
         actions.copy(
             factoryNamespaceId = actions.factoryNamespaceId?.trim()?.takeIf { it.isNotEmpty() },
             factoryWorkstream = actions.factoryWorkstream?.trim()?.takeIf { it.isNotEmpty() },
+            supervisorInstructions = actions.supervisorInstructions?.trim()?.takeIf { it.isNotEmpty() },
         )
 
     /** The adapter of each kind may check, with I/O, what the watch is about to read (the Factory executions adapter: its workstreams). */
@@ -320,6 +321,11 @@ class WatchService(
         unsupportedActionReason(input.kind, input.actions.mode)?.let { throw IllegalArgumentException(it) }
         failureAnalysisInvalid(input.kind, input.actions.failureAnalysis)?.let { throw IllegalArgumentException(it) }
         factoryScopeInvalid(input.kind, input.actions)?.let { throw IllegalArgumentException(it) }
+        input.actions.supervisorInstructions?.trim()?.let {
+            require(it.length <= io.whozoss.durable.domain.SUPERVISOR_INSTRUCTIONS_MAX) {
+                "actions.supervisorInstructions: at most ${io.whozoss.durable.domain.SUPERVISOR_INSTRUCTIONS_MAX} characters (got ${it.length})"
+            }
+        }
         input.actions.factoryNamespaceId?.trim()?.takeIf { it.isNotEmpty() }?.let {
             require(UUID_FORMAT.matches(it)) { "actions.factoryNamespaceId must be a namespace id (UUID), got: $it" }
         }

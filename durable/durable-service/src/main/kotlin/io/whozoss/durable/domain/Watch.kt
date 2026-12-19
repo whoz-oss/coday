@@ -268,7 +268,18 @@ data class WatchActions(
      * supervisor batch-ordering hold instead of launching immediately, and let the Supervisor agent order/release them.
      */
     val holdMultiReadyForSupervisor: Boolean = false,
+    /**
+     * What the watch owner wants the Supervisor agent to do with this watch's results (e.g. "group the tickets of the same component",
+     * "never relaunch on Friday afternoon, ask me"), at most [SUPERVISOR_INSTRUCTIONS_MAX] characters. Added to the messages durable posts to
+     * the supervisor about this watch (sweep review, failed run), after the facts and before the rules decided in code: it guides the agent's
+     * choices, it never lifts a safety rule nor a decision durable made. Set in the cockpit only: the steering tools the supervisor uses
+     * cannot change it (an agent does not rewrite its own instructions).
+     */
+    val supervisorInstructions: String? = null,
 )
+
+/** Upper bound of [WatchActions.supervisorInstructions]. */
+const val SUPERVISOR_INSTRUCTIONS_MAX = 1500
 
 /** Effective supervisor wakeup policy (null = legacy [SupervisorWakeup.ON_FAILURE]). */
 val WatchActions.effectiveSupervisorWakeup: SupervisorWakeup

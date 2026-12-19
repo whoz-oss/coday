@@ -37,6 +37,7 @@ import {
   NamespaceOption,
   ReadinessRules,
   SourceKind,
+  SUPERVISOR_INSTRUCTIONS_MAX,
   SourceKindInfo,
   SupervisorWakeup,
   Watch,
@@ -657,7 +658,25 @@ const AGENTS_DEBOUNCE_MS = 300
                 <input type="checkbox" formControlName="holdMultiReadyForSupervisor" />
                 Hold multiple Ready tickets for Supervisor ordering
               </span>
-              <small>When 2+ Ready tickets arrive together, hold them until the Supervisor sequences them before any run starts.</small>
+              <small
+                >When 2+ Ready tickets arrive together, hold them until the Supervisor sequences them before any run
+                starts.</small
+              >
+            </label>
+            <label class="field wide">
+              Instructions for the Supervisor
+              <textarea
+                class="input"
+                rows="4"
+                formControlName="supervisorInstructions"
+                [attr.maxlength]="instructionsMax"
+                placeholder="e.g. Group the tickets of the same component in one order. Never relaunch a run on Friday afternoon: ask me."
+              ></textarea>
+              <small>
+                What the Supervisor should do with this watch's results. Sent with each sweep review and each failed
+                run; it guides the agent, it never overrides its safety rules nor what coday-durable decides.
+                {{ form.controls.supervisorInstructions.value.length }} / {{ instructionsMax }}
+              </small>
             </label>
           }
           @if (!isRuns() && !isFactory()) {
@@ -697,6 +716,9 @@ const AGENTS_DEBOUNCE_MS = 300
     </form>
   `,
   styles: `
+    .cols .field.wide {
+      grid-column: 1 / -1;
+    }
     .cols {
       align-items: start;
       display: grid;
@@ -842,6 +864,7 @@ export class WatchFormComponent implements OnInit {
   protected readonly failureResponses: FailureResponse[] = ['ALERT_ONLY', 'DIAGNOSE', 'DIAGNOSE_AND_TICKET']
   protected readonly failureLabels = FAILURE_RESPONSE_LABELS
 
+  protected readonly instructionsMax = SUPERVISOR_INSTRUCTIONS_MAX
   protected readonly form = this.fb.nonNullable.group({
     /** The pasted address or query, whatever its type. */
     dashboard: ['', Validators.required],
@@ -867,6 +890,7 @@ export class WatchFormComponent implements OnInit {
     stormThreshold: [10],
     supervisorWakeup: ['ON_ACTIVITY' as SupervisorWakeup],
     holdMultiReadyForSupervisor: [true],
+    supervisorInstructions: ['', Validators.maxLength(SUPERVISOR_INSTRUCTIONS_MAX)],
     onStart: [''],
     onPullRequest: [''],
     // Jira: JEV readiness analysis, and whether the tickets already in the source at the first sweep are left alone.
@@ -1361,6 +1385,7 @@ export class WatchFormComponent implements OnInit {
       stormThreshold: watch.actions.stormThreshold,
       supervisorWakeup: watch.actions.supervisorWakeup ?? 'ON_FAILURE',
       holdMultiReadyForSupervisor: watch.actions.holdMultiReadyForSupervisor ?? false,
+      supervisorInstructions: watch.actions.supervisorInstructions ?? '',
       onStart: watch.actions.ticketTransitions?.onStart ?? '',
       onPullRequest: watch.actions.ticketTransitions?.onPullRequest ?? '',
       readinessEnabled: watch.rules.readiness?.enabled ?? true,
@@ -1456,6 +1481,7 @@ export class WatchFormComponent implements OnInit {
         stormThreshold: Number(v.stormThreshold),
         supervisorWakeup: v.mode === 'FIX' && !alertOnly ? v.supervisorWakeup : undefined,
         holdMultiReadyForSupervisor: v.mode === 'FIX' && !alertOnly ? Boolean(v.holdMultiReadyForSupervisor) : false,
+        supervisorInstructions: v.mode === 'FIX' && !alertOnly ? blankToUndefined(v.supervisorInstructions) : undefined,
         ticketTransitions: jira && (onStart || onPullRequest) ? { onStart, onPullRequest } : undefined,
         failureAnalysis: factory ? this.failureAnalysisInput(v) : undefined,
       },
