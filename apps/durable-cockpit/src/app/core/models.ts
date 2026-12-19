@@ -218,6 +218,8 @@ export interface FeedbackRouting {
   infoWaitHours?: number
   /** Emoji put on a message taken in charge (under On); empty = none. */
   ackReaction?: string
+  /** AgentOS integration of coday-memory where the corrections are kept and looked up; empty = none. */
+  memoryIntegration?: string
 }
 
 /** Upper bound of WatchActions.supervisorInstructions (same as the service). */

@@ -12,6 +12,7 @@ import io.whozoss.durable.domain.WorkItem
 import io.whozoss.durable.judge.Judge
 import io.whozoss.durable.judge.JudgeScope
 import io.whozoss.durable.store.IncidentRepository
+import io.whozoss.durable.store.WatchRepository
 import org.springframework.stereotype.Component
 import java.time.Instant
 
@@ -27,7 +28,13 @@ import java.time.Instant
  * Duplicates with existing tickets and the tickets themselves are lot 3.
  */
 @Component
-class FeedbackTriagePolicy(private val incidents: IncidentRepository, private val judge: Judge) : TriagePolicy {
+class FeedbackTriagePolicy(
+    private val incidents: IncidentRepository,
+    private val judge: Judge,
+    /** With [memory]: the corrections kept in coday-memory, for the watches that name its integration; null in fixtures without memory. */
+    private val watches: WatchRepository? = null,
+    private val memory: FeedbackMemory? = null,
+) : TriagePolicy {
     override val profile = TriageProfile.FEEDBACK
 
     override fun gate(candidates: List<Candidate>, watch: Watch, scope: JudgeScope): List<Candidate> =
@@ -44,7 +51,7 @@ class FeedbackTriagePolicy(private val incidents: IncidentRepository, private va
 
     override fun triage(candidate: Candidate, existing: WorkItem?, scope: JudgeScope, now: Instant): TriageOutcome {
         if (existing != null && FeedbackState.of(existing.attributes) != null) return TriageOutcome(IncidentCategory.UNKNOWN, emptyList())
-        val judged = judge.feedback(candidate, scope, precedents(scope))
+        val judged = judge.feedback(candidate, scope, precedents(candidate, scope))
         val answer = judged.value ?: return TriageOutcome(IncidentCategory.UNKNOWN, listOfNotNull(judged.verdict))
         val decision = FeedbackDecision.of(answer.classification, answer.confidence)
         val state = FeedbackState(
@@ -68,7 +75,32 @@ class FeedbackTriagePolicy(private val incidents: IncidentRepository, private va
      * The last messages of the watch a triager corrected (the judge was wrong), newest first: shown to the judge as precedents. Read once per
      * sweep and watch (the policy serves every watch, so only the last sweep of each is kept).
      */
-    private fun precedents(scope: JudgeScope): List<FeedbackPrecedent> {
+    /**
+     * The precedents of one message: what coday-memory holds for messages like it (when the watch names a memory integration, at most
+     * [MEMORY_SEARCHES_PER_SWEEP] searches per sweep), then the last corrections of the watch; at most [PRECEDENTS], no text twice.
+     */
+    private fun precedents(candidate: Candidate, scope: JudgeScope): List<FeedbackPrecedent> {
+        val own = corrections(scope)
+        val watch = scope.watchId?.let { id -> watches?.findById(id) }
+        val remembered = if (watch != null && memory != null && memory.enabled(watch) && searchAllowed(scope)) {
+            memory.precedents(watch, candidate.evidence.firstOrNull()?.message ?: candidate.title).take(MEMORY_PRECEDENTS)
+        } else {
+            emptyList()
+        }
+        return (remembered + own).distinctBy { it.text.trim().lowercase() }.take(PRECEDENTS)
+    }
+
+    private fun searchAllowed(scope: JudgeScope): Boolean {
+        val key = scope.watchId ?: return false
+        val (sweep, used) = searches[key]?.takeIf { it.first == scope.sweepId } ?: (scope.sweepId to 0)
+        if (used >= MEMORY_SEARCHES_PER_SWEEP) return false
+        searches[key] = sweep to used + 1
+        return true
+    }
+
+    private val searches = java.util.concurrent.ConcurrentHashMap<String, Pair<String?, Int>>()
+
+    private fun corrections(scope: JudgeScope): List<FeedbackPrecedent> {
         val watchId = scope.watchId ?: return emptyList()
         precedentCache[watchId]?.takeIf { it.first == scope.sweepId }?.let { return it.second }
         val found = incidents.findByWatch(watchId)
@@ -120,6 +152,9 @@ class FeedbackTriagePolicy(private val incidents: IncidentRepository, private va
         const val RETRIES_PER_SWEEP = 20
         /** Corrections shown to the judge with each message. */
         const val PRECEDENTS = 8
+        /** Memories among them, the most alike first. */
+        const val MEMORY_PRECEDENTS = 3
+        const val MEMORY_SEARCHES_PER_SWEEP = 20
         private const val GATE_REASON = "feedback: classified by the judge, decided by the rules, nothing written"
         private const val RETRY_REASON = "feedback: not triaged yet, asked again"
     }

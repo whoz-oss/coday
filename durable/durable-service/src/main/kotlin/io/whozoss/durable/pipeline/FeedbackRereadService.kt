@@ -57,6 +57,8 @@ class FeedbackRereadService(
     private val notifier: Notifier,
     private val clock: Clock,
     private val threads: SlackThreadReplies,
+    /** Keeps the corrections in coday-memory for the watches that name its integration; null in fixtures without memory. */
+    private val memory: FeedbackMemory? = null,
 ) {
     /** What this sweep corrected and found added, for the RECONCILE note; null when there is nothing to re-read for. */
     fun reconcile(watch: Watch): String? {
@@ -205,6 +207,10 @@ class FeedbackRereadService(
         }
         val stored = incidents.save(saved)
         if (late && next.corrected) tellLate(watch, item, state.classification, correction.classification)
+        when {
+            next.corrected -> memory?.remember(watch, stored, next)
+            state.corrected -> memory?.forget(watch, stored)
+        }
         return stored to (state.classification != correction.classification)
     }
 

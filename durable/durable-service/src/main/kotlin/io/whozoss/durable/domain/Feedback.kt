@@ -100,6 +100,9 @@ enum class FeedbackRoutingMode { OFF, SIMULATE, ON }
  *
  * [ackReaction]: under ON, the emoji durable puts on a message it takes in charge (not on a muted one), so the author knows it was read
  * while it waits for the triagers or the analysis; empty = none.
+ *
+ * [memoryIntegration]: the AgentOS integration of coday-memory (e.g. `CODAY_MEMORY`) where the triagers' corrections are kept and looked up
+ * for the next triages, of every watch of the namespace ([io.whozoss.durable.pipeline.FeedbackMemory]); blank = no memory.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class FeedbackRouting(
@@ -114,6 +117,7 @@ data class FeedbackRouting(
     val askAuthor: Boolean = true,
     val infoWaitHours: Int = DEFAULT_INFO_WAIT_HOURS,
     val ackReaction: String = DEFAULT_ACK_REACTION,
+    val memoryIntegration: String? = null,
 ) {
     companion object {
         const val DEFAULT_ACK_REACTION = "eyes"

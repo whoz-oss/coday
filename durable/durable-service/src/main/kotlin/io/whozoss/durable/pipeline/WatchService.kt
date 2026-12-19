@@ -314,6 +314,7 @@ class WatchService(
                     bugWorkflowType = r.bugWorkflowType?.trim()?.takeIf { it.isNotEmpty() },
                     triagers = r.triagers.map(::slackUserId).filter { it.isNotEmpty() }.distinct(),
                     ackReaction = r.ackReaction.trim().trim(':').lowercase(),
+                    memoryIntegration = r.memoryIntegration?.trim()?.takeIf { it.isNotEmpty() },
                 )
             },
         )
@@ -448,7 +449,7 @@ class WatchService(
             routing.maxPerDay !in 0..MAX_FEEDBACK_PER_DAY -> "actions.feedbackRouting.maxPerDay must be between 0 and $MAX_FEEDBACK_PER_DAY"
             routing.jiraProjectKey?.trim()?.takeIf { it.isNotEmpty() }?.let { !JIRA_PROJECT.matches(it.uppercase()) } == true ->
                 "actions.feedbackRouting.jiraProjectKey must be a Jira project key (ABC), got: ${routing.jiraProjectKey}"
-            listOfNotNull(routing.architectAgent, routing.slackIntegration, routing.bugWorkflowType).any { it.length > 100 } ->
+            listOfNotNull(routing.architectAgent, routing.slackIntegration, routing.bugWorkflowType, routing.memoryIntegration).any { it.length > 100 } ->
                 "actions.feedbackRouting: names are at most 100 characters"
             routing.triagers.isNotEmpty() && kind != SourceKind.SLACK_CHANNEL -> "actions.feedbackRouting.triagers is only for a SLACK_CHANNEL watch"
             routing.triagers.size > MAX_TRIAGERS -> "actions.feedbackRouting.triagers: at most $MAX_TRIAGERS people"

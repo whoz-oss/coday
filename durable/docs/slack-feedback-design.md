@@ -1,6 +1,6 @@
 # coday-durable : retours utilisateurs depuis un channel Slack
 
-Statut : **lots 1 à 4 codés (lecture, tri, évolutions et questions vers l'architecte, bugs vers le run Factory
+Statut : **lots 1 à 5 codés (lecture, tri, évolutions et questions vers l'architecte, bugs vers le run Factory
 `bug-analysis`, réponse dans le fil, corrections des triagers par réaction, une question à l'auteur, § 14) ; le workflow `bug-analysis` reste
 à créer côté Factory.** Décisions en § 12.
 
@@ -338,7 +338,14 @@ corrections, corrections arrivées après la transmission. C'est ce qui sert à 
 **Apprentissage** : à chaque tri, durable joint au juge les 8 dernières corrections de la watch (le juge s'était
 trompé) comme **précédents** (`state.precedents` de la commande jev `feedback` : texte masqué, 300 caractères, classe
 du triager, classe à éviter). Ce sont des données, pas des ordres ; les critères de la commande restent ce qui décide.
-Plus tard (à décider) : souvenirs coday-memory par le superviseur, partagés entre watches.
+**Souvenirs coday-memory** (patch 0020) : si la watch nomme l'intégration coday-memory du propriétaire
+(`memoryIntegration`, ex. `CODAY_MEMORY` ; vide = pas de mémoire), chaque correction où le juge s'était trompé devient
+un souvenir `PREFERENCE` du namespace de la watch (`feedback-triage-<hash>`, un par message : enregistré, mis à jour si
+le triager change encore d'avis, retiré s'il revient à la classe du juge). À chaque tri, durable cherche dans la mémoire
+les corrections de messages semblables (recherche par le sens sur la première ligne, 20 recherches par balayage au plus)
+et les donne au juge avant celles de la watch (8 précédents au plus, dont 3 de la mémoire). Les corrections d'une watch
+aident donc toutes les watches de retours du namespace, et les agents du propriétaire, superviseur compris, les voient.
+La mémoire n'est qu'une aide : une panne est ignorée, le tri et les corrections continuent sans elle.
 
 ## 9. Réponses dans Slack
 
@@ -398,7 +405,7 @@ Prises le 2026-12-19 :
 8. **Infos manquantes** (lot 4b) : c'est l'architecte ou le run qui pose la question (`NEEDS_INFO`), une seule fois ;
    48 h pour répondre par défaut ; ensuite il conclut avec ce qu'il a.
 
-Encore ouvertes : souvenirs coday-memory partagés.
+Encore ouvertes : rien pour ce lot.
 
 ## 13. Ce que fait le superviseur des retours : les instructions de la watch
 
@@ -422,6 +429,9 @@ pas les modifier lui-même (aucun outil de pilotage ne les écrit).
 4. **Questions et corrections** : 4a (codé) corrections des `triagers` par réaction, attente avant transmission,
    précédents donnés au juge ; 4b (codé) une question à l'auteur dans le fil (§ 7.3). Pas encore : souvenirs du
    superviseur.
+
+5. **Suite** (codée) : 0017 onglet *Triage quality* (§ 8), 0018 accusé de lecture (§ 9), 0019 ce que l'auteur ajoute
+   de lui-même (§ 7.4), 0020 souvenirs coday-memory (§ 8).
 
 Chaque lot est utilisable seul ; les lots 1 et 2 n'écrivent rien nulle part, donc peuvent tourner tout de suite sur
 le vrai channel.

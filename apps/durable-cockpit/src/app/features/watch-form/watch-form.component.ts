@@ -384,6 +384,18 @@ const AGENTS_DEBOUNCE_MS = 300
                   <code>:x:</code> not feedback. The judge learns from their corrections. Read in every mode.
                 </small>
               </label>
+              <label class="field">
+                Remember the corrections in
+                <input
+                  class="input"
+                  formControlName="feedbackMemoryIntegration"
+                  placeholder="nowhere (e.g. CODAY_MEMORY)"
+                />
+                <small>
+                  The coday-memory integration of the watch owner: each correction becomes a memory of the namespace,
+                  given to the judge for like messages of every feedback watch there, and seen by the owner's agents.
+                </small>
+              </label>
               @if (form.value.feedbackMode === 'ON') {
                 <label class="field">
                   Wait for the triagers (minutes)
@@ -1037,6 +1049,7 @@ export class WatchFormComponent implements OnInit {
     feedbackAskAuthor: [true],
     feedbackInfoWaitHours: [48],
     feedbackAckReaction: ['eyes'],
+    feedbackMemoryIntegration: [''],
   })
 
   /** The form values as a signal, for what the template derives from them (the OnPush view does not follow the form by itself). */
@@ -1556,6 +1569,7 @@ export class WatchFormComponent implements OnInit {
         feedbackAskAuthor: routing?.askAuthor ?? true,
         feedbackInfoWaitHours: routing?.infoWaitHours ?? 48,
         feedbackAckReaction: routing?.ackReaction ?? 'eyes',
+        feedbackMemoryIntegration: routing?.memoryIntegration ?? '',
       })
     }
     if (kind === KIND_FACTORY_RUNS) {
@@ -1653,6 +1667,7 @@ export class WatchFormComponent implements OnInit {
                 askAuthor: Boolean(v.feedbackAskAuthor),
                 infoWaitHours: Number(v.feedbackInfoWaitHours),
                 ackReaction: (v.feedbackAckReaction ?? '').trim().replace(/^:+|:+$/g, ''),
+                memoryIntegration: blankToUndefined(v.feedbackMemoryIntegration),
               }
             : undefined,
       },
