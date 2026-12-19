@@ -37,8 +37,8 @@ class GithubReadOnlyContractTest {
 
     /** (method, path, operation node) of every operation of the spec. */
     private fun operations(): List<Triple<String, String, JsonNode>> = buildList {
-        spec().path("paths").fields().forEach { (path, item) ->
-            item.fields().forEach { (method, op) -> add(Triple(method, path, op)) }
+        spec().path("paths").properties().forEach { (path, item) ->
+            item.properties().forEach { (method, op) -> add(Triple(method, path, op)) }
         }
     }
 
