@@ -50,6 +50,9 @@ class FakeFactorySupervision : FactorySupervision {
     val questions = mutableMapOf<String, List<FactoryQuestion>>()
     val workflowState = mutableMapOf<String, String>()
 
+    /** The real cost of a workflow (`/metrics`), by workflow id; none = Factory cannot price it (a read failure). */
+    val costs = mutableMapOf<String, io.whozoss.durable.factory.FactoryRunCost>()
+
     /** Operations that fail, with the exception to throw (`listRuns`, `listWorkflows`, `attempts`, `getRun`...). */
     val failing = mutableMapOf<String, FactoryReadException>()
 
@@ -103,6 +106,11 @@ class FakeFactorySupervision : FactorySupervision {
         enterNamespace("listWorkflows", namespaceId)
         val all = workflowsByNamespace[namespaceId] ?: workflows
         return FactoryRead(all.take(limit), truncated = workflowsCut || all.size > limit)
+    }
+
+    override fun cost(namespaceId: String, workflowId: String): io.whozoss.durable.factory.FactoryRunCost {
+        enter("cost", workflowId)
+        return costs[workflowId] ?: throw FactoryReadException("Factory 503 on the metrics of $workflowId")
     }
 
     override fun getWorkflow(namespaceId: String, workflowId: String): FactoryWorkflowRead {

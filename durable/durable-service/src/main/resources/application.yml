@@ -128,6 +128,12 @@ durable:
     # A message to the architect whose delivery is unclear is never sent again: after this delay its marker is looked for in the case.
     message-settle-minutes: ${DURABLE_DIAGNOSIS_MESSAGE_SETTLE_MINUTES:2}
     max-evidence-workflows: ${DURABLE_DIAGNOSIS_MAX_EVIDENCE_WORKFLOWS:3}
+  activity:
+    # Frozen records of finished Factory executions (activity metrics), written at the end of each sweep.
+    enabled: ${DURABLE_ACTIVITY_ENABLED:true}
+    max-records-per-sweep: ${DURABLE_ACTIVITY_MAX_RECORDS_PER_SWEEP:10}
+    # Slack channel of the weekly digest; blank = preview only, never sent.
+    digest-channel: ${DURABLE_ACTIVITY_DIGEST_CHANNEL:}
   supervisor:
     # Agent the cockpit's Agent drawer talks to (blank = the architect agent above, else auto-resolved in the supervisor namespace).
     agent: Supervisor

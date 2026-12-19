@@ -46,6 +46,8 @@ class DurableSchemaInitializer(private val client: Neo4jClient) {
             "CREATE CONSTRAINT durable_judge_call_id IF NOT EXISTS FOR (c:DurableJudgeCall) REQUIRE c.id IS UNIQUE",
             "CREATE CONSTRAINT durable_checkpoint IF NOT EXISTS FOR (c:DurableCheckpoint) REQUIRE (c.sweepId, c.phase) IS UNIQUE",
             "CREATE CONSTRAINT durable_supervisor_case_key IF NOT EXISTS FOR (c:DurableSupervisorCase) REQUIRE c.key IS UNIQUE",
+            "CREATE CONSTRAINT durable_run_record_key IF NOT EXISTS FOR (r:DurableRunRecord) REQUIRE r.key IS UNIQUE",
+            "CREATE INDEX durable_run_record_ended IF NOT EXISTS FOR (r:DurableRunRecord) ON (r.endedAt)",
         )
     }
 }

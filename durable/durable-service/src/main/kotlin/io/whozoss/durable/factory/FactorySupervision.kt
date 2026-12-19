@@ -55,6 +55,26 @@ data class FactoryAttempt(
     val status: String,
     val failureCode: String?,
     val waitingSince: Instant?,
+    // Timing, for the activity records (null when Factory does not give it).
+    val agentName: String? = null,
+    val startedAt: Instant? = null,
+    val completedAt: Instant? = null,
+    /** Closed RUNNING intervals only (Factory adds the open one only while it runs). */
+    val activeDurationMs: Long? = null,
+    /** Closed WAITING_HUMAN intervals only. */
+    val waitingDurationMs: Long? = null,
+)
+
+/**
+ * The real cost of one workflow as Factory's `GET /api/factory/workflows/{id}/metrics` gives it under `realCost`. Every field may be null when
+ * AgentOS could not be asked; [unknownCostCount] counts model calls without a price (the cost is then a lower bound).
+ */
+data class FactoryRunCost(
+    val costUsd: Double?,
+    val unknownCostCount: Long?,
+    val inputTokens: Long?,
+    val outputTokens: Long?,
+    val cacheReadTokens: Long?,
 )
 
 /**
@@ -109,4 +129,8 @@ interface FactorySupervision {
 
     /** The audited evidence facts of a workflow (read by the failure analysis only; bounded, to be scrubbed by the caller). */
     fun evidence(namespaceId: String, workflowId: String): FactoryRead<FactoryEvidence>
+
+    /** The real cost of one workflow (read only, for the activity records). The default refuses: a fake that never prices says so. */
+    fun cost(namespaceId: String, workflowId: String): FactoryRunCost =
+        throw FactoryReadException("The cost of a workflow cannot be read here")
 }

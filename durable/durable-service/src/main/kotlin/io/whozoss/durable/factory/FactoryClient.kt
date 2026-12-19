@@ -516,9 +516,29 @@ class FactoryClient(
                 status = a.path("status").asText(""),
                 failureCode = a.path("failureCode").textValue()?.takeIf { it.isNotBlank() },
                 waitingSince = instantOf(a.path("waitingSince")),
+                agentName = a.path("agentName").textValue()?.takeIf { it.isNotBlank() },
+                startedAt = instantOf(a.path("startedAt")),
+                completedAt = instantOf(a.path("completedAt")),
+                activeDurationMs = a.path("activeDurationMs").takeIf { it.isNumber }?.asLong(),
+                waitingDurationMs = a.path("waitingDurationMs").takeIf { it.isNumber }?.asLong(),
             )
         }
         return FactoryRead(items, data.path("truncated").asBoolean(false))
+    }
+
+    override fun cost(namespaceId: String, workflowId: String): FactoryRunCost {
+        val ns = safeId("namespace", namespaceId)
+        val id = safeId("workflow", workflowId)
+        val real = read("the metrics of $id", "/api/factory/workflows/{id}/metrics?namespaceId={ns}", id, ns).path("data").path("realCost")
+        if (!real.isObject) throw FactoryReadException("Factory: no realCost in the metrics of $id")
+        fun long(name: String) = real.path(name).takeIf { it.isNumber }?.asLong()
+        return FactoryRunCost(
+            costUsd = real.path("cost").takeIf { it.isNumber }?.asDouble(),
+            unknownCostCount = long("unknownCostCount"),
+            inputTokens = long("inputTokens"),
+            outputTokens = long("outputTokens"),
+            cacheReadTokens = long("cacheReadTokens"),
+        )
     }
 
     override fun openInteractions(namespaceId: String, workflowId: String): FactoryRead<FactoryQuestion> {

@@ -17,7 +17,19 @@ data class DurableProperties(
     val github: Github = Github(),
     val diagnosis: Diagnosis = Diagnosis(),
     val supervisor: Supervisor = Supervisor(),
+    val activity: Activity = Activity(),
 ) {
+    /**
+     * The activity records (docs/activity-metrics-design.md): one frozen record per finished Factory execution, written at the end of a sweep.
+     * [digestChannel]: the Slack channel of the weekly digest; blank = the digest can be previewed but is never sent.
+     */
+    data class Activity(
+        val enabled: Boolean = true,
+        /** Executions recorded at most per sweep (each costs a few Factory reads); the others are recorded by the next sweeps. */
+        val maxRecordsPerSweep: Int = 10,
+        val digestChannel: String = "",
+    )
+
     /**
      * The supervisor of the Factory runs (sequencing of ready items, the Agent drawer of the cockpit). Everything it decides is done in code; an agent is
      * only something to talk to from the drawer.

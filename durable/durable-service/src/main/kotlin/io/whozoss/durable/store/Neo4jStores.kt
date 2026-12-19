@@ -2,6 +2,7 @@ package io.whozoss.durable.store
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
+import io.whozoss.durable.domain.RunRecord
 import io.whozoss.durable.domain.DurableSettings
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
@@ -224,6 +225,55 @@ class Neo4jSupervisorCaseRepository(
         val written = client.query(query).bindAll(params).fetchAs(Long::class.java).one().orElse(0L)
         return if (written > 0) next else null
     }
+}
+
+@Repository
+class Neo4jRunRecordRepository(
+    private val client: Neo4jClient,
+    private val mapper: ObjectMapper,
+) : RunRecordRepository {
+    override fun find(key: String): RunRecord? =
+        client.query("MATCH (r:DurableRunRecord {key: ${'$'}key}) RETURN r.doc AS doc")
+            .bind(key).to("key")
+            .fetchAs(String::class.java).one().map { mapper.readValue<RunRecord>(it) }.orElse(null)
+
+    override fun insert(record: RunRecord): Boolean {
+        // A node created by this very MERGE has no doc yet; an existing record is left untouched.
+        val written = client.query(
+            """
+            MERGE (r:DurableRunRecord {key: ${'$'}key})
+            WITH r WHERE r.doc IS NULL
+            SET r.doc = ${'$'}doc, r.endedAt = ${'$'}endedAt
+            RETURN count(r) AS n
+            """.trimIndent(),
+        ).bindAll(params(record)).fetchAs(Long::class.java).one().orElse(0L)
+        return written > 0
+    }
+
+    override fun replace(record: RunRecord) {
+        client.query(
+            """
+            MERGE (r:DurableRunRecord {key: ${'$'}key})
+            SET r.doc = ${'$'}doc, r.endedAt = ${'$'}endedAt
+            """.trimIndent(),
+        ).bindAll(params(record)).run()
+    }
+
+    override fun findEndedBetween(from: Instant, to: Instant, limit: Int): List<RunRecord> =
+        client.query(
+            """
+            MATCH (r:DurableRunRecord) WHERE r.endedAt >= ${'$'}from AND r.endedAt < ${'$'}to
+            RETURN r.doc AS doc ORDER BY r.endedAt LIMIT ${'$'}limit
+            """.trimIndent(),
+        ).bindAll(mapOf("from" to from.toString(), "to" to to.toString(), "limit" to limit.toLong()))
+            .fetchAs(String::class.java).all().map { mapper.readValue<RunRecord>(it) }
+
+    /** The end of the run, or the record date when Factory gave none: ISO text, which sorts like the instant. */
+    private fun params(record: RunRecord) = mapOf(
+        "key" to record.key,
+        "doc" to mapper.writeValueAsString(record),
+        "endedAt" to (record.runEndedAt ?: record.recordedAt).toString(),
+    )
 }
 
 @Repository

@@ -84,6 +84,8 @@ class SweepService(
     private val diagnosis: FailureDiagnosisService? = null,
     /** Decides which ready items wait for the merge of another one (see [RunSequencingService]); null in fixtures that never sequence. */
     private val sequencing: RunSequencingService? = null,
+    /** Writes the activity records of finished Factory executions; null in fixtures that never record. */
+    private val runRecorder: RunRecorder? = null,
 ) {
     private val sweepProps = properties.sweep
 
@@ -891,6 +893,11 @@ class SweepService(
         sequencing?.let { sup ->
             runCatching { sup.onSweepCompleted(watch, done, incidents.findByWatch(watch.id)) }
                 .onFailure { logger.warn { "[Sweep] supervisor wakeup skipped for ${done.id}: ${it.message}" } }
+        }
+        // Activity records: never fail or delay the sweep's own outcome.
+        runRecorder?.let { recorder ->
+            runCatching { recorder.recordFinished(watch, incidents.findByWatch(watch.id)) }
+                .onFailure { logger.warn { "[Sweep] activity records skipped for ${done.id}: ${it.message}" } }
         }
         return done
     }

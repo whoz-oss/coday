@@ -1,5 +1,6 @@
 package io.whozoss.durable.store
 
+import io.whozoss.durable.domain.RunRecord
 import io.whozoss.durable.domain.DurableSettings
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.JudgeCall
@@ -51,6 +52,20 @@ interface SupervisorCaseRepository {
      * or null when somebody else wrote meanwhile.
      */
     fun save(state: SupervisorCaseState): SupervisorCaseState?
+}
+
+/** The frozen records of finished Factory executions (see [io.whozoss.durable.domain.RunRecord]). */
+interface RunRecordRepository {
+    fun find(key: String): RunRecord?
+
+    /** Stores [record] only when no record has its key yet; returns false when one existed (a record is written once). */
+    fun insert(record: RunRecord): Boolean
+
+    /** Replaces the stored record of the same key (the "before the run" part added by the watch that launched it, lot 2 PR outcome). */
+    fun replace(record: RunRecord)
+
+    /** Records whose run ended (or, when unknown, which were recorded) in [from, to), oldest first, at most [limit]. */
+    fun findEndedBetween(from: Instant, to: Instant, limit: Int): List<RunRecord>
 }
 
 interface JudgeLedger {

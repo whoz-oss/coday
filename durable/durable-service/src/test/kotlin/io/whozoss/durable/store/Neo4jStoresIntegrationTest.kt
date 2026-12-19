@@ -158,6 +158,21 @@ class Neo4jStoresIntegrationTest {
     }
 
     @Test
+    fun `a run record is written once, replaced on purpose, and found by the end of its run`() {
+        val repo = Neo4jRunRecordRepository(client, mapper)
+        val record = io.whozoss.durable.domain.RunRecord(
+            key = "wf-1", outcome = io.whozoss.durable.domain.RunOutcome.PULL_REQUEST, costUsd = 1.5, runEndedAt = now, recordedAt = now,
+        )
+        assertTrue(repo.insert(record))
+        assertTrue(!repo.insert(record.copy(costUsd = 9.0)), "a second insert changes nothing")
+        assertEquals(1.5, repo.find("wf-1")!!.costUsd)
+        repo.replace(record.copy(jiraKey = "CS-1"))
+        assertEquals("CS-1", repo.find("wf-1")!!.jiraKey)
+        assertEquals(listOf("wf-1"), repo.findEndedBetween(now.minusSeconds(1), now.plusSeconds(1), 10).map { it.key })
+        assertTrue(repo.findEndedBetween(now.plusSeconds(1), now.plusSeconds(60), 10).isEmpty())
+    }
+
+    @Test
     fun `judge ledger and checkpoints`() {
         val ledger = Neo4jJudgeLedger(client, mapper)
         ledger.record(JudgeCall("c1", "s1", "fp", "criticality", "1", "m", 100, 20, 0.001, true, "{}", at = now))

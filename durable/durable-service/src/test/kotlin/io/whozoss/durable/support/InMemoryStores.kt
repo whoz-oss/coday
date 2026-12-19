@@ -71,6 +71,18 @@ class InMemoryJudgeLedger : JudgeLedger {
     override fun countSince(since: Instant): Int = calls.count { it.at >= since }
 }
 
+/** Same write-once contract as the Neo4j store. */
+class InMemoryRunRecordRepository : io.whozoss.durable.store.RunRecordRepository {
+    val items = linkedMapOf<String, io.whozoss.durable.domain.RunRecord>()
+    override fun find(key: String) = items[key]
+    override fun insert(record: io.whozoss.durable.domain.RunRecord): Boolean =
+        if (record.key in items) false else { items[record.key] = record; true }
+    override fun replace(record: io.whozoss.durable.domain.RunRecord) { items[record.key] = record }
+    override fun findEndedBetween(from: Instant, to: Instant, limit: Int) =
+        items.values.filter { (it.runEndedAt ?: it.recordedAt).let { at -> at >= from && at < to } }
+            .sortedBy { it.runEndedAt ?: it.recordedAt }.take(limit)
+}
+
 /** Same compare-and-set contract as the Neo4j store. */
 class InMemorySupervisorCaseRepository : SupervisorCaseRepository {
     val items = mutableMapOf<String, SupervisorCaseState>()
