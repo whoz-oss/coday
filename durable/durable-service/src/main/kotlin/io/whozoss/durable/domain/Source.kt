@@ -16,10 +16,10 @@ import java.time.Instant
  * [ISSUE] (GitHub issues) is deliberately not [TICKET]: a TICKET item IS a Jira ticket (its key becomes the item's `jiraKey`,
  * it can be commented and moved in Jira), an ISSUE item never gets a Jira key nor a Jira call.
  */
-enum class TriageProfile { LOG, TICKET, TEST_CASE, RUN, ISSUE }
+enum class TriageProfile { LOG, TICKET, TEST_CASE, RUN, ISSUE, FEEDBACK }
 
 /**
- * What a watch source reads. [DATADOG_LOGS], [JIRA], [FACTORY_RUNS], [GITHUB_ISSUES] and [GITHUB_ACTIONS] have an adapter for now.
+ * What a watch source reads. [DATADOG_LOGS], [JIRA], [FACTORY_RUNS], [GITHUB_ISSUES], [GITHUB_ACTIONS] and [SLACK_CHANNEL] have an adapter for now.
  *
  * [alertOnly]: the kind only supports mode ALERT (Slack). GitHub Actions and Factory executions are alert-only on purpose:
  * coday-durable never creates a Jira ticket, a Factory run, a rerun, a retry, an answer or a cancel for a CI run or an execution it watches.
@@ -37,6 +37,12 @@ enum class SourceKind(val profile: TriageProfile, val alertOnly: Boolean = false
     KIBANA(TriageProfile.LOG),
     GITHUB_ISSUES(TriageProfile.ISSUE),
     GITHUB_ACTIONS(TriageProfile.RUN, alertOnly = true),
+
+    /**
+     * A Slack channel of user feedback (docs/slack-feedback-design.md). Lot 1: read only, items shown in the cockpit, nothing written anywhere;
+     * alert-only until the triage and the tickets (lots 2 and 3) exist.
+     */
+    SLACK_CHANNEL(TriageProfile.FEEDBACK, alertOnly = true),
 }
 
 /**

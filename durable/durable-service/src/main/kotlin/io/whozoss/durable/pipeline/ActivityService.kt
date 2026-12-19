@@ -546,8 +546,11 @@ class ActivityService(
     companion object {
         private const val MAX_RECORDS = 5000
         private const val END_TO_END = "end-to-end"
-        /** Sources that watch something else's runs: their items are not deliveries and stay out of the funnel. */
-        private val MONITORING = setOf(SourceKind.FACTORY_RUNS, SourceKind.GITHUB_ACTIONS)
+        /**
+         * Sources whose items are not deliveries and stay out of the funnel: other runs watched, and (until its triage exists) the feedback
+         * channel, whose every message would otherwise count as a loss.
+         */
+        private val MONITORING = setOf(SourceKind.FACTORY_RUNS, SourceKind.GITHUB_ACTIONS, SourceKind.SLACK_CHANNEL)
         private const val WIP_DAYS = 90L
         private val WINDOW: Duration = Duration.ofDays(28)
         private const val MIN_RUNS = 5

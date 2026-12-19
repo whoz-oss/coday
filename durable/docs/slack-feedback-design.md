@@ -1,6 +1,21 @@
 # coday-durable : retours utilisateurs depuis un channel Slack
 
-Statut : **note de conception, rien n'est codé.** Les décisions ouvertes sont listées en fin de note (§ 12).
+Statut : **lot 1 codé (lecture seule, § 14), le reste est en conception.** Les décisions ouvertes sont listées en fin
+de note (§ 12).
+
+Ce que fait le lot 1, tel que codé (`SlackChannelAdapter`, `SlackReader`, `FeedbackTriagePolicy`) :
+
+- source `SLACK_CHANNEL` (profil `FEEDBACK`, alert-only) : on colle le lien du channel
+  (`https://<workspace>.slack.com/archives/C…`, `https://app.slack.com/client/T…/C…`) ou `slack:C…` ; le nom `#feedback`
+  n'est pas résolu ;
+- lecture par `SLACK__conversationsHistory` (scope bot `channels:history`, `groups:history` pour un channel privé, bot
+  invité dans le channel) ; une erreur Slack (`not_in_channel`, `missing_scope`...) est expliquée au moment de l'inspect ;
+- un item par message racine d'une personne (`slack:<channel>:<ts>`), texte passé au `Scrubber`, auteur gardé comme id
+  Slack ; bots (durable compris), messages système et réponses de fil ignorés ;
+- aucun juge, jamais critique, catégorie UNKNOWN : rien n'est écrit, ni dans Slack ni dans Jira ;
+- volume : au plus 200 messages par balayage (2 pages de 100) ; au-delà, la rafale est lue à rebours sur les balayages
+  suivants (curseur `B:<oldest>:<latest>:<newest>`), sans trou ni double lecture.
+
 
 ## 1. Objectif
 
@@ -107,8 +122,10 @@ DETECTED ──classé NOISE─────────────────�
 
 ## 4. Lecture du channel
 
-- `gather` appelle `conversations.history(channel, oldest = curseur)` : le curseur est le `ts` du dernier message
-  racine vu. Fenêtre bornée, `truncated` et `warnings` remplis comme les autres sources : jamais de trou silencieux.
+- `gather` appelle `conversations.history(channel, oldest = curseur)` : le curseur est le `ts` du message le plus
+  récent lu. Fenêtre bornée (200 messages), `truncated` et `warnings` remplis comme les autres sources : jamais de trou
+  silencieux. Slack rend les plus récents d'abord : une rafale plus grande que la borne est finie à rebours
+  (`latest` = le plus ancien déjà lu) avant de reprendre au plus récent vu (codé, lot 1).
 - Pour chaque item **ouvert** dont le fil a bougé (`reply_count` / `latest_reply` de l'historique),
   `conversations.replies(channel, ts, oldest = lastThreadTs)`. Bornes par balayage, comme Factory
   (`DURABLE_SLACK_MAX_THREAD_READS`).
@@ -271,8 +288,8 @@ pas les modifier lui-même (aucun outil de pilotage ne les écrit).
 
 ## 14. Découpage proposé
 
-1. **Lecture seule** : spec Slack, adaptateur `SLACK_CHANNEL`, items visibles dans le cockpit, aucune écriture.
-   Permet de voir le volume réel et le bruit.
+1. **Lecture seule** (codé) : spec Slack, adaptateur `SLACK_CHANNEL`, items visibles dans le cockpit, aucune écriture.
+   Permet de voir le volume réel et le bruit. Pas encore : lecture des fils, messages modifiés dans `samples`.
 2. **Tri** : profil `FEEDBACK`, juge + règles, résultat affiché dans le cockpit et dans le canal interne, toujours
    sans écrire ni dans Jira ni dans le channel. On mesure la qualité du tri sur de vrais messages.
 3. **Tickets et réponses** : doublons, création Jira, réponses dans le fil, quotas.

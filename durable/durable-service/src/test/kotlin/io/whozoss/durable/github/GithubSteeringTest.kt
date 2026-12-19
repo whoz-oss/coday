@@ -294,7 +294,7 @@ class GithubSteeringTest {
         // GitHub issues take part in the Factory flow (FIX), only a CI run is alert-only.
         assertFalse(SourceKind.GITHUB_ISSUES.alertOnly)
         assertEquals(
-            listOf("DATADOG_LOGS", "JIRA", "TESTRAIL", "FACTORY_RUNS", "KIBANA", "GITHUB_ISSUES", "GITHUB_ACTIONS"),
+            listOf("DATADOG_LOGS", "JIRA", "TESTRAIL", "FACTORY_RUNS", "KIBANA", "GITHUB_ISSUES", "GITHUB_ACTIONS", "SLACK_CHANNEL"),
             SourceKind.entries.map { it.name },
         )
     }

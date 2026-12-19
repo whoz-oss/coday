@@ -508,6 +508,8 @@ function mainLinkLabel(item: Incident): string {
       return 'GitHub issue'
     case 'GITHUB_ACTIONS':
       return 'GitHub run'
+    case 'SLACK_CHANNEL':
+      return 'Slack message'
     case KIND_DATADOG:
       return 'Log Explorer'
     default:

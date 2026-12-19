@@ -419,6 +419,9 @@ class WatchService(
          * ticket. Nothing is silently accepted and degraded: the watch is refused.
          */
         fun unsupportedActionReason(kind: SourceKind, mode: WatchMode): String? = when {
+            kind == SourceKind.SLACK_CHANNEL && mode != WatchMode.ALERT ->
+                "Mode $mode is not supported for SLACK_CHANNEL: only ALERT. Slack feedback is read only for now: each message is an item " +
+                    "shown in the cockpit, nothing is posted in Slack, no Jira ticket, no Factory run. Use mode ALERT."
             kind.alertOnly && mode != WatchMode.ALERT ->
                 "Mode $mode is not supported for $kind: only ALERT (Slack only). coday-durable never creates a Jira ticket, starts a Factory run, " +
                     "reruns, retries, answers or cancels anything for what this kind watches. Use mode ALERT."

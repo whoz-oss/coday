@@ -15,10 +15,14 @@ export const KIND_JIRA: SourceKind = 'JIRA'
 export const KIND_GITHUB_ISSUES: SourceKind = 'GITHUB_ISSUES'
 export const KIND_GITHUB_ACTIONS: SourceKind = 'GITHUB_ACTIONS'
 export const KIND_FACTORY_RUNS: SourceKind = 'FACTORY_RUNS'
+export const KIND_SLACK_CHANNEL: SourceKind = 'SLACK_CHANNEL'
 
-/** Kinds that only report on Slack: a CI run, a Factory execution. Nothing is ever started, retried, answered or cancelled for them. */
+/**
+ * Kinds that never act: a CI run, a Factory execution (reported on Slack), a Slack feedback message (only shown here for now).
+ * Nothing is ever started, ticketed, retried, answered or cancelled for them.
+ */
 export function isAlertOnlyKind(kind: SourceKind | undefined): boolean {
-  return kind === KIND_GITHUB_ACTIONS || kind === KIND_FACTORY_RUNS
+  return kind === KIND_GITHUB_ACTIONS || kind === KIND_FACTORY_RUNS || kind === KIND_SLACK_CHANNEL
 }
 
 /** The GitHub kinds are read-only on GitHub (no comment, rerun, assignment...); only runs are Slack-only, issues can start a Factory workflow. */

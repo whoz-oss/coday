@@ -129,6 +129,7 @@ const SOURCE_KIND_LABELS: Record<string, string> = {
   KIBANA: 'Kibana logs',
   GITHUB_ISSUES: 'GitHub issues',
   GITHUB_ACTIONS: 'GitHub Actions runs',
+  SLACK_CHANNEL: 'Slack feedback',
 }
 
 /** Material icon of each source kind (the icon font is loaded in index.html, as in Coday). */
@@ -140,6 +141,7 @@ const SOURCE_KIND_ICONS: Record<string, string> = {
   KIBANA: 'manage_search',
   GITHUB_ISSUES: 'bug_report',
   GITHUB_ACTIONS: 'play_circle',
+  SLACK_CHANNEL: 'forum',
 }
 
 /** Readable name of a source kind; an unknown kind is shown as sent ("MY_KIND" → "My kind"). */

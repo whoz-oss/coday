@@ -28,6 +28,7 @@ import {
   FactoryWorkstreamOption,
   FailureAnalysis,
   FailureResponse,
+  isAlertOnlyKind,
   isGithubKind,
   KIND_DATADOG,
   KIND_FACTORY_RUNS,
@@ -1436,7 +1437,7 @@ export class WatchFormComponent implements OnInit {
     const issues = kind === KIND_GITHUB_ISSUES
     const runs = kind === KIND_GITHUB_ACTIONS
     const factory = kind === KIND_FACTORY_RUNS
-    const alertOnly = runs || factory
+    const alertOnly = isAlertOnlyKind(kind)
     const ticketLike = jira || issues
     const blankToUndefined = (s: string): string | undefined => (s.trim() ? s.trim() : undefined)
     const onStart = blankToUndefined(v.onStart)
