@@ -307,6 +307,11 @@ quand le tri compte).
 - Les corrections sont lues dans tous les modes, OFF compris : c'est comme ça qu'on mesure le tri avant d'envoyer quoi
   que ce soit.
 
+**Qualité du tri** (patch 0017) : onglet *Triage quality* de la watch (`GET /watches/{id}/feedback-quality`). Seuls les
+messages sur lesquels un triager a réagi comptent (« vérifiés ») : part où le juge avait la bonne classe, par classe
+donnée par le triager, par confiance du juge (gardée dans `judgeConfidence`), erreurs les plus fréquentes, dernières
+corrections, corrections arrivées après la transmission. C'est ce qui sert à décider du passage en ON.
+
 **Apprentissage** : à chaque tri, durable joint au juge les 8 dernières corrections de la watch (le juge s'était
 trompé) comme **précédents** (`state.precedents` de la commande jev `feedback` : texte masqué, 300 caractères, classe
 du triager, classe à éviter). Ce sont des données, pas des ordres ; les critères de la commande restent ce qui décide.

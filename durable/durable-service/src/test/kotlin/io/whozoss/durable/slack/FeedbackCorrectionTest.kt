@@ -173,6 +173,7 @@ class FeedbackCorrectionTest {
         assertEquals(FeedbackClass.EVOLUTION, st.classification)
         assertEquals(FeedbackState.HUMAN, st.classifiedBy)
         assertEquals(FeedbackClass.BUG, st.judgeClassification)
+        assertEquals(FeedbackConfidence.HIGH, st.judgeConfidence)
         assertEquals("UTRIAGE1", st.correctedBy)
         assertFalse(st.correctedLate)
         assertTrue(st.corrected)

@@ -417,6 +417,28 @@ export interface Incident {
   updatedAt: string
 }
 
+/** How the judge's triage of a Slack feedback watch compares with its triagers (GET /watches/{id}/feedback-quality). */
+export interface FeedbackQuality {
+  triaged: number
+  /** Messages a triager reacted on: only these say something about the judge. */
+  checked: number
+  agreed: number
+  /** agreed / checked, null while nothing is checked. */
+  agreement: number | null
+  /** Corrections that came after the hand-over. */
+  late: number
+  byClass: FeedbackQualityRow[]
+  byConfidence: FeedbackQualityRow[]
+  mistakes: { judgeSaid: string; triagerSaid: string; count: number }[]
+  examples: { itemId: string; title?: string; judgeSaid: string; triagerSaid: string; at?: string; late: boolean }[]
+}
+
+export interface FeedbackQualityRow {
+  key: string
+  checked: number
+  agreed: number
+}
+
 export interface CategoryBreakdown {
   byCategory: Record<string, number>
   byStatus: Record<string, number>

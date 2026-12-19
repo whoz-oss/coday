@@ -53,6 +53,8 @@ data class FeedbackState(
     val classifiedBy: String = JUDGE,
     val at: String,
     val judgeClassification: FeedbackClass? = null,
+    /** The judge's own confidence, kept when a triager set the class (which is then HIGH). */
+    val judgeConfidence: FeedbackConfidence? = null,
     val correctedBy: String? = null,
     val correctedAt: String? = null,
     val correctedLate: Boolean = false,

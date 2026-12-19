@@ -278,6 +278,11 @@ class WatchController(
         .filter { criticalOnly != true || it.critical }
         .sortedWith(compareByDescending<WorkItem> { it.status.open }.thenByDescending { it.impact })
 
+    /** How the judge's triage of a Slack feedback watch compares with its triagers' corrections. */
+    @GetMapping("/watches/{id}/feedback-quality")
+    fun feedbackQuality(@PathVariable id: String): io.whozoss.durable.pipeline.FeedbackQuality =
+        io.whozoss.durable.pipeline.FeedbackQuality.of(incidents.findByWatch(id))
+
     @GetMapping("/watches/{id}/categories")
     fun categories(@PathVariable id: String): CategoryBreakdown {
         val all = incidents.findByWatch(id)

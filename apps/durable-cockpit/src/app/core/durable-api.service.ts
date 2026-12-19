@@ -14,6 +14,7 @@ import {
   AgentOption,
   AuthorizationStart,
   CategoryBreakdown,
+  FeedbackQuality,
   ConfigChangeReport,
   ConnectionsView,
   DashboardInspection,
@@ -225,6 +226,10 @@ export class DurableApiService {
     filters.category?.forEach((c) => (params = params.append('category', c)))
     if (filters.criticalOnly) params = params.set('criticalOnly', true)
     return this.http.get<Incident[]>(`${BASE}/watches/${watchId}/incidents`, { params })
+  }
+
+  feedbackQuality(watchId: string): Observable<FeedbackQuality> {
+    return this.http.get<FeedbackQuality>(`${BASE}/watches/${watchId}/feedback-quality`)
   }
 
   categories(watchId: string): Observable<CategoryBreakdown> {

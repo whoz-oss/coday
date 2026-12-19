@@ -5,6 +5,7 @@ import {
   itemAttributeRows,
   itemFeedback,
   itemFeedbackRouting,
+  qualityShare,
   routePhaseLabel,
   itemExternalLinks,
   itemHeadline,
@@ -407,5 +408,12 @@ describe('feedback routing', () => {
     expect(r.workflowId).toBe('wf-9')
     expect(r.workflowStatus).toBe('running')
     expect(routePhaseLabel(r.phase)).toBe('With the Factory bug-analysis run')
+  })
+})
+
+describe('triage quality', () => {
+  it('shows the share the judge had right, or a dash while nothing is checked', () => {
+    expect(qualityShare(0, 0)).toBe('—')
+    expect(qualityShare(3, 2)).toBe('67 %')
   })
 })

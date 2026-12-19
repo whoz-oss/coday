@@ -117,6 +117,9 @@
     @if (isLog()) {
       <button [class.active]="tab() === 'categories'" (click)="tab.set('categories')">Categories</button>
     }
+    @if (isSlack()) {
+      <button [class.active]="tab() === 'triage'" (click)="openTriage()">Triage quality</button>
+    }
     <button [class.active]="tab() === 'config'" (click)="tab.set('config')">Configuration</button>
   </nav>
 
@@ -553,6 +556,120 @@
         </div>
       } @else {
         <div class="empty"><ds-spinner size="md" label="Loading categories" /></div>
+      }
+    }
+
+    @case ('triage') {
+      @if (quality(); as q) {
+        <div class="grid tab-scroll">
+          <section class="card-blueprint" dsBlueprint aria-label="Agreement with the triagers">
+            <h2>Judge vs triagers</h2>
+            @if (q.agreement === null) {
+              <p class="muted">
+                No message checked yet ({{ q.triaged }} triaged). Name triagers in the watch (Configuration): their
+                reactions (<code>:bug:</code>, <code>:bulb:</code>, <code>:question:</code>, <code>:x:</code>) on the
+                messages are what this page measures.
+              </p>
+            } @else {
+              <p>
+                <b style="font-size: 2em">{{ share(q.checked, q.agreed) }}</b>
+                <span class="muted">
+                  of the {{ q.checked }} checked messages had the judge's class ({{ q.triaged }} triaged)</span
+                >
+              </p>
+              @if (q.late > 0) {
+                <p class="bad">
+                  {{ q.late }} correction(s) came after the hand-over: their tickets and answers are to check by hand.
+                </p>
+              }
+            }
+          </section>
+          @if (q.checked > 0) {
+            <section class="card-blueprint" dsBlueprint aria-label="By class">
+              <h2>By class the triagers gave</h2>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Class</th>
+                    <th>Checked</th>
+                    <th>Judge right</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (r of q.byClass; track r.key) {
+                    <tr>
+                      <td>{{ className($any(r.key)) }}</td>
+                      <td>{{ r.checked }}</td>
+                      <td>{{ share(r.checked, r.agreed) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </section>
+            <section class="card-blueprint" dsBlueprint aria-label="By confidence">
+              <h2>By the judge's confidence</h2>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Confidence</th>
+                    <th>Checked</th>
+                    <th>Judge right</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (r of q.byConfidence; track r.key) {
+                    <tr>
+                      <td>{{ r.key.toLowerCase() }}</td>
+                      <td>{{ r.checked }}</td>
+                      <td>{{ share(r.checked, r.agreed) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </section>
+            @if (q.mistakes.length > 0) {
+              <section class="card-blueprint" dsBlueprint aria-label="Frequent mistakes">
+                <h2>Most frequent mistakes</h2>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Judge said</th>
+                      <th>Triager said</th>
+                      <th>Times</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (m of q.mistakes; track m.judgeSaid + m.triagerSaid) {
+                      <tr>
+                        <td>{{ className($any(m.judgeSaid)) }}</td>
+                        <td>{{ className($any(m.triagerSaid)) }}</td>
+                        <td>{{ m.count }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </section>
+              <section class="card-blueprint" dsBlueprint aria-label="Last corrections">
+                <h2>Last corrections</h2>
+                <ul>
+                  @for (e of q.examples; track e.itemId) {
+                    <li>
+                      <a [routerLink]="['/incidents', e.itemId]">{{ e.title || e.itemId }}</a>
+                      <span class="muted">
+                        · {{ className($any(e.judgeSaid)) }} → {{ className($any(e.triagerSaid)) }}</span
+                      >
+                      @if (e.late) {
+                        <span class="bad"> · after the hand-over</span>
+                      }
+                    </li>
+                  }
+                </ul>
+              </section>
+            }
+          }
+        </div>
+      } @else {
+        <div class="empty"><ds-spinner size="md" label="Loading the triage quality" /></div>
       }
     }
 

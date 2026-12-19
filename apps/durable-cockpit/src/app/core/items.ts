@@ -350,6 +350,11 @@ export function feedbackClassLabel(triage: FeedbackTriage): string {
   return `${FEEDBACK_CLASS_LABELS[triage.classification]} · ${triage.confidence.toLowerCase()} confidence`
 }
 
+/** One line of the triage quality tables: what was checked, and the share the judge had right ('—' while nothing is checked). */
+export function qualityShare(checked: number, agreed: number): string {
+  return checked === 0 ? '—' : `${Math.round((agreed * 100) / checked)} %`
+}
+
 /** "Bug", the name of a class. */
 export function feedbackClassName(classification: FeedbackTriage['classification']): string {
   return FEEDBACK_CLASS_LABELS[classification]

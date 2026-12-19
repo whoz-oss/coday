@@ -19,6 +19,8 @@ import {
   itemOtherKey,
   itemProcessing,
   feedbackClassLabel,
+  feedbackClassName,
+  qualityShare,
   itemFeedback,
   itemReadinessMissing,
   itemReadinessReason,
@@ -57,12 +59,14 @@ import {
   KIND_FACTORY_RUNS,
   KIND_GITHUB_ISSUES,
   KIND_JIRA,
+  KIND_SLACK_CHANNEL,
   WatchSource,
   isAlertOnlyKind,
   isGithubKind,
 } from '../../core/models'
 import {
   CategoryBreakdown,
+  FeedbackQuality,
   Incident,
   IncidentCategory,
   IncidentStatus,
@@ -83,7 +87,7 @@ import { poll } from '../../shared/polling'
 import { SupervisorDrawerService } from '../../shared/supervisor/supervisor-drawer.service'
 import { breakdownRows, jiraCountsOf, logLines } from './watch-detail.helpers'
 
-type Tab = 'incidents' | 'sweeps' | 'logs' | 'categories' | 'config'
+type Tab = 'incidents' | 'sweeps' | 'logs' | 'categories' | 'triage' | 'config'
 type StatusFilter = 'open' | 'all' | IncidentStatus
 
 const OPEN: IncidentStatus[] = ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW', 'BLOCKED', 'NEEDS_INFO']
@@ -224,6 +228,7 @@ export class WatchDetailComponent implements OnInit {
   protected readonly incidents = signal<Incident[]>([])
   protected readonly sweeps = signal<SweepView[]>([])
   protected readonly categories = signal<CategoryBreakdown | null>(null)
+  protected readonly quality = signal<FeedbackQuality | null>(null)
   protected readonly openSweep = signal<SweepView | null>(null)
   protected readonly error = signal<string | null>(null)
   protected readonly busy = signal(false)
@@ -280,6 +285,8 @@ export class WatchDetailComponent implements OnInit {
   protected readonly readinessMissing = itemReadinessMissing
   protected readonly feedbackOf = itemFeedback
   protected readonly feedbackClass = feedbackClassLabel
+  protected readonly className = feedbackClassName
+  protected readonly share = qualityShare
   protected readonly readinessReason = itemReadinessReason
 
   protected readonly logs = computed(() => logLines(this.incidents()))
@@ -302,6 +309,7 @@ export class WatchDetailComponent implements OnInit {
   })
   protected readonly isLog = computed(() => this.watchKindOf() === KIND_DATADOG)
   protected readonly isJira = computed(() => this.watchKindOf() === KIND_JIRA)
+  protected readonly isSlack = computed(() => this.watchKindOf() === KIND_SLACK_CHANNEL)
   /** What a Jira watch tracks, from the breakdown of all its items (not only the listed ones), else from the listed ones. */
   protected readonly jiraCounts = computed(() => jiraCountsOf(this.categories()?.byStatus, this.incidents()))
   /** GitHub issues / Actions runs: read-only on GitHub; only issues can start a Factory workflow (mode Fix). */
@@ -371,6 +379,16 @@ export class WatchDetailComponent implements OnInit {
     this.loadIncidents()
     this.api.sweeps(id).subscribe({ next: (list) => this.sweeps.set(list) })
     this.api.categories(id).subscribe({ next: (c) => this.categories.set(c) })
+    if (this.tab() === 'triage') this.loadQuality()
+  }
+
+  protected openTriage(): void {
+    this.tab.set('triage')
+    this.loadQuality()
+  }
+
+  private loadQuality(): void {
+    this.api.feedbackQuality(this.id()).subscribe({ next: (q) => this.quality.set(q) })
   }
 
   protected loadIncidents(): void {

@@ -104,6 +104,7 @@ class FeedbackCorrectionService(
             decision = FeedbackDecision.of(correction.classification, FeedbackConfidence.HIGH),
             classifiedBy = FeedbackState.HUMAN,
             judgeClassification = state.judgeClassification ?: state.classification,
+            judgeConfidence = state.judgeConfidence ?: if (state.classifiedBy == FeedbackState.JUDGE) state.confidence else null,
             correctedBy = correction.by,
             correctedAt = now.toString(),
             correctedLate = late,
