@@ -136,7 +136,11 @@ class FeedbackRoutingTest {
 
     private fun caseOf(title: String) = routingOf(title).caseId
 
-    private fun replies() = tools.calls.filter { it.second != history }
+    private val reaction = "${properties.slack.integration}__${SlackThreadReplies.REACTION_TOOL}"
+
+    private fun replies() = tools.calls.filter { it.second != history && it.second != reaction }
+
+    private fun reactions() = tools.calls.filter { it.second == reaction }
 
     @Test
     fun `an evolution goes to the architect, its ticket is answered once in the thread, in the item's place`() {
@@ -263,6 +267,46 @@ class FeedbackRoutingTest {
     }
 
     @Test
+    fun `under ON durable acknowledges a message it takes in charge, once, never a muted one, and a refusal never holds the routing back`() {
+        watch()
+        said["Need CSV"] = FeedbackAnswer(FeedbackClass.EVOLUTION, FeedbackConfidence.HIGH, 0.9)
+        said["thanks"] = FeedbackAnswer(FeedbackClass.NOISE, FeedbackConfidence.HIGH, 0.97)
+        val ts = post(5, "Need CSV")
+        post(6, "thanks")
+        sweep(30)
+        val body = reactions().single().third["body"] as Map<*, *>
+        assertEquals(mapOf("channel" to "C0FEEDBACK", "timestamp" to ts, "name" to "eyes"), body)
+        assertNotNull(routingOf("Need CSV").ackAt)
+        sweep(45)
+        assertEquals(1, reactions().size, "once")
+    }
+
+    @Test
+    fun `an acknowledgement Slack refuses is tried three times at most, and the message is routed anyway`() {
+        watch()
+        replyAnswer = { AppToolResult(true, json.writeValueAsString(mapOf("ok" to false, "error" to "missing_scope"))) }
+        said["Need CSV"] = FeedbackAnswer(FeedbackClass.EVOLUTION, FeedbackConfidence.HIGH, 0.9)
+        post(5, "Need CSV")
+        sweep(30)
+        assertEquals(1, cases.postAttempts.size, "routed despite the refused reaction")
+        sweep(45)
+        sweep(60)
+        sweep(75)
+        assertEquals(3, reactions().size)
+        assertEquals(3, routingOf("Need CSV").ackAttempts)
+    }
+
+    @Test
+    fun `no acknowledgement when the watch sets none`() {
+        watches.save(watch().let { it.copy(actions = it.actions.copy(feedbackRouting = it.actions.feedbackRouting.copy(ackReaction = ""))) })
+        said["Need CSV"] = FeedbackAnswer(FeedbackClass.EVOLUTION, FeedbackConfidence.HIGH, 0.9)
+        post(5, "Need CSV")
+        sweep(30)
+        assertTrue(reactions().isEmpty())
+        assertEquals(1, cases.postAttempts.size)
+    }
+
+    @Test
     fun `SIMULATE shows who would get what and sends nothing, ON then routes for real`() {
         watch(FeedbackRoutingMode.SIMULATE)
         said["Could we filter by date?"] = FeedbackAnswer(FeedbackClass.EVOLUTION, FeedbackConfidence.LOW, 0.4)
@@ -274,6 +318,7 @@ class FeedbackRoutingTest {
         assertContains(st.preview!!, "@Architect")
         assertContains(st.preview!!, "doubtful")
         assertTrue(cases.postAttempts.isEmpty() && cases.openCalls.isEmpty() && replies().isEmpty() && notifier.sent.isEmpty())
+        assertTrue(reactions().isEmpty(), "no acknowledgement in SIMULATE")
         sweep(45)
         assertTrue(cases.postAttempts.isEmpty(), "a simulation is shown once")
 

@@ -285,6 +285,8 @@ export interface FeedbackRoutingView {
   questionUncertain: boolean
   authorAnswer?: string
   authorSilent: boolean
+  /** When durable put its acknowledgement reaction on the message. */
+  ackAt?: string
   unavailableReason?: string
   lastError?: string
 }
@@ -335,6 +337,7 @@ export function itemFeedbackRouting(item: Incident): FeedbackRoutingView | undef
     questionUncertain: r['questionUncertain'] === true,
     authorAnswer: text(r['authorAnswer']),
     authorSilent: r['authorSilent'] === true,
+    ackAt: text(r['ackAt']),
     unavailableReason: text(r['unavailableReason']),
     lastError: text(r['lastError']),
   }

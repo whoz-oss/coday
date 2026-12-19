@@ -53,6 +53,26 @@ class SlackThreadReplies(
         return Thread.Read(answer.path("messages").filter { it.path("ts").asText() != threadTs })
     }
 
+    /**
+     * Puts the reaction [name] on a message (`<integration>__reactionsAdd`). Safe to repeat: a reaction already there is [Result.Posted].
+     */
+    fun react(namespaceId: String, owner: String?, integration: String?, channel: String, ts: String, name: String): Result {
+        val tool = (integration?.trim()?.takeIf { it.isNotEmpty() } ?: settings.current().slackIntegration) + "__$REACTION_TOOL"
+        val result = try {
+            tools.call(namespaceId, owner, tool, mapOf("body" to mapOf("channel" to channel, "timestamp" to ts, "name" to name)))
+        } catch (e: Exception) {
+            return Result.Unknown("Slack: ${e.message?.take(200)}")
+        }
+        if (!result.success) {
+            val described = "Slack: ${AppToolAnswers.describe(result)}"
+            return if (result.errorType in NOT_SENT) Result.Refused(described) else Result.Unknown(described)
+        }
+        val answer = AppToolAnswers.tree(result) ?: return Result.Unknown("Slack: unreadable answer: ${result.output.take(120)}")
+        val error = answer.path("error").asText("")
+        if (answer.path("ok").asBoolean(false) || error == "already_reacted") return Result.Posted(null)
+        return Result.Refused("Slack refused the reaction: ${error.ifEmpty { "unknown_error" }}")
+    }
+
     /** [integration] blank = the Slack integration of the Admin page. */
     fun reply(namespaceId: String, owner: String?, integration: String?, channel: String, threadTs: String, text: String): Result {
         val name = integration?.trim()?.takeIf { it.isNotEmpty() } ?: settings.current().slackIntegration
@@ -75,6 +95,7 @@ class SlackThreadReplies(
 
     companion object {
         const val REPLIES_TOOL = "conversationsReplies"
+        const val REACTION_TOOL = "reactionsAdd"
         const val THREAD_MAX = 50
 
         /** AgentOS did not call Slack at all: nothing can have been posted. */

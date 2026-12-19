@@ -348,6 +348,16 @@ const AGENTS_DEBOUNCE_MS = 300
                 </label>
               </div>
               <div class="cols">
+                <label class="field">
+                  Acknowledge with the reaction
+                  <input class="input" formControlName="feedbackAckReaction" placeholder="none" />
+                  <small>
+                    Emoji name put on a message once durable takes it in charge (e.g. <code>eyes</code>), so its author
+                    knows it was read; empty = none. Needs <code>reactions:write</code>.
+                  </small>
+                </label>
+              </div>
+              <div class="cols">
                 <label class="check">
                   <input type="checkbox" formControlName="feedbackAskAuthor" />
                   May ask the author one question in the thread
@@ -1026,6 +1036,7 @@ export class WatchFormComponent implements OnInit {
     feedbackHoldMinutes: [30],
     feedbackAskAuthor: [true],
     feedbackInfoWaitHours: [48],
+    feedbackAckReaction: ['eyes'],
   })
 
   /** The form values as a signal, for what the template derives from them (the OnPush view does not follow the form by itself). */
@@ -1544,6 +1555,7 @@ export class WatchFormComponent implements OnInit {
         feedbackHoldMinutes: routing?.holdMinutes ?? 30,
         feedbackAskAuthor: routing?.askAuthor ?? true,
         feedbackInfoWaitHours: routing?.infoWaitHours ?? 48,
+        feedbackAckReaction: routing?.ackReaction ?? 'eyes',
       })
     }
     if (kind === KIND_FACTORY_RUNS) {
@@ -1640,6 +1652,7 @@ export class WatchFormComponent implements OnInit {
                 holdMinutes: Number(v.feedbackHoldMinutes),
                 askAuthor: Boolean(v.feedbackAskAuthor),
                 infoWaitHours: Number(v.feedbackInfoWaitHours),
+                ackReaction: (v.feedbackAckReaction ?? '').trim().replace(/^:+|:+$/g, ''),
               }
             : undefined,
       },

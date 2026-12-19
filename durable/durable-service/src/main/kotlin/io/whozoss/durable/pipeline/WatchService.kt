@@ -313,6 +313,7 @@ class WatchService(
                     slackIntegration = r.slackIntegration?.trim()?.takeIf { it.isNotEmpty() },
                     bugWorkflowType = r.bugWorkflowType?.trim()?.takeIf { it.isNotEmpty() },
                     triagers = r.triagers.map(::slackUserId).filter { it.isNotEmpty() }.distinct(),
+                    ackReaction = r.ackReaction.trim().trim(':').lowercase(),
                 )
             },
         )
@@ -455,6 +456,8 @@ class WatchService(
                 "actions.feedbackRouting.triagers are Slack user ids (U0123ABCD: profile, ⋮, Copy member ID), got: " +
                     routing.triagers.first { !SLACK_USER.matches(slackUserId(it)) }.take(40)
             routing.holdMinutes !in 0..MAX_HOLD_MINUTES -> "actions.feedbackRouting.holdMinutes must be between 0 and $MAX_HOLD_MINUTES"
+            routing.ackReaction.trim().trim(':').let { it.isNotEmpty() && !EMOJI.matches(it.lowercase()) } ->
+                "actions.feedbackRouting.ackReaction is an emoji name like eyes (or empty for none), got: ${routing.ackReaction.take(40)}"
             routing.infoWaitHours !in 1..MAX_INFO_WAIT_HOURS -> "actions.feedbackRouting.infoWaitHours must be between 1 and $MAX_INFO_WAIT_HOURS"
             else -> null
         }
@@ -463,6 +466,7 @@ class WatchService(
         fun slackUserId(input: String): String = input.trim().removePrefix("<").removeSuffix(">").removePrefix("@").trim().uppercase()
 
         private val SLACK_USER = Regex("^[UW][A-Z0-9]{2,20}$")
+        private val EMOJI = Regex("^[a-z0-9_+'-]{1,50}$")
         const val MAX_TRIAGERS = 30
         const val MAX_HOLD_MINUTES = 1440
         const val MAX_INFO_WAIT_HOURS = 336

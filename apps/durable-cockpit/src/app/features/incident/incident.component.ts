@@ -280,6 +280,10 @@ import {
                     <span class="muted"> · {{ r.agent }}</span>
                   }
                 </dd>
+                @if (r.ackAt) {
+                  <dt>Acknowledged</dt>
+                  <dd class="muted">Reaction put on the message {{ time(r.ackAt) }}</dd>
+                }
                 @if (r.workflowId) {
                   <dt>Factory run</dt>
                   <dd>

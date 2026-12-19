@@ -324,13 +324,18 @@ message. Texte écrit par l'architecte (ou le run Factory), vérifié et nettoy�
 
 **Au plus une fois** (lot 3a, codé) : la tentative est enregistrée avant l'appel ; un refus net de Slack (bot absent
 du channel, droit manquant) est réessayé 3 fois puis l'item passe « Not routed » ; un appel sans réponse claire n'est
-jamais refait, l'item le dit (« à vérifier dans le fil »). Pas de réaction posée sur le message pour l'instant.
+jamais refait, l'item le dit (« à vérifier dans le fil »).
+
+**Accusé de lecture** (patch 0018) : en ON, dès qu'un message est pris en charge (pas un message muet), durable pose la
+réaction `ackReaction` (`eyes` par défaut, vide = aucune) sur le message, avant l'attente des triagers et l'analyse :
+l'auteur sait qu'il a été lu. `reactions.add` est sans risque à répéter (Slack répond `already_reacted`), donc un échec
+est retenté, 3 fois au plus ; il ne retient jamais le routage. Droit Slack `reactions:write`.
 
 ## 10. Slack et AgentOS
 
 **Spec `slack-chat.yaml`** : `conversations.history` (lot 1) et `thread_ts` sur `chat.postMessage` (lot 3a) sont
 ajoutés. `conversations.replies` (lot 4b) lit le fil d'un message pour la réponse de l'auteur (mêmes scopes que l'historique).
-Plus tard : `reactions.add`. Les réactions des triagers (lot 4a) viennent avec
+`reactions.add` (patch 0018) pose l'accusé de lecture. Les réactions des triagers (lot 4a) viennent avec
 `conversations.history` ; si elles n'apparaissent pas, ajouter `reactions:read`.
 
 **Droits de l'app Slack** (bot) : `channels:history` (et `groups:history` si le channel est privé),
@@ -370,7 +375,7 @@ Prises le 2026-12-19 :
 8. **Infos manquantes** (lot 4b) : c'est l'architecte ou le run qui pose la question (`NEEDS_INFO`), une seule fois ;
    48 h pour répondre par défaut ; ensuite il conclut avec ce qu'il a.
 
-Encore ouvertes : réaction posée par durable sur le message (accusé de lecture) ; souvenirs coday-memory partagés.
+Encore ouvertes : souvenirs coday-memory partagés.
 
 ## 13. Ce que fait le superviseur des retours : les instructions de la watch
 

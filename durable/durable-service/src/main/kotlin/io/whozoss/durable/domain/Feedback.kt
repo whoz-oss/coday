@@ -97,6 +97,9 @@ enum class FeedbackRoutingMode { OFF, SIMULATE, ON }
  *
  * [askAuthor]: the architect or the bug-analysis run may ask the author ONE question in the thread when it cannot conclude without them
  * (outcome NEEDS_INFO); durable reads the thread, and after the author's answer, or [infoWaitHours] without one, asks for the conclusion.
+ *
+ * [ackReaction]: under ON, the emoji durable puts on a message it takes in charge (not on a muted one), so the author knows it was read
+ * while it waits for the triagers or the analysis; empty = none.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class FeedbackRouting(
@@ -110,8 +113,10 @@ data class FeedbackRouting(
     val holdMinutes: Int = DEFAULT_HOLD_MINUTES,
     val askAuthor: Boolean = true,
     val infoWaitHours: Int = DEFAULT_INFO_WAIT_HOURS,
+    val ackReaction: String = DEFAULT_ACK_REACTION,
 ) {
     companion object {
+        const val DEFAULT_ACK_REACTION = "eyes"
         const val DEFAULT_INFO_WAIT_HOURS = 48
         const val DEFAULT_BUG_WORKFLOW = "bug-analysis"
         const val DEFAULT_HOLD_MINUTES = 30
@@ -237,6 +242,9 @@ data class FeedbackRoutingState(
     val authorAnswer: String? = null,
     val authorSilent: Boolean = false,
     val followUpAt: String? = null,
+    /** The acknowledgement reaction: put at [ackAt]; tried [ackAttempts] times (at most 3, it never holds the routing back). */
+    val ackAt: String? = null,
+    val ackAttempts: Int = 0,
 ) {
     fun toAttributes(attributes: Map<String, Any?>): Map<String, Any?> =
         attributes + (KEY to MAPPER.convertValue(this, object : TypeReference<Map<String, Any?>>() {}))

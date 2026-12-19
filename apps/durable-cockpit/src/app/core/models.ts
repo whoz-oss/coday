@@ -216,6 +216,8 @@ export interface FeedbackRouting {
   askAuthor?: boolean
   /** Hours the author has to answer that question. */
   infoWaitHours?: number
+  /** Emoji put on a message taken in charge (under On); empty = none. */
+  ackReaction?: string
 }
 
 /** Upper bound of WatchActions.supervisorInstructions (same as the service). */

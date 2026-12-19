@@ -3,7 +3,8 @@
 # the feedback channel source, needs the bot scope `channels:history`, or `groups:history` for a private channel, and the bot in the channel).
 # The answers to a feedback message are `postMessage` with `thread_ts` (scope `chat:write`, the bot in the channel).
 # `SLACK__conversationsReplies` (read, same scopes as the history) reads the thread of a feedback message: the author's answer to the one
-# question durable may ask them.
+# question durable may ask them. `SLACK__reactionsAdd` (write, scope `reactions:write`) puts the acknowledgement reaction (`:eyes:`) on a
+# feedback message once durable has taken it in charge.
 openapi: 3.0.3
 info:
   title: Slack Web API (chat.postMessage and conversations.history subset)
@@ -48,6 +49,28 @@ paths:
       responses:
         "200":
           description: "{ ok, messages: [{ type, subtype?, user?, bot_id?, text, ts, thread_ts }], has_more, response_metadata: { next_cursor }, error? }"
+          content:
+            application/json:
+              schema:
+                type: object
+  /reactions.add:
+    post:
+      operationId: reactionsAdd
+      summary: Add a reaction (emoji) to a message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, timestamp, name]
+              properties:
+                channel: { type: string, description: "Channel id (C0123ABCD)." }
+                timestamp: { type: string, description: "ts of the message." }
+                name: { type: string, description: "Emoji name without colons, e.g. eyes." }
+      responses:
+        "200":
+          description: "{ ok: true|false, error? } (already_reacted: the reaction is already there)"
           content:
             application/json:
               schema:

@@ -401,12 +401,19 @@ describe('feedback routing', () => {
   it('reads the Factory run a bug report started', () => {
     const bug = item({
       attributes: {
-        feedbackRouting: { task: 'BUG', phase: 'WAITING_FACTORY', workflowId: 'wf-9', workflowStatus: 'running' },
+        feedbackRouting: {
+          task: 'BUG',
+          phase: 'WAITING_FACTORY',
+          workflowId: 'wf-9',
+          workflowStatus: 'running',
+          ackAt: '2026-12-19T10:00:00Z',
+        },
       },
     })
     const r = itemFeedbackRouting(bug)!
     expect(r.workflowId).toBe('wf-9')
     expect(r.workflowStatus).toBe('running')
+    expect(r.ackAt).toBe('2026-12-19T10:00:00Z')
     expect(routePhaseLabel(r.phase)).toBe('With the Factory bug-analysis run')
   })
 })

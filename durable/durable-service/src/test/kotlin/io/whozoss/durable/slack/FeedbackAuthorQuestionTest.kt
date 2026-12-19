@@ -153,7 +153,7 @@ class FeedbackAuthorQuestionTest {
 
     private fun routingOf(title: String): FeedbackRoutingState = FeedbackRoutingState.of(item(title).attributes)!!
 
-    private fun threadPosts() = tools.calls.filter { it.second != history && it.second != thread }.map { (it.third["body"] as Map<*, *>)["text"] as String }
+    private fun threadPosts() = tools.calls.filter { it.second != history && it.second != thread && !it.second.endsWith(SlackThreadReplies.REACTION_TOOL) }.map { (it.third["body"] as Map<*, *>)["text"] as String }
 
     @Test
     fun `the architect asks the author once, gets their answer in the same case, and concludes`() {

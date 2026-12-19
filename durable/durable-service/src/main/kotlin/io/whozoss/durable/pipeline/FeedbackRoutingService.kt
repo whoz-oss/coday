@@ -80,6 +80,7 @@ class FeedbackRoutingService(
         val stored = FeedbackRoutingState.of(item.attributes)?.takeUnless { mode == FeedbackRoutingMode.ON && it.phase == FeedbackRoutePhase.SIMULATED }
         val run = Run(watch, item, clock.instant(), triage, stored ?: FeedbackRoutingState(task = task, caseId = caseIdOf(watch, item)))
         if (run.st.phase.final) return DiagnosisStep.Done(run.st.phase.name.lowercase())
+        if (mode == FeedbackRoutingMode.ON) acknowledge(run)
         held(run, mode, stored)?.let { return it }
         return when (mode) {
             FeedbackRoutingMode.OFF -> DiagnosisStep.Done("routing off")
@@ -96,6 +97,25 @@ class FeedbackRoutingService(
                 else -> DiagnosisStep.Done(run.st.phase.name.lowercase())
             }
         }
+    }
+
+    /**
+     * The acknowledgement reaction on the message, under ON, before anything else: the author sees it was read. Repeating it is harmless
+     * (Slack answers already_reacted), so any failure is retried, at most [MAX_ACK_ATTEMPTS] times; it never holds the routing back.
+     */
+    private fun acknowledge(run: Run) {
+        val emoji = run.watch.actions.feedbackRouting.ackReaction.trim().trim(':')
+        if (emoji.isEmpty() || run.st.ackAt != null || run.st.ackAttempts >= MAX_ACK_ATTEMPTS) return
+        val channel = run.item.attributes["channel"] as? String ?: return
+        val ts = run.item.attributes["ts"] as? String ?: return
+        val result = replies.react(run.watch.namespaceId, run.watch.owner, run.watch.actions.feedbackRouting.slackIntegration, channel, ts, emoji)
+        run.save(
+            when (result) {
+                is SlackThreadReplies.Result.Posted -> run.st.copy(ackAt = run.now.toString(), ackAttempts = run.st.ackAttempts + 1)
+                is SlackThreadReplies.Result.Refused -> run.st.copy(ackAttempts = run.st.ackAttempts + 1, lastError = result.error.take(300))
+                is SlackThreadReplies.Result.Unknown -> run.st.copy(ackAttempts = run.st.ackAttempts + 1, lastError = result.error.take(300))
+            },
+        )
     }
 
     /**
@@ -572,6 +592,7 @@ class FeedbackRoutingService(
     companion object : KLogging() {
         const val MAX_STARTS_PER_SWEEP = 5
         const val MAX_REPLY_ATTEMPTS = 3
+        const val MAX_ACK_ATTEMPTS = 3
         /** A bug-analysis run still not over after this long is reported (never cancelled). */
         const val RUN_TIMEOUT_HOURS = 24L
         private const val MAX_CASES_READ = 5
