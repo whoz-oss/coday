@@ -1572,6 +1572,48 @@ describe('CaseChatComponent — submit with attachments', () => {
     }
   })
 
+  it('hands the streamed text over to the agent message that stores it, so each answer keeps its own block', () => {
+    const original = globalThis.EventSource
+    const source = Object.assign(new EventTarget(), {
+      close: jest.fn(),
+      onerror: null as ((event: Event) => void) | null,
+    })
+    globalThis.EventSource = jest.fn(() => source) as unknown as typeof EventSource
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined)
+    const ref = makeComponent()
+    try {
+      ref.instance['connectSse']()
+      const emit = (type: string, id: string, fields: object = {}) =>
+        source.dispatchEvent(new MessageEvent(type, { data: JSON.stringify({ type, id, ...fields }) }))
+      const agentMessage = (id: string, text: string) =>
+        emit('MessageEvent', id, {
+          actor: { id: 'agent-1', role: 'AGENT', displayName: 'Agent' },
+          content: [{ type: 'Text', content: text }],
+        })
+
+      emit('TextChunkEvent', 'chunk-1', { chunk: 'Let me ' })
+      emit('TextChunkEvent', 'chunk-2', { chunk: 'look.' })
+      expect(ref.instance['streamingText']()).toBe('Let me look.')
+
+      // The text before the tool calls is stored as a message: it replaces the streaming bubble.
+      agentMessage('message-1', 'Let me look.')
+      expect(ref.instance['streamingText']()).toBe('')
+      emit('ToolRequestEvent', 'request-1', { toolRequestId: 'tool-1', toolName: 'FILES__readFile' })
+      emit('TextChunkEvent', 'chunk-3', { chunk: 'Done.' })
+      expect(ref.instance['streamingText']()).toBe('Done.')
+
+      agentMessage('message-2', 'Done.')
+      expect(ref.instance['streamingText']()).toBe('')
+      const messages = ref.instance['timeline']().filter((item) => item.kind === 'message')
+      expect(messages).toHaveLength(2)
+      expect(ref.instance['timeline']().some((item) => item.kind === 'streaming')).toBe(false)
+    } finally {
+      ref.destroy()
+      globalThis.EventSource = original
+      log.mockRestore()
+    }
+  })
+
   it('uploads the attachments before sending, and appends the mention to the message', async () => {
     const ref = makeComponent()
     ref.instance['inputValue'].set('analyse this file')
