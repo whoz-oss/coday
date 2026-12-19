@@ -188,6 +188,12 @@ class RunSequencingService(
     private val casePromptsByKey = mutableMapOf<String, List<SupervisorCasePromptView>>()
     private val caseBusy = mutableMapOf<String, Boolean>()
     private val wokenSweeps = mutableSetOf<String>()
+
+    /**
+     * Per watch, what the supervisor was shown at its last sweep wakeup ([supervisorView]): ON_ACTIVITY wakes it again only when this changes.
+     * In memory: after a restart the first sweep with followed items wakes it once.
+     */
+    private val lastWokenView = mutableMapOf<String, String>()
     @Volatile
     private var selectedModelOverride: String? = null
 
@@ -359,10 +365,13 @@ class RunSequencingService(
             it.status.open && RunSequencingState.of(it.attributes)?.awaitingSupervisorOrder == true
         }
         val policy = watch.actions.effectiveSupervisorWakeup
+        val view = supervisorView(all)
+        // Something new since the last wakeup, not merely open items: an item sitting in review is not news at every sweep.
+        val changed = synchronized(lock) { (lastWokenView[watch.id] ?: "") != view }
         val hasActivity = awaitingOrder.isNotEmpty() ||
             sweep.actions.isNotEmpty() ||
             sweep.counts.newIncidents > 0 ||
-            all.any { it.status in SUPERVISOR_ACTIVITY_STATUSES }
+            changed
         val shouldWake = when {
             awaitingOrder.isNotEmpty() -> true
             policy == SupervisorWakeup.EVERY_SWEEP -> true
@@ -401,6 +410,7 @@ class RunSequencingService(
             }
             if (posted) {
                 synchronized(lock) {
+                    lastWokenView[watch.id] = view
                     wokenSweeps.add(sweep.id)
                     if (wokenSweeps.size > MAX_WOKEN_SWEEPS) wokenSweeps.remove(wokenSweeps.first())
                 }
@@ -410,6 +420,16 @@ class RunSequencingService(
             logger.warn { "[Supervisor] Could not wake supervisor case after sweep ${sweep.id}: ${it.message}" }
         }.getOrDefault(false)
     }
+
+    /** What the sweep wakeup shows of the followed items, as a comparable text: id, status, run, PR, hold. Counters and dates are left out. */
+    private fun supervisorView(all: List<WorkItem>): String =
+        all.filter { it.status in SUPERVISOR_ACTIVITY_STATUSES }.sortedBy { it.id }.joinToString("\n") { item ->
+            val state = RunSequencingState.of(item.attributes)
+            listOf(
+                item.id, item.status.name, item.workflowId.orEmpty(), item.pullRequestUrl.orEmpty(),
+                (state?.awaitingSupervisorOrder == true).toString(), RunSequencing.gate(item, all).held.toString(),
+            ).joinToString("|")
+        }
 
     private fun hasOpenHumanPrompt(events: List<io.whozoss.durable.agentos.CaseEventView>): Boolean {
         val answered = events.filter { it.type == "AnswerEvent" && !it.questionId.isNullOrBlank() }.mapTo(mutableSetOf()) { it.questionId!! }

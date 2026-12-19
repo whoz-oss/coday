@@ -651,7 +651,11 @@ const AGENTS_DEBOUNCE_MS = 300
                 <option value="EVERY_SWEEP">Every scheduled sweep</option>
                 <option value="ON_FAILURE">On workflow failure only</option>
               </select>
-              <small>When the Supervisor agent automatically reviews the watch after a scheduled sweep.</small>
+              <small>
+                When the Supervisor agent automatically reviews the watch after a scheduled sweep. On activity: only
+                when the sweep brought something new (new item, planned action, a followed item that changed), never for
+                a quiet sweep.
+              </small>
             </label>
             <label class="field check-field">
               <span class="row">

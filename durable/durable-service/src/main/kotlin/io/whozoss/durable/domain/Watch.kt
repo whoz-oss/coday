@@ -223,7 +223,9 @@ data class FailureAnalysis(
 /**
  * When the Supervisor agent is automatically woken up on scheduled sweeps (`SweepTrigger.AGENT`).
  * - [ON_FAILURE]: only when a Factory workflow fails (legacy default for existing watches).
- * - [ON_ACTIVITY]: after every scheduled sweep that has active/open work items or changes to review (0 LLM calls when quiet).
+ * - [ON_ACTIVITY]: after a scheduled sweep that brought something new since the supervisor's last wakeup: a new item, an action planned,
+ *   a followed item that changed (status, run, PR, hold), tickets to order. A sweep with nothing new never wakes it, even while items stay
+ *   open (an item sitting in review is not news twice). 0 LLM calls when quiet.
  * - [EVERY_SWEEP]: after every scheduled sweep, even when nothing changed.
  */
 enum class SupervisorWakeup { ON_FAILURE, ON_ACTIVITY, EVERY_SWEEP }
