@@ -5,7 +5,9 @@ import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.RunOutcome
 import io.whozoss.durable.domain.RunRecord
 import io.whozoss.durable.domain.SourceKind
+import io.whozoss.durable.domain.WatchMode
 import io.whozoss.durable.notify.Notifier
+import io.whozoss.durable.store.CheckpointRepository
 import io.whozoss.durable.store.IncidentRepository
 import io.whozoss.durable.store.RunRecordRepository
 import io.whozoss.durable.store.WatchRepository
@@ -59,7 +61,28 @@ data class FailureGroup(val cause: String, val runs: Int, val costUsd: Double)
  * Time spent in one stage of the chain (docs/activity-metrics-design.md § 6.2), over the runs of the period where both ends are known: median and
  * 90th percentile (the mean would hide the items stuck for days). [count] says on how many runs it is computed.
  */
-data class StageStat(val stage: String, val label: String, val medianMs: Long?, val p90Ms: Long?, val count: Int)
+data class StageStat(
+    val stage: String,
+    val label: String,
+    val medianMs: Long?,
+    val p90Ms: Long?,
+    val count: Int,
+    /** Items in this stage right now, whatever the period; null where durable cannot count them (see [ActivityService.wip]). */
+    val wip: Int? = null,
+)
+
+/**
+ * One finding of the bottleneck view (docs/activity-metrics-design.md § 7), computed by a fixed rule: the same records always give the same
+ * finding. [kind]: `SLOWER_STAGE` (the 90th percentile that grew the most), `COSTLY_FAILURE` (the recurring failure cause that cost the most),
+ * `HUMAN_WAIT` (the stage where waiting for people weighs the most). [runs]: how many runs it rests on.
+ */
+data class Finding(val kind: String, val title: String, val detail: String, val runs: Int, val stage: String? = null)
+
+/** At most three findings over the last four weeks, and the rules that had too few runs to say anything. */
+data class Bottlenecks(val from: Instant, val to: Instant, val findings: List<Finding>, val notEnoughData: List<String>)
+
+/** What a weekly digest call did: [sent] only when Slack accepted it; [message] says why not otherwise. */
+data class DigestSend(val week: String, val sent: Boolean, val alreadySent: Boolean, val message: String)
 
 /** One week of the trend (Monday 00:00 UTC). */
 data class WeekPoint(
@@ -87,6 +110,7 @@ class ActivityService(
     private val incidents: IncidentRepository,
     private val notifier: Notifier,
     private val clock: Clock,
+    private val checkpoints: CheckpointRepository,
 ) {
     private val props = properties.activity
 
@@ -146,17 +170,113 @@ class ActivityService(
     }
 
     private fun stages(runs: List<RunRecord>): List<StageStat> {
-        fun stat(stage: String, label: String, values: List<Long>) = StageStat(stage, label, median(values), percentile(values, 90), values.size)
+        val wip = wip()
+        return stageValues(runs).map { (stage, label, values) ->
+            StageStat(stage, label, median(values), percentile(values, 90), values.size, wip[stage])
+        }
+    }
+
+    /** The duration of each stage on each run where both ends are known (§ 6.2), end to end last. */
+    private fun stageValues(runs: List<RunRecord>): List<Triple<String, String, List<Long>>> {
         val merged = mergedRuns(runs)
         return listOf(
-            stat("detection-to-ticket", "Detection → ticket", runs.mapNotNull { between(it.detectedAt, it.ticketedAt) }),
-            stat("ticket-to-run", "Ticket → run started", runs.mapNotNull { between(it.ticketedAt, it.runStartedAt) }),
-            stat("run-agent", "Run: agent working", runs.mapNotNull { it.agentActiveMs }),
-            stat("run-human-wait", "Run: waiting for a human", runs.mapNotNull { it.humanWaitMs }),
-            stat("pr-to-first-review", "PR opened → first review", runs.mapNotNull { between(it.prOpenedAt, it.firstReviewAt) }),
-            stat("review-to-merge", "First review → merged", merged.mapNotNull { between(it.firstReviewAt, it.prClosedAt) }),
-            stat("end-to-end", "Detection → merged (end to end)", merged.mapNotNull { between(it.detectedAt, it.prClosedAt) }),
+            Triple("detection-to-ticket", "Detection → ticket", runs.mapNotNull { between(it.detectedAt, it.ticketedAt) }),
+            Triple("ticket-to-run", "Ticket → run started", runs.mapNotNull { between(it.ticketedAt, it.runStartedAt) }),
+            Triple("run-agent", "Run: agent working", runs.mapNotNull { it.agentActiveMs }),
+            Triple("run-human-wait", "Run: waiting for a human", runs.mapNotNull { it.humanWaitMs }),
+            Triple("pr-to-first-review", "PR opened → first review", runs.mapNotNull { between(it.prOpenedAt, it.firstReviewAt) }),
+            Triple("review-to-merge", "First review → merged", merged.mapNotNull { between(it.firstReviewAt, it.prClosedAt) }),
+            Triple(END_TO_END, "Detection → merged (end to end)", merged.mapNotNull { between(it.detectedAt, it.prClosedAt) }),
         )
+    }
+
+    /**
+     * Work in progress now, for the stages durable can count without guessing: tickets of FIX watches waiting for their run, and the PRs of the
+     * runs of the last [WIP_DAYS] days still open, without a review / reviewed. The other stages are null (an alert-only item never gets a ticket,
+     * a run's waits are only known once it ends): a missing figure, not a zero.
+     */
+    fun wip(): Map<String, Int> {
+        val now = clock.instant()
+        val open = records(now.minus(Duration.ofDays(WIP_DAYS)), now.plus(Duration.ofDays(1)))
+            .filter { it.outcome == RunOutcome.PULL_REQUEST && it.pullRequestUrl != null && it.merged == null && it.prClosedAt == null }
+        val waitingRun = watches.findAll().filter { it.actions.mode == WatchMode.FIX }.sumOf { w ->
+            incidents.findByWatch(w.id, setOf(IncidentStatus.TICKETED)).count { it.workflowId == null }
+        }
+        return mapOf(
+            "ticket-to-run" to waitingRun,
+            "pr-to-first-review" to open.count { it.firstReviewAt == null },
+            "review-to-merge" to open.count { it.firstReviewAt != null },
+        )
+    }
+
+    /**
+     * The bottleneck view (§ 7): the last four weeks up to [to], against the four weeks before. Three fixed rules, each needing at least
+     * [MIN_RUNS] runs (a recurring failure: 2); a rule without enough runs is listed in [Bottlenecks.notEnoughData], one with enough runs but
+     * nothing notable gives no finding.
+     */
+    fun bottlenecks(to: Instant = clock.instant()): Bottlenecks {
+        val from = to.minus(WINDOW)
+        val current = records(from, to)
+        val previous = records(from.minus(WINDOW), from)
+        val findings = mutableListOf<Finding>()
+        val notEnough = mutableListOf<String>()
+
+        val now = stageValues(current).filter { it.first != END_TO_END }
+        val before = stageValues(previous).associate { it.first to it.third }
+        val comparable = now.filter { (stage, _, values) -> values.size >= MIN_RUNS && (before[stage]?.size ?: 0) >= MIN_RUNS }
+        if (comparable.isEmpty()) {
+            notEnough += "Slower stage: no stage has $MIN_RUNS runs in both the last four weeks and the four before."
+        } else {
+            comparable.mapNotNull { (stage, label, values) ->
+                val p90 = percentile(values, 90)!!
+                val was = percentile(before.getValue(stage), 90)!!
+                val growth = p90 - was
+                if (growth >= MIN_GROWTH_MS && p90 * 100 >= was * (100 + MIN_GROWTH_PERCENT)) {
+                    growth to Finding(
+                        "SLOWER_STAGE",
+                        "$label is getting slower",
+                        "90th percentile ${duration(p90)} over the last four weeks, ${duration(was)} the four weeks before " +
+                            "(${values.size} and ${before.getValue(stage).size} runs).",
+                        values.size,
+                        stage,
+                    )
+                } else {
+                    null
+                }
+            }.maxByOrNull { it.first }?.let { findings += it.second }
+        }
+
+        val failed = current.filter { it.outcome == RunOutcome.FAILED }
+        val recurring = failureGroups(failed).filter { it.runs >= 2 }
+        if (failed.size < 2) {
+            notEnough += "Costly failure: fewer than 2 failed runs over the last four weeks."
+        } else {
+            recurring.maxWithOrNull(compareBy<FailureGroup> { it.costUsd }.thenBy { it.runs })?.let { f ->
+                findings += Finding(
+                    "COSTLY_FAILURE",
+                    "Recurring failure: \"${f.cause}\"",
+                    "${f.runs} failed runs over the last four weeks" + (if (f.costUsd > 0) ", $${money(f.costUsd)} spent on them." else "."),
+                    f.runs,
+                )
+            }
+        }
+
+        val measured = now.sumOf { it.third.sum() }
+        val human = now.filter { it.first in HUMAN_STAGES && it.third.size >= MIN_RUNS }
+        if (human.isEmpty() || measured <= 0) {
+            notEnough += "Human wait: no stage waiting for people has $MIN_RUNS runs over the last four weeks."
+        } else {
+            val (stage, label, values) = human.maxBy { it.third.sum() }
+            val share = values.sum() * 100 / measured
+            findings += Finding(
+                "HUMAN_WAIT",
+                "Most of the waiting for people: $label",
+                "$share % of the time measured across the stages over the last four weeks (median ${duration(median(values))}, ${values.size} runs).",
+                values.size,
+                stage,
+            )
+        }
+        return Bottlenecks(from, to, findings.take(3), notEnough)
     }
 
     private fun mergedRuns(runs: List<RunRecord>) = runs.filter { it.merged == true }
@@ -206,6 +326,7 @@ class ActivityService(
                 week.costPerPullRequest?.let { append(" · $${money(it)} per PR") }
                 appendLine(known(week.costKnown, week.runs))
             }
+            bottlenecks(to).findings.firstOrNull { it.kind != "COSTLY_FAILURE" }?.let { b -> appendLine("Bottleneck (4 weeks): ${b.title} · ${b.detail}") }
             week.topFailures.firstOrNull()?.let { f ->
                 appendLine("Top failure cause: \"${f.cause}\" · ${f.runs} run(s)" + if (f.costUsd > 0) " · $${money(f.costUsd)} spent" else "")
             }
@@ -219,6 +340,22 @@ class ActivityService(
         val channel = props.digestChannel.trim()
         check(channel.isNotEmpty()) { "The weekly digest has no Slack channel (durable.activity.digest-channel): preview it, nothing was sent." }
         return notifier.send(channel, digest(at))
+    }
+
+    /**
+     * The weekly send, for the scheduler (AgentOS ScheduledPrompt on the LOOP agent, `send_activity_digest`): the digest of the last complete
+     * week, at most once per week whatever the number of calls. Never throws for a missing channel: it answers `sent = false` with the reason,
+     * so that a schedule set up before Slack is connected does nothing and says why.
+     */
+    fun sendWeeklyDigest(): DigestSend {
+        val (from, _) = weekOf(clock.instant().minus(Duration.ofDays(7)))
+        val week = from.atZone(ZoneOffset.UTC).let { "${it.get(IsoFields.WEEK_BASED_YEAR)}-W%02d".format(it.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)) }
+        if (checkpoints.find(DIGEST_CHECKPOINT, week) != null) return DigestSend(week, false, true, "The digest of $week was already sent.")
+        val channel = props.digestChannel.trim()
+        if (channel.isEmpty()) return DigestSend(week, false, false, "No Slack channel for the digest (DURABLE_ACTIVITY_DIGEST_CHANNEL): nothing sent.")
+        if (!notifier.send(channel, digest(from))) return DigestSend(week, false, false, "Slack refused the digest of $week: it will be tried again at the next call.")
+        checkpoints.save(DIGEST_CHECKPOINT, week, "{\"sentAt\":\"${clock.instant()}\"}")
+        return DigestSend(week, true, false, "Digest of $week sent to $channel.")
     }
 
     /** The records as CSV (one line per run), for a spreadsheet. Third-party text (failure cause) is quoted. */
@@ -261,6 +398,15 @@ class ActivityService(
 
     companion object {
         private const val MAX_RECORDS = 5000
+        private const val END_TO_END = "end-to-end"
+        private const val WIP_DAYS = 90L
+        private val WINDOW: Duration = Duration.ofDays(28)
+        private const val MIN_RUNS = 5
+        private const val MIN_GROWTH_PERCENT = 25
+        private val MIN_GROWTH_MS = Duration.ofMinutes(10).toMillis()
+        /** The stages where the chain waits for people: a ticket to be ready, an answer during the run, a review, a merge. */
+        private val HUMAN_STAGES = setOf("ticket-to-run", "run-human-wait", "pr-to-first-review", "review-to-merge")
+        private const val DIGEST_CHECKPOINT = "activity-digest"
         private const val TOP_FAILURES = 5
         private val CSV_COLUMNS = listOf(
             "key", "kind", "workflowType", "namespace", "workstream", "origin", "watchId", "itemId", "source", "category", "critical", "jiraKey",

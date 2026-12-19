@@ -475,6 +475,26 @@ paths:
       responses:
         '200': { description: Recorded. }
         '404': { description: No coday-durable incident carries this ticket. }
+  /api/durable/agent/activity-digest:
+    post:
+      operationId: send_activity_digest
+      summary: Send the weekly activity digest of the last complete week to the configured Slack channel, at most once per week.
+      description: >-
+        Meant for a weekly ScheduledPrompt on the LOOP agent Durablay (no LLM). Idempotent: a second call for the same week sends
+        nothing (alreadySent). While no digest channel is configured (DURABLE_ACTIVITY_DIGEST_CHANNEL) nothing is sent and the
+        answer says so (sent = false); it is not an error. The digest is computed in code from the run records.
+      responses:
+        '200':
+          description: What was done.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  week: { type: string, description: 'ISO week, e.g. 2026-W51.' }
+                  sent: { type: boolean }
+                  alreadySent: { type: boolean }
+                  message: { type: string }
 components:
   parameters:
     WatchId:

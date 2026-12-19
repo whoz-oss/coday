@@ -2,6 +2,8 @@
 # (its AgentConfig id goes in DURABLE_AGENTOS_AGENT_CONFIG_ID).
 # LOOP mode: no LLM turn. The ScheduledPrompt message is a JSON payload {"search":{"tool":"CODAY_DURABLE__run_log_sweep","params":{"watchId":"..."}}};
 # when the message carries none, this loopConfig is the default. One agent serves every watch.
+# Weekly activity digest: one more ScheduledPrompt on this agent, every Monday, message
+# {"search":{"tool":"CODAY_DURABLE__send_activity_digest","params":{}}} (sends nothing while no digest channel is configured).
 name: Durablay
 description: Triggers coday-durable sweeps without an LLM turn (LOOP mode)
 executionMode: LOOP
@@ -12,6 +14,7 @@ loopConfig:
 integrations:
   CODAY_DURABLE:
     - run_log_sweep
+    - send_activity_digest
   CASE_FILE_EXCHANGE: []
   NAMESPACE_FILE_EXCHANGE: []
   QUERY_USER: []

@@ -3,6 +3,8 @@ import { BlueprintDirective, SectionHeaderComponent, SpinnerComponent, TableDire
 import { forkJoin } from 'rxjs'
 import {
   ActivityPeriod,
+  Bottlenecks,
+  Finding,
   NO_FIGURE,
   OUTCOME_LABELS,
   RunOutcome,
@@ -59,6 +61,42 @@ const RUNS_SHOWN = 100
 
     @if (error()) {
       <div class="alert" role="alert">{{ error() }}</div>
+    }
+
+    @if (bottlenecks(); as b) {
+      <section class="card-blueprint stack" dsBlueprint aria-labelledby="bottlenecks-title">
+        <div class="row">
+          <h2 id="bottlenecks-title">Bottlenecks</h2>
+          <span class="muted"
+            >last four weeks, against the four before · fixed rules, same figures give the same findings</span
+          >
+        </div>
+        @if (b.findings.length) {
+          <ol class="findings">
+            @for (f of b.findings; track f.kind) {
+              <li>
+                <span class="material-icons ico lg" aria-hidden="true">{{ findingIcon(f) }}</span>
+                <div>
+                  <b>{{ f.title }}</b>
+                  <div class="muted">{{ f.detail }}</div>
+                </div>
+              </li>
+            }
+          </ol>
+        } @else {
+          <p class="muted">Nothing stands out over the last four weeks.</p>
+        }
+        @if (b.notEnoughData.length) {
+          <details>
+            <summary class="muted">Not enough data for {{ b.notEnoughData.length }} rule(s)</summary>
+            <ul class="muted small">
+              @for (n of b.notEnoughData; track $index) {
+                <li>{{ n }}</li>
+              }
+            </ul>
+          </details>
+        }
+      </section>
     }
 
     @if (period(); as p) {
@@ -131,6 +169,9 @@ const RUNS_SHOWN = 100
                     <span>{{ s.label }}</span>
                     <span class="muted figures">
                       {{ duration(s.medianMs) }} · p90 {{ duration(s.p90Ms) }} · {{ s.count }} run(s)
+                      @if (s.wip !== null && s.wip !== undefined) {
+                        · <b [title]="'In this stage right now'">{{ s.wip }} now</b>
+                      }
                     </span>
                   </div>
                   <div class="track" aria-hidden="true">
@@ -346,6 +387,25 @@ const RUNS_SHOWN = 100
     .card-blueprint.stack {
       align-content: start;
     }
+    .findings {
+      display: grid;
+      gap: 12px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .findings li {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+    .findings .material-icons {
+      color: var(--color-accent-700, #416180);
+    }
+    .small {
+      margin: 8px 0 0;
+      font-size: 12px;
+    }
     .grid.two {
       grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
     }
@@ -472,6 +532,7 @@ export class ActivityComponent {
   protected readonly period = signal<ActivityPeriod | null>(null)
   protected readonly runs = signal<RunRecord[] | null>(null)
   protected readonly weeks = signal<WeekPoint[] | null>(null)
+  protected readonly bottlenecks = signal<Bottlenecks | null>(null)
   protected readonly hovered = signal<WeekPoint | null>(null)
   protected readonly digest = signal<string | null>(null)
   protected readonly error = signal<string | null>(null)
@@ -484,6 +545,10 @@ export class ActivityComponent {
 
   constructor() {
     this.load()
+    this.api.activityBottlenecks().subscribe({
+      next: (b) => this.bottlenecks.set(b),
+      error: () => this.bottlenecks.set(null),
+    })
     this.api.activityWeekly(WEEKS).subscribe({
       next: (list) => this.weeks.set(list),
       error: (e) => this.error.set(errorMessage(e)),
@@ -516,6 +581,10 @@ export class ActivityComponent {
       next: (text) => this.digest.set(text),
       error: (e) => this.digest.set(`Could not read the digest: ${errorMessage(e)}`),
     })
+  }
+
+  protected findingIcon(f: Finding): string {
+    return f.kind === 'SLOWER_STAGE' ? 'trending_up' : f.kind === 'COSTLY_FAILURE' ? 'replay' : 'hourglass_top'
   }
 
   protected knownStages(p: ActivityPeriod): StageStat[] {

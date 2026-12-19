@@ -3,6 +3,7 @@ package io.whozoss.durable.web
 import io.whozoss.durable.domain.RunRecord
 import io.whozoss.durable.pipeline.ActivityPeriod
 import io.whozoss.durable.pipeline.ActivityService
+import io.whozoss.durable.pipeline.Bottlenecks
 import io.whozoss.durable.pipeline.WeekPoint
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
@@ -43,6 +44,10 @@ class ActivityController(private val activity: ActivityService) {
     @GetMapping("/weekly")
     fun weekly(@RequestParam(required = false) weeks: Int?): List<WeekPoint> =
         activity.weekly((weeks ?: 12).coerceIn(1, 52))
+
+    /** The bottleneck view: at most three findings over the last four weeks, by fixed rules (docs/activity-metrics-design.md § 7). */
+    @GetMapping("/bottlenecks")
+    fun bottlenecks(): Bottlenecks = activity.bottlenecks()
 
     @GetMapping("/runs.csv", produces = ["text/csv"])
     fun csv(@RequestParam(required = false) from: String?, @RequestParam(required = false) to: String?): ResponseEntity<String> {

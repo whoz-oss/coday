@@ -19,7 +19,7 @@ class SteeringContractTest {
         "sequence_item", "attach_run", "reset_item_workflow", "resolve_item", "reopen_item",
         "dispatch_case", "get_dispatched_case",
     )
-    private val sweepOperations = setOf("run_log_sweep", "record_pull_request")
+    private val sweepOperations = setOf("run_log_sweep", "record_pull_request", "send_activity_digest")
 
     private val yaml = YAMLMapper()
 
@@ -92,7 +92,7 @@ class SteeringContractTest {
     }
 
     @Test
-    fun `the existing scheduled integration binds the two sweep tools only, with no personal token binding`() {
+    fun `the existing scheduled integration binds the sweep tools only, with no personal token binding`() {
         val integration = yaml.readTree(repoFile("agentos-config/integrations/CODAY_DURABLE.yaml"))
         val included = integration.path("parameters").path("includeOperations").map { it.asText() }.toSet()
         assertEquals(sweepOperations, included)
@@ -135,13 +135,13 @@ class SteeringContractTest {
     }
 
     @Test
-    fun `the scheduled agent is a LOOP agent with no LLM, calling run_log_sweep only, and no steering tool`() {
+    fun `the scheduled agent is a LOOP agent with no LLM, calling run_log_sweep (and the weekly digest) only, and no steering tool`() {
         val durablay = yaml.readTree(repoFile("agentos-config/agents/Durablay.yaml"))
         assertEquals("LOOP", durablay.path("executionMode").asText())
         assertEquals("CODAY_DURABLE__run_log_sweep", durablay.path("loopConfig").path("search").path("tool").asText())
         assertTrue(durablay.path("loopConfig").path("act").isMissingNode, "no act: nothing is fanned out, so no CASE integration is needed")
         val tools = durablay.path("integrations").path("CODAY_DURABLE").map { it.asText() }.toSet()
-        assertEquals(setOf("run_log_sweep"), tools)
+        assertEquals(setOf("run_log_sweep", "send_activity_digest"), tools)
         assertTrue(tools.none { it in steeringOperations })
         assertTrue(durablay.path("integrations").path("CODAY_DURABLE_STEERING").isMissingNode)
         // The built-in grants of an agent that stays silent are opted out of: a LOOP agent uses none.

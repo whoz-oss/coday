@@ -1,8 +1,8 @@
 # coday-durable : suivi de l'activité et goulots d'étranglement
 
-Statut : **lots 1, 2 et 3 codés** (fiches de run, suivi des PR dans GitHub, routes `/api/durable/activity/*`, récapitulatif prêt mais
-non envoyé tant qu'aucun canal n'est configuré, page « Activity » du cockpit, accès en lecture seule). Lot 4 (vue goulots) à faire.
-Décisions en § 11.
+Statut : **lots 1 à 4 codés** (fiches de run, suivi des PR dans GitHub, routes `/api/durable/activity/*`, page « Activity » du
+cockpit, accès en lecture seule, vue goulots, encours, envoi hebdomadaire). Le récapitulatif n'est envoyé qu'une fois un canal
+Slack configuré. Décisions en § 11.
 
 ## 1. Objectif
 
@@ -167,6 +167,27 @@ En tête de page, calculée en code, **3 constats au plus**, chacun avec son chi
 
 Règles fixes, pas de modèle : le même chiffre donne toujours le même constat. Un constat n'est affiché que s'il porte
 sur assez d'items (ex. au moins 5 sur la période) ; sinon « pas assez de données ».
+
+**Ce qui est codé (lot 4)** — `ActivityService.bottlenecks`, route `GET /api/durable/activity/bottlenecks` :
+
+- fenêtre : les 28 derniers jours, comparés aux 28 d'avant ;
+- **étape qui ralentit** : parmi les étapes avec au moins 5 runs dans les deux fenêtres, celle dont le 90ᵉ centile a le
+  plus augmenté, si la hausse dépasse 25 % et 10 min. L'**encours** n'entre pas dans cette règle : durable ne garde pas
+  d'historique de l'encours, seulement sa valeur actuelle ;
+- **échec coûteux** : la cause revenue au moins 2 fois (regroupement `sameCause`) qui a coûté le plus, puis la plus fréquente ;
+- **attente humaine** : parmi les étapes qui attendent des personnes (ticket → run, attente pendant le run, PR → première
+  relecture, relecture → merge) avec au moins 5 runs, celle qui cumule le plus de temps, en part du temps mesuré sur
+  toutes les étapes (pas du délai de bout en bout, rarement connu : il faut un run lancé par durable et mergé).
+
+**Encours** (`StageStat.wip`, valeur actuelle) : tickets des watches FIX qui attendent leur run, PR des runs des 90
+derniers jours encore ouvertes sans relecture / relues. Les autres étapes n'ont pas d'encours (null, pas zéro).
+
+**Envoi hebdomadaire** : opération `send_activity_digest` (`POST /api/durable/agent/activity-digest`) appelée par un
+ScheduledPrompt hebdomadaire sur l'agent LOOP Durablay (message
+`{"search":{"tool":"CODAY_DURABLE__send_activity_digest","params":{}}}`), sans LLM. Elle envoie le récapitulatif de la
+dernière semaine complète, une seule fois par semaine (marque en base), et répond `sent = false` avec la raison tant
+qu'aucun canal n'est configuré : le planning peut être posé avant Slack. Le récapitulatif reprend le premier constat
+« étape » de la vue goulots.
 
 ## 8. Où on le lit
 

@@ -1,6 +1,8 @@
 package io.whozoss.durable.web
 
 import io.whozoss.durable.domain.SweepTrigger
+import io.whozoss.durable.pipeline.ActivityService
+import io.whozoss.durable.pipeline.DigestSend
 import io.whozoss.durable.pipeline.SweepService
 import org.springframework.core.io.ClassPathResource
 import org.springframework.http.MediaType
@@ -16,13 +18,18 @@ data class PullRequestReport(val ticket: String, val url: String, val number: In
 
 /**
  * The sweep-facing API, exposed to AgentOS as an HTTP_API integration (CODAY_DURABLE) whose contract is
- * `openapi/durable-agent-http-api.yaml`, served at [ApiTokenFilter.OPENAPI_PATH]. Two operations remain:
- * `run_log_sweep` (triggered by the LOOP agent Durablay, no LLM, one call per scheduled run) and `record_pull_request`
- * (called by Factory once the PR of a ticket is open). The sweep performs and closes everything itself.
+ * `openapi/durable-agent-http-api.yaml`, served at [ApiTokenFilter.OPENAPI_PATH]. Three operations:
+ * `run_log_sweep` (triggered by the LOOP agent Durablay, no LLM, one call per scheduled run), `record_pull_request`
+ * (called by Factory once the PR of a ticket is open) and `send_activity_digest` (a weekly ScheduledPrompt on Durablay).
+ * The sweep performs and closes everything itself.
  */
 @RestController
 @RequestMapping("/api/durable/agent")
-class AgentController(private val sweepService: SweepService) {
+class AgentController(private val sweepService: SweepService, private val activity: ActivityService) {
+    /** The weekly activity digest, at most once per week; answers sent = false with the reason while no Slack channel is configured. */
+    @PostMapping("/activity-digest")
+    fun activityDigest(): DigestSend = activity.sendWeeklyDigest()
+
     @PostMapping("/sweeps")
     fun runSweep(@RequestBody request: RunSweepRequest): AgentSweepRun =
         AgentSweepRun.of(sweepService.run(request.watchId, SweepTrigger.AGENT))

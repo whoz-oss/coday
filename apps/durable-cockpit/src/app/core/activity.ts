@@ -18,6 +18,24 @@ export interface StageStat {
   medianMs: number | null
   p90Ms: number | null
   count: number
+  /** Items in this stage right now; null where the service cannot count them. */
+  wip?: number | null
+}
+
+/** One finding of the bottleneck view, computed by a fixed rule on the service. */
+export interface Finding {
+  kind: 'SLOWER_STAGE' | 'COSTLY_FAILURE' | 'HUMAN_WAIT'
+  title: string
+  detail: string
+  runs: number
+  stage: string | null
+}
+
+export interface Bottlenecks {
+  from: string
+  to: string
+  findings: Finding[]
+  notEnoughData: string[]
 }
 
 export interface ActivityPeriod {

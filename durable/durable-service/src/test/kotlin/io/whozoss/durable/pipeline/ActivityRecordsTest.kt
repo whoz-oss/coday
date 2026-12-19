@@ -17,6 +17,7 @@ import io.whozoss.durable.factory.FactoryFragment
 import io.whozoss.durable.factory.FactoryRun
 import io.whozoss.durable.factory.FactoryRunCost
 import io.whozoss.durable.support.FakeFactorySupervision
+import io.whozoss.durable.support.InMemoryCheckpointRepository
 import io.whozoss.durable.support.InMemoryIncidentRepository
 import io.whozoss.durable.support.InMemoryRunRecordRepository
 import io.whozoss.durable.support.InMemoryWatchRepository
@@ -42,6 +43,7 @@ class ActivityRecordsTest {
     private val watches = InMemoryWatchRepository()
     private val incidents = InMemoryIncidentRepository()
     private val notifier = RecordingNotifier()
+    private val checkpoints = InMemoryCheckpointRepository()
     private val watch = Watch(
         id = "w1", name = "Bugs", namespaceId = "ns", owner = "alice", createdAt = now, updatedAt = now,
         actions = WatchActions(mode = WatchMode.FIX),
@@ -51,7 +53,7 @@ class ActivityRecordsTest {
         RunRecorder(DurableProperties(activity = DurableProperties.Activity(enabled = enabled, maxRecordsPerSweep = max)), records, factory, clock)
 
     private fun activity(channel: String = "") =
-        ActivityService(DurableProperties(activity = DurableProperties.Activity(digestChannel = channel)), records, watches, incidents, notifier, clock)
+        ActivityService(DurableProperties(activity = DurableProperties.Activity(digestChannel = channel)), records, watches, incidents, notifier, clock, checkpoints)
 
     private fun attempt(id: String, number: Int = 1, active: Long? = 600_000, waiting: Long? = 0, failure: String? = null) = FactoryAttempt(
         attemptId = id, stepId = "fix", attemptNumber = number, status = if (failure == null) "succeeded" else "failed", failureCode = failure,
@@ -360,5 +362,73 @@ class ActivityRecordsTest {
         assertEquals(1, weeks[1].failed)
         assertEquals(20L, ActivityService.percentile(listOf(1, 2, 3, 4, 20), 90))
         assertEquals(1L, ActivityService.percentile(listOf(1), 90))
+    }
+
+    private fun staged(key: String, ended: Instant, ticketToRunHours: Long, outcome: RunOutcome = RunOutcome.PULL_REQUEST, cost: Double? = 1.0, cause: String? = null) =
+        RunRecord(
+            key = key, outcome = outcome, ticketedAt = ended.minus(Duration.ofHours(ticketToRunHours + 1)), runStartedAt = ended.minus(Duration.ofHours(1)),
+            runEndedAt = ended, agentActiveMs = 600_000, humanWaitMs = 60_000, costUsd = cost, failureCause = cause, recordedAt = ended,
+        )
+
+    @Test
+    fun `the bottleneck view gives at most three findings by fixed rules, and says when a rule has too few runs`() {
+        val empty = activity().bottlenecks(now)
+        assertTrue(empty.findings.isEmpty())
+        assertEquals(3, empty.notEnoughData.size, "nothing to say is said, never a made-up finding")
+
+        (1..5).forEach { records.insert(staged("before-$it", now.minus(Duration.ofDays(40)), ticketToRunHours = 1)) }
+        listOf(1L, 1L, 1L, 1L, 10L).forEachIndexed { i, h -> records.insert(staged("now-$i", now.minus(Duration.ofDays(3)), ticketToRunHours = h)) }
+        records.insert(staged("f1", now.minus(Duration.ofDays(2)), 1, RunOutcome.FAILED, 3.0, "Gradle test failed at line 42"))
+        records.insert(staged("f2", now.minus(Duration.ofDays(2)), 1, RunOutcome.FAILED, 3.0, "Gradle test failed at line 57"))
+        records.insert(staged("f3", now.minus(Duration.ofDays(2)), 1, RunOutcome.FAILED, 9.0, "Step timed out"))
+
+        val view = activity().bottlenecks(now)
+        assertEquals(listOf("SLOWER_STAGE", "COSTLY_FAILURE", "HUMAN_WAIT"), view.findings.map { it.kind })
+        val slower = view.findings[0]
+        assertEquals("ticket-to-run", slower.stage)
+        assertContains(slower.detail, "10 h 0 min over the last four weeks, 1 h 0 min the four weeks before")
+        assertTrue("Gradle test failed at line 42" in view.findings[1].title, "recurring (2 runs) beats a single costlier failure")
+        assertEquals("ticket-to-run", view.findings[2].stage)
+        assertTrue(view.notEnoughData.isEmpty())
+        assertEquals(view.findings.map { it.kind }, activity().bottlenecks(now).findings.map { it.kind }, "same records, same findings")
+
+        assertContains(activity().digest(now.minus(Duration.ofDays(2))), "Bottleneck (4 weeks): Ticket → run started is getting slower")
+    }
+
+    @Test
+    fun `work in progress is counted only where durable knows it`() {
+        incidents.save(
+            WorkItem(
+                id = "waiting", watchId = "w1", fingerprint = "jira:CS-9", sourceKind = SourceKind.JIRA, title = "[CS-9] Waiting", jiraKey = "CS-9",
+                status = IncidentStatus.TICKETED, firstSeen = now, lastSeen = now, createdAt = now, updatedAt = now,
+            ),
+        )
+        records.insert(record("pr", RunOutcome.PULL_REQUEST, 1.0).copy(pullRequestUrl = "https://github.com/acme/app/pull/9", prOpenedAt = now))
+        records.insert(
+            record("reviewed", RunOutcome.PULL_REQUEST, 1.0)
+                .copy(pullRequestUrl = "https://github.com/acme/app/pull/10", prOpenedAt = now, firstReviewAt = now),
+        )
+        val stages = activity().period(now.minus(Duration.ofDays(1)), now.plus(Duration.ofDays(1))).stages.associateBy { it.stage }
+        assertEquals(1, stages.getValue("ticket-to-run").wip)
+        assertEquals(1, stages.getValue("pr-to-first-review").wip)
+        assertEquals(1, stages.getValue("review-to-merge").wip)
+        assertNull(stages.getValue("run-human-wait").wip, "not counted: a missing figure, not zero")
+    }
+
+    @Test
+    fun `the weekly send does nothing without a channel, then sends the last complete week once`() {
+        val none = activity().sendWeeklyDigest()
+        assertFalse(none.sent)
+        assertFalse(none.alreadySent)
+        assertEquals("2026-W50", none.week)
+        assertTrue(notifier.messages.isEmpty())
+
+        val first = activity(channel = "#eng-metrics").sendWeeklyDigest()
+        assertTrue(first.sent)
+        val again = activity(channel = "#eng-metrics").sendWeeklyDigest()
+        assertFalse(again.sent)
+        assertTrue(again.alreadySent)
+        assertEquals(1, notifier.messages.size)
+        assertContains(notifier.messages.single().second, "week 50")
     }
 }

@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
 import { Observable, Subject, catchError, map, of, tap, throwError } from 'rxjs'
-import { ActivityPeriod, Me, RunRecord, WeekPoint } from './activity'
+import { ActivityPeriod, Bottlenecks, Me, RunRecord, WeekPoint } from './activity'
 import {
   FALLBACK_SOURCE_KINDS,
   detectKind,
@@ -308,6 +308,11 @@ export class DurableApiService {
   /** The last [weeks] ISO weeks, oldest first. */
   activityWeekly(weeks: number): Observable<WeekPoint[]> {
     return this.http.get<WeekPoint[]>(`${BASE}/activity/weekly`, { params: { weeks } })
+  }
+
+  /** At most three findings over the last four weeks, by fixed rules. */
+  activityBottlenecks(): Observable<Bottlenecks> {
+    return this.http.get<Bottlenecks>(`${BASE}/activity/bottlenecks`)
   }
 
   activityRuns(from: string, to: string): Observable<RunRecord[]> {
