@@ -242,6 +242,8 @@ class AgentSimpleReplaySpec :
             val request = run.filterIsInstance<ToolRequestEvent>().single()
             (run.indexOf(messages[0]) < run.indexOf(request)) shouldBe true
             (run.indexOf(request) < run.indexOf(messages[1])) shouldBe true
+            // The history is read back ordered by timestamp: the text must not be dated after the call it precedes.
+            (messages[0].timestamp < request.timestamp) shouldBe true
         }
 
         "a model response that wrote nothing before its calls stores no message for them" {

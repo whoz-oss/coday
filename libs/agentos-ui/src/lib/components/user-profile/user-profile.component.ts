@@ -16,7 +16,7 @@ import {
   THEME_VARIANT_DEFINITIONS,
   ThemeMode,
 } from '../../services/theme.service'
-import { EnterKeyBehavior, USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
+import { AnswerLayout, EnterKeyBehavior, USER_PREFERENCES_PORT } from '../../services/user-preferences.service'
 import { UserStateService } from '../../services/user-state.service'
 import { NotificationPreferencesComponent } from '../notification-preferences/notification-preferences.component'
 
@@ -129,6 +129,13 @@ export class UserProfileComponent implements OnInit {
   protected readonly showTechnicalOptions: ReadonlyArray<{ value: boolean; label: string }> = [
     { value: true, label: 'Shown' },
     { value: false, label: 'Hidden' },
+  ]
+
+  /** How an agent's answer is laid out in the case chat, reflected in the Case chat section. */
+  protected readonly answerLayout = this.preferencesPort.answerLayout
+  protected readonly answerLayoutOptions: ReadonlyArray<{ value: AnswerLayout; label: string }> = [
+    { value: 'grouped', label: 'One block' },
+    { value: 'perResponse', label: 'Step by step' },
   ]
 
   /**
@@ -282,6 +289,10 @@ export class UserProfileComponent implements OnInit {
 
   protected setShowTechnical(value: boolean): void {
     this.preferencesPort.setShowTechnical(value)
+  }
+
+  protected setAnswerLayout(value: AnswerLayout): void {
+    this.preferencesPort.setAnswerLayout(value)
   }
 
   protected setAllNamespacesInSidebar(value: boolean): void {

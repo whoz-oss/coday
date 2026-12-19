@@ -157,6 +157,7 @@ describe('CaseChatComponent — cost pause in the composer (rendered)', () => {
             shouldSend: jest.fn().mockReturnValue(false),
             composerHint: () => 'hint',
             showTechnical: signal(false),
+            answerLayout: signal('grouped'),
             showUsage,
             setShowUsage: jest.fn(),
             enterKeyBehavior: signal('send'),

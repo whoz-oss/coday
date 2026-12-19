@@ -462,6 +462,11 @@ class AgentSimple(
      * texts of its responses one after the other, so the text of the call that no message holds yet is the streamed
      * text without that prefix (see [StreamOutcome.content]). Live consumers drop their streaming buffer when the
      * message arrives.
+     *
+     * The message is dated one millisecond before the request it precedes: the request was stamped when the tool
+     * callback built it, earlier than this message is created, and the history is read back ordered by timestamp, so
+     * without this a reload would put the request first (and the replay would no longer see the message as the text of
+     * that response, see [isRoundAnnouncement]). A millisecond, not less, in case the store keeps no finer.
      */
     private suspend fun FlowCollector<CaseEvent>.emitToolEvent(
         toolEvent: CaseEvent,
@@ -475,7 +480,7 @@ class AgentSimple(
             roundText
                 .stripConversationTags()
                 .takeIf { it.isNotEmpty() }
-                ?.let { agentMessage(namespaceId, caseId, it) }
+                ?.let { agentMessage(namespaceId, caseId, it).copy(timestamp = toolEvent.timestamp.minusMillis(1)) }
                 ?.let { roundMessage ->
                     emit(roundMessage)
                     durableEvents.add(roundMessage)

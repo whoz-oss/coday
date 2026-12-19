@@ -61,6 +61,16 @@ export type TimelineItem =
        */
       pending: boolean
       /**
+       * True while the agent run this message belongs to is not over (no `AgentFinishedEvent` after it yet). Only an
+       * agent answer is ever marked: the layout where the answer is one block hides those, the streaming block shows them.
+       */
+      runOpen?: boolean
+      /**
+       * True for the answer the grouped layout made of several: it stands for messages that cannot be deleted one by
+       * one from here, so it offers no delete.
+       */
+      folded?: boolean
+      /**
        * What the agent turn this message closes cost, when the turn reported any usage.
        *
        * Set on the last agent message before the turn's `AgentFinishedEvent`, which is where the

@@ -43,6 +43,36 @@ describe('AgentosUserPreferencesService', () => {
     expect(service.composerHint()).toContain('Ctrl/Cmd+Enter to send')
   })
 
+  describe('answerLayout', () => {
+    const ANSWER_LAYOUT_KEY = 'agentos.case-chat.answerLayout'
+
+    it('is grouped when nothing is stored', () => {
+      expect(new AgentosUserPreferencesService().answerLayout()).toBe('grouped')
+    })
+
+    it('reads the stored layout on init', () => {
+      localStorage.setItem(ANSWER_LAYOUT_KEY, 'perResponse')
+      expect(new AgentosUserPreferencesService().answerLayout()).toBe('perResponse')
+    })
+
+    it('falls back to grouped for an unknown stored value', () => {
+      localStorage.setItem(ANSWER_LAYOUT_KEY, 'nope')
+      expect(new AgentosUserPreferencesService().answerLayout()).toBe('grouped')
+    })
+
+    it('reflects and persists the chosen layout', () => {
+      const service = new AgentosUserPreferencesService()
+
+      service.setAnswerLayout('perResponse')
+      expect(service.answerLayout()).toBe('perResponse')
+      expect(localStorage.getItem(ANSWER_LAYOUT_KEY)).toBe('perResponse')
+
+      service.setAnswerLayout('grouped')
+      expect(service.answerLayout()).toBe('grouped')
+      expect(new AgentosUserPreferencesService().answerLayout()).toBe('grouped')
+    })
+  })
+
   describe('showTechnical', () => {
     const SHOW_TECHNICAL_KEY = 'agentos.case-chat.showTechnical'
 

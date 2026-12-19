@@ -5,6 +5,10 @@ import { MOBILE_SHELL_QUERY } from '../layout/layout-breakpoints'
 export const ENTER_KEY_BEHAVIORS = ['send', 'newline'] as const
 export type EnterKeyBehavior = (typeof ENTER_KEY_BEHAVIORS)[number]
 
+/** Supported layouts of an agent's answer in the case chat — single source for the type and runtime validation. */
+export const ANSWER_LAYOUTS = ['grouped', 'perResponse'] as const
+export type AnswerLayout = (typeof ANSWER_LAYOUTS)[number]
+
 /**
  * Abstraction over user input preferences. agentos-ui components consume this port — never a
  * concrete host service — so the lib keeps no dependency on app-level services from apps/client
@@ -35,6 +39,13 @@ export interface UserPreferencesPort {
   readonly showTechnical: Signal<boolean>
   setShowTechnical(value: boolean): void
   /**
+   * How the answer of an agent is laid out when it writes text between its tool calls:
+   * - `grouped`: one block for the whole answer, after its tool calls (default).
+   * - `perResponse`: one block per response of the model, where it was written, chained under a single header.
+   */
+  readonly answerLayout: Signal<AnswerLayout>
+  setAnswerLayout(value: AnswerLayout): void
+  /**
    * Whether the usage strip of the case chat is shown. Until the user chooses: hidden on narrow screens
    * (MOBILE_SHELL_QUERY), shown on desktop. A stored choice wins.
    */
@@ -53,8 +64,10 @@ const STORAGE_KEY = 'agentos.enter-key-behavior'
 /** Historical key of the technical logs toggle, kept so existing explicit choices survive. */
 const SHOW_TECHNICAL_STORAGE_KEY = 'agentos.case-chat.showTechnical'
 const SHOW_USAGE_STORAGE_KEY = 'agentos.case-chat.showUsage'
+const ANSWER_LAYOUT_STORAGE_KEY = 'agentos.case-chat.answerLayout'
 const ALL_NAMESPACES_STORAGE_KEY = 'agentos.sidebar.allNamespaces'
 const DEFAULT_BEHAVIOR: EnterKeyBehavior = 'send'
+const DEFAULT_ANSWER_LAYOUT: AnswerLayout = 'grouped'
 
 /**
  * AgentosUserPreferencesService — the lib's self-contained default implementation of
@@ -67,6 +80,9 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
 
   private readonly _showTechnical = signal<boolean>(this.readStoredShowTechnical())
   readonly showTechnical: Signal<boolean> = this._showTechnical.asReadonly()
+
+  private readonly _answerLayout = signal<AnswerLayout>(this.readStoredAnswerLayout())
+  readonly answerLayout: Signal<AnswerLayout> = this._answerLayout.asReadonly()
 
   /** The user's explicit choice for the usage strip; null until they make one. */
   private readonly _storedShowUsage = signal<boolean | null>(this.readStoredShowUsage())
@@ -107,6 +123,15 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
     this._showTechnical.set(value)
     try {
       localStorage.setItem(SHOW_TECHNICAL_STORAGE_KEY, String(value))
+    } catch {
+      // localStorage may be unavailable (e.g. private mode); the setting still applies for the session.
+    }
+  }
+
+  setAnswerLayout(value: AnswerLayout): void {
+    this._answerLayout.set(value)
+    try {
+      localStorage.setItem(ANSWER_LAYOUT_STORAGE_KEY, value)
     } catch {
       // localStorage may be unavailable (e.g. private mode); the setting still applies for the session.
     }
@@ -157,6 +182,19 @@ export class AgentosUserPreferencesService implements UserPreferencesPort {
     } catch {
       // localStorage may be unavailable; fall back to the default (shown).
       return true
+    }
+  }
+
+  /** Only a stored known layout is a choice; anything else (absent, unknown, unreadable) leaves the default. */
+  private readStoredAnswerLayout(): AnswerLayout {
+    try {
+      const stored = localStorage.getItem(ANSWER_LAYOUT_STORAGE_KEY)
+      return stored && (ANSWER_LAYOUTS as readonly string[]).includes(stored)
+        ? (stored as AnswerLayout)
+        : DEFAULT_ANSWER_LAYOUT
+    } catch {
+      // localStorage may be unavailable; fall back to the default.
+      return DEFAULT_ANSWER_LAYOUT
     }
   }
 
