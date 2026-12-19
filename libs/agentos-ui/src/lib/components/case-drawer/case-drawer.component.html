@@ -24,6 +24,8 @@
         [class.case-drawer-compact__badge--pending]="item.status === Status.PENDING"
         [class.case-drawer-compact__badge--killed]="item.status === Status.KILLED"
         [class.case-drawer-compact__badge--unread]="item.unread"
+        [class.case-drawer-compact__badge--live]="item.heat === 'live'"
+        [class.case-drawer-compact__badge--recent]="item.heat === 'recent'"
         [attr.aria-label]="item.name + ' — ' + item.status"
         (click)="onItemSelected(item.id)"
         (mouseenter)="onCompactBadgeEnter($event, item)"
@@ -195,7 +197,8 @@
         @if (hiddenCount() > 0) {
           <button type="button" class="case-drawer-list__more-btn" (click)="showMoreRequested.emit()">
             @if (displayItems().length === 0) {
-              {{ hiddenCount() }} older {{ hiddenCount() === 1 ? 'case' : 'cases' }} · last activity {{ lastActivity() }}
+              {{ hiddenCount() }} older {{ hiddenCount() === 1 ? 'case' : 'cases' }} · last activity
+              {{ lastActivity() }}
             } @else {
               Show {{ nextBatchSize() }} older {{ nextBatchSize() === 1 ? 'case' : 'cases' }}
             }
@@ -217,6 +220,8 @@
       class="case-tree-node__row"
       [attr.title]="node.summary || null"
       [class.case-tree-node__row--active]="node.id === activeCaseId()"
+      [class.case-tree-node__row--live]="heat(node) === 'live'"
+      [class.case-tree-node__row--recent]="heat(node) === 'recent'"
       [class.case-tree-node__row--editing]="editingCaseId() === node.id"
       [class.case-tree-node__row--confirming]="isConfirming(node.id)"
     >
@@ -276,9 +281,12 @@
         </div>
       } @else {
         <button type="button" class="case-tree-node__select" (click)="onItemSelected(node.id)">
-          <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">{{
-            node.name
-          }}</span>
+          <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">
+            @if (isUnread(node)) {
+              <span class="case-tree-node__unread-dot" aria-hidden="true"></span>
+            }
+            {{ node.name }}</span
+          >
           @if (lead.glyph) {
             <span class="sr-only">({{ lead.status.toLowerCase() }})</span>
           }

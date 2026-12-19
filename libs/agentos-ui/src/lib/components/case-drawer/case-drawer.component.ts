@@ -46,7 +46,21 @@ export interface CaseTreeItem extends CaseListItem {
   unread?: boolean
   /** A case below this one, at any depth, is unread: shown on the row while its branch is collapsed. */
   hasUnreadDescendant?: boolean
+  /** When the case last changed (epoch ms, from `modified`, else `created`): what "just ran" is measured from. */
+  lastActivityMs?: number
 }
+
+/**
+ * How hot a case is: `live` while it runs (or waits to), or while a case below it does; `recent` for a window after its
+ * last activity, so that a case that has just finished stays easy to find. Null for the others.
+ */
+export type CaseHeat = 'live' | 'recent'
+
+/** How long a case stays `recent` after its last activity. */
+export const HOT_WINDOW_MS = 5 * 60 * 1000
+
+/** How often the drawer reads the clock again, so that a `recent` row cools down without any other event. */
+const HEAT_TICK_MS = 30 * 1000
 
 const NO_UNREAD: ReadonlySet<string> = new Set<string>()
 
@@ -184,6 +198,8 @@ export class CaseDrawerComponent {
       initials: getInitials(item.name),
       /** Status shown by the compact rail glyph: RUNNING for an active family, see [compactGlyphStatus]. */
       glyphStatus: compactGlyphStatus(item),
+      /** How hot the case is, for the ring of its badge in the compact rail. */
+      heat: caseHeat(item, this.nowMs()),
       /** True if this item is the first of its group in the compact rail. */
       isFirstInCompactGroup: i === 0 || item.groupKey !== arr[i - 1]?.groupKey,
     }))
@@ -326,7 +342,10 @@ export class CaseDrawerComponent {
   private selectedForId: string | null = null
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => clearTimeout(this.copyAnnouncementTimer))
+    const destroyRef = inject(DestroyRef)
+    destroyRef.onDestroy(() => clearTimeout(this.copyAnnouncementTimer))
+    const heatTick = setInterval(() => this.nowMs.set(Date.now()), HEAT_TICK_MS)
+    destroyRef.onDestroy(() => clearInterval(heatTick))
     afterRenderEffect((onCleanup) => {
       const id = this.editingCaseId()
       if (!id) return
@@ -360,6 +379,14 @@ export class CaseDrawerComponent {
 
   protected isExpanded(id: string): boolean {
     return this.expandOverrides().get(id) ?? this.autoExpandedIds().has(id)
+  }
+
+  /** The clock the heat of the rows is read against, moved on by a timer (see [HEAT_TICK_MS]). */
+  private readonly nowMs = signal(Date.now())
+
+  /** How hot a row is: see [caseHeat]. Reads the clock signal, so a row cools down by itself. */
+  protected heat(node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'lastActivityMs'>): CaseHeat | null {
+    return caseHeat(node, this.nowMs())
   }
 
   /** Whether a row's title is bold: the case is unread, or a case below it is while the branch is collapsed. */
@@ -636,6 +663,27 @@ export function showsActivity(node: Pick<CaseTreeItem, 'status' | 'hasRunningDes
   return node.status === CaseStatusEventStatusEnum.RUNNING || node.hasRunningDescendant
 }
 
+/**
+ * How hot a case is at [nowMs]: `live` when it is RUNNING or PENDING or a case below it runs, `recent` when it last
+ * changed less than [windowMs] ago, null otherwise. `modified` moves with every save of the case (a status change, but
+ * a rename too), so a case just renamed also reads as recent for the window: a cheap, stateless signal, kept over a
+ * persisted "finished at" that the API does not carry.
+ */
+export function caseHeat(
+  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'lastActivityMs'>,
+  nowMs: number,
+  windowMs: number = HOT_WINDOW_MS
+): CaseHeat | null {
+  if (
+    node.status === CaseStatusEventStatusEnum.RUNNING ||
+    node.status === CaseStatusEventStatusEnum.PENDING ||
+    node.hasRunningDescendant
+  ) {
+    return 'live'
+  }
+  return node.lastActivityMs !== undefined && nowMs - node.lastActivityMs <= windowMs ? 'recent' : null
+}
+
 export type CaseRowAction = 'subCase' | 'star' | 'rename' | 'move' | 'copyId' | 'stop' | 'delete'
 
 export interface CaseRowActions {
@@ -769,6 +817,12 @@ function getInitials(name: string): string {
   return (first + second).toUpperCase()
 }
 
+/** The epoch ms of an ISO timestamp, or undefined when it is absent or unreadable. */
+function toEpochMs(timestamp: string | undefined | null): number | undefined {
+  const ms = timestamp ? Date.parse(timestamp) : Number.NaN
+  return Number.isNaN(ms) ? undefined : ms
+}
+
 /**
  * Build a tree of CaseTreeItem from a flat Case list, sorted newest first at every level.
  * Uses `modified` (falling back to `created`) so the list reflects recent activity.
@@ -789,6 +843,7 @@ function buildTree(cases: Case[], unreadIds: ReadonlySet<string> = NO_UNREAD): C
     hasRunningDescendant: false,
     unread: unreadIds.has(c.id ?? ''),
     hasUnreadDescendant: false,
+    lastActivityMs: toEpochMs(c.modified ?? c.created),
   })
 
   const nodeMap = new Map<string, CaseTreeItem>()

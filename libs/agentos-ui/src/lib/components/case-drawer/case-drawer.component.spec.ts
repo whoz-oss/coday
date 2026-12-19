@@ -4,11 +4,13 @@ import { Case, CaseRoleEnum } from '@whoz-oss/agentos-api-client'
 import {
   CaseDrawerComponent,
   CaseRowAction,
+  caseHeat,
   caseMatchesQuery,
   caseRowActions,
   caseRowLead,
   CaseTreeItem,
   compactGlyphStatus,
+  HOT_WINDOW_MS,
   rowGlyphStatus,
   showsActivity,
 } from './case-drawer.component'
@@ -1889,7 +1891,14 @@ describe('CaseDrawerComponent', () => {
     // Monday 9 June 2025, noon.
     const NOW = new Date(2025, 5, 9, 12)
     const mk = (id: string, modified: Date, extra: Partial<Case> = {}): Case =>
-      ({ id, namespaceId: 'ns', title: id, status: 'IDLE', modified: modified.toISOString(), ...extra }) as unknown as Case
+      ({
+        id,
+        namespaceId: 'ns',
+        title: id,
+        status: 'IDLE',
+        modified: modified.toISOString(),
+        ...extra,
+      }) as unknown as Case
     const monday = (id: string): Case => mk(id, new Date(2025, 5, 9, 9))
     const sunday = (id: string): Case => mk(id, new Date(2025, 5, 8, 9))
     const stale = (id: string): Case => mk(id, new Date(2025, 4, 1, 9))
@@ -1928,6 +1937,148 @@ describe('CaseDrawerComponent', () => {
       render(ref)
 
       expect(labels(ref)).toEqual([])
+    })
+  })
+
+  describe('hot cases', () => {
+    const NOW = new Date(2025, 5, 9, 12).getTime()
+    const minutesAgo = (minutes: number): number => NOW - minutes * 60_000
+    const node = (overrides: Partial<CaseTreeItem> = {}) => ({
+      status: 'IDLE',
+      hasRunningDescendant: false,
+      lastActivityMs: minutesAgo(60),
+      ...overrides,
+    })
+
+    describe('caseHeat', () => {
+      it.each(['RUNNING', 'PENDING'])('is live while the case is %s', (status) => {
+        expect(caseHeat(node({ status }), NOW)).toBe('live')
+      })
+
+      it('is live while a case below it runs, even when it is idle itself', () => {
+        expect(caseHeat(node({ hasRunningDescendant: true }), NOW)).toBe('live')
+      })
+
+      it('is live over recent: a running case is not merely "just ran"', () => {
+        expect(caseHeat(node({ status: 'RUNNING', lastActivityMs: minutesAgo(1) }), NOW)).toBe('live')
+      })
+
+      it('is recent for an idle case whose last activity is inside the window', () => {
+        expect(caseHeat(node({ lastActivityMs: minutesAgo(2) }), NOW)).toBe('recent')
+      })
+
+      it('is still recent exactly at the end of the window, and cold right after', () => {
+        expect(caseHeat(node({ lastActivityMs: NOW - HOT_WINDOW_MS }), NOW)).toBe('recent')
+        expect(caseHeat(node({ lastActivityMs: NOW - HOT_WINDOW_MS - 1 }), NOW)).toBeNull()
+      })
+
+      it('is cold for an old case, and for a case with no readable date', () => {
+        expect(caseHeat(node(), NOW)).toBeNull()
+        expect(caseHeat(node({ lastActivityMs: undefined }), NOW)).toBeNull()
+      })
+
+      it('honours the window it is given', () => {
+        expect(caseHeat(node({ lastActivityMs: minutesAgo(20) }), NOW, 30 * 60_000)).toBe('recent')
+      })
+    })
+
+    describe('rendering', () => {
+      const mk = (id: string, minutes: number, extra: Partial<Case> = {}): Case =>
+        ({
+          id,
+          namespaceId: 'ns',
+          title: id,
+          status: 'IDLE',
+          modified: new Date(NOW - minutes * 60_000).toISOString(),
+          ...extra,
+        }) as unknown as Case
+
+      beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
+      afterEach(() => jest.useRealTimers())
+
+      const rowOf = (ref: ComponentRef<CaseDrawerComponent>, id: string) => rowByName(ref, id)
+      const drawn = (cases: Case[], inputs: Record<string, unknown> = {}) => {
+        const ref = makeComponentRef(cases)
+        Object.entries(inputs).forEach(([key, value]) => ref.setInput(key, value))
+        render(ref)
+        return ref
+      }
+
+      it('marks a running case live, a just-finished one recent, and the others not at all', () => {
+        const ref = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>), mk('done', 2), mk('old', 120)])
+
+        expect(rowOf(ref, 'run').classList).toContain('case-tree-node__row--live')
+        expect(rowOf(ref, 'done').classList).toContain('case-tree-node__row--recent')
+        expect(rowOf(ref, 'done').classList).not.toContain('case-tree-node__row--live')
+        expect(rowOf(ref, 'old').classList).not.toContain('case-tree-node__row--live')
+        expect(rowOf(ref, 'old').classList).not.toContain('case-tree-node__row--recent')
+      })
+
+      it('shows a running sub-case on its collapsed parent', () => {
+        const ref = drawn([
+          mk('parent', 120),
+          mk('child', 1, { parentCaseId: 'parent', status: 'RUNNING' } as Partial<Case>),
+        ])
+
+        expect(rowOf(ref, 'parent').classList).toContain('case-tree-node__row--live')
+      })
+
+      it('cools a recent row down by itself once the window has passed', () => {
+        const ref = drawn([mk('done', 4)])
+        expect(rowOf(ref, 'done').classList).toContain('case-tree-node__row--recent')
+
+        jest.advanceTimersByTime(HOT_WINDOW_MS)
+        render(ref)
+
+        expect(rowOf(ref, 'done').classList).not.toContain('case-tree-node__row--recent')
+      })
+
+      it('rings the badge of the compact rail the same way', () => {
+        const ref = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>), mk('done', 2), mk('old', 120)], {
+          compact: true,
+        })
+        const badges = Array.from(host(ref).querySelectorAll<HTMLElement>('.case-drawer-compact__badge'))
+        const badgeOf = (id: string) => badges.find((badge) => badge.getAttribute('aria-label')?.startsWith(id))!
+
+        expect(badgeOf('run').classList).toContain('case-drawer-compact__badge--live')
+        expect(badgeOf('done').classList).toContain('case-drawer-compact__badge--recent')
+        expect(badgeOf('old').classList).not.toContain('case-drawer-compact__badge--live')
+        expect(badgeOf('old').classList).not.toContain('case-drawer-compact__badge--recent')
+      })
+    })
+
+    describe('unread dot', () => {
+      const mk = (id: string): Case =>
+        ({
+          id,
+          namespaceId: 'ns',
+          title: id,
+          status: 'IDLE',
+          modified: new Date(NOW - 3_600_000).toISOString(),
+        }) as unknown as Case
+      const dots = (ref: ComponentRef<CaseDrawerComponent>) =>
+        Array.from(host(ref).querySelectorAll('.case-tree-node__unread-dot'))
+
+      beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
+      afterEach(() => jest.useRealTimers())
+
+      it('puts a dot before the title of an unread case only', () => {
+        const ref = makeComponentRef([mk('a'), mk('b')])
+        ref.setInput('unreadCaseIds', new Set(['a']))
+        render(ref)
+
+        expect(dots(ref)).toHaveLength(1)
+        expect(rowByName(ref, 'a').querySelector('.case-tree-node__unread-dot')).not.toBeNull()
+        expect(rowByName(ref, 'b').querySelector('.case-tree-node__unread-dot')).toBeNull()
+      })
+
+      it('leaves the title text untouched, so the row is still found by its name', () => {
+        const ref = makeComponentRef([mk('a')])
+        ref.setInput('unreadCaseIds', new Set(['a']))
+        render(ref)
+
+        expect(rowByName(ref, 'a')).toBeDefined()
+      })
     })
   })
 })
