@@ -44,6 +44,7 @@ data class CaseNode(
     val summary: String? = null,
     val summaryMessageCount: Int? = null,
     val invitedAgentNames: List<String>? = null,
+    val projectId: String? = null,
     val created: Instant = Instant.now(),
     val createdBy: String? = null,
     val modified: Instant = Instant.now(),
@@ -79,6 +80,7 @@ data class CaseNode(
             summary = summary,
             summaryMessageCount = summaryMessageCount,
             invitedAgentNames = invitedAgentNames.orEmpty(),
+            projectId = projectId?.let { UUID.fromString(it) },
         )
 
     companion object {
@@ -99,6 +101,7 @@ data class CaseNode(
                 summary = case.summary,
                 summaryMessageCount = case.summaryMessageCount,
                 invitedAgentNames = case.invitedAgentNames.takeIf { it.isNotEmpty() },
+                projectId = case.projectId?.toString(),
                 created = case.metadata.created,
                 createdBy = case.metadata.createdBy,
                 modified = case.metadata.modified,

@@ -341,6 +341,16 @@ export const AGENTOS_ROUTES: Route[] = [
             loadComponent: () =>
               import('./components/user-profile/user-profile.component').then((m) => m.UserProfileComponent),
           },
+          // --- Project settings (#2121) ---
+          // A static prefix, before :namespaceId: "projects" is never a namespace.
+          {
+            path: 'projects/:projectId',
+            canActivate: [agentosReadyGuard],
+            loadComponent: () =>
+              import('./components/project-settings/project-settings.component').then(
+                (m) => m.ProjectSettingsComponent
+              ),
+          },
           // --- Namespace settings shell ---
           // Preserve the established URLs while rendering all namespace-scoped pages
           // inside a shared settings navigation shell.

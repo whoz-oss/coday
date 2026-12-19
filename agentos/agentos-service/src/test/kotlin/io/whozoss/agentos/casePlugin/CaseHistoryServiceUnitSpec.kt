@@ -402,4 +402,59 @@ class CaseHistoryServiceUnitSpec :
             excerpt shouldContain "needle"
             excerpt.codePoints().toArray().none { it in 0xD800..0xDFFF } shouldBe true
         }
+
+        // -------------------------------------------------------------------------
+        // Projects
+        // -------------------------------------------------------------------------
+
+        fun projectCase(
+            projectId: UUID,
+            title: String,
+        ) = case(title = title).copy(projectId = projectId)
+
+        "from a namespace-level case, the project cases are never listed" {
+            val w = World()
+            val projectId = UUID.randomUUID()
+            w.add(projectCase(projectId, "in a project"))
+            val atNamespace = w.add(case(title = "at namespace"))
+
+            // The in-memory repository returns every case of the namespace as concerning the user: the service narrows it.
+            w.list(current = atNamespace.id).cases.map { it.case.id } shouldBe emptyList()
+            w.list().cases.map { it.case.id } shouldBe listOf(atNamespace.id)
+        }
+
+        "from a project case, the cases of the project and the namespace-level ones are covered, never another project's" {
+            val projectId = UUID.randomUUID()
+            val otherProjectId = UUID.randomUUID()
+            val policy = mockk<io.whozoss.agentos.project.ProjectAccessPolicy>()
+            every { policy.canRead(userId, projectId) } returns true
+            val cases = InMemoryCaseRepository()
+            val events: CaseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = CaseHistoryService(cases, events, policy)
+            val current = case(title = "current").copy(projectId = projectId).also { cases.save(it) }
+            val sibling = case(title = "sibling").copy(projectId = projectId).also { cases.save(it) }
+            val atNamespace = case(title = "at namespace").also { cases.save(it) }
+            val elsewhere = case(title = "elsewhere").copy(projectId = otherProjectId).also { cases.save(it) }
+
+            val listed = service.listCases(userId, namespaceId, current.id, everything, null, 50).cases.map { it.case.id }
+
+            listed.toSet() shouldBe setOf(sibling.id, atNamespace.id)
+            listed.contains(elsewhere.id) shouldBe false
+            listed.contains(current.id) shouldBe false
+        }
+
+        "a project case the user cannot read as a project member is not covered" {
+            val projectId = UUID.randomUUID()
+            val policy = mockk<io.whozoss.agentos.project.ProjectAccessPolicy>()
+            every { policy.canRead(userId, projectId) } returns false
+            val cases = InMemoryCaseRepository()
+            val events: CaseEventService = CaseEventServiceImpl(InMemoryCaseEventRepository())
+            val service = CaseHistoryService(cases, events, policy)
+            val current = case(title = "current").copy(projectId = projectId).also { cases.save(it) }
+            val sibling = case(title = "sibling").copy(projectId = projectId).also { cases.save(it) }
+
+            service.listCases(userId, namespaceId, current.id, everything, null, 50).cases.map { it.case.id } shouldBe
+                emptyList()
+            cases.findByProject(projectId).contains(sibling) shouldBe true
+        }
     })

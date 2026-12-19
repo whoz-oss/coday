@@ -107,7 +107,8 @@ export class SseService implements OnDestroy {
       this.close()
       return
     }
-    const unchanged = ids.length === this.namespaceIds.length && ids.every((id, index) => id === this.namespaceIds[index])
+    const unchanged =
+      ids.length === this.namespaceIds.length && ids.every((id, index) => id === this.namespaceIds[index])
     if (unchanged && this.slots.every((slot) => slot.source !== null || slot.reconnectTimer !== null)) return
     this.close()
     this.namespaceIds = ids

@@ -116,6 +116,26 @@ class ExchangeStorageService(
     fun defaultNamespaceRoot(namespaceId: UUID): Path = namespaceDirectory(namespaceId).resolve("shared")
 
     /**
+     * The directory holding everything the service keeps for [projectId]: `<namespaceDirectory>/projects/<projectId>`.
+     * [projectRoot] is its `shared` child, so removing this directory removes the project files and nothing else.
+     */
+    fun projectDirectory(
+        namespaceId: UUID,
+        projectId: UUID,
+    ): Path = namespaceDirectory(namespaceId).resolve("projects").resolve(projectId.toString())
+
+    /**
+     * Root holding the files shared by the members of [projectId], a project of [namespaceId]:
+     * `<mountRoot>/<namespaceId>/projects/<projectId>/shared`. It lives under [namespaceDirectory], so it never follows
+     * [io.whozoss.agentos.namespace.Namespace.sharedExchangePath], and it is disjoint from the namespace shared root and
+     * from the case roots. The project memory is `MEMORY.md` at its root. Created by the first writer or grant.
+     */
+    fun projectRoot(
+        namespaceId: UUID,
+        projectId: UUID,
+    ): Path = projectDirectory(namespaceId, projectId).resolve("shared")
+
+    /**
      * Root holding files shared across [namespaceId]: the directory its super-admin configured as
      * [io.whozoss.agentos.namespace.Namespace.sharedExchangePath] when there is one, else
      * [defaultNamespaceRoot].
@@ -300,6 +320,7 @@ class ExchangeStorageService(
      * @throws InvalidExchangePathException if a path escapes its root or reaches a reserved entry.
      * @throws NoSuchFileException if the source does not exist or is not a regular file (a link included).
      * @throws FileExistsException if the target already exists.
+     * @param scope scope reported by the returned entry: the scope of [targetRoot]. [ExchangeScope.CASE] by default.
      * @return metadata of the new file.
      */
     fun copyFile(
@@ -307,6 +328,7 @@ class ExchangeStorageService(
         sourcePath: String,
         targetRoot: Path,
         targetPath: String,
+        scope: ExchangeScope = ExchangeScope.CASE,
     ): ExchangeFileEntry {
         val source = resolveWithin(sourceRoot, sourcePath)
         if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) throw NoSuchFileException(sourcePath)
@@ -319,7 +341,7 @@ class ExchangeStorageService(
             logger.warn(e) { "File '$targetPath' already exists" }
             throw FileExistsException("File already exists: $targetPath")
         }
-        return toEntry(targetRoot.toRealPath(), target, ExchangeScope.CASE)
+        return toEntry(targetRoot.toRealPath(), target, scope)
     }
 
     /**
@@ -649,6 +671,93 @@ class ExchangeStorageService(
             },
         )
         return files + directories
+    }
+
+    /**
+     * Count what the files of [projectId] hold, at any depth, the scope root excluded, without changing anything. A
+     * project that never had a file has none: nothing to count, not an error. Reserved entries and links are counted like
+     * any other, since this is the figure shown before the whole project is deleted.
+     */
+    fun projectFileSummary(
+        namespaceId: UUID,
+        projectId: UUID,
+    ): ExchangeFolderSummary {
+        val root = projectRoot(namespaceId, projectId)
+        var files = 0
+        var directories = 0
+        if (Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            Files.walkFileTree(
+                root,
+                object : SimpleFileVisitor<Path>() {
+                    override fun preVisitDirectory(
+                        dir: Path,
+                        attrs: BasicFileAttributes,
+                    ): FileVisitResult {
+                        if (dir != root) directories++
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun visitFile(
+                        file: Path,
+                        attrs: BasicFileAttributes,
+                    ): FileVisitResult {
+                        files++
+                        return FileVisitResult.CONTINUE
+                    }
+                },
+            )
+        }
+        return ExchangeFolderSummary(path = "", files = files, directories = directories)
+    }
+
+    /**
+     * Delete everything the service keeps for [projectId]: its whole directory, files included. Unlike
+     * [deleteDirectory], nothing is protected: the project is going away, so a reserved entry (a `.git` an agent created)
+     * goes with it. Links are removed as links, never followed. Idempotent: a project with no directory removes nothing.
+     *
+     * The path is built from the two ids, and checked to be a direct child of `<namespaceDirectory>/projects`, so no value
+     * can point it anywhere else.
+     *
+     * @return the number of files and folders removed, the project directory included.
+     * @throws IOException when an entry cannot be deleted: what was removed stays removed, and a second call finishes.
+     */
+    fun deleteProjectDirectory(
+        namespaceId: UUID,
+        projectId: UUID,
+    ): Int {
+        val projects = namespaceDirectory(namespaceId).resolve("projects").normalize()
+        val directory = projectDirectory(namespaceId, projectId).normalize()
+        check(directory.parent == projects && directory.fileName.toString() == projectId.toString()) {
+            "Refusing to delete a directory that is not a project directory: $directory"
+        }
+        var removed = 0
+        if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            Files.walkFileTree(
+                directory,
+                object : SimpleFileVisitor<Path>() {
+                    override fun visitFile(
+                        file: Path,
+                        attrs: BasicFileAttributes,
+                    ): FileVisitResult {
+                        // A concurrent delete already did the job.
+                        runCatching { Files.delete(file) }.onFailure { if (it !is NoSuchFileException) throw it }
+                        removed++
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun postVisitDirectory(
+                        dir: Path,
+                        exc: IOException?,
+                    ): FileVisitResult {
+                        if (exc != null) throw exc
+                        runCatching { Files.delete(dir) }.onFailure { if (it !is NoSuchFileException) throw it }
+                        removed++
+                        return FileVisitResult.CONTINUE
+                    }
+                },
+            )
+        }
+        return removed
     }
 
     /** The existing folder [relativePath], never the scope root and never a link. */

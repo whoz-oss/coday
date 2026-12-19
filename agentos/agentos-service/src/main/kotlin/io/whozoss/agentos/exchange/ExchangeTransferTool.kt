@@ -15,13 +15,14 @@ import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Copies or moves one file between the case files and the namespace shared files, byte for byte.
+ * Copies or moves one file between the exchange scopes of a run (case files, namespace shared files and, in a
+ * project case, project files), byte for byte.
  *
  * It lives in the service, and not in the file plugin, because a plugin instance is bound to one root:
  * only the service knows both roots of a run and the invoking user's rights on each. It mirrors
  * [io.whozoss.agentos.delegation.DelegationTool]: never registered globally, instantiated per run by
- * [io.whozoss.agentos.agent.AgentServiceImpl.grantExchangeTools], and only when both scopes are granted
- * and at least one is writable.
+ * [io.whozoss.agentos.agent.AgentServiceImpl.grantExchangeTools], and only when two scopes are granted
+ * and at least one is writable. Any pair of distinct granted scopes is allowed, with the rules below.
  *
  * The rules are those of the per-scope tools: the destination scope must be in [writable] (the user may
  * write there and the agent's allowlist left a way to write), and the source scope of a move must be in
@@ -33,23 +34,30 @@ import kotlin.time.Duration.Companion.seconds
  * Every refusal is an error result with an explicit error type and a sentence naming the reason. No message
  * carries an absolute server path: the underlying exceptions are replaced by generic sentences.
  *
- * The description is a constant on purpose: tool definitions sit in the provider's cached prompt prefix.
+ * The description and the input schema are constants on purpose: tool definitions sit in the provider's cached prompt
+ * prefix. They are the historical ones when no project scope is granted ([projectRoot] null), and a second constant
+ * pair, naming the three scopes, otherwise.
  */
 class ExchangeTransferTool(
-    private val caseRoot: Path,
-    private val namespaceRoot: Path,
+    /** Root of the case scope, null when the run was not granted it (then the scope "case" is refused). */
+    private val caseRoot: Path?,
+    /** Root of the namespace scope, null when the run was not granted it (then the scope "namespace" is refused). */
+    private val namespaceRoot: Path?,
     private val writable: Set<Scope>,
     private val removable: Set<Scope>,
     private val exchangeStorageService: ExchangeStorageService,
     private val denyPatterns: List<String>,
+    /** Root of the project scope, null when the run was not granted it (then the scope "project" is refused). */
+    private val projectRoot: Path? = null,
 ) : StandardTool<ExchangeTransferTool.Input> {
-    /** The two exchange scopes, spelled as the model writes them. */
+    /** The exchange scopes, spelled as the model writes them. */
     enum class Scope(
         val value: String,
         val toolPrefix: String,
     ) {
         CASE("case", ExchangeIntegrationTypes.CASE_CONFIG_NAME),
         NAMESPACE("namespace", ExchangeIntegrationTypes.NAMESPACE_CONFIG_NAME),
+        PROJECT("project", ExchangeIntegrationTypes.PROJECT_CONFIG_NAME),
         ;
 
         companion object {
@@ -74,50 +82,20 @@ class ExchangeTransferTool(
     override val name: String = TOOL_NAME
 
     override val description: String =
-        "Copy or move one file between the case files (case-exchange) and the namespace shared files " +
-            "(namespace-exchange), byte for byte. Use the per-scope copyFile/moveFile inside one scope. " +
-            "Fails, changing nothing, if the destination exists, a path is protected, or the destination scope " +
-            "is read-only for you."
+        when (projectRoot) {
+            null -> DESCRIPTION_TWO_SCOPES
+            else -> DESCRIPTION_THREE_SCOPES
+        }
 
     override val version: String = "1.0.0"
 
     override val paramType: Class<Input> = Input::class.java
 
-    // language=JSON
     override val inputSchema: String =
-        """
-        {
-            "type": "object",
-            "properties": {
-                "fromScope": {
-                    "type": "string",
-                    "enum": ["case", "namespace"],
-                    "description": "Scope of the source file"
-                },
-                "from": {
-                    "type": "string",
-                    "description": "Source relative file path in that scope (e.g. \"img/logo.png\")"
-                },
-                "toScope": {
-                    "type": "string",
-                    "enum": ["case", "namespace"],
-                    "description": "Scope of the destination file, the other one"
-                },
-                "to": {
-                    "type": "string",
-                    "description": "Destination relative file path in that scope"
-                },
-                "mode": {
-                    "type": "string",
-                    "enum": ["copy", "move"],
-                    "default": "copy",
-                    "description": "copy keeps the source, move removes it once copied"
-                }
-            },
-            "required": ["fromScope", "from", "toScope", "to"],
-            "additionalProperties": false
+        when (projectRoot) {
+            null -> inputSchemaFor(listOf("case", "namespace"))
+            else -> inputSchemaFor(listOf("case", "project", "namespace"))
         }
-        """.trimIndent()
 
     override suspend fun execute(
         input: Input?,
@@ -164,7 +142,7 @@ class ExchangeTransferTool(
         requireNotProtected(params.to)
 
         val copied =
-            exchangeStorageService.copyFile(rootOf(fromScope), params.from, rootOf(toScope), params.to)
+            exchangeStorageService.copyFile(requiredRootOf(fromScope), params.from, requiredRootOf(toScope), params.to)
         val verb = if (move) "Moved" else "Copied"
         val summary = "$verb ${fromScope.value}:${params.from} to ${toScope.value}:${params.to} (${copied.size} bytes)"
         return ToolExecutionResult.success(
@@ -184,7 +162,7 @@ class ExchangeTransferTool(
         from: String,
     ): String =
         try {
-            exchangeStorageService.delete(rootOf(fromScope), from)
+            exchangeStorageService.delete(requiredRootOf(fromScope), from)
             ""
         } catch (e: Exception) {
             logger.warn(e) { "Transfer: the copy exists but the source could not be removed" }
@@ -195,8 +173,14 @@ class ExchangeTransferTool(
         value: String,
         field: String,
     ): Scope =
-        Scope.parse(value)
-            ?: throw TransferRefusedException("INVALID_INPUT", "Invalid $field: expected \"case\" or \"namespace\".")
+        Scope.parse(value)?.takeIf { rootOf(it) != null }
+            ?: throw TransferRefusedException(
+                "INVALID_INPUT",
+                "Invalid $field: expected one of ${granted().joinToString { "\"${it.value}\"" }}.",
+            )
+
+    /** The scopes this run holds, in the order the model is told about them. */
+    private fun granted(): List<Scope> = listOf(Scope.CASE, Scope.PROJECT, Scope.NAMESPACE).filter { rootOf(it) != null }
 
     private fun isMove(mode: String): Boolean =
         when (mode.trim().lowercase()) {
@@ -249,16 +233,69 @@ class ExchangeTransferTool(
         }
     }
 
-    private fun rootOf(scope: Scope): Path =
+    private fun rootOf(scope: Scope): Path? =
         when (scope) {
             Scope.CASE -> caseRoot
             Scope.NAMESPACE -> namespaceRoot
+            Scope.PROJECT -> projectRoot
         }
+
+    private fun requiredRootOf(scope: Scope): Path = checkNotNull(rootOf(scope)) { "The ${scope.value} scope is not granted" }
 
     companion object : KLogging() {
         const val TOOL_NAME = "exchange__transferFile"
         private const val IO_TIMEOUT_SECONDS = 30L
         private const val MODE_COPY = "copy"
         private const val MODE_MOVE = "move"
+
+        private const val DESCRIPTION_TWO_SCOPES =
+            "Copy or move one file between the case files (case-exchange) and the namespace shared files " +
+                "(namespace-exchange), byte for byte. Use the per-scope copyFile/moveFile inside one scope. " +
+                "Fails, changing nothing, if the destination exists, a path is protected, or the destination scope " +
+                "is read-only for you."
+
+        private const val DESCRIPTION_THREE_SCOPES =
+            "Copy or move one file between the case files (case-exchange), the project files (project-exchange) " +
+                "and the namespace shared files (namespace-exchange), byte for byte. Use the per-scope " +
+                "copyFile/moveFile inside one scope. Fails, changing nothing, if the destination exists, a path is " +
+                "protected, or the destination scope is read-only for you."
+
+        // language=JSON
+        private fun inputSchemaFor(scopes: List<String>): String {
+            val enumValues = scopes.joinToString(", ") { "\"$it\"" }
+            return """
+                {
+                    "type": "object",
+                    "properties": {
+                        "fromScope": {
+                            "type": "string",
+                            "enum": [$enumValues],
+                            "description": "Scope of the source file"
+                        },
+                        "from": {
+                            "type": "string",
+                            "description": "Source relative file path in that scope (e.g. \"img/logo.png\")"
+                        },
+                        "toScope": {
+                            "type": "string",
+                            "enum": [$enumValues],
+                            "description": "Scope of the destination file, the other one"
+                        },
+                        "to": {
+                            "type": "string",
+                            "description": "Destination relative file path in that scope"
+                        },
+                        "mode": {
+                            "type": "string",
+                            "enum": ["copy", "move"],
+                            "default": "copy",
+                            "description": "copy keeps the source, move removes it once copied"
+                        }
+                    },
+                    "required": ["fromScope", "from", "toScope", "to"],
+                    "additionalProperties": false
+                }
+                """.trimIndent()
+        }
     }
 }

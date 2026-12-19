@@ -59,6 +59,7 @@ import {
   ToolResponseEvent,
   ToolSelectedEvent,
   WarnEvent,
+  type CaseWithProject,
 } from '@whoz-oss/agentos-api-client'
 import {
   AvatarComponent,
@@ -72,6 +73,7 @@ import {
 } from '@whoz-oss/design-system'
 import { CaseStatusGlyphComponent } from '../case-status-glyph/case-status-glyph.component'
 import { CaseStateService } from '../../services/case-state.service'
+import { ProjectStateService } from '../../services/project-state.service'
 import { CaseMemberStateService } from '../../services/case-member-state.service'
 import { CaseAgentRoomStateService } from '../../services/case-agent-room-state.service'
 import { CaseHandRaise, CaseInvitedAgent } from '../../services/case-agent-room.models'
@@ -165,6 +167,7 @@ import {
   joinMentionLines,
   MentionedFile,
   mentionScopeWord,
+  scopeDisplayWord,
   resolveUploadScope,
   splitAttachmentMentions,
 } from '../composer-attachments/composer-attachments.utils'
@@ -332,6 +335,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     { initialValue: false }
   )
   private readonly caseState = inject(CaseStateService)
+  private readonly projectState = inject(ProjectStateService)
   private readonly oauthService = inject(OAuthAgentosService)
   private readonly aiModels = inject(AiModelStateService)
   private readonly effectiveSettingsState = inject(EffectiveSettingsStateService)
@@ -704,6 +708,16 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   )
 
   /**
+   * Name of the project the open case belongs to, for the chip of the header (#2121); null at namespace level, and while
+   * the list of projects has not arrived (the chip then says nothing rather than a placeholder).
+   */
+  protected readonly projectName = computed(() => {
+    const projectId = (this.activeCase() as CaseWithProject | null)?.projectId
+    if (!projectId) return null
+    return this.projectState.projects().find((project) => project.id === projectId)?.name ?? null
+  })
+
+  /**
    * Raw SSE status — empty string until a CaseStatusEvent arrives for this case.
    * Resets to '' on case switch so the stored status takes over immediately.
    */
@@ -757,15 +771,15 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   protected readonly deleteFileMessage = computed(() => {
     const file = this.deleteFileTarget()
     return file
-      ? `"${file.name}" will be permanently deleted from the ${mentionScopeWord(file.scope)} files. ` +
+      ? `"${file.name}" will be permanently deleted from the ${scopeDisplayWord(file.scope)} files. ` +
           'The message stays. This cannot be undone.'
       : ''
   })
 
   /**
    * Overflow menu of the case header, in sections joined by separators (never a leading, trailing or doubled one):
-   * - phones only: Files, Participants (with the member count once shared) and favorite, which the compact header no
-   *   longer shows as buttons;
+   * - phones only: Participants (with the member count once shared), Files and favorite, which the compact header no
+   *   longer shows as buttons, in the order of the bar: participants, files, then favorite;
    * - every size: Show/Hide usage, then "Continue in a new case…" when the shell offers it (see [canContinue]);
    * - Stop and Delete, the destructive actions, kept out of the always-visible icons. Both ask for a confirmation
    *   dialog rather than acting directly; Continue opens its own dialog, in the shell. Stop is disabled once the case
@@ -780,9 +794,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       const changed = this.changedFileCount() ?? 0
       const favorite = !!this.activeCase()?.favorite
       const members = this.memberCount()
-      const phone: KebabMenuItem[] = [
-        { key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'folder' },
-      ]
+      const phone: KebabMenuItem[] = []
       if (!guest) {
         phone.push({
           key: 'share',
@@ -790,6 +802,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           icon: 'group_add',
         })
       }
+      phone.push({ key: 'files', label: changed > 0 ? `Files (${changed} changed)` : 'Files', icon: 'file_copy' })
       phone.push({
         key: 'favorite',
         label: favorite ? 'Remove from favorites' : 'Add to favorites',
@@ -1127,7 +1140,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   protected openFileTitle(ref: ExchangeFileRef): string {
-    return `Open ${mentionScopeWord(ref.scope)}:${ref.path} in the files panel`
+    return `Open ${scopeDisplayWord(ref.scope)}:${ref.path} in the files panel`
   }
 
   // Header action outputs — handled by CaseShellComponent
@@ -2254,6 +2267,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
               this.exchangeState.refreshCase()
             } else if (mutatedScope === 'namespace') {
               this.exchangeState.refreshNamespace()
+            } else if (mutatedScope === 'project') {
+              this.exchangeState.refreshProject()
             } else if (mutatedScope === 'both') {
               this.exchangeState.refreshManifest()
             }
@@ -3260,7 +3275,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       !this.composerClosed() &&
       (file.scope === ExchangeFileEntryScopeEnum.CASE
         ? this.exchangeState.canWriteCase()
-        : this.exchangeState.canWriteNamespace())
+        : file.scope === ExchangeFileEntryScopeEnum.NAMESPACE
+          ? this.exchangeState.canWriteNamespace()
+          : this.exchangeState.canWriteIn(file.scope))
     )
   }
 

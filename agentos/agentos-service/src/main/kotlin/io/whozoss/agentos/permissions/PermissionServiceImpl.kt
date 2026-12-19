@@ -257,6 +257,11 @@ class PermissionServiceImpl(
         }
     }
 
+    override fun invalidateAll() {
+        permissionCache.clear()
+        logger.info { "Cleared the whole permission cache" }
+    }
+
     override fun clearUserCache(userId: String) {
         try {
             permissionCache.invalidateUser(userId)

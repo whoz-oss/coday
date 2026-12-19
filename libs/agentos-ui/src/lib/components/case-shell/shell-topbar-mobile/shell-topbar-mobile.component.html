@@ -122,7 +122,9 @@
             [namespaces]="namespaces()"
             [selectedId]="selectedNamespace()?.id ?? null"
             [selectedName]="selectedNamespace()?.name ?? null"
+            [sharedProjects]="sharedProjects()"
             (namespaceSelected)="namespaceSelected.emit($event)"
+            (projectSelected)="sharedProjectSelected.emit($event)"
             (starToggled)="namespaceStarToggled.emit($event)"
             (closeRequested)="closeMenu()"
           />
@@ -136,26 +138,28 @@
 
   <agentos-notification-bell variant="topbar" />
 
-  <!-- New case button -->
-  <button
-    class="btn btn-primary btn-icon shell-topbar-mobile__new-btn"
-    type="button"
-    [title]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
-    [disabled]="newCaseDisabled()"
-    (click)="createRequested.emit()"
-  >
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.5"
-      stroke-linecap="round"
-      aria-hidden="true"
+  <!-- New case button (not for a caller who cannot create a case: a guest of projects only) -->
+  @if (canCreateCase()) {
+    <button
+      class="btn btn-primary btn-icon shell-topbar-mobile__new-btn"
+      type="button"
+      [title]="newCaseDisabled() ? 'Already on a new case' : 'New case'"
+      [disabled]="newCaseDisabled()"
+      (click)="createRequested.emit()"
     >
-      <path d="M5 12h14" />
-      <path d="M12 5v14" />
-    </svg>
-  </button>
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        aria-hidden="true"
+      >
+        <path d="M5 12h14" />
+        <path d="M12 5v14" />
+      </svg>
+    </button>
+  }
 </div>

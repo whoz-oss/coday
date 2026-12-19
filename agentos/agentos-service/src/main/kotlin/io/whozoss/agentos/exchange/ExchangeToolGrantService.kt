@@ -63,6 +63,10 @@ class ExchangeToolGrantService(
     fun resolveNamespaceGrant(integrations: Map<String, List<String>?>?): ExchangeGrant? =
         resolveGrant(ExchangeIntegrationTypes.NAMESPACE, properties.namespaceEnabledByDefault, integrations)
 
+    /** The project exchange grant implied by an agent's [integrations] map, or null. */
+    fun resolveProjectGrant(integrations: Map<String, List<String>?>?): ExchangeGrant? =
+        resolveGrant(ExchangeIntegrationTypes.PROJECT, properties.projectEnabledByDefault, integrations)
+
     /**
      * Whether [allowedTools] leaves the scope a way to write, asked through the same matcher
      * [grantTools] filters with.

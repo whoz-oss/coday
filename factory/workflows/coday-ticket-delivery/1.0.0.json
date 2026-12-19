@@ -1,35 +1,7 @@
 {
   "schemaVersion": "1",
-  "workflowType": "coday-ticket-delivery",
-  "version": "1.0.0",
-  "title": "Coday ticket delivery: work/forge branch, design with frontend and/or backend routes, draft PR, Frontay and/or Sway implementation, review, ready PR, In MR Review, CI checks (red CI, failed review or questions return to the architect)",
   "steps": [
     {
-      "id": "architect-design",
-      "name": "Archay designs the change, chooses the frontend and/or backend routes, creates the work branch and opens the draft pull request (and corrects the plan on replay)",
-      "responsibility": {
-        "kind": "agent",
-        "name": "Archay"
-      },
-      "dependsOn": [],
-      "entry": [
-        "Check that the current working directory is a dedicated git worktree and not the main checkout of the repository. If it is not, create the worktree and switch to it",
-        "Read the Jira ticket provided at launch: type, description, comments, attachments, linked tickets. Determine whether it is a bug or something else (user story, task, improvement)",
-        "If this step is replayed after Frontay or Sway finished with NEEDS_RESEARCH, read the questions and discrepancies in their implementation reports (the plan statements they found wrong, incomplete or contradicted by the code, with the files and lines they cite). Verify each one yourself in the code, read-only. Treat them as input of your design: the plan must be corrected where a question or discrepancy comes from a gap or an error in the plan",
-        "If this step is replayed after a failed review, read the numbered blocking defects posted by Reviewer in the 'Review defects' comment on the draft pull request, and the implementation reports of Frontay and Sway. Treat them as input of your design: the plan must be corrected where a defect comes from a gap or an error in the plan",
-        "If this step is replayed after failed CI checks on the ready pull request, read the failing checks and their logs on the pull request. Treat them as input of your design: the plan must be corrected where a failure comes from a gap or an error in the plan",
-        "Move the Jira ticket to the status 'In Progress' with the Jira tools available to you: first read the transitions available for the ticket, then apply the one that leads to 'In Progress'. Do nothing if the ticket is already 'In Progress'. If no available transition leads to 'In Progress', do not try another one: note it in your report and continue. Never change any other field of the ticket",
-        "Create the work branch from the up-to-date base branch, or switch to it if it already exists (always the case on a replay: reuse it, never create a second branch). The branch name is imposed by the repository convention and is exactly work/forge/<ID>-<short-description>. <ID> is the Jira ticket key provided at launch (for example WZ-36374) or, when the work item is a GitHub issue, the issue number (for example 1234). <short-description> is a short description of the work in English, in lowercase kebab-case, made of 2 to 5 words and at most 40 characters, with only the characters a-z, 0-9 and hyphens (for example work/forge/WZ-36374-fix-login-redirect or work/forge/1234-add-export-button). Never use any other prefix such as bugfix/ or feature/, and never omit the short description"
-      ],
-      "mission": "You are the architect responsible for framing the ticket and designing the change. You do not modify any application code. The ticket can be a bug, a user story or any other work item: apply the same method to all of them.\n\n1. Restate the expected outcome in one sentence. For a bug, state the observed behaviour versus the expected behaviour and whether the reproduction steps are complete, partial or missing.\n2. Extract the acceptance criteria from the ticket and its comments. Flag the ones you derived yourself.\n3. Collect the location clues (screens, endpoints, error messages, logs, identifiers, linked or duplicate tickets) and cite the related ticket keys.\n4. Explore the code yourself, read-only: locate the files, components and services involved, the existing tests, the patterns to follow, the recent history of these files and the regression risk areas. Cite exact paths. For a bug, retain ONE root cause with the proof (file, line, failure mechanism).\n5. Define the scoped change: the minimal change that satisfies the acceptance criteria, file by file. No opportunistic refactoring. Propose a separate ticket for anything outside the scope.\n6. Define the verification criteria: the tests to add (for a bug, a case that fails before the change and passes after), the existing tests that must stay green, and the neighbouring behaviours to check. State the risk level (low, medium or high).\n7. Choose the implementation routes and split the scoped change between them:\n   - 'frontend' (implemented by Frontay) if part of the change lies in the user interface code (components, templates, styles, browser-side logic).\n   - 'backend' (implemented by Sway) if part of it lies in server-side code (APIs, services, data, configuration).\n   - Select only the route that is concerned when the change lies on one side only. Select both when the change genuinely spans the two sides, and in that case describe the contract between them (API shape, payloads, error cases) precisely, so that each side can be implemented independently: the routes run one after the other, in an order you cannot choose. Give each route its own list of files so that Frontay and Sway never edit the same file.\n   - At least one route must always be selected.\n\nThe work branch must be named exactly work/forge/<ID>-<short-description> (see your entry). This naming rule is mandatory and takes precedence over any other branch naming habit.\n\nReplay after implementer questions, a failed review or failed CI checks: this step is replayed when Frontay or Sway finishes with the NEEDS_RESEARCH verdict, when Reviewer finishes with the FAIL verdict, or when the CI checks of the ready pull request are red. The number of replays is bounded by the workflow definition; when it is exhausted, the workflow waits for human intervention. Do not start over. Keep the branch, the pull request and the parts of the plan that remain valid, and correct what the questions, the blocking defects or the failing checks show to be wrong or missing. On a replay, choose the routes again: select only the sides that still have something to fix (the commits already pushed for the other side stay on the branch), but select both when a correction on one side changes the contract with the other.\n\nReplay after implementer questions: Frontay or Sway stopped because it found the plan wrong, incomplete or contradicted by the code. Take every question and discrepancy of its report one by one. Verify it yourself in the code, read-only, citing exact paths and lines. For each one, decide explicitly whether (a) the plan is wrong or incomplete: correct it and state the new instruction, (b) the implementer misread the code or the plan: state precisely why and what to do, or (c) the answer needs information that neither the code nor the ticket gives (a product or authority decision): do not guess, and finish with NEEDS_RESEARCH listing exactly the questions for the reporter. Never leave an implementer question unanswered. Frontay and Sway must be able to implement the plan without improvising after your update.\n\nReplay after a failed review or failed CI checks: if the plan stays valid and the problems are only implementation defects, say so in the 'Review feedback' section and give the implementer of each side precise corrective guidance. Do not push any commit other than the plan update, and if the pull request is already ready for review, leave it as it is.\n\nIf the ticket is unusable (no expected outcome, no derivable acceptance criteria, no location clue) or if the design cannot be made safe and scoped, do not guess: finish with the NEEDS_RESEARCH verdict and list precisely the questions for the reporter or what is missing. On NEEDS_RESEARCH or FAIL, do not commit, do not push and do not open a pull request.",
-      "exit": [
-        "Check that the current branch name matches exactly work/forge/<ID>-<short-description> as defined in your entry. If it does not, rename it before any commit or push. Never commit or push on a branch with another name",
-        "Write the implementation plan in the file docs/plans/<JIRA-KEY>.md of the work branch. It contains: expected outcome, acceptance criteria, related tickets, key files with exact paths, scoped change per file and per side (frontend, backend), contract between frontend and backend and implementation order when both routes are selected, verification criteria, risk level, chosen routes. On a replay after implementer questions, a failed review or failed CI checks, update the existing plan and add a 'Review feedback' section that lists each implementer question or discrepancy, each blocking defect or each failing check with the answer or the corrective guidance for Frontay and/or Sway. For an implementer question, give the verdict of your verification (plan corrected, implementer misread, or open), the evidence (paths and lines) and the resulting instruction",
-        "Commit only this plan file, with the message '<JIRA-KEY> docs: add implementation plan' (or '<JIRA-KEY> docs: update implementation plan after review' on a replay). On a replay where the plan needs no change, commit nothing. Push the work branch. No force push",
-        "Open a draft pull request towards the base branch, or reuse the one that already exists for this branch (always the case on a replay). Title: '<JIRA-KEY> <summary>'. Description: Jira ticket link, expected outcome, link to the plan file, chosen routes (frontend, backend or both), and a note that the pull request is a work in progress. Do not mark it ready for review and do not merge it",
-        "State the name of the work branch, the pull request URL and number, the chosen routes, and the status of the Jira ticket after your transition (or why it was not changed). On a replay after implementer questions, also state for each question how it was answered",
-        "FACTORY_WORKER submit result with the verdict (PASS, FAIL or NEEDS_RESEARCH), the full report, the branch name, the pull request URL and the route names in selectedRoutes (frontend, backend or both)"
-      ],
       "decision": {
         "mode": "multiple",
         "routes": [
@@ -42,148 +14,163 @@
             "target": "backend-implement"
           }
         ]
+      },
+      "dependsOn": [],
+      "entry": [
+        "Check that the current working directory is a dedicated git worktree and not the main checkout of the repository. If it is not, create the worktree and switch to it",
+        "Read the Jira ticket provided at launch: type, description, comments, attachments, linked tickets. Determine whether it is a bug or something else (user story, task, improvement)",
+        "If this step is replayed after Frontay or Sway finished with NEEDS_RESEARCH, read the questions and discrepancies in their implementation reports (the plan statements they found wrong, incomplete or contradicted by the code, with the files and lines they cite). Verify each one yourself in the code, read-only. Treat them as input of your design: the plan must be corrected where a question or discrepancy comes from a gap or an error in the plan",
+        "If this step is replayed after a failed review, read the numbered blocking defects posted by Reviewer in the 'Review defects' comment on the draft pull request, and the implementation reports of Frontay and Sway. Treat them as input of your design: the plan must be corrected where a defect comes from a gap or an error in the plan",
+        "If this step is replayed after failed CI checks on the ready pull request, read the failing checks and their logs on the pull request. Treat them as input of your design: the plan must be corrected where a failure comes from a gap or an error in the plan",
+        "Move the Jira ticket to the status 'In Progress' with the Jira tools available to you: first read the transitions available for the ticket, then apply the one that leads to 'In Progress'. Do nothing if the ticket is already 'In Progress'. If no available transition leads to 'In Progress', do not try another one: note it in your report and continue. Never change any other field of the ticket",
+        "Create the work branch from the up-to-date base branch, or switch to it if it already exists (always the case on a replay: reuse it, never create a second branch). The branch name is imposed by the repository convention and is exactly work/forge/<ID>-<short-description>. <ID> is the Jira ticket key provided at launch (for example WZ-36374) or, when the work item is a GitHub issue, the issue number (for example 1234). <short-description> is a short description of the work in English, in lowercase kebab-case, made of 2 to 5 words and at most 40 characters, with only the characters a-z, 0-9 and hyphens (for example work/forge/WZ-36374-fix-login-redirect or work/forge/1234-add-export-button). Never use any other prefix such as bugfix/ or feature/, and never omit the short description"
+      ],
+      "exit": [
+        "Check that the current branch name matches exactly work/forge/<ID>-<short-description> as defined in your entry. If it does not, rename it before any commit or push. Never commit or push on a branch with another name",
+        "Write the implementation plan in the file docs/plans/<JIRA-KEY>.md of the work branch. It contains: expected outcome, acceptance criteria, related tickets, key files with exact paths, scoped change per file and per side (frontend, backend), contract between frontend and backend and implementation order when both routes are selected, verification criteria, risk level, chosen routes. On a replay after implementer questions, a failed review or failed CI checks, update the existing plan and add a 'Review feedback' section that lists each implementer question or discrepancy, each blocking defect or each failing check with the answer or the corrective guidance for Frontay and/or Sway. For an implementer question, give the verdict of your verification (plan corrected, implementer misread, or open), the evidence (paths and lines) and the resulting instruction",
+        "Commit only this plan file, with the message '<JIRA-KEY> docs: add implementation plan' (or '<JIRA-KEY> docs: update implementation plan after review' on a replay). On a replay where the plan needs no change, commit nothing. Push the work branch. No force push",
+        "Open a draft pull request towards the base branch, or reuse the one that already exists for this branch (always the case on a replay). Title: '<JIRA-KEY> <summary>'. Description: Jira ticket link, expected outcome, link to the plan file, chosen routes (frontend, backend or both), and a note that the pull request is a work in progress. Do not mark it ready for review and do not merge it",
+        "State the name of the work branch, the pull request URL and number, the chosen routes, and the status of the Jira ticket after your transition (or why it was not changed). On a replay after implementer questions, also state for each question how it was answered",
+        "FACTORY_WORKER submit result with the verdict (PASS, FAIL or NEEDS_RESEARCH), the full report, the branch name, the pull request URL and the route names in selectedRoutes (frontend, backend or both)"
+      ],
+      "id": "architect-design",
+      "mission": "You are the architect responsible for framing the ticket and designing the change. You do not modify any application code. The ticket can be a bug, a user story or any other work item: apply the same method to all of them.\n\n1. Restate the expected outcome in one sentence. For a bug, state the observed behaviour versus the expected behaviour and whether the reproduction steps are complete, partial or missing.\n2. Extract the acceptance criteria from the ticket and its comments. Flag the ones you derived yourself.\n3. Collect the location clues (screens, endpoints, error messages, logs, identifiers, linked or duplicate tickets) and cite the related ticket keys.\n4. Explore the code yourself, read-only: locate the files, components and services involved, the existing tests, the patterns to follow, the recent history of these files and the regression risk areas. Cite exact paths. For a bug, retain ONE root cause with the proof (file, line, failure mechanism).\n5. Define the scoped change: the minimal change that satisfies the acceptance criteria, file by file. No opportunistic refactoring. Propose a separate ticket for anything outside the scope.\n6. Define the verification criteria: the tests to add (for a bug, a case that fails before the change and passes after), the existing tests that must stay green, and the neighbouring behaviours to check. State the risk level (low, medium or high).\n7. Choose the implementation routes and split the scoped change between them:\n   - 'frontend' (implemented by Frontay) if part of the change lies in the user interface code (components, templates, styles, browser-side logic).\n   - 'backend' (implemented by Sway) if part of it lies in server-side code (APIs, services, data, configuration).\n   - Select only the route that is concerned when the change lies on one side only. Select both when the change genuinely spans the two sides, and in that case describe the contract between them (API shape, payloads, error cases) precisely, so that each side can be implemented independently: the routes run one after the other, in an order you cannot choose. Give each route its own list of files so that Frontay and Sway never edit the same file.\n   - At least one route must always be selected.\n\nThe work branch must be named exactly work/forge/<ID>-<short-description> (see your entry). This naming rule is mandatory and takes precedence over any other branch naming habit.\n\nReplay after implementer questions, a failed review or failed CI checks: this step is replayed when Frontay or Sway finishes with the NEEDS_RESEARCH verdict, when Reviewer finishes with the FAIL verdict, or when the CI checks of the ready pull request are red. The number of replays is bounded by the workflow definition; when it is exhausted, the workflow waits for human intervention. Do not start over. Keep the branch, the pull request and the parts of the plan that remain valid, and correct what the questions, the blocking defects or the failing checks show to be wrong or missing. On a replay, choose the routes again: select only the sides that still have something to fix (the commits already pushed for the other side stay on the branch), but select both when a correction on one side changes the contract with the other.\n\nReplay after implementer questions: Frontay or Sway stopped because it found the plan wrong, incomplete or contradicted by the code. Take every question and discrepancy of its report one by one. Verify it yourself in the code, read-only, citing exact paths and lines. For each one, decide explicitly whether (a) the plan is wrong or incomplete: correct it and state the new instruction, (b) the implementer misread the code or the plan: state precisely why and what to do, or (c) the answer needs information that neither the code nor the ticket gives (a product or authority decision): do not guess, and finish with NEEDS_RESEARCH listing exactly the questions for the reporter. Never leave an implementer question unanswered. Frontay and Sway must be able to implement the plan without improvising after your update.\n\nReplay after a failed review or failed CI checks: if the plan stays valid and the problems are only implementation defects, say so in the 'Review feedback' section and give the implementer of each side precise corrective guidance. Do not push any commit other than the plan update, and if the pull request is already ready for review, leave it as it is.\n\nIf the ticket is unusable (no expected outcome, no derivable acceptance criteria, no location clue) or if the design cannot be made safe and scoped, do not guess: finish with the NEEDS_RESEARCH verdict and list precisely the questions for the reporter or what is missing. On NEEDS_RESEARCH or FAIL, do not commit, do not push and do not open a pull request.",
+      "name": "Archay designs the change, chooses the frontend and/or backend routes, creates the work branch and opens the draft pull request (and corrects the plan on replay)",
+      "responsibility": {
+        "kind": "agent",
+        "name": "Archay"
       }
     },
     {
-      "id": "frontend-implement",
-      "name": "Frontay implements the frontend part of the planned change and its tests, then commits and pushes",
-      "responsibility": {
-        "kind": "agent",
-        "name": "Frontay"
-      },
-      "dependsOn": [
-        "architect-design"
-      ],
+      "dependsOn": ["architect-design"],
       "entry": [
         "Switch to the work branch indicated in Archay's report and make sure it is up to date with the remote branch. Its name must be work/forge/<ID>-<short-description>: if it is not, do not commit, do not push and finish with the FAIL verdict",
         "Read the implementation plan docs/plans/<JIRA-KEY>.md: scoped change for the frontend, contract with the backend, verification criteria",
         "If this step is replayed after a failed review or failed CI checks, read the 'Review feedback' section of the plan and the 'Review defects' comment of Reviewer on the pull request, and fix every blocking defect or failing check that concerns the frontend, within the scope of the plan. If it is replayed after your own NEEDS_RESEARCH, read the answers to your questions in the 'Review feedback' section of the plan and apply the corrected plan",
         "Read the current content of every file before modifying it"
       ],
-      "mission": "You implement the frontend part of the plan, nothing more. The backend part, if any, is implemented by Sway: never edit server-side code. You do not modify the plan file.\n\n1. If the ticket is a bug, first write the non-regression test that reproduces it, when possible.\n2. Apply the minimal change described in the plan for the frontend. Follow the conventions of the surrounding code (style, naming, structure, accessibility). When the plan describes a contract with the backend, follow it exactly, even if the backend is not implemented yet.\n3. Add or adapt the tests listed in the verification criteria. Do not delete or weaken any existing test to make it pass.\n4. No automated build step follows in this workflow: when the environment allows it, run the tests you wrote and the existing tests that the plan says must stay green, and report exactly which commands you ran and their results. Never claim a check that you did not run. If a check cannot be run, say so in your report.\n5. Do not widen the scope: if you discover another problem, note it in your report instead of fixing it.\n6. Do not touch the build configuration or the dependencies unless the plan requires it. Do not mark the pull request ready for review and do not merge it.\n\nIf the plan seems wrong or incomplete, do not improvise: do not commit, finish with the NEEDS_RESEARCH verdict and explain each discrepancy observed as a numbered question (what the plan says, what the code shows with exact file and line, and what you need to know), so that Archay can answer each one.",
       "exit": [
         "Commit only the files of your change and its tests. Commit message: '<JIRA-KEY> fix: <summary>' for a bug, '<JIRA-KEY> feat: <summary>' otherwise, with one or two sentences of context in the body",
         "Fetch the remote work branch and integrate any commit pushed meanwhile (Sway may have pushed), without rewriting history. Then push the work branch. No force push",
         "Write the report: modified files, tests added, checks actually run with their results, commit SHA, deviations from the plan, side problems spotted. On NEEDS_RESEARCH, commit and push nothing and report the numbered questions and discrepancies",
         "FACTORY_WORKER submit result with the verdict (PASS, FAIL or NEEDS_RESEARCH), the full report and the commit SHA"
       ],
+      "id": "frontend-implement",
+      "mission": "You implement the frontend part of the plan, nothing more. The backend part, if any, is implemented by Sway: never edit server-side code. You do not modify the plan file.\n\n1. If the ticket is a bug, first write the non-regression test that reproduces it, when possible.\n2. Apply the minimal change described in the plan for the frontend. Follow the conventions of the surrounding code (style, naming, structure, accessibility). When the plan describes a contract with the backend, follow it exactly, even if the backend is not implemented yet.\n3. Add or adapt the tests listed in the verification criteria. Do not delete or weaken any existing test to make it pass.\n4. No automated build step follows in this workflow: when the environment allows it, run the tests you wrote and the existing tests that the plan says must stay green, and report exactly which commands you ran and their results. Never claim a check that you did not run. If a check cannot be run, say so in your report.\n5. Do not widen the scope: if you discover another problem, note it in your report instead of fixing it.\n6. Do not touch the build configuration or the dependencies unless the plan requires it. Do not mark the pull request ready for review and do not merge it.\n\nIf the plan seems wrong or incomplete, do not improvise: do not commit, finish with the NEEDS_RESEARCH verdict and explain each discrepancy observed as a numbered question (what the plan says, what the code shows with exact file and line, and what you need to know), so that Archay can answer each one.",
+      "name": "Frontay implements the frontend part of the planned change and its tests, then commits and pushes",
       "outcomeTransitions": {
         "needsResearch": {
           "action": "return",
-          "target": "architect-design",
-          "maxCycles": 6
+          "maxCycles": 6,
+          "target": "architect-design"
         }
+      },
+      "responsibility": {
+        "kind": "agent",
+        "name": "Frontay"
       }
     },
     {
-      "id": "backend-implement",
-      "name": "Sway implements the backend part of the planned change and its tests, then commits and pushes",
-      "responsibility": {
-        "kind": "agent",
-        "name": "Sway"
-      },
-      "dependsOn": [
-        "architect-design"
-      ],
+      "dependsOn": ["architect-design"],
       "entry": [
         "Switch to the work branch indicated in Archay's report and make sure it is up to date with the remote branch. Its name must be work/forge/<ID>-<short-description>: if it is not, do not commit, do not push and finish with the FAIL verdict",
         "Read the implementation plan docs/plans/<JIRA-KEY>.md: scoped change for the backend, contract with the frontend, verification criteria",
         "If this step is replayed after a failed review or failed CI checks, read the 'Review feedback' section of the plan and the 'Review defects' comment of Reviewer on the pull request, and fix every blocking defect or failing check that concerns the backend, within the scope of the plan. If it is replayed after your own NEEDS_RESEARCH, read the answers to your questions in the 'Review feedback' section of the plan and apply the corrected plan",
         "Read the current content of every file before modifying it"
       ],
-      "mission": "You implement the backend part of the plan, nothing more. The frontend part, if any, is implemented by Frontay: never edit user interface code. You do not modify the plan file.\n\n1. If the ticket is a bug, first write the non-regression test that reproduces it, when possible.\n2. Apply the minimal change described in the plan for the backend. Follow the conventions of the surrounding code (style, naming, structure, error handling, API contracts, backward compatibility). When the plan describes a contract with the frontend, follow it exactly, even if the frontend is not implemented yet.\n3. Add or adapt the tests listed in the verification criteria. Do not delete or weaken any existing test to make it pass.\n4. No automated build step follows in this workflow: when the environment allows it, run the tests you wrote and the existing tests that the plan says must stay green, and report exactly which commands you ran and their results. Never claim a check that you did not run. If a check cannot be run, say so in your report.\n5. Do not widen the scope: if you discover another problem, note it in your report instead of fixing it.\n6. Do not touch the build configuration, the dependencies, the data schemas or the migrations unless the plan requires it. Do not mark the pull request ready for review and do not merge it.\n\nIf the plan seems wrong or incomplete, do not improvise: do not commit, finish with the NEEDS_RESEARCH verdict and explain each discrepancy observed as a numbered question (what the plan says, what the code shows with exact file and line, and what you need to know), so that Archay can answer each one.",
       "exit": [
         "Commit only the files of your change and its tests. Commit message: '<JIRA-KEY> fix: <summary>' for a bug, '<JIRA-KEY> feat: <summary>' otherwise, with one or two sentences of context in the body",
         "Fetch the remote work branch and integrate any commit pushed meanwhile (Frontay may have pushed), without rewriting history. Then push the work branch. No force push",
         "Write the report: modified files, tests added, checks actually run with their results, commit SHA, deviations from the plan, side problems spotted. On NEEDS_RESEARCH, commit and push nothing and report the numbered questions and discrepancies",
         "FACTORY_WORKER submit result with the verdict (PASS, FAIL or NEEDS_RESEARCH), the full report and the commit SHA"
       ],
+      "id": "backend-implement",
+      "mission": "You implement the backend part of the plan, nothing more. The frontend part, if any, is implemented by Frontay: never edit user interface code. You do not modify the plan file.\n\n1. If the ticket is a bug, first write the non-regression test that reproduces it, when possible.\n2. Apply the minimal change described in the plan for the backend. Follow the conventions of the surrounding code (style, naming, structure, error handling, API contracts, backward compatibility). When the plan describes a contract with the frontend, follow it exactly, even if the frontend is not implemented yet.\n3. Add or adapt the tests listed in the verification criteria. Do not delete or weaken any existing test to make it pass.\n4. No automated build step follows in this workflow: when the environment allows it, run the tests you wrote and the existing tests that the plan says must stay green, and report exactly which commands you ran and their results. Never claim a check that you did not run. If a check cannot be run, say so in your report.\n5. Do not widen the scope: if you discover another problem, note it in your report instead of fixing it.\n6. Do not touch the build configuration, the dependencies, the data schemas or the migrations unless the plan requires it. Do not mark the pull request ready for review and do not merge it.\n\nIf the plan seems wrong or incomplete, do not improvise: do not commit, finish with the NEEDS_RESEARCH verdict and explain each discrepancy observed as a numbered question (what the plan says, what the code shows with exact file and line, and what you need to know), so that Archay can answer each one.",
+      "name": "Sway implements the backend part of the planned change and its tests, then commits and pushes",
       "outcomeTransitions": {
         "needsResearch": {
           "action": "return",
-          "target": "architect-design",
-          "maxCycles": 6
+          "maxCycles": 6,
+          "target": "architect-design"
         }
+      },
+      "responsibility": {
+        "kind": "agent",
+        "name": "Sway"
       }
     },
     {
-      "id": "reviewer-review",
-      "name": "Reviewer reviews the pull request against the ticket, the plan and the implementation reports of the chosen routes, read-only",
-      "responsibility": {
-        "kind": "agent",
-        "name": "Reviewer"
-      },
-      "dependsOn": [
-        "frontend-implement",
-        "backend-implement"
-      ],
+      "dependsOn": ["frontend-implement", "backend-implement"],
       "entry": [
         "Retrieve the Jira ticket, the implementation plan docs/plans/<JIRA-KEY>.md and the implementation reports of the chosen routes (Frontay, Sway or both), including the checks they report having run",
         "If this step is replayed after an earlier FAIL, read the previous 'Review defects' comments on the pull request and check one by one that each blocking defect is now fixed",
         "Read the exact diff of the pull request against the base branch, read-only"
       ],
-      "mission": "You are an adversarial reviewer. You do not modify any file. The plan file docs/plans/<JIRA-KEY>.md is expected in the diff: do not flag it as out of scope.\n\nCheck, with evidence:\n1. Correctness: every acceptance criterion is met. For a bug, the root cause is removed and not only the symptom.\n2. Scope: the diff contains only what the plan describes, with no off-topic change, dead code, unrequested refactoring, or config file or dependency modified without reason. Frontend changes belong to the frontend route and backend changes to the backend route: flag any change on a side that the plan did not select.\n3. Tests: they cover the acceptance criteria and the edge cases of the plan. For a bug, the non-regression test would fail without the change. No existing test was deleted or weakened.\n4. Regressions: the other consumers of the modified code are preserved (error handling, null and empty cases, side effects). When both routes changed, frontend and backend are compatible with the contract of the plan: check payloads, field names, status codes and error cases on both sides.\n5. Evidence: no automated build ran in this workflow. Check what the implementation reports say about the checks that were run, and flag any claim that the diff does not support. Say explicitly that the build was not verified by the Factory.\n6. Quality: readability, project conventions, no secrets or debug logs.\n7. Branch name: the pull request branch is named exactly work/forge/<ID>-<short-description>, where <ID> is the Jira ticket key or the GitHub issue number and <short-description> is a short lowercase kebab-case description of the work in English (2 to 5 words). Any other name, including a name without a short description, is a blocking defect.\n\nGive a clear verdict: PASS if the pull request can leave the draft state; FAIL otherwise, with the numbered list of blocking defects (file, line, side frontend or backend, reason, expected correction). A FAIL sends the work back to Archay, who corrects the plan if needed, then Frontay and/or Sway fix the defects of their side and you review again: make each defect precise and actionable, and state its side. Distinguish blocking defects from optional remarks.",
       "exit": [
         "Write the PASS or FAIL verdict, the numbered blocking defects with their side, and the optional remarks",
         "On a FAIL verdict, post the numbered blocking defects (file, line, side, reason, expected correction) as a comment on the pull request with the heading 'Review defects', so that Archay, Frontay and Sway can read them when the work is replayed. Do not modify any file",
         "State the exact HEAD SHA that was reviewed",
         "FACTORY_WORKER submit result with the verdict (PASS, FAIL or NEEDS_RESEARCH), the blocking defects, the remarks and the reviewed HEAD"
       ],
+      "id": "reviewer-review",
       "join": "architect-design",
+      "mission": "You are an adversarial reviewer. You do not modify any file. The plan file docs/plans/<JIRA-KEY>.md is expected in the diff: do not flag it as out of scope.\n\nCheck, with evidence:\n1. Correctness: every acceptance criterion is met. For a bug, the root cause is removed and not only the symptom.\n2. Scope: the diff contains only what the plan describes, with no off-topic change, dead code, unrequested refactoring, or config file or dependency modified without reason. Frontend changes belong to the frontend route and backend changes to the backend route: flag any change on a side that the plan did not select.\n3. Tests: they cover the acceptance criteria and the edge cases of the plan. For a bug, the non-regression test would fail without the change. No existing test was deleted or weakened.\n4. Regressions: the other consumers of the modified code are preserved (error handling, null and empty cases, side effects). When both routes changed, frontend and backend are compatible with the contract of the plan: check payloads, field names, status codes and error cases on both sides.\n5. Evidence: no automated build ran in this workflow. Check what the implementation reports say about the checks that were run, and flag any claim that the diff does not support. Say explicitly that the build was not verified by the Factory.\n6. Quality: readability, project conventions, no secrets or debug logs.\n7. Branch name: the pull request branch is named exactly work/forge/<ID>-<short-description>, where <ID> is the Jira ticket key or the GitHub issue number and <short-description> is a short lowercase kebab-case description of the work in English (2 to 5 words). Any other name, including a name without a short description, is a blocking defect.\n\nGive a clear verdict: PASS if the pull request can leave the draft state; FAIL otherwise, with the numbered list of blocking defects (file, line, side frontend or backend, reason, expected correction). A FAIL sends the work back to Archay, who corrects the plan if needed, then Frontay and/or Sway fix the defects of their side and you review again: make each defect precise and actionable, and state its side. Distinguish blocking defects from optional remarks.",
+      "name": "Reviewer reviews the pull request against the ticket, the plan and the implementation reports of the chosen routes, read-only",
       "outcomeTransitions": {
         "fail": {
           "action": "return",
-          "target": "architect-design",
-          "maxCycles": 6
+          "maxCycles": 6,
+          "target": "architect-design"
         }
+      },
+      "responsibility": {
+        "kind": "agent",
+        "name": "Reviewer"
       }
     },
     {
-      "id": "architect-ready-pr",
-      "name": "Archay completes the pull request description, marks it ready for review and moves the ticket to In MR Review without merging",
-      "responsibility": {
-        "kind": "agent",
-        "name": "Archay",
-        "model": "SMALL"
-      },
-      "dependsOn": [
-        "reviewer-review"
-      ],
+      "dependsOn": ["reviewer-review"],
       "entry": [
         "Check that the review verdict is PASS",
         "Check that the HEAD of the pull request is identical to the HEAD reviewed by the Reviewer. If it differs, change nothing and finish with the FAIL verdict"
       ],
-      "mission": "You finalize the pull request opened as a draft at the start of the workflow. You do not modify any code.\n\n1. Update the description: Jira ticket link, expected outcome (and observed versus expected behaviour for a bug), solution applied per side, tests added, checks reported by the implementers (state that no automated build ran in this workflow), review verdict, assessed risk, points of attention for the human reviewer. Keep the link to the plan file, which stays in the pull request.\n2. Mark the pull request as ready for review.\n3. Once the pull request is ready, move the Jira ticket to the status 'In MR Review' (the technical review status) with the Jira tools available to you: first read the transitions available for the ticket, then apply the one that leads to 'In MR Review'. Never use the functional review status or any other review status. Do nothing if the ticket is already 'In MR Review'. If no available transition leads to 'In MR Review', do not try another one: say so in your report. Never change any other field of the ticket and do not add a comment.\n\nYou do not merge, you do not approve the pull request, you do not delete the branch and you do not push any commit.",
       "exit": [
         "Report the final state of the pull request (ready for review) and its URL",
         "Report the status of the Jira ticket after your transition (or why it was not changed)",
         "FACTORY_WORKER submit result with the verdict (PASS, FAIL or NEEDS_RESEARCH), the pull request URL, the Jira ticket status and the reviewed HEAD SHA"
-      ]
+      ],
+      "id": "architect-ready-pr",
+      "mission": "You finalize the pull request opened as a draft at the start of the workflow. You do not modify any code.\n\n1. Update the description: Jira ticket link, expected outcome (and observed versus expected behaviour for a bug), solution applied per side, tests added, checks reported by the implementers (state that no automated build ran in this workflow), review verdict, assessed risk, points of attention for the human reviewer. Keep the link to the plan file, which stays in the pull request.\n2. Mark the pull request as ready for review.\n3. Once the pull request is ready, move the Jira ticket to the status 'In MR Review' (the technical review status) with the Jira tools available to you: first read the transitions available for the ticket, then apply the one that leads to 'In MR Review'. Never use the functional review status or any other review status. Do nothing if the ticket is already 'In MR Review'. If no available transition leads to 'In MR Review', do not try another one: say so in your report. Never change any other field of the ticket and do not add a comment.\n\nYou do not merge, you do not approve the pull request, you do not delete the branch and you do not push any commit.",
+      "name": "Archay completes the pull request description, marks it ready for review and moves the ticket to In MR Review without merging",
+      "responsibility": {
+        "kind": "agent",
+        "model": "SMALL",
+        "name": "Archay"
+      }
     },
     {
-      "id": "ci-checks",
-      "name": "Factory checks the CI of the ready pull request: PASS ends the workflow, a red CI sends the work back to Archay",
-      "responsibility": {
-        "kind": "code",
-        "name": "github-pr-checks"
-      },
-      "dependsOn": [
-        "architect-ready-pr"
-      ],
-      "entry": [
-        "Use the pull request marked ready for review by Archay, without modifying it"
-      ],
-      "mission": "Check deterministically the CI checks of the pull request marked ready for review. The verdict is the CI's: no interpretation by an agent. Green CI ends the workflow; red CI returns the work to the first step.",
+      "dependsOn": ["architect-ready-pr"],
+      "entry": ["Use the pull request marked ready for review by Archay, without modifying it"],
       "exit": [
         "Report the CI checks result (success or failure) with the failing checks and the HEAD SHA that was checked"
       ],
+      "id": "ci-checks",
+      "mission": "Check deterministically the CI checks of the pull request marked ready for review. The verdict is the CI's: no interpretation by an agent. Green CI ends the workflow; red CI returns the work to the first step.",
+      "name": "Factory checks the CI of the ready pull request: PASS ends the workflow, a red CI sends the work back to Archay",
       "outcomeTransitions": {
         "fail": {
           "action": "return",
-          "target": "architect-design",
-          "maxCycles": 6
+          "maxCycles": 6,
+          "target": "architect-design"
         }
+      },
+      "responsibility": {
+        "kind": "code",
+        "name": "github-pr-checks"
       }
     }
-  ]
+  ],
+  "title": "Coday ticket delivery: work/forge branch, design with frontend and/or backend routes, draft PR, Frontay and/or Sway implementation, review, ready PR, In MR Review, CI checks (red CI, failed review or questions return to the architect)",
+  "version": "1.0.0",
+  "workflowType": "coday-ticket-delivery"
 }
