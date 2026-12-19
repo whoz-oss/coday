@@ -316,7 +316,7 @@ class FeedbackRoutingTest {
         val st = routingOf("Could we filter by date?")
         assertEquals(FeedbackRoutePhase.SIMULATED, st.phase)
         assertContains(st.preview!!, "@Architect")
-        assertContains(st.preview!!, "doubtful")
+        assertContains(st.preview, "doubtful")
         assertTrue(cases.postAttempts.isEmpty() && cases.openCalls.isEmpty() && replies().isEmpty() && notifier.sent.isEmpty())
         assertTrue(reactions().isEmpty(), "no acknowledgement in SIMULATE")
         sweep(45)
