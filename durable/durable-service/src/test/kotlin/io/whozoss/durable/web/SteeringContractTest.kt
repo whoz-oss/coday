@@ -27,8 +27,8 @@ class SteeringContractTest {
 
     /** (method, path, operationId) of every operation of the contract. */
     private fun operations(): List<Triple<String, String, String>> = buildList {
-        contract().path("paths").fields().forEach { (path, item) ->
-            item.fields().forEach { (method, op) ->
+        contract().path("paths").properties().forEach { (path, item) ->
+            item.properties().forEach { (method, op) ->
                 if (method in setOf("get", "post", "put", "patch", "delete")) add(Triple(method, path, op.path("operationId").asText()))
             }
         }
