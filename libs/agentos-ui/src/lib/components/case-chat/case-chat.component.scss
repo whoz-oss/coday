@@ -752,21 +752,36 @@
     }
 
     &__turn--interim &__message-actions {
-      // The size of the buttons is theirs to set: the band is 28px high, the icons 16px, so 6px stay above and below.
-      --mat-icon-button-state-layer-size: 28px;
-      --mat-icon-button-icon-size: 16px;
-
       // Out of the flow, at the bottom of the turn, which ends where the bubble does: nothing about the height of the
-      // bubble or the gap between the items of the turn can move it, as a negative margin did.
+      // bubble or the gap between the items of the turn can move it, as a negative margin did. Lifted from the edge, so
+      // the buttons sit in the 28px the bubble keeps free at its bottom rather than on its border.
       position: absolute;
       z-index: 1;
-      bottom: 0;
-      // The icon starts where the text does: border 2px + padding 18px, minus the 6px between the button and its icon.
-      left: 14px;
-      height: 28px;
+      bottom: 4px;
+      // The icon starts where the text does: border 2px + padding 18px, minus the 4px between a button and its icon.
+      left: 16px;
+      height: 24px;
       opacity: 0;
       pointer-events: none;
       transition: opacity 120ms ease;
+    }
+
+    // 24px buttons, 16px icons, set on the button and on the glyph themselves, with explicit sizes: a previous attempt
+    // set only the two variables on the actions host and the buttons kept their size (seen on screen, cause not
+    // established), so nothing here relies on how the theme resolves them.
+    &__turn--interim &__message-actions ::ng-deep .mat-mdc-icon-button {
+      --mat-icon-button-state-layer-size: 24px;
+      --mat-icon-button-icon-size: 16px;
+
+      width: 24px;
+      height: 24px;
+      padding: 4px;
+    }
+
+    &__turn--interim &__message-actions ::ng-deep mat-icon {
+      width: 16px;
+      height: 16px;
+      font-size: 16px;
     }
 
     &__turn--interim:hover &__message-actions,
