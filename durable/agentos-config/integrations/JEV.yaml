@@ -17,7 +17,7 @@ description: "jev judge for coday-durable sweeps, through Requesty."
 authSettingName: "JEV_API_KEY"
 parameters:
   spec: { file: "{{NAMESPACE_CONFIG_PATH}}/specs/jev-systemone.yaml" }
-  baseUrl: "https://router.requesty.ai"
+  baseUrl: "https://router.eu.requesty.ai"
   allowMutations: true
   includeOperations: ["askChat"]
   responseFormat: "json"
