@@ -10,7 +10,7 @@ info:
     Factory once the PR of a ticket is open. They accept the trusted service credential only (DURABLE_API_TOKEN, when
     set), never a personal one. (2) the STEERING tools (tag `steering`, under
     /api/durable/steering), integration CODAY_DURABLE_STEERING: inspect_source,
-    propose_watch, create_watch, start_watch, stop_watch, update_watch_rules, update_watch_workflow, sweep_watch,
+    propose_watch, create_watch, start_watch, stop_watch, update_watch_rules, update_watch_feedback, update_watch_workflow, sweep_watch,
     list_watches, get_watch, list_items, get_item, sequence_item, attach_run, reset_item_workflow, resolve_item,
     reopen_item, dispatch_case, get_dispatched_case.
     Delete and general watch edits stay in the cockpit. The steering tools need the calling user's personal
@@ -160,6 +160,28 @@ paths:
       responses:
         '200': { description: The watch with its new rules. }
         '400': { description: 'Nothing to change, or invalid rules.' }
+        '404': { description: No such watch for this user. }
+  /api/durable/steering/watches/{id}/feedback:
+    post:
+      operationId: update_watch_feedback
+      tags: [steering]
+      summary: Change the Slack feedback settings of one of your SLACK_CHANNEL watches (routing mode, architect, Jira project, triagers, hold, ack, author question, memory).
+      description: >-
+        Only a SLACK_CHANNEL watch, only these settings. Send only the fields to change; triagers replaces the whole list; an empty text
+        clears a name (back to the default). mode ON makes durable reply in the channel, open AgentOS cases, Jira tickets (through the
+        architect) and Factory bug-analysis runs: ask the user before turning it ON, and prefer SIMULATE first (durable says in the cockpit
+        who would get what, writes nothing). The supervisor instructions, the source, the schedule and the status cannot be changed here.
+        The answer's nextStep says what the routing still lacks (an architect agent).
+      parameters:
+        - $ref: '#/components/parameters/WatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeedbackPatch' }
+      responses:
+        '200': { description: The watch with its new feedback settings (feedbackRouting). }
+        '400': { description: 'Nothing to change, not a SLACK_CHANNEL watch, or invalid settings; the message says which.' }
         '404': { description: No such watch for this user. }
   /api/durable/steering/watches/{id}/sweeps:
     post:
@@ -567,6 +589,23 @@ components:
               id: { type: string }
               description: { type: string, description: In the language of the ticket authors; shown as is in the Jira comment. }
               required: { type: boolean, default: true }
+        feedback: { $ref: '#/components/schemas/FeedbackPatch' }
+    FeedbackPatch:
+      type: object
+      description: SLACK_CHANNEL watches only. Every field optional; absent = unchanged (at creation, the default).
+      properties:
+        mode: { type: string, enum: [OFF, SIMULATE, ON], description: 'OFF (default): triage only. SIMULATE: says in the cockpit who would get what, writes nothing. ON: routes for real (needs the user''s yes).' }
+        architectAgent: { type: string, description: 'Agent of the watch namespace that handles evolutions and questions (one AgentOS case per message, Jira read/create). Needed unless the service has a default.' }
+        jiraProjectKey: { type: string, pattern: '^[A-Z][A-Z0-9_]+$', description: 'Jira project where the architect creates tickets, e.g. SUP.' }
+        slackIntegration: { type: string, description: 'AgentOS Slack integration used to reply and react; empty = the service default (SLACK).' }
+        bugWorkflowType: { type: string, description: 'Factory workflow a bug goes to; empty = bug-analysis. Must be allowed or registered in Factory.' }
+        maxPerDay: { type: integer, minimum: 0, maximum: 500, description: 'Messages routed per day at most (default 20).' }
+        triagers: { type: array, items: { type: string }, description: 'Slack user ids (U0123ABCD) whose reactions :bug: :bulb: :question: :x: correct the triage. Replaces the list; at most 30.' }
+        holdMinutes: { type: integer, minimum: 0, maximum: 1440, description: 'Under ON, how long a triaged message waits for a triager correction before it is routed (default 30).' }
+        askAuthor: { type: boolean, description: 'Allow the architect one question to the author in the thread (default true).' }
+        infoWaitHours: { type: integer, minimum: 1, maximum: 336, description: 'How long the author has to answer that question (default 48).' }
+        ackReaction: { type: string, description: 'Emoji name put on a message when it is handed over (default eyes); empty = none.' }
+        memoryIntegration: { type: string, description: 'AgentOS coday-memory integration (e.g. CODAY_MEMORY) where triager corrections are remembered as precedents; empty = none.' }
     RulesPatch:
       type: object
       properties:

@@ -14,7 +14,7 @@
 # baseUrl and the document url use `localhost`: the service only accepts a loopback Host.
 name: "CODAY_DURABLE_STEERING"
 integrationType: "HTTP_API"
-description: "coday-durable steering (LOCAL DEV, no credential): watches (inspect, propose, create, start, stop, rules, workflow, sweep, list, get), items (list, get, sequence, attach_run, reset_item_workflow, resolve, reopen), and cross-namespace case dispatch (dispatch_case, get_dispatched_case). No delete."
+description: "coday-durable steering (LOCAL DEV, no credential): watches (inspect, propose, create, start, stop, rules, Slack feedback settings, workflow, sweep, list, get), items (list, get, sequence, attach_run, reset_item_workflow, resolve, reopen), and cross-namespace case dispatch (dispatch_case, get_dispatched_case). No delete."
 parameters:
   spec: { url: "http://localhost:8142/api/durable/openapi/agent.yaml", refreshMinutes: 60 }
   baseUrl: "http://localhost:8142"
@@ -28,6 +28,7 @@ parameters:
     - "start_watch"
     - "stop_watch"
     - "update_watch_rules"
+    - "update_watch_feedback"
     - "update_watch_workflow"
     - "sweep_watch"
     - "list_watches"

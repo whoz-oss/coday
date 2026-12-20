@@ -619,6 +619,7 @@ AgentOS `HTTP_API` integration, `CODAY_DURABLE_STEERING`**, over the same contra
 | `create_watch` | `POST /api/durable/steering/watches` | stores the watch **PAUSED**; refused while required config is missing |
 | `start_watch` | `POST /api/durable/steering/watches/{id}/start` | activates a watch never started; **does not resume one the user stopped** (409) |
 | `update_watch_rules` | `POST /api/durable/steering/watches/{id}/rules` | only `minOccurrences`, `criticalScore`, `criticalServices`, `ignorePatterns`, `statuses`, `readinessEnabled`, `readinessCriteria` |
+| `update_watch_feedback` | `POST /api/durable/steering/watches/{id}/feedback` | Slack feedback watches only: the feedback settings (`mode` OFF / SIMULATE / ON, `architectAgent`, `jiraProjectKey`, `bugWorkflowType`, `maxPerDay`, `triagers`, `holdMinutes`, `askAuthor`, `infoWaitHours`, `ackReaction`, `memoryIntegration`, `slackIntegration`); also accepted as `feedback` by `propose_watch` / `create_watch`. Never the supervisor instructions |
 | `sweep_watch` | `POST /api/durable/steering/watches/{id}/sweeps` | runs one sweep of the caller's own watch now (a manual sweep, same pipeline and caps as "Analyse now" in the cockpit); one per slot |
 | `list_watches`, `get_watch` | `GET …/watches[/{id}]` | the caller's own watches |
 | `list_items`, `get_item` | `GET …/watches/{id}/items`, `GET …/items/{id}` | items, status history, a few bounded evidence excerpts |
@@ -687,10 +688,12 @@ The code: `pipeline/SteeringService.kt` (all the logic, reusing `WatchService`, 
 2. Copy [`agentos-config/integrations/CODAY_DURABLE_STEERING.yaml`](agentos-config/integrations/CODAY_DURABLE_STEERING.yaml) (ten operations)
    to the namespace **in addition to** the existing `CODAY_DURABLE.yaml` (untouched), and create the user-scope Auth Setting
    `CODAY_DURABLE_STEERING_TOKEN` (`BEARER_TOKEN`) for each user.
-3. Install the skill: copy [`agentos-config/skills/coday-pilotage/`](agentos-config/skills/coday-pilotage/SKILL.md) to
-   `<namespace configPath>/skills/coday-pilotage/` (flat layout, `name` = `coday-pilotage`).
+3. Install the skills: copy [`agentos-config/skills/coday-pilotage/`](agentos-config/skills/coday-pilotage/SKILL.md) and
+   [`agentos-config/skills/coday-durable-setup/`](agentos-config/skills/coday-durable-setup/SKILL.md) to
+   `<namespace configPath>/skills/<name>/` (flat layout). `coday-durable-setup` sets a Slack feedback channel up end to end and lists
+   what only the user can do (Slack scopes, app grants); it uses `AGENTOS_CONFIG` / `FACTORY_AUTHORING` when the agent has them.
 4. Merge [`agentos-config/agents/CodayPilot.template.yaml`](agentos-config/agents/CodayPilot.template.yaml) into the general `Coday` agent of the
-   personal namespace: `skillSelectors: [coday-pilotage]` and the explicit tool allowlists (a skill grants no tool). Use the
+   personal namespace: `skillSelectors: [coday-pilotage, coday-durable-setup]` and the explicit tool allowlists (a skill grants no tool). Use the
    **advanced** execution mode so that `create_watch` / `start_watch` ask the user for confirmation. No existing agent was edited.
    `Durablay` keeps the sweep tools only and the template does not bind `CODAY_DURABLE` at all (both pinned by tests).
 5. The service needs `DURABLE_AGENTOS_AGENT_CONFIG_ID` to start a watch, and the Slack / judge settings above.

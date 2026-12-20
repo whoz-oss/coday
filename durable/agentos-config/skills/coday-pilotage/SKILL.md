@@ -179,6 +179,8 @@ why.
 - `update_watch_rules` changes only thresholds, ignored patterns, critical services, the statuses kept, the readiness
 switch (`readinessEnabled`) and the readiness criteria of
 one of the user's own watches; use it when the user asks for exactly that, and show the new rules back.
+- `update_watch_feedback` changes the Slack feedback settings of a Slack feedback watch (routing mode, architect, Jira project,
+  triagers...): follow the skill `coday-durable-setup` for it.
 
 ## Limits you must respect
 

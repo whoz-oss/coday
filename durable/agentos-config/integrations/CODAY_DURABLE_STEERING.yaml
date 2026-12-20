@@ -17,7 +17,7 @@
 # (no authSettingName; only answered by a coday-durable started with DURABLE_LOCAL_STEERING=true).
 name: "CODAY_DURABLE_STEERING"
 integrationType: "HTTP_API"
-description: "coday-durable steering: watches (inspect, propose, create, start, stop, rules, workflow, sweep, list, get), items (list, get, sequence, attach_run, reset_item_workflow, resolve, reopen), and cross-namespace case dispatch (dispatch_case, get_dispatched_case). No delete."
+description: "coday-durable steering: watches (inspect, propose, create, start, stop, rules, Slack feedback settings, workflow, sweep, list, get), items (list, get, sequence, attach_run, reset_item_workflow, resolve, reopen), and cross-namespace case dispatch (dispatch_case, get_dispatched_case). No delete."
 authSettingName: "CODAY_DURABLE_STEERING_TOKEN"
 parameters:
   spec: { url: "http://localhost:8142/api/durable/openapi/agent.yaml", refreshMinutes: 60 }
@@ -32,6 +32,7 @@ parameters:
     - "start_watch"
     - "stop_watch"
     - "update_watch_rules"
+    - "update_watch_feedback"
     - "update_watch_workflow"
     - "sweep_watch"
     - "list_watches"

@@ -165,6 +165,18 @@ class WatchService(
         return watches.save(watch.copy(actions = watch.actions.copy(workflowType = clean), updatedAt = clock.instant()))
     }
 
+    /**
+     * Replaces the Slack feedback settings of a watch ([WatchActions.feedbackRouting]), nothing else, cleaned and checked like the cockpit
+     * does. The routing already under way on items is untouched: the next sweep reads the new settings.
+     */
+    fun updateFeedbackRouting(id: String, routing: io.whozoss.durable.domain.FeedbackRouting): Watch {
+        val watch = get(id)
+        val kind = watch.origin?.kind ?: watch.sources.firstOrNull()?.kind ?: SourceKind.DATADOG_LOGS
+        val clean = cleanActions(watch.actions.copy(feedbackRouting = routing))
+        feedbackRoutingInvalid(kind, clean.feedbackRouting)?.let { throw IllegalArgumentException(it) }
+        return watches.save(watch.copy(actions = watch.actions.copy(feedbackRouting = clean.feedbackRouting), updatedAt = clock.instant()))
+    }
+
     private fun draftOf(input: WatchInput, owner: String?, inspection: InspectResult, now: Instant): Watch {
         val sources = sourcesOf(input, inspection.sources)
         checkSources(input.kind, sources)

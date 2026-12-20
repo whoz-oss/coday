@@ -11,6 +11,10 @@ import io.whozoss.durable.domain.ActionKind
 import io.whozoss.durable.domain.FactoryScope
 import io.whozoss.durable.domain.FailureAnalysis
 import io.whozoss.durable.domain.FailureResponse
+import io.whozoss.durable.domain.FeedbackRouting
+import io.whozoss.durable.domain.FeedbackRoutingMode
+import io.whozoss.durable.domain.FeedbackRoutingState
+import io.whozoss.durable.domain.FeedbackState
 import io.whozoss.durable.domain.IncidentCategory
 import io.whozoss.durable.domain.IncidentStatus
 import io.whozoss.durable.domain.ReadinessCriterion
@@ -110,6 +114,71 @@ data class SteeringWatchRequest(
      * hosts the schedule of the watch.
      */
     val factoryWorkstream: String? = null,
+    /** Slack feedback channel only: its feedback settings, as for update_watch_feedback. Absent = routing OFF and the defaults. */
+    val feedback: SteeringFeedbackPatch? = null,
+)
+
+/**
+ * The Slack feedback settings of a SLACK_CHANNEL watch an agent may set ([FeedbackRouting]). Send only what changes; [triagers] replaces
+ * the list; an empty text clears a name (back to the default). The supervisor instructions are not here: they stay in the cockpit.
+ */
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class SteeringFeedbackPatch(
+    val mode: FeedbackRoutingMode? = null,
+    val architectAgent: String? = null,
+    val jiraProjectKey: String? = null,
+    val slackIntegration: String? = null,
+    val bugWorkflowType: String? = null,
+    val maxPerDay: Int? = null,
+    val triagers: List<String>? = null,
+    val holdMinutes: Int? = null,
+    val askAuthor: Boolean? = null,
+    val infoWaitHours: Int? = null,
+    val ackReaction: String? = null,
+    val memoryIntegration: String? = null,
+) {
+    val empty: Boolean
+        get() = listOf(
+            mode, architectAgent, jiraProjectKey, slackIntegration, bugWorkflowType, maxPerDay, triagers, holdMinutes, askAuthor,
+            infoWaitHours, ackReaction, memoryIntegration,
+        ).all { it == null }
+
+    fun applyTo(current: FeedbackRouting) = current.copy(
+        mode = mode ?: current.mode,
+        architectAgent = architectAgent ?: current.architectAgent,
+        jiraProjectKey = jiraProjectKey ?: current.jiraProjectKey,
+        slackIntegration = slackIntegration ?: current.slackIntegration,
+        bugWorkflowType = bugWorkflowType ?: current.bugWorkflowType,
+        maxPerDay = maxPerDay ?: current.maxPerDay,
+        triagers = triagers ?: current.triagers,
+        holdMinutes = holdMinutes ?: current.holdMinutes,
+        askAuthor = askAuthor ?: current.askAuthor,
+        infoWaitHours = infoWaitHours ?: current.infoWaitHours,
+        ackReaction = ackReaction ?: current.ackReaction,
+        memoryIntegration = memoryIntegration ?: current.memoryIntegration,
+    )
+}
+
+/** Where a Slack feedback message stands, as the steering agent needs to see it: the triage, then the routing. */
+data class SteeringFeedbackView(
+    val classification: String,
+    val confidence: String,
+    val decision: String,
+    /** JUDGE, or HUMAN once a triager corrected it by reaction ([correctedBy]). */
+    val classifiedBy: String,
+    val judgeClassification: String?,
+    val correctedBy: String?,
+    val task: String?,
+    val phase: String?,
+    val outcome: String?,
+    val caseId: String?,
+    val workflowId: String?,
+    val ticket: String?,
+    val replyUncertain: Boolean,
+    val question: String?,
+    val preview: String?,
+    /** Why the message was not routed (no architect, cap reached, mode SIMULATE...), or the last error. */
+    val reason: String?,
 )
 
 /** The only rules an agent may change on an existing watch. */
@@ -156,6 +225,8 @@ data class ResolvedWatch(
     /** Factory executions: what is read (ALL workstreams the owner may read, ONE workstream, or the ONE namespace of a watch stored before the scope existed). */
     val factoryScope: FactoryScope? = null,
     val factoryWorkstream: String? = null,
+    /** Slack feedback channel only: its feedback settings. */
+    val feedbackRouting: FeedbackRouting? = null,
 )
 
 data class DryRunStatus(val supported: Boolean, val reason: String)
@@ -199,6 +270,8 @@ data class SteeringWatchView(
     val failureAnalysis: FailureAnalysis = FailureAnalysis(),
     val factoryScope: FactoryScope? = null,
     val factoryWorkstream: String? = null,
+    /** Slack feedback channel only: its feedback settings (change them with update_watch_feedback). */
+    val feedbackRouting: FeedbackRouting? = null,
 )
 
 data class SteeringItemView(
@@ -226,6 +299,8 @@ data class SteeringItemView(
     val sequencingReason: String? = null,
     val footprintFiles: List<String> = emptyList(),
     val footprintModules: List<String> = emptyList(),
+    /** Slack feedback channel only: the triage and the routing of the message. */
+    val feedback: SteeringFeedbackView? = null,
 )
 
 /** One action of a sweep, as the steering agent needs to see it: what was planned for which item and how it ended. */
@@ -451,6 +526,35 @@ class SteeringService(
             ),
         )
         return viewOf(watchService.updateRules(watch.id, next))
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // update_watch_feedback
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Changes the Slack feedback settings of one of the owner's SLACK_CHANNEL watches, only the fields of [SteeringFeedbackPatch]. Turning the
+     * routing ON makes durable reply in the channel and open cases, tickets and Factory runs: the agent asks the user first (the tool cannot
+     * check that). The supervisor instructions, the source and the schedule are not reachable from here.
+     */
+    fun updateFeedback(owner: String, id: String, patch: SteeringFeedbackPatch): SteeringWatchView {
+        val watch = owned(owner, id)
+        require(kindOf(watch) == SourceKind.SLACK_CHANNEL) { "Feedback settings are only for a SLACK_CHANNEL watch; this one reads ${kindOf(watch)}." }
+        require(!patch.empty) {
+            "Nothing to change: give at least one of mode, architectAgent, jiraProjectKey, slackIntegration, bugWorkflowType, maxPerDay, " +
+                "triagers, holdMinutes, askAuthor, infoWaitHours, ackReaction, memoryIntegration."
+        }
+        return viewOf(watchService.updateFeedbackRouting(watch.id, feedbackOf(patch, watch.actions.feedbackRouting)))
+    }
+
+    /** The patch applied on [current], with the Factory workflow of a bug checked like workflowType. */
+    private fun feedbackOf(patch: SteeringFeedbackPatch, current: FeedbackRouting): FeedbackRouting {
+        patch.bugWorkflowType?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            require(workflowTypeAllowed(it)) {
+                "bugWorkflowType '$it' is not allowed for agents: one of ${allowedWorkflowTypes().sorted().joinToString()} or a workflow registered in Factory"
+            }
+        }
+        return patch.applyTo(current)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -837,6 +941,7 @@ class SteeringService(
                 maxWorkflowsPerSweep = perSweep,
                 maxWorkflowsPerDay = perDay,
                 failureAnalysis = failureAnalysisOf(request),
+                feedbackRouting = request.feedback?.let { feedbackOf(it, FeedbackRouting()) } ?: FeedbackRouting(),
             ),
             // Never from the model: the watch runs on the configured scheduler agent.
             agentConfigId = null,
@@ -960,7 +1065,10 @@ class SteeringService(
         failureAnalysis = watch.actions.failureAnalysis,
         factoryScope = watch.actions.factoryScope,
         factoryWorkstream = watch.actions.factoryWorkstream,
+        feedbackRouting = watch.actions.feedbackRouting.takeIf { kindOf(watch) == SourceKind.SLACK_CHANNEL },
     )
+
+    private fun kindOf(watch: Watch): SourceKind = watch.origin?.kind ?: watch.sources.firstOrNull()?.kind ?: SourceKind.DATADOG_LOGS
 
     private fun sourceView(source: io.whozoss.durable.domain.WatchSource) =
         SteeringSourceView(source.id, source.title, source.query, source.enabled, source.config)
@@ -1003,11 +1111,46 @@ class SteeringService(
             nextStep = if (watch.status == WatchStatus.PAUSED && watch.scheduledPromptId == null) {
                 "Created but not running: call start_watch once the user approves."
             } else {
-                null
+                feedbackMissing(watch)
             },
             failureAnalysis = watch.actions.failureAnalysis,
             factoryScope = watch.actions.factoryScope,
             factoryWorkstream = watch.actions.factoryWorkstream,
+            feedbackRouting = watch.actions.feedbackRouting.takeIf { kindOf(watch) == SourceKind.SLACK_CHANNEL },
+        )
+    }
+
+    /** What a Slack feedback watch whose routing is on still lacks to route anything, or null. */
+    private fun feedbackMissing(watch: Watch): String? {
+        val routing = watch.actions.feedbackRouting
+        if (kindOf(watch) != SourceKind.SLACK_CHANNEL || routing.mode == FeedbackRoutingMode.OFF) return null
+        if (routing.architectAgent.isNullOrBlank() && settings.current().defaultArchitectAgent.isBlank()) {
+            return "Feedback routing is ${routing.mode} but no architect agent is named (and the service has no default): " +
+                "set feedback.architectAgent with update_watch_feedback, an agent deployed to the owner in the watch's namespace."
+        }
+        return null
+    }
+
+    private fun feedbackView(item: WorkItem): SteeringFeedbackView? {
+        val triage = FeedbackState.of(item.attributes) ?: return null
+        val routing = FeedbackRoutingState.of(item.attributes)
+        return SteeringFeedbackView(
+            classification = triage.classification.name,
+            confidence = triage.confidence.name,
+            decision = triage.decision.name,
+            classifiedBy = triage.classifiedBy,
+            judgeClassification = triage.judgeClassification?.name,
+            correctedBy = triage.correctedBy,
+            task = routing?.task?.name,
+            phase = routing?.phase?.name,
+            outcome = routing?.outcome?.name,
+            caseId = routing?.caseId,
+            workflowId = routing?.workflowId,
+            ticket = routing?.ticket,
+            replyUncertain = routing?.replyUncertain == true || routing?.questionUncertain == true,
+            question = routing?.question?.take(NOTE_MAX),
+            preview = routing?.preview?.take(NOTE_MAX),
+            reason = (routing?.unavailableReason ?: routing?.lastError)?.take(NOTE_MAX),
         )
     }
 
@@ -1039,6 +1182,7 @@ class SteeringService(
             sequencingReason = gate.note ?: seq?.reason,
             footprintFiles = fp.files,
             footprintModules = fp.modules,
+            feedback = feedbackView(item),
         )
     }
 

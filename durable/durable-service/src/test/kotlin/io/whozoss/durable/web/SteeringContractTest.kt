@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
  */
 class SteeringContractTest {
     private val steeringOperations = setOf(
-        "inspect_source", "propose_watch", "create_watch", "start_watch", "stop_watch", "update_watch_rules",
+        "inspect_source", "propose_watch", "create_watch", "start_watch", "stop_watch", "update_watch_rules", "update_watch_feedback",
         "update_watch_workflow", "sweep_watch", "list_watches", "get_watch", "list_items", "get_item",
         "sequence_item", "attach_run", "reset_item_workflow", "resolve_item", "reopen_item",
         "dispatch_case", "get_dispatched_case",
@@ -60,7 +60,7 @@ class SteeringContractTest {
         val methods = SteeringController::class.java.declaredMethods.map { it.name }.toSet()
         assertEquals(
             setOf(
-                "inspectSource", "proposeWatch", "createWatch", "startWatch", "stopWatch", "updateWatchRules",
+                "inspectSource", "proposeWatch", "createWatch", "startWatch", "stopWatch", "updateWatchRules", "updateWatchFeedback",
                 "updateWatchWorkflow", "sweepWatch", "listWatches", "getWatch", "listItems", "getItem",
                 "sequenceItem", "attachRun", "resetItemWorkflow", "resolveItem", "reopenItem",
                 "dispatchCase", "getDispatchedCase",
@@ -168,7 +168,7 @@ class SteeringContractTest {
         assertTrue(template.path("integrations").path("CODAY_DURABLE").isMissingNode, "the sweep integration must not be bound")
         val tools = template.path("integrations").path("CODAY_DURABLE_STEERING").map { it.asText() }.toSet()
         assertEquals(steeringOperations, tools)
-        assertEquals(listOf("coday-pilotage"), template.path("skillSelectors").map { it.asText() })
+        assertEquals(listOf("coday-pilotage", "coday-durable-setup"), template.path("skillSelectors").map { it.asText() })
         // Factory: one-off start and reads only, no retry / cancel.
         val factory = template.path("integrations").path("FACTORY_WORKSTREAM").map { it.asText() }.toSet()
         assertTrue("start_workflow" in factory)

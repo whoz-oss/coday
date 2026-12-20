@@ -6,6 +6,7 @@ import io.whozoss.durable.pipeline.DispatchedCaseStatusView
 import io.whozoss.durable.pipeline.DispatchedCaseView
 import io.whozoss.durable.pipeline.InspectResult
 import io.whozoss.durable.pipeline.SequencingAck
+import io.whozoss.durable.pipeline.SteeringFeedbackPatch
 import io.whozoss.durable.pipeline.SteeringItemDetail
 import io.whozoss.durable.pipeline.SteeringItemView
 import io.whozoss.durable.pipeline.SteeringRulesPatch
@@ -107,6 +108,11 @@ class SteeringController(
     @PostMapping("/watches/{id}/rules")
     fun updateWatchRules(request: HttpServletRequest, @PathVariable id: String, @RequestBody patch: SteeringRulesPatch): SteeringWatchView =
         steering.updateRules(identity.owner(request), id, patch)
+
+    /** Slack feedback settings of a SLACK_CHANNEL watch (mode, architect, Jira project, triagers, hold, ack, author question, memory). */
+    @PostMapping("/watches/{id}/feedback")
+    fun updateWatchFeedback(request: HttpServletRequest, @PathVariable id: String, @RequestBody patch: SteeringFeedbackPatch): SteeringWatchView =
+        steering.updateFeedback(identity.owner(request), id, patch)
 
     @GetMapping("/watches")
     fun listWatches(request: HttpServletRequest): List<SteeringWatchView> =
