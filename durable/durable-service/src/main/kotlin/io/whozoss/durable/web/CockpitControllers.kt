@@ -190,6 +190,8 @@ class WatchController(
     private val ledger: JudgeLedger,
     private val clock: Clock,
     private val scheduler: AgentOsScheduler,
+    /** "Ready to run?" of a watch; null in fixtures that never ask. */
+    private val setup: io.whozoss.durable.pipeline.SetupCheckService? = null,
 ) {
     @PostMapping("/datadog/inspect")
     fun inspect(@RequestBody request: InspectRequest, http: HttpServletRequest): DashboardInspection =
@@ -242,6 +244,11 @@ class WatchController(
 
     @GetMapping("/watches/{id}")
     fun get(@PathVariable id: String): WatchSummary = summary(watchService.get(id))
+
+    /** What the watch needs (tools, agents, workflows, judge, Slack) against what exists for its owner; runs nothing. */
+    @GetMapping("/watches/{id}/setup")
+    fun setup(@PathVariable id: String): io.whozoss.durable.pipeline.SetupView =
+        (setup ?: throw IllegalStateException("setup check unavailable")).check(watchService.get(id))
 
     @PutMapping("/watches/{id}")
     fun update(@PathVariable id: String, @RequestBody input: WatchInput): Watch = watchService.update(id, input)

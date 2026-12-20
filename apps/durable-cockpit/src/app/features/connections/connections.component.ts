@@ -30,7 +30,7 @@ const CHECK_EVERY_MS = 2_000
     <ds-section-header
       class="section"
       title="Connections"
-      description="Datadog, Jira, GitHub, Slack and the judge are reached through AgentOS with your own connections: connect once, every sweep and ticket reuses it. Integration names are set on the Admin page."
+      description="Datadog, Jira, GitHub, Slack and the judge are reached through AgentOS with your own connections: connect once, every check and ticket reuses it. Integration names are set on the Admin page."
     />
 
     <section class="card stack ns">
@@ -381,13 +381,13 @@ export class ConnectionsComponent {
   }
 
   protected roleOf(v: ConnectionsView, c: Connection): string {
-    if (c.integration === v.datadogIntegration) return 'Datadog — dashboards and log sweeps'
-    if (c.integration === v.jiraIntegration) return 'Jira — tickets (source and incident tickets)'
+    if (c.integration === v.datadogIntegration) return 'Datadog — dashboards and log checks'
+    if (c.integration === v.jiraIntegration) return 'Jira — tickets (source and finding tickets)'
     if (v.githubIntegration && c.integration === v.githubIntegration)
       return 'GitHub — issues and Actions runs (read-only)'
     if (v.slackIntegration && c.integration === v.slackIntegration) return 'Slack — channel notifications'
     if (v.judgeIntegration && c.integration === v.judgeIntegration)
-      return 'Judge (jev) — log & ticket readiness via Requesty / System One'
+      return 'Judge (jev) — log criticality and "complete enough?" via Requesty / System One'
     if (v.factoryIntegration && c.integration === v.factoryIntegration) return 'Factory — workflow runs & execution'
     if (v.factoryAuthoringIntegration && c.integration === v.factoryAuthoringIntegration)
       return 'Factory — workflow definitions registry'

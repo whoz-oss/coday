@@ -70,9 +70,12 @@ import {
   Incident,
   IncidentCategory,
   IncidentStatus,
+  SetupCheck,
+  SetupView,
   SweepView,
   WatchSummary,
 } from '../../core/models'
+import { setupIcon, setupSummary, startNotice } from '../../core/setup'
 import { formatInstant } from '../../core/time'
 import {
   CategoryComponent,
@@ -187,6 +190,40 @@ const OPEN: IncidentStatus[] = ['DETECTED', 'TICKETED', 'FIXING', 'IN_REVIEW', '
     .tools {
       margin-top: 12px;
     }
+    .setup {
+      margin: 16px 0 0;
+    }
+    .setup > summary {
+      cursor: pointer;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .setup-line {
+      display: grid;
+      grid-template-columns: 24px 1fr;
+      gap: 2px 8px;
+      padding: 6px 0;
+    }
+    .setup-line .material-icons {
+      font-size: 20px;
+    }
+    .setup-line.MISSING .material-icons {
+      color: var(--color-error, #ec3013);
+    }
+    .setup-line.OK .material-icons {
+      color: var(--color-success, #2e7d32);
+    }
+    .setup-line .fix,
+    .setup-line .copy {
+      grid-column: 2;
+    }
+    .setup-line pre {
+      margin: 4px 0 0;
+      padding: 6px 8px;
+      background: var(--color-surface-muted, rgba(29, 31, 32, 0.04));
+      overflow-x: auto;
+    }
     /*
      * Desktop: the page fits the window (see the shell). The header, the stats, the tabs and the filters keep their
      * height; the panel of the open tab takes what is left and scrolls on its own. Below this width the page scrolls
@@ -233,6 +270,19 @@ export class WatchDetailComponent implements OnInit {
   protected readonly error = signal<string | null>(null)
   protected readonly busy = signal(false)
   protected readonly notice = signal<string | null>(null)
+  /** "Ready to run?": asked on opening, after Start and on demand (it asks AgentOS, so not at every poll). */
+  protected readonly setup = signal<SetupView | null>(null)
+  protected readonly setupLine = computed(() => setupSummary(this.setup()))
+  protected readonly setupProblems = computed(
+    () => this.setup()?.checks.filter((c) => c.state === 'MISSING').length ?? 0
+  )
+  /** The lines shown: problems first, then what could not be checked, then what is fine. */
+  protected readonly setupChecks = computed(() => {
+    const order = { MISSING: 0, UNKNOWN: 1, OK: 2 }
+    return [...(this.setup()?.checks ?? [])].sort((a, b) => order[a.state] - order[b.state])
+  })
+  protected readonly setupIcon = setupIcon
+  protected readonly copied = signal<string | null>(null)
 
   protected readonly statusFilter = signal<StatusFilter>('all')
   /**
@@ -365,6 +415,25 @@ export class WatchDetailComponent implements OnInit {
     this.supervisorDrawer.followWatch(this.id())
     this.destroyRef.onDestroy(() => this.supervisorDrawer.followWatch(null))
     poll(this.destroyRef, () => this.load())
+    this.loadSetup()
+  }
+
+  protected loadSetup(then?: (view: SetupView | null) => void): void {
+    this.api.setup(this.id()).subscribe({
+      next: (view) => {
+        this.setup.set(view)
+        then?.(view)
+      },
+      error: () => {
+        this.setup.set(null)
+        then?.(null)
+      },
+    })
+  }
+
+  protected copy(check: SetupCheck): void {
+    if (!check.copy) return
+    navigator.clipboard?.writeText(check.copy).then(() => this.copied.set(check.id))
   }
 
   protected load(): void {
@@ -433,8 +502,11 @@ export class WatchDetailComponent implements OnInit {
     this.loadIncidents()
   }
 
+  /** Start never waits for the setup: the watch starts, and the problems still open are named in the notice. */
   protected start(): void {
-    this.run(this.api.start(this.id()), 'Watch started.')
+    this.run(this.api.start(this.id()), 'Watch started.', () =>
+      this.loadSetup((view) => this.notice.set(startNotice(view)))
+    )
   }
 
   protected stop(): void {
@@ -463,7 +535,7 @@ export class WatchDetailComponent implements OnInit {
 
   protected remove(): void {
     const name = this.summary()?.watch.name ?? this.id()
-    if (!confirm(`Delete "${name}" and its AgentOS ScheduledPrompt? Incidents are kept.`)) return
+    if (!confirm(`Delete "${name}" and its AgentOS ScheduledPrompt? Findings are kept.`)) return
     this.api.delete(this.id()).subscribe({
       next: () => this.router.navigate(['/watches']),
       error: (e) => this.error.set(errorMessage(e)),
@@ -515,7 +587,7 @@ export class WatchDetailComponent implements OnInit {
     return formatInstant(iso)
   }
 
-  private run(call: Observable<unknown>, done: string): void {
+  private run(call: Observable<unknown>, done: string, after?: () => void): void {
     this.busy.set(true)
     this.error.set(null)
     call.subscribe({
@@ -523,6 +595,7 @@ export class WatchDetailComponent implements OnInit {
         this.busy.set(false)
         this.notice.set(done)
         this.load()
+        after?.()
       },
       error: (e) => {
         this.busy.set(false)

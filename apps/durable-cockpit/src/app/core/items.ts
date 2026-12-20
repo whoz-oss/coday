@@ -101,7 +101,7 @@ export function itemDetail(item: Incident): string | undefined {
 /** A name for the item wherever a single line is needed (page title). */
 export function itemTitle(item: Incident): string {
   const typed = [itemErrorType(item), itemService(item)].filter((part): part is string => !!part).join(' · ')
-  return item.title || typed || itemPattern(item) || item.externalKey || item.jiraKey || 'Incident'
+  return item.title || typed || itemPattern(item) || item.externalKey || item.jiraKey || 'Finding'
 }
 
 /** The Jira ticket of the item: the one created for it, or, for a Jira source, the ticket itself. */
@@ -229,10 +229,10 @@ const FEEDBACK_CLASS_LABELS: Record<FeedbackTriage['classification'], string> = 
 
 /** What the rules decided; who does it (the architect, the Factory analysis run) and whether it is done is the routing's. */
 const FEEDBACK_DECISION_LABELS: Record<FeedbackTriage['decision'], string> = {
-  MUTE: 'Muted, no answer',
+  MUTE: 'Ignored, no answer',
   ANSWER: 'Answer the author, no ticket',
   TICKET: 'Find or create its ticket, answer the author with it',
-  TICKET_DOUBTFUL: 'Find or create its ticket, the triage being checked first (doubtful)',
+  TICKET_DOUBTFUL: 'Find or create its ticket, the sorting being checked first (doubtful)',
 }
 
 /** The triage of a feedback item, read defensively; undefined while the judge has not answered (or for another kind). */
@@ -373,7 +373,7 @@ export function routePhaseLabel(phase: FeedbackRoutingView['phase']): string {
 
 /** "Bug · high confidence" */
 export function feedbackClassLabel(triage: FeedbackTriage): string {
-  if (triage.byTriager) return `${FEEDBACK_CLASS_LABELS[triage.classification]} · set by a triager`
+  if (triage.byTriager) return `${FEEDBACK_CLASS_LABELS[triage.classification]} · set by a sorter`
   return `${FEEDBACK_CLASS_LABELS[triage.classification]} · ${triage.confidence.toLowerCase()} confidence`
 }
 
@@ -543,7 +543,7 @@ export function itemProcessing(item: Incident): FactoryProcessing | undefined {
   switch (item.status) {
     case 'BASELINE':
       return processing('HISTORY', 'History (not treated)', '', [
-        'recorded as history by an earlier version: a failure is treated again at one of the next sweeps',
+        'recorded as history by an earlier version: a failure is treated again at one of the next checks',
       ])
     case 'IN_REVIEW':
       return item.pullRequestUrl ? processing('IN_REVIEW', 'PR in review', 'info') : undefined

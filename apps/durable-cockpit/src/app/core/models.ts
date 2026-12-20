@@ -809,3 +809,22 @@ export interface SequencingAck {
   waitFor: string[]
   message: string
 }
+
+/** One line of the "Ready to run?" list of a watch (GET /watches/{id}/setup). */
+export type CheckState = 'OK' | 'MISSING' | 'UNKNOWN'
+
+export interface SetupCheck {
+  id: string
+  state: CheckState
+  label: string
+  fix?: string | null
+  copy?: string | null
+}
+
+export interface SetupView {
+  watchId: string
+  checks: SetupCheck[]
+  checkedAt: string
+  problems: number
+  ready: boolean
+}

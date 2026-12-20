@@ -44,7 +44,7 @@ export const routes: Routes = [
     path: 'incidents/:id',
     canMatch: [operatorOnly],
     loadComponent: () => import('./features/incident/incident.component').then((m) => m.IncidentComponent),
-    title: 'Incident · coday-durable',
+    title: 'Finding · coday-durable',
   },
   {
     path: 'activity',

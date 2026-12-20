@@ -32,8 +32,8 @@ const AGENTS_DEBOUNCE_MS = 300
 /** The numeric settings the service refuses below 1, with the label the message names them by. */
 const QUOTAS: { key: keyof SettingsDraft; label: string }[] = [
   { key: 'jiraMaxResults', label: 'Jira max results' },
-  { key: 'judgeMaxCallsPerSweep', label: 'Judge max calls per sweep' },
-  { key: 'diagnosisMaxStartsPerSweep', label: 'Diagnosis max starts per sweep' },
+  { key: 'judgeMaxCallsPerSweep', label: 'Judge max calls per check' },
+  { key: 'diagnosisMaxStartsPerSweep', label: 'Diagnosis max starts per check' },
   { key: 'diagnosisMaxInFlight', label: 'Diagnosis max in flight' },
   { key: 'diagnosisMaxPerDay', label: 'Diagnosis max per day' },
 ]
@@ -135,7 +135,7 @@ function unlistedName(value: string, agents: AgentOption[]): string | null {
                 />
               }
               <small>
-                The <code>LOOP</code> agent that triggers the <code>ScheduledPrompt</code> sweeps. Empty: found by the
+                The <code>LOOP</code> agent that triggers the <code>ScheduledPrompt</code> checks. Empty: found by the
                 name <code>Durablay</code>. A watch may still choose its own.
               </small>
             </div>
@@ -319,15 +319,15 @@ function unlistedName(value: string, agents: AgentOption[]): string | null {
           </label>
           <div class="cols">
             <label class="field">
-              Max calls per sweep
+              Max calls per check
               <input class="input" type="number" min="1" step="1" formControlName="judgeMaxCallsPerSweep" />
-              <small>Upper bound of judge calls (and of their cost) in one sweep.</small>
+              <small>Upper bound of judge calls (and of their cost) in one check.</small>
             </label>
           </div>
           <h3>Factory failure diagnosis</h3>
           <div class="cols">
             <label class="field">
-              Max starts per sweep
+              Max starts per check
               <input class="input" type="number" min="1" step="1" formControlName="diagnosisMaxStartsPerSweep" />
             </label>
             <label class="field">

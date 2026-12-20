@@ -88,7 +88,7 @@ const AGENTS_DEBOUNCE_MS = 300
     <ds-section-header
       class="section"
       [title]="id() ? 'Edit watch' : 'New watch'"
-      description="What to watch, how often, which items are critical and what to do about them."
+      description="What to watch, how often, which findings are critical and what to do about them."
     >
       <a class="btn btn-secondary" [routerLink]="id() ? ['/watches', id()] : ['/watches']">Cancel</a>
     </ds-section-header>
@@ -506,7 +506,7 @@ const AGENTS_DEBOUNCE_MS = 300
         }
 
         @if (fields().logRules) {
-          <h3>Which incidents count</h3>
+          <h3 title="Log rules">Which findings count</h3>
           <div class="cols">
             <label class="field">
               Minimum occurrences per slot
@@ -515,7 +515,7 @@ const AGENTS_DEBOUNCE_MS = 300
             <label class="field">
               Criticality threshold (0–1)
               <input class="input" type="number" min="0" max="1" step="0.05" formControlName="criticalScore" />
-              <small>The judge's score from which an incident is critical.</small>
+              <small>The judge's score from which a finding is critical.</small>
             </label>
             <label class="field">
               Log levels kept
@@ -628,7 +628,7 @@ const AGENTS_DEBOUNCE_MS = 300
 
         @if (isSlack() && kindKnown()) {
           <fieldset class="stack analysis" aria-label="Feedback routing">
-            <legend>What happens to a triaged message</legend>
+            <legend title="Feedback routing">What happens to a message</legend>
             <div class="choices" role="radiogroup" aria-label="Feedback routing">
               @for (m of feedbackModes; track m) {
                 <label class="choice" [class.on]="form.value.feedbackMode === m">
@@ -638,13 +638,13 @@ const AGENTS_DEBOUNCE_MS = 300
               }
             </div>
             @if (form.value.feedbackMode === 'OFF') {
-              <small class="hint">The triage is only shown here: nothing is sent to anybody.</small>
+              <small class="hint">The sorting is only shown here: nothing is sent to anybody.</small>
             } @else {
               <small class="hint" role="note">
                 An evolution or a question goes to the architect (it finds or creates the ticket, or answers); a bug
                 starts a Factory analysis run. The author gets the answer in the thread, once.
                 @if (form.value.feedbackMode === 'SIMULATE') {
-                  Simulate: each item shows what would be sent, nothing is sent.
+                  Simulate: each finding shows what would be sent, nothing is sent.
                 }
               </small>
               <div class="cols">
@@ -778,10 +778,10 @@ const AGENTS_DEBOUNCE_MS = 300
         </label>
         <div class="cols">
           <label class="field">
-            Wake it up
+            <span title="Supervisor wake-up">When the Supervisor looks</span>
             <select class="input" formControlName="supervisorWakeup">
               <option value="ON_ACTIVITY">When something new happens</option>
-              <option value="EVERY_SWEEP">After every sweep</option>
+              <option value="EVERY_SWEEP">After every check</option>
               <option value="ON_FAILURE">Only when a Factory run fails</option>
             </select>
           </label>
@@ -824,7 +824,7 @@ const AGENTS_DEBOUNCE_MS = 300
             <small>Its <a routerLink="/connections">connections</a> read the source; it hosts the schedule.</small>
           </div>
           <label class="field">
-            Sweep every
+            <span title="Sweep interval">Check every</span>
             <select class="input" formControlName="everyMinutes">
               @for (m of intervals; track m) {
                 <option [ngValue]="m">{{ intervalLabel(m) }}</option>
@@ -875,7 +875,7 @@ const AGENTS_DEBOUNCE_MS = 300
           }
           @if (fields().factoryRun) {
             <label class="field">
-              Factory runs per sweep at most
+              Factory runs per check at most
               <input class="input" type="number" min="0" formControlName="maxWorkflowsPerSweep" />
             </label>
             <label class="field">
@@ -885,9 +885,9 @@ const AGENTS_DEBOUNCE_MS = 300
           }
           @if (fields().stormThreshold) {
             <label class="field">
-              Storm threshold
+              <span title="Storm threshold">Too many at once</span>
               <input class="input" type="number" min="1" formControlName="stormThreshold" />
-              <small>Above N new critical items in one sweep: a single alert, no action.</small>
+              <small>Above N new critical findings in one check: a single alert, no action.</small>
             </label>
           }
         </div>
@@ -906,8 +906,8 @@ const AGENTS_DEBOUNCE_MS = 300
           <label class="check">
             <input type="checkbox" formControlName="baseline" />
             <span>
-              <b>Ignore the {{ itemWord() }}s already there at the first sweep</b>
-              <small class="hint">Off (default): they are treated at the first sweep, within the caps.</small>
+              <b title="Baseline">Ignore the {{ itemWord() }}s already there at start</b>
+              <small class="hint">Off (default): they are treated at the first check, within the caps.</small>
             </span>
           </label>
         }
@@ -919,7 +919,7 @@ const AGENTS_DEBOUNCE_MS = 300
               <input class="input" type="number" min="0" max="500" formControlName="feedbackMaxPerDay" />
             </label>
             <label class="field">
-              Wait for the triagers (minutes)
+              Wait for the sorters (minutes)
               <input class="input" type="number" min="0" max="1440" formControlName="feedbackHoldMinutes" />
               <small>Under "Hand over", before an uncorrected message goes; 0 = at once.</small>
             </label>
@@ -1275,7 +1275,7 @@ export class WatchFormComponent implements OnInit {
   protected readonly isSlack = computed(() => this.kind() === KIND_SLACK_CHANNEL)
   protected readonly feedbackModes: FeedbackRoutingMode[] = ['OFF', 'SIMULATE', 'ON']
   protected readonly feedbackModeLabels: Record<FeedbackRoutingMode, string> = {
-    OFF: 'Show the triage only',
+    OFF: 'Show the sorting only',
     SIMULATE: 'Simulate',
     ON: 'Hand over and answer',
   }

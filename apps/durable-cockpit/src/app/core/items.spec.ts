@@ -341,7 +341,7 @@ describe('feedback triage', () => {
     expect(f.judgeClassification).toBe('BUG')
     expect(f.correctedBy).toBe('U0123ABCD')
     expect(f.correctedLate).toBe(true)
-    expect(feedbackClassLabel(f)).toBe('Evolution · set by a triager')
+    expect(feedbackClassLabel(f)).toBe('Evolution · set by a sorter')
   })
 
   it('is undefined while not triaged, or when the state is unreadable', () => {

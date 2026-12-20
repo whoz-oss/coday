@@ -101,7 +101,7 @@ import {
         <div class="actions">
           @if (isOpen()) {
             <button class="btn btn-secondary" (click)="act('resolve')" [disabled]="busy()">Mark resolved</button>
-            <button class="btn btn-secondary" (click)="act('mute')" [disabled]="busy()">Mute</button>
+            <button class="btn btn-secondary" (click)="act('mute')" [disabled]="busy()" title="Mute">Ignore</button>
           } @else {
             <button class="btn btn-secondary" (click)="act('reopen')" [disabled]="busy()">Reopen</button>
           }
@@ -222,8 +222,8 @@ import {
       </div>
 
       @if (isFeedback()) {
-        <section class="card-blueprint" dsBlueprint style="margin-top: 16px" aria-label="Feedback triage">
-          <h2>Feedback triage</h2>
+        <section class="card-blueprint" dsBlueprint style="margin-top: 16px" aria-label="Feedback sorting">
+          <h2>Feedback sorting</h2>
           @if (feedback(); as f) {
             <dl>
               @if (f.byTriager) {
@@ -490,7 +490,7 @@ import {
             </table>
           </div>
         } @else {
-          <div class="muted">No judge call (item decided by the rules alone).</div>
+          <div class="muted">No judge call (finding decided by the rules alone).</div>
         }
       </section>
 

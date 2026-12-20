@@ -31,5 +31,5 @@ export function factoryScopeText(actions: WatchActions, watchNamespaceId: string
   if (actions.factoryScope === 'WORKSTREAM') {
     return `Only the Factory workstream "${actions.factoryWorkstream ?? '?'}", if its owner may read it`
   }
-  return 'Every Factory workstream its owner may read (the server decides it for each one, at every sweep)'
+  return 'Every Factory workstream its owner may read (the server decides it for each one, at every check)'
 }

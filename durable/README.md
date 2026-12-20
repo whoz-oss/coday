@@ -107,6 +107,18 @@ log samples, categories, configuration; it also shows a countdown to the next sc
 ScheduledPrompt) and incident page (verdicts, samples, history, Jira / workflow
 / PR, mute / resolve / reopen, declare a PR by hand while the factory delivery adapter is a stub).
 
+**Ready to run?** (top of the watch page, `GET /api/durable/watches/{id}/setup`, also `setup` in the steering `get_watch`): durable
+derives from the watch's settings what it will call (the AgentOS tools per integration, the architect / Supervisor / Durablay agents,
+the Factory workflow types, the judge, Slack) and compares it with what exists for the watch owner, without running anything: the
+connection status of each integration, the tools AgentOS grants coday-durable (`agentos.apps.registrations`, with the exact lines to
+paste), the agents by name, the workflow types Factory registers. Slack tells a missing scope or invitation only when asked, so those
+come from the errors of the last checks. What cannot be asked is shown as not checked, never guessed. Start is never blocked: it only
+names what is still to fix. The tool names it expects are the ones the clients call (`SetupNeeds`): keep them in sync.
+
+**Words.** The cockpit says *check* (sweep), *finding* (item / incident), *already there at start* (baseline), *too many at once*
+(storm threshold), *complete enough?* (readiness), *sorting* (triage), *ignore* (mute); the technical term is on hover. The API, the
+tools and the stored data keep their names.
+
 ## AgentOS setup
 
 1. AgentOS with the `MINUTE` / `HOUR` recurrence units (commit "add MINUTE and HOUR interval units") and
@@ -624,7 +636,7 @@ AgentOS `HTTP_API` integration, `CODAY_DURABLE_STEERING`**, over the same contra
 | `get_activity` | `GET /api/durable/steering/activity` | reads only: the Activity page figures (`from`, `to`, `weeks`), service-wide like the page, no run record one by one |
 | `update_watch_feedback` | `POST /api/durable/steering/watches/{id}/feedback` | Slack feedback watches only: the feedback settings (`mode` OFF / SIMULATE / ON, `architectAgent`, `jiraProjectKey`, `bugWorkflowType`, `maxPerDay`, `triagers`, `holdMinutes`, `askAuthor`, `infoWaitHours`, `ackReaction`, `memoryIntegration`, `slackIntegration`); also accepted as `feedback` by `propose_watch` / `create_watch`. Never the supervisor instructions |
 | `sweep_watch` | `POST /api/durable/steering/watches/{id}/sweeps` | runs one sweep of the caller's own watch now (a manual sweep, same pipeline and caps as "Analyse now" in the cockpit); one per slot |
-| `list_watches`, `get_watch` | `GET …/watches[/{id}]` | the caller's own watches |
+| `list_watches`, `get_watch` | `GET …/watches[/{id}]` | the caller's own watches; `get_watch` adds `setup` (what is still to set up, with the fix) |
 | `list_items`, `get_item` | `GET …/watches/{id}/items`, `GET …/items/{id}` | items, status history, a few bounded evidence excerpts |
 
 **Not exposed, by design and pinned by tests:** delete, cancel, purge; the sources, the baseline and the supervisor instructions of a

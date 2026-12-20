@@ -8,13 +8,13 @@ export const STATUS_LABELS: Record<IncidentStatus, string> = {
   FIXING: 'Fixing',
   IN_REVIEW: 'PR in review',
   RESOLVED: 'Resolved',
-  MUTED: 'Muted',
+  MUTED: 'Ignored',
   NOT_CODE: 'Not code',
   FAILED: 'Workflow failed',
   BLOCKED: 'Blocked',
   DONE: 'Done',
   NEEDS_INFO: 'Needs info',
-  BASELINE: 'Baseline',
+  BASELINE: 'Already there at start',
 }
 
 /** Status of an item in the watch, for the sources that are not logs: what it means for a ticket / issue / run. */
@@ -41,7 +41,7 @@ export function watchStatusLabel(status: IncidentStatus, kind?: SourceKind, last
   if (status === 'MUTED') {
     if (lastNote === 'left the source') return 'Left filter'
     if (lastNote?.startsWith('not a bug')) return 'Not a bug'
-    return 'Muted'
+    return 'Ignored'
   }
   // A CI run or a Factory execution has no readiness to wait for: BASELINE is history an earlier version recorded, not a "not ready" item.
   if (status === 'BASELINE' && (kind === 'FACTORY_RUNS' || kind === 'GITHUB_ACTIONS')) return 'History (not treated)'
@@ -118,7 +118,7 @@ export const PHASE_LABELS: Record<string, string> = {
   GATE: 'Gate',
   DEDUPE: 'Dedupe',
   RANK: 'Rank',
-  TRIAGE: 'Triage',
+  TRIAGE: 'Sorting',
   PLAN: 'Plan',
   ACT: 'Act',
   NOTIFY: 'Notify',

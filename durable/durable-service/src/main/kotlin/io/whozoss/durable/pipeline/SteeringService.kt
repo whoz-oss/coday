@@ -321,7 +321,23 @@ data class SteeringWatchView(
     val factoryWorkstream: String? = null,
     /** Slack feedback channel only: its feedback settings (change them with update_watch_feedback). */
     val feedbackRouting: FeedbackRouting? = null,
+    /** get_watch only: what is still to set up before the watch can do its job (tools, agents, workflows, judge, Slack). */
+    val setup: SteeringSetupView? = null,
 )
+
+/**
+ * The "Ready to run?" of a watch, as the agent reads it: [problems] are the lines to fix (with the exact fix and, when there is one, the text to
+ * copy), [unknown] what could not be checked. [ready] = no problem.
+ */
+data class SteeringSetupView(val ready: Boolean, val problems: List<SetupCheck>, val unknown: List<String>) {
+    companion object {
+        fun of(view: SetupView) = SteeringSetupView(
+            ready = view.ready,
+            problems = view.checks.filter { it.state == CheckState.MISSING },
+            unknown = view.checks.filter { it.state == CheckState.UNKNOWN }.map { it.label },
+        )
+    }
+}
 
 data class SteeringItemView(
     val id: String,
@@ -451,6 +467,8 @@ class SteeringService(
     private val cases: AgentOsCases? = null,
     /** The activity figures of the cockpit's Activity page, read by `get_activity`. Null in fixtures that never read them. */
     private val activity: ActivityService? = null,
+    /** "Ready to run?" of a watch, given by get_watch. Null in fixtures that never ask. */
+    private val setupCheck: SetupCheckService? = null,
 ) {
     private fun allowedWorkflowTypes(): Set<String> = settings.current().agentWorkflowTypes.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
@@ -923,7 +941,10 @@ class SteeringService(
     fun listWatches(owner: String): List<SteeringWatchView> =
         watchService.list().filter { isOwnedBy(it, owner) }.map(::viewOf)
 
-    fun getWatch(owner: String, id: String): SteeringWatchView = viewOf(owned(owner, id))
+    fun getWatch(owner: String, id: String): SteeringWatchView = owned(owner, id).let { watch ->
+        val setup = setupCheck?.let { runCatching { SteeringSetupView.of(it.check(watch)) }.getOrNull() }
+        viewOf(watch).copy(setup = setup)
+    }
 
     fun listItems(owner: String, watchId: String, statuses: List<String>?, limit: Int?): List<SteeringItemView> {
         val watch = owned(owner, watchId)

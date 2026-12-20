@@ -13,6 +13,13 @@ direct REST call).
 For a watch of Jira, Datadog, GitHub or Factory executions, follow the skill `coday-pilotage`; this one adds the Slack feedback setup
 and the checklist of what lives outside durable.
 
+## Words to use with the user
+
+The cockpit speaks plain words; use the same ones with the user, and the API names only in tool calls: a **check** (a sweep: "Check
+now", "last check"), a **finding** (an item or incident), **already there at start** (baseline), **too many at once** (the storm
+threshold), **complete enough?** (readiness, the JEV judge), **sorting** / **sorted** (triage), **ignore** (mute), **when the Supervisor
+looks** (its wake-up), **what happens to a message** (feedback routing).
+
 ## Golden rules
 
 - **Check, then propose, then apply.** Read the current state first (`list_watches` / `get_watch`, `AGENTOS_CONFIG__read`), show the user
@@ -47,7 +54,8 @@ and the checklist of what lives outside durable.
    `inspect_source` is not needed for Slack. If the answer says the bot cannot read the channel (`not_in_channel`, missing scope), stop
    there and give step 4 to the user.
 2. Show the resolved watch and `missing`; on the user's yes, `create_watch` (same arguments), then `start_watch`. Its first sweep reads
-   from the watch's creation on: older messages are not taken.
+   from the watch's creation on: older messages are not taken. Then `get_watch`: its `setup` lists what is still to do (`problems`, each
+   with its `fix` and, when there is one, `copy`, the lines to paste). Give them to the user as is; you cannot fix them yourself.
 3. Later changes of the feedback settings: `update_watch_feedback` with only the fields to change. `triagers` replaces the whole list;
    an empty text clears a name (back to the default). The answer's `nextStep` says what the routing still lacks.
 

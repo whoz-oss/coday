@@ -35,7 +35,7 @@ import { poll } from '../../shared/polling'
     <ds-section-header
       class="section"
       title="Watches"
-      description="What coday-durable watches: each source is swept on a regular interval, critical items trigger the watch's actions."
+      description="What coday-durable watches: each source is checked on a regular interval, critical findings trigger the watch's actions."
     >
       <a class="btn btn-primary" routerLink="/watches/new">New watch</a>
     </ds-section-header>
@@ -87,7 +87,7 @@ import { poll } from '../../shared/polling'
               </div>
             </div>
             <div class="row muted">
-              Last sweep:
+              Last check:
               @if (s.lastSweep; as last) {
                 <dc-sweep-status [status]="last.sweep.status" />
                 {{ ago(last.sweep.createdAt) }}
@@ -127,7 +127,7 @@ import { poll } from '../../shared/polling'
                 (click)="act(s, api.sweepNow(s.watch.id))"
                 [disabled]="busy() === s.watch.id"
               >
-                {{ busy() === s.watch.id ? 'Working…' : 'Sweep now' }}
+                {{ busy() === s.watch.id ? 'Working…' : 'Check now' }}
               </button>
               <a class="btn btn-secondary" [routerLink]="['/watches', s.watch.id]">Details</a>
             </div>

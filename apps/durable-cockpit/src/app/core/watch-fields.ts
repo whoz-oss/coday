@@ -57,7 +57,7 @@ export function watchFields(kind: SourceKind, mode: WatchMode, modes: WatchMode[
 export function modeLabel(kind: SourceKind, mode: WatchMode): string {
   if (mode === 'ALERT') return 'Tell us on Slack'
   if (kind === KIND_DATADOG)
-    return mode === 'TICKET' ? 'Open a Jira ticket per incident' : 'Open a ticket and start a Factory fix'
+    return mode === 'TICKET' ? 'Open a Jira ticket per finding' : 'Open a ticket and start a Factory fix'
   if (kind === KIND_JIRA)
     return mode === 'TICKET'
       ? 'Also comment on a ticket what it lacks'
@@ -108,13 +108,13 @@ export function advancedSummary(
   slack: boolean
 ): string {
   const parts = [v.agentConfigId.trim() ? `scheduler agent ${v.agentConfigId.trim()}` : 'default scheduler agent']
-  if (fields.factoryRun) parts.push(`${v.maxWorkflowsPerSweep} runs per sweep, ${v.maxWorkflowsPerDay} per day`)
-  if (fields.stormThreshold) parts.push(`storm above ${v.stormThreshold}`)
+  if (fields.factoryRun) parts.push(`${v.maxWorkflowsPerSweep} runs per check, ${v.maxWorkflowsPerDay} per day`)
+  if (fields.stormThreshold) parts.push(`too many at once above ${v.stormThreshold}`)
   if (fields.logRules) {
     const n = v.ignorePatterns.split('\n').filter((l) => l.trim()).length
     parts.push(n ? `${n} ignored pattern${n > 1 ? 's' : ''}` : 'no ignored pattern')
   }
-  if (fields.readiness) parts.push(v.baseline ? 'existing items ignored' : 'existing items treated')
+  if (fields.readiness) parts.push(v.baseline ? 'already there at start: ignored' : 'already there at start: treated')
   if (slack) parts.push('feedback limits and integrations')
   return parts.join(' · ')
 }

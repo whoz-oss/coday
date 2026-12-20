@@ -15,12 +15,12 @@
         } @else {
           {{ originTitle() }}
         }
-        · every {{ s.watch.schedule.everyMinutes }} min · last sweep {{ ago(s.watch.lastSweepAt) }}
+        · every {{ s.watch.schedule.everyMinutes }} min · last check {{ ago(s.watch.lastSweepAt) }}
         @if (s.watch.status === 'ACTIVE') {
           @if (s.scheduleEnabled === false) {
             · <span [class]="tag('warn')">schedule disabled in AgentOS</span>
           } @else if (s.nextSweepAt) {
-            · next sweep in <dc-countdown [at]="s.nextSweepAt" />
+            · next check in <dc-countdown [at]="s.nextSweepAt" />
           }
         }
       </div>
@@ -38,7 +38,7 @@
         </button>
       }
       <button class="btn btn-secondary" (click)="sweepNow()" [disabled]="busy()">
-        {{ busy() ? 'Running…' : 'Sweep now' }}
+        {{ busy() ? 'Running…' : 'Check now' }}
       </button>
       <a class="btn btn-secondary" [routerLink]="['/watches', s.watch.id, 'edit']">Edit</a>
       <button class="btn btn-danger" (click)="remove()" [disabled]="busy()">
@@ -51,6 +51,38 @@
   @if (error()) {
     <div class="alert" role="alert">{{ error() }}</div>
   }
+  <details class="card stack setup" [open]="setupProblems() > 0">
+    <summary>
+      <b>Ready to run?</b>
+      <span [class]="tag(setupProblems() > 0 ? 'bad' : setup() ? 'ok' : '')">{{ setupLine() }}</span>
+      <span style="margin-left: auto">
+        <ds-icon-button icon="refresh" title="Check again" (action)="loadSetup()" />
+      </span>
+    </summary>
+    @for (c of setupChecks(); track c.id) {
+      <div class="setup-line" [class]="c.state">
+        <span
+          class="material-icons"
+          role="img"
+          [title]="setupIcon(c.state).text"
+          [attr.aria-label]="setupIcon(c.state).text"
+          >{{ setupIcon(c.state).icon }}</span
+        >
+        <span>{{ c.label }}</span>
+        @if (c.state !== 'OK' && c.fix) {
+          <span class="fix muted">{{ c.fix }}</span>
+        }
+        @if (c.state !== 'OK' && c.copy) {
+          <div class="copy">
+            <pre>{{ c.copy }}</pre>
+            <button class="btn btn-secondary" (click)="copy(c)">{{ copied() === c.id ? 'Copied' : 'Copy' }}</button>
+          </div>
+        }
+      </div>
+    } @empty {
+      <span class="muted">{{ setup() ? 'Nothing to check for this watch.' : 'Could not check the setup.' }}</span>
+    }
+  </details>
   @if (notice()) {
     <div class="card row notice" role="status">
       <span>{{ notice() }}</span>
@@ -105,20 +137,20 @@
     @if (s.lastSweep; as last) {
       <div class="stat">
         <b><dc-sweep-status [status]="last.sweep.status" /></b>
-        <span>last sweep ({{ slot(last.sweep.slot) }})</span>
+        <span>last check ({{ slot(last.sweep.slot) }})</span>
       </div>
     }
   </div>
 
   <nav class="tabs" aria-label="Watch sections">
-    <button [class.active]="tab() === 'incidents'" (click)="tab.set('incidents')">Items</button>
-    <button [class.active]="tab() === 'sweeps'" (click)="tab.set('sweeps')">Sweeps</button>
+    <button [class.active]="tab() === 'incidents'" (click)="tab.set('incidents')" title="Items">Findings</button>
+    <button [class.active]="tab() === 'sweeps'" (click)="tab.set('sweeps')" title="Sweeps">Checks</button>
     <button [class.active]="tab() === 'logs'" (click)="tab.set('logs')">{{ evidenceTab() }}</button>
     @if (isLog()) {
       <button [class.active]="tab() === 'categories'" (click)="tab.set('categories')">Categories</button>
     }
     @if (isSlack()) {
-      <button [class.active]="tab() === 'triage'" (click)="openTriage()">Triage quality</button>
+      <button [class.active]="tab() === 'triage'" (click)="openTriage()" title="Triage quality">Sorting quality</button>
     }
     <button [class.active]="tab() === 'config'" (click)="tab.set('config')">Configuration</button>
   </nav>
@@ -174,7 +206,7 @@
           <ds-empty-state
             icon="inbox"
             title="Nothing for these filters"
-            hint="Items appear here once a sweep has found them. Widen the filters or run a sweep."
+            hint="Findings appear here once a check has found them. Widen the filters or run a check."
           />
         } @else {
           <table dsTable role="table" aria-label="Items">
@@ -330,11 +362,11 @@
         @if (sweeps().length === 0) {
           <ds-empty-state
             icon="history"
-            title="No sweep yet"
-            hint="Start the watch or use Sweep now: each sweep is listed here with its phases."
+            title="No check yet"
+            hint="Start the watch or use Check now: each check is listed here with its phases."
           />
         } @else {
-          <table dsTable role="table" aria-label="Sweeps">
+          <table dsTable role="table" aria-label="Checks">
             <thead role="rowgroup">
               <tr role="row">
                 <th role="columnheader">Slot</th>
@@ -513,7 +545,7 @@
             </div>
           </div>
         } @empty {
-          <ds-empty-state icon="subject" title="Nothing to show" hint="No evidence for the items listed." />
+          <ds-empty-state icon="subject" title="Nothing to show" hint="No evidence for the findings listed." />
         }
       </div>
     }
@@ -562,11 +594,11 @@
     @case ('triage') {
       @if (quality(); as q) {
         <div class="grid tab-scroll">
-          <section class="card-blueprint" dsBlueprint aria-label="Agreement with the triagers">
-            <h2>Judge vs triagers</h2>
+          <section class="card-blueprint" dsBlueprint aria-label="Agreement with the sorters">
+            <h2 title="Triagers">Judge vs sorters</h2>
             @if (q.agreement === null) {
               <p class="muted">
-                No message checked yet ({{ q.triaged }} triaged). Name triagers in the watch (Configuration): their
+                No message checked yet ({{ q.triaged }} sorted). Name sorters in the watch (Configuration): their
                 reactions (<code>:bug:</code>, <code>:bulb:</code>, <code>:question:</code>, <code>:x:</code>) on the
                 messages are what this page measures.
               </p>
@@ -586,7 +618,7 @@
           </section>
           @if (q.checked > 0) {
             <section class="card-blueprint" dsBlueprint aria-label="By class">
-              <h2>By class the triagers gave</h2>
+              <h2>By class the sorters gave</h2>
               <table>
                 <thead>
                   <tr>
@@ -634,7 +666,7 @@
                   <thead>
                     <tr>
                       <th>Judge said</th>
-                      <th>Triager said</th>
+                      <th>Sorter said</th>
                       <th>Times</th>
                     </tr>
                   </thead>
@@ -669,7 +701,7 @@
           }
         </div>
       } @else {
-        <div class="empty"><ds-spinner size="md" label="Loading the triage quality" /></div>
+        <div class="empty"><ds-spinner size="md" label="Loading the sorting quality" /></div>
       }
     }
 
@@ -772,7 +804,7 @@
             @if (!isRuns()) {
               <dt>Workflow</dt>
               <dd>
-                {{ s.watch.actions.workflowType }} · max {{ s.watch.actions.maxWorkflowsPerSweep }}/sweep,
+                {{ s.watch.actions.workflowType }} · max {{ s.watch.actions.maxWorkflowsPerSweep }}/check,
                 {{ s.watch.actions.maxWorkflowsPerDay }}/day
               </dd>
             }
@@ -781,7 +813,7 @@
               <dd>
                 {{
                   s.watch.actions.supervisorWakeup === 'EVERY_SWEEP'
-                    ? 'Every sweep'
+                    ? 'Every check'
                     : s.watch.actions.supervisorWakeup === 'ON_ACTIVITY'
                       ? 'On activity'
                       : 'On failure only'
@@ -800,7 +832,7 @@
               <dd>{{ s.watch.actions.factoryNamespaceId }}</dd>
             }
             @if (!isRuns()) {
-              <dt>Storm</dt>
+              <dt title="Storm threshold">Too many at once</dt>
               <dd>≥ {{ s.watch.actions.stormThreshold }} new items</dd>
             }
             @if (isLog()) {
@@ -810,19 +842,17 @@
               </dd>
             }
             @if (isJira() || isGithubIssues()) {
-              <dt>JEV readiness</dt>
+              <dt title="JEV readiness">Complete enough?</dt>
               <dd>
                 {{
                   s.watch.rules.readiness?.enabled !== false
-                    ? 'Enabled (incomplete items stay in Needs info + Slack alert)'
-                    : 'Disabled (all watched items go straight to Factory)'
+                    ? 'On (incomplete findings stay in Needs info + Slack alert)'
+                    : 'Off (every finding goes straight to Factory)'
                 }}
               </dd>
-              <dt>Baseline</dt>
+              <dt title="Baseline">Already there at start</dt>
               <dd>
-                {{
-                  s.watch.rules.baseline ? 'Record existing items on first sweep' : 'Process existing items immediately'
-                }}
+                {{ s.watch.rules.baseline ? 'Ignored (recorded at the first check)' : 'Treated at the first check' }}
               </dd>
             }
             @if (!isRuns()) {

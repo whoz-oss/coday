@@ -4,7 +4,7 @@ import { IncidentStatus } from './models'
 describe('labels of the readiness analysis', () => {
   it('names the statuses of a ticket waiting for information and of a baseline ticket', () => {
     expect(STATUS_LABELS.NEEDS_INFO).toBe('Needs info')
-    expect(STATUS_LABELS.BASELINE).toBe('Baseline')
+    expect(STATUS_LABELS.BASELINE).toBe('Already there at start')
   })
 
   it('names the Jira comment and the Slack notification actions', () => {
@@ -20,12 +20,12 @@ describe('watchStatusLabel', () => {
       expect(watchStatusLabel(status, 'DATADOG_LOGS')).toBe(STATUS_LABELS[status])
     }
     // The note only matters outside of logs.
-    expect(watchStatusLabel('MUTED', 'DATADOG_LOGS', 'left the source')).toBe('Muted')
+    expect(watchStatusLabel('MUTED', 'DATADOG_LOGS', 'left the source')).toBe('Ignored')
   })
 
   it('says a Slack feedback message is new, not ready: nothing is done with it yet', () => {
     expect(watchStatusLabel('DETECTED', 'SLACK_CHANNEL')).toBe('New')
-    expect(watchStatusLabel('MUTED', 'SLACK_CHANNEL', 'feedback: NOISE (HIGH), muted')).toBe('Muted')
+    expect(watchStatusLabel('MUTED', 'SLACK_CHANNEL', 'feedback: NOISE (HIGH), muted')).toBe('Ignored')
   })
 
   it('describes a ticket by what it means for it', () => {
@@ -45,8 +45,8 @@ describe('watchStatusLabel', () => {
   it('says why a ticket is muted', () => {
     expect(watchStatusLabel('MUTED', 'JIRA', 'left the source')).toBe('Left filter')
     expect(watchStatusLabel('MUTED', 'JIRA', 'not a bug: feature request')).toBe('Not a bug')
-    expect(watchStatusLabel('MUTED', 'JIRA', 'muted from the cockpit')).toBe('Muted')
-    expect(watchStatusLabel('MUTED', 'JIRA')).toBe('Muted')
+    expect(watchStatusLabel('MUTED', 'JIRA', 'muted from the cockpit')).toBe('Ignored')
+    expect(watchStatusLabel('MUTED', 'JIRA')).toBe('Ignored')
     // The reason only applies to a muted item.
     expect(watchStatusLabel('RESOLVED', 'JIRA', 'left the source')).toBe('Resolved')
   })

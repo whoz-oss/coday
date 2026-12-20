@@ -252,7 +252,11 @@ paths:
     get:
       operationId: get_watch
       tags: [steering]
-      summary: 'One of your watches: configuration, item counts per status, last sweep.'
+      summary: 'One of your watches: configuration, item counts per status, last sweep, and what is still to set up.'
+      description: >-
+        `setup` tells whether the watch can do its job: `ready`, `problems` (each with `label`, the exact `fix` and, when there is one, `copy`,
+        the text to paste) and `unknown` (what could not be checked yet). Read it after create_watch or start_watch and tell the user the
+        problems with their fix: durable cannot fix them itself (AgentOS grants, connections, agents, Slack invitations).
       parameters:
         - $ref: '#/components/parameters/WatchId'
       responses:

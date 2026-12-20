@@ -158,7 +158,7 @@ const RUNS_SHOWN = 100
         <section class="card-blueprint stack" dsBlueprint aria-labelledby="funnel-title">
           <div class="row">
             <h2 id="funnel-title">Funnel</h2>
-            <span class="muted">items detected over the period, and where each one stopped</span>
+            <span class="muted">findings detected over the period, and where each one stopped</span>
           </div>
           <ol class="funnel">
             @for (f of p.funnel; track f.step) {
@@ -243,7 +243,7 @@ const RUNS_SHOWN = 100
           @if (p.quality; as q) {
             <h2>Quality</h2>
             <dl class="facts">
-              <dt title="Items durable launched a run for, with a run recorded over the period">
+              <dt title="Findings durable launched a run for, with a run recorded over the period">
                 PR at the first attempt
               </dt>
               <dd>{{ ratio(q.prFirstAttempt, q.itemsWithRuns) }}</dd>
@@ -251,7 +251,7 @@ const RUNS_SHOWN = 100
               <dd>{{ ratio(q.prAfterRetry, q.itemsWithRuns) }}</dd>
               <dt>Only failures so far</dt>
               <dd>{{ ratio(q.failedOnly, q.itemsWithRuns) }}</dd>
-              <dt title="Items of the period that came back after being resolved">Came back after resolution</dt>
+              <dt title="Findings of the period that came back after being resolved">Came back after resolution</dt>
               <dd>{{ q.reopened }}</dd>
               <dt>Changes requested per merged PR (median)</dt>
               <dd>{{ q.reviewRoundsMedian ?? dash }}</dd>

@@ -9,6 +9,13 @@ This skill tells you HOW to steer coday-durable. It grants nothing: the tools yo
 agent (`CODAY_DURABLE_STEERING__*`, `FACTORY_WORKSTREAM__*`). If a tool named here is not available to you, say so and stop; do
 not look for a workaround.
 
+## Words to use with the user
+
+The cockpit speaks plain words; use the same ones with the user, and the API names only in tool calls: a **check** (a sweep: "Check
+now", "last check"), a **finding** (an item or incident), **already there at start** (baseline), **too many at once** (the storm
+threshold), **complete enough?** (readiness, the JEV judge), **sorting** / **sorted** (triage), **ignore** (mute), **when the Supervisor
+looks** (its wake-up), **what happens to a message** (feedback routing).
+
 ## One-off or persistent?
 
 - **One-off** ("fix this ticket", "do PROJ-123"): start one Factory run with `FACTORY_WORKSTREAM__start_workflow`
@@ -174,7 +181,8 @@ with a different guess.
 ## Questions about what a watch found and sequencing runs
 
 `list_watches`, `get_watch`, `list_items`, `get_item`, `sequence_item`. Summarise status counts, what is blocked or incomplete and
-why.
+why. A watch that finds nothing may simply not be set up: `get_watch` gives `setup.problems` (what is missing, its `fix`, the `copy`
+text); say them first.
 - **Sequencing runs (`CODAY_DURABLE_STEERING__sequence_item`)**: each item returned by `list_items` / `get_item` includes its implementation footprint (`footprintFiles`, `footprintModules`) and sequencing state (`sequencingHeld`, `waitForKeys`, `sequencingReason`). When two ready tickets touch the same files or modules (or depend on one another), call `sequence_item` with `waitFor: ["<blocker key>"]` so the dependent ticket waits until the blocker's pull request is merged (`RESOLVED` / `DONE`). To release a held item so it starts on the next sweep, call `sequence_item` with `waitFor: []`.
 - `update_watch_rules` changes only thresholds, ignored patterns, critical services, the statuses kept, the readiness
 switch (`readinessEnabled`) and the readiness criteria of

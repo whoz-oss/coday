@@ -15,6 +15,7 @@ import {
   AuthorizationStart,
   CategoryBreakdown,
   FeedbackQuality,
+  SetupView,
   ConfigChangeReport,
   ConnectionsView,
   DashboardInspection,
@@ -226,6 +227,11 @@ export class DurableApiService {
     filters.category?.forEach((c) => (params = params.append('category', c)))
     if (filters.criticalOnly) params = params.set('criticalOnly', true)
     return this.http.get<Incident[]>(`${BASE}/watches/${watchId}/incidents`, { params })
+  }
+
+  /** "Ready to run?": what the watch needs against what exists for its owner (AgentOS grants, agents, workflows, judge, Slack). */
+  setup(watchId: string): Observable<SetupView> {
+    return this.http.get<SetupView>(`${BASE}/watches/${watchId}/setup`)
   }
 
   feedbackQuality(watchId: string): Observable<FeedbackQuality> {

@@ -92,7 +92,7 @@ describe('advancedSummary', () => {
       baseline: false,
     }
     expect(advancedSummary(watchFields(KIND_DATADOG, 'FIX', ALL), v, false)).toBe(
-      'default scheduler agent · 2 runs per sweep, 5 per day · storm above 10 · 2 ignored patterns'
+      'default scheduler agent · 2 runs per check, 5 per day · too many at once above 10 · 2 ignored patterns'
     )
     expect(
       advancedSummary(watchFields(KIND_SLACK_CHANNEL, 'ALERT', ['ALERT']), { ...v, agentConfigId: 'A1' }, true)

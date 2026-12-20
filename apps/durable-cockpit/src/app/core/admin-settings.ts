@@ -47,11 +47,11 @@ export const SETTING_LABELS: Record<SettingKey, string> = {
   judgeIntegration: 'Judge integration',
   judgeOperation: 'Judge operation',
   judgeModel: 'Judge model',
-  judgeMaxCallsPerSweep: 'Judge calls per sweep',
+  judgeMaxCallsPerSweep: 'Judge calls per check',
   factoryIntegration: 'Factory integration',
   factoryAuthoringIntegration: 'Factory authoring integration',
   agentWorkflowTypes: 'Workflow types for agents',
-  diagnosisMaxStartsPerSweep: 'Diagnoses per sweep',
+  diagnosisMaxStartsPerSweep: 'Diagnoses per check',
   diagnosisMaxInFlight: 'Diagnoses in flight',
   diagnosisMaxPerDay: 'Diagnoses per day',
 }
