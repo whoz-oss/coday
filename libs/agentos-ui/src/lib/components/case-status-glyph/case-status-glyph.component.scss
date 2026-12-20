@@ -31,7 +31,12 @@
   }
 
   // Repères de la liste desktop des cases (appearance="marker"): couleurs du design de la sidebar, tous tokens existants.
+  // Le svg laisse déborder l'anneau d'attente, qui grandit au-delà de sa boîte en s'estompant.
   &.is-marker {
+    svg {
+      overflow: visible;
+    }
+
     &.is-running {
       color: var(--color-accent-700, var(--color-accent));
     }

@@ -15,6 +15,18 @@
   }
 }
 
+// Breathing halo of the unread dot: a ring that grows from the dot and fades, to draw the eye without a sound.
+@keyframes unread-breathe {
+  from {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  to {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
 // ── Expanded list container ─────────────────────────────────────────────
 
 .case-drawer-list {
@@ -22,20 +34,20 @@
   flex-direction: column;
   padding: 4px 0 12px;
 
-  // Sub-group label (Today, Yesterday, Previous 7 days, Older, Favorites): 11px, tertiary, uppercase, then a rule that runs
-  // to the right edge (the sidebar redesign). It tells groups apart and must not compete with the case titles. The text sits
-  // on the column of the row markers (8 + 1 + 13 = 22px).
+  // Sub-group label (Today, Yesterday, Previous 7 days, Older, Favorites): 11px, uppercase, then a rule that runs to the
+  // right edge. The darkest text of the list: darker than the level-2 titles (Projects, Recent) and than the case titles, so
+  // that it tells groups apart without competing with them. The text sits at the far left, like the level-2 titles.
   &__group-label {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 8px 2px 22px;
+    padding: 10px 8px 2px 8px;
     font-size: 11px;
     line-height: 16px;
     letter-spacing: 0.09em;
     text-transform: uppercase;
     white-space: nowrap;
-    color: var(--color-text-tertiary, var(--color-neutral-500));
+    color: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 72%, var(--color-bg));
     font-family: var(--font-body);
     font-weight: 500;
 
@@ -55,23 +67,25 @@
     margin: 0;
   }
 
-  // "Show N older cases" / "Show less": reveals or folds the cases behind the recency limit. 13px, tertiary, text on the
-  // column of the case titles (8 + 1 + 33 = 42px).
+  // "Show N older cases" / "Show less": reveals or folds the cases behind the recency limit. 13px, tertiary. The button takes
+  // the whole width of the section, with a little padding around it, and its text is centred. When both "Show N older
+  // cases" and "Show less" are there, they share the line.
   &__more {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    padding: 4px 8px 0;
+    padding: 4px 8px;
   }
 
   &__more-btn {
     @include ds.button-reset;
 
-    padding: 4px 9px 4px 34px;
+    flex: 1 1 auto;
+    padding: 6px 12px;
     background: transparent;
     color: var(--color-text-tertiary, var(--color-neutral-500));
     font-size: 13px;
-    text-align: left;
+    text-align: center;
     cursor: pointer;
 
     &:hover {
@@ -274,6 +288,54 @@
 
 .case-tree-node {
   width: 100%;
+  // Tree lines of the sub-cases (like a tree view), drawn as fine dots. `--case-tree-line`: x of the line of a parent, which
+  // is the centre of its chevron (8 margin + 1 border + 2 + 5 = 16px, on the first level). `--case-row-center`: y of the
+  // middle of a 32px row (1px margin + 16px). `--case-tree-dot`: the colour of the dots, a muted tertiary text.
+  --case-tree-line: 16px;
+  --case-row-center: 17px;
+  --case-tree-dot: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 65%, transparent);
+
+  // Each sub-case node draws the vertical run of its parent's line beside it, down to its own end, and its row draws the
+  // short horizontal run toward its marker. The last sub-case stops at its tick, so the dots form an elbow there.
+  &__children > & {
+    position: relative;
+
+    &::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: calc(var(--case-tree-line) + var(--case-tree-offset, 0px) + (var(--depth, 1) - 1) * 14px);
+      width: 1px;
+      // One 1px dot every 3px, down the line: finer than the 2px dots every 5px it replaces.
+      background: radial-gradient(circle at 50% 50%, var(--case-tree-dot) 0.5px, transparent 0.75px) 0 0 / 1px 3px
+        repeat-y;
+      pointer-events: none;
+    }
+
+    &:last-child::before {
+      bottom: auto;
+      height: var(--case-row-center);
+    }
+  }
+
+  // The tick: from the parent's line to just before the marker of the sub-case (shorter before a chevron).
+  &__children > & > &__row::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: calc(var(--case-tree-line) - 9px + var(--case-tree-offset, 0px) + (var(--depth, 1) - 1) * 14px);
+    width: 16px;
+    height: 1px;
+    // One 1px dot every 3px, along the line.
+    background: radial-gradient(circle at 50% 50%, var(--case-tree-dot) 0.5px, transparent 0.75px) 0 0 / 3px 1px
+      repeat-x;
+    pointer-events: none;
+  }
+
+  &__children > & > &__row--branch::before {
+    width: 8px;
+  }
 
   &__row {
     position: relative; // positioning context for absolute __actions and the hanging __toggle
@@ -408,8 +470,8 @@
     text-align: left;
   }
 
-  // Case title text, 14px. Read: secondary. Unread: the full text colour, bold. Running: near the text colour, regular
-  // (the loader says it, and a running title is not bold even when an earlier answer is unread).
+  // Case title text, 14px. Read: darker than before, still lighter than the section titles (Projects, Recent, Today).
+  // Only an unread title is white and bold. A running title is a read title (the loader says it).
   &__name {
     min-width: 0;
     overflow: hidden;
@@ -418,7 +480,7 @@
     font-size: 14px;
     line-height: 20px;
     font-weight: 400;
-    color: var(--color-text-secondary);
+    color: color-mix(in srgb, var(--color-text-secondary) 70%, var(--color-text-tertiary, var(--color-neutral-500)));
 
     // Something the user has not seen yet: a notification of the case is unread. Bold, the brightest title, and a dot in
     // the marker spot (see __unread-dot) once the case is no longer running.
@@ -429,17 +491,35 @@
 
     &--running {
       font-weight: 400;
-      color: color-mix(in srgb, var(--color-text) 85%, var(--color-text-secondary));
     }
   }
 
   // The dot that says "an answer is waiting": a filled accent disc, in the marker spot. It takes the place of the loader
-  // when the agent finishes. 10px in the 16px slot, in the accent text colour.
+  // when the agent finishes. 10px in the 16px slot, in the accent text colour, with a halo that breathes around it.
   &__unread-dot {
+    position: relative;
     width: 10px;
     height: 10px;
     border-radius: 50%;
     background: var(--color-accent-700, var(--color-accent));
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 1.5px solid var(--color-accent-700, var(--color-accent));
+      animation: unread-breathe 1.8s ease-out infinite;
+      pointer-events: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &__unread-dot::after {
+      animation: none;
+      opacity: 0.35;
+      transform: scale(1.7);
+    }
   }
 
   // The word at the right end of a desktop row: live, its age (4m, 1d), Waiting, Error, Stopped. 11px, tertiary, in a 52px
@@ -625,6 +705,13 @@
 :host(.case-drawer--mobile) {
   .case-drawer-list__group-label {
     font-size: 11px;
+    padding-left: 22px;
+  }
+
+  // Mobile rows are 44px high and their chevron sits 8px in: the tree lines follow.
+  .case-tree-node {
+    --case-tree-line: 23px;
+    --case-row-center: 23px;
   }
 
   .case-tree-node__row {

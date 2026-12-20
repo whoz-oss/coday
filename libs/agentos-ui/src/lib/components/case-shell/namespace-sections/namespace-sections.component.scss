@@ -84,6 +84,18 @@
   }
 }
 
+// Breathing halo of the unread dot of a namespace: a ring that grows from the dot and fades (the same as on a case row).
+@keyframes namespace-unread-breathe {
+  from {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  to {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
 .namespace-section {
   // A column bounded by its grid row: the header keeps its height, the body takes the rest and scrolls.
   display: flex;
@@ -226,12 +238,54 @@
     font-weight: 700;
   }
 
-  &__running {
-    width: 8px;
-    height: 8px;
+  // Marker after the name: the loader (a case runs) or the dot of an unread answer. A 16px slot, so that the name does not
+  // move when it comes or goes.
+  &__marker {
+    position: relative;
+    width: 16px;
+    height: 16px;
     flex: none;
+    display: grid;
+    place-items: center;
+  }
+
+  // The dot that says "an answer is waiting" in a case of the namespace: the same dot, and the same breathing halo, as on a
+  // case row.
+  &__unread-dot {
+    position: relative;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
-    background: var(--color-accent);
+    background: var(--color-accent-700, var(--color-accent));
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 1.5px solid var(--color-accent-700, var(--color-accent));
+      animation: namespace-unread-breathe 1.8s ease-out infinite;
+      pointer-events: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &__unread-dot::after {
+      animation: none;
+      opacity: 0.35;
+      transform: scale(1.7);
+    }
+  }
+
+  // The number of cases, at the far right of the header. It is taken out of the flow (the header is its anchor), so the
+  // hidden "+" that keeps its room at the right end no longer pushes it inward; it leaves its place to the actions and to the
+  // "+" while the header is hovered. Desktop only: the mobile row keeps its count in the flow.
+  &__open &__count {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
   }
 
   &__count {
@@ -336,10 +390,6 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    // Desktop: the cases, the group labels and the project tree are shifted as one block by 8px, so that the case titles
-    // and the labels start on the column of the namespace mark of the header (x 32), not before it (x 24). A uniform
-    // shift keeps the --case-tree-offset geometry of the project tree valid.
-    margin-left: 8px;
   }
 
   &__list-mode {
@@ -355,7 +405,7 @@
     display: flex;
     align-items: center;
     min-height: 28px;
-    padding: 0 12px 0 22px;
+    padding: 0 12px 0 8px;
   }
 
   &__recent-title {
@@ -364,7 +414,7 @@
     font-weight: 600;
     letter-spacing: 0.09em;
     text-transform: uppercase;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--color-text-tertiary, #6e6e73);
   }
 
   &__loading {

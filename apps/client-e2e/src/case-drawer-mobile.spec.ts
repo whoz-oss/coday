@@ -381,7 +381,7 @@ test.describe('desktop sidebar', () => {
     await expectGlyphsBeforeTitles(rows)
   })
 
-  test('starts a depth-0 title on the group-label line', async ({ page }) => {
+  test('starts the group labels at the far left, before the titles of the cases', async ({ page }) => {
     await page.goto(`/home?ns=${NAMESPACE_ID}`)
     const row = page.locator('agentos-shell-sidebar .case-tree-node__row', { hasText: 'Running case' })
     await expect(row).toBeVisible()
@@ -389,8 +389,9 @@ test.describe('desktop sidebar', () => {
     await expect(label).toBeVisible()
 
     const paddingLeft = await label.evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft))
-    const labelX = (await left(label)) + paddingLeft
-    expect(Math.abs((await left(row.locator('.case-tree-node__name'))) - labelX)).toBeLessThanOrEqual(1)
+    const labelTextX = (await left(label)) + paddingLeft
+    expect(labelTextX).toBeLessThan(await left(row.locator('.case-tree-node__name')))
+    expect(labelTextX).toBeLessThanOrEqual((await left(row.locator('.case-tree-node__glyph'))) + 1)
   })
 
   test('aligns parent and leaf titles at the same depth', async ({ page }) => {

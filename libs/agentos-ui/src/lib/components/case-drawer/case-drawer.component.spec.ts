@@ -2142,6 +2142,45 @@ describe('CaseDrawerComponent', () => {
       })
     })
 
+    describe('tree lines of the sub-cases', () => {
+      const mk = (id: string, parentCaseId?: string): Case =>
+        ({ id, namespaceId: 'ns', title: id, status: 'IDLE', parentCaseId }) as unknown as Case
+
+      it('puts the sub-cases of an unfolded parent in one container that carries the lines', () => {
+        const ref = makeComponentRef([mk('P'), mk('A', 'P'), mk('B', 'P')])
+        ref.instance['toggleExpand'](new Event('click'), 'P')
+        render(ref)
+
+        const container = host(ref).querySelector('.case-tree-node__children')
+        expect(container).not.toBeNull()
+        expect(container!.querySelectorAll(':scope > .case-tree-node')).toHaveLength(2)
+      })
+
+      it('draws no container for a folded parent, nor for a case with no sub-case', () => {
+        const ref = makeComponentRef([mk('P'), mk('A', 'P'), mk('L')])
+        render(ref)
+
+        expect(host(ref).querySelector('.case-tree-node__children')).toBeNull()
+      })
+
+      it('marks only a parent row as a branch, so that its tick toward the marker is shorter', () => {
+        const ref = makeComponentRef([mk('P'), mk('A', 'P'), mk('L')])
+        render(ref)
+
+        expect(rowByName(ref, 'P').classList).toContain('case-tree-node__row--branch')
+        expect(rowByName(ref, 'L').classList).not.toContain('case-tree-node__row--branch')
+      })
+
+      it('nests a sub-sub-case in the container of its own parent', () => {
+        const ref = makeComponentRef([mk('P'), mk('A', 'P'), mk('S', 'A')])
+        ref.instance['toggleExpand'](new Event('click'), 'P')
+        ref.instance['toggleExpand'](new Event('click'), 'A')
+        render(ref)
+
+        expect(host(ref).querySelectorAll('.case-tree-node__children')).toHaveLength(2)
+      })
+    })
+
     describe('unread dot', () => {
       const mk = (id: string): Case =>
         ({

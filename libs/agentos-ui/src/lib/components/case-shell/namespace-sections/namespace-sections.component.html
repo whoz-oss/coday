@@ -43,8 +43,18 @@
             @if (unreadNamespaceIds().has(section.namespace.id)) {
               <span class="sr-only">(unread)</span>
             }
+            <!--
+              Marker after the name: the loader while a case of the namespace runs, else a dot (that breathes) while a case
+              of it has an unread answer. It stays when the section is folded, so nothing slips by unseen.
+            -->
             @if (hasRunningCase(section)) {
-              <span class="namespace-section__running" role="img" aria-label="A case is running"></span>
+              <span class="namespace-section__marker" role="img" aria-label="A case is running">
+                <agentos-case-status-glyph status="RUNNING" [size]="16" appearance="marker" />
+              </span>
+            } @else if (unreadNamespaceIds().has(section.namespace.id)) {
+              <span class="namespace-section__marker" aria-hidden="true">
+                <span class="namespace-section__unread-dot"></span>
+              </span>
             }
             @if (count(section) !== null) {
               <span class="namespace-section__count">{{ count(section) }}</span>
@@ -123,7 +133,13 @@
               <span class="sr-only">(unread)</span>
             }
             @if (hasRunningCase(section)) {
-              <span class="namespace-section__running" role="img" aria-label="A case is running"></span>
+              <span class="namespace-section__marker" role="img" aria-label="A case is running">
+                <agentos-case-status-glyph status="RUNNING" [size]="16" appearance="marker" />
+              </span>
+            } @else if (unreadNamespaceIds().has(section.namespace.id)) {
+              <span class="namespace-section__marker" aria-hidden="true">
+                <span class="namespace-section__unread-dot"></span>
+              </span>
             }
             @if (count(section) !== null) {
               <span class="namespace-section__count">{{ count(section) }}</span>

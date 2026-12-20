@@ -220,6 +220,7 @@
       class="case-tree-node__row"
       [attr.title]="node.summary || null"
       [class.case-tree-node__row--active]="node.id === activeCaseId()"
+      [class.case-tree-node__row--branch]="lead.toggle"
       [class.case-tree-node__row--live]="heat(node) === 'live'"
       [class.case-tree-node__row--recent]="heat(node) === 'recent'"
       [class.case-tree-node__row--editing]="editingCaseId() === node.id"
@@ -530,9 +531,12 @@
       renameInput query focuses the wrong copy, and both copies emit the same error element id.
     -->
     @if (!isSearchActive() && isExpanded(node.id) && node.children?.length) {
-      @for (child of node.children; track child.id) {
-        <ng-container [ngTemplateOutlet]="caseRowTpl" [ngTemplateOutletContext]="{ node: child, depth: depth + 1 }" />
-      }
+      <!-- The container carries the tree lines that tie the sub-cases to their parent (see the stylesheet). -->
+      <div class="case-tree-node__children">
+        @for (child of node.children; track child.id) {
+          <ng-container [ngTemplateOutlet]="caseRowTpl" [ngTemplateOutletContext]="{ node: child, depth: depth + 1 }" />
+        }
+      </div>
     }
   </div>
 </ng-template>

@@ -15,6 +15,7 @@ import { SegmentedComponent, SegmentedOption } from '@whoz-oss/design-system'
 import { WorkspaceView } from '../../../services/case-workspace.service'
 import { CaseListMode } from '../../../services/case-state.service'
 import { CaseDrawerComponent } from '../../case-drawer/case-drawer.component'
+import { CaseStatusGlyphComponent } from '../../case-status-glyph/case-status-glyph.component'
 import { recencyWindowStart } from '../../case-drawer/case-visibility'
 import { LIST_MODE_HINT, LIST_MODE_OPTIONS } from '../list-mode-options'
 import { ProjectTreeAction, ProjectTreeComponent } from '../project-tree/project-tree.component'
@@ -78,7 +79,7 @@ export type NamespaceSectionAction =
  */
 @Component({
   selector: 'agentos-namespace-sections',
-  imports: [CaseDrawerComponent, ProjectTreeComponent, SegmentedComponent],
+  imports: [CaseDrawerComponent, CaseStatusGlyphComponent, ProjectTreeComponent, SegmentedComponent],
   templateUrl: './namespace-sections.component.html',
   styleUrl: './namespace-sections.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

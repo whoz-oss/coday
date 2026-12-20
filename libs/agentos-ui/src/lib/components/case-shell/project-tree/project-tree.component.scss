@@ -9,8 +9,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  // Level-2 title of the section, on the column of the case markers (22px), like "Recent".
-  padding: 2px 12px 2px 22px;
+  // Level-2 title of the section, at the far left, like "Recent".
+  padding: 2px 12px 2px 8px;
 }
 
 .project-tree__title {
@@ -18,7 +18,7 @@
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--color-text-secondary, #6e6e73);
+  color: var(--color-text-tertiary, #6e6e73);
 }
 
 .project-tree__new {

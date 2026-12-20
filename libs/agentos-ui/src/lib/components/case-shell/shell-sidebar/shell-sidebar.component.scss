@@ -131,6 +131,8 @@
     gap: 6px;
     padding: 0 12px;
     height: 34px;
+    // Square, whatever the skin: the button has no rounded corners.
+    border-radius: 0;
     font-size: 14px;
     font-family: var(--font-heading);
     font-weight: 600;
