@@ -14,8 +14,8 @@ import kotlin.test.assertTrue
  */
 class SteeringContractTest {
     private val steeringOperations = setOf(
-        "inspect_source", "propose_watch", "create_watch", "start_watch", "stop_watch", "update_watch_rules", "update_watch_feedback",
-        "update_watch_workflow", "sweep_watch", "list_watches", "get_watch", "list_items", "get_item",
+        "inspect_source", "propose_watch", "create_watch", "start_watch", "stop_watch", "update_watch", "update_watch_rules", "update_watch_feedback",
+        "update_watch_workflow", "sweep_watch", "list_watches", "get_watch", "get_feedback_quality", "get_activity", "list_items", "get_item",
         "sequence_item", "attach_run", "reset_item_workflow", "resolve_item", "reopen_item",
         "dispatch_case", "get_dispatched_case",
     )
@@ -60,8 +60,8 @@ class SteeringContractTest {
         val methods = SteeringController::class.java.declaredMethods.map { it.name }.toSet()
         assertEquals(
             setOf(
-                "inspectSource", "proposeWatch", "createWatch", "startWatch", "stopWatch", "updateWatchRules", "updateWatchFeedback",
-                "updateWatchWorkflow", "sweepWatch", "listWatches", "getWatch", "listItems", "getItem",
+                "inspectSource", "proposeWatch", "createWatch", "startWatch", "stopWatch", "updateWatch", "updateWatchRules", "updateWatchFeedback",
+                "updateWatchWorkflow", "sweepWatch", "listWatches", "getWatch", "getFeedbackQuality", "getActivity", "listItems", "getItem",
                 "sequenceItem", "attachRun", "resetItemWorkflow", "resolveItem", "reopenItem",
                 "dispatchCase", "getDispatchedCase",
             ),

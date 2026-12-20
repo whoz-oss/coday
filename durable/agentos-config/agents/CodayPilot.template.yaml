@@ -23,12 +23,15 @@ integrations:
     - create_watch
     - start_watch
     - stop_watch
+    - update_watch
     - update_watch_rules
     - update_watch_feedback
     - update_watch_workflow
     - sweep_watch
     - list_watches
     - get_watch
+    - get_feedback_quality
+    - get_activity
     - list_items
     - get_item
     - sequence_item

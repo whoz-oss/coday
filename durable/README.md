@@ -619,13 +619,16 @@ AgentOS `HTTP_API` integration, `CODAY_DURABLE_STEERING`**, over the same contra
 | `create_watch` | `POST /api/durable/steering/watches` | stores the watch **PAUSED**; refused while required config is missing |
 | `start_watch` | `POST /api/durable/steering/watches/{id}/start` | activates a watch never started; **does not resume one the user stopped** (409) |
 | `update_watch_rules` | `POST /api/durable/steering/watches/{id}/rules` | only `minOccurrences`, `criticalScore`, `criticalServices`, `ignorePatterns`, `statuses`, `readinessEnabled`, `readinessCriteria` |
+| `update_watch` | `POST /api/durable/steering/watches/{id}/settings` | the general settings: `name`, `everyMinutes`, `days`, `slackChannel`, `notifyUser`, `mode`, `destinationNamespaceId`, `jiraProjectKey`, transitions, caps (agent ceilings), failure analysis; checked like a creation, the AgentOS schedule follows. Never the sources, status, baseline or supervisor instructions |
+| `get_feedback_quality` | `GET /api/durable/steering/watches/{id}/feedback-quality` | the Triage quality tab of a Slack feedback watch |
+| `get_activity` | `GET /api/durable/steering/activity` | reads only: the Activity page figures (`from`, `to`, `weeks`), service-wide like the page, no run record one by one |
 | `update_watch_feedback` | `POST /api/durable/steering/watches/{id}/feedback` | Slack feedback watches only: the feedback settings (`mode` OFF / SIMULATE / ON, `architectAgent`, `jiraProjectKey`, `bugWorkflowType`, `maxPerDay`, `triagers`, `holdMinutes`, `askAuthor`, `infoWaitHours`, `ackReaction`, `memoryIntegration`, `slackIntegration`); also accepted as `feedback` by `propose_watch` / `create_watch`. Never the supervisor instructions |
 | `sweep_watch` | `POST /api/durable/steering/watches/{id}/sweeps` | runs one sweep of the caller's own watch now (a manual sweep, same pipeline and caps as "Analyse now" in the cockpit); one per slot |
 | `list_watches`, `get_watch` | `GET …/watches[/{id}]` | the caller's own watches |
 | `list_items`, `get_item` | `GET …/watches/{id}/items`, `GET …/items/{id}` | items, status history, a few bounded evidence excerpts |
 
-**Not exposed, by design and pinned by tests:** stop, delete, cancel, resume, a general update (status, actions, destination,
-sources, schedule, mode, caps, baseline), mute / resolve / reopen. Those stay with
+**Not exposed, by design and pinned by tests:** delete, cancel, purge; the sources, the baseline and the supervisor instructions of a
+watch; durable's Admin settings; mute. Those stay with
 the user in the cockpit (`/durable/`) and in Factory.
 
 `namespaceId` and `destinationNamespaceId` accept a namespace UUID or its exact name (case-insensitive), resolved among the namespaces AgentOS lets the
@@ -685,7 +688,7 @@ The code: `pipeline/SteeringService.kt` (all the logic, reusing `WatchService`, 
    id as AgentOS knows it (it is forwarded as the identity header when the service calls AgentOS for that owner).
    Then the catalogue, mandatory: `DURABLE_AGENT_NAMESPACES="alice@acme.com=<ns-id>,<ns-id>;bob@acme.com=<ns-id>"` (without it every
    steering call naming a namespace is refused).
-2. Copy [`agentos-config/integrations/CODAY_DURABLE_STEERING.yaml`](agentos-config/integrations/CODAY_DURABLE_STEERING.yaml) (ten operations)
+2. Copy [`agentos-config/integrations/CODAY_DURABLE_STEERING.yaml`](agentos-config/integrations/CODAY_DURABLE_STEERING.yaml)
    to the namespace **in addition to** the existing `CODAY_DURABLE.yaml` (untouched), and create the user-scope Auth Setting
    `CODAY_DURABLE_STEERING_TOKEN` (`BEARER_TOKEN`) for each user.
 3. Install the skills: copy [`agentos-config/skills/coday-pilotage/`](agentos-config/skills/coday-pilotage/SKILL.md) and

@@ -15,8 +15,6 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
 
 /**
  * The activity figures (docs/activity-metrics-design.md): the frozen run records of a period, its figures, a CSV export and the weekly digest.
@@ -69,20 +67,7 @@ class ActivityController(private val activity: ActivityService) {
 
     private fun defaultWeek(): Instant = Instant.now().minus(Duration.ofDays(7))
 
-    private fun range(from: String?, to: String?): Pair<Instant, Instant> {
-        val end = to?.let { parse(it) } ?: Instant.now()
-        val start = from?.let { parse(it) } ?: end.minus(Duration.ofDays(28))
-        require(start < end) { "from must be before to" }
-        require(Duration.between(start, end) <= Duration.ofDays(MAX_DAYS)) { "At most $MAX_DAYS days at a time" }
-        return start to end
-    }
+    private fun range(from: String?, to: String?): Pair<Instant, Instant> = ActivityService.range(from, to, Instant.now())
 
-    private fun parse(text: String): Instant =
-        runCatching { LocalDate.parse(text.trim()).atStartOfDay(ZoneOffset.UTC).toInstant() }.getOrNull()
-            ?: runCatching { Instant.parse(text.trim()) }.getOrNull()
-            ?: throw IllegalArgumentException("Not a date: use 2026-12-14 or an ISO instant")
-
-    companion object {
-        private const val MAX_DAYS = 400L
-    }
+    private fun parse(text: String): Instant = ActivityService.parseDate(text)
 }

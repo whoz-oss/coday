@@ -98,9 +98,13 @@ class SteeringFixture(
         TriagePolicies(listOf(TicketTriagePolicy(incidents, judge), IssueTriagePolicy(incidents, judge), RunTriagePolicy(incidents))),
         notifier, factory, tickets, jacksonObjectMapper().registerModule(JavaTimeModule()), clock, properties,
     )
+    val runRecords = InMemoryRunRecordRepository()
+    val activity = io.whozoss.durable.pipeline.ActivityService(
+        properties, runRecords, watches, incidents, notifier, clock, InMemoryCheckpointRepository(), InMemoryJudgeLedger(),
+    )
     val service = SteeringService(
         watchService, access, incidents, sweeps, judge, properties,
-        sweepService = sweepService, factory = factory, cases = cases,
+        sweepService = sweepService, factory = factory, cases = cases, activity = activity,
     )
 
     /** The same service, resolving namespace names against [namespaces]. */

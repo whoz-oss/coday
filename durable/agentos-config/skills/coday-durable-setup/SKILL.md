@@ -66,11 +66,13 @@ and the checklist of what lives outside durable.
 | `slackIntegration` | `SLACK` | AgentOS Slack integration used to reply and react |
 
 4. Following it: `list_items` / `get_item` show each message's `feedback` (classification, judge's class, `correctedBy`, task, phase,
-   outcome, case, Factory run, ticket, `preview` under SIMULATE, `reason` when not routed). The cockpit's **Triage quality** tab gives
-   the judge-vs-triagers agreement: suggest switching to ON when the user is satisfied with it, never by yourself.
+   outcome, case, Factory run, ticket, `preview` under SIMULATE, `reason` when not routed). `get_feedback_quality` gives the
+   judge-vs-triagers agreement (only the messages a triager reacted on count; few checked messages = say it is too early): suggest
+   switching to ON when the user is satisfied with it, never by yourself.
+5. Other settings of the watch (name, schedule, durable's Slack channel, `notifyUser`): `update_watch`.
 
 **Not reachable by you:** the supervisor instructions of a watch (the user writes them in the cockpit: an agent does not write the
-instructions of another agent), the source, schedule, Slack target and status of an existing watch, stop and delete. Send the user to
+instructions of another agent), the sources and the baseline of an existing watch, delete, and durable's Admin settings. Send the user to
 the cockpit (`/durable/`) for those.
 
 ## 3. AgentOS pieces (with `AGENTOS_CONFIG`, else as instructions)

@@ -544,6 +544,26 @@ class ActivityService(
     }
 
     companion object {
+        /** The longest period one read may cover. */
+        const val MAX_DAYS = 400L
+
+        /**
+         * The period of a read: [from] and [to] are ISO dates (`2026-12-14`, UTC, `to` excluded) or instants; default: the 28 days before [now].
+         * Refused when [from] is not before [to] or the period is longer than [MAX_DAYS]. Pure.
+         */
+        fun range(from: String?, to: String?, now: Instant): Pair<Instant, Instant> {
+            val end = to?.let { parseDate(it) } ?: now
+            val start = from?.let { parseDate(it) } ?: end.minus(Duration.ofDays(28))
+            require(start < end) { "from must be before to" }
+            require(Duration.between(start, end) <= Duration.ofDays(MAX_DAYS)) { "At most $MAX_DAYS days at a time" }
+            return start to end
+        }
+
+        fun parseDate(text: String): Instant =
+            runCatching { java.time.LocalDate.parse(text.trim()).atStartOfDay(ZoneOffset.UTC).toInstant() }.getOrNull()
+                ?: runCatching { Instant.parse(text.trim()) }.getOrNull()
+                ?: throw IllegalArgumentException("Not a date: use 2026-12-14 or an ISO instant")
+
         private const val MAX_RECORDS = 5000
         private const val END_TO_END = "end-to-end"
         /**

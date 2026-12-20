@@ -6,13 +6,16 @@ import io.whozoss.durable.pipeline.DispatchedCaseStatusView
 import io.whozoss.durable.pipeline.DispatchedCaseView
 import io.whozoss.durable.pipeline.InspectResult
 import io.whozoss.durable.pipeline.SequencingAck
+import io.whozoss.durable.pipeline.SteeringActivityView
 import io.whozoss.durable.pipeline.SteeringFeedbackPatch
+import io.whozoss.durable.pipeline.SteeringFeedbackQualityView
 import io.whozoss.durable.pipeline.SteeringItemDetail
 import io.whozoss.durable.pipeline.SteeringItemView
 import io.whozoss.durable.pipeline.SteeringRulesPatch
 import io.whozoss.durable.pipeline.SteeringService
 import io.whozoss.durable.pipeline.SteeringSweepRunView
 import io.whozoss.durable.pipeline.SteeringWatchRequest
+import io.whozoss.durable.pipeline.SteeringWatchPatch
 import io.whozoss.durable.pipeline.SteeringWatchView
 import io.whozoss.durable.pipeline.WatchProposal
 import jakarta.servlet.http.HttpServletRequest
@@ -62,7 +65,8 @@ data class SteeringDispatchCaseRequest(
  * identity headers the cockpit routes read (`X-External-User-Id`, `x-forwarded-email`) are never read here, and no request
  * field names an owner.
  *
- * There is no stop, delete, cancel, general update, nor resume route, and there must not be one: a test pins it.
+ * There is no delete, cancel nor purge route, and there must not be one: a test pins it. `update_watch` never reaches the sources, the
+ * status, the baseline nor the supervisor instructions of a watch.
  */
 @RestController
 @RequestMapping("/api/durable/steering")
@@ -108,6 +112,27 @@ class SteeringController(
     @PostMapping("/watches/{id}/rules")
     fun updateWatchRules(request: HttpServletRequest, @PathVariable id: String, @RequestBody patch: SteeringRulesPatch): SteeringWatchView =
         steering.updateRules(identity.owner(request), id, patch)
+
+    /** General settings of a watch: name, schedule, Slack target, mode, destination, caps, Jira project and transitions, failure analysis. */
+    @PostMapping("/watches/{id}/settings")
+    fun updateWatch(request: HttpServletRequest, @PathVariable id: String, @RequestBody patch: SteeringWatchPatch): SteeringWatchView =
+        steering.updateWatch(identity.owner(request), id, patch)
+
+    @GetMapping("/watches/{id}/feedback-quality")
+    fun getFeedbackQuality(request: HttpServletRequest, @PathVariable id: String): SteeringFeedbackQualityView =
+        steering.feedbackQuality(identity.owner(request), id)
+
+    /** The Activity page figures (every watch of the service, like the page). Any identified caller; reads only. */
+    @GetMapping("/activity")
+    fun getActivity(
+        request: HttpServletRequest,
+        @RequestParam(required = false) from: String?,
+        @RequestParam(required = false) to: String?,
+        @RequestParam(required = false) weeks: Int?,
+    ): SteeringActivityView {
+        identity.owner(request)
+        return steering.activity(from, to, weeks)
+    }
 
     /** Slack feedback settings of a SLACK_CHANNEL watch (mode, architect, Jira project, triagers, hold, ack, author question, memory). */
     @PostMapping("/watches/{id}/feedback")
