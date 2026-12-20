@@ -198,6 +198,11 @@ export class DurableApiService {
     return this.http.post<Watch>(`${BASE}/watches/${id}/start`, {})
   }
 
+  /** A Slack feedback watch leaves the preview and answers for real, from now on. */
+  goLive(id: string): Observable<Watch> {
+    return this.http.post<Watch>(`${BASE}/watches/${id}/go-live`, {})
+  }
+
   stop(id: string): Observable<Watch> {
     return this.http.post<Watch>(`${BASE}/watches/${id}/stop`, {})
   }

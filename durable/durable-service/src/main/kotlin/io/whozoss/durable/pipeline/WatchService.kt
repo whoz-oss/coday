@@ -174,7 +174,29 @@ class WatchService(
         val kind = watch.origin?.kind ?: watch.sources.firstOrNull()?.kind ?: SourceKind.DATADOG_LOGS
         val clean = cleanActions(watch.actions.copy(feedbackRouting = routing))
         feedbackRoutingInvalid(kind, clean.feedbackRouting)?.let { throw IllegalArgumentException(it) }
-        return watches.save(watch.copy(actions = watch.actions.copy(feedbackRouting = clean.feedbackRouting), updatedAt = clock.instant()))
+        val next = withLiveSince(watch.actions.feedbackRouting, clean.feedbackRouting)
+        return watches.save(watch.copy(actions = watch.actions.copy(feedbackRouting = next), updatedAt = clock.instant()))
+    }
+
+    /**
+     * "Go live" of a Slack feedback watch: from preview (or sorting only) to answering for real. Only the messages that arrive from now on are
+     * answered; the ones previewed before stay previews ([FeedbackRouting.liveSince]).
+     */
+    fun goLive(id: String): Watch {
+        val watch = get(id)
+        val kind = watch.origin?.kind ?: watch.sources.firstOrNull()?.kind
+        require(kind == SourceKind.SLACK_CHANNEL) { "Only a Slack feedback watch goes live" }
+        return updateFeedbackRouting(id, watch.actions.feedbackRouting.copy(mode = io.whozoss.durable.domain.FeedbackRoutingMode.ON))
+    }
+
+    /** [FeedbackRouting.liveSince]: set when the routing turns ON, kept while it stays ON, cleared otherwise. */
+    private fun withLiveSince(
+        current: io.whozoss.durable.domain.FeedbackRouting,
+        next: io.whozoss.durable.domain.FeedbackRouting,
+    ): io.whozoss.durable.domain.FeedbackRouting = when {
+        next.mode != io.whozoss.durable.domain.FeedbackRoutingMode.ON -> next.copy(liveSince = null)
+        current.mode != io.whozoss.durable.domain.FeedbackRoutingMode.ON -> next.copy(liveSince = clock.instant().toString())
+        else -> next.copy(liveSince = current.liveSince)
     }
 
     private fun draftOf(input: WatchInput, owner: String?, inspection: InspectResult, now: Instant): Watch {
@@ -233,7 +255,7 @@ class WatchService(
             // An edit that does not mention the baseline (the cockpit form) keeps the one the watch has.
             // A Factory executions watch stored with the old hidden default (true) is cleaned by any edit.
             rules = input.rules.copy(baseline = if (input.kind == SourceKind.FACTORY_RUNS) false else input.rules.baseline ?: current.rules.baseline),
-            actions = cleanActions(input.actions),
+            actions = cleanActions(input.actions).let { it.copy(feedbackRouting = withLiveSince(current.actions.feedbackRouting, it.feedbackRouting)) },
             agentConfigId = input.agentConfigId,
             updatedAt = clock.instant(),
         )
@@ -327,6 +349,9 @@ class WatchService(
                     triagers = r.triagers.map(::slackUserId).filter { it.isNotEmpty() }.distinct(),
                     ackReaction = r.ackReaction.trim().trim(':').lowercase(),
                     memoryIntegration = r.memoryIntegration?.trim()?.takeIf { it.isNotEmpty() },
+                    instructions = r.instructions?.trim()?.takeIf { it.isNotEmpty() },
+                    // Set by durable only, when the watch goes live ([withLiveSince]).
+                    liveSince = null,
                 )
             },
         )
@@ -472,6 +497,8 @@ class WatchService(
             routing.ackReaction.trim().trim(':').let { it.isNotEmpty() && !EMOJI.matches(it.lowercase()) } ->
                 "actions.feedbackRouting.ackReaction is an emoji name like eyes (or empty for none), got: ${routing.ackReaction.take(40)}"
             routing.infoWaitHours !in 1..MAX_INFO_WAIT_HOURS -> "actions.feedbackRouting.infoWaitHours must be between 1 and $MAX_INFO_WAIT_HOURS"
+            (routing.instructions?.trim()?.length ?: 0) > io.whozoss.durable.domain.FeedbackRouting.INSTRUCTIONS_MAX ->
+                "actions.feedbackRouting.instructions: at most ${io.whozoss.durable.domain.FeedbackRouting.INSTRUCTIONS_MAX} characters"
             else -> null
         }
 

@@ -34,9 +34,13 @@ looks** (its wake-up), **what happens to a message** (feedback routing).
 
 ## 1. What to ask (only what is missing)
 
+Two things are enough: **the channel** and **what to do with each message**, in the user's words (it becomes `feedback.instructions`).
+Ask for the rest only when the user brings it up or the setup says it lacks it; the defaults below fill everything else.
+
 | What | Example | Used for |
 |---|---|---|
 | The feedback channel link | `https://acme.slack.com/archives/C0123ABCD` | the watch source (a `#name` is not resolved: ask for the link, "Copy link" on the channel) |
+| What to do with each message | "A bug: find its ticket in SUP or create it, answer with the link. A question: answer it. Ignore the thanks." | `feedback.instructions`, given to whoever handles a message |
 | The namespace of the watch | `Support` or its UUID | its connections, schedule, cases |
 | durable's own Slack channel | `#durable-feedback-internal` | where durable tells the team (not the feedback channel) |
 | The architect agent | `FeedbackArchitect` | evolutions and questions; must be able to search **and create** Jira tickets (the read-only `Architect` cannot) |
@@ -49,8 +53,10 @@ looks** (its wake-up), **what happens to a message** (feedback routing).
 1. `propose_watch` with `name`, `namespaceId`, `url` = the channel link, `slackChannel` = durable's channel, `mode: ALERT` (the only
    mode of a Slack watch), and `feedback`:
    ```json
-   {"mode": "SIMULATE", "architectAgent": "FeedbackArchitect", "jiraProjectKey": "SUP", "triagers": ["U0123ABCD"]}
+   {"instructions": "A bug: find its ticket in SUP or create it, answer with the link. A question: answer it.", "architectAgent": "FeedbackArchitect", "jiraProjectKey": "SUP"}
    ```
+   A new Slack watch starts as a **preview** (`SIMULATE`): the architect is asked in a case of its own what it would answer, shown on each
+   message, and nothing is sent.
    `inspect_source` is not needed for Slack. If the answer says the bot cannot read the channel (`not_in_channel`, missing scope), stop
    there and give step 4 to the user.
 2. Show the resolved watch and `missing`; on the user's yes, `create_watch` (same arguments), then `start_watch`. Its first sweep reads
@@ -61,7 +67,8 @@ looks** (its wake-up), **what happens to a message** (feedback routing).
 
 | Field | Default | Meaning |
 |---|---|---|
-| `mode` | `OFF` | `OFF` triage only, `SIMULATE` previews, `ON` routes for real |
+| `instructions` | none | what to do with each message, in the user's words (at most 1500 characters) |
+| `mode` | `SIMULATE` at creation | `SIMULATE` preview, `ON` live (answers only the messages that arrive from then on), `OFF` sorting only |
 | `architectAgent` | service default | agent of the namespace for evolutions and questions (one case per message) |
 | `jiraProjectKey` | none | Jira project of the tickets |
 | `bugWorkflowType` | `bug-analysis` | Factory workflow a bug goes to |
@@ -75,8 +82,9 @@ looks** (its wake-up), **what happens to a message** (feedback routing).
 
 4. Following it: `list_items` / `get_item` show each message's `feedback` (classification, judge's class, `correctedBy`, task, phase,
    outcome, case, Factory run, ticket, `preview` under SIMULATE, `reason` when not routed). `get_feedback_quality` gives the
-   judge-vs-triagers agreement (only the messages a triager reacted on count; few checked messages = say it is too early): suggest
-   switching to ON when the user is satisfied with it, never by yourself.
+   judge-vs-triagers agreement (only the messages a triager reacted on count; few checked messages = say it is too early). Show the user
+   a few previews (`preview`: what would be answered); when they are satisfied, suggest going live (`update_watch_feedback` with
+   `mode: ON`, or *Go live* on the watch page), never by yourself. Messages already previewed are not answered after going live.
 5. Other settings of the watch (name, schedule, durable's Slack channel, `notifyUser`): `update_watch`.
 
 **Not reachable by you:** the supervisor instructions of a watch (the user writes them in the cockpit: an agent does not write the

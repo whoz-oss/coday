@@ -440,3 +440,13 @@ when a Factory run fails » sur une watch qui ne lance aucun run).
 
 Chaque lot est utilisable seul ; les lots 1 et 2 n'écrivent rien nulle part, donc peuvent tourner tout de suite sur
 le vrai channel.
+
+**Canal + consigne** (patch 0025) : une watch Slack se crée avec deux champs, le canal et *ce qu'il faut faire de chaque message*
+(`feedbackRouting.instructions`, 1500 caractères au plus), donné à l'architecte et au run d'analyse de bug après la tâche, sans jamais
+lever une règle du code (une seule réponse, dans le fil, plafond par jour). Tout le reste a une valeur par défaut et est replié dans
+*Advanced*. Une nouvelle watch démarre en **aperçu** (SIMULATE) : l'architecte est vraiment interrogé, dans un case à lui
+(`durable-feedback-preview|…`), avec la consigne de ne rien créer ni envoyer ; sa réponse s'affiche sur le message
+(`preview`, `previewRun`), rien ne part. Un bug n'est pas lancé dans Factory en aperçu : seul le run qui serait démarré est montré.
+*Go live* (`POST /watches/{id}/go-live`, ou `mode: ON`) date le passage (`liveSince`, posé par durable) : seuls les messages arrivés
+ensuite reçoivent une réponse, un message déjà prévisualisé n'est jamais repris en réel (son auteur aurait une réponse des jours
+plus tard). Un passage à ON sans `liveSince` (watch enregistrée avant) garde l'ancien comportement.

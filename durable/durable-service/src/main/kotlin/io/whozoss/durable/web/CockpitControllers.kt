@@ -260,6 +260,10 @@ class WatchController(
     @PostMapping("/watches/{id}/start")
     fun start(@PathVariable id: String): Watch = watchService.start(id)
 
+    /** A Slack feedback watch stops previewing and answers for real, from now on. */
+    @PostMapping("/watches/{id}/go-live")
+    fun goLive(@PathVariable id: String): Watch = watchService.goLive(id)
+
     @PostMapping("/watches/{id}/stop")
     fun stop(@PathVariable id: String): Watch = watchService.stop(id)
 

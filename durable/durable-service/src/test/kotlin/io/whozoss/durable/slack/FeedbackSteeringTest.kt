@@ -100,6 +100,37 @@ class FeedbackSteeringTest {
     }
 
     @Test
+    fun `the instructions are set in the user's words, and going live is dated by durable, never by the caller`() {
+        val watch = slackWatch()
+        f.service.updateFeedback("alice", watch.id, SteeringFeedbackPatch(mode = FeedbackRoutingMode.SIMULATE, instructions = "  Answer briefly.  "))
+        var routing = f.watches.findById(watch.id)!!.actions.feedbackRouting
+        assertEquals("Answer briefly.", routing.instructions)
+        assertNull(routing.liveSince)
+
+        f.watchService.goLive(watch.id)
+        routing = f.watches.findById(watch.id)!!.actions.feedbackRouting
+        assertEquals(FeedbackRoutingMode.ON, routing.mode)
+        assertEquals(f.clock.instant().toString(), routing.liveSince)
+        assertEquals("Answer briefly.", routing.instructions)
+
+        // Still live: the date stays, whatever the caller sends.
+        val wentLive = routing.liveSince
+        f.clock.now = f.clock.now.plusSeconds(3600)
+        f.watchService.updateFeedbackRouting(watch.id, routing.copy(maxPerDay = 5, liveSince = "1970-01-01T00:00:00Z"))
+        assertEquals(wentLive, f.watches.findById(watch.id)!!.actions.feedbackRouting.liveSince)
+
+        // Back to preview: no live date.
+        f.service.updateFeedback("alice", watch.id, SteeringFeedbackPatch(mode = FeedbackRoutingMode.SIMULATE))
+        assertNull(f.watches.findById(watch.id)!!.actions.feedbackRouting.liveSince)
+
+        assertFailsWith<IllegalArgumentException> {
+            f.service.updateFeedback("alice", watch.id, SteeringFeedbackPatch(instructions = "x".repeat(FeedbackRouting.INSTRUCTIONS_MAX + 1)))
+        }
+        val jira = f.service.createWatch("alice", f.request())
+        assertFailsWith<IllegalArgumentException> { f.watchService.goLive(jira.id) }
+    }
+
+    @Test
     fun `a routing that is on without an architect says so in nextStep`() {
         val watch = slackWatch()
         val view = f.service.updateFeedback("alice", watch.id, SteeringFeedbackPatch(mode = FeedbackRoutingMode.SIMULATE))

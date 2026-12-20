@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, OnInit, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms'
+import { NgTemplateOutlet } from '@angular/common'
 import { Router, RouterLink } from '@angular/router'
 import { SectionHeaderComponent, TagComponent } from '@whoz-oss/design-system'
 import { Subject, debounceTime, distinctUntilChanged, map, of, switchMap } from 'rxjs'
@@ -19,7 +20,14 @@ import { FAILURE_RESPONSE_LABELS, sourceKindIcon } from '../../core/labels'
 import { failureAnalysisProblem } from '../../core/failure'
 import { factoryScopeInput, isLegacyFactoryActions } from '../../core/factory-scope'
 import { splitList, unlisted, workflowChoices } from '../../core/lists'
-import { advancedSummary, alertOnlyNote, modeLabel, supervisorHint, watchFields } from '../../core/watch-fields'
+import {
+  advancedSummary,
+  alertOnlyNote,
+  feedbackRoutingNote,
+  modeLabel,
+  supervisorHint,
+  watchFields,
+} from '../../core/watch-fields'
 import { NamespaceStore } from '../../core/namespace'
 import {
   AgentOption,
@@ -42,6 +50,7 @@ import {
   ReadinessRules,
   SourceKind,
   SUPERVISOR_INSTRUCTIONS_MAX,
+  FEEDBACK_INSTRUCTIONS_MAX,
   SourceKindInfo,
   SupervisorWakeup,
   Watch,
@@ -81,7 +90,7 @@ const AGENTS_DEBOUNCE_MS = 300
  */
 @Component({
   selector: 'dc-watch-form',
-  imports: [ReactiveFormsModule, RouterLink, SectionHeaderComponent, TagComponent],
+  imports: [ReactiveFormsModule, RouterLink, SectionHeaderComponent, TagComponent, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <a class="back" [routerLink]="id() ? ['/watches', id()] : ['/watches']">← {{ id() ? 'Watch' : 'Watches' }}</a>
@@ -747,109 +756,38 @@ const AGENTS_DEBOUNCE_MS = 300
           }
         }
 
-        <h3>Where durable tells you</h3>
-        <div class="cols">
-          <label class="field">
-            Slack channel
-            <input class="input" formControlName="slackChannel" placeholder="#alerts-prod" />
-          </label>
-          <label class="field">
-            Slack user to mention
-            <input class="input" formControlName="notifyUser" placeholder="U0123456789 (optional)" />
-          </label>
-        </div>
-      </section>
-
-      <section class="card stack">
-        <h2>Supervisor</h2>
-        <label class="field">
-          What should the Supervisor do with the results?
-          <textarea
-            class="input"
-            rows="4"
-            formControlName="supervisorInstructions"
-            [attr.maxlength]="instructionsMax"
-            [placeholder]="instructionsPlaceholder()"
-          ></textarea>
-          <small>
-            Sent with each review of this watch. It guides the agent; it never lifts its safety rules nor what durable
-            decides. {{ form.controls.supervisorInstructions.value.length }} / {{ instructionsMax }}
-          </small>
-        </label>
-        <div class="cols">
-          <label class="field">
-            <span title="Supervisor wake-up">When the Supervisor looks</span>
-            <select class="input" formControlName="supervisorWakeup">
-              <option value="ON_ACTIVITY">When something new happens</option>
-              <option value="EVERY_SWEEP">After every check</option>
-              <option value="ON_FAILURE">Only when a Factory run fails</option>
-            </select>
-          </label>
-          @if (fields().holdMultiReady) {
-            <label class="field check-field">
-              <span class="row">
-                <input type="checkbox" formControlName="holdMultiReadyForSupervisor" />
-                Let it order several Ready {{ itemWord() }}s
-              </span>
-              <small>When 2+ arrive together, no run starts before the Supervisor sequences them.</small>
-            </label>
-          }
-        </div>
-        @if (wakeupHint(); as hint) {
-          <small class="bad" role="alert">{{ hint }}</small>
+        @if (!isSlack()) {
+          <ng-container [ngTemplateOutlet]="tellBlock" />
         }
       </section>
 
-      <section class="card stack">
-        <h2>Name and schedule</h2>
-        <div class="cols">
-          <label class="field">
-            Name
-            <input class="input" formControlName="name" placeholder="API prod – errors" />
-          </label>
-          <div class="field">
-            <label for="wf-namespace">AgentOS namespace</label>
-            @if (namespaces().length > 0) {
-              <select id="wf-namespace" class="input" formControlName="namespaceId">
-                @for (ns of namespaces(); track ns.id) {
-                  <option [value]="ns.id">{{ ns.name }}</option>
-                }
-                @if (unlistedNamespace(); as current) {
-                  <option [value]="current">{{ current }}</option>
-                }
-              </select>
-            } @else {
-              <input id="wf-namespace" class="input" formControlName="namespaceId" placeholder="Namespace id (UUID)" />
-            }
-            <small>Its <a routerLink="/connections">connections</a> read the source; it hosts the schedule.</small>
-          </div>
-          <label class="field">
-            <span title="Sweep interval">Check every</span>
-            <select class="input" formControlName="everyMinutes">
-              @for (m of intervals; track m) {
-                <option [ngValue]="m">{{ intervalLabel(m) }}</option>
-              }
-            </select>
-          </label>
-          <div class="field">
-            Days
-            <div class="row">
-              @for (d of days; track d.value) {
-                <label class="choice small" [class.on]="dayOn(d.value)">
-                  <input type="checkbox" [checked]="dayOn(d.value)" (change)="toggleDay(d.value)" />
-                  {{ d.label }}
-                </label>
-              }
-            </div>
-            <small>None selected = every day.</small>
-          </div>
-        </div>
-      </section>
+      @if (!isSlack()) {
+        <section class="card stack">
+          <h2>Supervisor</h2>
+          <ng-container [ngTemplateOutlet]="supervisorBlock" />
+        </section>
+      }
+
+      @if (!isSlack()) {
+        <section class="card stack">
+          <h2>Name and schedule</h2>
+          <ng-container [ngTemplateOutlet]="nameBlock" />
+        </section>
+      }
 
       <details class="card stack advanced">
         <summary>
           <b>Advanced</b> <span class="muted">{{ advanced() }}</span>
         </summary>
+        @if (isSlack() && kindKnown()) {
+          <h3>Name and schedule</h3>
+          <ng-container [ngTemplateOutlet]="nameBlock" />
+          <ng-container [ngTemplateOutlet]="slackRouting" />
+          <ng-container [ngTemplateOutlet]="tellBlock" />
+          <h3>Supervisor</h3>
+          <ng-container [ngTemplateOutlet]="supervisorBlock" />
+          <h3>Scheduler and limits</h3>
+        }
         <div class="cols">
           <div class="field">
             <label for="wf-agent">Scheduler agent</label>
@@ -921,7 +859,7 @@ const AGENTS_DEBOUNCE_MS = 300
             <label class="field">
               Wait for the sorters (minutes)
               <input class="input" type="number" min="0" max="1440" formControlName="feedbackHoldMinutes" />
-              <small>Under "Hand over", before an uncorrected message goes; 0 = at once.</small>
+              <small>When live, before an uncorrected message goes; 0 = at once.</small>
             </label>
             <label class="field">
               Hours the author has to answer
@@ -956,6 +894,160 @@ const AGENTS_DEBOUNCE_MS = 300
           </div>
         }
       </details>
+
+      <ng-template #slackRouting>
+        <fieldset class="stack analysis" aria-label="Feedback routing">
+          <legend title="Feedback routing">What happens to a message</legend>
+          <div class="choices" role="radiogroup" aria-label="Feedback routing">
+            @for (m of feedbackModes; track m) {
+              <label class="choice" [class.on]="form.value.feedbackMode === m">
+                <input type="radio" formControlName="feedbackMode" [value]="m" />
+                {{ feedbackModeLabels[m] }}
+              </label>
+            }
+          </div>
+          @if (form.value.feedbackMode === 'OFF') {
+            <small class="hint">The sorting is only shown here: nothing is sent to anybody.</small>
+          } @else {
+            <small class="hint" role="note">
+              An evolution or a question goes to the architect (it finds or creates the ticket, or answers); a bug
+              starts a Factory analysis run. The author gets the answer in the thread, once.
+              @if (form.value.feedbackMode === 'SIMULATE') {
+                Preview: each message shows what would be answered, nothing is sent.
+              }
+            </small>
+            <div class="cols">
+              <label class="field">
+                Architect agent
+                <input class="input" formControlName="feedbackAgent" placeholder="the default architect when empty" />
+                <small>Exact name; it must be able to search and create Jira tickets.</small>
+              </label>
+              <label class="field">
+                Jira project
+                <input
+                  class="input"
+                  formControlName="feedbackJiraProjectKey"
+                  placeholder="PROD (empty = the architect's own)"
+                />
+              </label>
+            </div>
+            <label class="check">
+              <input type="checkbox" formControlName="feedbackAskAuthor" />
+              <span>
+                <b>May ask the author one question in the thread</b>
+                <small class="hint">When the architect or the analysis run cannot conclude without them.</small>
+              </span>
+            </label>
+          }
+          <label class="field">
+            Triagers
+            <input class="input" formControlName="feedbackTriagers" placeholder="U0123ABCD, U0456EFGH" />
+            <small>
+              Slack member ids. Their reaction corrects the sorting: <code>:bug:</code> bug,
+              <code>:bulb:</code> evolution, <code>:question:</code> question, <code>:x:</code> not feedback.
+            </small>
+          </label>
+        </fieldset>
+      </ng-template>
+      <ng-template #tellBlock>
+        <h3>Where durable tells you</h3>
+        <div class="cols">
+          <label class="field">
+            Slack channel
+            <input class="input" formControlName="slackChannel" placeholder="#alerts-prod" />
+          </label>
+          <label class="field">
+            Slack user to mention
+            <input class="input" formControlName="notifyUser" placeholder="U0123456789 (optional)" />
+          </label>
+        </div>
+      </ng-template>
+      <ng-template #supervisorBlock>
+        <label class="field">
+          What should the Supervisor do with the results?
+          <textarea
+            class="input"
+            rows="4"
+            formControlName="supervisorInstructions"
+            [attr.maxlength]="instructionsMax"
+            [placeholder]="instructionsPlaceholder()"
+          ></textarea>
+          <small>
+            Sent with each review of this watch. It guides the agent; it never lifts its safety rules nor what durable
+            decides. {{ form.controls.supervisorInstructions.value.length }} / {{ instructionsMax }}
+          </small>
+        </label>
+        <div class="cols">
+          <label class="field">
+            <span title="Supervisor wake-up">When the Supervisor looks</span>
+            <select class="input" formControlName="supervisorWakeup">
+              <option value="ON_ACTIVITY">When something new happens</option>
+              <option value="EVERY_SWEEP">After every check</option>
+              <option value="ON_FAILURE">Only when a Factory run fails</option>
+            </select>
+          </label>
+          @if (fields().holdMultiReady) {
+            <label class="field check-field">
+              <span class="row">
+                <input type="checkbox" formControlName="holdMultiReadyForSupervisor" />
+                Let it order several Ready {{ itemWord() }}s
+              </span>
+              <small>When 2+ arrive together, no run starts before the Supervisor sequences them.</small>
+            </label>
+          }
+        </div>
+        @if (wakeupHint(); as hint) {
+          <small class="bad" role="alert">{{ hint }}</small>
+        }
+      </ng-template>
+      <ng-template #nameBlock>
+        <div class="cols">
+          <label class="field">
+            Name
+            <input
+              class="input"
+              formControlName="name"
+              [placeholder]="isSlack() ? 'named after the channel when empty' : 'API prod – errors'"
+            />
+          </label>
+          <div class="field">
+            <label for="wf-namespace">AgentOS namespace</label>
+            @if (namespaces().length > 0) {
+              <select id="wf-namespace" class="input" formControlName="namespaceId">
+                @for (ns of namespaces(); track ns.id) {
+                  <option [value]="ns.id">{{ ns.name }}</option>
+                }
+                @if (unlistedNamespace(); as current) {
+                  <option [value]="current">{{ current }}</option>
+                }
+              </select>
+            } @else {
+              <input id="wf-namespace" class="input" formControlName="namespaceId" placeholder="Namespace id (UUID)" />
+            }
+            <small>Its <a routerLink="/connections">connections</a> read the source; it hosts the schedule.</small>
+          </div>
+          <label class="field">
+            <span title="Sweep interval">Check every</span>
+            <select class="input" formControlName="everyMinutes">
+              @for (m of intervals; track m) {
+                <option [ngValue]="m">{{ intervalLabel(m) }}</option>
+              }
+            </select>
+          </label>
+          <div class="field">
+            Days
+            <div class="row">
+              @for (d of days; track d.value) {
+                <label class="choice small" [class.on]="dayOn(d.value)">
+                  <input type="checkbox" [checked]="dayOn(d.value)" (change)="toggleDay(d.value)" />
+                  {{ d.label }}
+                </label>
+              }
+            </div>
+            <small>None selected = every day.</small>
+          </div>
+        </div>
+      </ng-template>
 
       <div class="row">
         <button class="btn btn-primary" type="submit" [disabled]="!canSave()">
@@ -1133,7 +1225,8 @@ export class WatchFormComponent implements OnInit {
   protected readonly form = this.fb.nonNullable.group({
     /** The pasted address or query, whatever its type. */
     dashboard: ['', Validators.required],
-    name: ['', Validators.required],
+    // Required, except for a Slack watch (named after its channel): see canSave.
+    name: [''],
     namespaceId: [this.namespaceStore.namespaceId() || 'default', Validators.required],
     agentConfigId: [''],
     everyMinutes: [15],
@@ -1174,7 +1267,9 @@ export class WatchFormComponent implements OnInit {
     architectAgent: [''],
     failureJiraProjectKey: [''],
     // Slack feedback channels: what happens to a triaged message (off by default).
-    feedbackMode: ['OFF' as FeedbackRoutingMode],
+    // A new Slack watch starts as a preview: what it would answer is shown on each message, nothing is sent.
+    feedbackMode: ['SIMULATE' as FeedbackRoutingMode],
+    feedbackInstructions: [''],
     feedbackAgent: [''],
     feedbackJiraProjectKey: [''],
     feedbackSlackIntegration: [''],
@@ -1275,9 +1370,9 @@ export class WatchFormComponent implements OnInit {
   protected readonly isSlack = computed(() => this.kind() === KIND_SLACK_CHANNEL)
   protected readonly feedbackModes: FeedbackRoutingMode[] = ['OFF', 'SIMULATE', 'ON']
   protected readonly feedbackModeLabels: Record<FeedbackRoutingMode, string> = {
-    OFF: 'Show the sorting only',
-    SIMULATE: 'Simulate',
-    ON: 'Hand over and answer',
+    OFF: 'Sorting only',
+    SIMULATE: 'Preview',
+    ON: 'Live',
   }
   protected readonly waitDelays = [5, 10, 15]
   /** A Datadog widget query is read from the dashboard as it is, and so is a runs source (built from its filters); the others are queries you may refine. */
@@ -1309,19 +1404,28 @@ export class WatchFormComponent implements OnInit {
   /** What the collapsed Advanced block holds, in one line. */
   protected readonly advanced = computed(() => {
     const v = this.formValues()
-    return advancedSummary(
-      this.fields(),
-      {
-        agentConfigId: v.agentConfigId,
-        maxWorkflowsPerSweep: Number(v.maxWorkflowsPerSweep),
-        maxWorkflowsPerDay: Number(v.maxWorkflowsPerDay),
-        stormThreshold: Number(v.stormThreshold),
-        ignorePatterns: v.ignorePatterns,
-        baseline: v.baseline,
-      },
-      this.isSlack()
+    const slack = this.isSlack()
+      ? `${this.feedbackModeLabels[v.feedbackMode]} · architect ${v.feedbackAgent.trim() || 'by default'} · `
+      : ''
+    return (
+      slack +
+      advancedSummary(
+        this.fields(),
+        {
+          agentConfigId: v.agentConfigId,
+          maxWorkflowsPerSweep: Number(v.maxWorkflowsPerSweep),
+          maxWorkflowsPerDay: Number(v.maxWorkflowsPerDay),
+          stormThreshold: Number(v.stormThreshold),
+          ignorePatterns: v.ignorePatterns,
+          baseline: v.baseline,
+        },
+        this.isSlack()
+      )
     )
   })
+  protected readonly feedbackInstructionsMax = FEEDBACK_INSTRUCTIONS_MAX
+  /** Under the Slack instructions: where the watch stands (a new one starts as a preview). */
+  protected readonly routingNote = computed(() => feedbackRoutingNote(this.formValues().feedbackMode, !!this.id()))
   protected readonly itemWord = computed(() => (this.isGithubIssues() ? 'issue' : 'ticket'))
   protected readonly instructionsPlaceholder = computed(() =>
     this.isSlack()
@@ -1347,8 +1451,9 @@ export class WatchFormComponent implements OnInit {
    * address (nothing to inspect first), unless several sources are shown, of which at least one must stay selected.
    */
   protected readonly canSave = computed(() => {
+    const named = this.isSlack() || this.formValues().name.trim().length > 0
     const ready =
-      this.formValid() && !this.saving() && this.runOptionsProblem() === null && this.failureProblem() === null
+      named && this.formValid() && !this.saving() && this.runOptionsProblem() === null && this.failureProblem() === null
     if (this.isLog()) return ready && this.sources().length > 0 && this.selected().size > 0
     return ready && (this.sources().length <= 1 || this.selected().size > 0)
   })
@@ -1722,6 +1827,7 @@ export class WatchFormComponent implements OnInit {
       const routing = watch.actions.feedbackRouting
       this.form.patchValue({
         feedbackMode: routing?.mode ?? 'OFF',
+        feedbackInstructions: routing?.instructions ?? '',
         feedbackAgent: routing?.architectAgent ?? '',
         feedbackJiraProjectKey: routing?.jiraProjectKey ?? '',
         feedbackSlackIntegration: routing?.slackIntegration ?? '',
@@ -1768,7 +1874,10 @@ export class WatchFormComponent implements OnInit {
     const onPullRequest = blankToUndefined(v.onPullRequest)
     const { sources, sourceIds } = this.sourcesInput(read)
     return {
-      name: v.name.trim(),
+      // A Slack watch needs no name to be created: it is named after its channel.
+      name:
+        v.name.trim() ||
+        (kind === KIND_SLACK_CHANNEL ? `Feedback ${v.dashboard.trim().split('/').pop() ?? ''}`.trim() : ''),
       namespaceId: v.namespaceId.trim(),
       kind,
       dashboard: factory ? '' : v.dashboard.trim(),
@@ -1834,6 +1943,7 @@ export class WatchFormComponent implements OnInit {
                 infoWaitHours: Number(v.feedbackInfoWaitHours),
                 ackReaction: (v.feedbackAckReaction ?? '').trim().replace(/^:+|:+$/g, ''),
                 memoryIntegration: blankToUndefined(v.feedbackMemoryIntegration),
+                instructions: blankToUndefined(v.feedbackInstructions),
               }
             : undefined,
       },

@@ -360,6 +360,8 @@ export class WatchDetailComponent implements OnInit {
   protected readonly isLog = computed(() => this.watchKindOf() === KIND_DATADOG)
   protected readonly isJira = computed(() => this.watchKindOf() === KIND_JIRA)
   protected readonly isSlack = computed(() => this.watchKindOf() === KIND_SLACK_CHANNEL)
+  /** A Slack feedback watch's routing: preview (SIMULATE), live (ON) or sorting only (OFF). */
+  protected readonly routingMode = computed(() => this.summary()?.watch.actions.feedbackRouting?.mode ?? 'OFF')
   /** What a Jira watch tracks, from the breakdown of all its items (not only the listed ones), else from the listed ones. */
   protected readonly jiraCounts = computed(() => jiraCountsOf(this.categories()?.byStatus, this.incidents()))
   /** GitHub issues / Actions runs: read-only on GitHub; only issues can start a Factory workflow (mode Fix). */
@@ -507,6 +509,17 @@ export class WatchDetailComponent implements OnInit {
     this.run(this.api.start(this.id()), 'Watch started.', () =>
       this.loadSetup((view) => this.notice.set(startNotice(view)))
     )
+  }
+
+  /** Preview → live: only the messages that arrive from now on get an answer. */
+  protected goLive(): void {
+    if (
+      !confirm(
+        'Go live? From now on, the authors get the answers in the thread. Messages already previewed are not answered.'
+      )
+    )
+      return
+    this.run(this.api.goLive(this.id()), 'Live: new messages are answered in their thread.')
   }
 
   protected stop(): void {

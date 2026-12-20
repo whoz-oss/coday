@@ -51,6 +51,21 @@
   @if (error()) {
     <div class="alert" role="alert">{{ error() }}</div>
   }
+  @if (isSlack() && routingMode() === 'SIMULATE') {
+    <div class="card row notice" role="status">
+      <span>
+        <b>Preview.</b> Each message shows what durable would answer; nothing is sent. Open a few findings to check the
+        answers, then go live.
+      </span>
+      <button class="btn btn-primary" style="margin-left: auto" (click)="goLive()" [disabled]="busy()">Go live</button>
+    </div>
+  } @else if (isSlack() && routingMode() === 'ON') {
+    <div class="muted notice">
+      Live{{
+        s.watch.actions.feedbackRouting?.liveSince ? ' since ' + time(s.watch.actions.feedbackRouting?.liveSince) : ''
+      }}: the authors get the answers in the thread.
+    </div>
+  }
   <details class="card stack setup" [open]="setupProblems() > 0">
     <summary>
       <b>Ready to run?</b>

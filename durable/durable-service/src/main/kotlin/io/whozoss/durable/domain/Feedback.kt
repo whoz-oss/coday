@@ -118,8 +118,21 @@ data class FeedbackRouting(
     val infoWaitHours: Int = DEFAULT_INFO_WAIT_HOURS,
     val ackReaction: String = DEFAULT_ACK_REACTION,
     val memoryIntegration: String? = null,
+    /**
+     * What the watch owner wants done with each message, in their words (e.g. "a bug: find its ticket in SUP or create it, and answer with
+     * the link; ignore the thanks"), at most [INSTRUCTIONS_MAX] characters. Given to whoever handles a message (the architect, the bug
+     * analysis run), after the task and before the rules decided in code: it guides them, it never lifts a rule (one reply, in the thread,
+     * the caps, nothing sent while previewing).
+     */
+    val instructions: String? = null,
+    /**
+     * When the watch went live (from preview or sorting only to [FeedbackRoutingMode.ON]), set by durable: a message previewed before it
+     * is never answered for real (its author would get an answer days later). Null = never went live this way (every message is routed).
+     */
+    val liveSince: String? = null,
 ) {
     companion object {
+        const val INSTRUCTIONS_MAX = 1500
         const val DEFAULT_ACK_REACTION = "eyes"
         const val DEFAULT_INFO_WAIT_HOURS = 48
         const val DEFAULT_BUG_WORKFLOW = "bug-analysis"
@@ -263,6 +276,11 @@ data class FeedbackRoutingState(
     /** The team was told in the watch's Slack channel that this message could not be routed (once). */
     val teamTold: Boolean = false,
     val lastError: String? = null,
+    /**
+     * A preview (mode SIMULATE): the architect was asked in a case of its own what it would do ([preview] holds it), and nothing is ever sent
+     * to the author. Never continued for real: going live starts from a fresh state.
+     */
+    val previewRun: Boolean = false,
     /**
      * The one question to the author (lot 4b): [round] 1 = the first hand-over, 2 = after the author answered (or stayed silent). The
      * question went in the thread at [questionAt] ([questionTs], or [questionUncertain] when Slack gave no clear answer: it is never sent

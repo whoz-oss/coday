@@ -136,11 +136,13 @@ data class SteeringFeedbackPatch(
     val infoWaitHours: Int? = null,
     val ackReaction: String? = null,
     val memoryIntegration: String? = null,
+    /** What to do with each message, in the user's words (an empty text clears it). */
+    val instructions: String? = null,
 ) {
     val empty: Boolean
         get() = listOf(
             mode, architectAgent, jiraProjectKey, slackIntegration, bugWorkflowType, maxPerDay, triagers, holdMinutes, askAuthor,
-            infoWaitHours, ackReaction, memoryIntegration,
+            infoWaitHours, ackReaction, memoryIntegration, instructions,
         ).all { it == null }
 
     fun applyTo(current: FeedbackRouting) = current.copy(
@@ -156,6 +158,7 @@ data class SteeringFeedbackPatch(
         infoWaitHours = infoWaitHours ?: current.infoWaitHours,
         ackReaction = ackReaction ?: current.ackReaction,
         memoryIntegration = memoryIntegration ?: current.memoryIntegration,
+        instructions = instructions ?: current.instructions,
     )
 }
 
@@ -708,7 +711,7 @@ class SteeringService(
         require(kindOf(watch) == SourceKind.SLACK_CHANNEL) { "Feedback settings are only for a SLACK_CHANNEL watch; this one reads ${kindOf(watch)}." }
         require(!patch.empty) {
             "Nothing to change: give at least one of mode, architectAgent, jiraProjectKey, slackIntegration, bugWorkflowType, maxPerDay, " +
-                "triagers, holdMinutes, askAuthor, infoWaitHours, ackReaction, memoryIntegration."
+                "triagers, holdMinutes, askAuthor, infoWaitHours, ackReaction, memoryIntegration, instructions."
         }
         return viewOf(watchService.updateFeedbackRouting(watch.id, feedbackOf(patch, watch.actions.feedbackRouting)))
     }
@@ -1110,7 +1113,9 @@ class SteeringService(
                 maxWorkflowsPerSweep = perSweep,
                 maxWorkflowsPerDay = perDay,
                 failureAnalysis = failureAnalysisOf(request),
-                feedbackRouting = request.feedback?.let { feedbackOf(it, FeedbackRouting()) } ?: FeedbackRouting(),
+                // A Slack feedback watch starts as a preview: what it would answer is shown, nothing is sent until it goes live.
+                feedbackRouting = FeedbackRouting(mode = if (kind == SourceKind.SLACK_CHANNEL) FeedbackRoutingMode.SIMULATE else FeedbackRoutingMode.OFF)
+                    .let { base -> request.feedback?.let { feedbackOf(it, base) } ?: base },
             ),
             // Never from the model: the watch runs on the configured scheduler agent.
             agentConfigId = null,

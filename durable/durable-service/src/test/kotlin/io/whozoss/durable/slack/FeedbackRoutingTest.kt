@@ -306,26 +306,87 @@ class FeedbackRoutingTest {
         assertEquals(1, cases.postAttempts.size)
     }
 
+    private fun withRouting(change: (FeedbackRouting) -> FeedbackRouting) =
+        watches.save(watches.findById("w1")!!.let { it.copy(actions = it.actions.copy(feedbackRouting = change(it.actions.feedbackRouting))) })
+
     @Test
-    fun `SIMULATE shows who would get what and sends nothing, ON then routes for real`() {
+    fun `a preview asks the architect what it would do, with the owner's instructions, and sends nothing`() {
         watch(FeedbackRoutingMode.SIMULATE)
+        withRouting { it.copy(instructions = "Answer in two sentences; never promise a date.") }
         said["Could we filter by date?"] = FeedbackAnswer(FeedbackClass.EVOLUTION, FeedbackConfidence.LOW, 0.4)
         post(5, "Could we filter by date?")
 
         sweep(30)
+        val asked = routingOf("Could we filter by date?")
+        assertTrue(asked.previewRun)
+        assertEquals(FeedbackRoutePhase.ASKED, asked.phase)
+        val prompt = cases.postAttempts.single().second
+        assertContains(prompt, "PREVIEW: nothing you write here reaches the author")
+        assertContains(prompt, "The watch owner's instructions for every message")
+        assertContains(prompt, "never promise a date")
+
+        // In a preview CREATED comes without a key: nothing was created.
+        cases.respond(asked.caseId, """{"outcome":"CREATED","ticket":null,"reply":"A story would ask for a date filter on the list."}""")
+        sweep(45)
         val st = routingOf("Could we filter by date?")
         assertEquals(FeedbackRoutePhase.SIMULATED, st.phase)
-        assertContains(st.preview!!, "@Architect")
-        assertContains(st.preview, "doubtful")
-        assertTrue(cases.postAttempts.isEmpty() && cases.openCalls.isEmpty() && replies().isEmpty() && notifier.sent.isEmpty())
-        assertTrue(reactions().isEmpty(), "no acknowledgement in SIMULATE")
+        assertContains(st.preview!!, "Preview, nothing was sent: @Architect would conclude created")
+        assertContains(st.preview, "A story would ask for a date filter")
+        assertTrue(replies().isEmpty() && reactions().isEmpty() && notifier.sent.isEmpty(), "nothing sent, nobody told")
+        sweep(60)
+        assertEquals(1, cases.postAttempts.size, "a preview is asked once")
+    }
+
+    @Test
+    fun `going live answers only what arrives from then on, in a case of its own`() {
+        watch(FeedbackRoutingMode.SIMULATE)
+        said["old"] = FeedbackAnswer(FeedbackClass.QUESTION, FeedbackConfidence.HIGH, 0.9)
+        said["new"] = FeedbackAnswer(FeedbackClass.QUESTION, FeedbackConfidence.HIGH, 0.9)
+        post(5, "old")
+        sweep(30)
+        val previewCase = caseOf("old")
+        cases.respond(previewCase, """{"outcome":"ANSWERED","reply":"preview answer"}""")
         sweep(45)
-        assertTrue(cases.postAttempts.isEmpty(), "a simulation is shown once")
+
+        withRouting { it.copy(mode = FeedbackRoutingMode.ON, liveSince = start.plus(Duration.ofMinutes(50)).toString()) }
+        post(55, "new")
+        sweep(60)
+        assertEquals(FeedbackRoutePhase.SIMULATED, routingOf("old").phase, "the previewed message is not answered days later")
+        val real = routingOf("new")
+        assertFalse(real.previewRun)
+        assertEquals(FeedbackRoutePhase.ASKED, real.phase)
+        assertTrue(cases.postAttempts.last().first != previewCase)
+        assertFalse(cases.postAttempts.last().second.contains("PREVIEW"))
+    }
+
+    @Test
+    fun `switched ON without going live, a previewed message is routed for real in a fresh case`() {
+        watch(FeedbackRoutingMode.SIMULATE)
+        said["Could we filter by date?"] = FeedbackAnswer(FeedbackClass.EVOLUTION, FeedbackConfidence.HIGH, 0.9)
+        post(5, "Could we filter by date?")
+        sweep(30)
+        val previewCase = caseOf("Could we filter by date?")
 
         watch(FeedbackRoutingMode.ON)
-        sweep(60)
-        assertEquals(1, cases.postAttempts.size)
-        assertEquals(FeedbackRoutePhase.ASKED, routingOf("Could we filter by date?").phase)
+        sweep(45)
+        val st = routingOf("Could we filter by date?")
+        assertFalse(st.previewRun)
+        assertTrue(st.caseId != previewCase)
+        assertEquals(st.caseId, cases.postAttempts.last().first)
+    }
+
+    @Test
+    fun `a bug in preview only shows the Factory run it would start, with the instructions`() {
+        watch(FeedbackRoutingMode.SIMULATE)
+        withRouting { it.copy(instructions = "Link the ticket in the answer.") }
+        said["Export crashes"] = FeedbackAnswer(FeedbackClass.BUG, FeedbackConfidence.HIGH, 0.9)
+        post(5, "Export crashes")
+        sweep(30)
+        val st = routingOf("Export crashes")
+        assertEquals(FeedbackRoutePhase.SIMULATED, st.phase)
+        assertContains(st.preview!!, "A Factory run would be started")
+        assertContains(st.preview!!, "Link the ticket in the answer.")
+        assertTrue(factory.starts.isEmpty() && cases.postAttempts.isEmpty() && replies().isEmpty())
     }
 
     @Test

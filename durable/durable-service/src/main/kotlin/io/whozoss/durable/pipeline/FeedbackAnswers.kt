@@ -33,7 +33,7 @@ object FeedbackAnswers {
     const val REPLY_MAX = 1500
 
     /** [allowQuestion]: NEEDS_INFO (one question to the author, in `reply`) is allowed: only in round 1, when the watch asks authors. */
-    fun parse(text: String, task: FeedbackTask, allowQuestion: Boolean = false): Parsed {
+    fun parse(text: String, task: FeedbackTask, allowQuestion: Boolean = false, preview: Boolean = false): Parsed {
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
         if (start < 0 || end <= start) return Parsed.Invalid("the answer holds no JSON object")
@@ -48,7 +48,8 @@ object FeedbackAnswers {
         val outcome = FeedbackOutcome.entries.firstOrNull { it.name == declared }?.takeIf { it in allowed }
             ?: return Parsed.Invalid("outcome '${declared.take(40)}' is not one of ${allowed.joinToString()}")
         val ticket = node.path("ticket").textValue()?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
-        val needsTicket = outcome == FeedbackOutcome.EXISTING || outcome == FeedbackOutcome.CREATED
+        // A preview creates nothing: CREATED comes without a key there (what it would create is in the reply).
+        val needsTicket = (outcome == FeedbackOutcome.EXISTING || outcome == FeedbackOutcome.CREATED) && !(preview && outcome == FeedbackOutcome.CREATED && ticket == null)
         if (needsTicket && (ticket == null || !TICKET.matches(ticket))) return Parsed.Invalid("outcome $outcome without a valid Jira key")
         var reply = clean(node.path("reply").asText(""))
         if (reply.isEmpty()) return Parsed.Invalid("the answer has no reply for the author")

@@ -217,12 +217,13 @@ paths:
     post:
       operationId: update_watch_feedback
       tags: [steering]
-      summary: Change the Slack feedback settings of one of your SLACK_CHANNEL watches (routing mode, architect, Jira project, triagers, hold, ack, author question, memory).
+      summary: Change the Slack feedback settings of one of your SLACK_CHANNEL watches (what to do with each message, routing mode, architect, Jira project, triagers, hold, ack, author question, memory).
       description: >-
         Only a SLACK_CHANNEL watch, only these settings. Send only the fields to change; triagers replaces the whole list; an empty text
         clears a name (back to the default). mode ON makes durable reply in the channel, open AgentOS cases, Jira tickets (through the
-        architect) and Factory bug-analysis runs: ask the user before turning it ON, and prefer SIMULATE first (durable says in the cockpit
-        who would get what, writes nothing). The supervisor instructions, the source, the schedule and the status cannot be changed here.
+        architect) and Factory bug-analysis runs: ask the user before turning it ON. A new Slack watch starts in SIMULATE (the preview: the
+        architect is asked in a case of its own what it would answer, shown on each message; nothing is sent). Turning it ON answers only the
+        messages that arrive from then on. The supervisor instructions, the source, the schedule and the status cannot be changed here.
         The answer's nextStep says what the routing still lacks (an architect agent).
       parameters:
         - $ref: '#/components/parameters/WatchId'
@@ -669,7 +670,7 @@ components:
       type: object
       description: SLACK_CHANNEL watches only. Every field optional; absent = unchanged (at creation, the default).
       properties:
-        mode: { type: string, enum: [OFF, SIMULATE, ON], description: 'OFF (default): triage only. SIMULATE: says in the cockpit who would get what, writes nothing. ON: routes for real (needs the user''s yes).' }
+        mode: { type: string, enum: [OFF, SIMULATE, ON], description: 'SIMULATE (default at creation): the preview, the architect says what it would answer, nothing is sent. OFF: sorting only. ON: answers for real, from then on (needs the user''s yes).' }
         architectAgent: { type: string, description: 'Agent of the watch namespace that handles evolutions and questions (one AgentOS case per message, Jira read/create). Needed unless the service has a default.' }
         jiraProjectKey: { type: string, pattern: '^[A-Z][A-Z0-9_]+$', description: 'Jira project where the architect creates tickets, e.g. SUP.' }
         slackIntegration: { type: string, description: 'AgentOS Slack integration used to reply and react; empty = the service default (SLACK).' }
@@ -681,6 +682,7 @@ components:
         infoWaitHours: { type: integer, minimum: 1, maximum: 336, description: 'How long the author has to answer that question (default 48).' }
         ackReaction: { type: string, description: 'Emoji name put on a message when it is handed over (default eyes); empty = none.' }
         memoryIntegration: { type: string, description: 'AgentOS coday-memory integration (e.g. CODAY_MEMORY) where triager corrections are remembered as precedents; empty = none.' }
+        instructions: { type: string, maxLength: 1500, description: 'What to do with each message, in the user''s words (given to the architect and the bug-analysis run; it never lifts a rule); empty = none.' }
     RulesPatch:
       type: object
       properties:

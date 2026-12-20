@@ -4,6 +4,7 @@ import {
   KIND_GITHUB_ISSUES,
   KIND_JIRA,
   KIND_SLACK_CHANNEL,
+  FeedbackRoutingMode,
   SourceKind,
   SupervisorWakeup,
   WatchMode,
@@ -117,4 +118,18 @@ export function advancedSummary(
   if (fields.readiness) parts.push(v.baseline ? 'already there at start: ignored' : 'already there at start: treated')
   if (slack) parts.push('feedback limits and integrations')
   return parts.join(' · ')
+}
+
+/** Where a Slack feedback watch stands, under its instructions: a new one starts as a preview, then goes live from the watch page. */
+export function feedbackRoutingNote(mode: FeedbackRoutingMode, editing: boolean): string {
+  switch (mode) {
+    case 'SIMULATE':
+      return editing
+        ? 'Preview: each message shows what durable would answer; nothing is sent. Press Go live on the watch page when it is right.'
+        : 'It starts as a preview: each message shows what durable would answer, nothing is sent. Go live from the watch page when it is right.'
+    case 'ON':
+      return 'Live: the authors get the answers in the thread.'
+    default:
+      return 'Sorting only: messages are sorted, nobody is asked and nothing is sent (Advanced to change it).'
+  }
 }

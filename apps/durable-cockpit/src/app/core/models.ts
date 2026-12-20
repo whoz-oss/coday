@@ -220,7 +220,14 @@ export interface FeedbackRouting {
   ackReaction?: string
   /** AgentOS integration of coday-memory where the corrections are kept and looked up; empty = none. */
   memoryIntegration?: string
+  /** What to do with each message, in the owner's words. */
+  instructions?: string
+  /** When the watch went live (set by the service): messages seen before are not answered. */
+  liveSince?: string
 }
+
+/** Upper bound of FeedbackRouting.instructions (same as the service). */
+export const FEEDBACK_INSTRUCTIONS_MAX = 1500
 
 /** Upper bound of WatchActions.supervisorInstructions (same as the service). */
 export const SUPERVISOR_INSTRUCTIONS_MAX = 1500
