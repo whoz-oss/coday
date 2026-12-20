@@ -800,12 +800,74 @@ class RunSequencingTest {
         agentOs.cases.values.forEach { it.events.clear() }
         val failed = item("B-1", IncidentStatus.FAILED, workflowId = "wf-9").also { incidents.save(it) }
         supervisor.onWorkflowFailed(guided, failed, "Gradle test failed")
+        val again = agentOs.postAttempts.last().second
+        assertFalse("<<<WATCH_OWNER_INSTRUCTIONS" in again, "the same case already holds them: not sent again")
+        assertContains(again, "instructions for this watch are unchanged")
+
+        // A case that holds nothing (here: after a restart) gets them whole, after the facts and before the rules.
+        service().onWorkflowFailed(guided, item("B-2", IncidentStatus.FAILED, workflowId = "wf-11").also { incidents.save(it) }, "Gradle test failed")
         val failure = agentOs.postAttempts.last().second
         assertTrue(failure.indexOf("<<<WATCH_OWNER_INSTRUCTIONS") > failure.indexOf("DURABLE_UNTRUSTED_DATA>>>"), "after the facts")
         assertTrue(failure.indexOf("WATCH_OWNER_INSTRUCTIONS>>>") < failure.indexOf("re-read it"), "before the rules decided in code")
 
         supervisor.onWorkflowFailed(watch, item("C-1", IncidentStatus.FAILED, workflowId = "wf-10").also { incidents.save(it) }, "boom")
         assertFalse("WATCH_OWNER_INSTRUCTIONS" in agentOs.postAttempts.last().second, "no instructions, no block")
+    }
+
+    @Test
+    fun `after the first wakeup a case is told only what changed, and whole again once in five messages`() {
+        val woken = watch.copy(actions = watch.actions.copy(supervisorWakeup = io.whozoss.durable.domain.SupervisorWakeup.EVERY_SWEEP))
+        fun sweep(n: Int) = io.whozoss.durable.domain.Sweep(
+            id = "sw-$n", watchId = "w1", slot = "20260101T10$n", trigger = io.whozoss.durable.domain.SweepTrigger.AGENT,
+            status = io.whozoss.durable.domain.SweepStatus.COMPLETED, createdAt = now, updatedAt = now, endedAt = now,
+        )
+        val supervisor = service()
+        // The fake case stays RUNNING after a post: each wakeup here comes once the previous answer is over.
+        fun wake(n: Int, all: List<WorkItem>) = supervisor.onSweepCompleted(woken, sweep(n), all).also { agentOs.cases.values.forEach { c -> c.events.clear() } }
+        val a = item("A-1", IncidentStatus.FIXING, workflowId = "wf-1")
+        val b = item("B-1", IncidentStatus.TICKETED)
+        assertTrue(wake(1, listOf(a, b)))
+        val first = agentOs.postAttempts.last().second
+        assertContains(first, "Current items")
+        assertContains(first, "A-1 [FIXING]")
+        assertContains(first, "B-1 [TICKETED]")
+
+        assertTrue(wake(2, listOf(a, b)))
+        val same = agentOs.postAttempts.last().second
+        assertContains(same, "Items: unchanged since your last message (2 followed")
+        assertFalse("B-1" in same)
+        assertTrue(same.trimEnd().endsWith("reply briefly with `RAS`."), "the closing rule is in every wakeup")
+
+        val a2 = incidents.save(a.copy(status = IncidentStatus.IN_REVIEW))
+        val c = item("C-1", IncidentStatus.DETECTED)
+        incidents.save(b.copy(status = IncidentStatus.RESOLVED))
+        assertTrue(wake(3, listOf(a2, c)))
+        val delta = agentOs.postAttempts.last().second
+        assertContains(delta, "~ A-1 [IN_REVIEW]")
+        assertContains(delta, "+ C-1 [DETECTED]")
+        assertContains(delta, "- B-1 [TICKETED]: no longer followed")
+        assertFalse("Current items" in delta)
+
+        assertTrue(wake(4, listOf(a2, c)))
+        assertTrue(wake(5, listOf(a2, c)))
+        assertTrue(wake(6, listOf(a2, c)))
+        assertContains(agentOs.postAttempts.last().second, "Current items", message = "the fifth message after a complete one is complete again")
+    }
+
+    @Test
+    fun `a long list is cut with a pointer to list_items, and the drawer lists the steering tools once per case`() {
+        val supervisor = service()
+        (1..20).forEach { item("K-$it", IncidentStatus.TICKETED, impact = it / 100.0) }
+        assertTrue(supervisor.message("w1", "where are we?", "follow-up").posted)
+        val first = agentOs.postAttempts.last().second
+        assertContains(first, "… and 5 more: call `list_items` for them.")
+        assertContains(first, "Steering tools")
+        assertTrue(first.trimEnd().endsWith("User: where are we?"))
+        agentOs.cases.values.forEach { it.events.clear() }
+        assertTrue(supervisor.message("w1", "and now?", "follow-up").posted)
+        val second = agentOs.postAttempts.last().second
+        assertFalse("Steering tools" in second, "already listed in this case")
+        assertContains(second, "Items: unchanged")
     }
 
     @Test

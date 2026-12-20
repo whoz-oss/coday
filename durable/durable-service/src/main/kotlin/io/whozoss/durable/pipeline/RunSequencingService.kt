@@ -184,6 +184,8 @@ class RunSequencingService(
     private fun configuredNamespaceId(): String? = settings.current().supervisorNamespaceId.trim().ifEmpty { null }
 
     private val lock = Any()
+    /** What each supervisor case was already told: messages carry what changed, not the whole state again. */
+    private val briefing = SupervisorBriefing()
     private val messageLog = mutableMapOf<String, MutableList<SupervisorMessage>>()
     private val casePromptsByKey = mutableMapOf<String, List<SupervisorCasePromptView>>()
     private val caseBusy = mutableMapOf<String, Boolean>()
@@ -386,10 +388,10 @@ class RunSequencingService(
             if (sweep.id in wokenSweeps) return false
         }
         return runCatching {
-            val prompt = buildSweepWakeupPrompt(watch, sweep, all, awaitingOrder, marker, resolved.agent)
+            val prompt = sweepWakeup(watch, sweep, all, awaitingOrder, marker, resolved.agent)
             val posted = withBase(resolved.baseCaseId) {
                 // The gate reads the events of the CURRENT case; a case whose events cannot be read is skipped, never guessed.
-                postLocked(resolved, watch, prompt, rotate = true, dedupeKey = marker) { existing ->
+                postLocked(resolved, watch, "", rotate = true, dedupeKey = marker, compose = prompt) { existing ->
                     val status = existing.lastOrNull { it.type == "CaseStatusEvent" }?.status
                     when {
                         status == "RUNNING" || status == "PENDING" -> {
@@ -439,59 +441,78 @@ class RunSequencingService(
         return openQuestion || openConfirmation
     }
 
-    private fun buildSweepWakeupPrompt(
+    /**
+     * The sweep wakeup, composed for what the case already holds ([Briefed]): the items whole the first time (and in one message in
+     * [SupervisorBriefing.FULL_EVERY]), then only what changed; the owner's instructions whole once, then one line while unchanged.
+     */
+    private fun sweepWakeup(
         watch: Watch,
         sweep: Sweep,
         all: List<WorkItem>,
         awaitingOrder: List<WorkItem>,
         marker: String,
         agentName: String,
-    ): String {
-        val openLines = all.filter { it.status in SUPERVISOR_ACTIVITY_STATUSES }
-            .sortedWith(compareByDescending<WorkItem> { it.impact }.thenBy { it.createdAt })
-            .take(DIGEST_ITEMS)
-            .map { item ->
-                val state = RunSequencingState.of(item.attributes)
-                val gate = RunSequencing.gate(item, all)
-                val parts = buildList {
-                    add("${RunSequencing.keyOf(item)} [${item.status}]")
-                    item.workflowId?.let { add("wf=$it") }
-                    item.pullRequestUrl?.let { add("pr=$it") }
-                    if (state?.awaitingSupervisorOrder == true) add("AWAITING_ORDER")
-                    else if (gate.held) add("HELD(${gate.note})")
-                    val files = state?.footprint?.files?.take(3).orEmpty()
-                    if (files.isNotEmpty()) add("files=${files.joinToString()}")
+    ): (Briefed?) -> Brief {
+        val items = followedLines(listOf(watch to all), named = false)
+        val instructionsHash = SupervisorBriefing.hash(watch.actions.supervisorInstructions)
+        return { previous ->
+            val head = buildString {
+                append("@$agentName [durable-supervisor-event] $marker ")
+                append("Scheduled sweep ${sweep.slot} of watch \"${watch.name}\" (watchId=${watch.id}) finished (${sweep.status.name.lowercase()})")
+                sweep.summary?.let { append(": $it") }
+                appendLine(".")
+                if (awaitingOrder.isNotEmpty()) {
+                    appendLine()
+                    appendLine(
+                        "ACTION NEEDED — ${awaitingOrder.size} ready tickets arrived together and are held before any run starts: " +
+                            "${RunSequencing.keys(awaitingOrder)}. " +
+                            "Inspect them (Jira links/order, footprints), propose or apply the delivery order with `sequence_item` " +
+                            "(set `waitFor: [\"BLOCKER\"]` for dependent tickets and `waitFor: []` for the ticket(s) that may start now), " +
+                            "then trigger `sweep_watch` once the order is set.",
+                    )
                 }
-                "- " + parts.joinToString(" · ")
-            }
-        return buildString {
-            append("@$agentName [durable-supervisor-event] $marker ")
-            append("Scheduled sweep ${sweep.slot} of watch \"${watch.name}\" (watchId=${watch.id}) finished (${sweep.status.name.lowercase()})")
-            sweep.summary?.let { append(": $it") }
-            appendLine(".")
-            if (awaitingOrder.isNotEmpty()) {
                 appendLine()
-                appendLine(
-                    "ACTION NEEDED — ${awaitingOrder.size} ready tickets arrived together and are held before any run starts: " +
-                        "${RunSequencing.keys(awaitingOrder)}. " +
-                        "Inspect them (Jira links/order, footprints), propose or apply the delivery order with `sequence_item` " +
-                        "(set `waitFor: [\"BLOCKER\"]` for dependent tickets and `waitFor: []` for the ticket(s) that may start now), " +
-                        "then trigger `sweep_watch` once the order is set.",
+                append(SupervisorBriefing.itemsBlock(items, previous?.items, DIGEST_ITEMS))
+            }.take(WAKEUP_PROMPT_CHARS)
+            val tail = buildString {
+                // Kept out of the cut above: the owner's instructions and the closing rule always reach the agent whole.
+                appendLine()
+                SupervisorBriefing.instructionsBlock(ownerInstructions(watch), instructionsHash, previous)?.let { appendLine(it); appendLine() }
+                append(
+                    "Review the state according to your skills (reconcile/adopt runs, check PR checks / merges to unblock sequenced items, " +
+                        "handle failures or held tickets). Ask the user before irreversible or uncertain actions. " +
+                        "If nothing requires action, reply briefly with `RAS`.",
                 )
             }
-            appendLine()
-            appendLine("Current items (bounded digest, untrusted data):")
-            if (openLines.isEmpty()) appendLine("- (no active items)") else openLines.forEach { appendLine(it) }
-        }.take(WAKEUP_PROMPT_CHARS) + buildString {
-            // Kept out of the cut above: the owner's instructions and the closing rule always reach the agent whole.
-            appendLine()
-            ownerInstructions(watch)?.let { appendLine(it); appendLine() }
-            append(
-                "Review the state according to your skills (reconcile/adopt runs, check PR checks / merges to unblock sequenced items, " +
-                    "handle failures or held tickets). Ask the user before irreversible or uncertain actions. " +
-                    "If nothing requires action, reply briefly with `RAS`.",
-            )
+            Brief(head + tail, Briefed(items = items, instructions = instructionsHash, tools = previous?.tools ?: false))
         }
+    }
+
+    /**
+     * The followed items (open, or failed) as one line each, keyed by item id, most important first: the same line in every message to the
+     * supervisor, so that what changed can be told. [named]: prefixed with the watch name (the case of every watch).
+     */
+    private fun followedLines(watches: List<Pair<Watch, List<WorkItem>>>, named: Boolean): LinkedHashMap<String, String> {
+        val out = LinkedHashMap<String, String>()
+        watches.forEach { (w, all) ->
+            all.filter { it.status.open || it.status == IncidentStatus.FAILED }
+                .sortedWith(compareByDescending<WorkItem> { it.impact }.thenBy { it.createdAt }.thenBy { it.id })
+                .forEach { item ->
+                    val state = RunSequencingState.of(item.attributes)
+                    val gate = RunSequencing.gate(item, all)
+                    val parts = buildList {
+                        add((if (named) "[${dataLine(w.name, TITLE_CHARS)}] " else "") + "${RunSequencing.keyOf(item)} [${item.status}]")
+                        item.workflowId?.let { add("wf=$it") }
+                        item.pullRequestUrl?.let { add("pr=$it") }
+                        if (state?.awaitingSupervisorOrder == true) add("AWAITING_ORDER")
+                        else if (gate.held) add("HELD(${gate.note})")
+                        val files = state?.footprint?.files?.take(3).orEmpty()
+                        if (files.isNotEmpty()) add("files=${files.joinToString()}")
+                    }
+                    out[item.id] = "- " + parts.joinToString(" · ")
+                }
+        }
+        return out
     }
 
     /**
@@ -549,15 +570,16 @@ class RunSequencingService(
         }
         val resolved = resolveTarget(watch, watch.owner) ?: return
         runCatching {
-            val text = failurePrompt(resolved.agent, watch, failedItem, key, reasonText, earlier)
-            withBase(resolved.baseCaseId) { postLocked(resolved, watch, text, rotate = true, dedupeKey = text) }
+            val compose = failurePrompt(resolved.agent, watch, failedItem, key, reasonText, earlier)
+            withBase(resolved.baseCaseId) { postLocked(resolved, watch, "", rotate = true, dedupeKey = "failed-$workflowId", compose = compose) }
         }.onFailure { logger.warn { "[Supervisor] Could not notify supervisor case of failed workflow ${failedItem.workflowId}: ${it.message}" } }
     }
 
-    private fun failurePrompt(agent: String, watch: Watch, item: WorkItem, key: String, reason: String, earlier: List<FailedAttempt>): String {
+    private fun failurePrompt(agent: String, watch: Watch, item: WorkItem, key: String, reason: String, earlier: List<FailedAttempt>): (Briefed?) -> Brief {
         val attempt = item.reopenCount + 1
         val sameCause = earlier.lastOrNull { sameCause(it.reason, reason) }
-        return buildString {
+        val instructionsHash = SupervisorBriefing.hash(watch.actions.supervisorInstructions)
+        return { previous -> Brief(buildString {
             append("@$agent [durable-supervisor-event] Factory workflow `${item.workflowId}` for ticket **$key** just FAILED ")
             appendLine("(attempt $attempt; ${earlier.size} earlier failed attempt(s) recorded).")
             appendLine()
@@ -567,7 +589,7 @@ class RunSequencingService(
             earlier.forEach { appendLine("earlier failure (workflow ${dataLine(it.workflowId, 80)}, ${it.at}): ${it.reason}") }
             appendLine(DATA_CLOSE)
             appendLine()
-            ownerInstructions(watch)?.let { appendLine(it); appendLine() }
+            SupervisorBriefing.instructionsBlock(ownerInstructions(watch), instructionsHash, previous)?.let { appendLine(it); appendLine() }
             if (sameCause != null) {
                 appendLine(
                     "SAME CAUSE AS AN EARLIER ATTEMPT (workflow ${dataLine(sameCause.workflowId, 80)}, ${sameCause.at}): do NOT retry, reopen or reset $key. " +
@@ -578,7 +600,7 @@ class RunSequencingService(
                 "Briefly explain why it failed from this diagnostic (or inspect it if you have Factory tools) and tell the user whether they should " +
                     "retry it or check a blocker first. Before acting on the run, re-read it: if it is running again or someone answered since, do nothing.",
             )
-        }
+        }, Briefed(items = previous?.items, instructions = instructionsHash, tools = previous?.tools ?: false)) }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -756,7 +778,7 @@ class RunSequencingService(
                         if (busy(current, resolved.owner)) runCatching { cases.kill(current, resolved.owner) }
                     }
                     // The key is the user's raw text: the digest in front of it changes from one call to the next.
-                    postLocked(resolved, watch, "@${resolved.agent} ${digest(watch)}\n\nUser: $text", rotate = true, dedupeKey = text)
+                    postLocked(resolved, watch, "", rotate = true, dedupeKey = text, compose = userMessage(resolved.agent, watch, text))
                 }
             }
             // The message lives in the case now: the feed reads it back from there, with the agent's answer.
@@ -959,6 +981,8 @@ class RunSequencingService(
         answerToEventId: String? = null,
         rotate: Boolean,
         dedupeKey: String? = null,
+        /** Composes the message for what the case already holds ([content] is then ignored). */
+        compose: ((Briefed?) -> Brief)? = null,
         gate: ((List<io.whozoss.durable.agentos.CaseEventView>) -> Boolean)? = null,
     ): Boolean {
         var state = loadState(target0)
@@ -979,9 +1003,19 @@ class RunSequencingService(
             !SupervisorRotationPolicy.blocked(events) &&
             SupervisorRotationPolicy.due(events, rotation.contextRatio, rotation.fallbackMaxEvents)
         ) {
-            if (rotateAndPost(state, target, watch, events, content, dedupeKey)) return true
+            // A new case holds nothing yet: its first message is complete, behind the handoff.
+            val brief = compose?.invoke(null)
+            val newCaseId = SupervisorHandoff.generationCaseId(state.baseCaseId, state.generation + 1)
+            if (rotateAndPost(state, target, watch, events, brief?.text ?: content, dedupeKey)) {
+                brief?.let { briefing.posted(newCaseId, null, it) }
+                return true
+            }
         }
-        cases.post(target.caseId, target.owner, content, answerToEventId)
+        val previous = compose?.let { briefing.known(target.caseId) }
+        val brief = compose?.invoke(previous)
+        cases.post(target.caseId, target.owner, brief?.text ?: content, answerToEventId)
+        // Recorded only once the post is certain: a failed or unknown one leaves the next message complete.
+        brief?.let { briefing.posted(target.caseId, previous, it) }
         return true
     }
 
@@ -1114,27 +1148,33 @@ class RunSequencingService(
     private fun busy(caseId: String, owner: String?): Boolean =
         runCatching { cases.events(caseId, owner) }.getOrNull()?.lastOrNull { it.type == "CaseStatusEvent" }?.status == "RUNNING"
 
-    /** What the agent is given: one line per open item (of the selected watch, or across all FIX watches when global), never a ticket. Bounded. */
-    private fun digest(watch: Watch?): String {
+    /**
+     * A line typed in the drawer, behind what the case needs to know: the items (whole the first time, then what changed), the steering tools
+     * (listed once per case), the owner's instructions of the watch (whole once). Bounded; the user's text is never cut.
+     */
+    private fun userMessage(agent: String, watch: Watch?, text: String): (Briefed?) -> Brief {
         val targetWatches = if (watch != null) listOf(watch) else watches.findAll().filter { it.actions.mode == WatchMode.FIX }.ifEmpty { watches.findAll() }
-        val lines = targetWatches.flatMap { w ->
-            val all = incidents.findByWatch(w.id)
-            all.filter { it.status.open }.map { item ->
-                val state = RunSequencingState.of(item.attributes)
-                val files = state?.footprint?.files?.take(3)?.joinToString().orEmpty()
-                val gate = RunSequencing.gate(item, all)
-                "- [${w.name}] ${RunSequencing.keyOf(item)} ${item.status}" +
-                    (if (gate.held) " HELD (${gate.note})" else "") + (if (files.isNotEmpty()) " files: $files" else "")
-            }
-        }.take(DIGEST_ITEMS)
-        val header = if (watch != null) {
-            "[durable-supervisor] You supervise the Factory runs of the watch \"${watch.name}\". Items (bounded digest, no ticket text):"
-        } else {
-            "[durable-supervisor] You supervise the Factory runs across ${targetWatches.size} watch(es). Items (bounded digest, no ticket text):"
+        val pairs = targetWatches.map { it to incidents.findByWatch(it.id) }
+        val items = followedLines(pairs, named = watch == null)
+        val instructionsHash = watch?.let { SupervisorBriefing.hash(it.actions.supervisorInstructions) }
+        return { previous ->
+            val context = buildString {
+                appendLine(
+                    if (watch != null) {
+                        "[durable-supervisor] You supervise the Factory runs of the watch \"${watch.name}\"."
+                    } else {
+                        "[durable-supervisor] You supervise the Factory runs across ${targetWatches.size} watch(es)."
+                    },
+                )
+                append(SupervisorBriefing.itemsBlock(items, previous?.items, DIGEST_ITEMS))
+                if (previous?.tools != true) append("\n" + STEERING_TOOLS)
+            }.take(DIGEST_CHARS)
+            val instructions = watch?.let { SupervisorBriefing.instructionsBlock(ownerInstructions(it), instructionsHash, previous) }
+            Brief(
+                "@$agent $context" + (instructions?.let { "\n\n$it" }.orEmpty()) + "\n\nUser: $text",
+                Briefed(items = items, instructions = instructionsHash ?: previous?.instructions, tools = true),
+            )
         }
-        return (header + "\n" +
-            (if (lines.isEmpty()) "(no open items yet)" else lines.joinToString("\n")) +
-            "\nSteering tools (`CODAY_DURABLE_STEERING__*`): `list_items`, `get_item`, `sequence_item`, `attach_run` (adopt an existing Factory workflowId), `resolve_item`, `reopen_item`, `stop_watch`, `start_watch`, `update_watch_workflow`, `sweep_watch`, and `dispatch_case` / `get_dispatched_case` (launch/read a case in another authorised namespace).").take(DIGEST_CHARS)
     }
 
     private fun append(
@@ -1410,6 +1450,10 @@ class RunSequencingService(
         private const val MAX_MESSAGES = 300
         private const val MESSAGE_CHARS = 4000
         private const val DIGEST_ITEMS = 15
+        private const val STEERING_TOOLS =
+            "Steering tools (`CODAY_DURABLE_STEERING__*`): `list_items`, `get_item`, `sequence_item`, `attach_run` (adopt an existing Factory workflowId), " +
+                "`resolve_item`, `reopen_item`, `stop_watch`, `start_watch`, `update_watch_workflow`, `sweep_watch`, and `dispatch_case` / " +
+                "`get_dispatched_case` (launch/read a case in another authorised namespace)."
         private const val DIGEST_CHARS = 2000
         private const val WAKEUP_PROMPT_CHARS = 3500
         internal const val OWNER_OPEN = "<<<WATCH_OWNER_INSTRUCTIONS"

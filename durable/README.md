@@ -806,6 +806,22 @@ The supervisor's AgentOS case only grows. When the last agent run of the case (`
 - **Failures**: the post is written ahead (`pending`, with the exact text). A post AgentOS refused clears it and is retried at the next message. A post whose outcome is unknown is **never repeated**: its marker `[durable-handoff:<base>:<n>]` is looked for in the new case; until it is found, every message, sweep wakeup and failure notice that would post to the supervisor fails explicitly ("not confirmed yet") and posts nothing, restarts included. The pointer moves only when the post is confirmed or its marker found.
 - **Limits**: the lock per base case and the compare-and-set protect ONE coday-durable instance (embedded Neo4j, the shipped setup); nothing here is distributed-safe. A pending renewal whose post really was lost stays blocked until its marker appears: there is no automatic abandon (clear `pending` on the node by hand after checking the new case). Excerpts beyond the budget are left out and said so; at most the last 2000 events of the old case are read. The cockpit does not list previous cases (their ids are in the handoff); `SupervisorFeedView.caseId` is the current one.
 
+### Messages that carry what changed (context economy)
+
+Renewal handles a case that grew; this keeps it from growing fast. Every message durable posts to a supervisor case (sweep wakeup, failure notice,
+a line typed in the drawer) is composed for what **that case** was already told (`SupervisorBriefing`, tests `SupervisorBriefingTest` and
+`RunSequencingTest`), the way the Cloudroom Director pings with deltas:
+
+- **Items**: one line per followed item (open, or failed), the same line in every kind of message. The first message of a case lists them
+  (at most 15, then "… and N more: call `list_items`"); the next ones only say `+` new, `~` changed (the whole new line), `- … no longer followed`,
+  or one line "unchanged since your last message".
+- **Owner instructions**: whole the first time, again when they change, otherwise one line "unchanged (given earlier in this case)"; their
+  removal is said. The steering tools list is given once per case. The closing safety rule of a wakeup and the SAME CAUSE rule of a failure are
+  in every message.
+- **Safety net**: the memory is per case id and in memory on purpose. A new case (renewal), a restart, a post whose outcome is unknown, and one
+  message in five (`FULL_EVERY`) get the complete state again. Failure notices are de-duplicated on `failed-<workflowId>` (their text now varies).
+- Answers to an agent question and confirmations stay as typed: they carry no state.
+
 ## Not done yet
 
 - Everything under [Steering by the general Coday agent](#steering-by-the-general-coday-agent) has been written and
