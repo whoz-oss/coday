@@ -1195,6 +1195,23 @@ describe('CaseChatComponent — submit with attachments', () => {
       ] as never)
       expect(messagesOf(ref).map((item) => item.event.id)).toEqual(['u-1', 'a-2'])
     })
+
+    it('does not hold back the answers of an earlier turn, finished or not, while the next one runs', () => {
+      const ref = makeComponent()
+      ref.instance['isRunning'].set(true)
+      ref.instance['events'].set([
+        ...conversation,
+        {
+          id: 'u-2',
+          type: 'MessageEvent',
+          timestamp: '2026-01-01T00:00:03Z',
+          actor: { id: 'user-1', role: 'USER', displayName: 'Me' },
+          content: [{ type: 'Text', content: 'And then?' }],
+        },
+      ] as never)
+
+      expect(messagesOf(ref).map((item) => item.event.id)).toEqual(['u-1', 'a-2', 'u-2'])
+    })
   })
 
   it('keeps a team draft on failure and prevents duplicate human posts', async () => {

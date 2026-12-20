@@ -1538,6 +1538,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           lastMessageRole = null
           warningsThisTurn.clear()
           lastAgentMessageIndex = null
+          closeOpenRun()
           items.push({ kind: 'handoff', eventId: e.id, event: msg, handRaise })
           continue
         }
@@ -1551,6 +1552,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         if (role === 'USER' && msg.startsAgentTurn !== false) {
           warningsThisTurn.clear()
           lastAgentMessageIndex = null
+          // A turn that was cut short has no finished event: the user speaking again is what ends its run, and its
+          // answers must not stay hidden behind a run that is over.
+          closeOpenRun()
         }
         // The message being re-run shows the text that was sent: its cached markdown is the one of the original.
         const isPending = pendingRerun?.targetId === e.id

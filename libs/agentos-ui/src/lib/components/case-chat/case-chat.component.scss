@@ -747,19 +747,23 @@
   }
 
   @media (hover: hover) and (pointer: fine) {
+    &__turn--interim {
+      position: relative;
+    }
+
     &__turn--interim &__message-actions {
       // The size of the buttons is theirs to set: the band is 28px high, the icons 16px, so 6px stay above and below.
       --mat-icon-button-state-layer-size: 28px;
       --mat-icon-button-icon-size: 16px;
 
-      position: relative;
+      // Out of the flow, at the bottom of the turn, which ends where the bubble does: nothing about the height of the
+      // bubble or the gap between the items of the turn can move it, as a negative margin did.
+      position: absolute;
       z-index: 1;
-      align-self: flex-start;
+      bottom: 0;
+      // The icon starts where the text does: border 2px + padding 18px, minus the 6px between the button and its icon.
+      left: 14px;
       height: 28px;
-      // Back over the bubble: its own height and the gap of the turn (6px) up, so the band is the bottom 28px.
-      margin-top: -34px;
-      // The icon starts where the text does: border 2px + padding 18px, minus the 6px between button and icon.
-      padding-left: 14px;
       opacity: 0;
       pointer-events: none;
       transition: opacity 120ms ease;
