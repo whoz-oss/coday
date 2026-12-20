@@ -1,6 +1,13 @@
 @use 'libs/design-system/src/styles' as ds;
 
 :host {
+  // Text and dot tones of the list, light skin by default (a stronger contrast: the mixes of the dark skin toward the
+  // background would wash out on a light one). The dark skins put theirs back just below.
+  --sb-label: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-bg));
+  --sb-title: var(--color-text-secondary);
+  --sb-dot: color-mix(in srgb, var(--color-text-secondary) 55%, transparent);
+  --sb-meta: var(--color-text-secondary);
+
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -13,6 +20,21 @@
   &::-webkit-scrollbar-thumb {
     background: var(--color-divider);
   }
+}
+
+// Dark skins: the tones validated for them (one rule per attribute, to stay safe with the :host-context shim).
+:host-context([data-theme='dark']) {
+  --sb-label: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 72%, var(--color-bg));
+  --sb-title: color-mix(in srgb, var(--color-text-secondary) 70%, var(--color-text-tertiary, var(--color-neutral-500)));
+  --sb-dot: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 65%, transparent);
+  --sb-meta: var(--color-text-tertiary, var(--color-neutral-500));
+}
+
+:host-context([data-theme$='-dark']) {
+  --sb-label: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 72%, var(--color-bg));
+  --sb-title: color-mix(in srgb, var(--color-text-secondary) 70%, var(--color-text-tertiary, var(--color-neutral-500)));
+  --sb-dot: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 65%, transparent);
+  --sb-meta: var(--color-text-tertiary, var(--color-neutral-500));
 }
 
 // Breathing halo of the unread dot: a ring that grows from the dot and fades, to draw the eye without a sound.
@@ -47,7 +69,7 @@
     letter-spacing: 0.09em;
     text-transform: uppercase;
     white-space: nowrap;
-    color: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 72%, var(--color-bg));
+    color: var(--sb-label);
     font-family: var(--font-body);
     font-weight: 500;
 
@@ -83,7 +105,7 @@
     flex: 1 1 auto;
     padding: 6px 12px;
     background: transparent;
-    color: var(--color-text-tertiary, var(--color-neutral-500));
+    color: var(--sb-meta);
     font-size: 13px;
     text-align: center;
     cursor: pointer;
@@ -293,7 +315,7 @@
   // middle of a 32px row (1px margin + 16px). `--case-tree-dot`: the colour of the dots, a muted tertiary text.
   --case-tree-line: 16px;
   --case-row-center: 17px;
-  --case-tree-dot: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 65%, transparent);
+  --case-tree-dot: var(--sb-dot);
 
   // Each sub-case node draws the vertical run of its parent's line beside it, down to its own end, and its row draws the
   // short horizontal run toward its marker. The last sub-case stops at its tick, so the dots form an elbow there.
@@ -480,7 +502,7 @@
     font-size: 14px;
     line-height: 20px;
     font-weight: 400;
-    color: color-mix(in srgb, var(--color-text-secondary) 70%, var(--color-text-tertiary, var(--color-neutral-500)));
+    color: var(--sb-title);
 
     // Something the user has not seen yet: a notification of the case is unread. Bold, the brightest title, and a dot in
     // the marker spot (see __unread-dot) once the case is no longer running.
@@ -533,7 +555,7 @@
     text-align: right;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
-    color: var(--color-text-tertiary, var(--color-neutral-500));
+    color: var(--sb-meta);
 
     &--accent {
       color: var(--color-accent-700, var(--color-accent));

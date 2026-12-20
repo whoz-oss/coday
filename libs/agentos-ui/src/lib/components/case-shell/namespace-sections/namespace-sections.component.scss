@@ -96,6 +96,14 @@
   }
 }
 
+// Dark skins: the band validated for them, one step off the page.
+:host-context([data-theme='dark']) .namespace-section,
+:host-context([data-theme$='-dark']) .namespace-section {
+  --namespace-header-bg: var(--color-surface-secondary);
+  --namespace-header-bg-hover: color-mix(in srgb, var(--color-text) 7%, var(--color-surface-secondary));
+  --namespace-small-text: var(--color-text-tertiary, var(--color-neutral-500));
+}
+
 .namespace-section {
   // A column bounded by its grid row: the header keeps its height, the body takes the rest and scrolls.
   display: flex;
@@ -104,8 +112,11 @@
   overflow: hidden;
   // The header is a landmark: a filled band, tinted a little more under the pointer. Tokens only, so the three dark skins
   // and the light ones follow. No rail on the left: the redesign tells a namespace from its cases by this band alone.
-  --namespace-header-bg: var(--color-surface-secondary);
-  --namespace-header-bg-hover: color-mix(in srgb, var(--color-text) 7%, var(--color-surface-secondary));
+  // Light skins: a band that stands out of the page (the surface of a light skin is close to its background).
+  --namespace-header-bg: color-mix(in srgb, var(--color-text) 8%, var(--color-surface-secondary));
+  --namespace-header-bg-hover: color-mix(in srgb, var(--color-text) 14%, var(--color-surface-secondary));
+  // The count and the "Recent" title: one step darker than the dark skins' tertiary, which is too pale on a light page.
+  --namespace-small-text: var(--color-text-secondary);
 
   &__header {
     position: relative;
@@ -291,7 +302,7 @@
   &__count {
     flex: none;
     font-size: 13px;
-    color: var(--color-text-tertiary, var(--color-neutral-500));
+    color: var(--namespace-small-text, var(--color-text-tertiary, var(--color-neutral-500)));
     font-variant-numeric: tabular-nums;
   }
 
@@ -414,7 +425,7 @@
     font-weight: 600;
     letter-spacing: 0.09em;
     text-transform: uppercase;
-    color: var(--color-text-tertiary, #6e6e73);
+    color: var(--namespace-small-text, var(--color-text-tertiary, #6e6e73));
   }
 
   &__loading {

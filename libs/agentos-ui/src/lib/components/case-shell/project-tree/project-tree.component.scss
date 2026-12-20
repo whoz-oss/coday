@@ -1,8 +1,16 @@
 .project-tree {
+  // Dark skins: tertiary. Light skins: one step darker, tertiary being too pale on a light page.
+  --project-tree-small-text: var(--color-text-secondary, #6e6e73);
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 4px 0 8px;
+}
+
+// Dark skins: tertiary.
+:host-context([data-theme='dark']) .project-tree,
+:host-context([data-theme$='-dark']) .project-tree {
+  --project-tree-small-text: var(--color-text-tertiary, #6e6e73);
 }
 
 .project-tree__header {
@@ -18,7 +26,7 @@
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--color-text-tertiary, #6e6e73);
+  color: var(--project-tree-small-text);
 }
 
 .project-tree__new {
