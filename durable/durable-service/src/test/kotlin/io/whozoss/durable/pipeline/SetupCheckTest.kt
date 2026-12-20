@@ -180,6 +180,38 @@ class SetupCheckTest {
     }
 
     @Test
+    fun `a pinned workflow version is looked for as Factory lists it, type and version apart`() {
+        val connections = Connections(
+            mapOf("ATLASSIAN_JIRA" to "CONNECTED", "FACTORY_WORKSTREAM" to "CONNECTED", "JEV" to "NOT_NEEDED"),
+            mapOf(
+                "ATLASSIAN_JIRA" to listOf("searchIssues", "getIssue", "addComment"),
+                "FACTORY_WORKSTREAM" to listOf("start_workflow", "get_workflow"),
+                "JEV" to listOf("askChat"),
+            ),
+        )
+        fun check(type: String) = service(connections, workflows = listOf("coday-ticket-delivery"))
+            .check(watch(SourceKind.JIRA, WatchActions(mode = WatchMode.FIX, workflowType = type))).checks.single { it.id == "workflow:$type" }
+
+        assertEquals(CheckState.OK, check("coday-ticket-delivery@1").state)
+        assertEquals(CheckState.OK, check("coday-ticket-delivery").state)
+        val other = check("coday-ticket-delivery@1.1.0")
+        assertEquals(CheckState.MISSING, other.state)
+        assertTrue(other.label.contains("version 1.1.0 not registered (Factory has 1)"), other.label)
+    }
+
+    @Test
+    fun `no JEV integration says a model is not enough, and a judge with its own endpoint needs none`() {
+        val connections = Connections(mapOf("FACTORY_WORKSTREAM" to "CONNECTED", "JEV" to "NOT_CONFIGURED"), mapOf("FACTORY_WORKSTREAM" to listOf("start_workflow", "get_workflow")))
+        val w = watch(SourceKind.JIRA, WatchActions(mode = WatchMode.FIX))
+        val jev = service(connections).check(w).checks.single { it.id == "integration:JEV" }
+        assertEquals(CheckState.MISSING, jev.state)
+        assertTrue(jev.fix!!.contains("an AgentOS model is not enough") && jev.fix!!.contains("Requesty"), jev.fix)
+
+        val direct = DurableProperties(judge = DurableProperties.Judge(baseUrl = "https://router.requesty.ai/v1/chat/completions", apiKey = "k"))
+        assertTrue(service(connections, properties = direct).check(w).checks.none { it.id == "integration:JEV" })
+    }
+
+    @Test
     fun `AgentOS unreachable is unknown, not missing`() {
         val view = service(Connections(emptyMap(), emptyMap(), fails = true), agents = emptyList(), workflows = emptyList())
             .check(watch(SourceKind.JIRA, WatchActions(mode = WatchMode.FIX)))

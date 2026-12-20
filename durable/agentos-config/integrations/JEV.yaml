@@ -1,19 +1,25 @@
-# AgentOS HTTP_API integration over TypeSafe System One (`jev`), for coday-durable's judge calls.
-# Copy into <namespace configPath>/integrations/ (and the spec into <namespace configPath>/specs/).
+# AgentOS HTTP_API integration through which coday-durable calls its judge (jev). An AgentOS *model* is not enough:
+# durable makes app tool calls `JEV__askChat`, which only an integration with this name answers.
+# Copy into <namespace configPath>/integrations/ (and the spec into <namespace configPath>/specs/), or create it at platform
+# level (then give the spec's absolute path if {{NAMESPACE_CONFIG_PATH}} is not resolved there).
 #
-# Credential: an Auth Setting named `JEV_API_KEY` (type BEARER_TOKEN), holding the TypeSafe API key (or Requesty key
-# when `baseUrl` points to `https://router.requesty.ai` and `durable.judge.operation` is `askChat`).
-# `responseFormat: "json"` is required so AgentOS returns the raw JSON envelope (`{model, answers, usage}`) that
-# coday-durable validates and records in its JudgeLedger.
+# Default: through Requesty (OpenAI-compatible chat completions, `askChat`, POST https://router.requesty.ai/v1/chat/completions).
+# Credential: an Auth Setting named `JEV_API_KEY` (type BEARER_TOKEN) holding the Requesty key, or point `authSettingName` at the
+# BEARER_TOKEN Auth Setting you already use for Requesty. Judge model on durable's Admin page: the Requesty id, e.g. `typesafe/jev-1.14.0`.
+#
+# TypeSafe directly instead: baseUrl "https://api.typesafe.ai", includeOperations ["ask"], the TypeSafe key in the Auth Setting,
+# the judge operation `ask` and the model `jev-latest` on durable's Admin page.
+#
+# `responseFormat: "json"` is required so AgentOS returns the raw JSON envelope that coday-durable validates and records in its JudgeLedger.
 name: "JEV"
 integrationType: "HTTP_API"
-description: "TypeSafe System One (jev) judge for coday-durable sweeps."
+description: "jev judge for coday-durable sweeps, through Requesty."
 authSettingName: "JEV_API_KEY"
 parameters:
   spec: { file: "{{NAMESPACE_CONFIG_PATH}}/specs/jev-systemone.yaml" }
-  baseUrl: "https://api.typesafe.ai"
+  baseUrl: "https://router.requesty.ai"
   allowMutations: true
-  includeOperations: ["ask", "askChat"]
+  includeOperations: ["askChat"]
   responseFormat: "json"
   maxResponseChars: 100000
   timeoutSeconds: 30

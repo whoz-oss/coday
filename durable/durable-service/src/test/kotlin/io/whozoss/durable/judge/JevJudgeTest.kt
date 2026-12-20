@@ -314,6 +314,22 @@ class JevJudgeTest {
     }
 
     @Test
+    fun `when durable has its own jev endpoint and key, AgentOS is not used for the judge`() {
+        var agentOsCalls = 0
+        val tools = io.whozoss.durable.support.FakeAppTools { _, _ ->
+            agentOsCalls++
+            io.whozoss.durable.agentos.AppToolResult(false, "", errorType = "TOOL_NOT_AVAILABLE")
+        }
+        val direct = JevJudge(
+            DurableProperties(judge = DurableProperties.Judge(baseUrl = "http://127.0.0.1:9/v1/chat/completions", apiKey = "k", model = "m", timeoutSeconds = 1)),
+            mapper, ledger, MutableClock(now), appTools = tools,
+        )
+        assertTrue(direct.enabled)
+        direct.criticality(group, JudgeScope("s-direct", namespaceId = "ns", owner = "alice"))
+        assertEquals(0, agentOsCalls, "the direct route was taken")
+    }
+
+    @Test
     fun `when no baseUrl or apiKey is set in durable, jev goes through the AgentOS JEV integration and keeps the ledger`() {
         val tools = io.whozoss.durable.support.FakeAppTools { tool, _ ->
             if (tool == "JEV__askChat") {

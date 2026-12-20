@@ -73,12 +73,13 @@ class JevJudge(
     private val feedbackCommand = JevCommand.load(mapper, "feedback")
 
     private val client: JevClient by lazy {
-        clientOverride ?: JevClient("", "", mapper, Duration.ofSeconds(props.timeoutSeconds))
+        clientOverride ?: JevClient(props.baseUrl, props.apiKey, mapper, Duration.ofSeconds(props.timeoutSeconds))
     }
 
     /** The AgentOS route; null when the direct route is used or when there is no way to call AgentOS. */
     private val override = clientOverride
-    private val appTools = if (clientOverride == null) appTools else null
+    // Its own endpoint and key (`durable.judge.base-url` + `api-key`, or mode `api`) win; else AgentOS (`useAgentOs`).
+    private val appTools = if (clientOverride == null && props.useAgentOs) appTools else null
 
     /** Constructed per call so integration, operation and model edits take effect immediately. */
     private fun agentOsClient(): AgentOsJevClient? = this.appTools?.let {

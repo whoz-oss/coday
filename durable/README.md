@@ -53,6 +53,11 @@ values normally needed locally are `AGENTOS_URL`, `FACTORY_URL`, and `DURABLE_LO
 The table below is legacy/bootstrap reference. Do not configure integration secrets, Jira MCP mode/cloud IDs,
 or direct Slack/JEV/Datadog credentials in durable environment variables.
 
+The judge is reached through an AgentOS **integration** named `JEV` (`HTTP_API`, operation `askChat`, on Requesty by default:
+`agentos-config/integrations/JEV.yaml` with its spec and a `JEV_API_KEY` Auth Setting holding the Requesty key); an AgentOS *model*
+is not enough, durable makes app tool calls. Exception kept for a judge outside AgentOS: when `DURABLE_JUDGE_BASE_URL` and
+`DURABLE_JUDGE_API_KEY` are both set (or `durable.judge.mode: api`), durable calls jev itself and needs no `JEV` integration.
+
 | Variable | Purpose |
 |---|---|
 | `DURABLE_DATADOG_SITE`, `DURABLE_DATADOG_API_KEY`, `DURABLE_DATADOG_APP_KEY` | Datadog REST API (dashboards read + logs read); without the keys Datadog goes through AgentOS |

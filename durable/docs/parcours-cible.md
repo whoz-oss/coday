@@ -127,6 +127,9 @@ L'inspection du code d'AgentOS a montré que détourner `AgentLoop` sans modifie
    - Intégration `HTTP_API` avec `responseFormat: "json"` (pour préserver l'enveloppe JSON `{model, answers, usage}`
      nécessaire à `JevClient.validate()` et au `JudgeLedger` de `durable`), liée à un Auth Setting `BEARER_TOKEN`
      (`JEV_API_KEY`), et octroyée à `coday-durable`.
+   - Par défaut via Requesty (`baseUrl: https://router.requesty.ai`, opération `askChat`, clé Requesty dans `JEV_API_KEY`) :
+     voir `agentos-config/integrations/JEV.yaml`. Un modèle déclaré dans AgentOS ne suffit pas : durable passe par des appels
+     d'outils d'app, pas par les modèles des agents.
 4. **Droits `agentos.apps.registrations` (`application.yml`)** :
    - Dans `coday-durable` : ajouter `FACTORY_WORKSTREAM__*`, `FACTORY_AUTHORING__list_definitions` (utilisé par
      `FactoryClient` pour résoudre le hash d'une définition pinnée `type@version` ou désambiguïser un 409

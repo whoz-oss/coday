@@ -69,7 +69,13 @@ data class SetupNeeds(
 ) {
     companion object {
         /** Every tool name below is the one durable's clients call: keep them in sync (RestJiraApi, GithubClient, SlackReader...). */
-        fun of(watch: Watch, settings: DurableSettings, datadogLogsTool: String = "search_datadog_logs"): SetupNeeds {
+        fun of(
+            watch: Watch,
+            settings: DurableSettings,
+            datadogLogsTool: String = "search_datadog_logs",
+            /** False when the judge has its own endpoint and key (`DURABLE_JUDGE_BASE_URL`): no AgentOS integration is needed for it. */
+            judgeViaAgentOs: Boolean = true,
+        ): SetupNeeds {
             val kind = watch.origin?.kind ?: watch.sources.firstOrNull()?.kind ?: SourceKind.DATADOG_LOGS
             val actions = watch.actions
             val mode = actions.mode
@@ -137,7 +143,7 @@ data class SetupNeeds(
             }
             val posts = !actions.slackChannel.isNullOrBlank()
             if (posts) tool(slack, "post the alerts in the channel", settings.slackTool.ifBlank { "postMessage" })
-            if (judge) tool(settings.judgeIntegration, "ask the judge", settings.judgeOperation.ifBlank { "askChat" })
+            if (judge && judgeViaAgentOs) tool(settings.judgeIntegration, "ask the judge", settings.judgeOperation.ifBlank { "askChat" })
             if (supervised(watch)) {
                 val name = settings.supervisorAgent.trim().ifEmpty { settings.defaultArchitectAgent.trim() }
                 val ns = settings.supervisorNamespaceId.trim().ifEmpty { watch.namespaceId }
@@ -211,10 +217,11 @@ class SetupCheckService(
 ) {
     private val factoryMode = properties.factory.mode.trim().lowercase()
     private val logsTool = properties.datadog.logsTool
+    private val judgeViaAgentOs = properties.judge.useAgentOs
 
     fun check(watch: Watch): SetupView {
         val configured = settings.current()
-        val needs = SetupNeeds.of(watch, configured, logsTool)
+        val needs = SetupNeeds.of(watch, configured, logsTool, judgeViaAgentOs)
         val checks = buildList {
             addAll(toolChecks(watch, needs, configured))
             addAll(agentChecks(watch, needs))
@@ -237,7 +244,14 @@ class SetupCheckService(
         }
         return needs.tools.groupBy { it.integration }.map { (integration, wanted) ->
             val factoryFallback = integration == configured.factoryIntegration.trim() && factoryMode != "agentos"
-            integrationCheck(watch, integration, wanted, statuses, factoryFallback)
+            val absentFix = if (integration == configured.judgeIntegration.trim()) {
+                "durable calls the judge through an AgentOS HTTP_API integration named $integration (operation `askChat`, on Requesty by default): " +
+                    "an AgentOS model is not enough. Add durable/agentos-config/integrations/JEV.yaml (and its spec) to the namespace or the platform, " +
+                    "with an Auth Setting JEV_API_KEY holding the Requesty key; or give durable its own endpoint and key (DURABLE_JUDGE_BASE_URL, DURABLE_JUDGE_API_KEY)."
+            } else {
+                "Add the $integration integration to the namespace in AgentOS."
+            }
+            integrationCheck(watch, integration, wanted, statuses, factoryFallback, absentFix)
         }
     }
 
@@ -247,6 +261,7 @@ class SetupCheckService(
         wanted: List<ToolNeed>,
         statuses: Map<String, JsonNode>?,
         factoryFallback: Boolean,
+        absentFix: String,
     ): SetupCheck {
         val id = "integration:$integration"
         val why = wanted.map { it.why }.distinct().joinToString(", ")
@@ -264,7 +279,7 @@ class SetupCheckService(
             status == null ->
                 SetupCheck(id, CheckState.MISSING, "$integration ($why): coday-durable is allowed none of its tools", grantFix, grantLines)
             status == "NOT_CONFIGURED" ->
-                SetupCheck(id, CheckState.MISSING, "$integration ($why): no such integration in this namespace", "Add the $integration integration to the namespace in AgentOS.")
+                SetupCheck(id, CheckState.MISSING, "$integration ($why): no integration named $integration in this namespace", absentFix)
             status == "AUTHORIZATION_REQUIRED" ->
                 SetupCheck(id, CheckState.MISSING, "$integration ($why): not connected for ${watch.owner ?: "the owner"}", "Connect it on the Connections page.")
             granted == null -> SetupCheck(id, CheckState.UNKNOWN, "$integration ($why): connected, the tools could not be listed")
@@ -324,15 +339,24 @@ class SetupCheckService(
     private fun workflowChecks(needs: SetupNeeds): List<SetupCheck> {
         if (needs.workflows.isEmpty()) return emptyList()
         val known = try {
-            factory.definitions().map { it.workflowType }.toSet()
+            factory.definitions().groupBy({ it.workflowType }, { it.version })
         } catch (e: Exception) {
-            emptySet()
+            emptyMap()
         }
+        // A watch may pin a version (`type@version`, as the start sends it); Factory lists the type and the version apart.
         return needs.workflows.map { type ->
+            val name = type.substringBefore("@")
+            val version = type.substringAfter("@", "").ifBlank { null }
+            val versions = known[name]
             when {
                 known.isEmpty() -> SetupCheck("workflow:$type", CheckState.UNKNOWN, "Factory workflow $type: Factory could not be asked")
-                type in known -> SetupCheck("workflow:$type", CheckState.OK, "Factory workflow $type")
-                else -> SetupCheck("workflow:$type", CheckState.MISSING, "Factory workflow $type: not registered in Factory", "Register the $type workflow in Factory, or pick another one.")
+                versions == null -> SetupCheck("workflow:$type", CheckState.MISSING, "Factory workflow $type: not registered in Factory", "Register the $name workflow in Factory, or pick another one.")
+                version != null && version !in versions -> SetupCheck(
+                    "workflow:$type", CheckState.MISSING,
+                    "Factory workflow $type: version $version not registered (Factory has ${versions.distinct().joinToString()})",
+                    "Pick a registered version in the watch settings, or register $version in Factory.",
+                )
+                else -> SetupCheck("workflow:$type", CheckState.OK, "Factory workflow $type")
             }
         }
     }
