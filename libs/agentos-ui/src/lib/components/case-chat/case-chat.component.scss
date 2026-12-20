@@ -740,19 +740,26 @@
   }
 
   // An answer another of the same agent follows is quieter: a neutral rule instead of the accent, which the last of the
-  // run keeps, and its actions only show on hover or focus, over the bottom of the bubble where room is left for them.
+  // run keeps, and its actions only show on hover or focus, inside the 28px the bubble keeps free at its bottom (the
+  // timestamp of a last answer sits there): small icons, centred in that band, not on the edge of the bubble.
   &__turn--interim &__bubble {
     border-left-color: var(--color-divider);
   }
 
   @media (hover: hover) and (pointer: fine) {
     &__turn--interim &__message-actions {
+      // The size of the buttons is theirs to set: the band is 28px high, the icons 16px, so 6px stay above and below.
+      --mat-icon-button-state-layer-size: 28px;
+      --mat-icon-button-icon-size: 16px;
+
       position: relative;
       z-index: 1;
       align-self: flex-start;
-      height: 24px;
-      margin-top: -30px;
-      padding-left: 8px;
+      height: 28px;
+      // Back over the bubble: its own height and the gap of the turn (6px) up, so the band is the bottom 28px.
+      margin-top: -34px;
+      // The icon starts where the text does: border 2px + padding 18px, minus the 6px between button and icon.
+      padding-left: 14px;
       opacity: 0;
       pointer-events: none;
       transition: opacity 120ms ease;
