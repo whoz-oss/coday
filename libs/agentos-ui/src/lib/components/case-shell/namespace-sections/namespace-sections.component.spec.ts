@@ -224,6 +224,67 @@ describe('NamespaceSectionsComponent', () => {
         expect(markers(el)[0].getAttribute('aria-hidden')).toBe('true')
         expect(all(el, '.namespace-section__open')[0].textContent).toContain('(unread)')
       })
+
+      describe('when an agent waits for the user', () => {
+        const renderWaiting = (sections: NamespaceSectionView[], waiting: string[], unread: string[] = []) => {
+          fixture = TestBed.createComponent(NamespaceSectionsComponent)
+          fixture.componentRef.setInput('sections', sections)
+          fixture.componentRef.setInput('unreadNamespaceIds', new Set(unread))
+          fixture.componentRef.setInput('waitingNamespaceIds', new Set(waiting))
+          fixture.detectChanges()
+          return fixture.nativeElement as HTMLElement
+        }
+
+        it('shows the yellow ring, and only on the namespace that waits', () => {
+          const el = renderWaiting([view(ns('a', 'Alpha')), view(ns('b', 'Bravo'))], ['b'])
+
+          expect(markers(el)).toHaveLength(1)
+          expect(markers(el)[0].querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
+        })
+
+        it('wins over the loader of a case that runs', () => {
+          const el = renderWaiting(
+            [view(ns('a', 'Alpha'), { cases: [caseWith('c-1', { status: CaseStatusEnum.RUNNING })] })],
+            ['a']
+          )
+
+          expect(markers(el)).toHaveLength(1)
+          expect(markers(el)[0].querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
+          expect(markers(el)[0].querySelector('agentos-case-status-glyph.is-running')).toBeNull()
+        })
+
+        it('wins over the dot of an unread answer', () => {
+          const el = renderWaiting([view(ns('a', 'Alpha'))], ['a'], ['a'])
+
+          expect(markers(el)).toHaveLength(1)
+          expect(markers(el)[0].querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
+          expect(markers(el)[0].querySelector('.namespace-section__unread-dot')).toBeNull()
+        })
+
+        it('stays on a folded namespace, whose cases are not loaded', () => {
+          const el = renderWaiting([view(ns('a', 'Alpha'), { expanded: false, cases: null })], ['a'])
+
+          expect(markers(el)[0].querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
+        })
+
+        it('says so to assistive technologies', () => {
+          const el = renderWaiting([view(ns('a', 'Alpha'))], ['a'])
+
+          expect(markers(el)[0].getAttribute('aria-label')).toBe('An agent waits for you')
+        })
+
+        it('does nothing on the mobile header either: it shows the same marker', () => {
+          fixture = TestBed.createComponent(NamespaceSectionsComponent)
+          fixture.componentRef.setInput('mobile', true)
+          fixture.componentRef.setInput('sections', [view(ns('a', 'Alpha'))])
+          fixture.componentRef.setInput('waitingNamespaceIds', new Set(['a']))
+          fixture.detectChanges()
+
+          expect(
+            markers(fixture.nativeElement as HTMLElement)[0].querySelector('agentos-case-status-glyph.is-pending')
+          ).not.toBeNull()
+        })
+      })
     })
 
     it('says Loading while an expanded section has no list yet', () => {

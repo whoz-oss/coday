@@ -20,9 +20,26 @@ const item = (id: string, extra: Partial<NotificationItem> = {}): NotificationIt
 describe('unreadCaseEntries', () => {
   it('keeps the unread notifications that name a case, with their namespace', () => {
     expect(unreadCaseEntries([item('a'), item('b', { variables: { namespaceId: 'ns-2' } })])).toEqual([
-      { notificationId: 'a', caseId: 'case-of-a', namespaceId: 'ns-1' },
-      { notificationId: 'b', caseId: 'case-of-b', namespaceId: 'ns-2' },
+      { notificationId: 'a', caseId: 'case-of-a', namespaceId: 'ns-1', waiting: false },
+      { notificationId: 'b', caseId: 'case-of-b', namespaceId: 'ns-2', waiting: false },
     ])
+  })
+
+  it('marks a question or a confirmation not answered yet as waiting, and nothing else', () => {
+    const waiting = (typeId: string, extra: Partial<NotificationItem> = {}) =>
+      unreadCaseEntries([item('x', { typeId, ...extra })])[0]!.waiting
+
+    expect(waiting('agent.question')).toBe(true)
+    expect(waiting('agent.confirmation_required')).toBe(true)
+    expect(waiting('agent.finished')).toBe(false)
+    expect(waiting('agent.error')).toBe(false)
+    expect(waiting('case.mention')).toBe(false)
+  })
+
+  it('stops waiting once the question is answered', () => {
+    const answered = unreadCaseEntries([item('x', { typeId: 'agent.question', resolvedAt: '2026-12-01T10:05:00Z' })])
+
+    expect(answered[0]!.waiting).toBe(false)
   })
 
   it('leaves out what is read, what names no case, and what names something else than a case', () => {
@@ -103,6 +120,29 @@ describe('UnreadCasesStateService', () => {
     expect(inbox.start).toHaveBeenCalledTimes(1)
     expect([...service.unreadCaseIds()].sort()).toEqual(['case-of-a', 'case-of-b'])
     expect([...service.unreadNamespaceIds()]).toEqual(['ns-1'])
+  })
+
+  it('lists the cases and the namespaces where an agent waits for the user, apart from the unread ones', () => {
+    configure([
+      item('q', { typeId: 'agent.question', variables: { namespaceId: 'ns-q' } }),
+      item('c', { typeId: 'agent.confirmation_required', variables: { namespaceId: 'ns-c' } }),
+      item('f'),
+    ])
+
+    service.start()
+
+    expect([...service.waitingCaseIds()].sort()).toEqual(['case-of-c', 'case-of-q'])
+    expect([...service.waitingNamespaceIds()].sort()).toEqual(['ns-c', 'ns-q'])
+    expect([...service.unreadCaseIds()].sort()).toEqual(['case-of-c', 'case-of-f', 'case-of-q'])
+  })
+
+  it('does not list an answered question as waiting', () => {
+    configure([item('q', { typeId: 'agent.question', resolvedAt: '2026-12-01T10:05:00Z' })])
+
+    service.start()
+
+    expect(service.waitingCaseIds().size).toBe(0)
+    expect(service.waitingNamespaceIds().size).toBe(0)
   })
 
   it('reads the inbox again on a signal, an update and every (re)connection of the stream', () => {

@@ -217,6 +217,10 @@ export class CaseShellComponent {
   /** Ids of the cases with an unread notification (their title is bold), and of the namespaces that have one. */
   protected readonly unreadCaseIds = this.unreadCases.unreadCaseIds
   protected readonly unreadNamespaceIds = this.unreadCases.unreadNamespaceIds
+  /** Ids of the cases where an agent waits for the user (a question or a confirmation): a yellow marker on their row. */
+  protected readonly waitingCaseIds = this.unreadCases.waitingCaseIds
+  /** Ids of the namespaces where an agent waits for the user: a yellow marker on their header, over the loader and the dot. */
+  protected readonly waitingNamespaceIds = this.unreadCases.waitingNamespaceIds
 
   /** What the sidebar's search box holds, and whether the sidebar shows its compact rail (two-way with the sidebar). */
   protected readonly sidebarFilter = signal('')

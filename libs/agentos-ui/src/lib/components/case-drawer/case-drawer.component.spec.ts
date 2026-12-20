@@ -2,6 +2,7 @@ import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector } fr
 import { fakeAsync, flush, TestBed } from '@angular/core/testing'
 import { Case, CaseRoleEnum } from '@whoz-oss/agentos-api-client'
 import {
+  awaitedStatus,
   CaseDrawerComponent,
   CaseRowAction,
   caseHeat,
@@ -2178,6 +2179,87 @@ describe('CaseDrawerComponent', () => {
         render(ref)
 
         expect(host(ref).querySelectorAll('.case-tree-node__children')).toHaveLength(2)
+      })
+    })
+
+    describe('an agent that waits for the user', () => {
+      const mkWaiting = (id: string, status = 'IDLE'): Case =>
+        ({
+          id,
+          namespaceId: 'ns',
+          title: id,
+          status,
+          modified: new Date(NOW - 3_600_000).toISOString(),
+        }) as unknown as Case
+      const waitingNode = (overrides: Partial<CaseTreeItem> = {}) => ({
+        status: 'IDLE',
+        waiting: true,
+        hasRunningDescendant: false,
+        children: [],
+        lastActivityMs: NOW - 3_600_000,
+        ...overrides,
+      })
+      const drawnWaiting = (cases: Case[], waiting: string[], unread: string[] = []) => {
+        const ref = makeComponentRef(cases)
+        ref.setInput('waitingCaseIds', new Set(waiting))
+        ref.setInput('unreadCaseIds', new Set(unread))
+        render(ref)
+        return ref
+      }
+
+      beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
+      afterEach(() => jest.useRealTimers())
+
+      describe('awaitedStatus', () => {
+        it('turns an idle case that waits for the user into PENDING', () => {
+          expect(awaitedStatus(waitingNode())).toBe('PENDING')
+        })
+
+        it.each(['RUNNING', 'ERROR', 'KILLED', 'PENDING'])('keeps the own status of a %s case', (status) => {
+          expect(awaitedStatus(waitingNode({ status }))).toBe(status)
+        })
+
+        it('keeps IDLE when nobody waits', () => {
+          expect(awaitedStatus(waitingNode({ waiting: false }))).toBe('IDLE')
+        })
+      })
+
+      it('says Waiting on the right, in the warning tone, for an idle case that waits', () => {
+        expect(caseRowMeta(waitingNode(), NOW)).toEqual({ text: 'Waiting', tone: 'warn' })
+      })
+
+      it('lets an error win over a question that is still open', () => {
+        expect(caseRowMeta(waitingNode({ status: 'ERROR' }), NOW)).toEqual({ text: 'Error', tone: 'error' })
+      })
+
+      it('draws the waiting ring, not the blue dot, on a case that waits and whose answer is also unread', () => {
+        const ref = drawnWaiting([mkWaiting('a')], ['a'], ['a'])
+        const marker = rowByName(ref, 'a').querySelector('.case-tree-node__marker')!
+
+        expect(marker.querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
+        expect(marker.querySelector('.case-tree-node__unread-dot')).toBeNull()
+      })
+
+      it('writes Waiting on the row and tells assistive technologies, as for a held-back case', () => {
+        const ref = drawnWaiting([mkWaiting('a')], ['a'])
+
+        expect(rowByName(ref, 'a').querySelector('.case-tree-node__meta')?.textContent?.trim()).toBe('Waiting')
+        expect(rowByName(ref, 'a').querySelector('.case-tree-node__select')!.textContent).toContain('(pending)')
+      })
+
+      it('draws nothing more for an idle case that nobody waits on', () => {
+        const ref = drawnWaiting([mkWaiting('a')], [])
+
+        expect(rowByName(ref, 'a').querySelector('.case-tree-node__marker')).toBeNull()
+      })
+
+      it('puts the waiting ring on a collapsed parent for a sub-case that waits', () => {
+        const ref = drawnWaiting([mkWaiting('P'), { ...mkWaiting('K'), parentCaseId: 'P' } as unknown as Case], ['K'])
+        // A parent shows the status of its own case: the sub-case that waits shows on its own row once unfolded.
+        ref.instance['toggleExpand'](new Event('click'), 'P')
+        render(ref)
+
+        expect(rowByName(ref, 'K').querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
       })
     })
 

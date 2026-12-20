@@ -144,6 +144,7 @@
               [grouped]="false"
               [filterQuery]="drawerQuery(project)"
               [unreadCaseIds]="unreadCaseIds()"
+              [waitingCaseIds]="waitingCaseIds()"
               [canMoveCases]="canMoveCases()"
               (caseSelected)="emit({ kind: 'select-case', projectId: project.id, caseId: $event })"
               (subCaseCreateRequested)="emit({ kind: 'create-sub-case', projectId: project.id, parentCaseId: $event })"

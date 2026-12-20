@@ -47,6 +47,8 @@ export interface CaseTreeItem extends CaseListItem {
   unread?: boolean
   /** A case below this one, at any depth, is unread: shown on the row while its branch is collapsed. */
   hasUnreadDescendant?: boolean
+  /** An agent waits for the user in this case (a question or a confirmation not answered yet). */
+  waiting?: boolean
   /** When the case last changed (epoch ms, from `modified`, else `created`): what "just ran" is measured from. */
   lastActivityMs?: number
 }
@@ -103,6 +105,11 @@ export class CaseDrawerComponent {
   readonly filterQuery = input<string>('')
   /** Ids of the cases with an unread notification: their title is shown in bold. */
   readonly unreadCaseIds = input<ReadonlySet<string>>(NO_UNREAD)
+  /**
+   * Ids of the cases where an agent waits for the user (a question, a confirmation not answered yet): their marker is a
+   * yellow ring that breathes and their right-hand word is "Waiting", whatever their status says.
+   */
+  readonly waitingCaseIds = input<ReadonlySet<string>>(NO_UNREAD)
   /** Mobile drawer: star and kebab always visible, every other action in the kebab. */
   readonly mobile = input<boolean>(false)
   /**
@@ -151,7 +158,7 @@ export class CaseDrawerComponent {
    * remaining cases are grouped by recency (Today / Yesterday / Previous 7 days / Older).
    */
   protected readonly rootItems = computed(() => {
-    const tree = buildTree(this.cases(), this.unreadCaseIds())
+    const tree = buildTree(this.cases(), this.unreadCaseIds(), this.waitingCaseIds())
     return this.grouped() ? promoteFavoritesAndGroup(tree, this.modifiedAt()) : tree
   })
 
@@ -392,7 +399,7 @@ export class CaseDrawerComponent {
 
   /** The word at the right end of a desktop row: see [caseRowMeta]. Reads the clock signal too. */
   protected rowMeta(
-    node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'lastActivityMs'>
+    node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'lastActivityMs' | 'waiting'>
   ): CaseRowMeta | null {
     return caseRowMeta(node, this.nowMs())
   }
@@ -705,13 +712,15 @@ export interface CaseRowMeta {
  * while it is inside [windowMs] (it has just ran) and quiet after. Null when the case has no readable date.
  */
 export function caseRowMeta(
-  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'lastActivityMs'>,
+  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'lastActivityMs' | 'waiting'>,
   nowMs: number,
   windowMs: number = HOT_WINDOW_MS
 ): CaseRowMeta | null {
   if (node.status === CaseStatusEventStatusEnum.ERROR) return { text: 'Error', tone: 'error' }
   if (node.status === CaseStatusEventStatusEnum.KILLED) return { text: 'Stopped', tone: 'plain' }
-  if (node.status === CaseStatusEventStatusEnum.PENDING) return { text: 'Waiting', tone: 'warn' }
+  if (node.status === CaseStatusEventStatusEnum.PENDING || awaitedStatus(node) === CaseStatusEventStatusEnum.PENDING) {
+    return { text: 'Waiting', tone: 'warn' }
+  }
   if (node.status === CaseStatusEventStatusEnum.RUNNING || node.hasRunningDescendant) {
     return { text: 'live', tone: 'accent' }
   }
@@ -797,10 +806,22 @@ export function compactGlyphStatus(node: Pick<CaseTreeItem, 'status' | 'hasRunni
  * runs, unless the parent itself ended in ERROR or KILLED (those stay visible).
  */
 export function rowGlyphStatus(
-  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children'>,
+  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children' | 'waiting'>,
   expanded: boolean
 ): string {
-  return node.children.length && !expanded ? compactGlyphStatus(node) : node.status
+  // An agent that waits for the user shows the waiting marker, unless the case ended (ERROR, KILLED) or runs again.
+  const ownStatus = awaitedStatus(node)
+  return node.children.length && !expanded ? compactGlyphStatus({ ...node, status: ownStatus }) : ownStatus
+}
+
+/**
+ * The status a row shows for itself: PENDING (the waiting marker) while an agent waits for the user in a case that is idle,
+ * else the status of the case. A case that runs, ended or is held back keeps its own status, which says more.
+ */
+export function awaitedStatus(node: Pick<CaseTreeItem, 'status' | 'waiting'>): string {
+  return node.waiting && node.status === CaseStatusEventStatusEnum.IDLE
+    ? CaseStatusEventStatusEnum.PENDING
+    : node.status
 }
 
 /** Tree and status shown by an expanded-list row: the chevron at the start, then the glyph, before the title. */
@@ -814,7 +835,7 @@ export interface CaseRowLead {
 }
 
 export function caseRowLead(
-  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children'>,
+  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'children' | 'waiting'>,
   expanded: boolean
 ): CaseRowLead {
   const status = rowGlyphStatus(node, expanded)
@@ -863,7 +884,11 @@ function toEpochMs(timestamp: string | undefined | null): number | undefined {
  * Build a tree of CaseTreeItem from a flat Case list, sorted newest first at every level.
  * Uses `modified` (falling back to `created`) so the list reflects recent activity.
  */
-function buildTree(cases: Case[], unreadIds: ReadonlySet<string> = NO_UNREAD): CaseTreeItem[] {
+function buildTree(
+  cases: Case[],
+  unreadIds: ReadonlySet<string> = NO_UNREAD,
+  waitingIds: ReadonlySet<string> = NO_UNREAD
+): CaseTreeItem[] {
   const allIds = new Set(cases.map((c) => c.id ?? ''))
   const modifiedAt = new Map(cases.map((c) => [c.id ?? '', c.modified ?? c.created ?? '']))
 
@@ -878,6 +903,7 @@ function buildTree(cases: Case[], unreadIds: ReadonlySet<string> = NO_UNREAD): C
     children: [],
     hasRunningDescendant: false,
     unread: unreadIds.has(c.id ?? ''),
+    waiting: waitingIds.has(c.id ?? ''),
     hasUnreadDescendant: false,
     lastActivityMs: toEpochMs(c.modified ?? c.created),
   })

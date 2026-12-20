@@ -109,8 +109,12 @@ export class NamespaceSectionsComponent {
   readonly filterQuery = input('')
   /** Ids of the cases with an unread notification: their title is shown in bold. */
   readonly unreadCaseIds = input<ReadonlySet<string>>(new Set<string>())
+  /** Ids of the cases where an agent waits for the user: a yellow marker on their row. */
+  readonly waitingCaseIds = input<ReadonlySet<string>>(new Set<string>())
   /** Ids of the namespaces with an unread case, loaded or not: their name is shown in bold. */
   readonly unreadNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
+  /** Ids of the namespaces where an agent waits for the user: their marker is the yellow ring, over the loader and the dot. */
+  readonly waitingNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
   /** The lists of the namespaces a search reaches are still loading: no match yet is not "no match". */
   readonly searching = input(false)
   /** The namespaces the visibility rule hides, counted on the "Show N more" line. */

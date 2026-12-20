@@ -44,10 +44,15 @@
               <span class="sr-only">(unread)</span>
             }
             <!--
-              Marker after the name: the loader while a case of the namespace runs, else a dot (that breathes) while a case
-              of it has an unread answer. It stays when the section is folded, so nothing slips by unseen.
+              Marker after the name: the yellow ring while an agent of the namespace waits for the user (a question, a
+              confirmation), else the loader while a case runs, else a dot (that breathes) while a case has an unread answer.
+              It stays when the section is folded, so nothing slips by unseen.
             -->
-            @if (hasRunningCase(section)) {
+            @if (waitingNamespaceIds().has(section.namespace.id)) {
+              <span class="namespace-section__marker" role="img" aria-label="An agent waits for you">
+                <agentos-case-status-glyph status="PENDING" [size]="16" appearance="marker" />
+              </span>
+            } @else if (hasRunningCase(section)) {
               <span class="namespace-section__marker" role="img" aria-label="A case is running">
                 <agentos-case-status-glyph status="RUNNING" [size]="16" appearance="marker" />
               </span>
@@ -132,7 +137,11 @@
             @if (unreadNamespaceIds().has(section.namespace.id)) {
               <span class="sr-only">(unread)</span>
             }
-            @if (hasRunningCase(section)) {
+            @if (waitingNamespaceIds().has(section.namespace.id)) {
+              <span class="namespace-section__marker" role="img" aria-label="An agent waits for you">
+                <agentos-case-status-glyph status="PENDING" [size]="16" appearance="marker" />
+              </span>
+            } @else if (hasRunningCase(section)) {
               <span class="namespace-section__marker" role="img" aria-label="A case is running">
                 <agentos-case-status-glyph status="RUNNING" [size]="16" appearance="marker" />
               </span>
@@ -188,6 +197,7 @@
                 [canMoveCases]="canMoveCases()"
                 [filterQuery]="filterQuery()"
                 [unreadCaseIds]="unreadCaseIds()"
+                [waitingCaseIds]="waitingCaseIds()"
                 [workspaces]="section.workspaces"
                 [compact]="mobile()"
                 (action)="emit({ kind: 'project', namespaceId: section.namespace.id, action: $event })"
@@ -230,6 +240,7 @@
               [mobile]="mobile()"
               [filterQuery]="drawerQuery(section)"
               [unreadCaseIds]="unreadCaseIds()"
+              [waitingCaseIds]="waitingCaseIds()"
               [recencyWindowStart]="windowStart()"
               [isActiveNamespace]="section.active"
               [canMoveCases]="section.active && canMoveCases()"
