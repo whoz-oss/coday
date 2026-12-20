@@ -23,7 +23,8 @@ class DurableSettingsService(
         return cached!!
     }
 
-    private fun defaults() = DurableSettings(
+    /** The settings the service starts with when nothing is saved: its start-up properties. */
+    fun defaults() = DurableSettings(
         schedulerAgentConfigId = properties.agentos.agentConfigId,
         supervisorNamespaceId = properties.supervisor.namespaceId,
         supervisorAgent = properties.supervisor.agent,

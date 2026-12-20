@@ -9,7 +9,8 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
-data class AdminSettingsView(val settings: DurableSettings, val environment: AdminEnvironmentView)
+/** [defaults]: what the service would use with nothing saved (its start-up properties), so the page can say what was changed. */
+data class AdminSettingsView(val settings: DurableSettings, val environment: AdminEnvironmentView, val defaults: DurableSettings? = null)
 data class AdminEnvironmentView(
     val agentOsUrl: String,
     val factoryUrl: String,
@@ -30,5 +31,5 @@ class AdminController(private val settings: DurableSettingsService, private val 
         localSteeringEnabled = properties.security.localSteeringEnabled,
         localOwner = properties.security.localOwner.ifBlank { null },
         persistenceMode = properties.persistence.mode,
-    ))
+    ), settings.defaults())
 }

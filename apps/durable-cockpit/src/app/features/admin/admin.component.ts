@@ -10,6 +10,7 @@ import {
   SpinnerComponent,
 } from '@whoz-oss/design-system'
 import { debounceTime, distinctUntilChanged, of, switchMap } from 'rxjs'
+import { changedFromDefaults, changedSummary, INTEGRATION_KEYS, LIMIT_KEYS } from '../../core/admin-settings'
 import { DurableApiService, errorMessage } from '../../core/durable-api.service'
 import { unlisted } from '../../core/lists'
 import {
@@ -77,38 +78,17 @@ function unlistedName(value: string, agents: AgentOption[]): string | null {
     <ds-section-header
       class="section"
       title="Admin"
-      description="Which AgentOS integrations and agents coday-durable uses, and its quotas. Applied by the service as soon as you save."
+      description="Which agents play which role, and the judge. Integration names and limits rarely change: they are folded. Applied as soon as you save."
     />
 
     @if (loadError()) {
       <div class="alert" role="alert">{{ loadError() }}</div>
     }
 
-    @if (environment(); as env) {
-      <section class="card-blueprint stack env" dsBlueprint aria-labelledby="admin-env-title">
-        <h2 id="admin-env-title">Bootstrap environment (read-only)</h2>
-        <dl>
-          <dt>AgentOS</dt>
-          <dd class="mono">{{ env.agentOsUrl }}</dd>
-          <dt>Factory</dt>
-          <dd class="mono">{{ env.factoryUrl }}</dd>
-          <dt>Persistence</dt>
-          <dd class="mono">{{ env.persistenceMode }}</dd>
-          <dt>Security</dt>
-          <dd>{{ securityLabel(env) }}</dd>
-        </dl>
-        <small class="hint">
-          Set when the service starts, not editable here. Every secret (tokens, API keys) lives in the AgentOS Auth
-          Settings; what you edit below is the runtime mapping stored in Neo4j: which integration and which agent plays
-          which role.
-        </small>
-      </section>
-    }
-
     @if (ready()) {
       <form class="stack" [formGroup]="form" (ngSubmit)="save()">
         <section class="card stack">
-          <h2>AgentOS orchestration &amp; roles</h2>
+          <h2>Roles</h2>
           <div class="cols">
             <div class="field">
               <label for="admin-namespace">Supervisor &amp; system namespace</label>
@@ -209,13 +189,26 @@ function unlistedName(value: string, agents: AgentOption[]): string | null {
         </section>
 
         <section class="card stack">
-          <h2>AgentOS integrations mapping</h2>
-          <small class="hint">
-            Names of integrations installed in AgentOS. No secret is stored here: each one authenticates with its own
-            Auth Setting (check the state on <a routerLink="/connections">Connections</a>).
-          </small>
+          <h2>Judge</h2>
+          <div class="cols">
+            <label class="field">
+              Model
+              <input class="input" formControlName="judgeModel" placeholder="typesafe/jev-1.14.0" />
+            </label>
+          </div>
+          <small class="hint">The jev model that triages logs, tickets and feedback messages.</small>
+        </section>
 
-          <h3>Judge (jev, via Requesty / System One)</h3>
+        <details class="card stack fold" [open]="integrationsChanged().length > 0">
+          <summary>
+            <b>Integration names</b>
+            <span class="muted">{{ integrationsSummary() }}</span>
+          </summary>
+          <small class="hint">
+            Names of the integrations installed in AgentOS: change them only if yours are named otherwise. No secret is
+            stored here (see <a routerLink="/connections">Connections</a>).
+          </small>
+          <h3>Judge</h3>
           <div class="cols">
             <label class="field">
               Integration
@@ -229,17 +222,7 @@ function unlistedName(value: string, agents: AgentOption[]): string | null {
                 }
               </select>
             </label>
-            <label class="field">
-              Model
-              <input class="input" formControlName="judgeModel" placeholder="typesafe/jev-1.14.0" />
-            </label>
-            <label class="field">
-              Max calls per sweep
-              <input class="input" type="number" min="1" step="1" formControlName="judgeMaxCallsPerSweep" />
-              <small>Upper bound of judge calls (and of their cost) in one sweep.</small>
-            </label>
           </div>
-
           <h3>Jira (HTTP_API, REST v3)</h3>
           <div class="cols">
             <label class="field">
@@ -310,15 +293,37 @@ function unlistedName(value: string, agents: AgentOption[]): string | null {
               <input class="input" formControlName="factoryAuthoringIntegration" placeholder="FACTORY_AUTHORING" />
             </label>
           </div>
-        </section>
+          @if (defaults()) {
+            <div class="row">
+              <button
+                type="button"
+                class="btn btn-secondary"
+                (click)="resetGroup('integrations')"
+                [disabled]="integrationsChanged().length === 0"
+              >
+                Back to the service defaults
+              </button>
+            </div>
+          }
+        </details>
 
-        <section class="card stack">
-          <h2>Guardrails &amp; quotas</h2>
+        <details class="card stack fold" [open]="limitsChanged().length > 0">
+          <summary>
+            <b>Limits</b>
+            <span class="muted">{{ limitsSummary() }}</span>
+          </summary>
           <label class="field">
             Workflow types allowed in conversational steering
             <input class="input" formControlName="agentWorkflowTypes" placeholder="bug-fix,accessibility-ticket" />
             <small>Comma-separated. The Agent drawer can only start these Factory workflow types.</small>
           </label>
+          <div class="cols">
+            <label class="field">
+              Max calls per sweep
+              <input class="input" type="number" min="1" step="1" formControlName="judgeMaxCallsPerSweep" />
+              <small>Upper bound of judge calls (and of their cost) in one sweep.</small>
+            </label>
+          </div>
           <h3>Factory failure diagnosis</h3>
           <div class="cols">
             <label class="field">
@@ -334,11 +339,22 @@ function unlistedName(value: string, agents: AgentOption[]): string | null {
               <input class="input" type="number" min="1" step="1" formControlName="diagnosisMaxPerDay" />
             </label>
           </div>
-          <small class="hint">
-            Bounds of the architect analyses started for failed Factory executions. Each is at least 1.
-          </small>
-        </section>
-
+          <small class="hint"
+            >Bounds of the architect analyses started for failed Factory executions. Each is at least 1.</small
+          >
+          @if (defaults()) {
+            <div class="row">
+              <button
+                type="button"
+                class="btn btn-secondary"
+                (click)="resetGroup('limits')"
+                [disabled]="limitsChanged().length === 0"
+              >
+                Back to the service defaults
+              </button>
+            </div>
+          }
+        </details>
         <div class="savebar" role="group" aria-label="Save the settings">
           <button class="btn btn-primary" type="submit" [disabled]="!canSave()">
             {{ saving() ? 'Saving…' : 'Save settings' }}
@@ -371,10 +387,45 @@ function unlistedName(value: string, agents: AgentOption[]): string | null {
         </div>
       </div>
     }
+
+    @if (environment(); as env) {
+      <details class="card-blueprint stack env" dsBlueprint>
+        <summary>
+          <b>Bootstrap environment</b> <span class="muted">read-only, set when the service starts</span>
+        </summary>
+        <dl>
+          <dt>AgentOS</dt>
+          <dd class="mono">{{ env.agentOsUrl }}</dd>
+          <dt>Factory</dt>
+          <dd class="mono">{{ env.factoryUrl }}</dd>
+          <dt>Persistence</dt>
+          <dd class="mono">{{ env.persistenceMode }}</dd>
+          <dt>Security</dt>
+          <dd>{{ securityLabel(env) }}</dd>
+        </dl>
+        <small class="hint">
+          Set when the service starts, not editable here. Every secret (tokens, API keys) lives in the AgentOS Auth
+          Settings; what you edit below is the runtime mapping stored in Neo4j: which integration and which agent plays
+          which role.
+        </small>
+      </details>
+    }
   `,
   styles: `
     .env {
-      margin-bottom: 16px;
+      margin-top: 16px;
+    }
+    .fold > summary,
+    .env > summary {
+      display: flex;
+      gap: 10px;
+      align-items: baseline;
+      flex-wrap: wrap;
+      cursor: pointer;
+    }
+    .fold:not([open]) > :not(summary),
+    .env:not([open]) > :not(summary) {
+      display: none;
     }
     .env dl {
       grid-template-columns: max-content 1fr;
@@ -453,6 +504,16 @@ export class AdminComponent {
   private readonly loaded = signal<DurableSettings | null>(null)
 
   protected readonly environment = signal<AdminEnvironmentView | null>(null)
+  /** What the service uses with nothing saved (absent from an older service): says what a folded group changed. */
+  protected readonly defaults = signal<DurableSettings | null>(null)
+  protected readonly integrationsChanged = computed(() =>
+    changedFromDefaults(this.formValues(), this.defaults(), INTEGRATION_KEYS)
+  )
+  protected readonly limitsChanged = computed(() => changedFromDefaults(this.formValues(), this.defaults(), LIMIT_KEYS))
+  protected readonly integrationsSummary = computed(() =>
+    changedSummary(this.integrationsChanged(), this.defaults() !== null)
+  )
+  protected readonly limitsSummary = computed(() => changedSummary(this.limitsChanged(), this.defaults() !== null))
   /** The AgentOS namespaces the user can read; empty (not loaded, or AgentOS unreachable) = the field stays a text input. */
   protected readonly namespaces = signal<NamespaceOption[]>([])
   /** The agents of the supervisor namespace; empty = the agent fields stay text inputs. */
@@ -474,9 +535,7 @@ export class AdminComponent {
   protected readonly unlistedScheduler = computed(() =>
     unlisted(this.formValues().schedulerAgentConfigId, this.agents())
   )
-  protected readonly unlistedSupervisor = computed(() =>
-    unlistedName(this.formValues().supervisorAgent, this.agents())
-  )
+  protected readonly unlistedSupervisor = computed(() => unlistedName(this.formValues().supervisorAgent, this.agents()))
   protected readonly unlistedArchitect = computed(() =>
     unlistedName(this.formValues().defaultArchitectAgent, this.agents())
   )
@@ -550,6 +609,14 @@ export class AdminComponent {
     })
   }
 
+  /** Puts the service defaults back in one folded group (an edit: saved with the rest). */
+  protected resetGroup(group: 'integrations' | 'limits'): void {
+    const defaults = this.defaults()
+    if (!defaults) return
+    const keys = group === 'integrations' ? INTEGRATION_KEYS : LIMIT_KEYS
+    this.form.patchValue(Object.fromEntries(keys.map((k) => [k, defaults[k]])))
+  }
+
   protected securityLabel(env: AdminEnvironmentView): string {
     return env.localSteeringEnabled ? `Local steering (${env.localOwner || 'no owner set'})` : 'Credentials'
   }
@@ -558,6 +625,7 @@ export class AdminComponent {
   private apply(view: AdminSettingsView): void {
     this.loaded.set(view.settings)
     this.environment.set(view.environment)
+    this.defaults.set(view.defaults ?? null)
     this.form.reset(draftOf(view.settings), { emitEvent: false })
     this.formValues.set(this.form.getRawValue())
   }

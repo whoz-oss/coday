@@ -599,6 +599,8 @@ export interface AdminEnvironmentView {
 export interface AdminSettingsView {
   settings: DurableSettings
   environment: AdminEnvironmentView
+  /** What the service uses with nothing saved; absent from an older service. */
+  defaults?: DurableSettings | null
 }
 
 export interface AuthorizationStart {

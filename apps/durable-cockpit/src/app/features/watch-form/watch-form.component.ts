@@ -15,10 +15,11 @@ import {
   withRunOptions,
 } from '../../core/github'
 import { watchOrigin } from '../../core/items'
-import { MODE_LABELS, FAILURE_RESPONSE_LABELS, sourceKindIcon } from '../../core/labels'
+import { FAILURE_RESPONSE_LABELS, sourceKindIcon } from '../../core/labels'
 import { failureAnalysisProblem } from '../../core/failure'
 import { factoryScopeInput, isLegacyFactoryActions } from '../../core/factory-scope'
 import { splitList, unlisted, workflowChoices } from '../../core/lists'
+import { advancedSummary, alertOnlyNote, modeLabel, supervisorHint, watchFields } from '../../core/watch-fields'
 import { NamespaceStore } from '../../core/namespace'
 import {
   AgentOption,
@@ -160,29 +161,23 @@ const AGENTS_DEBOUNCE_MS = 300
           <small class="hint">{{ hint() }}</small>
         }
 
-        @if (isGithubIssues() && kindKnown()) {
-          <div class="note" role="note">
-            GitHub is read through AgentOS with <b>your</b> <code>GITHUB_TOKEN</code> (an external credential that must
-            be set in AgentOS, with read access to the repository). Only <b>unassigned</b> issues are taken (<code
-              >no:assignee</code
-            >
-            is added to the search unless it already talks about assignees). In mode Fix, a Factory workflow is started
-            for each ready issue; nothing is ever written to GitHub or Jira.
-          </div>
+        @if (isGithub() && kindKnown()) {
+          <small class="hint" role="note">
+            Read with <b>your</b> <code>GITHUB_TOKEN</code> in AgentOS; nothing is ever written to GitHub.
+            @if (isGithubIssues()) {
+              Only <b>unassigned</b> issues are taken.
+            }
+          </small>
         }
         @if (isFactory() && kindKnown()) {
-          <div class="note" role="note">
-            Nothing to paste: this watch reads the <b>configured Factory</b>, never an address. By default it watches
-            every run and workflow of <b>every Factory workstream you may read</b>, whoever launched it: the server
-            decides this for you, workstream by workstream, at every sweep, from the namespaces you are allowed to use.
-            A failure, and a human wait that lasted the delay below, are reported on Slack: coday-durable never starts,
-            retries, answers, repairs or cancels anything in Factory.
-          </div>
+          <small class="hint" role="note">
+            Nothing to paste: the configured Factory is read, every run and workflow of the workstreams you may read,
+            whoever launched them. durable never starts, retries, answers or cancels anything there.
+          </small>
           @if (legacyFactory()) {
             <div class="note" role="note">
               This watch was created before workstream scopes existed: it keeps reading its
-              <b>one Factory namespace</b> (set below) and is never widened by an edit. To watch more, create a new
-              watch.
+              <b>one Factory namespace</b> (set in Advanced) and is never widened by an edit.
             </div>
           } @else {
             <div class="field">
@@ -205,11 +200,6 @@ const AGENTS_DEBOUNCE_MS = 300
                   placeholder="empty = every workstream I may read (a workstream id, name or namespace id)"
                 />
               }
-              <small>
-                A filter, not a place: leave it empty to watch every workstream you may read. It never widens what you
-                may read: the server refuses a workstream you cannot use. It is not the AgentOS namespace below, which
-                only hosts the schedule of the watch.
-              </small>
             </div>
           }
           <label class="field">
@@ -409,14 +399,6 @@ const AGENTS_DEBOUNCE_MS = 300
             </div>
           </fieldset>
         }
-        @if (isRuns() && kindKnown()) {
-          <div class="note" role="note">
-            GitHub is read through AgentOS with <b>your</b> <code>GITHUB_TOKEN</code> (an external credential that must
-            be set in AgentOS, with read access to the repository). This watch only reports on Slack: it never comments,
-            reruns, cancels, creates a Jira ticket or starts a Factory run.
-          </div>
-        }
-
         @if (isRuns()) {
           <div class="cols" aria-label="Workflow run filters">
             <label class="field">
@@ -436,16 +418,20 @@ const AGENTS_DEBOUNCE_MS = 300
               <input class="input" formControlName="runActor" placeholder="login (empty = anybody)" />
             </label>
           </div>
-          <label class="check">
-            <input type="checkbox" formControlName="runNotifySuccess" />
-            <span>
-              <b>Also tell about a run that succeeds at its first attempt</b>
-              <small class="hint">A failure is always told once per attempt; a success after a rerun too.</small>
-            </span>
-          </label>
           @if (runOptionsProblem(); as problem) {
             <small class="bad" role="alert">{{ problem }}</small>
           }
+        }
+        @if (fields().ticketStatuses) {
+          <label class="field">
+            Jira statuses to watch (optional)
+            <input
+              class="input"
+              formControlName="statuses"
+              placeholder="empty = all non-Done tickets (or e.g. Ready, To Do)"
+            />
+            <small>A ticket in a "Ready" status skips JEV and starts at once in mode Fix.</small>
+          </label>
         }
       </section>
 
@@ -502,46 +488,229 @@ const AGENTS_DEBOUNCE_MS = 300
       }
 
       <section class="card stack">
-        <h2>Identity</h2>
-        <div class="cols">
-          <label class="field">
-            Name
-            <input class="input" formControlName="name" placeholder="API prod – errors" />
-          </label>
+        <h2>What durable does</h2>
+        @if (fields().modeQuestion) {
           <div class="field">
-            <label for="wf-namespace">Namespace AgentOS</label>
-            @if (namespaces().length > 0) {
-              <select id="wf-namespace" class="input" formControlName="namespaceId">
-                @for (ns of namespaces(); track ns.id) {
-                  <option [value]="ns.id">{{ ns.name }}</option>
-                }
-                @if (unlistedNamespace(); as current) {
-                  <option [value]="current">{{ current }}</option>
-                }
-              </select>
-            } @else {
-              <input id="wf-namespace" class="input" formControlName="namespaceId" placeholder="Namespace id (UUID)" />
-            }
-            <small>
-              Namespace of the ScheduledPrompt and of the Datadog / Jira / GitHub
-              <a routerLink="/connections">connections</a>; also of the Factory runs unless a destination namespace is
-              set. Set it first: it is used to read the source.
-              @if (isFactory()) {
-                <b
-                  >For Factory executions it only hosts the schedule of the watch and its Slack / Jira connections: it
-                  does not limit which workstreams are watched.</b
-                >
+            <span>What should durable do with what it finds?</span>
+            <div class="choices" role="radiogroup" aria-label="Mode">
+              @for (m of availableModes(); track m) {
+                <label class="choice" [class.on]="form.value.mode === m">
+                  <input type="radio" formControlName="mode" [value]="m" />
+                  {{ modeText(m) }}
+                </label>
               }
-            </small>
+            </div>
           </div>
-          @if (!isRuns() && (!isFactory() || legacyFactory())) {
+        } @else if (alertNote()) {
+          <small class="hint" role="note">{{ alertNote() }}</small>
+        }
+
+        @if (fields().logRules) {
+          <h3>Which incidents count</h3>
+          <div class="cols">
+            <label class="field">
+              Minimum occurrences per slot
+              <input class="input" type="number" min="1" formControlName="minOccurrences" />
+            </label>
+            <label class="field">
+              Criticality threshold (0–1)
+              <input class="input" type="number" min="0" max="1" step="0.05" formControlName="criticalScore" />
+              <small>The judge's score from which an incident is critical.</small>
+            </label>
+            <label class="field">
+              Log levels kept
+              <input class="input" formControlName="statuses" placeholder="error, critical" />
+            </label>
+            <label class="field">
+              Always-critical services
+              <input class="input" formControlName="criticalServices" placeholder="payment-api, auth" />
+            </label>
+          </div>
+        }
+
+        @if (fields().readiness) {
+          <label class="check">
+            <input type="checkbox" formControlName="readinessEnabled" />
+            <span>
+              <b>Check that each {{ itemWord() }} is complete before acting (JEV)</b>
+              <small class="hint">
+                An incomplete {{ itemWord() }} stays in "Needs info" and is told on Slack with what it lacks.
+              </small>
+            </span>
+          </label>
+          @if (form.value.readinessEnabled) {
+            <div class="criteria" role="group" aria-label="JEV criteria">
+              <span class="muted">JEV checks that the {{ itemWord() }} provides:</span>
+              <ul class="criteria-list">
+                @for (c of readinessCriteria(); track c.id) {
+                  <li>
+                    <code>{{ c.id }}</code>
+                    <span [class]="c.required === false ? 'muted' : ''">{{ c.description || c.id }}</span>
+                    <ds-tag [variant]="c.required === false ? 'neutral' : 'accent'">{{
+                      c.required === false ? 'optional' : 'required'
+                    }}</ds-tag>
+                  </li>
+                }
+              </ul>
+            </div>
+          }
+        }
+
+        @if (isFactory() && kindKnown()) {
+          <label class="field">
+            Report a human wait after
+            <select class="input" formControlName="waitDelay">
+              @for (m of waitDelays; track m) {
+                <option [ngValue]="m">{{ m }} minutes</option>
+              }
+            </select>
+          </label>
+          <fieldset class="stack analysis">
+            <legend>When an execution fails</legend>
+            <div class="choices" role="radiogroup" aria-label="Failure response">
+              @for (r of failureResponses; track r) {
+                <label class="choice" [class.on]="form.value.failureResponse === r">
+                  <input type="radio" formControlName="failureResponse" [value]="r" />
+                  {{ failureLabels[r] }}
+                </label>
+              }
+            </div>
+            @if (form.value.failureResponse !== 'ALERT_ONLY') {
+              <div class="cols">
+                <div class="field">
+                  <label for="wf-architect-agent">Architect agent</label>
+                  @if (agents().length > 0) {
+                    <select id="wf-architect-agent" class="input" formControlName="architectAgent">
+                      <option value="">Select a read-only agent</option>
+                      @for (a of agents(); track a.id) {
+                        <option [value]="a.name">{{ a.name }}</option>
+                      }
+                      @if (unlistedArchitect(); as current) {
+                        <option [value]="current">{{ current }}</option>
+                      }
+                    </select>
+                  } @else {
+                    <input
+                      id="wf-architect-agent"
+                      class="input"
+                      formControlName="architectAgent"
+                      placeholder="Architect (the service default when empty)"
+                    />
+                  }
+                  <small
+                    >A <b>read-only</b> agent of the namespace, exact name. It analyses in a case of its own; Slack gets
+                    its summary. Nothing is repaired in Factory.</small
+                  >
+                </div>
+                @if (form.value.failureResponse === 'DIAGNOSE_AND_TICKET') {
+                  <label class="field">
+                    Jira project of the technical tickets
+                    <input class="input" formControlName="failureJiraProjectKey" placeholder="OPS" />
+                  </label>
+                }
+              </div>
+            }
+            @if (failureProblem(); as problem) {
+              <small class="bad" role="alert">{{ problem }}</small>
+            }
+          </fieldset>
+        }
+
+        @if (isRuns()) {
+          <label class="check">
+            <input type="checkbox" formControlName="runNotifySuccess" />
+            <span>
+              <b>Also tell about a run that succeeds at its first attempt</b>
+              <small class="hint">A failure is always told once per attempt; a success after a rerun too.</small>
+            </span>
+          </label>
+        }
+
+        @if (isSlack() && kindKnown()) {
+          <fieldset class="stack analysis" aria-label="Feedback routing">
+            <legend>What happens to a triaged message</legend>
+            <div class="choices" role="radiogroup" aria-label="Feedback routing">
+              @for (m of feedbackModes; track m) {
+                <label class="choice" [class.on]="form.value.feedbackMode === m">
+                  <input type="radio" formControlName="feedbackMode" [value]="m" />
+                  {{ feedbackModeLabels[m] }}
+                </label>
+              }
+            </div>
+            @if (form.value.feedbackMode === 'OFF') {
+              <small class="hint">The triage is only shown here: nothing is sent to anybody.</small>
+            } @else {
+              <small class="hint" role="note">
+                An evolution or a question goes to the architect (it finds or creates the ticket, or answers); a bug
+                starts a Factory analysis run. The author gets the answer in the thread, once.
+                @if (form.value.feedbackMode === 'SIMULATE') {
+                  Simulate: each item shows what would be sent, nothing is sent.
+                }
+              </small>
+              <div class="cols">
+                <label class="field">
+                  Architect agent
+                  <input class="input" formControlName="feedbackAgent" placeholder="the default architect when empty" />
+                  <small>Exact name; it must be able to search and create Jira tickets.</small>
+                </label>
+                <label class="field">
+                  Jira project
+                  <input
+                    class="input"
+                    formControlName="feedbackJiraProjectKey"
+                    placeholder="PROD (empty = the architect's own)"
+                  />
+                </label>
+              </div>
+              <label class="check">
+                <input type="checkbox" formControlName="feedbackAskAuthor" />
+                <span>
+                  <b>May ask the author one question in the thread</b>
+                  <small class="hint">When the architect or the analysis run cannot conclude without them.</small>
+                </span>
+              </label>
+            }
+            <label class="field">
+              Triagers
+              <input class="input" formControlName="feedbackTriagers" placeholder="U0123ABCD, U0456EFGH" />
+              <small>
+                Slack member ids. Their reaction corrects the triage: <code>:bug:</code> bug,
+                <code>:bulb:</code> evolution, <code>:question:</code> question, <code>:x:</code> not feedback.
+              </small>
+            </label>
+          </fieldset>
+        }
+
+        @if (fields().jiraProject) {
+          <label class="field">
+            Jira project of the tickets
+            <input class="input" formControlName="jiraProjectKey" placeholder="PROJ" />
+          </label>
+        }
+
+        @if (fields().factoryRun) {
+          <h3>The Factory fix</h3>
+          <div class="cols">
             <div class="field">
-              <label for="wf-factory-namespace">{{
-                isFactory() ? 'Factory namespace read (this watch only)' : 'Factory destination namespace'
-              }}</label>
+              <label for="wf-workflow-type">Factory workflow</label>
+              @if (workflowOptions().length > 0) {
+                <select id="wf-workflow-type" class="input" formControlName="workflowType">
+                  @for (w of workflowOptions(); track w.id) {
+                    <option [value]="w.id">{{ w.label }}</option>
+                  }
+                  @if (unlistedWorkflowType(); as current) {
+                    <option [value]="current">{{ current }}</option>
+                  }
+                </select>
+              } @else {
+                <input id="wf-workflow-type" class="input" formControlName="workflowType" placeholder="bug-fix" />
+              }
+            </div>
+            <div class="field">
+              <label for="wf-factory-namespace">Runs created in</label>
               @if (namespaces().length > 0) {
                 <select id="wf-factory-namespace" class="input" formControlName="factoryNamespaceId">
-                  <option value="">Same as watch namespace</option>
+                  <option value="">The watch's namespace</option>
                   @for (ns of namespaces(); track ns.id) {
                     <option [value]="ns.id">{{ ns.name }}</option>
                   }
@@ -557,40 +726,103 @@ const AGENTS_DEBOUNCE_MS = 300
                   placeholder="default: the watch namespace"
                 />
               }
-              <small>
-                Namespace where the Factory runs are created (mode Fix): it needs a Git repository associated, the
-                BugAnalyst/BugFixer/BugReviewer agents and a Factory workstream mapped to it. Empty = the watch
-                namespace.
-              </small>
+              <small>Needs a Git repository, the Bug* agents and a Factory workstream mapped to it.</small>
+            </div>
+          </div>
+          @if (fields().transitions) {
+            <div class="cols">
+              <label class="field">
+                Move the ticket when the run starts
+                <input class="input" formControlName="onStart" placeholder="In Progress (empty = leave it)" />
+              </label>
+              <label class="field">
+                Move the ticket when the PR is open
+                <input
+                  class="input"
+                  formControlName="onPullRequest"
+                  placeholder="Technical Review (empty = leave it)"
+                />
+              </label>
             </div>
           }
-          <div class="field">
-            <label for="wf-agent">Agent (optional)</label>
-            @if (agents().length > 0) {
-              <select id="wf-agent" class="input" formControlName="agentConfigId">
-                <option value="">Default scheduler agent (Durablay)</option>
-                @for (a of agents(); track a.id) {
-                  <option [value]="a.id">{{ a.name }}</option>
-                }
-                @if (unlistedAgent(); as current) {
-                  <option [value]="current">{{ current }}</option>
-                }
-              </select>
-            } @else {
-              <input
-                id="wf-agent"
-                class="input"
-                formControlName="agentConfigId"
-                placeholder="default: DURABLE_AGENTOS_AGENT_CONFIG_ID"
-              />
-            }
-          </div>
+        }
+
+        <h3>Where durable tells you</h3>
+        <div class="cols">
+          <label class="field">
+            Slack channel
+            <input class="input" formControlName="slackChannel" placeholder="#alerts-prod" />
+          </label>
+          <label class="field">
+            Slack user to mention
+            <input class="input" formControlName="notifyUser" placeholder="U0123456789 (optional)" />
+          </label>
         </div>
       </section>
 
       <section class="card stack">
-        <h2>Sweep timing</h2>
+        <h2>Supervisor</h2>
+        <label class="field">
+          What should the Supervisor do with the results?
+          <textarea
+            class="input"
+            rows="4"
+            formControlName="supervisorInstructions"
+            [attr.maxlength]="instructionsMax"
+            [placeholder]="instructionsPlaceholder()"
+          ></textarea>
+          <small>
+            Sent with each review of this watch. It guides the agent; it never lifts its safety rules nor what durable
+            decides. {{ form.controls.supervisorInstructions.value.length }} / {{ instructionsMax }}
+          </small>
+        </label>
         <div class="cols">
+          <label class="field">
+            Wake it up
+            <select class="input" formControlName="supervisorWakeup">
+              <option value="ON_ACTIVITY">When something new happens</option>
+              <option value="EVERY_SWEEP">After every sweep</option>
+              <option value="ON_FAILURE">Only when a Factory run fails</option>
+            </select>
+          </label>
+          @if (fields().holdMultiReady) {
+            <label class="field check-field">
+              <span class="row">
+                <input type="checkbox" formControlName="holdMultiReadyForSupervisor" />
+                Let it order several Ready {{ itemWord() }}s
+              </span>
+              <small>When 2+ arrive together, no run starts before the Supervisor sequences them.</small>
+            </label>
+          }
+        </div>
+        @if (wakeupHint(); as hint) {
+          <small class="bad" role="alert">{{ hint }}</small>
+        }
+      </section>
+
+      <section class="card stack">
+        <h2>Name and schedule</h2>
+        <div class="cols">
+          <label class="field">
+            Name
+            <input class="input" formControlName="name" placeholder="API prod – errors" />
+          </label>
+          <div class="field">
+            <label for="wf-namespace">AgentOS namespace</label>
+            @if (namespaces().length > 0) {
+              <select id="wf-namespace" class="input" formControlName="namespaceId">
+                @for (ns of namespaces(); track ns.id) {
+                  <option [value]="ns.id">{{ ns.name }}</option>
+                }
+                @if (unlistedNamespace(); as current) {
+                  <option [value]="current">{{ current }}</option>
+                }
+              </select>
+            } @else {
+              <input id="wf-namespace" class="input" formControlName="namespaceId" placeholder="Namespace id (UUID)" />
+            }
+            <small>Its <a routerLink="/connections">connections</a> read the source; it hosts the schedule.</small>
+          </div>
           <label class="field">
             Sweep every
             <select class="input" formControlName="everyMinutes">
@@ -598,7 +830,6 @@ const AGENTS_DEBOUNCE_MS = 300
                 <option [ngValue]="m">{{ intervalLabel(m) }}</option>
               }
             </select>
-            <small>Slots aligned on 00:00 UTC. One sweep per slot.</small>
           </label>
           <div class="field">
             Days
@@ -610,99 +841,57 @@ const AGENTS_DEBOUNCE_MS = 300
                 </label>
               }
             </div>
-            <small>No day selected = every day.</small>
+            <small>None selected = every day.</small>
           </div>
         </div>
       </section>
 
-      @if (!isRuns() && !isFactory()) {
-        <section class="card stack">
-          @if (isJira() || isGithubIssues()) {
-            <h2>{{ isJira() ? 'Jira' : 'GitHub issues' }} triage &amp; JEV readiness</h2>
-            <label class="check">
-              <input type="checkbox" formControlName="readinessEnabled" />
-              <span>
-                <b>Evaluate {{ isJira() ? 'ticket' : 'issue' }} completeness with JEV (bug triage)</b>
-                <small class="hint">
-                  JEV checks whether each {{ isJira() ? 'ticket' : 'issue' }} describes the symptom, reproduction steps
-                  and location. Incomplete ones stay in "Needs info" and trigger a Slack notification; complete ones are
-                  sent to Factory (mode Fix).
-                </small>
-              </span>
-            </label>
-            @if (form.value.readinessEnabled) {
-              <div class="criteria" role="group" aria-label="JEV criteria">
-                <span class="muted">JEV checks that the ticket provides:</span>
-                <ul class="criteria-list">
-                  @for (c of readinessCriteria(); track c.id) {
-                    <li>
-                      <code>{{ c.id }}</code>
-                      <span [class]="c.required === false ? 'muted' : ''">{{ c.description || c.id }}</span>
-                      <ds-tag [variant]="c.required === false ? 'neutral' : 'accent'">{{
-                        c.required === false ? 'optional' : 'required'
-                      }}</ds-tag>
-                    </li>
-                  }
-                </ul>
-              </div>
-            }
-          } @else {
-            <h2>Rules ({{ isLog() ? 'deterministic filter, before any judge call' : 'which items are taken' }})</h2>
-          }
-          <div class="cols">
-            @if (isLog()) {
-              <label class="field">
-                Minimum occurrences per slot
-                <input class="input" type="number" min="1" formControlName="minOccurrences" />
-              </label>
-              <label class="field">
-                Judge criticality threshold (0–1)
-                <input class="input" type="number" min="0" max="1" step="0.05" formControlName="criticalScore" />
-              </label>
-            }
-            <label class="field">
-              {{
-                isLog() ? 'Log statuses kept' : isJira() ? 'Jira statuses to watch (optional)' : 'Item statuses kept'
-              }}
-              <input
-                class="input"
-                formControlName="statuses"
-                [placeholder]="
-                  isLog()
-                    ? 'error, critical'
-                    : isJira()
-                      ? 'empty = all non-Done tickets (or e.g. Ready, To Do)'
-                      : 'empty = every status'
-                "
-              />
-              @if (isJira()) {
-                <small>
-                  Tickets in a "Ready" status always bypass JEV and start in Factory immediately. Leave empty to let JEV
-                  triage new tickets (e.g. CSM bugs in To Do).
-                </small>
-              }
-            </label>
-            @if (isLog()) {
-              <label class="field">
-                Always-critical services
-                <input class="input" formControlName="criticalServices" placeholder="payment-api, auth" />
-              </label>
+      <details class="card stack advanced">
+        <summary>
+          <b>Advanced</b> <span class="muted">{{ advanced() }}</span>
+        </summary>
+        <div class="cols">
+          <div class="field">
+            <label for="wf-agent">Scheduler agent</label>
+            @if (agents().length > 0) {
+              <select id="wf-agent" class="input" formControlName="agentConfigId">
+                <option value="">Default scheduler agent (Durablay)</option>
+                @for (a of agents(); track a.id) {
+                  <option [value]="a.id">{{ a.name }}</option>
+                }
+                @if (unlistedAgent(); as current) {
+                  <option [value]="current">{{ current }}</option>
+                }
+              </select>
+            } @else {
+              <input id="wf-agent" class="input" formControlName="agentConfigId" placeholder="default: Durablay" />
             }
           </div>
-          @if (isJira() || isGithubIssues()) {
-            <label class="check">
-              <input type="checkbox" formControlName="baseline" />
-              <span>
-                <b>Ignore {{ isJira() ? 'tickets' : 'issues' }} already present on the first sweep (baseline)</b>
-                <small class="hint">
-                  Off: the {{ isJira() ? 'tickets' : 'unassigned issues' }} already in the source are treated at the
-                  first sweep (bounded by the caps). On: they are recorded as baseline at the first sweep{{
-                    isJira() ? ' and never treated.' : ', then treated like the new ones from the next sweep.'
-                  }}
-                </small>
-              </span>
+          @if (isFactory() && legacyFactory()) {
+            <label class="field">
+              Factory namespace read (this watch only)
+              <input class="input" formControlName="factoryNamespaceId" />
             </label>
           }
+          @if (fields().factoryRun) {
+            <label class="field">
+              Factory runs per sweep at most
+              <input class="input" type="number" min="0" formControlName="maxWorkflowsPerSweep" />
+            </label>
+            <label class="field">
+              Factory runs per day at most
+              <input class="input" type="number" min="0" formControlName="maxWorkflowsPerDay" />
+            </label>
+          }
+          @if (fields().stormThreshold) {
+            <label class="field">
+              Storm threshold
+              <input class="input" type="number" min="1" formControlName="stormThreshold" />
+              <small>Above N new critical items in one sweep: a single alert, no action.</small>
+            </label>
+          }
+        </div>
+        @if (fields().logRules) {
           <label class="field">
             Ignored patterns (one regular expression per line)
             <textarea
@@ -712,127 +901,61 @@ const AGENTS_DEBOUNCE_MS = 300
               placeholder="Broken pipe&#10;^healthcheck"
             ></textarea>
           </label>
-        </section>
-      }
-
-      <section class="card stack">
-        <h2>Actions on critical items</h2>
-        <div class="choices" role="radiogroup" aria-label="Mode">
-          @for (m of availableModes(); track m) {
-            <label class="choice" [class.on]="form.value.mode === m">
-              <input type="radio" formControlName="mode" [value]="m" />
-              {{ modeLabels[m] }}
-            </label>
-          }
-        </div>
-        @if (modesNote()) {
-          <small class="hint" role="note">{{ modesNote() }}</small>
         }
-        <div class="cols">
-          <label class="field">
-            Slack channel
-            <input class="input" formControlName="slackChannel" placeholder="#alerts-prod" />
+        @if (fields().readiness) {
+          <label class="check">
+            <input type="checkbox" formControlName="baseline" />
+            <span>
+              <b>Ignore the {{ itemWord() }}s already there at the first sweep</b>
+              <small class="hint">Off (default): they are treated at the first sweep, within the caps.</small>
+            </span>
           </label>
-          <label class="field">
-            Slack user to mention
-            <input class="input" formControlName="notifyUser" placeholder="U0123456789" />
-            <small>Slack id of the person notified (direct message when there is no channel).</small>
-          </label>
-          @if (form.value.mode !== 'ALERT' && !isJira() && !isGithub() && !isFactory()) {
-            <label class="field">
-              Jira project
-              <input class="input" formControlName="jiraProjectKey" placeholder="PROJ" />
-              <small>Project of the tickets created for the items.</small>
-            </label>
-          }
-          @if (form.value.mode === 'FIX' && !isFactory()) {
-            <div class="field">
-              <label for="wf-workflow-type">Factory workflow type</label>
-              @if (workflowOptions().length > 0) {
-                <select id="wf-workflow-type" class="input" formControlName="workflowType">
-                  @for (w of workflowOptions(); track w.id) {
-                    <option [value]="w.id">{{ w.label }}</option>
-                  }
-                  @if (unlistedWorkflowType(); as current) {
-                    <option [value]="current">{{ current }}</option>
-                  }
-                </select>
-              } @else {
-                <input id="wf-workflow-type" class="input" formControlName="workflowType" placeholder="bug-fix" />
-              }
-            </div>
-            <label class="field">
-              Max workflows per sweep
-              <input class="input" type="number" min="0" formControlName="maxWorkflowsPerSweep" />
-            </label>
-            <label class="field">
-              Max workflows per day
-              <input class="input" type="number" min="0" formControlName="maxWorkflowsPerDay" />
-            </label>
-            <label class="field">
-              Supervisor wakeup
-              <select class="input" formControlName="supervisorWakeup">
-                <option value="ON_ACTIVITY">On activity (recommended)</option>
-                <option value="EVERY_SWEEP">Every scheduled sweep</option>
-                <option value="ON_FAILURE">On workflow failure only</option>
-              </select>
-              <small>
-                When the Supervisor agent automatically reviews the watch after a scheduled sweep. On activity: only
-                when the sweep brought something new (new item, planned action, a followed item that changed), never for
-                a quiet sweep.
-              </small>
-            </label>
-            <label class="field check-field">
-              <span class="row">
-                <input type="checkbox" formControlName="holdMultiReadyForSupervisor" />
-                Hold multiple Ready tickets for Supervisor ordering
-              </span>
-              <small
-                >When 2+ Ready tickets arrive together, hold them until the Supervisor sequences them before any run
-                starts.</small
-              >
-            </label>
-            <label class="field wide">
-              Instructions for the Supervisor
-              <textarea
-                class="input"
-                rows="4"
-                formControlName="supervisorInstructions"
-                [attr.maxlength]="instructionsMax"
-                placeholder="e.g. Group the tickets of the same component in one order. Never relaunch a run on Friday afternoon: ask me."
-              ></textarea>
-              <small>
-                What the Supervisor should do with this watch's results. Sent with each sweep review and each failed
-                run; it guides the agent, it never overrides its safety rules nor what coday-durable decides.
-                {{ form.controls.supervisorInstructions.value.length }} / {{ instructionsMax }}
-              </small>
-            </label>
-          }
-          @if (!isRuns() && !isFactory()) {
-            <label class="field">
-              Storm threshold
-              <input class="input" type="number" min="1" formControlName="stormThreshold" />
-              <small>Above N new items in one sweep: a single alert, no action.</small>
-            </label>
-          }
-        </div>
-
-        @if (isJira()) {
-          <h3>Ticket transitions</h3>
+        }
+        @if (isSlack() && kindKnown()) {
+          <h3>Feedback limits and integrations</h3>
           <div class="cols">
             <label class="field">
-              When the workflow starts
-              <input class="input" formControlName="onStart" placeholder="In Progress" />
-              <small>Name of a transition or of the target status. Empty = the ticket is left as it is.</small>
+              Messages handed over per day
+              <input class="input" type="number" min="0" max="500" formControlName="feedbackMaxPerDay" />
             </label>
             <label class="field">
-              When the pull request is open
-              <input class="input" formControlName="onPullRequest" placeholder="Technical Review" />
-              <small>Name of a transition or of the target status, e.g. "Technical Review".</small>
+              Wait for the triagers (minutes)
+              <input class="input" type="number" min="0" max="1440" formControlName="feedbackHoldMinutes" />
+              <small>Under "Hand over", before an uncorrected message goes; 0 = at once.</small>
+            </label>
+            <label class="field">
+              Hours the author has to answer
+              <input class="input" type="number" min="1" max="336" formControlName="feedbackInfoWaitHours" />
+            </label>
+            <label class="field">
+              Acknowledge with the reaction
+              <input class="input" formControlName="feedbackAckReaction" placeholder="none" />
+              <small>Emoji name (e.g. <code>eyes</code>); empty = none.</small>
+            </label>
+            <label class="field">
+              Bug analysis workflow
+              <input class="input" formControlName="feedbackBugWorkflowType" placeholder="bug-analysis" />
+            </label>
+            <label class="field">
+              Slack integration of the replies
+              <input
+                class="input"
+                formControlName="feedbackSlackIntegration"
+                placeholder="the Admin page's when empty"
+              />
+            </label>
+            <label class="field">
+              Remember the corrections in
+              <input
+                class="input"
+                formControlName="feedbackMemoryIntegration"
+                placeholder="nowhere (e.g. CODAY_MEMORY)"
+              />
+              <small>The owner's coday-memory integration: corrections become precedents for the judge.</small>
             </label>
           </div>
         }
-      </section>
+      </details>
 
       <div class="row">
         <button class="btn btn-primary" type="submit" [disabled]="!canSave()">
@@ -975,6 +1098,20 @@ const AGENTS_DEBOUNCE_MS = 300
       background: var(--color-accent-100, #eef6ff);
       color: var(--color-accent-800, #2c455d);
     }
+    .advanced > summary {
+      display: flex;
+      gap: 10px;
+      align-items: baseline;
+      flex-wrap: wrap;
+      cursor: pointer;
+    }
+    .advanced:not([open]) > :not(summary) {
+      display: none;
+    }
+    h3 {
+      margin: 4px 0 0;
+      font-size: 14px;
+    }
   `,
 })
 export class WatchFormComponent implements OnInit {
@@ -989,7 +1126,6 @@ export class WatchFormComponent implements OnInit {
   protected readonly days = DAYS
   protected intervals = INTERVALS
   protected readonly modes: WatchMode[] = ['ALERT', 'TICKET', 'FIX']
-  protected readonly modeLabels = MODE_LABELS
   protected readonly failureResponses: FailureResponse[] = ['ALERT_ONLY', 'DIAGNOSE', 'DIAGNOSE_AND_TICKET']
   protected readonly failureLabels = FAILURE_RESPONSE_LABELS
 
@@ -1162,14 +1298,37 @@ export class WatchFormComponent implements OnInit {
           ? (['ALERT', 'FIX'] as WatchMode[])
           : this.modes)
   )
-  protected readonly modesNote = computed(
-    () =>
-      this.kindInfo()?.modesNote ??
-      (this.isRuns()
-        ? 'GitHub Actions is read-only here: only ALERT (Slack). A CI run gets no Jira ticket and no Factory run.'
-        : this.isFactory()
-          ? 'Factory executions are only observed: only ALERT (Slack). Nothing is started, retried, answered or cancelled.'
-          : null)
+  /** The settings that apply to this kind and mode: the form shows these and nothing else (hidden ones keep their value). */
+  protected readonly fields = computed(() => watchFields(this.kind(), this.formValues().mode, this.availableModes()))
+  protected readonly alertNote = computed(() => alertOnlyNote(this.kind()))
+  /** A warning when the Supervisor would never read the instructions (they come with a wake-up). */
+  protected readonly wakeupHint = computed(() => {
+    const v = this.formValues()
+    return supervisorHint(this.kind(), v.mode, v.supervisorWakeup, v.supervisorInstructions)
+  })
+  /** What the collapsed Advanced block holds, in one line. */
+  protected readonly advanced = computed(() => {
+    const v = this.formValues()
+    return advancedSummary(
+      this.fields(),
+      {
+        agentConfigId: v.agentConfigId,
+        maxWorkflowsPerSweep: Number(v.maxWorkflowsPerSweep),
+        maxWorkflowsPerDay: Number(v.maxWorkflowsPerDay),
+        stormThreshold: Number(v.stormThreshold),
+        ignorePatterns: v.ignorePatterns,
+        baseline: v.baseline,
+      },
+      this.isSlack()
+    )
+  })
+  protected readonly itemWord = computed(() => (this.isGithubIssues() ? 'issue' : 'ticket'))
+  protected readonly instructionsPlaceholder = computed(() =>
+    this.isSlack()
+      ? 'e.g. Group the feedback about the same screen. Ask me before handing over anything about billing.'
+      : this.isFactory() || this.isRuns()
+        ? 'e.g. A failure on main at night: check it first thing and tell me only if it is not a flaky test.'
+        : 'e.g. Group the tickets of the same component in one order. Never relaunch a run on Friday afternoon: ask me.'
   )
   private readonly runOptionsState = signal<GithubRunOptions>(EMPTY_RUN_OPTIONS)
   /** Why the run filters cannot be saved (same rules as the service), null when they can. */
@@ -1252,6 +1411,10 @@ export class WatchFormComponent implements OnInit {
       next: (summary) => this.fill(summary.watch),
       error: (e) => this.error.set(errorMessage(e)),
     })
+  }
+
+  protected modeText(mode: WatchMode): string {
+    return modeLabel(this.kind(), mode)
   }
 
   protected nameOf(info: SourceKindInfo): string {
@@ -1645,9 +1808,12 @@ export class WatchFormComponent implements OnInit {
         maxWorkflowsPerSweep: Number(v.maxWorkflowsPerSweep),
         maxWorkflowsPerDay: Number(v.maxWorkflowsPerDay),
         stormThreshold: Number(v.stormThreshold),
-        supervisorWakeup: v.mode === 'FIX' && !alertOnly ? v.supervisorWakeup : undefined,
-        holdMultiReadyForSupervisor: v.mode === 'FIX' && !alertOnly ? Boolean(v.holdMultiReadyForSupervisor) : false,
-        supervisorInstructions: v.mode === 'FIX' && !alertOnly ? blankToUndefined(v.supervisorInstructions) : undefined,
+        // The Supervisor follows every kind of watch: its wake-up and instructions are sent whatever the mode.
+        supervisorWakeup: v.supervisorWakeup,
+        holdMultiReadyForSupervisor: watchFields(kind, v.mode, this.availableModes()).holdMultiReady
+          ? Boolean(v.holdMultiReadyForSupervisor)
+          : false,
+        supervisorInstructions: blankToUndefined(v.supervisorInstructions),
         ticketTransitions: jira && (onStart || onPullRequest) ? { onStart, onPullRequest } : undefined,
         failureAnalysis: factory ? this.failureAnalysisInput(v) : undefined,
         feedbackRouting:

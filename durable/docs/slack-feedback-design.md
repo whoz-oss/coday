@@ -417,6 +417,11 @@ de la doc ; un bug confirmé : prépare l'analyse et propose le ticket, ne lance
 instructions guident l'agent, elles ne lèvent aucune règle de sécurité ni aucun quota du § 11, et le superviseur ne peut
 pas les modifier lui-même (aucun outil de pilotage ne les écrit).
 
+Jusqu'au patch 0023, le formulaire ne montrait ce champ (et le réveil du superviseur) qu'en mode FIX : une watch Slack,
+toujours en ALERT, ne pouvait pas le remplir. Depuis 0023 il est proposé pour **toute** watch, avec le réveil « When
+something new happens » par défaut ; le formulaire prévient quand des instructions ne seraient jamais lues (réveil « Only
+when a Factory run fails » sur une watch qui ne lance aucun run).
+
 ## 14. Découpage proposé
 
 1. **Lecture seule** (codé) : spec Slack, adaptateur `SLACK_CHANNEL`, items visibles dans le cockpit, aucune écriture.

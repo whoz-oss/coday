@@ -444,8 +444,8 @@ class WatchService(
          */
         fun unsupportedActionReason(kind: SourceKind, mode: WatchMode): String? = when {
             kind == SourceKind.SLACK_CHANNEL && mode != WatchMode.ALERT ->
-                "Mode $mode is not supported for SLACK_CHANNEL: only ALERT. Slack feedback is read and triaged only for now: each message is an " +
-                    "item shown in the cockpit with what durable would do, nothing is posted in Slack, no Jira ticket, no Factory run. Use mode ALERT."
+                "Mode $mode is not supported for SLACK_CHANNEL: only ALERT. What happens to a triaged message is set by the feedback routing " +
+                    "(Off / Simulate / On), not by the mode. Use mode ALERT."
             kind.alertOnly && mode != WatchMode.ALERT ->
                 "Mode $mode is not supported for $kind: only ALERT (Slack only). coday-durable never creates a Jira ticket, starts a Factory run, " +
                     "reruns, retries, answers or cancels anything for what this kind watches. Use mode ALERT."

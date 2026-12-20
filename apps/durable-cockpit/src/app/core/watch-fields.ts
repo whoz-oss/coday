@@ -1,0 +1,120 @@
+import {
+  isAlertOnlyKind,
+  KIND_DATADOG,
+  KIND_GITHUB_ISSUES,
+  KIND_JIRA,
+  KIND_SLACK_CHANNEL,
+  SourceKind,
+  SupervisorWakeup,
+  WatchMode,
+} from './models'
+
+/**
+ * Which settings of the watch form apply to a kind of source and a mode, in one place: the form shows these and nothing else
+ * (a hidden field keeps its value, so an edit never loses what a watch stored). Mirrors what the service reads:
+ * the deterministic rules only gate logs, readiness and baseline only tickets and issues, the Factory settings only mode FIX,
+ * the storm threshold only a mode that acts.
+ */
+export interface WatchFields {
+  /** More than one mode: the form asks what durable does with what it finds. */
+  modeQuestion: boolean
+  /** Datadog: occurrences, criticality threshold, log levels, always-critical services, ignored patterns. */
+  logRules: boolean
+  /** Jira: the statuses watched. */
+  ticketStatuses: boolean
+  /** Jira and GitHub issues: the JEV readiness analysis and the baseline of the first sweep. */
+  readiness: boolean
+  /** Datadog in TICKET / FIX: the Jira project of the tickets durable creates. */
+  jiraProject: boolean
+  /** Mode FIX: workflow type, destination namespace, caps. */
+  factoryRun: boolean
+  /** Jira in FIX: transitions when the run starts and when the PR is open. */
+  transitions: boolean
+  /** Jira and GitHub issues in FIX: hold several Ready items for the supervisor's ordering. */
+  holdMultiReady: boolean
+  /** A mode that acts (not ALERT): above N new critical items, alert only. */
+  stormThreshold: boolean
+}
+
+export function watchFields(kind: SourceKind, mode: WatchMode, modes: WatchMode[]): WatchFields {
+  const acting = !isAlertOnlyKind(kind) && mode !== 'ALERT'
+  const ticketLike = kind === KIND_JIRA || kind === KIND_GITHUB_ISSUES
+  const fix = acting && mode === 'FIX'
+  return {
+    modeQuestion: !isAlertOnlyKind(kind) && modes.length > 1,
+    logRules: kind === KIND_DATADOG,
+    ticketStatuses: kind === KIND_JIRA,
+    readiness: ticketLike,
+    jiraProject: kind === KIND_DATADOG && acting,
+    factoryRun: fix,
+    transitions: kind === KIND_JIRA && fix,
+    holdMultiReady: ticketLike && fix,
+    stormThreshold: acting,
+  }
+}
+
+/** The answer of "What does durable do with what it finds?", in plain words for the kind. */
+export function modeLabel(kind: SourceKind, mode: WatchMode): string {
+  if (mode === 'ALERT') return 'Tell us on Slack'
+  if (kind === KIND_DATADOG)
+    return mode === 'TICKET' ? 'Open a Jira ticket per incident' : 'Open a ticket and start a Factory fix'
+  if (kind === KIND_JIRA)
+    return mode === 'TICKET'
+      ? 'Also comment on a ticket what it lacks'
+      : 'Comment, and start a Factory fix for each ready ticket'
+  if (kind === KIND_GITHUB_ISSUES) return 'Start a Factory fix for each ready issue'
+  return mode === 'TICKET' ? 'Alert + Jira ticket' : 'Alert + ticket + Factory workflow'
+}
+
+/**
+ * What an alert-only kind does, said once instead of a question with one answer. None for a Slack feedback channel: what happens to its
+ * messages is its feedback routing, said right below.
+ */
+export function alertOnlyNote(kind: SourceKind): string | null {
+  if (!isAlertOnlyKind(kind) || kind === KIND_SLACK_CHANNEL) return null
+  return 'durable tells you on Slack; it never creates a ticket nor starts a Factory run for this kind. Tell the Supervisor below what to do with the results.'
+}
+
+/**
+ * A warning when the instructions would never be read: the Supervisor gets them with a wake-up, and "on workflow failure" never
+ * wakes it for a watch that starts no workflow (every mode but FIX).
+ */
+export function supervisorHint(
+  kind: SourceKind,
+  mode: WatchMode,
+  wakeup: SupervisorWakeup,
+  instructions: string
+): string | null {
+  const startsRuns = !isAlertOnlyKind(kind) && mode === 'FIX'
+  if (instructions.trim() && wakeup === 'ON_FAILURE' && !startsRuns)
+    return 'This watch starts no Factory run, so "On workflow failure" never wakes the Supervisor: these instructions would not be read. Pick "When something new happens".'
+  return null
+}
+
+/** The wake-up a new watch starts with: the Supervisor follows what is new, whatever the kind. */
+export const DEFAULT_SUPERVISOR_WAKEUP: SupervisorWakeup = 'ON_ACTIVITY'
+
+/** One line saying what the collapsed "Advanced" block holds, so nothing is hidden without being said. */
+export function advancedSummary(
+  fields: WatchFields,
+  v: {
+    agentConfigId: string
+    maxWorkflowsPerSweep: number
+    maxWorkflowsPerDay: number
+    stormThreshold: number
+    ignorePatterns: string
+    baseline: boolean
+  },
+  slack: boolean
+): string {
+  const parts = [v.agentConfigId.trim() ? `scheduler agent ${v.agentConfigId.trim()}` : 'default scheduler agent']
+  if (fields.factoryRun) parts.push(`${v.maxWorkflowsPerSweep} runs per sweep, ${v.maxWorkflowsPerDay} per day`)
+  if (fields.stormThreshold) parts.push(`storm above ${v.stormThreshold}`)
+  if (fields.logRules) {
+    const n = v.ignorePatterns.split('\n').filter((l) => l.trim()).length
+    parts.push(n ? `${n} ignored pattern${n > 1 ? 's' : ''}` : 'no ignored pattern')
+  }
+  if (fields.readiness) parts.push(v.baseline ? 'existing items ignored' : 'existing items treated')
+  if (slack) parts.push('feedback limits and integrations')
+  return parts.join(' · ')
+}
