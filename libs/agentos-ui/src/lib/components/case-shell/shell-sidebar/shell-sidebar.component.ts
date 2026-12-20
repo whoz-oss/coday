@@ -218,8 +218,12 @@ export class ShellSidebarComponent {
   readonly canShowLessNamespaces = input(false)
   /** Ids of the cases with an unread notification: their title is shown in bold. */
   readonly unreadCaseIds = input<ReadonlySet<string>>(new Set<string>())
+  /** Ids of the cases where an agent waits for the user (a question, a confirmation): a yellow marker on their row. */
+  readonly waitingCaseIds = input<ReadonlySet<string>>(new Set<string>())
   /** Ids of the namespaces with an unread case: their section name is shown in bold. */
   readonly unreadNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
+  /** Ids of the namespaces where an agent waits for the user: a yellow marker on their section header. */
+  readonly waitingNamespaceIds = input<ReadonlySet<string>>(new Set<string>())
   /** A search is waiting for the cases of the namespaces it reaches. */
   readonly searching = input(false)
 

@@ -24,6 +24,8 @@
         [class.case-drawer-compact__badge--pending]="item.status === Status.PENDING"
         [class.case-drawer-compact__badge--killed]="item.status === Status.KILLED"
         [class.case-drawer-compact__badge--unread]="item.unread"
+        [class.case-drawer-compact__badge--live]="item.heat === 'live'"
+        [class.case-drawer-compact__badge--recent]="item.heat === 'recent'"
         [attr.aria-label]="item.name + ' — ' + item.status"
         (click)="onItemSelected(item.id)"
         (mouseenter)="onCompactBadgeEnter($event, item)"
@@ -182,8 +184,8 @@
       <p class="case-drawer-list__empty">No cases yet.</p>
     } @else {
       @for (item of displayItems(); track item.id) {
-        <!-- Group label -->
-        @if (isFirstInGroup(item, displayItems())) {
+        <!-- Group label: only where the list has several groups (a lone "Today" under a title says nothing). -->
+        @if (showGroupLabels() && isFirstInGroup(item, displayItems())) {
           <div class="case-drawer-list__group-label">{{ item.groupLabel }}</div>
         }
         <!-- Row -->
@@ -195,9 +197,10 @@
         @if (hiddenCount() > 0) {
           <button type="button" class="case-drawer-list__more-btn" (click)="showMoreRequested.emit()">
             @if (displayItems().length === 0) {
-              {{ hiddenCount() }} older · last activity {{ lastActivity() }}
+              {{ hiddenCount() }} older {{ hiddenCount() === 1 ? 'case' : 'cases' }} · last activity
+              {{ lastActivity() }}
             } @else {
-              Show {{ nextBatchSize() }} more
+              Show {{ nextBatchSize() }} older {{ nextBatchSize() === 1 ? 'case' : 'cases' }}
             }
           </button>
         }
@@ -217,6 +220,9 @@
       class="case-tree-node__row"
       [attr.title]="node.summary || null"
       [class.case-tree-node__row--active]="node.id === activeCaseId()"
+      [class.case-tree-node__row--branch]="lead.toggle"
+      [class.case-tree-node__row--live]="heat(node) === 'live'"
+      [class.case-tree-node__row--recent]="heat(node) === 'recent'"
       [class.case-tree-node__row--editing]="editingCaseId() === node.id"
       [class.case-tree-node__row--confirming]="isConfirming(node.id)"
     >
@@ -276,9 +282,34 @@
         </div>
       } @else {
         <button type="button" class="case-tree-node__select" (click)="onItemSelected(node.id)">
-          <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">{{
-            node.name
-          }}</span>
+          <span class="case-tree-node__title">
+            <!--
+              Marker, before the title: the status of the case while it is not idle (the loader of a running case), else
+              a dot while its last answer is unread. When the agent finishes, the dot takes the spot of the loader. A stopped
+              (KILLED), failed (ERROR) or waiting (PENDING) case keeps its own icon over the dot. The
+              marker hangs in the padding of the row, out of flow, so the titles start on the same column on every
+              row, with or without one; it sits inside this button, so a click on it opens the case.
+            -->
+            @if (lead.glyph) {
+              <span class="case-tree-node__marker case-tree-node__glyph" aria-hidden="true">
+                <agentos-case-status-glyph
+                  [status]="lead.status"
+                  [size]="16"
+                  [appearance]="mobile() ? 'icon' : 'marker'"
+                />
+              </span>
+            } @else if (isUnread(node)) {
+              <span class="case-tree-node__marker" aria-hidden="true">
+                <span class="case-tree-node__unread-dot"></span>
+              </span>
+            }
+            <span
+              class="case-tree-node__name"
+              [class.case-tree-node__name--unread]="isUnread(node)"
+              [class.case-tree-node__name--running]="lead.status === Status.RUNNING"
+              >{{ node.name }}</span
+            >
+          </span>
           @if (lead.glyph) {
             <span class="sr-only">({{ lead.status.toLowerCase() }})</span>
           }
@@ -291,7 +322,7 @@
         </button>
       }
 
-      <!-- Git / PR badge, separate from actions; the case status is the glyph after it. -->
+      <!-- Git / PR badge, separate from actions. -->
       @if (workspaces()[node.id]; as view) {
         <span class="case-tree-node__statuses">
           <agentos-case-git-badge [view]="view" />
@@ -299,13 +330,19 @@
       }
 
       <!--
-        Case status, at the end of the row: own status of a leaf or an expanded parent, family status of a
-        collapsed parent. Nothing when IDLE (no reserved column).
+        One word at the right end of a desktop row: live, its age, or the state that needs the user. It takes the place of
+        the actions at rest and gives it back on hover, like the git badge. Not on the mobile drawer.
       -->
-      @if (lead.glyph) {
-        <span class="case-tree-node__glyph" aria-hidden="true">
-          <agentos-case-status-glyph [status]="lead.status" [size]="16" />
-        </span>
+      @if (!mobile()) {
+        @if (rowMeta(node); as meta) {
+          <span
+            class="case-tree-node__meta"
+            [class.case-tree-node__meta--accent]="meta.tone === 'accent'"
+            [class.case-tree-node__meta--warn]="meta.tone === 'warn'"
+            [class.case-tree-node__meta--error]="meta.tone === 'error'"
+            >{{ meta.text }}</span
+          >
+        }
       }
 
       <!-- Inline actions: star, stop when running, delete and a kebab with the others; or a confirmation -->
@@ -494,9 +531,12 @@
       renameInput query focuses the wrong copy, and both copies emit the same error element id.
     -->
     @if (!isSearchActive() && isExpanded(node.id) && node.children?.length) {
-      @for (child of node.children; track child.id) {
-        <ng-container [ngTemplateOutlet]="caseRowTpl" [ngTemplateOutletContext]="{ node: child, depth: depth + 1 }" />
-      }
+      <!-- The container carries the tree lines that tie the sub-cases to their parent (see the stylesheet). -->
+      <div class="case-tree-node__children">
+        @for (child of node.children; track child.id) {
+          <ng-container [ngTemplateOutlet]="caseRowTpl" [ngTemplateOutletContext]="{ node: child, depth: depth + 1 }" />
+        }
+      </div>
     }
   </div>
 </ng-template>

@@ -3775,7 +3775,7 @@ class CaseServiceImplSpec :
       }
     }
 
-    "a status change of a root case does not tell the clients to reload the case list" {
+    "a status change of a root case tells the clients to reload the case list too: its spinner must stop in the drawer" {
       val caseRepository = InMemoryCaseRepository()
       val service = buildService(caseRepository = caseRepository)
       try {
@@ -3785,7 +3785,7 @@ class CaseServiceImplSpec :
         service.reopenCase(root.id)
 
         service.getById(root.id).status shouldBe CaseStatus.IDLE
-        verify(exactly = 0) { caseListUpdateBroadcaster.publishCaseUpdated(any()) }
+        verify(exactly = 1) { caseListUpdateBroadcaster.publishCaseUpdated(namespaceId) }
       } finally {
         service.shutdown()
       }

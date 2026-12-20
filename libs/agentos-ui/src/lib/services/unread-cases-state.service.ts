@@ -17,7 +17,12 @@ export interface UnreadCaseEntry {
   readonly caseId: string
   /** From the semantic variables of the notification; null when it carries none. */
   readonly namespaceId: string | null
+  /** The agent waits for the user: a question or a confirmation that is not answered yet. */
+  readonly waiting: boolean
 }
+
+/** The notification types that mean an agent waits for the user. */
+const WAITING_TYPE_IDS: readonly string[] = ['agent.question', 'agent.confirmation_required']
 
 /** The unread notifications of [items] that name a case the caller can still read (the others have no entity). */
 export function unreadCaseEntries(items: readonly NotificationItem[]): UnreadCaseEntry[] {
@@ -31,6 +36,8 @@ export function unreadCaseEntries(items: readonly NotificationItem[]): UnreadCas
       notificationId: item.id,
       caseId: entity.id,
       namespaceId: typeof namespaceId === 'string' && namespaceId ? namespaceId : null,
+      // A question stops waiting once it is answered: the server then sets resolvedAt.
+      waiting: WAITING_TYPE_IDS.includes(item.typeId) && !item.resolvedAt,
     })
   }
   return entries
@@ -65,6 +72,19 @@ export class UnreadCasesStateService {
   /** Ids of the namespaces that have such a case, whether their cases are loaded or not. */
   readonly unreadNamespaceIds: Signal<ReadonlySet<string>> = computed(
     () => new Set(this.entries().flatMap((entry) => (entry.namespaceId ? [entry.namespaceId] : [])))
+  )
+
+  /**
+   * Ids of the cases where an agent waits for the user: an unread question or confirmation, not answered yet. Opening the
+   * case reads its notifications, so it stops being listed here then, answered or not.
+   */
+  readonly waitingCaseIds: Signal<ReadonlySet<string>> = computed(
+    () => new Set(this.entries().flatMap((entry) => (entry.waiting ? [entry.caseId] : [])))
+  )
+
+  /** Ids of the namespaces where an agent waits for the user in one of their cases, whether it is loaded or not. */
+  readonly waitingNamespaceIds: Signal<ReadonlySet<string>> = computed(
+    () => new Set(this.entries().flatMap((entry) => (entry.waiting && entry.namespaceId ? [entry.namespaceId] : [])))
   )
 
   private started = false

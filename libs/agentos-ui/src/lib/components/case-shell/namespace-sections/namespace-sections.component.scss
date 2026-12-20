@@ -5,8 +5,8 @@
   flex: 1 1 auto;
   min-height: 0;
 
-  // Height of a section header: also the floor of a section row (see .namespace-sections).
-  --namespace-section-header-height: 32px;
+  // Height of a section header: also the floor of a section row (see .namespace-sections). 52px on desktop (the redesign).
+  --namespace-section-header-height: 52px;
 }
 
 // One grid row per section (and per divider and message). As in the exchange drawer, the free height is shared equally,
@@ -84,18 +84,39 @@
   }
 }
 
+// Breathing halo of the unread dot of a namespace: a ring that grows from the dot and fades (the same as on a case row).
+@keyframes namespace-unread-breathe {
+  from {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  to {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+// Dark skins: the band validated for them, one step off the page.
+:host-context([data-theme='dark']) .namespace-section,
+:host-context([data-theme$='-dark']) .namespace-section {
+  --namespace-header-bg: var(--color-surface-secondary);
+  --namespace-header-bg-hover: color-mix(in srgb, var(--color-text) 7%, var(--color-surface-secondary));
+  --namespace-small-text: var(--color-text-tertiary, var(--color-neutral-500));
+}
+
 .namespace-section {
   // A column bounded by its grid row: the header keeps its height, the body takes the rest and scrolls.
   display: flex;
   flex-direction: column;
   min-height: var(--namespace-section-header-height);
   overflow: hidden;
-  border-left: 2px solid transparent;
-
-  // The namespace the user is working in.
-  &--active {
-    border-left-color: var(--color-accent);
-  }
+  // The header is a landmark: a filled band, tinted a little more under the pointer. Tokens only, so the three dark skins
+  // and the light ones follow. No rail on the left: the redesign tells a namespace from its cases by this band alone.
+  // Light skins: a band that stands out of the page (the surface of a light skin is close to its background).
+  --namespace-header-bg: color-mix(in srgb, var(--color-text) 8%, var(--color-surface-secondary));
+  --namespace-header-bg-hover: color-mix(in srgb, var(--color-text) 14%, var(--color-surface-secondary));
+  // The count and the "Recent" title: one step darker than the dark skins' tertiary, which is too pale on a light page.
+  --namespace-small-text: var(--color-text-secondary);
 
   &__header {
     position: relative;
@@ -106,11 +127,19 @@
     min-width: 0;
     min-height: var(--namespace-section-header-height);
     padding: 0 6px 0 2px;
+    background: var(--namespace-header-bg);
+    border-top: 1px solid var(--color-divider);
 
     &:hover,
     &:focus-within {
-      background: var(--color-bg-hover);
+      background: var(--namespace-header-bg-hover);
     }
+  }
+
+  // The first section of the list has nothing above it to separate from, and a group divider already draws the line.
+  &:first-child &__header,
+  .namespace-sections__sep + & &__header {
+    border-top-color: transparent;
   }
 
   // The active namespace, folded: its selected case is hidden, so the header carries the marker.
@@ -179,8 +208,8 @@
   }
 
   &__mark {
-    width: 20px;
-    height: 20px;
+    width: 32px;
+    height: 32px;
     flex: none;
     display: grid;
     place-items: center;
@@ -188,8 +217,14 @@
     background: var(--color-accent-900);
     color: var(--color-accent-100);
     font-family: var(--font-heading);
-    font-weight: 600;
-    font-size: 11px;
+    font-weight: 700;
+    font-size: 13px;
+  }
+
+  // The namespace the user is working in: its chip and its name take the accent.
+  &--active &__mark {
+    background: var(--color-accent-700, var(--color-accent));
+    color: var(--color-bg);
   }
 
   &__name {
@@ -199,31 +234,76 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-family: var(--font-heading);
-    font-weight: 600;
-    font-size: 14px;
+    font-weight: 500;
+    // 15px, the largest text of the menu: the name must out-weigh the case titles (14px) it contains.
+    font-size: 15px;
+    line-height: 20px;
   }
 
   &--active &__name {
-    color: var(--color-accent);
+    color: var(--color-accent-700, var(--color-accent));
   }
 
   // A case of the namespace has something the user has not seen.
   &__name--unread {
-    font-weight: 800;
+    font-weight: 700;
   }
 
-  &__running {
-    width: 8px;
-    height: 8px;
+  // Marker after the name: the loader (a case runs) or the dot of an unread answer. A 16px slot, so that the name does not
+  // move when it comes or goes.
+  &__marker {
+    position: relative;
+    width: 16px;
+    height: 16px;
     flex: none;
+    display: grid;
+    place-items: center;
+  }
+
+  // The dot that says "an answer is waiting" in a case of the namespace: the same dot, and the same breathing halo, as on a
+  // case row.
+  &__unread-dot {
+    position: relative;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
-    background: var(--color-accent);
+    background: var(--color-accent-700, var(--color-accent));
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 1.5px solid var(--color-accent-700, var(--color-accent));
+      animation: namespace-unread-breathe 1.8s ease-out infinite;
+      pointer-events: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &__unread-dot::after {
+      animation: none;
+      opacity: 0.35;
+      transform: scale(1.7);
+    }
+  }
+
+  // The number of cases, at the far right of the header. It is taken out of the flow (the header is its anchor), so the
+  // hidden "+" that keeps its room at the right end no longer pushes it inward; it leaves its place to the actions and to the
+  // "+" while the header is hovered. Desktop only: the mobile row keeps its count in the flow.
+  &__open &__count {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
   }
 
   &__count {
     flex: none;
-    font-size: 12px;
-    color: var(--color-neutral-500);
+    font-size: 13px;
+    color: var(--namespace-small-text, var(--color-text-tertiary, var(--color-neutral-500)));
+    font-variant-numeric: tabular-nums;
   }
 
   // Star and settings: shown on hover and keyboard focus, in place of the count.
@@ -329,20 +409,23 @@
   }
 
   // "Recent": the title of the namespace-level cases, styled as the "Projects" title of the tree above it so that the two
-  // sit at the same level.
+  // sit at the same level: level-2 titles (11px, 600, uppercase), on the column of the case markers (22px: the 8px margin,
+  // 1px border and 13px padding of a case row), where the loader or the unread dot of a case hangs.
   &__recent-header {
     flex: none;
     display: flex;
     align-items: center;
-    padding: 2px 12px;
+    min-height: 28px;
+    padding: 0 12px 0 8px;
   }
 
   &__recent-title {
     font-size: 11px;
+    line-height: 16px;
     font-weight: 600;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.09em;
     text-transform: uppercase;
-    color: var(--color-text-secondary, #6e6e73);
+    color: var(--namespace-small-text, var(--color-text-tertiary, #6e6e73));
   }
 
   &__loading {
@@ -360,13 +443,38 @@
 :host(.namespace-sections--mobile) {
   --namespace-section-header-height: 44px;
 
+  // The mobile drawer is not part of this redesign: its chip, name and count keep their former sizes.
+  .namespace-section__mark {
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+  }
+
+  .namespace-section__name {
+    font-weight: 700;
+  }
+
+  .namespace-section__count {
+    font-size: 12px;
+  }
+
   .namespace-section__header--mobile {
     padding: 0 2px 0 2px;
 
     // No hover on a phone: the header only reacts to keyboard focus.
     &:hover:not(:focus-within) {
-      background: transparent;
+      background: var(--namespace-header-bg);
     }
+  }
+
+  // The mobile row has no 22px column to line up with: the titles keep the 12px of the project tree.
+  .namespace-section__recent-header {
+    padding-left: 12px;
+  }
+
+  // The mobile header is a full-width row: nothing to line up with, no room to spare.
+  .namespace-section__body {
+    margin-left: 0;
   }
 
   .namespace-section--active-collapsed > .namespace-section__header--mobile:hover:not(:focus-within) {

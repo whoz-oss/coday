@@ -93,6 +93,9 @@ export class ProjectTreeComponent {
   /** Ids of the cases with an unread notification: their title is shown in bold. */
   readonly unreadCaseIds = input<ReadonlySet<string>>(new Set<string>())
 
+  /** Ids of the cases where an agent waits for the user: a yellow marker on their row. */
+  readonly waitingCaseIds = input<ReadonlySet<string>>(new Set<string>())
+
   /** The git workspaces of the cases, by case id. */
   readonly workspaces = input<Record<string, WorkspaceView>>({})
 

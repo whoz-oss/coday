@@ -154,8 +154,8 @@ describe('NamespaceSectionsComponent', () => {
         }),
       ])
 
-      expect(el.querySelector('.namespace-section__count')?.textContent?.trim()).toBe('2')
-      expect(all(el, '.namespace-section__running')).toHaveLength(1)
+      expect(all(el, '.namespace-section__count')[0].textContent?.trim()).toBe('2')
+      expect(all(el, '.namespace-section__marker agentos-case-status-glyph.is-running')).toHaveLength(1)
       expect(all(el, '.namespace-section__body')).toHaveLength(0)
     })
 
@@ -173,13 +173,118 @@ describe('NamespaceSectionsComponent', () => {
       expect(counts[0].textContent?.trim()).toBe('2')
     })
 
-    it('shows a dot while a loaded case runs', () => {
+    it('shows the loader while a loaded case runs', () => {
       const el = render([
         view(ns('a', 'Alpha'), { cases: [caseWith('c-1', { status: CaseStatusEnum.RUNNING })] }),
         view(ns('b', 'Bravo'), { cases: [caseWith('c-2')] }),
       ])
 
-      expect(all(el, '.namespace-section__running')).toHaveLength(1)
+      expect(all(el, '.namespace-section__marker agentos-case-status-glyph.is-running')).toHaveLength(1)
+      expect(all(el, '.namespace-section__unread-dot')).toHaveLength(0)
+    })
+
+    describe('marker after the name', () => {
+      const markers = (el: HTMLElement) => all(el, '.namespace-section__marker')
+      const renderUnread = (sections: NamespaceSectionView[], unread: string[]) => {
+        fixture = TestBed.createComponent(NamespaceSectionsComponent)
+        fixture.componentRef.setInput('sections', sections)
+        fixture.componentRef.setInput('unreadNamespaceIds', new Set(unread))
+        fixture.detectChanges()
+        return fixture.nativeElement as HTMLElement
+      }
+
+      it('shows a breathing dot for a namespace with an unread case, and nothing for the others', () => {
+        const el = renderUnread([view(ns('a', 'Alpha')), view(ns('b', 'Bravo'))], ['b'])
+
+        expect(markers(el)).toHaveLength(1)
+        expect(markers(el)[0].querySelector('.namespace-section__unread-dot')).not.toBeNull()
+        expect(markers(el)[0].querySelector('agentos-case-status-glyph')).toBeNull()
+      })
+
+      it('shows the loader, not the dot, when a case runs and another one is unread', () => {
+        const el = renderUnread(
+          [view(ns('a', 'Alpha'), { cases: [caseWith('c-1', { status: CaseStatusEnum.RUNNING })] })],
+          ['a']
+        )
+
+        expect(markers(el)).toHaveLength(1)
+        expect(markers(el)[0].querySelector('agentos-case-status-glyph.is-running')).not.toBeNull()
+        expect(markers(el)[0].querySelector('.namespace-section__unread-dot')).toBeNull()
+      })
+
+      it('keeps the dot on a folded namespace, whose cases are not loaded', () => {
+        const el = renderUnread([view(ns('a', 'Alpha'), { expanded: false, cases: null })], ['a'])
+
+        expect(markers(el)[0].querySelector('.namespace-section__unread-dot')).not.toBeNull()
+      })
+
+      it('hides the marker from assistive technologies, which read "(unread)" in the name', () => {
+        const el = renderUnread([view(ns('a', 'Alpha'))], ['a'])
+
+        expect(markers(el)[0].getAttribute('aria-hidden')).toBe('true')
+        expect(all(el, '.namespace-section__open')[0].textContent).toContain('(unread)')
+      })
+
+      describe('when an agent waits for the user', () => {
+        const renderWaiting = (sections: NamespaceSectionView[], waiting: string[], unread: string[] = []) => {
+          fixture = TestBed.createComponent(NamespaceSectionsComponent)
+          fixture.componentRef.setInput('sections', sections)
+          fixture.componentRef.setInput('unreadNamespaceIds', new Set(unread))
+          fixture.componentRef.setInput('waitingNamespaceIds', new Set(waiting))
+          fixture.detectChanges()
+          return fixture.nativeElement as HTMLElement
+        }
+
+        it('shows the yellow ring, and only on the namespace that waits', () => {
+          const el = renderWaiting([view(ns('a', 'Alpha')), view(ns('b', 'Bravo'))], ['b'])
+
+          expect(markers(el)).toHaveLength(1)
+          expect(markers(el)[0].querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
+        })
+
+        it('wins over the loader of a case that runs', () => {
+          const el = renderWaiting(
+            [view(ns('a', 'Alpha'), { cases: [caseWith('c-1', { status: CaseStatusEnum.RUNNING })] })],
+            ['a']
+          )
+
+          expect(markers(el)).toHaveLength(1)
+          expect(markers(el)[0].querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
+          expect(markers(el)[0].querySelector('agentos-case-status-glyph.is-running')).toBeNull()
+        })
+
+        it('wins over the dot of an unread answer', () => {
+          const el = renderWaiting([view(ns('a', 'Alpha'))], ['a'], ['a'])
+
+          expect(markers(el)).toHaveLength(1)
+          expect(markers(el)[0].querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
+          expect(markers(el)[0].querySelector('.namespace-section__unread-dot')).toBeNull()
+        })
+
+        it('stays on a folded namespace, whose cases are not loaded', () => {
+          const el = renderWaiting([view(ns('a', 'Alpha'), { expanded: false, cases: null })], ['a'])
+
+          expect(markers(el)[0].querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
+        })
+
+        it('says so to assistive technologies', () => {
+          const el = renderWaiting([view(ns('a', 'Alpha'))], ['a'])
+
+          expect(markers(el)[0].getAttribute('aria-label')).toBe('An agent waits for you')
+        })
+
+        it('does nothing on the mobile header either: it shows the same marker', () => {
+          fixture = TestBed.createComponent(NamespaceSectionsComponent)
+          fixture.componentRef.setInput('mobile', true)
+          fixture.componentRef.setInput('sections', [view(ns('a', 'Alpha'))])
+          fixture.componentRef.setInput('waitingNamespaceIds', new Set(['a']))
+          fixture.detectChanges()
+
+          expect(
+            markers(fixture.nativeElement as HTMLElement)[0].querySelector('agentos-case-status-glyph.is-pending')
+          ).not.toBeNull()
+        })
+      })
     })
 
     it('says Loading while an expanded section has no list yet', () => {
@@ -564,7 +669,7 @@ describe('NamespaceSectionsComponent', () => {
       expect(rows(charlie)).toEqual(['title c-fri'])
       // Thursday is before the window of the whole sidebar: Bravo shows its header and one line.
       expect(rows(bravo)).toEqual([])
-      expect(label(moreButtons(bravo)[0])).toMatch(/^1 older · last activity /)
+      expect(label(moreButtons(bravo)[0])).toMatch(/^1 older case · last activity /)
     })
 
     it('reveals the hidden cases of one section only, and folds them back with Show less', () => {
@@ -576,18 +681,18 @@ describe('NamespaceSectionsComponent', () => {
       const section = (index: number): HTMLElement => bodies(el)[index]
 
       expect(rows(section(0))).toHaveLength(1)
-      expect(label(moreButtons(section(0))[0])).toBe('Show 10 more')
+      expect(label(moreButtons(section(0))[0])).toBe('Show 10 older cases')
 
       moreButtons(section(0))[0].click()
       fixture.detectChanges()
       expect(rows(section(0))).toHaveLength(11)
       expect(rows(section(1))).toHaveLength(1)
-      expect(moreButtons(section(0)).map(label)).toEqual(['Show 2 more', 'Show less'])
+      expect(moreButtons(section(0)).map(label)).toEqual(['Show 2 older cases', 'Show less'])
 
       moreButtons(section(0))[1].click()
       fixture.detectChanges()
       expect(rows(section(0))).toHaveLength(1)
-      expect(moreButtons(section(0)).map(label)).toEqual(['Show 10 more'])
+      expect(moreButtons(section(0)).map(label)).toEqual(['Show 10 older cases'])
     })
 
     it('keeps counting every root case in the header', () => {
@@ -734,15 +839,22 @@ describe('NamespaceSectionsComponent', () => {
     }
     const more = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.namespace-sections__more')
 
-    it('counts the hidden namespaces, and asks to show them on a click', () => {
+    it('counts the hidden namespaces by name, and asks to show them on a click', () => {
       const el = renderWithHidden([ns('x', 'X'), ns('y', 'Y')])
       let toggled = 0
       fixture.componentInstance.showAllToggled.subscribe(() => toggled++)
 
-      expect(more(el)?.textContent).toContain('Show 2 more')
+      expect(more(el)?.textContent?.replace(/\s+/g, ' ')).toContain('Show 2 more namespaces')
       expect(more(el)?.getAttribute('aria-expanded')).toBe('false')
       more(el)!.click()
       expect(toggled).toBe(1)
+    })
+
+    it('says namespace, not namespaces, for a single hidden one', () => {
+      const el = renderWithHidden([ns('x', 'X')])
+
+      expect(more(el)?.textContent?.replace(/\s+/g, ' ')).toContain('Show 1 more namespace')
+      expect(more(el)?.textContent).not.toContain('namespaces')
     })
 
     it('has no Search hint any more', () => {
@@ -848,7 +960,7 @@ describe('NamespaceSectionsComponent', () => {
       const toggle = row(fixture.nativeElement as HTMLElement)
 
       expect(toggle.querySelector('.namespace-section__count')?.textContent?.trim()).toBe('2')
-      expect(toggle.querySelector('.namespace-section__running')).not.toBeNull()
+      expect(toggle.querySelector('.namespace-section__marker agentos-case-status-glyph.is-running')).not.toBeNull()
       expect(toggle.querySelector('.namespace-section__name--unread')).not.toBeNull()
       expect(toggle.textContent).toContain('(unread)')
     })

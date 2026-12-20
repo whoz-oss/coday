@@ -27,6 +27,7 @@ import { CaseStatusEventStatusEnum } from '@whoz-oss/agentos-api-client'
     '[class.is-pending]': 'status() === Status.PENDING',
     '[class.is-error]': 'status() === Status.ERROR',
     '[class.is-killed]': 'status() === Status.KILLED',
+    '[class.is-marker]': "appearance() === 'marker'",
   },
 })
 export class CaseStatusGlyphComponent {
@@ -35,6 +36,13 @@ export class CaseStatusGlyphComponent {
 
   /** Taille du SVG en px (défaut : 16). */
   readonly size = input<number>(16)
+
+  /**
+   * `icon` (défaut) : les glyphes pleins, pour l'en-tête du chat et le rail compact.
+   * `marker` : les repères de la liste desktop des cases (anneau qui tourne, anneau d'attente qui pulse, carré « ! »,
+   * anneau barré), tracés au trait et sans fond, pour tenir dans le slot de 16px avant le titre. Un IDLE n'y a pas de repère.
+   */
+  readonly appearance = input<'icon' | 'marker'>('icon')
 
   protected readonly Status = CaseStatusEventStatusEnum
 }

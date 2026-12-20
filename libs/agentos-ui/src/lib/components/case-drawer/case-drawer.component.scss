@@ -1,6 +1,13 @@
 @use 'libs/design-system/src/styles' as ds;
 
 :host {
+  // Text and dot tones of the list, light skin by default (a stronger contrast: the mixes of the dark skin toward the
+  // background would wash out on a light one). The dark skins put theirs back just below.
+  --sb-label: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-bg));
+  --sb-title: var(--color-text-secondary);
+  --sb-dot: color-mix(in srgb, var(--color-text-secondary) 55%, transparent);
+  --sb-meta: var(--color-text-secondary);
+
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -15,6 +22,33 @@
   }
 }
 
+// Dark skins: the tones validated for them (one rule per attribute, to stay safe with the :host-context shim).
+:host-context([data-theme='dark']) {
+  --sb-label: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 72%, var(--color-bg));
+  --sb-title: color-mix(in srgb, var(--color-text-secondary) 70%, var(--color-text-tertiary, var(--color-neutral-500)));
+  --sb-dot: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 65%, transparent);
+  --sb-meta: var(--color-text-tertiary, var(--color-neutral-500));
+}
+
+:host-context([data-theme$='-dark']) {
+  --sb-label: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 72%, var(--color-bg));
+  --sb-title: color-mix(in srgb, var(--color-text-secondary) 70%, var(--color-text-tertiary, var(--color-neutral-500)));
+  --sb-dot: color-mix(in srgb, var(--color-text-tertiary, var(--color-neutral-500)) 65%, transparent);
+  --sb-meta: var(--color-text-tertiary, var(--color-neutral-500));
+}
+
+// Breathing halo of the unread dot: a ring that grows from the dot and fades, to draw the eye without a sound.
+@keyframes unread-breathe {
+  from {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  to {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
 // ── Expanded list container ─────────────────────────────────────────────
 
 .case-drawer-list {
@@ -22,14 +56,29 @@
   flex-direction: column;
   padding: 4px 0 12px;
 
+  // Sub-group label (Today, Yesterday, Previous 7 days, Older, Favorites): 11px, uppercase, then a rule that runs to the
+  // right edge. The darkest text of the list: darker than the level-2 titles (Projects, Recent) and than the case titles, so
+  // that it tells groups apart without competing with them. The text sits at the far left, like the level-2 titles.
   &__group-label {
-    padding: 12px 22px 4px;
-    font-size: 10px;
-    letter-spacing: 0.12em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 8px 2px 8px;
+    font-size: 11px;
+    line-height: 16px;
+    letter-spacing: 0.09em;
     text-transform: uppercase;
-    color: var(--color-neutral-700);
-    font-family: var(--font-heading);
-    font-weight: 600;
+    white-space: nowrap;
+    color: var(--sb-label);
+    font-family: var(--font-body);
+    font-weight: 500;
+
+    &::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: var(--color-divider);
+    }
   }
 
   &__empty {
@@ -40,22 +89,25 @@
     margin: 0;
   }
 
-  // "Show N more" / "Show less": reveals or folds the cases behind the recency limit.
+  // "Show N older cases" / "Show less": reveals or folds the cases behind the recency limit. 13px, tertiary. The button takes
+  // the whole width of the section, with a little padding around it, and its text is centred. When both "Show N older
+  // cases" and "Show less" are there, they share the line.
   &__more {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    padding: 6px 12px 0;
+    padding: 4px 8px;
   }
 
   &__more-btn {
     @include ds.button-reset;
 
-    padding: 4px 10px;
+    flex: 1 1 auto;
+    padding: 6px 12px;
     background: transparent;
-    color: var(--color-neutral-500);
-    font-size: 12px;
-    text-align: left;
+    color: var(--sb-meta);
+    font-size: 13px;
+    text-align: center;
     cursor: pointer;
 
     &:hover {
@@ -154,6 +206,16 @@
       border: 1px solid var(--color-bg);
     }
   }
+
+  // Hot cases of the rail: a case that runs (or waits to) has a full accent ring, one that has just finished a dashed one.
+  &__badge--live {
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 1px var(--color-accent);
+  }
+
+  &__badge--recent {
+    border: 1px dashed var(--color-accent);
+  }
 }
 
 .case-drawer-compact__tooltip-fixed {
@@ -248,6 +310,54 @@
 
 .case-tree-node {
   width: 100%;
+  // Tree lines of the sub-cases (like a tree view), drawn as fine dots. `--case-tree-line`: x of the line of a parent, which
+  // is the centre of its chevron (8 margin + 1 border + 2 + 5 = 16px, on the first level). `--case-row-center`: y of the
+  // middle of a 32px row (1px margin + 16px). `--case-tree-dot`: the colour of the dots, a muted tertiary text.
+  --case-tree-line: 16px;
+  --case-row-center: 17px;
+  --case-tree-dot: var(--sb-dot);
+
+  // Each sub-case node draws the vertical run of its parent's line beside it, down to its own end, and its row draws the
+  // short horizontal run toward its marker. The last sub-case stops at its tick, so the dots form an elbow there.
+  &__children > & {
+    position: relative;
+
+    &::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: calc(var(--case-tree-line) + var(--case-tree-offset, 0px) + (var(--depth, 1) - 1) * 14px);
+      width: 1px;
+      // One 1px dot every 3px, down the line: finer than the 2px dots every 5px it replaces.
+      background: radial-gradient(circle at 50% 50%, var(--case-tree-dot) 0.5px, transparent 0.75px) 0 0 / 1px 3px
+        repeat-y;
+      pointer-events: none;
+    }
+
+    &:last-child::before {
+      bottom: auto;
+      height: var(--case-row-center);
+    }
+  }
+
+  // The tick: from the parent's line to just before the marker of the sub-case (shorter before a chevron).
+  &__children > & > &__row::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: calc(var(--case-tree-line) - 9px + var(--case-tree-offset, 0px) + (var(--depth, 1) - 1) * 14px);
+    width: 16px;
+    height: 1px;
+    // One 1px dot every 3px, along the line.
+    background: radial-gradient(circle at 50% 50%, var(--case-tree-dot) 0.5px, transparent 0.75px) 0 0 / 3px 1px
+      repeat-x;
+    pointer-events: none;
+  }
+
+  &__children > & > &__row--branch::before {
+    width: 8px;
+  }
 
   &__row {
     position: relative; // positioning context for absolute __actions and the hanging __toggle
@@ -256,18 +366,24 @@
     margin: 1px 8px;
     width: calc(100% - 16px);
     // Geometry of the start of the row (tree only), overridden as a whole by the mobile drawer
-    --case-row-start: 13px; // left padding at depth 0: 8 margin + 1 border + 13 = 22, the group label line
+    --case-marker-width: 20px; // room before the title for the marker: a 16px box and a 4px gap, see __marker
+    --case-row-start: calc(
+      13px + var(--case-marker-width)
+    ); // padding before the marker: 8 margin + 1 border + 13 = 22, the group label line, where the markers start
     --case-row-indent: 14px; // per depth level
     --case-toggle-left: 2px; // x of the hanging chevron in the padding box at depth 0
     // --case-tree-offset (inherited, default 0): set by a host that nests the list under its own label column (project tree, #2165)
-    padding: 8px 9px;
+    // 32px rows (the redesign): the height comes from min-height, not from the padding.
+    min-height: 32px;
+    padding: 0 9px;
     padding-left: calc(var(--case-row-start) + var(--case-tree-offset, 0px) + var(--depth, 0) * var(--case-row-indent));
     gap: 6px;
     color: var(--color-text);
     border: 1px solid transparent;
     background: transparent;
     cursor: pointer;
-    border-radius: var(--radius-md, 0);
+    // Square, in every state (hover, selected, hot): a flat list. The 1px border stays, transparent, so that no title moves.
+    border-radius: 0;
     transition:
       background 100ms,
       border-color 100ms,
@@ -278,19 +394,23 @@
       background: color-mix(in srgb, var(--color-text) 6%, transparent);
     }
 
+    // The selected case: the only filled row. A fill only, no border and no corners; its title is full text, 500.
     &--active {
       background: var(--color-accent-100);
-      border-color: var(--color-accent-200);
-      color: var(--color-accent-900);
 
       &:hover {
         background: var(--color-accent-200);
       }
 
       .case-tree-node__name {
-        color: var(--color-accent-900);
+        color: var(--color-text);
+        font-weight: 500;
       }
     }
+
+    // Hot rows (`--live`, `--recent`) carry no fill: what the agent does is read on the marker before the title and on the
+    // word at the right end (live, 4m), in the accent colour, so that the selected row stays the only filled one. The
+    // classes stay as hooks.
   }
 
   // Toggle button for parent cases with children: hangs in the row padding, out of flow (a leaf has none)
@@ -308,7 +428,7 @@
     color: var(--color-neutral-500);
 
     // Hit area larger than the 10px drawing: 8px over the start padding on the left, up to the start of the
-    // title (x 13 at depth 0, shifting with the indent like the chevron) on the right, 8px above/below.
+    // marker (x 13 at depth 0, shifting with the indent like the chevron) on the right, 8px above/below.
     &::before {
       content: '';
       position: absolute;
@@ -324,10 +444,23 @@
     }
   }
 
-  // Case status at the end of the row, before the actions: holds <agentos-case-status-glyph>, rendered unless IDLE.
-  // Never hidden by the hover swap.
-  &__glyph {
-    flex: none;
+  // Title line: the marker hangs before the name, the name takes the width and ellipsizes.
+  &__title {
+    position: relative; // anchor of the hanging marker
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  // Status of the case (the loader of a running one, the mark of an error...) or the dot of an unread answer, before the
+  // title and on its line. It hangs in the room the row keeps for it (--case-marker-width), out of flow, so that the
+  // titles keep one column whatever the markers: no title moves when a case starts running or gets read. Never hidden
+  // by the hover swap. It is a descendant of the title button: a click on it opens the case.
+  &__marker {
+    position: absolute;
+    left: calc(-1 * var(--case-marker-width));
+    top: 50%;
+    transform: translateY(-50%);
     width: 16px;
     height: 16px;
     display: grid;
@@ -359,19 +492,92 @@
     text-align: left;
   }
 
-  // Case title text
+  // Case title text, 14px. Read: darker than before, still lighter than the section titles (Projects, Recent, Today).
+  // Only an unread title is white and bold. A running title is a read title (the loader says it).
   &__name {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 15px;
+    font-size: 14px;
+    line-height: 20px;
     font-weight: 400;
+    color: var(--sb-title);
 
-    // Something the user has not seen yet: a notification of the case is unread.
+    // Something the user has not seen yet: a notification of the case is unread. Bold, the brightest title, and a dot in
+    // the marker spot (see __unread-dot) once the case is no longer running.
     &--unread {
       font-weight: 700;
+      color: var(--color-text);
     }
+
+    &--running {
+      font-weight: 400;
+    }
+  }
+
+  // The dot that says "an answer is waiting": a filled accent disc, in the marker spot. It takes the place of the loader
+  // when the agent finishes. 10px in the 16px slot, in the accent text colour, with a halo that breathes around it.
+  &__unread-dot {
+    position: relative;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--color-accent-700, var(--color-accent));
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 1.5px solid var(--color-accent-700, var(--color-accent));
+      animation: unread-breathe 1.8s ease-out infinite;
+      pointer-events: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &__unread-dot::after {
+      animation: none;
+      opacity: 0.35;
+      transform: scale(1.7);
+    }
+  }
+
+  // The word at the right end of a desktop row: live, its age (4m, 1d), Waiting, Error, Stopped. 11px, tertiary, in a 52px
+  // column; accent for what is live or has just ran, warning while it waits, error on error. It leaves its place to the
+  // actions while they show.
+  &__meta {
+    flex: none;
+    width: 52px;
+    font-size: 11px;
+    line-height: 16px;
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--sb-meta);
+
+    &--accent {
+      color: var(--color-accent-700, var(--color-accent));
+      font-weight: 500;
+    }
+
+    &--warn {
+      color: var(--status-pending-text, var(--color-warning));
+    }
+
+    &--error {
+      color: var(--color-error, var(--red));
+    }
+  }
+
+  &__row:not(.case-tree-node__row--editing):hover &__meta,
+  &__row:not(.case-tree-node__row--editing):focus-within &__meta,
+  &__row--active:not(.case-tree-node__row--editing) &__meta,
+  &__row--confirming:not(.case-tree-node__row--editing) &__meta,
+  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__meta,
+  &__row--editing &__meta {
+    display: none;
   }
 
   // Case and PR statuses — visible by default, hidden on hover to give room to actions
@@ -442,15 +648,6 @@
     // centred, as when they were out of flow). A custom property rather than a second rule, so the
     // mobile mode (32px buttons) can change it without a specificity fight.
     margin-block: var(--case-actions-bleed, -12px);
-  }
-
-  // Actions in the flow: keep the status apart from the buttons so it does not read as one of them
-  &__row:not(.case-tree-node__row--editing):hover &__glyph,
-  &__row:not(.case-tree-node__row--editing):focus-within &__glyph,
-  &__row--active:not(.case-tree-node__row--editing) &__glyph,
-  &__row--confirming:not(.case-tree-node__row--editing) &__glyph,
-  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__glyph {
-    margin-right: 4px;
   }
 
   // Action buttons (star, stop, delete)
@@ -530,6 +727,13 @@
 :host(.case-drawer--mobile) {
   .case-drawer-list__group-label {
     font-size: 11px;
+    padding-left: 22px;
+  }
+
+  // Mobile rows are 44px high and their chevron sits 8px in: the tree lines follow.
+  .case-tree-node {
+    --case-tree-line: 23px;
+    --case-row-center: 23px;
   }
 
   .case-tree-node__row {
@@ -537,9 +741,11 @@
     padding-block: 0;
     padding-right: 0;
     gap: 8px;
-    // Tree at the start (chevron hanging in the padding, 14px per level), status at the end. The padding-left
-    // follows the same tokens, with the roomier mobile values.
-    --case-row-start: 24px; // also the room the chevron hit area takes on its left at depth 0
+    // Tree at the start (chevron hanging in the padding, 14px per level), then the marker, then the title. The
+    // padding-left follows the same tokens, with the roomier mobile values.
+    --case-row-start: calc(
+      24px + var(--case-marker-width)
+    ); // 24px: also the room the chevron hit area takes on its left at depth 0
     --case-row-indent: 14px;
     --case-toggle-left: 8px;
   }
@@ -554,7 +760,7 @@
     height: 44px;
 
     // Hit area 32 × 44: 8px over the start padding on the left, 12px over the padding on the right up to the
-    // start of the title button (x 24 at depth 0), which it never overlaps.
+    // start of the marker (x 24 at depth 0), which it never overlaps.
     &::before {
       content: '';
       inset: 0 -4px 0 -16px;
@@ -564,6 +770,11 @@
   .case-tree-node__toggle svg {
     width: 12px;
     height: 12px;
+  }
+
+  // Case title text on the mobile drawer keeps its 15px.
+  .case-tree-node__name {
+    font-size: 15px;
   }
 
   .case-tree-node__statuses {

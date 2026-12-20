@@ -69,6 +69,8 @@ function makeUnreadStub() {
   return {
     unreadCaseIds: signal<ReadonlySet<string>>(new Set<string>()),
     unreadNamespaceIds: signal<ReadonlySet<string>>(new Set<string>()),
+    waitingCaseIds: signal<ReadonlySet<string>>(new Set<string>()),
+    waitingNamespaceIds: signal<ReadonlySet<string>>(new Set<string>()),
     start: jest.fn(),
     markCaseRead: jest.fn(),
   }

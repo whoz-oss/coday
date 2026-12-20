@@ -29,6 +29,55 @@
   &.is-killed {
     color: var(--status-killed-color);
   }
+
+  // Repères de la liste desktop des cases (appearance="marker"): couleurs du design de la sidebar, tous tokens existants.
+  // Le svg laisse déborder l'anneau d'attente, qui grandit au-delà de sa boîte en s'estompant.
+  &.is-marker {
+    svg {
+      overflow: visible;
+    }
+
+    &.is-running {
+      color: var(--color-accent-700, var(--color-accent));
+    }
+
+    &.is-error {
+      color: var(--color-error, var(--red));
+    }
+
+    &.is-killed {
+      color: var(--color-text-tertiary, var(--status-killed-color));
+    }
+
+    // L'anneau d'attente: un second anneau, identique, qui grandit en s'estompant.
+    &.is-pending .ring {
+      transform-origin: center;
+      animation: glyph-ring 1.6s ease-out infinite;
+    }
+  }
+}
+
+@keyframes glyph-ring {
+  from {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  to {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :host(.is-marker) .arc {
+    animation: none;
+  }
+
+  :host(.is-marker.is-pending) .ring {
+    animation: none;
+    opacity: 0.35;
+    transform: scale(1.7);
+  }
 }
 
 @keyframes glyph-spin {

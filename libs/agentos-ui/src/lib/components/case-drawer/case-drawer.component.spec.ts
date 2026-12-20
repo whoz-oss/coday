@@ -2,13 +2,17 @@ import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector } fr
 import { fakeAsync, flush, TestBed } from '@angular/core/testing'
 import { Case, CaseRoleEnum } from '@whoz-oss/agentos-api-client'
 import {
+  awaitedStatus,
   CaseDrawerComponent,
   CaseRowAction,
+  caseHeat,
   caseMatchesQuery,
   caseRowActions,
   caseRowLead,
+  caseRowMeta,
   CaseTreeItem,
   compactGlyphStatus,
+  HOT_WINDOW_MS,
   rowGlyphStatus,
   showsActivity,
 } from './case-drawer.component'
@@ -1007,7 +1011,7 @@ describe('CaseDrawerComponent', () => {
       const glyphsOf = (row: HTMLElement) => row.querySelectorAll('agentos-case-status-glyph')
       const selectOf = (row: HTMLElement) => row.querySelector('.case-tree-node__select')!
 
-      it('renders a glyph only on non-idle rows, after the title and before the actions, and no status label', () => {
+      it('renders a glyph only on non-idle rows, before the title and inside its button, and no status label', () => {
         const ref = makeComponentRef(family())
         ref.instance['toggleExpand'](new Event('click'), 'R')
         ref.instance['toggleExpand'](new Event('click'), 'C')
@@ -1022,23 +1026,28 @@ describe('CaseDrawerComponent', () => {
         expect(glyphsOf(rowOf(ref, 'G'))).toHaveLength(1)
         expect(host(ref).querySelector('.case-tree-node__status-label')).toBeNull()
 
-        const children = Array.from(rowOf(ref, 'G').children)
-        const indexOf = (cls: string) => children.findIndex((el) => el.classList.contains(cls))
-        expect(indexOf('case-tree-node__select')).toBeGreaterThanOrEqual(0)
-        expect(indexOf('case-tree-node__glyph')).toBeGreaterThan(indexOf('case-tree-node__select'))
-        expect(indexOf('case-tree-node__actions')).toBeGreaterThan(indexOf('case-tree-node__glyph'))
+        const row = rowOf(ref, 'G')
+        const select = selectOf(row)
+        const marker = select.querySelector('.case-tree-node__glyph')!
+        const name = select.querySelector('.case-tree-node__name')!
+        // In the title button (a click on it opens the case), and before the name.
+        expect(marker).not.toBeNull()
+        expect(marker.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(Array.from(row.children).some((child) => child.classList.contains('case-tree-node__glyph'))).toBe(false)
       })
 
-      it('puts the git badge before the glyph, the glyph before the actions', () => {
+      it('keeps the git badge, then the actions, after the title button, the glyph being before the title', () => {
         const ref = makeComponentRef([mk('Run', 'RUNNING')])
         ref.setInput('workspaces', { Run: { equipped: true } as WorkspaceView })
         render(ref)
 
-        const children = Array.from(rowOf(ref, 'Run').children)
+        const row = rowOf(ref, 'Run')
+        const children = Array.from(row.children)
         const indexOf = (cls: string) => children.findIndex((el) => el.classList.contains(cls))
-        expect(indexOf('case-tree-node__statuses')).toBeGreaterThanOrEqual(0)
-        expect(indexOf('case-tree-node__glyph')).toBeGreaterThan(indexOf('case-tree-node__statuses'))
-        expect(indexOf('case-tree-node__actions')).toBeGreaterThan(indexOf('case-tree-node__glyph'))
+        expect(indexOf('case-tree-node__select')).toBeGreaterThanOrEqual(0)
+        expect(indexOf('case-tree-node__statuses')).toBeGreaterThan(indexOf('case-tree-node__select'))
+        expect(indexOf('case-tree-node__actions')).toBeGreaterThan(indexOf('case-tree-node__statuses'))
+        expect(selectOf(row).querySelector('.case-tree-node__glyph')).not.toBeNull()
       })
 
       it('holds exactly one status glyph in an aria-hidden wrapper', () => {
@@ -1783,7 +1792,7 @@ describe('CaseDrawerComponent', () => {
       ref.instance.showMoreRequested.subscribe(requested)
 
       expect(names(ref)).toEqual(['f'])
-      expect(more(ref).map((b) => b.textContent?.trim())).toEqual(['Show 2 more'])
+      expect(more(ref).map((b) => b.textContent?.trim())).toEqual(['Show 2 older cases'])
       more(ref)[0].click()
       expect(requested).toHaveBeenCalledTimes(1)
     })
@@ -1791,7 +1800,7 @@ describe('CaseDrawerComponent', () => {
     it('caps the size of the next batch at ten', () => {
       const ref = limited([friday('f'), ...Array.from({ length: 14 }, (_, i) => stale(`s${i}`))])
 
-      expect(more(ref)[0].textContent?.trim()).toBe('Show 10 more')
+      expect(more(ref)[0].textContent?.trim()).toBe('Show 10 older cases')
     })
 
     it('renders the revealed batches and offers Show less, which asks to fold', () => {
@@ -1816,7 +1825,7 @@ describe('CaseDrawerComponent', () => {
       expect(host(ref).querySelectorAll('.case-tree-node')).toHaveLength(0)
       expect(host(ref).querySelector('.case-drawer-list__empty')).toBeNull()
       const line = more(ref)[0].textContent?.replace(/\s+/g, ' ').trim() ?? ''
-      expect(line).toMatch(/^2 older · last activity .+/)
+      expect(line).toMatch(/^2 older cases · last activity .+/)
       more(ref)[0].click()
       expect(requested).toHaveBeenCalledTimes(1)
     })
@@ -1846,7 +1855,7 @@ describe('CaseDrawerComponent', () => {
       )
 
       expect(names(ref)).toHaveLength(5)
-      expect(more(ref)[0].textContent?.trim()).toBe('Show 2 more')
+      expect(more(ref)[0].textContent?.trim()).toBe('Show 2 older cases')
     })
 
     it('keeps an old unread case and the open case in view', () => {
@@ -1869,6 +1878,12 @@ describe('CaseDrawerComponent', () => {
       expect(more(ref)).toHaveLength(0)
     })
 
+    it('says case, not cases, for a single older case', () => {
+      const ref = limited([friday('f'), stale('s1')])
+
+      expect(more(ref)[0].textContent?.trim()).toBe('Show 1 older case')
+    })
+
     it('keeps the group labels of the shown rows: Friday reads Previous 7 days on a Monday', () => {
       const ref = limited([friday('f'), stale('s')])
       const labels = Array.from(host(ref).querySelectorAll('.case-drawer-list__group-label')).map((l) =>
@@ -1876,6 +1891,513 @@ describe('CaseDrawerComponent', () => {
       )
 
       expect(labels).toEqual(['Previous 7 days'])
+    })
+  })
+
+  describe('group labels', () => {
+    // Monday 9 June 2025, noon.
+    const NOW = new Date(2025, 5, 9, 12)
+    const mk = (id: string, modified: Date, extra: Partial<Case> = {}): Case =>
+      ({
+        id,
+        namespaceId: 'ns',
+        title: id,
+        status: 'IDLE',
+        modified: modified.toISOString(),
+        ...extra,
+      }) as unknown as Case
+    const monday = (id: string): Case => mk(id, new Date(2025, 5, 9, 9))
+    const sunday = (id: string): Case => mk(id, new Date(2025, 5, 8, 9))
+    const stale = (id: string): Case => mk(id, new Date(2025, 4, 1, 9))
+    const labels = (ref: ComponentRef<CaseDrawerComponent>): string[] =>
+      Array.from(host(ref).querySelectorAll('.case-drawer-list__group-label')).map((l) => l.textContent?.trim() ?? '')
+    const drawn = (cases: Case[]) => {
+      const ref = makeComponentRef(cases)
+      render(ref)
+      return ref
+    }
+
+    beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
+    afterEach(() => jest.useRealTimers())
+
+    it('draws no label for a list that only holds today: a lone "Today" says nothing', () => {
+      expect(labels(drawn([monday('a'), monday('b')]))).toEqual([])
+    })
+
+    it('draws the labels as soon as the list holds several groups', () => {
+      expect(labels(drawn([monday('a'), sunday('b'), stale('c')]))).toEqual(['Today', 'Yesterday', 'Older'])
+    })
+
+    it('keeps the label of a lone older group: it says the list is stale', () => {
+      expect(labels(drawn([stale('c')]))).toEqual(['Older'])
+    })
+
+    it('keeps the Favorites label even when it is the only group', () => {
+      const favorite = mk('fav', new Date(2025, 5, 9, 9), { favorite: true })
+
+      expect(labels(drawn([favorite]))).toEqual(['Favorites'])
+    })
+
+    it('draws no label while a search is active, the list being flat then', () => {
+      const ref = makeComponentRef([monday('a'), sunday('b'), stale('c')])
+      ref.setInput('filterQuery', 'a')
+      render(ref)
+
+      expect(labels(ref)).toEqual([])
+    })
+  })
+
+  describe('hot cases', () => {
+    const NOW = new Date(2025, 5, 9, 12).getTime()
+    const minutesAgo = (minutes: number): number => NOW - minutes * 60_000
+    const node = (overrides: Partial<CaseTreeItem> = {}) => ({
+      status: 'IDLE',
+      hasRunningDescendant: false,
+      lastActivityMs: minutesAgo(60),
+      ...overrides,
+    })
+
+    describe('caseHeat', () => {
+      it.each(['RUNNING', 'PENDING'])('is live while the case is %s', (status) => {
+        expect(caseHeat(node({ status }), NOW)).toBe('live')
+      })
+
+      it('is live while a case below it runs, even when it is idle itself', () => {
+        expect(caseHeat(node({ hasRunningDescendant: true }), NOW)).toBe('live')
+      })
+
+      it('is live over recent: a running case is not merely "just ran"', () => {
+        expect(caseHeat(node({ status: 'RUNNING', lastActivityMs: minutesAgo(1) }), NOW)).toBe('live')
+      })
+
+      it('is recent for an idle case whose last activity is inside the window', () => {
+        expect(caseHeat(node({ lastActivityMs: minutesAgo(2) }), NOW)).toBe('recent')
+      })
+
+      it('is still recent exactly at the end of the window, and cold right after', () => {
+        expect(caseHeat(node({ lastActivityMs: NOW - HOT_WINDOW_MS }), NOW)).toBe('recent')
+        expect(caseHeat(node({ lastActivityMs: NOW - HOT_WINDOW_MS - 1 }), NOW)).toBeNull()
+      })
+
+      it('is cold for an old case, and for a case with no readable date', () => {
+        expect(caseHeat(node(), NOW)).toBeNull()
+        expect(caseHeat(node({ lastActivityMs: undefined }), NOW)).toBeNull()
+      })
+
+      it('honours the window it is given', () => {
+        expect(caseHeat(node({ lastActivityMs: minutesAgo(20) }), NOW, 30 * 60_000)).toBe('recent')
+      })
+    })
+
+    describe('caseRowMeta, the word at the right end of a desktop row', () => {
+      it('says live for a case that runs, in the accent tone, and for a case below it that runs', () => {
+        expect(caseRowMeta(node({ status: 'RUNNING' }), NOW)).toEqual({ text: 'live', tone: 'accent' })
+        expect(caseRowMeta(node({ hasRunningDescendant: true }), NOW)).toEqual({ text: 'live', tone: 'accent' })
+      })
+
+      it('names the states that need the user, whatever the age', () => {
+        expect(caseRowMeta(node({ status: 'ERROR', lastActivityMs: minutesAgo(1) }), NOW)).toEqual({
+          text: 'Error',
+          tone: 'error',
+        })
+        expect(caseRowMeta(node({ status: 'PENDING' }), NOW)).toEqual({ text: 'Waiting', tone: 'warn' })
+        expect(caseRowMeta(node({ status: 'KILLED' }), NOW)).toEqual({ text: 'Stopped', tone: 'plain' })
+      })
+
+      it('gives the age of an idle case, in the accent tone while it has just ran, quiet after', () => {
+        expect(caseRowMeta(node({ lastActivityMs: minutesAgo(4) }), NOW)).toEqual({ text: '4m', tone: 'accent' })
+        expect(caseRowMeta(node({ lastActivityMs: minutesAgo(60) }), NOW)).toEqual({ text: '1h', tone: 'plain' })
+        expect(caseRowMeta(node({ lastActivityMs: NOW - 3 * 86_400_000 }), NOW)).toEqual({ text: '3d', tone: 'plain' })
+      })
+
+      it('says nothing for a case with no readable date', () => {
+        expect(caseRowMeta(node({ lastActivityMs: undefined }), NOW)).toBeNull()
+      })
+    })
+
+    describe('rendering', () => {
+      const mk = (id: string, minutes: number, extra: Partial<Case> = {}): Case =>
+        ({
+          id,
+          namespaceId: 'ns',
+          title: id,
+          status: 'IDLE',
+          modified: new Date(NOW - minutes * 60_000).toISOString(),
+          ...extra,
+        }) as unknown as Case
+
+      beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
+      afterEach(() => jest.useRealTimers())
+
+      const rowOf = (ref: ComponentRef<CaseDrawerComponent>, id: string) => rowByName(ref, id)
+      const drawn = (cases: Case[], inputs: Record<string, unknown> = {}) => {
+        const ref = makeComponentRef(cases)
+        Object.entries(inputs).forEach(([key, value]) => ref.setInput(key, value))
+        render(ref)
+        return ref
+      }
+
+      it('marks a running case live, a just-finished one recent, and the others not at all', () => {
+        const ref = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>), mk('done', 2), mk('old', 120)])
+
+        expect(rowOf(ref, 'run').classList).toContain('case-tree-node__row--live')
+        expect(rowOf(ref, 'done').classList).toContain('case-tree-node__row--recent')
+        expect(rowOf(ref, 'done').classList).not.toContain('case-tree-node__row--live')
+        expect(rowOf(ref, 'old').classList).not.toContain('case-tree-node__row--live')
+        expect(rowOf(ref, 'old').classList).not.toContain('case-tree-node__row--recent')
+      })
+
+      it('shows a running sub-case on its collapsed parent', () => {
+        const ref = drawn([
+          mk('parent', 120),
+          mk('child', 1, { parentCaseId: 'parent', status: 'RUNNING' } as Partial<Case>),
+        ])
+
+        expect(rowOf(ref, 'parent').classList).toContain('case-tree-node__row--live')
+      })
+
+      it('cools a recent row down by itself once the window has passed', () => {
+        const ref = drawn([mk('done', 4)])
+        expect(rowOf(ref, 'done').classList).toContain('case-tree-node__row--recent')
+
+        jest.advanceTimersByTime(HOT_WINDOW_MS)
+        render(ref)
+
+        expect(rowOf(ref, 'done').classList).not.toContain('case-tree-node__row--recent')
+      })
+
+      const metaOf = (ref: ComponentRef<CaseDrawerComponent>, id: string) =>
+        rowOf(ref, id).querySelector<HTMLElement>('.case-tree-node__meta')
+
+      it('writes the word at the right end of each desktop row: live, its age, or the state that needs the user', () => {
+        const ref = drawn([
+          mk('run', 1, { status: 'RUNNING' } as Partial<Case>),
+          mk('done', 4),
+          mk('old', 180),
+          mk('wait', 30, { status: 'PENDING' } as Partial<Case>),
+          mk('bad', 30, { status: 'ERROR' } as Partial<Case>),
+          mk('stop', 30, { status: 'KILLED' } as Partial<Case>),
+        ])
+
+        expect(metaOf(ref, 'run')?.textContent?.trim()).toBe('live')
+        expect(metaOf(ref, 'done')?.textContent?.trim()).toBe('4m')
+        expect(metaOf(ref, 'old')?.textContent?.trim()).toBe('3h')
+        expect(metaOf(ref, 'wait')?.textContent?.trim()).toBe('Waiting')
+        expect(metaOf(ref, 'bad')?.textContent?.trim()).toBe('Error')
+        expect(metaOf(ref, 'stop')?.textContent?.trim()).toBe('Stopped')
+      })
+
+      it('colours the word by its tone: accent when live or just ran, quiet when old', () => {
+        const ref = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>), mk('done', 4), mk('old', 180)])
+
+        expect(metaOf(ref, 'run')!.classList).toContain('case-tree-node__meta--accent')
+        expect(metaOf(ref, 'done')!.classList).toContain('case-tree-node__meta--accent')
+        expect(metaOf(ref, 'old')!.classList).not.toContain('case-tree-node__meta--accent')
+      })
+
+      it('counts the age on without any other event, since the clock ticks', () => {
+        const ref = drawn([mk('done', 4)])
+        expect(metaOf(ref, 'done')?.textContent?.trim()).toBe('4m')
+
+        jest.advanceTimersByTime(3 * 60_000)
+        render(ref)
+
+        expect(metaOf(ref, 'done')?.textContent?.trim()).toBe('7m')
+      })
+
+      it('writes no word on the mobile drawer, which keeps its own rows', () => {
+        const ref = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>), mk('done', 4)], { mobile: true })
+
+        expect(metaOf(ref, 'run')).toBeNull()
+        expect(metaOf(ref, 'done')).toBeNull()
+      })
+
+      it('draws the loader as a marker on desktop, and as the former icon on the mobile drawer', () => {
+        const desktop = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>)])
+        const mobile = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>)], { mobile: true })
+
+        expect(rowOf(desktop, 'run').querySelector('agentos-case-status-glyph')!.classList).toContain('is-marker')
+        expect(rowOf(mobile, 'run').querySelector('agentos-case-status-glyph')!.classList).not.toContain('is-marker')
+      })
+
+      it('does not make the title of a running case bold, even when an earlier answer is unread', () => {
+        const ref = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>)])
+        ref.setInput('unreadCaseIds', new Set(['run']))
+        render(ref)
+
+        const name = rowOf(ref, 'run').querySelector('.case-tree-node__name')!
+        expect(name.classList).toContain('case-tree-node__name--running')
+      })
+
+      it('rings the badge of the compact rail the same way', () => {
+        const ref = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>), mk('done', 2), mk('old', 120)], {
+          compact: true,
+        })
+        const badges = Array.from(host(ref).querySelectorAll<HTMLElement>('.case-drawer-compact__badge'))
+        const badgeOf = (id: string) => badges.find((badge) => badge.getAttribute('aria-label')?.startsWith(id))!
+
+        expect(badgeOf('run').classList).toContain('case-drawer-compact__badge--live')
+        expect(badgeOf('done').classList).toContain('case-drawer-compact__badge--recent')
+        expect(badgeOf('old').classList).not.toContain('case-drawer-compact__badge--live')
+        expect(badgeOf('old').classList).not.toContain('case-drawer-compact__badge--recent')
+      })
+    })
+
+    describe('tree lines of the sub-cases', () => {
+      const mk = (id: string, parentCaseId?: string): Case =>
+        ({ id, namespaceId: 'ns', title: id, status: 'IDLE', parentCaseId }) as unknown as Case
+
+      it('puts the sub-cases of an unfolded parent in one container that carries the lines', () => {
+        const ref = makeComponentRef([mk('P'), mk('A', 'P'), mk('B', 'P')])
+        ref.instance['toggleExpand'](new Event('click'), 'P')
+        render(ref)
+
+        const container = host(ref).querySelector('.case-tree-node__children')
+        expect(container).not.toBeNull()
+        expect(container!.querySelectorAll(':scope > .case-tree-node')).toHaveLength(2)
+      })
+
+      it('draws no container for a folded parent, nor for a case with no sub-case', () => {
+        const ref = makeComponentRef([mk('P'), mk('A', 'P'), mk('L')])
+        render(ref)
+
+        expect(host(ref).querySelector('.case-tree-node__children')).toBeNull()
+      })
+
+      it('marks only a parent row as a branch, so that its tick toward the marker is shorter', () => {
+        const ref = makeComponentRef([mk('P'), mk('A', 'P'), mk('L')])
+        render(ref)
+
+        expect(rowByName(ref, 'P').classList).toContain('case-tree-node__row--branch')
+        expect(rowByName(ref, 'L').classList).not.toContain('case-tree-node__row--branch')
+      })
+
+      it('nests a sub-sub-case in the container of its own parent', () => {
+        const ref = makeComponentRef([mk('P'), mk('A', 'P'), mk('S', 'A')])
+        ref.instance['toggleExpand'](new Event('click'), 'P')
+        ref.instance['toggleExpand'](new Event('click'), 'A')
+        render(ref)
+
+        expect(host(ref).querySelectorAll('.case-tree-node__children')).toHaveLength(2)
+      })
+    })
+
+    describe('an agent that waits for the user', () => {
+      const mkWaiting = (id: string, status = 'IDLE'): Case =>
+        ({
+          id,
+          namespaceId: 'ns',
+          title: id,
+          status,
+          modified: new Date(NOW - 3_600_000).toISOString(),
+        }) as unknown as Case
+      const waitingNode = (overrides: Partial<CaseTreeItem> = {}) => ({
+        status: 'IDLE',
+        waiting: true,
+        hasRunningDescendant: false,
+        children: [],
+        lastActivityMs: NOW - 3_600_000,
+        ...overrides,
+      })
+      const drawnWaiting = (cases: Case[], waiting: string[], unread: string[] = []) => {
+        const ref = makeComponentRef(cases)
+        ref.setInput('waitingCaseIds', new Set(waiting))
+        ref.setInput('unreadCaseIds', new Set(unread))
+        render(ref)
+        return ref
+      }
+
+      beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
+      afterEach(() => jest.useRealTimers())
+
+      describe('awaitedStatus', () => {
+        it('turns an idle case that waits for the user into PENDING', () => {
+          expect(awaitedStatus(waitingNode())).toBe('PENDING')
+        })
+
+        it.each(['RUNNING', 'ERROR', 'KILLED', 'PENDING'])('keeps the own status of a %s case', (status) => {
+          expect(awaitedStatus(waitingNode({ status }))).toBe(status)
+        })
+
+        it('keeps IDLE when nobody waits', () => {
+          expect(awaitedStatus(waitingNode({ waiting: false }))).toBe('IDLE')
+        })
+      })
+
+      it('says Waiting on the right, in the warning tone, for an idle case that waits', () => {
+        expect(caseRowMeta(waitingNode(), NOW)).toEqual({ text: 'Waiting', tone: 'warn' })
+      })
+
+      it('lets an error win over a question that is still open', () => {
+        expect(caseRowMeta(waitingNode({ status: 'ERROR' }), NOW)).toEqual({ text: 'Error', tone: 'error' })
+      })
+
+      it('draws the waiting ring, not the blue dot, on a case that waits and whose answer is also unread', () => {
+        const ref = drawnWaiting([mkWaiting('a')], ['a'], ['a'])
+        const marker = rowByName(ref, 'a').querySelector('.case-tree-node__marker')!
+
+        expect(marker.querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
+        expect(marker.querySelector('.case-tree-node__unread-dot')).toBeNull()
+      })
+
+      it('writes Waiting on the row and tells assistive technologies, as for a held-back case', () => {
+        const ref = drawnWaiting([mkWaiting('a')], ['a'])
+
+        expect(rowByName(ref, 'a').querySelector('.case-tree-node__meta')?.textContent?.trim()).toBe('Waiting')
+        expect(rowByName(ref, 'a').querySelector('.case-tree-node__select')!.textContent).toContain('(pending)')
+      })
+
+      it('draws nothing more for an idle case that nobody waits on', () => {
+        const ref = drawnWaiting([mkWaiting('a')], [])
+
+        expect(rowByName(ref, 'a').querySelector('.case-tree-node__marker')).toBeNull()
+      })
+
+      it('puts the waiting ring on a collapsed parent for a sub-case that waits', () => {
+        const ref = drawnWaiting([mkWaiting('P'), { ...mkWaiting('K'), parentCaseId: 'P' } as unknown as Case], ['K'])
+        // A parent shows the status of its own case: the sub-case that waits shows on its own row once unfolded.
+        ref.instance['toggleExpand'](new Event('click'), 'P')
+        render(ref)
+
+        expect(rowByName(ref, 'K').querySelector('agentos-case-status-glyph.is-pending')).not.toBeNull()
+      })
+    })
+
+    describe('unread dot', () => {
+      const mk = (id: string): Case =>
+        ({
+          id,
+          namespaceId: 'ns',
+          title: id,
+          status: 'IDLE',
+          modified: new Date(NOW - 3_600_000).toISOString(),
+        }) as unknown as Case
+      const dots = (ref: ComponentRef<CaseDrawerComponent>) =>
+        Array.from(host(ref).querySelectorAll('.case-tree-node__unread-dot'))
+
+      beforeEach(() => jest.useFakeTimers().setSystemTime(NOW))
+      afterEach(() => jest.useRealTimers())
+
+      it('puts a dot before the title of an unread case only', () => {
+        const ref = makeComponentRef([mk('a'), mk('b')])
+        ref.setInput('unreadCaseIds', new Set(['a']))
+        render(ref)
+
+        expect(dots(ref)).toHaveLength(1)
+        expect(rowByName(ref, 'a').querySelector('.case-tree-node__unread-dot')).not.toBeNull()
+        expect(rowByName(ref, 'b').querySelector('.case-tree-node__unread-dot')).toBeNull()
+      })
+
+      it('leaves the title text untouched, so the row is still found by its name', () => {
+        const ref = makeComponentRef([mk('a')])
+        ref.setInput('unreadCaseIds', new Set(['a']))
+        render(ref)
+
+        expect(rowByName(ref, 'a')).toBeDefined()
+      })
+    })
+  })
+
+  describe('marker before the title: the loader of a running case, the dot of an unread answer', () => {
+    const mk = (id: string, status = 'IDLE', extra: Partial<Case> = {}): Case =>
+      ({ id, namespaceId: 'ns', title: id, status, ...extra }) as unknown as Case
+    const markerOf = (ref: ComponentRef<CaseDrawerComponent>, id: string) =>
+      rowByName(ref, id).querySelector<HTMLElement>('.case-tree-node__marker')
+    const drawn = (cases: Case[], unread: string[] = []) => {
+      const ref = makeComponentRef(cases)
+      ref.setInput('unreadCaseIds', new Set(unread))
+      render(ref)
+      return ref
+    }
+
+    it('has no marker on a case that is idle and read', () => {
+      expect(markerOf(drawn([mk('a')]), 'a')).toBeNull()
+    })
+
+    it('shows the loader, and no dot, on a running case', () => {
+      const marker = markerOf(drawn([mk('a', 'RUNNING')]), 'a')!
+
+      expect(marker.querySelector('agentos-case-status-glyph.is-running')).not.toBeNull()
+      expect(marker.querySelector('.case-tree-node__unread-dot')).toBeNull()
+    })
+
+    it('shows a dot, and no loader, on an idle case whose answer is unread', () => {
+      const marker = markerOf(drawn([mk('a')], ['a']), 'a')!
+
+      expect(marker.querySelector('.case-tree-node__unread-dot')).not.toBeNull()
+      expect(marker.querySelector('agentos-case-status-glyph')).toBeNull()
+    })
+
+    it('keeps the loader while the agent works, even when an earlier answer is still unread', () => {
+      const marker = markerOf(drawn([mk('a', 'RUNNING')], ['a']), 'a')!
+
+      expect(marker.querySelector('agentos-case-status-glyph.is-running')).not.toBeNull()
+      expect(marker.querySelector('.case-tree-node__unread-dot')).toBeNull()
+    })
+
+    it('swaps the loader for the dot, in the same spot, when the agent finishes with an unread answer', () => {
+      const ref = drawn([mk('a', 'RUNNING')], ['a'])
+      const before = markerOf(ref, 'a')!
+      expect(before.querySelector('agentos-case-status-glyph.is-running')).not.toBeNull()
+
+      ref.setInput('cases', [mk('a', 'IDLE')])
+      render(ref)
+
+      const after = markerOf(ref, 'a')!
+      expect(after.querySelector('agentos-case-status-glyph')).toBeNull()
+      expect(after.querySelector('.case-tree-node__unread-dot')).not.toBeNull()
+      // The same slot: one marker, before the name, in the title button.
+      expect(rowByName(ref, 'a').querySelectorAll('.case-tree-node__marker')).toHaveLength(1)
+    })
+
+    it('leaves nothing once the answer is read and the agent is idle', () => {
+      const ref = drawn([mk('a')], ['a'])
+      ref.setInput('unreadCaseIds', new Set<string>())
+      render(ref)
+
+      expect(markerOf(ref, 'a')).toBeNull()
+    })
+
+    it.each(['ERROR', 'KILLED', 'PENDING'])('keeps the status of a %s case over the dot: it matters more', (status) => {
+      const marker = markerOf(drawn([mk('a', status)], ['a']), 'a')!
+
+      expect(marker.querySelector('agentos-case-status-glyph')).not.toBeNull()
+      expect(marker.querySelector('.case-tree-node__unread-dot')).toBeNull()
+    })
+
+    it('sits in the title button, before the name, so that a click on it opens the case', () => {
+      const ref = drawn([mk('a', 'RUNNING')])
+      const opened: string[] = []
+      ref.instance.caseSelected.subscribe((id) => opened.push(id))
+      const select = rowByName(ref, 'a').querySelector('.case-tree-node__select')!
+      const marker = select.querySelector<HTMLElement>('.case-tree-node__marker')!
+      const name = select.querySelector('.case-tree-node__name')!
+
+      expect(marker.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      marker.click()
+
+      expect(opened).toEqual(['a'])
+    })
+
+    it('is hidden from assistive technologies, which read the status and "(unread)" in text', () => {
+      const running = drawn([mk('a', 'RUNNING')])
+      expect(markerOf(running, 'a')!.getAttribute('aria-hidden')).toBe('true')
+      expect(rowByName(running, 'a').querySelector('.case-tree-node__select')!.textContent).toContain('(running)')
+
+      const unread = drawn([mk('b')], ['b'])
+      expect(markerOf(unread, 'b')!.getAttribute('aria-hidden')).toBe('true')
+      expect(rowByName(unread, 'b').querySelector('.case-tree-node__select')!.textContent).toContain('(unread)')
+    })
+
+    it('puts the dot on a collapsed parent for an unread sub-case, and moves it to the sub-case once expanded', () => {
+      const ref = drawn([mk('P'), mk('K', 'IDLE', { parentCaseId: 'P' } as Partial<Case>)], ['K'])
+      expect(markerOf(ref, 'P')!.querySelector('.case-tree-node__unread-dot')).not.toBeNull()
+
+      ref.instance['toggleExpand'](new Event('click'), 'P')
+      render(ref)
+
+      expect(markerOf(ref, 'P')).toBeNull()
+      expect(markerOf(ref, 'K')!.querySelector('.case-tree-node__unread-dot')).not.toBeNull()
     })
   })
 })
