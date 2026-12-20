@@ -22,38 +22,28 @@
   flex-direction: column;
   padding: 4px 0 12px;
 
-  // Sub-group label (Favorites, Today, Yesterday...): the quietest text of the list, under the level-2 titles of the
-  // section (Projects, Recent, 11px). It tells groups apart and must not compete with the case titles. It was
-  // --color-neutral-700, which is nearly as bright as the text in the dark skins.
-  // A rule runs from the left edge to the right edge of the row column, broken by the text: a short stub before it, the
-  // rest of the width after it. The text stays on the column of the markers (8 + 6 + 8 = 22px).
+  // Sub-group label (Today, Yesterday, Previous 7 days, Older, Favorites): 11px, tertiary, uppercase, then a rule that runs
+  // to the right edge (the sidebar redesign). It tells groups apart and must not compete with the case titles. The text sits
+  // on the column of the row markers (8 + 1 + 13 = 22px).
   &__group-label {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 12px 8px 4px;
-    font-size: 10px;
-    letter-spacing: 0.12em;
+    padding: 10px 8px 2px 22px;
+    font-size: 11px;
+    line-height: 16px;
+    letter-spacing: 0.09em;
     text-transform: uppercase;
     white-space: nowrap;
     color: var(--color-text-tertiary, var(--color-neutral-500));
-    font-family: var(--font-heading);
-    font-weight: 600;
+    font-family: var(--font-body);
+    font-weight: 500;
 
-    &::before,
     &::after {
       content: '';
+      flex: 1;
       height: 1px;
       background: var(--color-divider);
-    }
-
-    &::before {
-      flex: none;
-      width: 6px;
-    }
-
-    &::after {
-      flex: 1;
     }
   }
 
@@ -65,21 +55,22 @@
     margin: 0;
   }
 
-  // "Show N more" / "Show less": reveals or folds the cases behind the recency limit.
+  // "Show N older cases" / "Show less": reveals or folds the cases behind the recency limit. 13px, tertiary, text on the
+  // column of the case titles (8 + 1 + 33 = 42px).
   &__more {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    padding: 6px 12px 0;
+    padding: 4px 8px 0;
   }
 
   &__more-btn {
     @include ds.button-reset;
 
-    padding: 4px 10px;
+    padding: 4px 9px 4px 34px;
     background: transparent;
-    color: var(--color-neutral-500);
-    font-size: 12px;
+    color: var(--color-text-tertiary, var(--color-neutral-500));
+    font-size: 13px;
     text-align: left;
     cursor: pointer;
 
@@ -298,7 +289,9 @@
     --case-row-indent: 14px; // per depth level
     --case-toggle-left: 2px; // x of the hanging chevron in the padding box at depth 0
     // --case-tree-offset (inherited, default 0): set by a host that nests the list under its own label column (project tree, #2165)
-    padding: 8px 9px;
+    // 32px rows (the redesign): the height comes from min-height, not from the padding.
+    min-height: 32px;
+    padding: 0 9px;
     padding-left: calc(var(--case-row-start) + var(--case-tree-offset, 0px) + var(--depth, 0) * var(--case-row-indent));
     gap: 6px;
     color: var(--color-text);
@@ -317,38 +310,23 @@
       background: color-mix(in srgb, var(--color-text) 6%, transparent);
     }
 
-    // The selected case: a fill only, no border and no corners.
+    // The selected case: the only filled row. A fill only, no border and no corners; its title is full text, 500.
     &--active {
       background: var(--color-accent-100);
-      color: var(--color-accent-900);
 
       &:hover {
         background: var(--color-accent-200);
       }
 
       .case-tree-node__name {
-        color: var(--color-accent-900);
+        color: var(--color-text);
+        font-weight: 500;
       }
     }
 
-    // Hot rows: a tint, nothing on the edge. `live`: the case runs (or waits to), or a case below it does. `recent`: it has
-    // just finished, a lighter tint, which goes out by itself after the window. What the agent is doing is read on the
-    // marker before the title (the loader, or the dot of an unread answer). The selected row keeps its own fill.
-    &--live:not(.case-tree-node__row--active) {
-      background: color-mix(in srgb, var(--color-accent) 8%, transparent);
-
-      &:hover {
-        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-      }
-    }
-
-    &--recent:not(.case-tree-node__row--active) {
-      background: color-mix(in srgb, var(--color-accent) 4%, transparent);
-
-      &:hover {
-        background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-      }
-    }
+    // Hot rows (`--live`, `--recent`) carry no fill: what the agent does is read on the marker before the title and on the
+    // word at the right end (live, 4m), in the accent colour, so that the selected row stays the only filled one. The
+    // classes stay as hooks.
   }
 
   // Toggle button for parent cases with children: hangs in the row padding, out of flow (a leaf has none)
@@ -430,16 +408,17 @@
     text-align: left;
   }
 
-  // Case title text. Read: between the text and the secondary text, so that it stays brighter than the section titles
-  // (Projects, Recent, Today...). Unread: the full text colour, and bold, so that it stands out of the others.
+  // Case title text, 14px. Read: secondary. Unread: the full text colour, bold. Running: near the text colour, regular
+  // (the loader says it, and a running title is not bold even when an earlier answer is unread).
   &__name {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 15px;
+    font-size: 14px;
+    line-height: 20px;
     font-weight: 400;
-    color: color-mix(in srgb, var(--color-text) 55%, var(--color-text-secondary));
+    color: var(--color-text-secondary);
 
     // Something the user has not seen yet: a notification of the case is unread. Bold, the brightest title, and a dot in
     // the marker spot (see __unread-dot) once the case is no longer running.
@@ -447,15 +426,56 @@
       font-weight: 700;
       color: var(--color-text);
     }
+
+    &--running {
+      font-weight: 400;
+      color: color-mix(in srgb, var(--color-text) 85%, var(--color-text-secondary));
+    }
   }
 
   // The dot that says "an answer is waiting": a filled accent disc, in the marker spot. It takes the place of the loader
-  // when the agent finishes. The only filled disc of a row, so it is not mistaken for the hot bar (a bar on the edge).
+  // when the agent finishes. 10px in the 16px slot, in the accent text colour.
   &__unread-dot {
-    width: 8px;
-    height: 8px;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
-    background: var(--color-accent);
+    background: var(--color-accent-700, var(--color-accent));
+  }
+
+  // The word at the right end of a desktop row: live, its age (4m, 1d), Waiting, Error, Stopped. 11px, tertiary, in a 52px
+  // column; accent for what is live or has just ran, warning while it waits, error on error. It leaves its place to the
+  // actions while they show.
+  &__meta {
+    flex: none;
+    width: 52px;
+    font-size: 11px;
+    line-height: 16px;
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-tertiary, var(--color-neutral-500));
+
+    &--accent {
+      color: var(--color-accent-700, var(--color-accent));
+      font-weight: 500;
+    }
+
+    &--warn {
+      color: var(--status-pending-text, var(--color-warning));
+    }
+
+    &--error {
+      color: var(--color-error, var(--red));
+    }
+  }
+
+  &__row:not(.case-tree-node__row--editing):hover &__meta,
+  &__row:not(.case-tree-node__row--editing):focus-within &__meta,
+  &__row--active:not(.case-tree-node__row--editing) &__meta,
+  &__row--confirming:not(.case-tree-node__row--editing) &__meta,
+  &__row:not(.case-tree-node__row--editing):has(.case-tree-node__menu [aria-expanded='true']) &__meta,
+  &__row--editing &__meta {
+    display: none;
   }
 
   // Case and PR statuses — visible by default, hidden on hover to give room to actions
@@ -641,6 +661,11 @@
   .case-tree-node__toggle svg {
     width: 12px;
     height: 12px;
+  }
+
+  // Case title text on the mobile drawer keeps its 15px.
+  .case-tree-node__name {
+    font-size: 15px;
   }
 
   .case-tree-node__statuses {

@@ -291,16 +291,23 @@
             -->
             @if (lead.glyph) {
               <span class="case-tree-node__marker case-tree-node__glyph" aria-hidden="true">
-                <agentos-case-status-glyph [status]="lead.status" [size]="16" />
+                <agentos-case-status-glyph
+                  [status]="lead.status"
+                  [size]="16"
+                  [appearance]="mobile() ? 'icon' : 'marker'"
+                />
               </span>
             } @else if (isUnread(node)) {
               <span class="case-tree-node__marker" aria-hidden="true">
                 <span class="case-tree-node__unread-dot"></span>
               </span>
             }
-            <span class="case-tree-node__name" [class.case-tree-node__name--unread]="isUnread(node)">{{
-              node.name
-            }}</span>
+            <span
+              class="case-tree-node__name"
+              [class.case-tree-node__name--unread]="isUnread(node)"
+              [class.case-tree-node__name--running]="lead.status === Status.RUNNING"
+              >{{ node.name }}</span
+            >
           </span>
           @if (lead.glyph) {
             <span class="sr-only">({{ lead.status.toLowerCase() }})</span>
@@ -319,6 +326,22 @@
         <span class="case-tree-node__statuses">
           <agentos-case-git-badge [view]="view" />
         </span>
+      }
+
+      <!--
+        One word at the right end of a desktop row: live, its age, or the state that needs the user. It takes the place of
+        the actions at rest and gives it back on hover, like the git badge. Not on the mobile drawer.
+      -->
+      @if (!mobile()) {
+        @if (rowMeta(node); as meta) {
+          <span
+            class="case-tree-node__meta"
+            [class.case-tree-node__meta--accent]="meta.tone === 'accent'"
+            [class.case-tree-node__meta--warn]="meta.tone === 'warn'"
+            [class.case-tree-node__meta--error]="meta.tone === 'error'"
+            >{{ meta.text }}</span
+          >
+        }
       }
 
       <!-- Inline actions: star, stop when running, delete and a kebab with the others; or a confirmation -->

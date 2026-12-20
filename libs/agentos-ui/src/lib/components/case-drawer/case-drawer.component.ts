@@ -23,6 +23,7 @@ import { CaseItemComponent, CaseListItem } from '../case-item/case-item.componen
 import { caseReference, parseCaseReference } from '../../services/case-reference.utils'
 import { COPY_FEEDBACK_MS, copyText } from '../../services/clipboard.utils'
 import { relativeTime } from '../../utils/relative-time'
+import { shortAge } from '../../utils/short-age'
 import { CaseVisibility, REVEAL_BATCH, visibleCases } from './case-visibility'
 
 /**
@@ -389,6 +390,13 @@ export class CaseDrawerComponent {
     return caseHeat(node, this.nowMs())
   }
 
+  /** The word at the right end of a desktop row: see [caseRowMeta]. Reads the clock signal too. */
+  protected rowMeta(
+    node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'lastActivityMs'>
+  ): CaseRowMeta | null {
+    return caseRowMeta(node, this.nowMs())
+  }
+
   /** Whether a row's title is bold: the case is unread, or a case below it is while the branch is collapsed. */
   protected isUnread(node: Pick<CaseTreeItem, 'id' | 'unread' | 'hasUnreadDescendant'>): boolean {
     return !!node.unread || (!!node.hasUnreadDescendant && !this.isExpanded(node.id))
@@ -682,6 +690,34 @@ export function caseHeat(
     return 'live'
   }
   return node.lastActivityMs !== undefined && nowMs - node.lastActivityMs <= windowMs ? 'recent' : null
+}
+
+/** The word at the right end of a desktop row, and how it is coloured. */
+export interface CaseRowMeta {
+  text: string
+  /** `accent`: the case is live or has just ran. `warn`: it waits for the user. `error`. `plain`: everything else. */
+  tone: 'accent' | 'warn' | 'error' | 'plain'
+}
+
+/**
+ * What a row says on its right, in one short word. A status that needs the user wins (`Error`, `Stopped`, `Waiting`),
+ * then `live` for a case that runs or has a case below it that runs, then its age (`4m`, `1d`), in the accent colour
+ * while it is inside [windowMs] (it has just ran) and quiet after. Null when the case has no readable date.
+ */
+export function caseRowMeta(
+  node: Pick<CaseTreeItem, 'status' | 'hasRunningDescendant' | 'lastActivityMs'>,
+  nowMs: number,
+  windowMs: number = HOT_WINDOW_MS
+): CaseRowMeta | null {
+  if (node.status === CaseStatusEventStatusEnum.ERROR) return { text: 'Error', tone: 'error' }
+  if (node.status === CaseStatusEventStatusEnum.KILLED) return { text: 'Stopped', tone: 'plain' }
+  if (node.status === CaseStatusEventStatusEnum.PENDING) return { text: 'Waiting', tone: 'warn' }
+  if (node.status === CaseStatusEventStatusEnum.RUNNING || node.hasRunningDescendant) {
+    return { text: 'live', tone: 'accent' }
+  }
+  if (node.lastActivityMs === undefined) return null
+  const elapsed = nowMs - node.lastActivityMs
+  return { text: shortAge(elapsed), tone: elapsed <= windowMs ? 'accent' : 'plain' }
 }
 
 export type CaseRowAction = 'subCase' | 'star' | 'rename' | 'move' | 'copyId' | 'stop' | 'delete'

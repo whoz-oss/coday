@@ -5,8 +5,8 @@
   flex: 1 1 auto;
   min-height: 0;
 
-  // Height of a section header: also the floor of a section row (see .namespace-sections).
-  --namespace-section-header-height: 32px;
+  // Height of a section header: also the floor of a section row (see .namespace-sections). 52px on desktop (the redesign).
+  --namespace-section-header-height: 52px;
 }
 
 // One grid row per section (and per divider and message). As in the exchange drawer, the free height is shared equally,
@@ -90,22 +90,10 @@
   flex-direction: column;
   min-height: var(--namespace-section-header-height);
   overflow: hidden;
-  border-left: 2px solid transparent;
-  // The header is a landmark: a filled band (surface-secondary is lighter than the page in every dark skin), tinted a
-  // little more under the pointer. Tokens only, so the three dark skins and the light ones follow.
+  // The header is a landmark: a filled band, tinted a little more under the pointer. Tokens only, so the three dark skins
+  // and the light ones follow. No rail on the left: the redesign tells a namespace from its cases by this band alone.
   --namespace-header-bg: var(--color-surface-secondary);
   --namespace-header-bg-hover: color-mix(in srgb, var(--color-text) 7%, var(--color-surface-secondary));
-
-  // An open section carries a continuous rail from its header down to its last case, so that a case is read as part of
-  // the namespace above it, whatever the number of groups (Today, Yesterday...) and "Show N older cases" lines between.
-  &--expanded {
-    border-left-color: var(--color-divider);
-  }
-
-  // The namespace the user is working in: the rail takes the accent (after --expanded, which it overrides).
-  &--active {
-    border-left-color: var(--color-accent);
-  }
 
   &__header {
     position: relative;
@@ -197,8 +185,8 @@
   }
 
   &__mark {
-    width: 20px;
-    height: 20px;
+    width: 32px;
+    height: 32px;
     flex: none;
     display: grid;
     place-items: center;
@@ -206,8 +194,14 @@
     background: var(--color-accent-900);
     color: var(--color-accent-100);
     font-family: var(--font-heading);
-    font-weight: 600;
-    font-size: 11px;
+    font-weight: 700;
+    font-size: 13px;
+  }
+
+  // The namespace the user is working in: its chip and its name take the accent.
+  &--active &__mark {
+    background: var(--color-accent-700, var(--color-accent));
+    color: var(--color-bg);
   }
 
   &__name {
@@ -217,18 +211,19 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-family: var(--font-heading);
-    font-weight: 700;
-    // As big as the case titles below it (15px), and bolder: the name must out-weigh what it contains.
+    font-weight: 500;
+    // 15px, the largest text of the menu: the name must out-weigh the case titles (14px) it contains.
     font-size: 15px;
+    line-height: 20px;
   }
 
   &--active &__name {
-    color: var(--color-accent);
+    color: var(--color-accent-700, var(--color-accent));
   }
 
   // A case of the namespace has something the user has not seen.
   &__name--unread {
-    font-weight: 800;
+    font-weight: 700;
   }
 
   &__running {
@@ -241,8 +236,9 @@
 
   &__count {
     flex: none;
-    font-size: 12px;
-    color: var(--color-neutral-500);
+    font-size: 13px;
+    color: var(--color-text-tertiary, var(--color-neutral-500));
+    font-variant-numeric: tabular-nums;
   }
 
   // Star and settings: shown on hover and keyboard focus, in place of the count.
@@ -352,19 +348,21 @@
   }
 
   // "Recent": the title of the namespace-level cases, styled as the "Projects" title of the tree above it so that the two
-  // sit at the same level: level-2 titles, on the column of the case markers (22px: the 8px margin, 1px border and 13px
-  // padding of a case row), where the loader or the unread dot of a case hangs, the titles starting 20px after.
+  // sit at the same level: level-2 titles (11px, 600, uppercase), on the column of the case markers (22px: the 8px margin,
+  // 1px border and 13px padding of a case row), where the loader or the unread dot of a case hangs.
   &__recent-header {
     flex: none;
     display: flex;
     align-items: center;
-    padding: 2px 12px 2px 22px;
+    min-height: 28px;
+    padding: 0 12px 0 22px;
   }
 
   &__recent-title {
     font-size: 11px;
+    line-height: 16px;
     font-weight: 600;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.09em;
     text-transform: uppercase;
     color: var(--color-text-secondary, #6e6e73);
   }
@@ -383,6 +381,21 @@
 
 :host(.namespace-sections--mobile) {
   --namespace-section-header-height: 44px;
+
+  // The mobile drawer is not part of this redesign: its chip, name and count keep their former sizes.
+  .namespace-section__mark {
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+  }
+
+  .namespace-section__name {
+    font-weight: 700;
+  }
+
+  .namespace-section__count {
+    font-size: 12px;
+  }
 
   .namespace-section__header--mobile {
     padding: 0 2px 0 2px;

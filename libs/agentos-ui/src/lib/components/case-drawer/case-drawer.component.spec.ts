@@ -8,6 +8,7 @@ import {
   caseMatchesQuery,
   caseRowActions,
   caseRowLead,
+  caseRowMeta,
   CaseTreeItem,
   compactGlyphStatus,
   HOT_WINDOW_MS,
@@ -1987,6 +1988,32 @@ describe('CaseDrawerComponent', () => {
       })
     })
 
+    describe('caseRowMeta, the word at the right end of a desktop row', () => {
+      it('says live for a case that runs, in the accent tone, and for a case below it that runs', () => {
+        expect(caseRowMeta(node({ status: 'RUNNING' }), NOW)).toEqual({ text: 'live', tone: 'accent' })
+        expect(caseRowMeta(node({ hasRunningDescendant: true }), NOW)).toEqual({ text: 'live', tone: 'accent' })
+      })
+
+      it('names the states that need the user, whatever the age', () => {
+        expect(caseRowMeta(node({ status: 'ERROR', lastActivityMs: minutesAgo(1) }), NOW)).toEqual({
+          text: 'Error',
+          tone: 'error',
+        })
+        expect(caseRowMeta(node({ status: 'PENDING' }), NOW)).toEqual({ text: 'Waiting', tone: 'warn' })
+        expect(caseRowMeta(node({ status: 'KILLED' }), NOW)).toEqual({ text: 'Stopped', tone: 'plain' })
+      })
+
+      it('gives the age of an idle case, in the accent tone while it has just ran, quiet after', () => {
+        expect(caseRowMeta(node({ lastActivityMs: minutesAgo(4) }), NOW)).toEqual({ text: '4m', tone: 'accent' })
+        expect(caseRowMeta(node({ lastActivityMs: minutesAgo(60) }), NOW)).toEqual({ text: '1h', tone: 'plain' })
+        expect(caseRowMeta(node({ lastActivityMs: NOW - 3 * 86_400_000 }), NOW)).toEqual({ text: '3d', tone: 'plain' })
+      })
+
+      it('says nothing for a case with no readable date', () => {
+        expect(caseRowMeta(node({ lastActivityMs: undefined }), NOW)).toBeNull()
+      })
+    })
+
     describe('rendering', () => {
       const mk = (id: string, minutes: number, extra: Partial<Case> = {}): Case =>
         ({
@@ -2036,6 +2063,69 @@ describe('CaseDrawerComponent', () => {
         render(ref)
 
         expect(rowOf(ref, 'done').classList).not.toContain('case-tree-node__row--recent')
+      })
+
+      const metaOf = (ref: ComponentRef<CaseDrawerComponent>, id: string) =>
+        rowOf(ref, id).querySelector<HTMLElement>('.case-tree-node__meta')
+
+      it('writes the word at the right end of each desktop row: live, its age, or the state that needs the user', () => {
+        const ref = drawn([
+          mk('run', 1, { status: 'RUNNING' } as Partial<Case>),
+          mk('done', 4),
+          mk('old', 180),
+          mk('wait', 30, { status: 'PENDING' } as Partial<Case>),
+          mk('bad', 30, { status: 'ERROR' } as Partial<Case>),
+          mk('stop', 30, { status: 'KILLED' } as Partial<Case>),
+        ])
+
+        expect(metaOf(ref, 'run')?.textContent?.trim()).toBe('live')
+        expect(metaOf(ref, 'done')?.textContent?.trim()).toBe('4m')
+        expect(metaOf(ref, 'old')?.textContent?.trim()).toBe('3h')
+        expect(metaOf(ref, 'wait')?.textContent?.trim()).toBe('Waiting')
+        expect(metaOf(ref, 'bad')?.textContent?.trim()).toBe('Error')
+        expect(metaOf(ref, 'stop')?.textContent?.trim()).toBe('Stopped')
+      })
+
+      it('colours the word by its tone: accent when live or just ran, quiet when old', () => {
+        const ref = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>), mk('done', 4), mk('old', 180)])
+
+        expect(metaOf(ref, 'run')!.classList).toContain('case-tree-node__meta--accent')
+        expect(metaOf(ref, 'done')!.classList).toContain('case-tree-node__meta--accent')
+        expect(metaOf(ref, 'old')!.classList).not.toContain('case-tree-node__meta--accent')
+      })
+
+      it('counts the age on without any other event, since the clock ticks', () => {
+        const ref = drawn([mk('done', 4)])
+        expect(metaOf(ref, 'done')?.textContent?.trim()).toBe('4m')
+
+        jest.advanceTimersByTime(3 * 60_000)
+        render(ref)
+
+        expect(metaOf(ref, 'done')?.textContent?.trim()).toBe('7m')
+      })
+
+      it('writes no word on the mobile drawer, which keeps its own rows', () => {
+        const ref = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>), mk('done', 4)], { mobile: true })
+
+        expect(metaOf(ref, 'run')).toBeNull()
+        expect(metaOf(ref, 'done')).toBeNull()
+      })
+
+      it('draws the loader as a marker on desktop, and as the former icon on the mobile drawer', () => {
+        const desktop = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>)])
+        const mobile = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>)], { mobile: true })
+
+        expect(rowOf(desktop, 'run').querySelector('agentos-case-status-glyph')!.classList).toContain('is-marker')
+        expect(rowOf(mobile, 'run').querySelector('agentos-case-status-glyph')!.classList).not.toContain('is-marker')
+      })
+
+      it('does not make the title of a running case bold, even when an earlier answer is unread', () => {
+        const ref = drawn([mk('run', 1, { status: 'RUNNING' } as Partial<Case>)])
+        ref.setInput('unreadCaseIds', new Set(['run']))
+        render(ref)
+
+        const name = rowOf(ref, 'run').querySelector('.case-tree-node__name')!
+        expect(name.classList).toContain('case-tree-node__name--running')
       })
 
       it('rings the badge of the compact rail the same way', () => {
