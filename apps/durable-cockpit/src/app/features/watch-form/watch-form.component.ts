@@ -25,6 +25,7 @@ import {
   alertOnlyNote,
   feedbackRoutingNote,
   modeLabel,
+  sourceField,
   supervisorHint,
   watchFields,
 } from '../../core/watch-fields'
@@ -136,13 +137,13 @@ const AGENTS_DEBOUNCE_MS = 300
         }
         @if (!isFactory()) {
           <label class="field">
-            URL or query
+            {{ sourceLabel() }}
             <div class="row nowrap">
               <textarea
                 class="input grow"
                 rows="2"
                 formControlName="dashboard"
-                [placeholder]="placeholder()"
+                [placeholder]="sourcePlaceholder()"
                 (keydown.control.enter)="inspect()"
               ></textarea>
               @if (isLog()) {
@@ -156,7 +157,9 @@ const AGENTS_DEBOUNCE_MS = 300
                 </button>
               }
             </div>
-            <small>{{ help() }}</small>
+            @if (!forcedKind() && !editing()) {
+              <small>{{ help() }}</small>
+            }
           </label>
         }
 
@@ -1443,6 +1446,10 @@ export class WatchFormComponent implements OnInit {
     () => this.detectedLabel() ?? kindName(this.kindInfo() ?? { kind: this.kind() })
   )
   protected readonly placeholder = computed(() => inspectPlaceholder(this.kinds()))
+  /** Once the kind is known the field asks for what that kind watches (a channel, a filter…), not for "a URL or a query". */
+  private readonly sourceKindField = computed(() => (this.kindKnown() ? sourceField(this.kind()) : null))
+  protected readonly sourceLabel = computed(() => this.sourceKindField()?.label ?? 'What to watch (address or query)')
+  protected readonly sourcePlaceholder = computed(() => this.sourceKindField()?.placeholder ?? this.placeholder())
   protected readonly help = computed(() => pasteHelp(this.kinds()))
   protected readonly hint = computed(() => kindHint(this.kindInfo()))
 

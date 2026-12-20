@@ -10,6 +10,10 @@
 # TypeSafe directly instead: baseUrl "https://api.typesafe.ai", includeOperations ["ask"], the TypeSafe key in the Auth Setting,
 # the judge operation `ask` and the model `jev-latest` on durable's Admin page.
 #
+# The OpenAPI document: exactly ONE of spec.url / spec.inline / spec.file. At platform level prefer `inline` (paste the spec): the tool
+# listing AgentOS does for coday-durable does not resolve {{NAMESPACE_CONFIG_PATH}}. Keep a single JEV integration: two of the same name at
+# two levels are merged field by field, and an inline + a file spec then make AgentOS expose no tool ("mutually exclusive" in its log).
+#
 # `responseFormat: "json"` is required so AgentOS returns the raw JSON envelope that coday-durable validates and records in its JudgeLedger.
 name: "JEV"
 integrationType: "HTTP_API"

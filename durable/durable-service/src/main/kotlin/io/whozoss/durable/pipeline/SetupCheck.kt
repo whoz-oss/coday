@@ -283,6 +283,15 @@ class SetupCheckService(
             status == "AUTHORIZATION_REQUIRED" ->
                 SetupCheck(id, CheckState.MISSING, "$integration ($why): not connected for ${watch.owner ?: "the owner"}", "Connect it on the Connections page.")
             granted == null -> SetupCheck(id, CheckState.UNKNOWN, "$integration ($why): connected, the tools could not be listed")
+            // AgentOS lists no tool both when none is granted and when the integration could not build its tools (spec unreadable, two spec
+            // sources, host refused...): say both, and where AgentOS tells which.
+            granted.isEmpty() -> SetupCheck(
+                id, CheckState.MISSING, "$integration ($why): AgentOS offers coday-durable none of its tools",
+                "Either the integration could not load its tools: AgentOS logs the reason on a line `HTTP_API integration '$integration': … no tools exposed` " +
+                    "(often its OpenAPI document: set exactly one of URL, inline or file, and beware of two $integration integrations at two levels, which are merged). " +
+                    "Or none is granted: $grantFix",
+                grantLines,
+            )
             missing.isNotEmpty() ->
                 SetupCheck(id, CheckState.MISSING, "$integration ($why): ${missing.size} tool(s) not allowed", grantFix, grantLines)
             else -> SetupCheck(id, CheckState.OK, "$integration ($why)")

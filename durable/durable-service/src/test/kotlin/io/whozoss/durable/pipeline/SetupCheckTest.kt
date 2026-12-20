@@ -207,6 +207,11 @@ class SetupCheckTest {
         assertEquals(CheckState.MISSING, jev.state)
         assertTrue(jev.fix!!.contains("an AgentOS model is not enough") && jev.fix!!.contains("Requesty"), jev.fix)
 
+        val unloaded = Connections(mapOf("FACTORY_WORKSTREAM" to "CONNECTED", "JEV" to "NOT_NEEDED"), mapOf("FACTORY_WORKSTREAM" to listOf("start_workflow", "get_workflow"), "JEV" to emptyList()))
+        val noTool = service(unloaded).check(w).checks.single { it.id == "integration:JEV" }
+        assertTrue(noTool.label.contains("offers coday-durable none of its tools"), noTool.label)
+        assertTrue(noTool.fix!!.contains("HTTP_API integration 'JEV'") && noTool.fix!!.contains("agentos.apps.registrations"), noTool.fix)
+
         val direct = DurableProperties(judge = DurableProperties.Judge(baseUrl = "https://router.requesty.ai/v1/chat/completions", apiKey = "k"))
         assertTrue(service(connections, properties = direct).check(w).checks.none { it.id == "integration:JEV" })
     }

@@ -1,6 +1,7 @@
 import {
   isAlertOnlyKind,
   KIND_DATADOG,
+  KIND_GITHUB_ACTIONS,
   KIND_GITHUB_ISSUES,
   KIND_JIRA,
   KIND_SLACK_CHANNEL,
@@ -131,5 +132,38 @@ export function feedbackRoutingNote(mode: FeedbackRoutingMode, editing: boolean)
       return 'Live: the authors get the answers in the thread.'
     default:
       return 'Sorting only: messages are sorted, nobody is asked and nothing is sent (Advanced to change it).'
+  }
+}
+
+/**
+ * The name of the field that says what to watch, once the kind is known: a Slack watch asks for a channel, not "a URL or a query".
+ * Before the kind is known (nothing pasted, nothing chosen), the field takes any address and the kind is detected from it.
+ */
+export function sourceField(kind: SourceKind | null): { label: string; placeholder: string } | null {
+  switch (kind) {
+    case KIND_SLACK_CHANNEL:
+      return {
+        label: 'Channel to watch',
+        placeholder: 'https://<workspace>.slack.com/archives/C0123ABCD or slack:C0123ABCD',
+      }
+    case KIND_JIRA:
+      return {
+        label: 'Jira filter, board or JQL',
+        placeholder: 'https://<site>.atlassian.net/issues/?filter=12345 or project = SUP AND status = Ready',
+      }
+    case KIND_DATADOG:
+      return { label: 'Datadog dashboard', placeholder: 'https://app.datadoghq.eu/dashboard/abc-123-def' }
+    case KIND_GITHUB_ISSUES:
+      return {
+        label: 'GitHub issues address or search',
+        placeholder: 'https://github.com/acme/app/issues or repo:acme/app label:bug',
+      }
+    case KIND_GITHUB_ACTIONS:
+      return {
+        label: 'GitHub repository or workflow',
+        placeholder: 'https://github.com/acme/app/actions/workflows/ci.yml',
+      }
+    default:
+      return null
   }
 }
