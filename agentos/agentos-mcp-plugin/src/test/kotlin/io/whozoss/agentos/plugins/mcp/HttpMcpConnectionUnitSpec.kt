@@ -69,14 +69,16 @@ class HttpMcpConnectionUnitSpec :
                     failure = shouldThrow<McpConnectionException> { connection.connect(authorization = AuthorizationHeader.Bearer("t")) }
                 }
 
-            failure.message shouldContain "http://127.0.0.1:$UNUSED_PORT/mcp"
+            failure.message shouldContain "http://127.0.0.1:$UNUSED_PORT"
             failure.message shouldNotContain "QUERY-SECRET-123"
             failure.message shouldNotContain "frag-secret"
             logs.messages.forEach {
                 it shouldNotContain "QUERY-SECRET-123"
                 it shouldNotContain "frag-secret"
             }
-            logs.messages.any { it.contains("Connecting to server: http://127.0.0.1:$UNUSED_PORT/mcp") } shouldBe true
+            logs.messages.any { it.contains("Connecting to server: http://127.0.0.1:$UNUSED_PORT") } shouldBe true
+            // the path of the endpoint is content: it is in no line above DEBUG
+            logs.messagesAt(Level.INFO).plus(logs.messagesAt(Level.WARN)).forEach { it shouldNotContain "/mcp" }
         }
 
         "connect does not warn about cleartext when no Authorization header is sent" {

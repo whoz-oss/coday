@@ -61,8 +61,8 @@ data class McpServerConfig(
 
     /**
      * Human-readable identifier for logs and exception messages: the file name of the command for stdio (not its path,
-     * which holds the OS user name), the URL reduced to `scheme://host[:port]/path` for HTTP (no userinfo, query or
-     * fragment: they carry credentials), see [safeUrlLabel].
+     * which holds the OS user name), the URL reduced to `scheme://host[:port]` for HTTP (no userinfo, path, query or
+     * fragment: the path can name a tenant or an account, the rest carries credentials), see [safeUrlLabel].
      * Use it everywhere instead of [url] and [command]; only the connection itself uses the raw values.
      */
     val label: String
@@ -91,8 +91,9 @@ internal const val INVALID_URL_LABEL = "(invalid url)"
 internal fun commandFileName(command: String): String = command.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { command }
 
 /**
- * Reduces [url] to `scheme://host[:port]/path`: userinfo, query and fragment (where credentials and tokens live) are
- * dropped. An unparseable URL, or one without scheme or host, gives [INVALID_URL_LABEL].
+ * Reduces [url] to `scheme://host[:port]`: userinfo, path, query and fragment are dropped (the path can name a tenant or
+ * an account, the query and the fragment carry credentials). An unparseable URL, or one without scheme or host, gives
+ * [INVALID_URL_LABEL].
  */
 internal fun safeUrlLabel(url: String): String =
     try {
@@ -101,7 +102,7 @@ internal fun safeUrlLabel(url: String): String =
         val host = uri.host
         when {
             scheme == null || host == null -> INVALID_URL_LABEL
-            else -> "$scheme://$host${if (uri.port != -1) ":${uri.port}" else ""}${uri.rawPath.orEmpty()}"
+            else -> "$scheme://$host${if (uri.port != -1) ":${uri.port}" else ""}"
         }
     } catch (_: URISyntaxException) {
         INVALID_URL_LABEL

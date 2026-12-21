@@ -285,9 +285,9 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
    - a failure that must be explained to the user carries two texts, not one: the user-facing one may hold the
      content, the log-facing one is metadata only (`LoopRunOutcome.Aborted(reason, logReason)`; the stderr tail of an
      MCP server goes in the exception shown to the user, never in a log line, see `StderrTail`);
-   - a URL is logged as `scheme://host[:port]` plus, at most, a path template (`/tickets/{id}`, as `HTTP_API` does),
-     never raw: userinfo, real path, query and fragment carry identifiers and credentials (`McpServerConfig.label`
-     drops userinfo, query and fragment, and still prints the configured path of the endpoint);
+   - a URL is logged as `scheme://host[:port]` only, never raw and never with its path: the path can name a tenant or an
+     account, and userinfo, query and fragment carry credentials (`McpServerConfig.label`, `OAuthFlowService.safeLabel`).
+     A path template (`/tickets/{id}`) is the one thing allowed beyond that, as `HTTP_API` logs it;
    - a class that holds a secret or content overrides `toString()` (rule 4), because `"$config"` is the usual leak;
    - a shell command is LLM-built and may carry a token: its length, not its text (`BashCommandExecutor`).
 

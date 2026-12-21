@@ -43,7 +43,8 @@ class McpServerConfigUnitSpec :
             val text = config.toString()
 
             text shouldContain "authToken=***"
-            text shouldContain "url=https://mcp.example.com:8443/v1/mcp"
+            text shouldContain "url=https://mcp.example.com:8443"
+            text shouldNotContain "/v1/mcp"
             text shouldNotContain "static-bearer-secret"
             text shouldNotContain "user:pass"
             text shouldNotContain "query-secret"
@@ -71,16 +72,16 @@ class McpServerConfigUnitSpec :
             McpServerConfig(command = "docker").toString() shouldContain "cwd=null"
         }
 
-        "label of an http config is scheme, host, port and path only" {
-            McpServerConfig(url = "https://mcp.atlassian.com/v1/mcp").label shouldBe "https://mcp.atlassian.com/v1/mcp"
+        "label of an http config is scheme, host and port only" {
+            McpServerConfig(url = "https://mcp.atlassian.com/v1/mcp").label shouldBe "https://mcp.atlassian.com"
             McpServerConfig(url = "http://mcp.example.com:3000").label shouldBe "http://mcp.example.com:3000"
         }
 
-        "label strips userinfo, query and fragment" {
+        "label strips userinfo, path, query and fragment" {
             val label =
-                McpServerConfig(url = "https://user:pass@mcp.example.com/mcp?token=query-secret&x=1#frag-secret").label
+                McpServerConfig(url = "https://user:pass@mcp.example.com/tenant-42/mcp?token=query-secret&x=1#frag-secret").label
 
-            label shouldBe "https://mcp.example.com/mcp"
+            label shouldBe "https://mcp.example.com"
         }
 
         "label of an unparseable url is a constant that echoes nothing of the input" {

@@ -708,16 +708,24 @@ class OAuthFlowService(
     companion object : KLogging() {
         private const val ACCESS_TYPE = "access_type"
 
+        private const val INVALID_URL_LABEL = "(invalid url)"
+
         /**
-         * A URL reduced to `scheme://host[:port]/path` for a log line above DEBUG: the query string, the fragment and the
-         * userinfo of a discovery or registration URL can carry a client id, a state or a token. Same rule as
+         * A URL reduced to `scheme://host[:port]` for a log line above DEBUG: the path can name a tenant or an account, and
+         * the query string, the fragment and the userinfo of a discovery or registration URL can carry a client id, a state
+         * or a token. A URL without scheme or host, or one that does not parse, gives a constant. Same rule as
          * `McpServerConfig.label` in the MCP plugin (the service cannot depend on a plugin).
          */
         internal fun safeLabel(url: String): String =
             runCatching {
                 val uri = java.net.URI(url)
-                "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}${uri.rawPath.orEmpty()}"
-            }.getOrDefault("(invalid url)")
+                val scheme = uri.scheme
+                val host = uri.host
+                when {
+                    scheme == null || host == null -> INVALID_URL_LABEL
+                    else -> "$scheme://$host${if (uri.port != -1) ":${uri.port}" else ""}"
+                }
+            }.getOrDefault(INVALID_URL_LABEL)
     }
 }
 
