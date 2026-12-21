@@ -722,9 +722,11 @@ class CaseRuntime(
                 // restart it from its AgentRunningEvent). Each step is best-effort: a store failure
                 // must not replace the cancellation.
                 runCatching { closeAgentLeftOpenByCurrentTurn() }
-                    .onFailure { err -> logger.error(err) { "[CaseRuntime $id] Could not close the cancelled turn" } } // safe: event store failure on our own ids
+                    // safe: event store failure on our own ids
+                    .onFailure { err -> logger.error(err) { "[CaseRuntime $id] Could not close the cancelled turn" } }
                 runCatching { updateStatus(status) }
-                    .onFailure { err -> logger.error(err) { "[CaseRuntime $id] Could not publish status $status" } } // safe: status store failure on our own ids
+                    // safe: status store failure on our own ids
+                    .onFailure { err -> logger.error(err) { "[CaseRuntime $id] Could not publish status $status" } }
                 logResponseFinished(status)
             }
             throw e

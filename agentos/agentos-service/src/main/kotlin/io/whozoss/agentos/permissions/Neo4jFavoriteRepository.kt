@@ -70,7 +70,8 @@ class Neo4jFavoriteRepository(
                 }
             }
         } catch (e: Exception) {
-            logger.error(e) { "Error setting favorite=$favorite for user=$userId on $entityType:$entityId" } // safe: favorite graph failure on our own ids
+            // safe: favorite graph failure on our own ids
+            logger.error(e) { "Error setting favorite=$favorite for user=$userId on $entityType:$entityId" }
             throw e
         }
 
@@ -105,7 +106,8 @@ class Neo4jFavoriteRepository(
                 }
             }
         } catch (e: Exception) {
-            logger.error(e) { "Error listing direct relations for user=$userId, type=$entityType" } // safe: favorite graph failure on our own ids
+            // safe: favorite graph failure on our own ids
+            logger.error(e) { "Error listing direct relations for user=$userId, type=$entityType" }
             emptyMap()
         }
 
@@ -127,7 +129,8 @@ class Neo4jFavoriteRepository(
                 }
             }
         } catch (e: Exception) {
-            logger.error(e) { "Error listing favorite ids for user=$userId, type=$entityType" } // safe: favorite graph failure on our own ids
+            // safe: favorite graph failure on our own ids
+            logger.error(e) { "Error listing favorite ids for user=$userId, type=$entityType" }
             emptySet()
         }
 }

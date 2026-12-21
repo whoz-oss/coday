@@ -212,7 +212,8 @@ class GlobalCaseEventSseController(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    logger.error(e) { "Error reconciling active case set for user $userId" } // safe: permission / case store failure on our own ids
+                    // safe: permission / case store failure on our own ids
+                    logger.error(e) { "Error reconciling active case set for user $userId" }
                 }
                 // Work runs before the delay so the initial set is live immediately on connect.
                 delay(pollIntervalMs)
@@ -287,7 +288,8 @@ class GlobalCaseEventSseController(
                 )
             }
         } catch (e: Exception) {
-            logger.warn(e) { "Could not check READ on namespace $namespaceId for user $userId; update skipped" } // safe: permission graph failure on our own ids
+            // safe: permission graph failure on our own ids
+            logger.warn(e) { "Could not check READ on namespace $namespaceId for user $userId; update skipped" }
             false
         }
 

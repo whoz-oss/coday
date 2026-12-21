@@ -775,7 +775,8 @@ class ScheduledPromptExecutor(
         runCatching {
             userRunRepository.markTerminal(userRunId, UserRunStatus.FAILED, now, error)
         }.onFailure { e ->
-            logger.error(e) { "[Executor] Could not mark UserRun=$userRunId as FAILED" } // safe: scheduler status write on our own id
+            // safe: the store failure quotes the query, not its parameters (our own id)
+            logger.error(e) { "[Executor] Could not mark UserRun=$userRunId as FAILED" }
         }
     }
 

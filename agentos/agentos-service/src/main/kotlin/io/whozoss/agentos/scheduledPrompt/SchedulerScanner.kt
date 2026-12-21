@@ -381,7 +381,7 @@ class SchedulerScanner(
                             error = e.message?.takeIf { it.isNotBlank() } ?: "materialize failed: ${e::class.simpleName}",
                         )
                     }.onFailure { updateError ->
-                        // safe: scheduler status write on our own id
+                        // safe: the store failure quotes the query, not its parameters (our own id)
                         logger.error(updateError) {
                             "[SchedulerScanner] Could not mark run=${insertedRun.id} as FAILED — will be swept by recoverOrphanedClaimedRuns"
                         }

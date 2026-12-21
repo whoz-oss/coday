@@ -1685,10 +1685,12 @@ class CaseServiceImpl(
                 PermissionRelation.ADMIN,
             )
         } catch (e: Exception) {
-            logger.error(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" } // safe: permission graph failure on our own ids
+            // safe: permission graph failure on our own ids
+            logger.error(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" }
             runCatching { killCase(subCase.id) }
                 .onFailure { killErr ->
-                    logger.warn(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" } // safe: kill / status store failure on our own id
+                    // safe: kill / status store failure on our own id
+                    logger.warn(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" }
                 }
             throw AccessDeniedException("Failed to grant permissions on sub-case ${subCase.id}: ${e.message}", e)
         }
@@ -1751,7 +1753,8 @@ class CaseServiceImpl(
                     watcherJobs.remove(caseId)?.cancel()
                 }
             } catch (e: Exception) {
-                logger.warn(e) { "Error killing case $caseId during shutdown" } // safe: kill and status store failure on our own id
+                // safe: kill and status store failure on our own id
+                logger.warn(e) { "Error killing case $caseId during shutdown" }
             }
         }
         activeRuntimes.clear()

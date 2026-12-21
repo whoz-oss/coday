@@ -341,7 +341,10 @@ class CaseRoomObserverService(
                     ),
                 )
             }
-        }.onFailure { e -> logger.error(e) { "[RoomObserver] Failed to write the usage of case ${case.id}" } } // safe: usage store write on our own ids
+        }.onFailure { e ->
+            // safe: usage store write on our own ids
+            logger.error(e) { "[RoomObserver] Failed to write the usage of case ${case.id}" }
+        }
     }
 
     private fun buildPrompt(

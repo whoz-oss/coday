@@ -177,7 +177,7 @@ class ExchangePathRunIntegration(
                 "resolved (enable debug on this class for the reason)"
         }
         when {
-            isRun -> logger.warn(message) // safe: a message lambda, not a throwable
+            isRun -> logger.warn(message)
             else -> logger.debug(message)
         }
     }
