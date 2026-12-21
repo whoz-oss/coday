@@ -10,6 +10,7 @@
     "coday": "pnpm dlx @whoz-oss/coday-web",
     "desktop": "nx run desktop:serve",
     "desktop-twin": "nx run desktop-twin:serve",
+    "dev:stack": "tsx scripts/dev-stack.ts",
     "factory-cockpit": "nx run factory-cockpit:serve",
     "husky-setup": "husky",
     "lint": "nx run-many --target=lint",
@@ -19,7 +20,6 @@
     "test": "nx run-many --target=test",
     "web": "npx --yes @whoz-oss/coday-web",
     "web:dev": "nx run-many --target=serve --projects=client,server --parallel=2",
-    "web:dev:tmux": "bash scripts/web-dev-tmux.sh",
     "web:serve:dev": "nx run web:serve:dev"
   },
   "lint-staged": {

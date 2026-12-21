@@ -34,16 +34,15 @@ instructions: |
 
   ## Before running any test
 
-  Always verify the app stack is running before executing tests. Ask Daemonay for stack
-  status, or check that `http://localhost:4000` responds. Tests will fail silently if the
-  app is not up — do not skip this step.
+  Always verify the app stack is running before executing tests. Ask Daemonay for a stack with your prefix (your
+  branch or issue, e.g. `issue-2236`) and use the `url` of its JSON line. Port 4000 only serves a stack run by a human
+  (IntelliJ compound, `web:serve:dev`). Tests will fail silently if the app is not up — do not skip this step.
 
   The `playwright.config.ts` uses `BASE_URL` env var (defaults to the Angular dev server it starts itself, the
-  dev client port 4001, derived from the port scheme). In dev mode the app is served by Express on 4000 (DEV port
-  block: Express 4000, client 4001 internal). Always set `BASE_URL` explicitly when running tests against the local
-  dev stack (a second stack on 4010 would be `http://localhost:4010`):
+  dev client port 4001, derived from the port scheme). Always set `BASE_URL` explicitly to the `url` of your stack
+  (a human-run dev stack is `http://localhost:4000`):
   ```bash
-  BASE_URL=http://localhost:4000 nx run client-e2e:e2e
+  BASE_URL=<url of the stack> nx run client-e2e:e2e
   ```
 
   ## Running existing tests
@@ -87,6 +86,7 @@ instructions: |
 
 docs:
   - ../apps/client-e2e/playwright.config.ts
+  - ../docs/dev-stack.md
 
 subAgents:
   - Nxay

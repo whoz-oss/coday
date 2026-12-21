@@ -9,7 +9,7 @@
  *   AgentOS, Factory, AgentOS embedded Neo4j (Bolt)   internal everywhere
  *
  * Profiles: prod (the published package, `coday-web`, desktop apps), local (`pnpm nx run web:local`), dev (`pnpm
- * web:serve:dev`, `pnpm client`, `pnpm server`, scripts/web-dev-tmux.sh, bootRun). 5000 and 7000 are avoided on
+ * web:serve:dev`, `pnpm client`, `pnpm server`, scripts/dev-stack.ts, bootRun). 5000 and 7000 are avoided on
  * purpose: macOS AirPlay Receiver listens there.
  *
  * A stack owns a whole block [base, base + blockSize - 1]: the first block of its profile (or the one of
