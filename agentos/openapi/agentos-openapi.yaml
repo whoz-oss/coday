@@ -1596,12 +1596,12 @@ paths:
       - config-change-controller
   /api/cases/{caseId}/events:
     get:
-      description: Every SSE frame uses the stable event name 'case-event'. Its JSON
-        CaseEvent payload carries the subtype in its 'type' discriminant. includePreviousEvents
-        defaults to true. The stream of a case that is not terminal stays open, with
-        or without a running agent, and also carries 'case-presence' and 'case-hand-raises'
-        frames. The stream of a terminal case (KILLED, ERROR) replays its history,
-        then ends. collaborative is deprecated and ignored.
+      description: "Every SSE frame uses the stable event name 'case-event'. Its JSON\
+        \ CaseEvent payload carries the subtype in its 'type' discriminant. includePreviousEvents\
+        \ defaults to true. The stream of a case that is not terminal stays open,\
+        \ with or without a running agent, and also carries 'case-presence' and 'case-hand-raises'\
+        \ frames. The stream of a terminal case (KILLED, ERROR) replays its history,\
+        \ then ends. collaborative is deprecated and ignored."
       operationId: streamEventsCaseEventSse
       parameters:
       - in: path
