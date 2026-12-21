@@ -178,7 +178,7 @@ class NamespaceController(
                 PermissionRelation.ADMIN,
             )
         }.onFailure { e ->
-            logger.warn(e) { "Auto-ADMIN grant failed for namespace $namespaceId — super-admin bypass still applies" }
+            logger.warn(e) { "Auto-ADMIN grant failed for namespace $namespaceId — super-admin bypass still applies" } // safe: permission graph failure on our own ids
         }
         // Best effort, never blocks: a namespace without its memory file is a normal state.
         memoryFileProvisioner?.ensureNamespaceMemory(namespaceId)
@@ -299,7 +299,7 @@ class NamespaceController(
                 runCatching {
                     permissionService.revokePermission(uid, EntityType.NAMESPACE, nsStr, rel)
                     revoked++
-                }.onFailure { e -> logger.warn(e) { "Failed to revoke $rel on namespace $namespaceId for user $uid" } }
+                }.onFailure { e -> logger.warn(e) { "Failed to revoke $rel on namespace $namespaceId for user $uid" } } // safe: permission graph failure on our own ids
             }
         }
         return revoked

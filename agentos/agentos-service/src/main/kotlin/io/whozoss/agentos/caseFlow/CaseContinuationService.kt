@@ -294,6 +294,7 @@ class CaseContinuationService(
         } catch (e: Exception) {
             logger.warn { "[CaseContinuation] continuing case ${source.id} as ${case.id} failed, deleting it" }
             runCatching { caseService.delete(case.id) }
+                // safe: case store failure on our own id
                 .onFailure { logger.warn(it) { "[CaseContinuation] could not delete the half-created case ${case.id}" } }
             throw e
         }

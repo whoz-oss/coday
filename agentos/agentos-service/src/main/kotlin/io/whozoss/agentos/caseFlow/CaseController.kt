@@ -242,7 +242,7 @@ class CaseController(
                 )
                 logger.debug { "User $userId created case ${saved.id} with auto-ADMIN grant" }
             }.onFailure { e ->
-                // Ids only in the message; the failure comes from the permission store and carries nothing else.
+                // safe: ids only in the message; the failure comes from the permission store and carries nothing else.
                 logger.warn(e) {
                     "Auto-ADMIN grant failed for case ${saved.id} (user $userId) — case persisted. " +
                         "Recovery: a super-admin or namespace ADMIN must grant ADMIN on the case manually."

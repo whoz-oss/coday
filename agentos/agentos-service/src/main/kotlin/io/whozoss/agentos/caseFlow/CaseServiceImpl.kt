@@ -1296,6 +1296,7 @@ class CaseServiceImpl(
                             )
                         }
                     }.onFailure { e ->
+                        // safe: usage store write on our own ids, run outcome unaffected
                         logger.error(
                             e,
                         ) { "[UsageRecord] Failed to write usage record for agent $agentName, case $caseId — run outcome unaffected" }
@@ -1684,10 +1685,10 @@ class CaseServiceImpl(
                 PermissionRelation.ADMIN,
             )
         } catch (e: Exception) {
-            logger.error(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" }
+            logger.error(e) { "Auto-ADMIN grant failed for sub-case ${subCase.id} (user $userId) — killing sub-case" } // safe: permission graph failure on our own ids
             runCatching { killCase(subCase.id) }
                 .onFailure { killErr ->
-                    logger.warn(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" }
+                    logger.warn(killErr) { "Failed to kill orphaned sub-case ${subCase.id} after permission grant failure" } // safe: kill / status store failure on our own id
                 }
             throw AccessDeniedException("Failed to grant permissions on sub-case ${subCase.id}: ${e.message}", e)
         }
@@ -1750,7 +1751,7 @@ class CaseServiceImpl(
                     watcherJobs.remove(caseId)?.cancel()
                 }
             } catch (e: Exception) {
-                logger.warn(e) { "Error killing case $caseId during shutdown" }
+                logger.warn(e) { "Error killing case $caseId during shutdown" } // safe: kill and status store failure on our own id
             }
         }
         activeRuntimes.clear()

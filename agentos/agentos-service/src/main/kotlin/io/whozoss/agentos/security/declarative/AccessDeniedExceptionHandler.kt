@@ -61,7 +61,7 @@ class AccessDeniedExceptionHandler(
         val body = try {
             objectMapper.writeValueAsString(mapOf("error" to message, "status" to status.value()))
         } catch (ex: JacksonException) {
-            logger.warn(ex) { "[AccessDeniedHandler] Failed to serialise error body, falling back to plain JSON" }
+            logger.warn(ex) { "[AccessDeniedHandler] Failed to serialise error body, falling back to plain JSON" } // safe: serialises our own fixed strings
             """{"error":"$message","status":${status.value()}}"""
         }
 

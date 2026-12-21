@@ -267,17 +267,27 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
    through. A whole logger may be lowered only if it writes nothing else, and never one that relays a diagnosis
    (the MCP SDK relays the stderr of MCP servers: `StdioMcpConnection` takes it over, see rule 8). The same filter
    drops, at every level, the library lines that print content of an external server (`CONTENT_LEAKS`).
-8. **Above DEBUG, never log content produced by the LLM, a tool, an external server or a shell command, nor business
-   identifiers of external systems (e.g. a Whoz `entityId`).** Log metadata instead: tool name, attempt number,
-   length, error type, our own ids (`caseId`, `namespaceId`). The content stays available at TRACE (or DEBUG where it
-   already is) and is visible to the user in the case. In practice:
+8. **Above DEBUG, never log content produced by the LLM, a tool, an external server or a shell command, text typed by
+   a user, a filesystem path, a URL path or query string, a config value or a secret, nor business identifiers of
+   external systems (e.g. a Whoz `entityId`).** A filesystem path holds the OS user name, and a URL path or query
+   carries identifiers and credentials. Log metadata instead: tool name, attempt number, length, error type, our own
+   ids (`caseId`, `namespaceId`). The content stays available at TRACE (or DEBUG where it already is) and is visible to
+   the user in the case. In practice:
    - the message of an exception can carry content (Jackson quotes values, an MCP or HTTP client echoes a URL):
-     above DEBUG log the class name (`e::class.simpleName`), and the full throwable at DEBUG;
+     above DEBUG never pass the throwable, because `logger.error(e) { ... }` prints it with the messages of its whole
+     cause chain. In `agentos-service` use `logger.warnSafe(e, detail) { message }` / `errorSafe`
+     (`io.whozoss.agentos.logging`): at WARN / ERROR they log the message plus the exception class, the HTTP status and
+     the first frame of our code, and at DEBUG the full throwable. Elsewhere log the class name (`e::class.simpleName`)
+     above DEBUG and the full throwable at DEBUG;
+   - **a guard test enforces it**: `LogRuleGuardSpec` fails on a throwable passed to `logger.info(`, `logger.warn(` or
+     `logger.error(` in `agentos-service/src/main`. A call whose exception cannot carry content (a store failing on
+     our own ids, a fixed text of ours) says so with a `// safe: <reason>` comment on the same line or the line above;
    - a failure that must be explained to the user carries two texts, not one: the user-facing one may hold the
      content, the log-facing one is metadata only (`LoopRunOutcome.Aborted(reason, logReason)`; the stderr tail of an
      MCP server goes in the exception shown to the user, never in a log line, see `StderrTail`);
-   - a URL is logged as `scheme://host[:port]/path` (`McpServerConfig.label`), never raw: userinfo, query and
-     fragment carry credentials;
+   - a URL is logged as `scheme://host[:port]` plus, at most, a path template (`/tickets/{id}`, as `HTTP_API` does),
+     never raw: userinfo, real path, query and fragment carry identifiers and credentials (`McpServerConfig.label`
+     drops userinfo, query and fragment, and still prints the configured path of the endpoint);
    - a class that holds a secret or content overrides `toString()` (rule 4), because `"$config"` is the usual leak;
    - a shell command is LLM-built and may carry a token: its length, not its text (`BashCommandExecutor`).
 

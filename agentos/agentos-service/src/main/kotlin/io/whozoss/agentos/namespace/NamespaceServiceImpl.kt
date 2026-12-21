@@ -79,6 +79,7 @@ class NamespaceServiceImpl(
                 }
             }
             .onFailure { e ->
+                // safe: user group store failure on our own namespace id
                 logger.warn(e) { "[NamespaceService] UserGroup cascade failed for namespace $id — proceeding with namespace soft-delete anyway" }
             }
         return namespaceRepository.delete(id)

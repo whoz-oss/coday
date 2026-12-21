@@ -249,7 +249,7 @@ class ProjectController(
         try {
             permissionService.grantPermission(caller.id.toString(), EntityType.PROJECT, project.id.toString(), PermissionRelation.ADMIN)
         } catch (e: Exception) {
-            logger.error(e) { "Could not make user ${caller.id} admin of the new project ${project.id}: removing the project" }
+            logger.error(e) { "Could not make user ${caller.id} admin of the new project ${project.id}: removing the project" } // safe: permission graph failure on our own ids
             projectService.delete(project.id)
             throw e
         }

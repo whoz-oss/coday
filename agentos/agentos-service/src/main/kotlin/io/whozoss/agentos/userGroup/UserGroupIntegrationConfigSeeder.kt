@@ -83,6 +83,7 @@ class UserGroupIntegrationConfigSeeder(
                     "Assign it to specific agents to grant them the USER_GROUP tools."
             }
         } catch (e: ConflictException) {
+            // safe: unique-constraint conflict on the seeded config, fixed names
             logger.info(e) {
                 "[UserGroupSeeder] Platform '$DEFAULT_CONFIG_NAME' configuration created concurrently, skipping."
             }

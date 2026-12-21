@@ -327,6 +327,7 @@ class CaseStarterService(
             // The failure itself is logged by whoever handles it; this only records the compensation.
             logger.warn { "[CaseStarter] starting case ${case.id} for user ${targetUser.id} failed, deleting it" }
             runCatching { caseService.delete(case.id) }
+                // safe: case store failure on our own id
                 .onFailure { logger.warn(it) { "[CaseStarter] could not delete the half-started case ${case.id}" } }
             throw e
         }

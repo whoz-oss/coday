@@ -89,6 +89,7 @@ class QueryUserConfigSeeder(
             }
         } catch (e: ConflictException) {
             // Another instance won the startup race; the constraint did its job.
+            // safe: unique-constraint conflict on the seeded config, fixed names
             logger.info(e) {
                 "[QueryUserSeeder] Platform '$DEFAULT_CONFIG_NAME' configuration created concurrently, skipping."
             }

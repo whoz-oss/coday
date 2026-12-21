@@ -118,7 +118,7 @@ class EnvironmentTokenRunIntegration(
                 "environment variable behind it is not set (see agentos.integrations.environment-tokens)"
         }
         when {
-            isRun -> logger.warn(message)
+            isRun -> logger.warn(message) // safe: a message lambda, not a throwable
             else -> logger.debug(message)
         }
     }

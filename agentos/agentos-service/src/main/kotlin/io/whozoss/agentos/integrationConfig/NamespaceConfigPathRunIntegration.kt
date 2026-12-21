@@ -95,7 +95,7 @@ class NamespaceConfigPathRunIntegration(
             "Integration '${config.name}' provides no tool: $NAMESPACE_CONFIG_PATH_TOKEN could not be resolved ($reason)"
         }
         when {
-            isRun -> logger.warn(message)
+            isRun -> logger.warn(message) // safe: a message lambda, not a throwable
             else -> logger.debug(message)
         }
     }

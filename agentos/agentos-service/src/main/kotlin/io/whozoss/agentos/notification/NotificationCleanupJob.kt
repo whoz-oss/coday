@@ -26,6 +26,7 @@ class NotificationCleanupJob(
             runBatches()
         } catch (e: Exception) {
             // A sweep must never die: the next tick runs again.
+            // safe: notification store failure, no content in the query
             logger.error(e) { "[NotificationCleanup] sweep failed" }
         }
     }

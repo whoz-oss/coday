@@ -102,6 +102,7 @@ class ScheduledPromptManualTrigger(
                     error = e.message?.takeIf { it.isNotBlank() } ?: "materialize failed: ${e::class.simpleName}",
                 )
             }.onFailure { updateError ->
+                // safe: scheduler status write on our own id
                 logger.error(updateError) {
                     "[ManualTrigger] Could not mark run=${run.id} as FAILED — will be swept by the scanner"
                 }

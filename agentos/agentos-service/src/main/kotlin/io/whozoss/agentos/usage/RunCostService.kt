@@ -351,7 +351,7 @@ class RunCostService(
         } catch (failure: Exception) {
             if (!allowHistoryFailure || failure is CancellationException || failure is InterruptedException) throw failure
             historyUnavailable = true
-            logger.warn(failure) { "Usage history unavailable for unlimited case ${case.id}; run cost remains unavailable" }
+            logger.warn(failure) { "Usage history unavailable for unlimited case ${case.id}; run cost remains unavailable" } // safe: usage store query on our own case id
             null
         }
         return Session(

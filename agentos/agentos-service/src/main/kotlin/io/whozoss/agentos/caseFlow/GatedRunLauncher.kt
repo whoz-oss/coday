@@ -280,7 +280,7 @@ internal class GatedRunLauncher(
                 runtime.emitEvent(
                     storeEvent(WarnEvent(namespaceId = runtime.namespaceId, caseId = runtime.id, message = message)),
                 )
-            }.onFailure { e -> logger.error(e) { "Could not warn case ${runtime.id} that its instruction was not started" } }
+            }.onFailure { e -> logger.error(e) { "Could not warn case ${runtime.id} that its instruction was not started" } } // safe: event store failure on our own id
             it.idle
                 ?.takeIf { runtime.statusFlow.value == CaseStatus.IDLE && statusOf(runtime.id)?.isTerminal() != true }
                 ?.let { idle -> publishQuietly(runtime, idle) }
@@ -293,7 +293,7 @@ internal class GatedRunLauncher(
         status: CaseStatus,
     ) {
         runCatching { runtime.publishStatus(status) }
-            .onFailure { e -> logger.error(e) { "Could not persist status $status for case ${runtime.id}" } }
+            .onFailure { e -> logger.error(e) { "Could not persist status $status for case ${runtime.id}" } } // safe: status store failure on our own id
     }
 
     /** A turn taken back by [dropTurn], with the `IDLE` transition it claimed, if any. */

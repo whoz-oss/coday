@@ -73,7 +73,7 @@ class PermissionServiceImpl(
 
             hasPermission
         } catch (e: Exception) {
-            logger.error(e) { "Error checking permission for user=$userId, entity=$entityType:$entityId, action=$action" }
+            logger.error(e) { "Error checking permission for user=$userId, entity=$entityType:$entityId, action=$action" } // safe: permission graph failure on our own ids
             false // Fail-closed: any error denies permission
         }
     }
@@ -124,7 +124,7 @@ class PermissionServiceImpl(
             permissionCache.clear()
             logger.info { "Granted $relation permission to user=$userId on $entityType:$entityId" }
         } catch (e: Exception) {
-            logger.error(e) { "Failed to grant permission: user=$userId, entity=$entityType:$entityId, relation=$relation" }
+            logger.error(e) { "Failed to grant permission: user=$userId, entity=$entityType:$entityId, relation=$relation" } // safe: permission graph failure on our own ids
             throw e
         }
     }
@@ -141,7 +141,7 @@ class PermissionServiceImpl(
             permissionCache.clear()
             logger.info { "Revoked $relation permission from user=$userId on $entityType:$entityId" }
         } catch (e: Exception) {
-            logger.error(e) { "Failed to revoke permission: user=$userId, entity=$entityType:$entityId, relation=$relation" }
+            logger.error(e) { "Failed to revoke permission: user=$userId, entity=$entityType:$entityId, relation=$relation" } // safe: permission graph failure on our own ids
             throw e
         }
     }
@@ -154,7 +154,7 @@ class PermissionServiceImpl(
         try {
             permissionRepository.listUsersWithPermission(entityType, entityId, relation)
         } catch (e: Exception) {
-            logger.error(e) { "Failed to list users with permission on $entityType:$entityId, relation=$relation" }
+            logger.error(e) { "Failed to list users with permission on $entityType:$entityId, relation=$relation" } // safe: permission graph failure on our own ids
             emptyList() // Fail-closed: return empty list on error
         }
 
@@ -171,7 +171,7 @@ class PermissionServiceImpl(
                 }
             permissionRepository.listEntitiesForUser(userId, entityType, requiredRelation)
         } catch (e: Exception) {
-            logger.error(e) { "Failed to list entities for user=$userId, type=$entityType, action=$action" }
+            logger.error(e) { "Failed to list entities for user=$userId, type=$entityType, action=$action" } // safe: permission graph failure on our own ids
             emptyList() // Fail-closed: return empty list on error
         }
 
@@ -190,7 +190,7 @@ class PermissionServiceImpl(
                 }
             permissionRepository.filterVisibleIds(userId, entityType, ids, requiredRelation)
         } catch (e: Exception) {
-            logger.error(e) { "Failed to filter visible ids for user=$userId, type=$entityType, action=$action" }
+            logger.error(e) { "Failed to filter visible ids for user=$userId, type=$entityType, action=$action" } // safe: permission graph failure on our own ids
             emptySet() // Fail-closed: any error denies access
         }
     }
@@ -206,7 +206,7 @@ class PermissionServiceImpl(
             logger.info { "Promoted MEMBER to ADMIN for user=$userId on $entityType:$entityId (hadMember=$promoted)" }
             promoted
         } catch (e: Exception) {
-            logger.error(e) { "Failed to promote MEMBER to ADMIN: user=$userId, entity=$entityType:$entityId" }
+            logger.error(e) { "Failed to promote MEMBER to ADMIN: user=$userId, entity=$entityType:$entityId" } // safe: permission graph failure on our own ids
             throw e
         }
     }
@@ -222,7 +222,7 @@ class PermissionServiceImpl(
             logger.info { "Demoted ADMIN to MEMBER for user=$userId on $entityType:$entityId (hadAdmin=$demoted)" }
             demoted
         } catch (e: Exception) {
-            logger.error(e) { "Failed to demote ADMIN to MEMBER: user=$userId, entity=$entityType:$entityId" }
+            logger.error(e) { "Failed to demote ADMIN to MEMBER: user=$userId, entity=$entityType:$entityId" } // safe: permission graph failure on our own ids
             throw e
         }
     }
@@ -235,7 +235,7 @@ class PermissionServiceImpl(
         try {
             permissionRepository.listRelationsForUsers(entityType, entityId, userIds)
         } catch (e: Exception) {
-            logger.error(e) { "Failed to list relations for users on $entityType:$entityId" }
+            logger.error(e) { "Failed to list relations for users on $entityType:$entityId" } // safe: permission graph failure on our own ids
             throw e
         }
 
@@ -252,7 +252,7 @@ class PermissionServiceImpl(
             logger.info { "applyShareBatch on $entityType:$entityId — ${result.size} user(s) affected" }
             result
         } catch (e: Exception) {
-            logger.error(e) { "Failed to apply share batch on $entityType:$entityId" }
+            logger.error(e) { "Failed to apply share batch on $entityType:$entityId" } // safe: permission graph failure on our own ids
             throw e
         }
     }
@@ -267,7 +267,7 @@ class PermissionServiceImpl(
             permissionCache.invalidateUser(userId)
             logger.info { "Cleared permission cache for user: $userId" }
         } catch (e: Exception) {
-            logger.warn(e) { "Failed to clear cache for user: $userId — cache clearing is best-effort, not rethrowing" }
+            logger.warn(e) { "Failed to clear cache for user: $userId — cache clearing is best-effort, not rethrowing" } // safe: in-memory permission cache, own ids
         }
     }
 }

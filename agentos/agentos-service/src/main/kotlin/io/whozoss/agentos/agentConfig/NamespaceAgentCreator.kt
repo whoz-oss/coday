@@ -87,6 +87,7 @@ class NamespaceAgentCreator(
         e: Exception,
     ) {
         // Another instance created it first.
+        // safe: unique-constraint conflict of our own store, no content
         logger.info(e) { "[AgentSeeder] Agent '$agentName' created concurrently in namespace $namespaceId, skipping." }
     }
 
