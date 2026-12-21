@@ -93,6 +93,67 @@ interface CaseNodeNeo4jRepository : Neo4jRepository<CaseNode, String> {
         namespaceId: String,
     ): List<CaseNode>
 
+    /** See [CaseRepository.findLatestByExternalThreadId]. Served by the index `case_creator_external_thread`. */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace {id: $namespaceId})
+            WHERE c.externalThreadId = $externalThreadId AND c.createdBy = $creatorId
+              AND (c.removed IS NULL OR c.removed = false)
+              AND EXISTS { MATCH (:User {id: $creatorId})-[:ADMIN]->(c) }
+            RETURN c, r, ns ORDER BY c.created DESC, c.id DESC LIMIT 1
+            """,
+    )
+    fun findLatestByExternalThreadId(
+        namespaceId: String,
+        creatorId: String,
+        externalThreadId: String,
+    ): CaseNode?
+
+    /** See [CaseRepository.findLatestByExternalReplyThreadId]. Served by the index `case_external_reply_thread_creator`. */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace {id: $namespaceId})
+            WHERE c.externalReplyThreadId = $externalReplyThreadId AND c.createdBy = $creatorId
+              AND (c.removed IS NULL OR c.removed = false)
+              AND EXISTS { MATCH (:User {id: $creatorId})-[:ADMIN]->(c) }
+            RETURN c, r, ns ORDER BY c.created DESC, c.id DESC LIMIT 1
+            """,
+    )
+    fun findLatestByExternalReplyThreadId(
+        namespaceId: String,
+        creatorId: String,
+        externalReplyThreadId: String,
+    ): CaseNode?
+
+    /** See [CaseRepository.findReplyCandidates]. A prefix seek on the index `case_creator_external_thread`: its cost is bounded by the creator's own chat cases. */
+    @Transactional(readOnly = true)
+    @Query(
+        $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace {id: $namespaceId})
+            WHERE c.createdBy = $creatorId AND c.externalThreadId STARTS WITH $keyPrefix
+              AND c.externalReplyThreadId IS NULL
+              AND (c.removed IS NULL OR c.removed = false)
+              AND EXISTS { MATCH (:User {id: $creatorId})-[:ADMIN]->(c) }
+            RETURN c, r, ns ORDER BY c.created DESC, c.id DESC LIMIT $limit
+            """,
+    )
+    fun findReplyCandidates(
+        namespaceId: String,
+        creatorId: String,
+        keyPrefix: String,
+        limit: Int,
+    ): List<CaseNode>
+
+    /** See [CaseRepository.setExternalReplyThreadId]. */
+    @Query(
+        $$"""MATCH (c:Case {id: $caseId})
+            SET c.externalReplyThreadId = $externalReplyThreadId
+            """,
+    )
+    fun setExternalReplyThreadId(
+        @Param("caseId") caseId: String,
+        @Param("externalReplyThreadId") externalReplyThreadId: String,
+    )
+
     /**
      * Find all active, non-terminal sub-cases whose parentCaseId matches, with their namespace edge.
      *

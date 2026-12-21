@@ -57,4 +57,11 @@ data class Case(
      *   any platform or namespace configuration that may change later.
      */
     val runCostThreshold: Double? = null,
+    /** INTERNAL key of the chat conversation this case continues (`chat-bridge:<CHANNEL>[:<thread>]`, see [io.whozoss.agentos.chatbridge.ChatBridgeThreadKey]); never in [io.whozoss.agentos.sdk.api.case.CaseDto]. */
+    val externalThreadId: String? = null,
+    /**
+     * INTERNAL key of the message the BOT posted for this case, so that a thread reply under it finds the case; same rules as
+     * [externalThreadId]. Written by [CaseRepository.setExternalReplyThreadId] only; a full save of a stale copy can erase it (accepted).
+     */
+    val externalReplyThreadId: String? = null,
 ) : Entity

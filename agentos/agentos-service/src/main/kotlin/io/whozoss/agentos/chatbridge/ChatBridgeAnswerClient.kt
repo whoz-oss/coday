@@ -14,9 +14,10 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 
-/** Posts an answer to the bridge. Never throws: whether the bridge got it must not change what happens to the case. */
+/** Posts an answer to the bridge. */
 fun interface ChatBridgeAnswerClient {
-    fun post(callback: AnswerCallback)
+    /** True when the bridge accepted the answer; never throws. */
+    fun post(callback: AnswerCallback): Boolean
 }
 
 /**
@@ -38,7 +39,7 @@ class HttpChatBridgeAnswerClient(
             .followRedirects(HttpClient.Redirect.NEVER)
             .build()
 
-    override fun post(callback: AnswerCallback) {
+    override fun post(callback: AnswerCallback): Boolean {
         val outcome =
             try {
                 val body = objectMapper.writeValueAsBytes(callback)
@@ -67,6 +68,7 @@ class HttpChatBridgeAnswerClient(
         if (outcome != null) {
             logger.warn { "[ChatBridge] answer for event ${loggableId(callback.eventId)} not delivered: $outcome" }
         }
+        return outcome == null
     }
 
     companion object : KLogging()

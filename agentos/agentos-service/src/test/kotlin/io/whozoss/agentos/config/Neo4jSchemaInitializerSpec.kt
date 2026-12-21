@@ -105,6 +105,35 @@ class Neo4jSchemaInitializerSpec : StringSpec() {
                 .one().orElse(0L) shouldBe 1L
         }
 
+        "creates the case_creator_external_thread index on (createdBy, externalThreadId), drops the legacy one, and a second run changes nothing" {
+            neo4jClient.query("CREATE INDEX case_external_thread_creator IF NOT EXISTS FOR (c:Case) ON (c.externalThreadId, c.createdBy)").run()
+            runInitializer()
+            runInitializer()
+
+            neo4jClient.query("SHOW INDEXES YIELD name WHERE name = 'case_external_thread_creator' RETURN count(name) AS count")
+                .fetchAs(Long::class.java)
+                .mappedBy { _, record -> record["count"].asLong() }
+                .one().orElse(0L) shouldBe 0L
+            neo4jClient.query(
+                "SHOW INDEXES YIELD name, labelsOrTypes, properties WHERE name = 'case_creator_external_thread' " +
+                    "RETURN labelsOrTypes + properties AS shape"
+            ).fetchAs(List::class.java)
+                .mappedBy { _, record -> record["shape"].asList() }
+                .all().toList() shouldBe listOf(listOf("Case", "createdBy", "externalThreadId"))
+        }
+
+        "creates the case_external_reply_thread_creator index on (externalReplyThreadId, createdBy), and a second run changes nothing" {
+            runInitializer()
+            runInitializer()
+
+            neo4jClient.query(
+                "SHOW INDEXES YIELD name, labelsOrTypes, properties WHERE name = 'case_external_reply_thread_creator' " +
+                    "RETURN labelsOrTypes + properties AS shape"
+            ).fetchAs(List::class.java)
+                .mappedBy { _, record -> record["shape"].asList() }
+                .all().toList() shouldBe listOf(listOf("Case", "externalReplyThreadId", "createdBy"))
+        }
+
         "ensures skill constraints exist and are queryable" {
             runInitializer()
 

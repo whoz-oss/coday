@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.entity.EntityService
 import io.whozoss.agentos.sdk.actor.Actor
+import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import java.util.UUID
 
 /**
@@ -102,6 +103,34 @@ interface CaseService : EntityService<Case, UUID> {
      */
     fun getAllActiveCases(): List<CaseRuntime>
 
+    /** See [CaseRepository.findLatestByExternalThreadId]. */
+    fun findLatestByExternalThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalThreadId: String,
+    ): Case?
+
+    /** See [CaseRepository.findLatestByExternalReplyThreadId]. */
+    fun findLatestByExternalReplyThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalReplyThreadId: String,
+    ): Case?
+
+    /** See [CaseRepository.findReplyCandidates]. */
+    fun findReplyCandidates(
+        namespaceId: UUID,
+        creatorId: UUID,
+        keyPrefix: String,
+        limit: Int,
+    ): List<Case>
+
+    /** See [CaseRepository.setExternalReplyThreadId]. */
+    fun setExternalReplyThreadId(
+        caseId: UUID,
+        externalReplyThreadId: String,
+    )
+
     // ========================================
     // Message handling
     // ========================================
@@ -123,6 +152,21 @@ interface CaseService : EntityService<Case, UUID> {
         answerToEventId: UUID? = null,
         sessionContext: Map<String, Any?>? = null,
     )
+
+    /**
+     * Sends a message from the chat bridge, which cannot show buttons or confirmations, to an EXISTING case, as [actor]. Unlike
+     * [addMessage] it admits the turn atomically, refuses to pile onto a busy case and answers an unanswered free-text question. The
+     * caller serialises calls per conversation. [eventId] is the id of the first stored message or answer (the anchor, and the
+     * duplicate guard); see [ChatBridgeSendResult] for the outcomes. Stop and Kill landing between the claim and the launch
+     * behave as for [addMessage] (documented in `agentos/docs/chat-bridge.md`); a cost pause is not decided here.
+     */
+    fun sendChatBridgeMessage(
+        caseId: UUID,
+        actor: Actor,
+        content: List<MessageContent>,
+        eventId: UUID,
+        sessionContext: Map<String, Any?>? = null,
+    ): ChatBridgeSendResult
 
     // ========================================
     // Execution Control

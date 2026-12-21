@@ -181,4 +181,18 @@ class HttpChatBridgeAnswerClientUnitSpec :
 
             clientFor("http://127.0.0.1:$closedPort/product/answers").post(callback)
         }
+
+        "post says whether the bridge took the callback: true on a 2xx, false on a refusal, a server error and an unreachable bridge" {
+            listOf(200 to true, 204 to true, 404 to false, 401 to false, 500 to false).forEach { (status, expected) ->
+                val bridge = Bridge(status)
+                try {
+                    clientFor(bridge.url).post(callback) shouldBe expected
+                } finally {
+                    bridge.stop()
+                }
+            }
+            val closedPort = ServerSocket(0).use { it.localPort }
+
+            clientFor("http://127.0.0.1:$closedPort/product/answers").post(callback) shouldBe false
+        }
     })

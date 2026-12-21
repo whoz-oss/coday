@@ -50,6 +50,40 @@ interface CaseRepository : EntityRepository<Case, UUID> {
     ): List<Case>
 
     /**
+     * The latest non-removed case of [namespaceId] whose [Case.externalThreadId] equals [externalThreadId], created by [creatorId],
+     * on which that user holds a DIRECT `ADMIN` relation; null when none. Equality, never a prefix; another user's case is never returned.
+     */
+    fun findLatestByExternalThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalThreadId: String,
+    ): Case?
+
+    /** [findLatestByExternalThreadId] on [Case.externalReplyThreadId]. */
+    fun findLatestByExternalReplyThreadId(
+        namespaceId: UUID,
+        creatorId: UUID,
+        externalReplyThreadId: String,
+    ): Case?
+
+    /**
+     * Candidates for a reply under a bot message whose id is unknown: same isolation as [findLatestByExternalThreadId], key starting
+     * with [keyPrefix], [Case.externalReplyThreadId] null; newest first, at most [limit]. The order only bounds how many are asked.
+     */
+    fun findReplyCandidates(
+        namespaceId: UUID,
+        creatorId: UUID,
+        keyPrefix: String,
+        limit: Int,
+    ): List<Case>
+
+    /** Sets [Case.externalReplyThreadId] only: a full save would race with a status change. */
+    fun setExternalReplyThreadId(
+        caseId: UUID,
+        externalReplyThreadId: String,
+    )
+
+    /**
      * Find all active (non-removed), non-terminal sub-cases whose [Case.parentCaseId] matches [parentCaseId].
      *
      */

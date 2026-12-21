@@ -24,6 +24,8 @@ data class CaseNode(
     val scheduledPromptId: String? = null,
     val originCaseId: String? = null,
     val runCostThreshold: Double? = null,
+    val externalThreadId: String? = null,
+    val externalReplyThreadId: String? = null,
     val created: Instant = Instant.now(),
     val createdBy: String? = null,
     val modified: Instant = Instant.now(),
@@ -50,6 +52,8 @@ data class CaseNode(
             scheduledPromptId = scheduledPromptId?.let { UUID.fromString(it) },
             originCaseId = originCaseId?.let { UUID.fromString(it) },
             runCostThreshold = runCostThreshold,
+            externalThreadId = externalThreadId,
+            externalReplyThreadId = externalReplyThreadId,
         )
 
     companion object {
@@ -63,6 +67,8 @@ data class CaseNode(
                 scheduledPromptId = case.scheduledPromptId?.toString(),
                 originCaseId = case.originCaseId?.toString(),
                 runCostThreshold = case.runCostThreshold,
+                externalThreadId = case.externalThreadId,
+                externalReplyThreadId = case.externalReplyThreadId,
                 created = case.metadata.created,
                 createdBy = case.metadata.createdBy,
                 modified = case.metadata.modified,

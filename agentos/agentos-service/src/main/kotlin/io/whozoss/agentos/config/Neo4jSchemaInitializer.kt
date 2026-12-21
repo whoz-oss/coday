@@ -113,6 +113,26 @@ class Neo4jSchemaInitializer(
             ).run()
         logger.info { "[Neo4jSchemaInitializer] Index case_parent_case_id created" }
 
+        // The (externalThreadId, createdBy) index exists only on databases that ran earlier commits of this branch; remove once those are cleaned.
+        neo4jClient.query("DROP INDEX case_external_thread_creator IF EXISTS").run()
+        logger.info { "[Neo4jSchemaInitializer] Legacy index case_external_thread_creator dropped if present" }
+
+        // Chat bridge: creator first, as the channel key is shared by every user: a key prefix then seeks inside one user's cases.
+        neo4jClient
+            .query(
+                "CREATE INDEX case_creator_external_thread IF NOT EXISTS " +
+                    "FOR (c:Case) ON (c.createdBy, c.externalThreadId)",
+            ).run()
+        logger.info { "[Neo4jSchemaInitializer] Index case_creator_external_thread created" }
+
+        // Chat bridge: the case a reply under a bot message continues.
+        neo4jClient
+            .query(
+                "CREATE INDEX case_external_reply_thread_creator IF NOT EXISTS " +
+                    "FOR (c:Case) ON (c.externalReplyThreadId, c.createdBy)",
+            ).run()
+        logger.info { "[Neo4jSchemaInitializer] Index case_external_reply_thread_creator created" }
+
         neo4jClient
             .query(
                 "CREATE INDEX agent_config_namespace_id IF NOT EXISTS FOR (a:AgentConfig) ON (a.namespaceId)",
