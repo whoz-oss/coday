@@ -4,6 +4,7 @@ import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.chat.ChatClientProvider
 import io.whozoss.agentos.chat.forUtilityCall
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.api.user.PromptCacheTtl
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
@@ -149,7 +150,8 @@ class CaseNamingService(
                     null
                 }
         }.onFailure { e ->
-            logger.error(e) { "[CaseNaming] LLM call failed for case $caseId" }
+            // The provider's message can echo the transcript the title is written from: status and class above DEBUG.
+            logger.errorSafe(e) { "[CaseNaming] LLM call failed for case $caseId" }
         }.getOrNull()
     }
 

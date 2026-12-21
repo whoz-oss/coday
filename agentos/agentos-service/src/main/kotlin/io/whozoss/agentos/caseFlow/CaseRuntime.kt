@@ -4,6 +4,7 @@ import io.whozoss.agentos.caseEvent.DefaultCaseEventEmitter
 import io.whozoss.agentos.caseEvent.InMemoryCaseEventList
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.logging.LogContext
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.orchestration.CaseEventEmitter
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -728,7 +729,9 @@ class CaseRuntime(
             }
             throw e
         } catch (e: Exception) {
-            logger.error(e) { "[CaseRuntime $id] Unexpected error during execution" }
+            // Whatever escaped the agent run: it can come from a provider, a tool or a template and carry their
+            // content. Status and class above DEBUG; the status of the case (ERROR) is what the user sees.
+            logger.errorSafe(e) { "[CaseRuntime $id] Unexpected error during execution" }
             commandQueue.clear()
             updateStatus(CaseStatus.ERROR)
             logResponseFinished(CaseStatus.ERROR)

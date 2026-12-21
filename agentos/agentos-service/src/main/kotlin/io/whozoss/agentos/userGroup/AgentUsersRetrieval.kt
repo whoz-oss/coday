@@ -1,5 +1,6 @@
 package io.whozoss.agentos.userGroup
 
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.sdk.tool.ToolContext
 import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import io.whozoss.agentos.util.coRunCatching
@@ -33,7 +34,7 @@ internal suspend fun retrieveAgentUsers(
     val members =
         coRunCatching { usersByAgentLoader(input.agentConfigId, context.namespaceId, context.userId) }
             .onFailure { e ->
-                AgentUsersRetrieval.logger.warn(e) { "[$toolName] Failed to retrieve users for agent ${input.agentConfigId}" }
+                AgentUsersRetrieval.logger.warnSafe(e) { "[$toolName] Failed to retrieve users for agent ${input.agentConfigId}" }
             }.getOrElse {
                 return ToolExecutionResult.error(
                     "Failed to retrieve users for agent ${input.agentConfigId}.",

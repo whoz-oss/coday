@@ -2,6 +2,7 @@ package io.whozoss.agentos.scheduledPrompt
 
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.sdk.api.scheduledPrompt.SchedulerEndType
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.scheduling.annotation.Scheduled
@@ -366,7 +367,7 @@ class SchedulerScanner(
         if (status == RunStatus.CLAIMED && insertedRun != null) {
             runCatching { executor.materialize(insertedRun, scheduledPrompt, agentConfig) }
                 .onFailure { e ->
-                    logger.error(e) {
+                    logger.errorSafe(e) {
                         "[SchedulerScanner] materialize failed for run=${insertedRun.id} sp=${scheduledPrompt.id} — marking FAILED"
                     }
                     runCatching {

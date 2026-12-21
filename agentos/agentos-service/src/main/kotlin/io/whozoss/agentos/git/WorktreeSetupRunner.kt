@@ -3,6 +3,7 @@ package io.whozoss.agentos.git
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import io.whozoss.agentos.git.core.BoundedProcessOutput
 import io.whozoss.agentos.git.core.GitExecutionProperties
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.stereotype.Component
 import java.io.IOException
@@ -54,12 +55,16 @@ class WorktreeSetupRunner(
     ) {
         val command = settings.setupCommand?.takeIf { it.isNotBlank() } ?: return
 
-        logger.info { "Running setup for namespace ${settings.namespaceId} in $worktreePath" }
+        logger.info { "Running setup for namespace ${settings.namespaceId}" }
+        logger.debug { "Running setup for namespace ${settings.namespaceId} in $worktreePath" }
 
         // Setup state is workspace-owned but must not be exposed as shared Exchange documents.
         val home = Files.createDirectories(setupHome.toAbsolutePath().normalize())
         val cache = Files.createDirectories(home.resolve(".cache"))
         val context = "namespace ${settings.namespaceId}, worktree $worktreePath"
+        // Ours above DEBUG: the namespace id and the command length. The worktree path holds the OS user name and the
+        // command is a shell command (redacted, best effort): both are DEBUG only (AGENTOS.md, Log volume, rule 8).
+        val shortContext = "namespace ${settings.namespaceId}, command ${command.length} chars"
         val loggedCommand = redactSecrets(command)
 
         val process =
@@ -81,7 +86,7 @@ class WorktreeSetupRunner(
                         env["CI"] = "true"
                     }.start()
             } catch (e: IOException) {
-                logger.error(e) { "Setup command could not start ($context), command: $loggedCommand" }
+                logger.errorSafe(e, detail = { "$context, command: $loggedCommand" }) { "Setup command could not start ($shortContext)" }
                 throw IllegalStateException("Setup command could not start", e)
             }
 
@@ -94,20 +99,24 @@ class WorktreeSetupRunner(
                     BoundedProcessOutput.Retain.TAIL,
                 )
             } catch (e: TimeoutException) {
-                logger.error {
-                    "Setup command timed out after ${properties.setupTimeout} ($context), command: $loggedCommand"
-                }
+                logger.error { "Setup command timed out after ${properties.setupTimeout} ($shortContext)" }
+                logger.debug { "Setup command timed out ($context), command: $loggedCommand" }
                 throw IllegalStateException("Setup command timed out after ${properties.setupTimeout}", e)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
-                logger.error {
-                    "Setup command was interrupted ($context, timeout ${properties.setupTimeout}), command: $loggedCommand"
-                }
+                logger.error { "Setup command was interrupted ($shortContext, timeout ${properties.setupTimeout})" }
+                logger.debug { "Setup command was interrupted ($context), command: $loggedCommand" }
                 throw IllegalStateException("Setup command was interrupted", e)
             }
 
         if (result.exitCode != 0) {
+            // Metadata above DEBUG: the exit code and the sizes. What the command printed is shell output (it can quote
+            // the repository, a token the redaction missed, a path): DEBUG, where the diagnosis of a failed setup is.
             logger.error {
+                "Setup command failed ($shortContext): exit ${result.exitCode}, output truncated: ${result.truncated}, " +
+                    "stderr ${result.stderr.length} chars, stdout ${result.stdout.length} chars"
+            }
+            logger.debug {
                 buildString {
                     append("Setup command failed ($context): exit ${result.exitCode}, ")
                     append("output truncated: ${result.truncated}, command: $loggedCommand")
@@ -115,9 +124,8 @@ class WorktreeSetupRunner(
                     appendOutput("stdout", result.stdout, result.truncated && result.stdout.length >= properties.maxOutputChars)
                 }
             }
-            // The output goes to the server log above (redacted; the environment is cleared, so
-            // service secrets are not present in it) but stays out of the exception message and out of
-            // the persisted public failure reason, which callers expose to users.
+            // The output stays out of the exception message and out of the persisted public failure reason, which
+            // callers expose to users.
             throw IllegalStateException("Setup command failed (exit ${result.exitCode})")
         }
         logger.info { "Setup completed for namespace ${settings.namespaceId}" }

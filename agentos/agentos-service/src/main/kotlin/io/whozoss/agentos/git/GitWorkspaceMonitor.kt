@@ -3,6 +3,7 @@ package io.whozoss.agentos.git
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression
 import org.springframework.scheduling.annotation.Scheduled
@@ -61,7 +62,7 @@ class GitWorkspaceMonitor(
             batch.asSequence().takeWhile { !stopRequested() }.forEach(::observe)
         } catch (e: Exception) {
             countError()
-            logger.warn(e) { "Workspace status sweep failed" }
+            logger.warnSafe(e) { "Workspace status sweep failed" }
         } finally {
             sample.stop(meterRegistry.timer(SWEEP_TIMER))
         }
@@ -77,7 +78,7 @@ class GitWorkspaceMonitor(
             if (statuses.refresh(binding, repository).summary?.error != null) countError()
         } catch (e: Exception) {
             countError()
-            logger.warn(e) { "Workspace status refresh failed for ${binding.rootCaseId}" }
+            logger.warnSafe(e) { "Workspace status refresh failed for ${binding.rootCaseId}" }
         }
     }
 

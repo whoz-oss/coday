@@ -24,6 +24,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.GetMapping
@@ -242,7 +243,7 @@ class CaseEventSseController(
                     // the normal end of a stream, not an error.
                     logger.debug { "SSE stream for case $caseId ended: ${error.message}" }
                 } else {
-                    logger.error(error) { "Error in event stream for case $caseId" }
+                    logger.errorSafe(error) { "Error in event stream for case $caseId" }
                 }
                 emitter.completeWithError(error)
             }

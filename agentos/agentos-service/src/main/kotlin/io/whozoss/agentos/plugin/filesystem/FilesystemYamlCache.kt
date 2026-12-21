@@ -130,18 +130,22 @@ class FilesystemYamlCache<T>(
     }
 
     /**
-     * A file that does not parse is a configuration mistake, not a failure of the service: one WARN line with the
-     * whole parser message, folded on one line (Jackson puts the line and column of the error on a following line
-     * of it), once per version of the file and per day. The stack trace, about two hundred lines of Jackson and
-     * Spring frames that say nothing about the file, stays at DEBUG.
+     * A file that does not parse is a configuration mistake, not a failure of the service: one WARN line, once per
+     * version of the file and per day, naming the file (its name, not its path, which holds the OS user name) and the
+     * class of the error. The parser message folded on one line (Jackson puts the line and column of the error on a
+     * following line of it) quotes the content of the file, and the full path, so both stay at DEBUG with the stack
+     * trace, about two hundred lines of Jackson and Spring frames.
      */
     private fun reportParseFailure(file: Path, error: Throwable) {
         val modified = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrDefault(-1L)
         val report = ReportedFailure(modified, LocalDate.now(clock))
         if (reportedFailures.put(file, report) == report) return
         val message = error.message?.lineSequence()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString(" ")
-        logger.warn { "[FilesystemYamlCache] Skipping $file, it does not parse: $message" }
-        logger.debug(error) { "[FilesystemYamlCache] Parse failure of $file" }
+        logger.warn {
+            "[FilesystemYamlCache] Skipping ${file.fileName}, it does not parse (${error::class.simpleName}): " +
+                "enable DEBUG on this class for the reason"
+        }
+        logger.debug(error) { "[FilesystemYamlCache] Skipping $file, it does not parse: $message" }
     }
 
     companion object : KLogging() {

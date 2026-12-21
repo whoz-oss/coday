@@ -7,6 +7,8 @@ import io.whozoss.agentos.caseEvent.writtenText
 import io.whozoss.agentos.caseFlow.preferredLanguage
 import io.whozoss.agentos.caseFlow.userDisplayName
 import io.whozoss.agentos.config.LimitsConfigProperties
+import io.whozoss.agentos.logging.errorSafe
+import io.whozoss.agentos.logging.warnSafe
 import io.whozoss.agentos.metrics.ToolMetricsService
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
@@ -252,7 +254,8 @@ class AgentAdvanced(
                 // DI wiring bug — surface loudly so prod logs catch it. Still emit a WarnEvent
                 // so the per-case lifecycle terminates cleanly, but the operator-facing signal
                 // is the error log, not the per-run warning.
-                logger.error(e) { "AgentAdvanced confirmation flow misconfigured for case $caseId" }
+                // A confirmation-flow wiring bug: the text is ours, but the throwable of the other branches is not.
+                logger.errorSafe(e) { "AgentAdvanced confirmation flow misconfigured for case $caseId" }
                 emit(
                     WarnEvent(
                         namespaceId = namespaceId,
@@ -264,7 +267,9 @@ class AgentAdvanced(
                 // Tool registry desync OR LLM hallucinated a tool name — ops-relevant signal,
                 // log at error level so it surfaces in production monitoring. Still emit a
                 // WarnEvent so the per-case lifecycle terminates cleanly.
-                logger.error(e) { "AgentAdvanced received an intention referencing an unknown tool for case $caseId" }
+                // The tool name is chosen by the LLM: it can be anything it wrote, so it stays out of the log above
+                // DEBUG (the WarnEvent below shows it to the case).
+                logger.errorSafe(e) { "AgentAdvanced received an intention referencing an unknown tool for case $caseId" }
                 emit(
                     WarnEvent(
                         namespaceId = namespaceId,
@@ -643,9 +648,8 @@ class AgentAdvanced(
                 // If the case was stopped, this exception is a side effect of the stop, not a real failure:
                 // ensureActive() then throws a CancellationException so the run ends without reporting an error.
                 currentCoroutineContext().ensureActive()
-                logger.warn(e) {
-                    "[AgentAdvanced] implicit-consent tool execution failed for ${tool.name}"
-                }
+                // A tool failure carries the tool's own words (payload, path, server text): class above DEBUG.
+                logger.warnSafe(e) { "[AgentAdvanced] implicit-consent tool execution failed for ${tool.name}" }
                 val durationMs =
                     toolMetricsService?.stopTimerAndSendMetrics(
                         sample = sample,
@@ -891,7 +895,7 @@ class AgentAdvanced(
                     // If the case was stopped, this exception is a side effect of the stop, not a real failure:
                     // ensureActive() then throws a CancellationException so the run ends without reporting an error.
                     currentCoroutineContext().ensureActive()
-                    logger.warn(e) {
+                    logger.warnSafe(e) {
                         "[AgentAdvanced] tool execution failed during confirmation resolution for ${pending.toolName}"
                     }
                     toolMetricsService?.stopTimerAndSendMetrics(
@@ -1689,9 +1693,8 @@ Generate ONLY the JSON object matching the input schema above, Output requiremen
                     // If the case was stopped, this exception is a side effect of the stop, not a real failure:
                     // ensureActive() then throws a CancellationException so the run ends without reporting an error.
                     currentCoroutineContext().ensureActive()
-                    logger.warn(e) {
-                        "[AgentAdvanced] $name tool '${tool.name}' failed in ${startedAt.elapsedNow()}, " +
-                            "success=false, errorType=${e::class.simpleName}"
+                    logger.warnSafe(e) {
+                        "[AgentAdvanced] $name tool '${tool.name}' failed in ${startedAt.elapsedNow()}, success=false"
                     }
                     val durationMs =
                         toolMetricsService?.stopTimerAndSendMetrics(

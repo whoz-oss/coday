@@ -60,6 +60,7 @@ import io.whozoss.agentos.util.IdCompressorService
 import io.whozoss.agentos.workflow.LoopWorkflowRunnerService
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import io.whozoss.agentos.logging.warnSafe
 import mu.KLogging
 import org.springframework.stereotype.Service
 import tools.jackson.databind.ObjectMapper
@@ -541,7 +542,7 @@ class AgentServiceImpl(
                         ),
                     )
                 }.onFailure { error ->
-                    logger.warn(error) { "Could not emit the load failure notice of integration '$integrationName' for case $caseId" }
+                    logger.warnSafe(error) { "Could not emit the load failure notice of integration '$integrationName' for case $caseId" }
                 }
             }
         }

@@ -96,17 +96,15 @@ class GitWorkspaceStatusService(
         try {
             step(progress)
         } catch (e: Exception) {
-            // Never translate unavailable/stale data into NONE or CLOSED. Fixed public wording: the
-            // persisted error is returned by the API. The log keeps the exception message (the runner and
-            // GitHubApi never put credentials in it). This runs on every poll of every workspace: WARN only when
-            // the status becomes unavailable (the previous poll had no error), DEBUG while it stays so, and the
-            // stack trace always at DEBUG. The end of the failure is reported by [reportRecovery].
+            // Fixed public wording: the persisted error is returned by the API. The message of a Git failure can quote
+            // a remote URL or a path (OS user name): above DEBUG the class only, the message and the stack trace at
+            // DEBUG. This runs on every poll of every workspace: WARN only when the status becomes unavailable (the
+            // previous poll had no error), DEBUG while it stays so. The end of the failure is reported by
+            // [reportRecovery].
             if (current.summary?.error == null) {
-                logger.warn { "Git status unavailable for case ${current.rootCaseId}: ${e.message}" }
-            } else {
-                logger.debug { "Git status still unavailable for case ${current.rootCaseId}: ${e.message}" }
+                logger.warn { "Git status unavailable for case ${current.rootCaseId} (${e::class.simpleName})" }
             }
-            logger.debug(e) { "Git status failure for case ${current.rootCaseId}" }
+            logger.debug(e) { "Git status unavailable for case ${current.rootCaseId}: ${e.message}" }
             progress.copy(summary = progress.summary.copy(prState = PrState.UNKNOWN, error = STATUS_UNAVAILABLE))
         }
 

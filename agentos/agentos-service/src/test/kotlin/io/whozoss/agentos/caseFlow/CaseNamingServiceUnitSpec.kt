@@ -1,7 +1,9 @@
 package io.whozoss.agentos.caseFlow
 
+import ch.qos.logback.classic.Level
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldHaveMaxLength
 import io.mockk.every
 import io.mockk.mockk
@@ -9,6 +11,7 @@ import io.mockk.verify
 import io.whozoss.agentos.aiModel.AiModelService
 import io.whozoss.agentos.aiProvider.AiProviderService
 import io.whozoss.agentos.chat.ChatClientProvider
+import io.whozoss.agentos.logging.LogRuleAssertions
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.aiProvider.AiApiType
@@ -22,6 +25,7 @@ import io.whozoss.agentos.sdk.caseEvent.MessageContent
 import io.whozoss.agentos.sdk.caseEvent.MessageEvent
 import io.whozoss.agentos.sdk.caseFlow.CaseStatus
 import io.whozoss.agentos.sdk.entity.EntityMetadata
+import kotlinx.coroutines.runBlocking
 import org.springframework.ai.chat.client.ChatClient
 import java.util.UUID
 
@@ -190,6 +194,21 @@ class CaseNamingServiceUnitSpec :
         // -------------------------------------------------------------------------
         // Fallback: LLM call fails or returns blank
         // -------------------------------------------------------------------------
+
+        "a failed LLM call is logged above DEBUG by status and class only: the provider message echoing the prompt stays at DEBUG" {
+            val chatClientProvider = mockk<ChatClientProvider>()
+            chatClientProvider.stub(stubbedChatClientThrows(LogRuleAssertions.providerErrorEchoing("PROMPT-ECHO-MARKER")))
+            val service = buildService(chatClientProvider = chatClientProvider)
+            val case = makeCase()
+            val events: List<CaseEvent> = listOf(messageEvent("PROMPT-ECHO-MARKER please review", case.id))
+
+            val logged = LogRuleAssertions.capture(CaseNamingService::class.java) { runBlocking { service.nameCase(case, events) { } } }
+
+            val error = logged.single { it.level == Level.ERROR }
+            error.formattedMessage shouldContain "HTTP 429"
+            error.formattedMessage shouldContain "case ${case.id}"
+            with(LogRuleAssertions) { logged.assertMarkerOnlyAtDebug("PROMPT-ECHO-MARKER") }
+        }
 
         "uses first-message fallback when LLM call throws" {
             val chatClientProvider = mockk<ChatClientProvider>()

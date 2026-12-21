@@ -26,6 +26,7 @@ import io.whozoss.agentos.exception.PromptResolutionException
 import io.whozoss.agentos.exception.ResourceNotFoundException
 import io.whozoss.agentos.exception.UnprocessableEntityException
 import io.whozoss.agentos.logging.LogContext
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.logging.withLogContext
 import io.whozoss.agentos.namespace.NamespaceCaseListUpdateBroadcaster
 import io.whozoss.agentos.namespace.NamespaceService
@@ -777,7 +778,10 @@ class CaseServiceImpl(
                         }
                     }
                 } catch (e: PromptResolutionException) {
-                    logger.warn(e) { "Prompt resolution failed for case $caseId: ${e.message}" }
+                    // The message names the prompt the user typed (cycle, missing argument): DEBUG only. It reaches
+                    // the case through the WarnEvent below.
+                    logger.warn { "Prompt resolution failed for case $caseId (${e::class.simpleName})" }
+                    logger.debug(e) { "Prompt resolution failed for case $caseId: ${e.message}" }
                     runtime.addUserMessage(actor, content, answerToEventId, sessionContext, rerunOf)
                     runtime.emitEvent(
                         storeEvent(
@@ -1156,8 +1160,9 @@ class CaseServiceImpl(
             } catch (e: AdvancedExecutionNotSupportedException) {
                 // A configuration error the user can act on: show it in the case, not only in the logs.
                 // Rethrown so the turn fails exactly like any other resolution failure (case in ERROR,
-                // a delegation reports a failed sub-case rather than an empty success).
-                logger.warn { "Case $caseId: ${e.message}" }
+                // a delegation reports a failed sub-case rather than an empty success). The message names our agent
+                // and model; it is the WarnEvent below that shows it.
+                logger.warn { "Case $caseId: agent $agentName cannot run in ADVANCED execution mode on its model" }
                 storeEvent(
                     WarnEvent(
                         namespaceId = runtime.namespaceId,
@@ -1196,7 +1201,9 @@ class CaseServiceImpl(
                 .run(events, shouldContinue)
                 .catch { error ->
                     outcome = UsageOutcome.FAILED
-                    logger.error(error) { "Error in agent $agentName for case $caseId" }
+                    // The agent's failure can carry a provider body, a tool payload or a template value: status and
+                    // class above DEBUG. The WarnEvent below shows the message to the case.
+                    logger.errorSafe(error) { "Error in agent $agentName for case $caseId" }
                     storeEvent(
                         WarnEvent(
                             namespaceId = runtime.namespaceId,
@@ -1807,7 +1814,7 @@ class CaseServiceImpl(
         if (shouldTrigger) {
             scope.launch(LogContext.mdcContext(LogContext.CASE_ID to case.id, LogContext.NAMESPACE_ID to case.namespaceId)) {
                 runCatching { caseNamingService.nameCase(case, events, emitEvent) }
-                    .onFailure { e -> logger.error(e) { "[CaseNaming] Failed for case ${case.id}" } }
+                    .onFailure { e -> logger.errorSafe(e) { "[CaseNaming] Failed for case ${case.id}" } }
             }
         }
     }
@@ -1830,7 +1837,7 @@ class CaseServiceImpl(
             scope.launch(LogContext.mdcContext(LogContext.CASE_ID to case.id, LogContext.NAMESPACE_ID to case.namespaceId)) {
                 try {
                     coRunCatching { summaryService.summarizeCase(case, events) }
-                        .onFailure { e -> logger.error(e) { "[CaseSummary] Failed for case ${case.id}" } }
+                        .onFailure { e -> logger.errorSafe(e) { "[CaseSummary] Failed for case ${case.id}" } }
                 } finally {
                     summariesInFlight.remove(case.id)
                 }

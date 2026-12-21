@@ -218,7 +218,10 @@ Do not wrap in code blocks. Do not add any text before or after the JSON.
                     ),
                 )
             } catch (e: AgentIntentionGenerationException) {
-                logger.warn { "Intention generation attempt failed: ${e.message}" }
+                // The message of UnknownTool names the tool the LLM wrote, and the exception holds the whole response:
+                // the class above DEBUG, the message at DEBUG.
+                logger.warn { "Intention generation attempt failed (${e::class.simpleName})" }
+                logger.debug { "Intention generation attempt failed: ${e.message}" }
                 AttemptFailure(e.response to e)
             }
         }

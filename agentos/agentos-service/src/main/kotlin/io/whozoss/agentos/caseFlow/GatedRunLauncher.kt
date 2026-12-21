@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import io.whozoss.agentos.logging.errorSafe
 import mu.KLogging
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -230,7 +231,8 @@ internal class GatedRunLauncher(
         runtime: CaseRuntime,
         cause: Exception,
     ) {
-        logger.error(cause) { "Could not check whether case ${runtime.id} may run; its instruction was not started" }
+        // The gate reads the workspace binding (paths, repository): the failure can quote them, DEBUG only.
+        logger.errorSafe(cause) { "Could not check whether case ${runtime.id} may run; its instruction was not started" }
         dropTurn(
             runtime,
             "This message could not be started because its workspace could not be checked. Send it again.",
