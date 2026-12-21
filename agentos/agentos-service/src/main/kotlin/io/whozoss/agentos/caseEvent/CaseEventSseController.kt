@@ -1,6 +1,7 @@
 package io.whozoss.agentos.caseEvent
 
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -39,6 +40,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * SSE endpoint for streaming case events in real time.
  *
+ * A reader of a case that is not terminal subscribes to the [CaseEventBus] by case id: it does not depend on a
+ * runtime being in memory, and it never creates, restores or looks up one. Whatever publishes to the bus for that
+ * case, now or later, reaches the stream.
+ *
  * Tagged "sse" to be excluded from OpenAPI generation (ng-openapi-gen.json).
  * Clients should use the browser EventSource API, not a regular HTTP client.
  */
@@ -60,6 +65,12 @@ class CaseEventSseController(
      * without it simply serves no hand raises.
      */
     private val handRaiseRegistry: CaseHandRaiseRegistry? = null,
+    /**
+     * Where the live events of a case come from. Defaults to a private in-memory bus so that a controller built by
+     * hand compiles; in the application the shared [InMemoryCaseEventBus] bean is injected, the one the runtimes
+     * publish to.
+     */
+    private val caseEventBus: CaseEventBus = InMemoryCaseEventBus(),
 ) {
     private val heartbeatIntervalMs get() = caseConfig.sseHeartbeatIntervalMs
 
@@ -77,6 +88,14 @@ class CaseEventSseController(
      *
      * A case that does not exist, or that was removed, answers 404 instead of an empty
      * stream, which is what stops a client from reconnecting to it forever (#1616).
+     *
+     * A case that is not terminal gets a stream that stays open, with a heartbeat, whether or not a runtime exists:
+     * live events come from the [CaseEventBus], and presence and hand raises are sent on every such stream. A
+     * terminal case (`KILLED`, `ERROR`) keeps the historical behaviour: history if asked, then the stream ends. It
+     * subscribes to nothing.
+     *
+     * `collaborative` is deprecated: it is accepted and ignored, so that a client and a server of different versions
+     * keep working together.
      */
     @Operation(
         tags = ["sse"],
@@ -84,7 +103,11 @@ class CaseEventSseController(
         description =
             "Every SSE frame uses the stable event name 'case-event'. " +
                 "Its JSON CaseEvent payload carries the subtype in its 'type' discriminant. " +
-                "includePreviousEvents defaults to true. collaborative=true keeps inactive cases subscribed without running an agent.",
+                "includePreviousEvents defaults to true. " +
+                "The stream of a case that is not terminal stays open, with or without a running agent, " +
+                "and also carries 'case-presence' and 'case-hand-raises' frames. " +
+                "The stream of a terminal case (KILLED, ERROR) replays its history, then ends. " +
+                "collaborative is deprecated and ignored.",
         responses = [
             ApiResponse(
                 responseCode = "200",
@@ -98,10 +121,16 @@ class CaseEventSseController(
     @GetMapping("/{caseId}/events", produces = ["text/event-stream"])
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
     @HideOnAccessDenied
+    @Suppress("UNUSED_PARAMETER")
     fun streamEvents(
         @PathVariable caseId: UUID,
         @RequestParam(defaultValue = "true") includePreviousEvents: Boolean = true,
-        @RequestParam(defaultValue = "false") collaborative: Boolean = false,
+        @Parameter(
+            deprecated = true,
+            description = "Deprecated: accepted and ignored. Every stream of a case that is not terminal is live.",
+        )
+        @RequestParam(defaultValue = "false")
+        collaborative: Boolean = false,
     ): SseEmitter {
         logger.debug { "Client connecting to event stream for case: $caseId" }
 
@@ -110,8 +139,11 @@ class CaseEventSseController(
         // for as long as the tab stays open. Each of those reconnections takes one of the six
         // connections a browser grants per origin, which the live case streams already need
         // in full (#1616). Any status but 200 makes the browser give up instead.
-        caseService.findById(caseId, withRemoved = false)
-            ?: throw ResourceNotFoundException("Case $caseId not found")
+        val case =
+            caseService.findById(caseId, withRemoved = false)
+                ?: throw ResourceNotFoundException("Case $caseId not found")
+        // A terminal case is out of the live stream on purpose: history, then the end of the stream.
+        val live = !case.status.isTerminal()
 
         val emitter = SseEmitter(0L) // Infinite timeout
         // History is replayed in the background and may be empty: the headers would wait for a frame (sendOpenFrame).
@@ -123,20 +155,22 @@ class CaseEventSseController(
             includePreviousEvents = includePreviousEvents,
             caseId = caseId,
             emitter = emitter,
-            collaborative = collaborative,
+            live = live,
         )
 
-         // Heartbeat: periodically send an SSE comment frame so that a client
-         // disconnect is detected even when the case is IDLE and emits no events.
-         // Without this, the collector coroutine above stays suspended on collect()
-         // indefinitely, keeping the SharedFlow subscriber alive and blocking eviction.
+        // Heartbeat: periodically send an SSE comment frame so that a client
+        // disconnect is detected even when the case is IDLE and emits no events.
+        // Without this, the collector coroutine above stays suspended on collect()
+        // indefinitely, keeping the bus subscriber alive and blocking eviction.
         startHeartbeatJob(scope = scope, emitter = emitter, caseId = caseId)
 
-        // Presence: a viewer of a shared case is told who else is there, and told again whenever that changes.
-        if (collaborative) startPresenceJob(scope = scope, caseId = caseId, emitter = emitter)
+        if (live) {
+            // Presence: a viewer is told who else is there, and told again whenever that changes.
+            startPresenceJob(scope = scope, caseId = caseId, emitter = emitter)
 
-        // Hand raises: a viewer of a shared case is told which invited agents have their hand up, now and on change.
-        if (collaborative) startHandRaiseJob(scope = scope, caseId = caseId, emitter = emitter)
+            // Hand raises: a viewer is told which invited agents have their hand up, now and on change.
+            startHandRaiseJob(scope = scope, caseId = caseId, emitter = emitter)
+        }
 
         emitter.onCompletion {
             logger.debug { "SSE emitter completed for case $caseId" }
@@ -160,18 +194,18 @@ class CaseEventSseController(
      * a bounded per-connection queue while history is replayed, then sent in FIFO order.
      * A durable event which is visible both in history and in the live queue is emitted once,
      * keyed by its stable CaseEvent id.
+     *
+     * When [live] is false (terminal case) nothing is subscribed: the history is replayed if asked, then the
+     * emitter completes. When it is true the stream then stays open until the client leaves or the live buffer
+     * saturates, whether or not a runtime exists for the case.
      */
     private fun startCaseJob(
         scope: CoroutineScope,
         includePreviousEvents: Boolean,
         caseId: UUID,
         emitter: SseEmitter,
-        collaborative: Boolean,
+        live: Boolean,
     ) {
-        val activeCase = when {
-            collaborative -> caseService.getCaseRuntime(caseId)
-            else -> caseService.findActiveRuntime(caseId)
-        }
         val liveEvents = Channel<CaseEvent>(LIVE_BUFFER_CAPACITY)
         val invalidated = AtomicBoolean(false)
 
@@ -184,22 +218,23 @@ class CaseEventSseController(
             }
         }
 
-        // UNDISTPATCHED subscribes to the hot SharedFlow before the repository replay starts.
-        // trySend is deliberately non-blocking: this collector must never feed back pressure
-        // into CaseRuntime. A full queue is an explicit reconnect/replay signal, never a drop.
-        activeCase?.let { runtime ->
+        if (live) {
+            // UNDISPATCHED registers the collector on the hot SharedFlow before this call returns, hence before the
+            // repository replay starts, and before a concurrent bus.release could drop an unused entry.
+            // trySend is deliberately non-blocking: this collector must never feed back pressure
+            // into the publishers. A full queue is an explicit reconnect/replay signal, never a drop.
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                runtime.events.collect { event ->
+                caseEventBus.subscribe(caseId).collect { event ->
                     if (liveEvents.trySend(event).isFailure) {
                         invalidateForSaturation(SseConnectionSaturatedException(caseId))
                     }
                 }
             }
-            // The runtime never blocks: a rejected tryEmit means its own live buffer
+            // The bus never blocks: a rejected tryEmit means its own live buffer
             // cannot preserve the stream. Close this connection so EventSource reconnects
             // and durable history is replayed rather than continuing with a gap.
             scope.launch {
-                runtime.deliveryFailureCount.drop(1).first()
+                caseEventBus.deliveryFailureCount(caseId).drop(1).first()
                 invalidateForSaturation(SseConnectionSaturatedException(caseId))
             }
         }
@@ -209,27 +244,27 @@ class CaseEventSseController(
                 val emittedEventIds = mutableSetOf<UUID>()
 
                 if (includePreviousEvents) {
-                // Replay persisted history first so clients connecting mid-run
-                // or reconnecting after a disconnect receive the full sequence.
+                    // Replay persisted history first so clients connecting mid-run
+                    // or reconnecting after a disconnect receive the full sequence.
                     caseEventService.findByParent(caseId).forEach { event ->
                         sendIfNew(event, emittedEventIds, emitter)
                     }
                 }
 
-                if (activeCase == null) {
+                if (live) {
+                    // First drain all live events accumulated while persistence was replayed.
+                    // Thereafter receive continuously from the same FIFO queue.
+                    while (true) {
+                        val buffered = liveEvents.tryReceive().getOrNull() ?: break
+                        sendIfNew(buffered, emittedEventIds, emitter)
+                    }
+                    for (event in liveEvents) {
+                        sendIfNew(event, emittedEventIds, emitter)
+                        logger.trace { "Event ${event.type} sent to SSE for case $caseId" }
+                    }
+                } else {
+                    // Terminal case: the history was the whole answer.
                     emitter.complete()
-                    return@launch
-                }
-
-                // First drain all live events accumulated while persistence was replayed.
-                // Thereafter receive continuously from the same FIFO queue.
-                while (true) {
-                    val buffered = liveEvents.tryReceive().getOrNull() ?: break
-                    sendIfNew(buffered, emittedEventIds, emitter)
-                }
-                for (event in liveEvents) {
-                    sendIfNew(event, emittedEventIds, emitter)
-                    logger.trace { "Event ${event.type} sent to SSE for case $caseId" }
                 }
             } catch (e: CancellationException) {
             // Normal path: collectorJob was cancelled because the client disconnected
@@ -252,6 +287,7 @@ class CaseEventSseController(
     /**
      * Registers this connection as a viewer of the case, and sends the people present, now and on each change, as a
      * `case-presence` frame: `{"userIds": [...]}`, every user once whatever the number of tabs they have open.
+     * Called on every stream of a case that is not terminal.
      *
      * Subscribed before the registration (UNDISPATCHED), so that the viewer receives the frame their own arrival
      * triggers, which is also the snapshot of who was already there. The connection leaves when its scope ends, which
@@ -354,7 +390,7 @@ class CaseEventSseController(
                     // A failed keep-alive write is the most reliable signal of client disconnection:
                     // SseEmitter does not always fire onError/onCompletion on a broken pipe.
                     // Cancelling the whole scope also tears down the startCaseJob collector and
-                    // releases its SharedFlow subscription in CaseRuntime, preventing a coroutine leak.
+                    // releases its subscription on the CaseEventBus, preventing a coroutine leak.
                     scope.cancel()
                 }
             }

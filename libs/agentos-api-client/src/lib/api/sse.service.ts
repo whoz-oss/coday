@@ -178,10 +178,10 @@ export class SseService extends BaseService {
 
   /**
    * Stream case events via SSE
-   * Every SSE frame uses the stable event name \&#39;case-event\&#39;. Its JSON CaseEvent payload carries the subtype in its \&#39;type\&#39; discriminant. includePreviousEvents defaults to true. collaborative&#x3D;true keeps inactive cases subscribed without running an agent.
+   * Every SSE frame uses the stable event name \&#39;case-event\&#39;. Its JSON CaseEvent payload carries the subtype in its \&#39;type\&#39; discriminant. includePreviousEvents defaults to true. The stream of a case that is not terminal stays open, with or without a running agent, and also carries \&#39;case-presence\&#39; and \&#39;case-hand-raises\&#39; frames. The stream of a terminal case (KILLED, ERROR) replays its history, then ends. collaborative is deprecated and ignored.
    * @param caseId
    * @param includePreviousEvents
-   * @param collaborative
+   * @param collaborative Deprecated: accepted and ignored. Every stream of a case that is not terminal is live.
    * @param observe set whether or not to return the data Observable as the body, response or events. defaults to returning the body.
    * @param reportProgress flag to report request and response progress.
    */

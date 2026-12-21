@@ -2,6 +2,7 @@ package io.whozoss.agentos.caseFlow
 
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.whozoss.agentos.caseEvent.CaseEventBus
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
@@ -63,6 +64,7 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
     @Autowired lateinit var namespaceService: NamespaceService
     @Autowired lateinit var userService: UserService
     @Autowired lateinit var caseService: CaseService
+    @Autowired lateinit var caseEventBus: CaseEventBus
     @Autowired lateinit var caseEventService: CaseEventService
     @Autowired lateinit var userRepository: UserRepository
     @Autowired lateinit var permissionNodeRepository: PermissionNodeNeo4jRepository
@@ -110,20 +112,19 @@ class CaseControllerMvcIntegrationSpec : SuperAdminCallerSpec() {
 
     init {
 
-        "two collaborative MVC readers receive passive messages and unavailable invocation is denied without AI" {
+        "two MVC readers receive passive messages and unavailable invocation is denied without AI" {
             val ns = namespaceService.create(Namespace(name = "collaborative-two-readers"))
             val case = caseService.create(Case(namespaceId = ns.id, title = "Team smoke"))
             val readers = List(2) {
                 mockMvc.perform(get("/api/cases/${case.id}/events")
-                    .param("includePreviousEvents", "true")
-                    .param("collaborative", "true"))
+                    .param("includePreviousEvents", "true"))
                     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted())
                     .andReturn()
             }
             try {
-                val runtime = caseService.getCaseRuntime(case.id)
+                // The readers subscribe to the bus by case id: no runtime exists yet, and none is needed.
                 kotlinx.coroutines.withTimeout(5_000) {
-                    while (runtime.subscriptionCount.value < 2) kotlinx.coroutines.delay(10)
+                    while (caseEventBus.subscriberCount(case.id).value < 2) kotlinx.coroutines.delay(10)
                 }
                 listOf("first passive message", "second passive message").forEach { text ->
                     mockMvc.perform(post("/api/cases/${case.id}/messages")
