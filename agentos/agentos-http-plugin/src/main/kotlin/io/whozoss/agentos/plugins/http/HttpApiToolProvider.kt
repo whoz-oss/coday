@@ -96,7 +96,7 @@ class HttpApiToolProvider @JvmOverloads constructor(
                     namespaceId,
                     configName = configName,
                     reason = outcome.reason,
-                    logReason = "the OpenAPI document is not available",
+                    logReason = "the OpenAPI document is not available (${outcome.kind})",
                 )
             }
             is CatalogueOutcome.Ready -> {
