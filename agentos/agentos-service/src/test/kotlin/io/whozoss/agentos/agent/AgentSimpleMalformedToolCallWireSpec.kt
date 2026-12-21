@@ -369,8 +369,11 @@ class AgentSimpleMalformedToolCallWireSpec :
                         events.filterIsInstance<ToolResponseEvent>().associate { it.toolName to it.text() } shouldBe
                             expectedResults.mapKeys { (id, _) -> if (id == "call_a") "repo__readFile" else "FILES__readFile" }
                         mapper.readTree(stub.requestBodies(path)[1]).toolResults() shouldBe expectedResults
-                        // The agent's message is the whole stream of the run.
-                        events.answer() shouldBe "Let me look.Done."
+                        // The text before the calls is a message of its own, the answer is the other.
+                        events
+                            .filterIsInstance<MessageEvent>()
+                            .map { (it.content.single() as MessageContent.Text).content } shouldBe
+                            listOf("Let me look.", "Done.")
                     }
                 }
 

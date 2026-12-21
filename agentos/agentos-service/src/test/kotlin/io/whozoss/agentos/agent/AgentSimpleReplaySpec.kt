@@ -226,15 +226,80 @@ class AgentSimpleReplaySpec :
                 continued.map(::shape) + "assistant text=A cat. calls=[]" + "user <user name=\"User\">And now?</user>"
         }
 
-        "the stored final message still holds the whole streamed text" {
+        "the text a model response wrote before its calls is stored as its own message, ahead of the calls" {
+            // given
             val requests = CopyOnWriteArrayList<Prompt>()
+
+            // when
             val run =
                 agent(requests) { index ->
                     if (index == 0) response("Let me look.", call("toolu_a", "{}")) else response("Done.")
                 }.run(listOf(userMessage("Run the tools"))) { true }.toList()
 
-            val message = run.filterIsInstance<MessageEvent>().single()
-            (message.content.single() as MessageContent.Text).content shouldBe "Let me look.Done."
+            // then
+            val messages = run.filterIsInstance<MessageEvent>()
+            messages.map { (it.content.single() as MessageContent.Text).content } shouldBe listOf("Let me look.", "Done.")
+            val request = run.filterIsInstance<ToolRequestEvent>().single()
+            (run.indexOf(messages[0]) < run.indexOf(request)) shouldBe true
+            (run.indexOf(request) < run.indexOf(messages[1])) shouldBe true
+            // The history is read back ordered by timestamp: the text must not be dated after the call it precedes.
+            (messages[0].timestamp < request.timestamp) shouldBe true
+        }
+
+        "a model response that wrote nothing before its calls stores no message for them" {
+            // given
+            val requests = CopyOnWriteArrayList<Prompt>()
+
+            // when
+            val run =
+                agent(requests) { index ->
+                    if (index == 0) response("", call("toolu_a", "{}")) else response("Done.")
+                }.run(listOf(userMessage("Run the tools"))) { true }.toList()
+
+            // then
+            run.filterIsInstance<MessageEvent>().map { (it.content.single() as MessageContent.Text).content } shouldBe
+                listOf("Done.")
+        }
+
+        "a message stored ahead of its calls is not replayed twice, and a message that merely looks like it is kept" {
+            // given
+            val events =
+                listOf(
+                    userMessage("Go"),
+                    agentMessage("Let me look."),
+                    request("r1", roundId = "round-1", roundText = "Let me look.", providerCallId = "toolu_a"),
+                    toolResponse("r1"),
+                    // The same words said later, with no call after them: a message of its own.
+                    agentMessage("Let me look."),
+                )
+
+            // when
+            val replayed = replayAgent().convertEventsToMessages(events)
+
+            // then
+            replayed.map(::shape) shouldBe
+                listOf(
+                    "user <user name=\"User\">Go</user>",
+                    "assistant text=Let me look. calls=[toolu_a testTool {}]",
+                    "tool [toolu_a testTool done]",
+                    "assistant text=Let me look. calls=[]",
+                )
+        }
+
+        "the stored messages of a run hold, together, the whole streamed text" {
+            // given
+            val requests = CopyOnWriteArrayList<Prompt>()
+
+            // when
+            val run =
+                agent(requests) { index ->
+                    if (index == 0) response("Let me look.", call("toolu_a", "{}")) else response("Done.")
+                }.run(listOf(userMessage("Run the tools"))) { true }.toList()
+
+            // then
+            run
+                .filterIsInstance<MessageEvent>()
+                .joinToString("") { (it.content.single() as MessageContent.Text).content } shouldBe "Let me look.Done."
         }
 
         "a message stored before a question is not replayed twice when the tool requests carry its text" {
@@ -405,13 +470,14 @@ class AgentSimpleReplaySpec :
             val nextTurn = listOf(firstTurn) + storedA + userMessage("@B what now?")
             val replayed = replayAgent().convertEventsToMessages(nextTurn)
 
-            // A's words come once, in its own message, not as this agent's text before A's calls.
+            // A's words come once each, as its own messages, not as this agent's text before A's calls.
             replayed.map(::shape) shouldBe
                 listOf(
                     "user <user name=\"User\">@A look it up</user>",
+                    "user <agent name=\"A\">Let me look.</agent>",
                     "assistant text= calls=[toolu_a testTool {\"n\":1}]",
                     "tool [toolu_a testTool done]",
-                    "user <agent name=\"A\">Let me look.Done.</agent>",
+                    "user <agent name=\"A\">Done.</agent>",
                     "user <user name=\"User\">@B what now?</user>",
                 )
         }

@@ -29,9 +29,11 @@ describe('UserProfileComponent (prompt cache)', () => {
   let prefsStub: {
     enterKeyBehavior: ReturnType<typeof signal<'send' | 'newline'>>
     showTechnical: ReturnType<typeof signal<boolean>>
+    answerLayout: ReturnType<typeof signal<'grouped' | 'perResponse'>>
     allNamespacesInSidebar: ReturnType<typeof signal<boolean>>
     setEnterKeyBehavior: jest.Mock
     setShowTechnical: jest.Mock
+    setAnswerLayout: jest.Mock
     setAllNamespacesInSidebar: jest.Mock
   }
   let fixture: ComponentFixture<UserProfileComponent>
@@ -70,9 +72,11 @@ describe('UserProfileComponent (prompt cache)', () => {
     prefsStub = {
       enterKeyBehavior: signal<'send' | 'newline'>('send'),
       showTechnical: signal(true),
+      answerLayout: signal<'grouped' | 'perResponse'>('grouped'),
       allNamespacesInSidebar: signal(false),
       setEnterKeyBehavior: jest.fn(),
       setShowTechnical: jest.fn(),
+      setAnswerLayout: jest.fn(),
       setAllNamespacesInSidebar: jest.fn(),
     }
 

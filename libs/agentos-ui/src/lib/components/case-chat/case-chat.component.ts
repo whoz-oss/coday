@@ -176,6 +176,7 @@ import { MessageImageComponent } from '../message-image/message-image.component'
 import { configChangeQuestionIds } from './config-change-questions'
 import { buildTurnMetrics, formatTurnDuration, latestContextUsage, TurnMetrics } from './turn-metrics'
 import { groupToolCalls, summarizeToolGroup, ToolGroupSummary, toolRunKey } from './tool-call-groups'
+import { foldAgentAnswers, MessageItem } from './answer-layout'
 import { writtenExchangeFiles, writtenFilesOfCalls } from './exchange-written-files'
 import { CostPipe } from '../../pipes/cost.pipe'
 import { TokenCountPipe } from '../../pipes/token-count.pipe'
@@ -459,6 +460,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
    * Populated at SSE ingestion time so the computed() timeline stays synchronous.
    */
   private readonly messageHtmlCache = new Map<string, SafeHtml>()
+
+  /** The markdown of the answers folded into one by the grouped layout, by the ids and the length of what they fold. */
+  private readonly foldedAnswerHtmlCache = new Map<string, SafeHtml>()
 
   // ---------------------------------------------------------------------------
   // Edit and re-run of a user message
@@ -1245,6 +1249,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   /** Technical logs visibility: a user preference (My profile), shown by default. */
   protected readonly showTechnical: Signal<boolean> = this.preferences.showTechnical
 
+  /** How an agent's answer is laid out when it writes between its tool calls: see [UserPreferencesPort.answerLayout]. */
+  protected readonly answerLayout = this.preferences.answerLayout
+
   readonly showToolCallsOverride = input(true)
   protected readonly showToolCalls = computed(() => this.showToolCallsOverride())
 
@@ -1434,6 +1441,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     const showTechnical = this.showTechnical()
     const showToolCalls = this.showToolCalls()
     const delegations = this.delegations()
+    const perResponse = this.answerLayout() === 'perResponse'
+    const running = this.isRunning()
 
     // Identify the last CaseStatusEvent so that only it may emit a terminal notice.
     // A superseded KILLED/ERROR status is a historical fact, not the current state,
@@ -1491,15 +1500,25 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     // a turn carries everything the user needs; the identical ones until their next message are dropped.
     const warningsThisTurn = new Set<string>()
     // Track the last role to detect group boundaries (consecutive same-role messages).
-    // Any non-message item (tool call, technical event) resets the group.
+    // Any non-message item (technical event, notice...) resets the group; a tool call does too, unless each response
+    // is its own block: the answers of one agent then chain under one header, tool calls between them or not.
     let lastMessageRole: string | null = null
+    // The answers of the agent run in progress, which the grouped layout shows only once it is over.
+    let openRunAnswers: MessageItem[] = []
+    const closeOpenRun = (): void => {
+      for (const answer of openRunAnswers) answer.runOpen = false
+      openRunAnswers = []
+    }
     // Index of the agent message the current turn's footer belongs to, if the turn produced one.
     let lastAgentMessageIndex: number | null = null
     for (const e of allEvents) {
       // A run opening closes whatever the previous one left behind: a turn killed mid-flight emits
       // no finished event, and without this its answer would still be waiting to receive the next
       // turn's figures.
-      if (e.type === 'AgentRunningEvent') lastAgentMessageIndex = null
+      if (e.type === 'AgentRunningEvent') {
+        lastAgentMessageIndex = null
+        closeOpenRun()
+      }
       if (e.type === 'AgentFinishedEvent') {
         const metrics = turnMetrics.get(e.id)
         const item = lastAgentMessageIndex === null ? undefined : items[lastAgentMessageIndex]
@@ -1507,6 +1526,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         // its figures. They stay in the usage panel rather than being moved onto someone else's answer.
         if (metrics && item?.kind === 'message') item.metrics = metrics
         lastAgentMessageIndex = null
+        closeOpenRun()
       }
       if (e.type === 'MessageEvent') {
         const msg = e as CaseMessageEvent
@@ -1518,10 +1538,13 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           lastMessageRole = null
           warningsThisTurn.clear()
           lastAgentMessageIndex = null
+          closeOpenRun()
           items.push({ kind: 'handoff', eventId: e.id, event: msg, handRaise })
           continue
         }
-        const author = `${role}:${msg.actor.id}`
+        // An answer chains to the previous one of the same agent (no new header) as long as it comes from the same
+        // model: a change of model is worth saying again.
+        const author = `${role}:${msg.actor.id}${role === 'AGENT' ? `:${this.agentModelAttribution(msg) ?? ''}` : ''}`
         const isFirstInGroup = author !== lastMessageRole
         lastMessageRole = author
         // A new user message opens a turn: a failure that persists is worth warning about again,
@@ -1529,6 +1552,9 @@ export class CaseChatComponent implements OnInit, OnDestroy {
         if (role === 'USER' && msg.startsAgentTurn !== false) {
           warningsThisTurn.clear()
           lastAgentMessageIndex = null
+          // A turn that was cut short has no finished event: the user speaking again is what ends its run, and its
+          // answers must not stay hidden behind a run that is over.
+          closeOpenRun()
         }
         // The message being re-run shows the text that was sent: its cached markdown is the one of the original.
         const isPending = pendingRerun?.targetId === e.id
@@ -1542,7 +1568,15 @@ export class CaseChatComponent implements OnInit, OnDestroy {
           isLastInGroup: false,
           pending: isPending,
         })
-        if (role === 'AGENT') lastAgentMessageIndex = items.length - 1
+        if (role === 'AGENT') {
+          lastAgentMessageIndex = items.length - 1
+          const pushed = items[lastAgentMessageIndex]
+          // Only while the case runs: a run killed before its end must not keep its answers hidden for good.
+          if (!perResponse && running && pushed?.kind === 'message' && !isPending) {
+            pushed.runOpen = true
+            openRunAnswers.push(pushed)
+          }
+        }
       } else if (e.type === 'ToolRequestEvent' || e.type === 'ToolResponseEvent') {
         const requestId = e.toolRequestId ?? e.id
         if (!seenToolIds.has(requestId)) {
@@ -1559,7 +1593,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
             items.push({ kind: 'tool', call })
           }
         }
-        lastMessageRole = null
+        if (!perResponse) lastMessageRole = null
       } else if (e.type === 'SubCaseStartedEvent') {
         const delegation = delegations.find((candidate) => candidate.delegationId === e.delegationId)
         if (delegation && !emittedDelegationIds.has(delegation.delegationId)) {
@@ -1600,15 +1634,47 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       }
     }
 
-    for (let index = 0; index < items.length; index++) {
-      const item = items[index]
-      if (item?.kind !== 'message') continue
-      const next = items[index + 1]
-      item.isLastInGroup = next?.kind !== 'message' || next.isFirstInGroup
+    // The grouped layout makes one block of the answers an agent wrote around its tool calls, and shows it only once
+    // its run is over: until then the streaming block holds the text, as it always did.
+    const laidOut = perResponse
+      ? items
+      : foldAgentAnswers(items, (run) => this.foldAnswers(run)).filter(
+          (item) => !(item.kind === 'message' && item.runOpen)
+        )
+
+    // A message ends its group when the next thing that is not a tool call is not a message of the same group.
+    let following: TimelineItem | undefined
+    for (let index = laidOut.length - 1; index >= 0; index--) {
+      const item = laidOut[index]
+      if (item?.kind === 'message') {
+        item.isLastInGroup = following?.kind !== 'message' || following.isFirstInGroup
+        following = item
+      } else if (item && item.kind !== 'tool' && item.kind !== 'toolGroup') {
+        following = item
+      }
     }
 
-    return groupToolCalls(items)
+    return groupToolCalls(laidOut)
   })
+
+  /**
+   * One answer made of [run], the answers an agent wrote around its tool calls: the text of all of them one after the
+   * other, as the stream said it, at the place of the last, which keeps the figures of the turn. It opens a group, as
+   * the tool calls before it ended the previous one.
+   */
+  private foldAnswers(run: MessageItem[]): MessageItem {
+    const last = run[run.length - 1]!
+    const text = run.map((answer) => this.bodyOf(answer.event)).join('')
+    const key = `${run.map((answer) => answer.event.id).join('+')}:${text.length}`
+    if (!this.foldedAnswerHtmlCache.has(key)) this.foldedAnswerHtmlCache.set(key, this.renderMarkdown(text))
+    return {
+      ...last,
+      event: withText(last.event, text),
+      html: this.foldedAnswerHtmlCache.get(key) ?? '',
+      isFirstInGroup: true,
+      folded: true,
+    }
+  }
 
   /** Id of the latest run stopped at its iteration limit, while no user message has followed it. */
   protected readonly continuableStopId = computed<string | null>(() => {
@@ -2152,6 +2218,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
               this.messageHtmlCache.set(event.id, this.renderMarkdown(text))
             }
             if (msg.actor.role === 'AGENT') {
+              // One block per response: the text before the tool calls is stored as a message of its own, as is the
+              // answer, and the streaming bubble that showed them gives way to it. In the grouped layout the answer is
+              // one block shown at the end of the run, so the bubble keeps accumulating until then.
+              if (this.answerLayout() === 'perResponse') this.streamingText.set('')
               this.caseState.notifyAgentMessageEvent(msg)
             } else {
               this.refreshFilesCarriedBy(msg)
@@ -2675,6 +2745,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     this.caseGone.set(false)
     this.events.set([])
     this.messageHtmlCache.clear()
+    this.foldedAnswerHtmlCache.clear()
     this.editingId.set(null)
     this.pendingRerun.set(null)
     this.rerunError.set(null)

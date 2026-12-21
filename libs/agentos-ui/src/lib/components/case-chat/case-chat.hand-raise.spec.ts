@@ -148,6 +148,7 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
             shouldSend: jest.fn().mockReturnValue(false),
             composerHint: () => 'hint',
             showTechnical: signal(false),
+            answerLayout: signal('grouped'),
             showUsage: signal(true),
             setShowUsage: jest.fn(),
             enterKeyBehavior: signal('send'),

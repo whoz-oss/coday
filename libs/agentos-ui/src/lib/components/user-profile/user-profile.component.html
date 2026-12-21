@@ -75,6 +75,17 @@
           (valueChange)="setShowTechnical($event)"
         />
       </ds-form-field>
+      <ds-form-field
+        label="Agent answers"
+        hint="When an agent writes between its tool calls: one block once it is done, or each step where it was written."
+      >
+        <ds-segmented
+          label="Agent answers"
+          [options]="answerLayoutOptions"
+          [value]="answerLayout()"
+          (valueChange)="setAnswerLayout($event)"
+        />
+      </ds-form-field>
     </ds-group>
 
     @if (isEditing()) {

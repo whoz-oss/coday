@@ -206,6 +206,8 @@ describe('CaseChatComponent — submit with attachments', () => {
   /** Stand-in of the changed-files count of the Files button: the real one reads the Git workspace of the case. */
   let gitChanges: { count: WritableSignal<number | null>; bind: jest.Mock }
   let showTechnical: ReturnType<typeof signal<boolean>>
+  /** The layout of an agent's answer the chat reads: grouped unless a test says otherwise, like the real default. */
+  let answerLayout: WritableSignal<'grouped' | 'perResponse'>
   /** The usage strip preference the chat reads, and the setter the menu calls. */
   let showUsage: WritableSignal<boolean>
   let setShowUsage: jest.Mock
@@ -239,6 +241,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     calls = []
     gitChanges = { count: signal<number | null>(null), bind: jest.fn() }
     showTechnical = signal(true)
+    answerLayout = signal<'grouped' | 'perResponse'>('grouped')
     showUsage = signal(true)
     setShowUsage = jest.fn()
     aiModels = {
@@ -324,6 +327,7 @@ describe('CaseChatComponent — submit with attachments', () => {
             shouldSend: jest.fn().mockReturnValue(false),
             composerHint: () => 'hint',
             showTechnical,
+            answerLayout,
             showUsage,
             setShowUsage,
             enterKeyBehavior: signal('send'),
@@ -1119,6 +1123,97 @@ describe('CaseChatComponent — submit with attachments', () => {
     expect(messages.map((item) => item.isLastInGroup)).toEqual([true, true])
   })
 
+  describe('the layout of an agent answer written around its tool calls', () => {
+    const agentText = (id: string, text: string) => ({
+      id,
+      type: 'MessageEvent',
+      timestamp: '2026-01-01T00:00:00Z',
+      actor: { id: 'agent-1', role: 'AGENT', displayName: 'Dev' },
+      llmProvider: 'anthropic',
+      llmModel: 'claude-opus',
+      content: [{ type: 'Text', content: text }],
+    })
+    const conversation = [
+      {
+        id: 'u-1',
+        type: 'MessageEvent',
+        timestamp: '2026-01-01T00:00:00Z',
+        actor: { id: 'user-1', role: 'USER', displayName: 'Me' },
+        content: [{ type: 'Text', content: 'Go' }],
+      },
+      agentText('a-1', 'Let me look.'),
+      { id: 'r-1', type: 'ToolRequestEvent', toolRequestId: 't-1', toolName: 'FILES__readFile', timestamp: '2026-01-01T00:00:01Z' },
+      agentText('a-2', 'Done.'),
+    ]
+    const messagesOf = (ref: ComponentRef<CaseChatComponent>) =>
+      ref.instance['timeline']().filter((item) => item.kind === 'message')
+
+    it('chains the answers of one agent under one header, the last one closing the group, when each step has its block', () => {
+      answerLayout.set('perResponse')
+      const ref = makeComponent()
+      ref.instance['events'].set(conversation as never)
+
+      const messages = messagesOf(ref)
+      expect(messages.map((item) => item.event.id)).toEqual(['u-1', 'a-1', 'a-2'])
+      expect(messages.map((item) => item.isFirstInGroup)).toEqual([true, true, false])
+      expect(messages.map((item) => item.isLastInGroup)).toEqual([true, false, true])
+    })
+
+    it('names the model again when it changes in the middle of the chain', () => {
+      answerLayout.set('perResponse')
+      const ref = makeComponent()
+      ref.instance['events'].set([
+        ...conversation.slice(0, 3),
+        { ...agentText('a-2', 'Done.'), llmModel: 'claude-haiku' },
+      ] as never)
+
+      expect(messagesOf(ref).map((item) => item.isFirstInGroup)).toEqual([true, true, true])
+    })
+
+    it('folds the answers into one block, in order, when the answer is one block', () => {
+      const ref = makeComponent()
+      ref.instance['events'].set(conversation as never)
+
+      const messages = messagesOf(ref)
+      expect(messages.map((item) => item.event.id)).toEqual(['u-1', 'a-2'])
+      const folded = messages[1]!
+      expect(ref.instance['messageText'](folded)).toBe('Let me look.Done.')
+      expect(folded.folded).toBe(true)
+      expect(folded.isFirstInGroup).toBe(true)
+    })
+
+    it('shows the answer of a run in progress only through the streaming block, then the whole of it at the end', () => {
+      const ref = makeComponent()
+      ref.instance['isRunning'].set(true)
+      ref.instance['events'].set(conversation as never)
+      expect(messagesOf(ref).map((item) => item.event.id)).toEqual(['u-1'])
+
+      ref.instance['isRunning'].set(false)
+      ref.instance['events'].set([
+        ...conversation,
+        { id: 'f-1', type: 'AgentFinishedEvent', agentName: 'Dev', timestamp: '2026-01-01T00:00:02Z' },
+      ] as never)
+      expect(messagesOf(ref).map((item) => item.event.id)).toEqual(['u-1', 'a-2'])
+    })
+
+    it('does not hold back the answers of an earlier turn, finished or not, while the next one runs', () => {
+      const ref = makeComponent()
+      ref.instance['isRunning'].set(true)
+      ref.instance['events'].set([
+        ...conversation,
+        {
+          id: 'u-2',
+          type: 'MessageEvent',
+          timestamp: '2026-01-01T00:00:03Z',
+          actor: { id: 'user-1', role: 'USER', displayName: 'Me' },
+          content: [{ type: 'Text', content: 'And then?' }],
+        },
+      ] as never)
+
+      expect(messagesOf(ref).map((item) => item.event.id)).toEqual(['u-1', 'a-2', 'u-2'])
+    })
+  })
+
   it('keeps a team draft on failure and prevents duplicate human posts', async () => {
     const ref = makeComponent()
     shareCase(ref)
@@ -1569,6 +1664,49 @@ describe('CaseChatComponent — submit with attachments', () => {
       globalThis.EventSource = original
       log.mockRestore()
       warn.mockRestore()
+    }
+  })
+
+  it('hands the streamed text over to the agent message that stores it, so each answer keeps its own block', () => {
+    answerLayout.set('perResponse')
+    const original = globalThis.EventSource
+    const source = Object.assign(new EventTarget(), {
+      close: jest.fn(),
+      onerror: null as ((event: Event) => void) | null,
+    })
+    globalThis.EventSource = jest.fn(() => source) as unknown as typeof EventSource
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined)
+    const ref = makeComponent()
+    try {
+      ref.instance['connectSse']()
+      const emit = (type: string, id: string, fields: object = {}) =>
+        source.dispatchEvent(new MessageEvent(type, { data: JSON.stringify({ type, id, ...fields }) }))
+      const agentMessage = (id: string, text: string) =>
+        emit('MessageEvent', id, {
+          actor: { id: 'agent-1', role: 'AGENT', displayName: 'Agent' },
+          content: [{ type: 'Text', content: text }],
+        })
+
+      emit('TextChunkEvent', 'chunk-1', { chunk: 'Let me ' })
+      emit('TextChunkEvent', 'chunk-2', { chunk: 'look.' })
+      expect(ref.instance['streamingText']()).toBe('Let me look.')
+
+      // The text before the tool calls is stored as a message: it replaces the streaming bubble.
+      agentMessage('message-1', 'Let me look.')
+      expect(ref.instance['streamingText']()).toBe('')
+      emit('ToolRequestEvent', 'request-1', { toolRequestId: 'tool-1', toolName: 'FILES__readFile' })
+      emit('TextChunkEvent', 'chunk-3', { chunk: 'Done.' })
+      expect(ref.instance['streamingText']()).toBe('Done.')
+
+      agentMessage('message-2', 'Done.')
+      expect(ref.instance['streamingText']()).toBe('')
+      const messages = ref.instance['timeline']().filter((item) => item.kind === 'message')
+      expect(messages).toHaveLength(2)
+      expect(ref.instance['timeline']().some((item) => item.kind === 'streaming')).toBe(false)
+    } finally {
+      ref.destroy()
+      globalThis.EventSource = original
+      log.mockRestore()
     }
   })
 

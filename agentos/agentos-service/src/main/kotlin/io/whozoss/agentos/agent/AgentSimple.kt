@@ -1,5 +1,6 @@
 package io.whozoss.agentos.agent
 
+import io.whozoss.agentos.caseEvent.promptText
 import io.whozoss.agentos.caseEvent.sinceContextReset
 import io.whozoss.agentos.chat.UnknownToolCallback
 import io.whozoss.agentos.chat.UnknownToolHandler
@@ -91,10 +92,16 @@ internal class ToolImagesProduced : RuntimeException("A tool produced images", n
  * [MAX_IMAGE_CONTINUATIONS] such restarts happen per run; past it, a tool with images behaves as before and
  * its images are only attached from the next user turn on.
  *
+ * What the model writes before calling tools is part of the conversation, not of the final answer: each model response
+ * that wrote text before its calls stores it as an agent message of its own, right before its first [ToolRequestEvent]
+ * (see [emitToolEvent]), so that the user reads it where it was said, it survives a reload, and the final message
+ * only holds what the model wrote after its last call. The replay leaves that message out of the conversation it
+ * rebuilds, because the assistant message of the tool calls already carries the same text
+ * ([ToolRequestEvent.roundText]).
+ *
  * A tool may also end the run with an [AgentInterrupt] (a question to the user, a redirect). What the model streamed
- * before calling it is not lost: it is stored as the agent's message, ahead of the [AgentFinishedEvent] that closes the
- * turn and of the question or redirect that follows, and the replay leaves it out of the assistant message of the
- * tool calls, which already carries it ([ToolRequestEvent.roundText]).
+ * before calling it is not lost either: it is stored as just described, ahead of the [AgentFinishedEvent] that closes
+ * the turn and of the question or redirect that follows.
  *
  * A malformed tool call fails the call, not the run, so that the model can correct it. A call to a tool the request
  * does not declare runs as an [UnknownTool] (see [io.whozoss.agentos.chat.UnknownToolCallback]): recorded and
@@ -397,14 +404,17 @@ class AgentSimple(
 
     /** What one streamed call (with the Spring AI tool rounds it ran) produced. */
     private class StreamOutcome(
-        /** Text streamed by the model, raw. */
+        /**
+         * Text streamed by the model, raw, without the texts of its responses already stored as agent messages (the ones
+         * that preceded tool calls, see [emitToolEvent]): what the model wrote after its last call.
+         */
         val content: String,
         val maxIterationsReached: Int?,
         /** True when the call was cut short because a tool produced images ([ToolImagesProduced]). */
         val imagesProduced: Boolean,
         /**
          * The [AgentInterrupt] a tool ended the call with, when it did. [content] then holds the text the model
-         * streamed before calling that tool, which would otherwise die with the exception.
+         * streamed after the last response stored as a message, which would otherwise die with the exception.
          */
         val interrupt: AgentInterrupt? = null,
     )
@@ -424,16 +434,60 @@ class AgentSimple(
         requestedReasoningEffort = requestedReasoningEffort,
     )
 
-    /** Emits what the tool callbacks queued, and records the durable ones in [durableEvents]. */
+    /** Emits what the tool callbacks queued (see [emitToolEvent]), and records the durable ones in [durableEvents]. */
     private suspend fun FlowCollector<CaseEvent>.drainToolEvents(
         channel: Channel<CaseEvent>,
         durableEvents: MutableList<CaseEvent>,
+        storedRoundTexts: StringBuilder,
+        namespaceId: UUID,
+        caseId: UUID,
     ) {
         while (true) {
             val toolEvent = channel.tryReceive().getOrNull() ?: break
-            emit(toolEvent)
-            if (toolEvent is ToolRequestEvent || toolEvent is ToolResponseEvent) durableEvents.add(toolEvent)
+            emitToolEvent(
+                toolEvent = toolEvent,
+                durableEvents = durableEvents,
+                storedRoundTexts = storedRoundTexts,
+                namespaceId = namespaceId,
+                caseId = caseId,
+            )
         }
+    }
+
+    /**
+     * Emits an event a tool callback queued, and records it in [durableEvents] when it is a tool request or response.
+     *
+     * A request that opens a model response (it carries [ToolRequestEvent.roundText]) first stores the text of that
+     * response as an agent message of its own, and appends it to [storedRoundTexts]: what the model streams is the
+     * texts of its responses one after the other, so the text of the call that no message holds yet is the streamed
+     * text without that prefix (see [StreamOutcome.content]). Live consumers drop their streaming buffer when the
+     * message arrives.
+     *
+     * The message is dated one millisecond before the request it precedes: the request was stamped when the tool
+     * callback built it, earlier than this message is created, and the history is read back ordered by timestamp, so
+     * without this a reload would put the request first (and the replay would no longer see the message as the text of
+     * that response, see [isRoundAnnouncement]). A millisecond, not less, in case the store keeps no finer.
+     */
+    private suspend fun FlowCollector<CaseEvent>.emitToolEvent(
+        toolEvent: CaseEvent,
+        durableEvents: MutableList<CaseEvent>,
+        storedRoundTexts: StringBuilder,
+        namespaceId: UUID,
+        caseId: UUID,
+    ) {
+        (toolEvent as? ToolRequestEvent)?.roundText?.takeIf { it.isNotEmpty() }?.let { roundText ->
+            storedRoundTexts.append(roundText)
+            roundText
+                .stripConversationTags()
+                .takeIf { it.isNotEmpty() }
+                ?.let { agentMessage(namespaceId, caseId, it).copy(timestamp = toolEvent.timestamp.minusMillis(1)) }
+                ?.let { roundMessage ->
+                    emit(roundMessage)
+                    durableEvents.add(roundMessage)
+                }
+        }
+        emit(toolEvent)
+        if (toolEvent is ToolRequestEvent || toolEvent is ToolResponseEvent) durableEvents.add(toolEvent)
     }
 
     /**
@@ -442,7 +496,8 @@ class AgentSimple(
      * Returns normally when the call completed, or with [StreamOutcome.imagesProduced] when a tool callback
      * ended it with [ToolImagesProduced], or with [StreamOutcome.interrupt] when it ended it with an
      * [AgentInterrupt]. In both cases the tool events still queued are emitted before returning, and the outcome
-     * holds the text streamed so far. Every durable tool event of the call is added to [durableEvents].
+     * holds the text streamed since the last model response that called tools, whose own text was stored as a message
+     * (see [emitToolEvent]). Every durable tool event and message of the call is added to [durableEvents].
      *
      * The text of a model response always precedes its tool calls (Spring AI runs a tool once the response is
      * complete), so the stream is read before the tool events: the chunks buffered when a tool interrupts the run are
@@ -466,6 +521,8 @@ class AgentSimple(
         // the following LLM round) from the UI until the model eventually produced text.
         // Keeping those two sources separate makes the live activity timeline truthful.
         val contentBuilder = StringBuilder()
+        // The texts of the model responses stored as messages of their own so far (see emitToolEvent).
+        val storedRoundTexts = StringBuilder()
         var currentTurnLogged = false
         val latencyLoggingEnabled = logger.isDebugEnabled
         var maxIterationsReached: Int? = null
@@ -555,10 +612,14 @@ class AgentSimple(
                         toolEventChannel.onReceiveCatching { received ->
                             received.exceptionOrNull()?.let { throw it }
                             received.getOrNull()?.let { toolEvent ->
-                                emit(toolEvent)
-                                if (toolEvent is ToolRequestEvent) durableEvents.add(toolEvent)
+                                emitToolEvent(
+                                    toolEvent = toolEvent,
+                                    durableEvents = durableEvents,
+                                    storedRoundTexts = storedRoundTexts,
+                                    namespaceId = namespaceId,
+                                    caseId = caseId,
+                                )
                                 if (toolEvent is ToolResponseEvent) {
-                                    durableEvents.add(toolEvent)
                                     currentTurnLogged = false
                                     // The tool response has been handed back to Spring AI.
                                     // Tell live consumers that the next LLM turn is underway.
@@ -575,15 +636,25 @@ class AgentSimple(
             val interrupt = causes.filterIsInstance<AgentInterrupt>().firstOrNull()
             if (interrupt == null && causes.none { it is ToolImagesProduced }) throw e
             // The tool response was queued just before the signal: it may not have been received yet.
-            drainToolEvents(toolEventChannel, durableEvents)
+            drainToolEvents(
+                channel = toolEventChannel,
+                durableEvents = durableEvents,
+                storedRoundTexts = storedRoundTexts,
+                namespaceId = namespaceId,
+                caseId = caseId,
+            )
             return StreamOutcome(
-                contentBuilder.toString(),
+                contentBuilder.toString().removePrefix(storedRoundTexts.toString()),
                 maxIterationsReached,
                 imagesProduced = interrupt == null,
                 interrupt = interrupt,
             )
         }
-        return StreamOutcome(contentBuilder.toString(), maxIterationsReached, imagesProduced = false)
+        return StreamOutcome(
+            contentBuilder.toString().removePrefix(storedRoundTexts.toString()),
+            maxIterationsReached,
+            imagesProduced = false,
+        )
     }
 
     /**
@@ -609,10 +680,12 @@ class AgentSimple(
      * Tool calls are replayed as the model sent them, so that a turn repeats the prefix the provider cached during
      * the previous one: one assistant message per model response ([ToolRequestEvent.roundId]), with the text the
      * model wrote before its calls ([ToolRequestEvent.roundText], for this agent's own calls) and the ids it gave
-     * them ([ToolRequestEvent.providerCallId], when every provider accepts them). The agent's message stored at the
-     * end of the run repeats those texts at its start (the stream is stored whole), so that start is left out of it,
-     * see [ownMessage]. Calls recorded without their response (older events) are grouped up to the next message or
-     * the end of the run.
+     * them ([ToolRequestEvent.providerCallId], when every provider accepts them). The text of a response is stored as
+     * an agent message right before its first call (see [emitToolEvent]): that message is left out, see
+     * [isRoundAnnouncement], since the assistant message of the calls already carries it. Events recorded before that
+     * stored the whole stream in the message that ends the run, which repeats those texts at its start: that start is
+     * left out of it, see [ownMessage]. Calls recorded without their response (older events) are grouped up to the
+     * next message or the end of the run.
      */
     internal fun convertEventsToMessages(allEvents: List<CaseEvent>): List<Message> {
         val events = allEvents.sinceContextReset()
@@ -643,6 +716,14 @@ class AgentSimple(
         fun ToolRequestEvent.replayCallId(): String =
             providerCallId?.takeIf { it !in ambiguousProviderIds && PORTABLE_CALL_ID.matches(it) } ?: toolRequestId
 
+        // The messages that only state the text of the model response whose calls follow them, and those responses.
+        val announcements =
+            events.indices
+                .filter { index -> isRoundAnnouncement(event = events[index], next = events.getOrNull(index + 1)) }
+                .toSet()
+        val announcedRounds =
+            announcements.mapNotNull { index -> (events[index + 1] as ToolRequestEvent).roundId }.toSet()
+
         // Determine which tool responses get image Media attachments (newest-first budget walk).
         // maxDetailedChars = Int.MAX_VALUE disables text compression — AgentSimple has no history
         // compression; imageCharCost value is neutral since it is only multiplied when images are
@@ -655,7 +736,14 @@ class AgentSimple(
             ).plan(events)
 
         fun flush() =
-            flushPendingToolCalls(messages, pendingRequests, toolResponses, plan, roundTexts) { it.replayCallId() }
+            flushPendingToolCalls(
+                messages,
+                pendingRequests,
+                toolResponses,
+                plan,
+                roundTexts,
+                announcedRounds,
+            ) { it.replayCallId() }
 
         val lastUserMessageIndex =
             events.indexOfLast {
@@ -666,16 +754,19 @@ class AgentSimple(
         events.forEachIndexed { index, event ->
             when (event) {
                 is MessageEvent -> {
-                    // Inject session context as a UserMessage immediately before the last user message.
-                    if (index == lastUserMessageIndex) {
-                        event.sessionContextPromptText()?.let { messages.add(UserMessage(it)) }
+                    // The text of a response stored ahead of its calls is replayed by the calls themselves.
+                    if (index !in announcements) {
+                        // Inject session context as a UserMessage immediately before the last user message.
+                        if (index == lastUserMessageIndex) {
+                            event.sessionContextPromptText()?.let { messages.add(UserMessage(it)) }
+                        }
+                        flush()
+                        when (val message = event.toSpringAiMessage(id.toString())) {
+                            is AssistantMessage -> ownMessage(message, roundTexts)?.let { messages.add(it) }
+                            else -> messages.add(message)
+                        }
+                        roundTexts.clear()
                     }
-                    flush()
-                    when (val message = event.toSpringAiMessage(id.toString())) {
-                        is AssistantMessage -> ownMessage(message, roundTexts)?.let { messages.add(it) }
-                        else -> messages.add(message)
-                    }
-                    roundTexts.clear()
                 }
 
                 is ToolRequestEvent -> {
@@ -725,6 +816,23 @@ class AgentSimple(
     }
 
     /**
+     * Whether [event] is the message this agent stored for the text of a model response ([emitToolEvent]), which the
+     * [next] event, the first call of that response, carries too ([ToolRequestEvent.roundText]). Only the message
+     * stored right before the call counts: any other agent message is a message of its own.
+     */
+    private fun isRoundAnnouncement(
+        event: CaseEvent,
+        next: CaseEvent?,
+    ): Boolean =
+        event is MessageEvent &&
+            next is ToolRequestEvent &&
+            event.actor.role == ActorRole.AGENT &&
+            event.actor.id == id.toString() &&
+            next.roundId != null &&
+            next.agentId == id &&
+            next.roundText?.stripConversationTags() == event.content.promptText()
+
+    /**
      * The agent's own [message] as replayed: without the texts of the model responses replayed before it
      * ([roundTexts]), which it repeats at its start, and not at all when it is made only of them (the message
      * stored when a tool with images cut a call short). A message that does not start with them (a conversation
@@ -755,8 +863,9 @@ class AgentSimple(
      * this flush must be called at every such boundary — and only at those boundaries.
      *
      * The requests of one model response ([ToolRequestEvent.roundId]) of this agent get that response's text
-     * ([ToolRequestEvent.roundText], empty when the model wrote none), which is appended to [roundTexts]; calls are
-     * replayed under [replayCallId]. Requests recorded without their response get no text, as before, and so do
+     * ([ToolRequestEvent.roundText], empty when the model wrote none), which is appended to [roundTexts] unless the
+     * response is in [announcedRounds] (its text was stored as a message of its own, which no later message repeats);
+     * calls are replayed under [replayCallId]. Requests recorded without their response get no text, as before, and so do
      * another agent's: its words are not replayed as this agent's own, its message says them.
      *
      * The accumulated calls come from recorded [ToolRequestEvent]s only: the calls of an assistant round
@@ -774,6 +883,7 @@ class AgentSimple(
         toolResponses: Map<String, ToolResponseEvent>,
         plan: ToolReplayPlan,
         roundTexts: StringBuilder,
+        announcedRounds: Set<String>,
         replayCallId: (ToolRequestEvent) -> String,
     ) {
         if (pendingRequests.isEmpty()) return
@@ -795,7 +905,7 @@ class AgentSimple(
         if (requests.first().roundId != null && requests.first().agentId == id) {
             val text = requests.first().roundText.orEmpty()
             assistant.content(text)
-            roundTexts.append(text)
+            if (requests.first().roundId !in announcedRounds) roundTexts.append(text)
         }
         messages.add(assistant.build())
 

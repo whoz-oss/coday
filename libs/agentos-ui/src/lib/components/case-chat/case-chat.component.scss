@@ -734,6 +734,63 @@
     flex: none;
   }
 
+  // An answer chained to the previous one of the same agent: no header, so it sits closer to it.
+  &__turn--chained {
+    margin-top: -0.35rem;
+  }
+
+  // An answer another of the same agent follows is quieter: a neutral rule instead of the accent, which the last of the
+  // run keeps, and its actions only show on hover or focus, inside the 28px the bubble keeps free at its bottom (the
+  // timestamp of a last answer sits there): small icons, centred in that band, not on the edge of the bubble.
+  &__turn--interim &__bubble {
+    border-left-color: var(--color-divider);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    &__turn--interim {
+      position: relative;
+    }
+
+    &__turn--interim &__message-actions {
+      // Out of the flow, at the bottom of the turn, which ends where the bubble does: nothing about the height of the
+      // bubble or the gap between the items of the turn can move it, as a negative margin did. Lifted from the edge, so
+      // the buttons sit in the 28px the bubble keeps free at its bottom rather than on its border.
+      position: absolute;
+      z-index: 1;
+      bottom: 4px;
+      // The icon starts where the text does: border 2px + padding 18px, minus the 4px between a button and its icon.
+      left: 16px;
+      height: 24px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 120ms ease;
+    }
+
+    // 24px buttons, 16px icons, set on the button and on the glyph themselves, with explicit sizes: a previous attempt
+    // set only the two variables on the actions host and the buttons kept their size (seen on screen, cause not
+    // established), so nothing here relies on how the theme resolves them.
+    &__turn--interim &__message-actions ::ng-deep .mat-mdc-icon-button {
+      --mat-icon-button-state-layer-size: 24px;
+      --mat-icon-button-icon-size: 16px;
+
+      width: 24px;
+      height: 24px;
+      padding: 4px;
+    }
+
+    &__turn--interim &__message-actions ::ng-deep mat-icon {
+      width: 16px;
+      height: 16px;
+      font-size: 16px;
+    }
+
+    &__turn--interim:hover &__message-actions,
+    &__turn--interim:focus-within &__message-actions {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+
   // Why a re-run was refused, under the message it concerns.
   &__rerun-error {
     margin: 0;

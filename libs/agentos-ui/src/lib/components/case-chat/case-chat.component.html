@@ -230,6 +230,8 @@
                   [class.case-chat__turn--team]="isTeamMessage(item.event)"
                   [style.--teammate-hue]="authorHue(item.event.actor)"
                   [class.case-chat__turn--pending]="item.pending"
+                  [class.case-chat__turn--chained]="item.event.actor.role === 'AGENT' && !item.isFirstInGroup"
+                  [class.case-chat__turn--interim]="item.event.actor.role === 'AGENT' && !item.isLastInGroup"
                 >
                   @if (item.isFirstInGroup) {
                     @if (isTeammate(item.event.actor) || isTeamMessage(item.event)) {
@@ -367,7 +369,7 @@
                       }
                     }
                   </div>
-                  <!-- Under the bubble, always visible: copy for every message, reload and the pencil for the user's own,
+                  <!-- Under the bubble: copy for every message (on hover for an answer another of the same agent follows), reload and the pencil for the user's own,
                        rewind for any user message while the case can be rewound. -->
                   @if (!isEditingMessage(item.event) && hasMessageActions(item.event)) {
                     <agentos-message-actions
@@ -375,7 +377,7 @@
                       [text]="messageText(item)"
                       [editable]="canEditMessage(item.event)"
                       [rewindable]="canRewindMessage(item.event)"
-                      [deletable]="canDeleteMessage(item.event)"
+                      [deletable]="canDeleteMessage(item.event) && !item.folded"
                       [compact]="isPhone()"
                       [detail]="agentModelAttribution(item.event)"
                       (reloadRequested)="reloadMessage(item.event)"
