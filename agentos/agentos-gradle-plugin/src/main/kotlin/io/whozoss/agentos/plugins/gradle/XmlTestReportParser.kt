@@ -54,7 +54,9 @@ internal class XmlTestReportParser {
                 failures += parsed.details
             } catch (e: Exception) {
                 unreadable++
-                logger.warn { "Could not parse report ${report.name}: ${e.message}" }
+                // An XML parse error can quote the report (test names, assertion messages): class name above DEBUG.
+                logger.warn { "Could not parse report ${report.name} (${e::class.simpleName})" }
+                logger.debug { "Could not parse report ${report.name}: ${e.message}" }
             }
         }
 

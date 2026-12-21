@@ -158,7 +158,9 @@ Returns: SUCCESS or FAILURE, error/warning counts, and structured diagnostics (f
             logger.warn { "[GradleCompileTool] interrupted" }
             GradleToolResult.Error("Compilation interrupted.")
         } catch (e: Exception) {
-            logger.error(e) { "Failed to compile" }
+            // The exception message goes to the model (below), not to the logs above DEBUG: class name, throwable at DEBUG.
+            logger.error { "Failed to compile (${e::class.simpleName})" }
+            logger.debug(e) { "Failed to compile" }
             GradleToolResult.Error("${e.message}")
         }
     }

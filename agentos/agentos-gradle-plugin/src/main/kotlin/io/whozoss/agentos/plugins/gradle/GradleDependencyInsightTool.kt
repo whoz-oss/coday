@@ -147,7 +147,9 @@ Returns: the condensed report (at most $MAX_LINES lines), or FAILURE (exit N) fo
             logger.warn { "[GradleDependencyInsightTool] interrupted" }
             GradleToolResult.Error("dependencyInsight interrupted.")
         } catch (e: Exception) {
-            logger.error(e) { "Failed to run dependencyInsight" }
+            // The exception message goes to the model (below), not to the logs above DEBUG: class name, throwable at DEBUG.
+            logger.error { "Failed to run dependencyInsight (${e::class.simpleName})" }
+            logger.debug(e) { "Failed to run dependencyInsight" }
             GradleToolResult.Error("${e.message}")
         }
     }

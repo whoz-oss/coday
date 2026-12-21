@@ -63,7 +63,10 @@ object BashCommandExecutor : KLogging() {
                 Files.write(it, wrapWithPwdTrap(command, marker, shell.pwdCommand).toByteArray(Charsets.UTF_8))
             }
         } catch (e: Exception) {
-            logger.error(e) { "Failed to write the script (${command.length} chars)" }
+            // The throwable renders its message and causes, which can name the shell, the directory or the script:
+            // class name above DEBUG, the throwable at DEBUG.
+            logger.error { "Failed to write the script (${command.length} chars, ${e::class.simpleName})" }
+            logger.debug(e) { "Failed to write the script (${command.length} chars)" }
             return BashExecutionResult.Error(e.message ?: e.javaClass.simpleName)
         }
         try {
@@ -98,7 +101,8 @@ object BashCommandExecutor : KLogging() {
         val process = try {
             processBuilder.start()
         } catch (e: Exception) {
-            logger.error(e) { "Failed to start process (command ${command.length} chars)" }
+            logger.error { "Failed to start process (command ${command.length} chars, ${e::class.simpleName})" }
+            logger.debug(e) { "Failed to start process (command ${command.length} chars)" }
             return BashExecutionResult.Error(e.message ?: e.javaClass.simpleName)
         }
 
@@ -141,7 +145,8 @@ object BashCommandExecutor : KLogging() {
                         workingDirectory = finalDirectory,
                     )
                 } catch (e: Exception) {
-                    logger.error(e) { "Error reading process output (command ${command.length} chars)" }
+                    logger.error { "Error reading process output (command ${command.length} chars, ${e::class.simpleName})" }
+                    logger.debug(e) { "Error reading process output (command ${command.length} chars)" }
                     process.destroyForcibly()
                     BashExecutionResult.Error(e.message ?: e.javaClass.simpleName)
                 }

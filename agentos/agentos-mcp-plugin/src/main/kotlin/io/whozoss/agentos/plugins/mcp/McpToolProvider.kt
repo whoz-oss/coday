@@ -39,7 +39,9 @@ class McpToolProvider : ToolPlugin {
             try {
                 McpConfigParser.parse(config)
             } catch (e: IllegalArgumentException) {
-                logger.error { "MCP_STDIO integration '$configName': invalid config — ${e.message}" }
+                // The parser messages quote config values: class name above DEBUG.
+                logger.error { "MCP_STDIO integration '$configName': invalid config (${e::class.simpleName})" }
+                logger.debug { "MCP_STDIO integration '$configName': invalid config — ${e.message}" }
                 return emptyList()
             }
 

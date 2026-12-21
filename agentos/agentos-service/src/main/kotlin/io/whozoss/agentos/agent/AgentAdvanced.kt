@@ -1386,10 +1386,11 @@ Output requirements:
             retryWithFallback<String, ToolRequestEvent>(
                 maxAttempts = MAX_PARAMETER_ATTEMPTS,
                 fallback = { lastRaw ->
-                    // Metadata only: the raw output is LLM content (see AGENTOS.md, "Log volume").
+                    // Metadata only above DEBUG: the raw output is LLM content (see AGENTOS.md, "Log volume").
                     logger.error {
                         "[$name] generateParameters: all $MAX_PARAMETER_ATTEMPTS attempts produced invalid JSON for '${tool.name}' (last output ${lastRaw.length} chars)"
                     }
+                    logger.debug { "[$name] generateParameters: last raw output for '${tool.name}': $lastRaw" }
                     // Do NOT pass the invalid output to the tool — it would cause a server-side
                     // error (e.g. HTTP 500) instead of a clean failure the agent can reason about.
                     // args=null signals the failure; the WarnEvent is emitted below after returning
@@ -1479,6 +1480,8 @@ Output requirements:
                 "[$name] generateParameters: invalid JSON for '$toolName' " +
                     "(attempt $attemptNumber/$MAX_PARAMETER_ATTEMPTS, output ${raw.length} chars)"
             }
+            // The full output stays available for diagnosis, at DEBUG only.
+            logger.debug { "[$name] generateParameters: invalid JSON for '$toolName' (attempt $attemptNumber). Raw: $raw" }
             AttemptFailure(raw)
         }
     }

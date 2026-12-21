@@ -154,4 +154,16 @@ class StdioMcpConnectionUnitSpec : StringSpec({
         error.formattedMessage shouldContain "McpConnectionException"
         logged.forEach { it.formattedMessage shouldNotContain "STDERR-CONTENT-MARKER-3" }
     }
+
+    "the stdio tool provider logs an invalid config by class name above DEBUG, the parser message at DEBUG" {
+        val node = tools.jackson.module.kotlin.jacksonObjectMapper().readTree("""{"command": "sh", "args": [""]}""")
+
+        val logged = capturingEverything(Level.DEBUG) { McpToolProvider().provideTools(node, "MY_MCP", null) shouldBe emptyList() }
+
+        val error = logged.single { it.level == Level.ERROR && it.formattedMessage.contains("invalid config") }
+        error.formattedMessage shouldContain "MY_MCP"
+        error.formattedMessage shouldContain "IllegalArgumentException"
+        error.formattedMessage shouldNotContain "must not be blank"
+        logged.any { it.level == Level.DEBUG && it.formattedMessage.contains("must not be blank") } shouldBe true
+    }
 })

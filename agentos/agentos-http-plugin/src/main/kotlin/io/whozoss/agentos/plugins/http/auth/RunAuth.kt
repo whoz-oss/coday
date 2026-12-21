@@ -62,7 +62,10 @@ class RunAuth(
     }
 
     private fun failed(e: Exception): AuthHeaderSpec {
-        logger.error(e) { "HTTP_API integration '$configName': credential resolution failed: ${e.message}" }
+        // The message of a credential provider failure can carry ids or secrets, and the stack trace prints it with
+        // the causes: above DEBUG only the class name, the throwable and its message at DEBUG.
+        logger.error { "HTTP_API integration '$configName': credential resolution failed (${e::class.simpleName})" }
+        logger.debug(e) { "HTTP_API integration '$configName': credential resolution failed: ${e.message}" }
         return AuthHeaderSpec.Missing(RESOLUTION_FAILED)
     }
 

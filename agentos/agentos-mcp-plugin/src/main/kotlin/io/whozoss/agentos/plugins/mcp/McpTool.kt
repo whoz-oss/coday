@@ -85,9 +85,12 @@ class McpTool(
                         }
 
                         else -> {
-                            // A failed call carries the server's own words (URL, headers, tokens): the detail
-                            // stays in the logs, the model gets a fixed text naming only the kind of failure.
-                            logger.error(e) { "[MCP] Tool call '${mcpTool.name()}' failed: ${e.message}" }
+                            // A failed call carries the server's own words (URL, headers, tokens), and the throwable
+                            // renders them through its message and its causes: above DEBUG only the tool name and the
+                            // exception class are logged, the throwable and its message are at DEBUG. The model gets a
+                            // fixed text naming only the kind of failure (see callFailureOutput).
+                            logger.error { "[MCP] Tool call '${mcpTool.name()}' failed (${e::class.simpleName})" }
+                            logger.debug(e) { "[MCP] Tool call '${mcpTool.name()}' failed: ${e.message}" }
                             val output = callFailureOutput(e)
                             ToolExecutionResult.error(
                                 output = output,

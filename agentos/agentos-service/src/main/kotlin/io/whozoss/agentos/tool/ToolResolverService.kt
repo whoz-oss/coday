@@ -144,7 +144,14 @@ class ToolResolverService(
                     context = enrichedContext,
                 )
             } catch (e: Exception) {
-                logger.error(e) {
+                // A plugin failure carries its own words (URL, token, server output) in its message and in the
+                // messages of its causes, which a stack trace prints: above DEBUG only the integration and the
+                // exception class are logged, the throwable and its message are at DEBUG.
+                logger.error {
+                    "[ToolResolver] Error instantiating tools for integration '${config.name}' " +
+                        "(type '${config.integrationType}'): ${e::class.simpleName}"
+                }
+                logger.debug(e) {
                     "[ToolResolver] Error instantiating tools for integration '${config.name}' " +
                         "(type '${config.integrationType}'): ${e.message}"
                 }

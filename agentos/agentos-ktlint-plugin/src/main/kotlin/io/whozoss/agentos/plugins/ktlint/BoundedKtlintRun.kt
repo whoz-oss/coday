@@ -199,7 +199,9 @@ internal class BoundedKtlintRun(
             logger.warn { "[BoundedKtlintRun] interrupted, files=$files" }
             KtlintToolResult.Error(text = "ktlint interrupted.")
         } catch (e: ExecutionException) {
-            logger.warn(e.cause) { "ktlint failed on files=$files" }
+            // A ktlint failure can quote the source it was linting: class name above DEBUG, the throwable at DEBUG.
+            logger.warn { "ktlint failed (${e.cause?.let { it::class.simpleName }}) on files=$files" }
+            logger.debug(e.cause) { "ktlint failed on files=$files" }
             KtlintToolResult.Error(text = "ktlint failed: ${describeFailure(cause = e.cause)}${onAbort(RunEnd.FAILED)}")
         }
 

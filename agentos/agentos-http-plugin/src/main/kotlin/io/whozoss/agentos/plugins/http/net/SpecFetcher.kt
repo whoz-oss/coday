@@ -49,7 +49,10 @@ class SpecFetcher(
         return try {
             fetchClient.newCall(request).execute().use { response -> outcome(response, maxBytes) }
         } catch (e: IOException) {
-            logger.warn { "OpenAPI document fetch failed: ${e::class.simpleName}: ${e.message}" }
+            // An IOException message can echo the request URL with its query string, which can carry a key: the
+            // class name above DEBUG, the message at DEBUG. The reason below is shown to administrators and keeps it.
+            logger.warn { "OpenAPI document fetch failed: ${e::class.simpleName}" }
+            logger.debug { "OpenAPI document fetch failed: ${e::class.simpleName}: ${e.message}" }
             FetchOutcome.Failed("${e::class.simpleName}: ${e.message}")
         }
     }

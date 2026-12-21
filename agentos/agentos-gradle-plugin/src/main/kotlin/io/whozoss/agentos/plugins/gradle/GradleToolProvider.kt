@@ -40,7 +40,9 @@ class GradleToolProvider : ToolPlugin {
             try {
                 GradleConfigParser.parse(config)
             } catch (e: IllegalArgumentException) {
-                logger.error { "GRADLE integration '$configName': invalid config — ${e.message}" }
+                // The parser messages quote config values (paths, variable names): class name above DEBUG.
+                logger.error { "GRADLE integration '$configName': invalid config (${e::class.simpleName})" }
+                logger.debug { "GRADLE integration '$configName': invalid config — ${e.message}" }
                 return emptyList()
             }
 

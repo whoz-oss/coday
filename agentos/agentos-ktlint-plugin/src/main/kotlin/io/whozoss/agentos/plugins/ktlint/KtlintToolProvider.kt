@@ -64,10 +64,13 @@ class KtlintToolProvider : ToolPlugin {
                 try {
                     realProjectRoot(config = config)
                 } catch (e: IllegalArgumentException) {
-                    logger.error { "KTLINT integration '$configName': invalid config — ${e.message}" }
+                    // The messages quote config values (the project directory): class name above DEBUG.
+                    logger.error { "KTLINT integration '$configName': invalid config (${e::class.simpleName})" }
+                    logger.debug { "KTLINT integration '$configName': invalid config — ${e.message}" }
                     null
                 } catch (e: IOException) {
-                    logger.error { "KTLINT integration '$configName': projectDirectory cannot be resolved — ${e.message}" }
+                    logger.error { "KTLINT integration '$configName': projectDirectory cannot be resolved (${e::class.simpleName})" }
+                    logger.debug { "KTLINT integration '$configName': projectDirectory cannot be resolved — ${e.message}" }
                     null
                 }
             }

@@ -196,7 +196,9 @@ To check again, re-run this tool.""" + runner.worktreeDescription()
             logger.warn { "[GradleTestTool] interrupted" }
             GradleToolResult.Error("Test execution interrupted.")
         } catch (e: Exception) {
-            logger.error(e) { "Failed to run tests" }
+            // The exception message goes to the model (below), not to the logs above DEBUG: class name, throwable at DEBUG.
+            logger.error { "Failed to run tests (${e::class.simpleName})" }
+            logger.debug(e) { "Failed to run tests" }
             GradleToolResult.Error("${e.message}")
         } finally {
             initScript.delete()

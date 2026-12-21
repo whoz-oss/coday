@@ -30,7 +30,10 @@ internal class GitNetworkCommands(
                 ManagedNetworkCommand.PUSH -> push(invocation, temporary)
             }
         } catch (e: Exception) {
-            logger.warn(e) { "Managed Git $command failed" }
+            // The message can quote the remote URL or a path, and the stack trace prints it with the causes: class name
+            // above DEBUG, the throwable at DEBUG.
+            logger.warn { "Managed Git $command failed (${e::class.simpleName})" }
+            logger.debug(e) { "Managed Git $command failed" }
             GitCommandResult.Failed(e.message ?: "Cannot prepare the managed Git network context")
         } finally {
             temporary.toFile().deleteRecursively()

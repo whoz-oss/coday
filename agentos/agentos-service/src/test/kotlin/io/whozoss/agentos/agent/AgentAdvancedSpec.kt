@@ -1,5 +1,9 @@
 package io.whozoss.agentos.agent
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
@@ -39,6 +43,7 @@ import io.whozoss.agentos.sdk.tool.ToolExecutionResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
+import org.slf4j.LoggerFactory
 import org.springframework.ai.chat.client.ChatClient
 import org.springframework.ai.chat.messages.AssistantMessage
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata
@@ -2905,7 +2910,7 @@ class AgentAdvancedSpec :
             every { mockStreamSpec.chatResponse() } returns chatResponseFlux("ok")
 
             // All MAX_PARAMETER_RETRIES + 1 attempts return invalid JSON
-            val invalidResponses = (1..AgentAdvanced.MAX_PARAMETER_ATTEMPTS).map { "not json attempt $it" }
+            val invalidResponses = (1..AgentAdvanced.MAX_PARAMETER_ATTEMPTS).map { "not json attempt $it LLM-RAW-MARKER" }
             every { mockChatClient.prompt(any<Prompt>()).call().content() } returnsMany invalidResponses
 
             val mockGenerator = mockk<AgentIntentionGenerator>()
@@ -2960,6 +2965,93 @@ class AgentAdvancedSpec :
             warns[0].message shouldContain "Failed to generate valid JSON parameters"
             // The loop continues — the LLM sees the failure and can adapt
             events.filterIsInstance<AgentFinishedEvent>() shouldHaveSize 1
+        }
+
+        "generateParameters: the raw LLM output is logged at DEBUG only, WARN and ERROR carry metadata" {
+            val namespaceId = UUID.randomUUID()
+            val caseId = UUID.randomUUID()
+            val agentId = UUID.randomUUID()
+
+            val mockTool = mockk<StandardTool<String>>(relaxed = true)
+            every { mockTool.name } returns "TEST__tool"
+            every { mockTool.description } returns "A test tool"
+            every { mockTool.inputSchema } returns """{"type":"object","properties":{"value":{"type":"string"}}}"""
+            every { mockTool.paramType } returns String::class.java
+            coEvery { mockTool.getConfirmationMode(any(), any()) } returns ConfirmationMode.NONE
+            coEvery { mockTool.executeWithJson(any(), any()) } returns ToolExecutionResult.success("done")
+
+            val mockChatClient = mockk<ChatClient>(relaxed = true)
+            val mockStreamSpec = mockk<ChatClient.StreamResponseSpec>(relaxed = true)
+            every { mockChatClient.prompt(any<Prompt>()).stream() } returns mockStreamSpec
+            every { mockStreamSpec.chatResponse() } returns chatResponseFlux("ok")
+            val invalidResponses = (1..AgentAdvanced.MAX_PARAMETER_ATTEMPTS).map { "not json attempt $it LLM-RAW-MARKER" }
+            every { mockChatClient.prompt(any<Prompt>()).call().content() } returnsMany invalidResponses
+
+            val mockGenerator = mockk<AgentIntentionGenerator>()
+            every { mockGenerator.generate(any(), any(), any(), any(), any(), any()) } returnsMany
+                listOf(
+                    IntentionGeneratedEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        agentId = agentId,
+                        intention = "Call the tool",
+                        toolName = "TEST__tool",
+                    ),
+                    IntentionGeneratedEvent(
+                        namespaceId = namespaceId,
+                        caseId = caseId,
+                        agentId = agentId,
+                        intention = "Done",
+                        toolName = "Answer",
+                    ),
+                )
+            val context =
+                AgentAdvancedContext(
+                    chatClient = mockChatClient,
+                    tools = listOf(mockTool),
+                    instructions = null,
+                    agentId = agentId,
+                    confirmationManager = mockk(relaxed = true),
+                )
+            val agent =
+                AgentAdvanced(
+                    metadata = EntityMetadata(id = agentId),
+                    name = "RetryAgent",
+                    context = context,
+                    intentionGenerator = mockGenerator,
+                    objectMapper = testObjectMapper,
+                    maxIterations = 5,
+                    llmProvider = "test-provider",
+                    llmModel = "test-model",
+                )
+
+            val logger = LoggerFactory.getLogger(AgentAdvanced::class.java) as Logger
+            val previousLevel = logger.level
+            logger.level = Level.DEBUG
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            try {
+                agent.run(makeInitialEvents(namespaceId, caseId)).toList()
+            } finally {
+                logger.detachAppender(appender)
+                appender.stop()
+                logger.level = previousLevel
+            }
+
+            val aboveDebug = appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }
+            aboveDebug.forEach { it.formattedMessage shouldNotContain "LLM-RAW-MARKER" }
+            // metadata: attempt number and length on each WARN, length on the ERROR
+            val warns = aboveDebug.filter { it.level == Level.WARN && it.formattedMessage.contains("invalid JSON") }
+            warns shouldHaveSize AgentAdvanced.MAX_PARAMETER_ATTEMPTS
+            warns.first().formattedMessage shouldContain "attempt 1/${AgentAdvanced.MAX_PARAMETER_ATTEMPTS}"
+            warns.first().formattedMessage shouldContain "chars"
+            val errors = aboveDebug.filter { it.level == Level.ERROR && it.formattedMessage.contains("all ${AgentAdvanced.MAX_PARAMETER_ATTEMPTS} attempts") }
+            errors shouldHaveSize 1
+            errors.single().formattedMessage shouldContain "last output"
+            // the full output is at DEBUG: one line per failed attempt, and the last one on exhaustion
+            val debugRaw = appender.list.filter { it.level == Level.DEBUG && it.formattedMessage.contains("LLM-RAW-MARKER") }
+            debugRaw shouldHaveSize AgentAdvanced.MAX_PARAMETER_ATTEMPTS + 1
+            debugRaw.any { it.formattedMessage.contains("Last raw") || it.formattedMessage.contains("last raw") } shouldBe true
         }
 
         "ToolNotFoundException: unknown tool name in intention surfaces as WarnEvent, no tool execution" {

@@ -98,7 +98,9 @@ class GitCommandRunner(
             try {
                 builder.start()
             } catch (e: IOException) {
-                logger.error(e) { "Failed to start git: ${redactedCommandLine(command)}" }
+                // The throwable renders its message and its causes: class name above DEBUG, the throwable at DEBUG.
+                logger.error { "Failed to start git (${e::class.simpleName}): ${redactedCommandLine(command)}" }
+                logger.debug(e) { "Failed to start git: ${redactedCommandLine(command)}" }
                 return GitCommandResult.Failed(e.message ?: e.javaClass.simpleName)
             }
 
@@ -111,14 +113,16 @@ class GitCommandRunner(
                 truncated = output.truncated,
             )
         } catch (e: TimeoutException) {
-            logger.warn(e) { "git timed out after $timeout: ${redactedCommandLine(command)}" }
+            logger.warn { "git timed out after $timeout: ${redactedCommandLine(command)}" }
+            logger.debug(e) { "git timed out after $timeout" }
             GitCommandResult.TimedOut(timeout)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             logger.debug(e) { "git was interrupted: ${redactedCommandLine(command)}" }
             GitCommandResult.Failed("Git execution was interrupted")
         } catch (e: Exception) {
-            logger.error(e) { "Failed to read git output: ${redactedCommandLine(command)}" }
+            logger.error { "Failed to read git output (${e::class.simpleName}): ${redactedCommandLine(command)}" }
+            logger.debug(e) { "Failed to read git output: ${redactedCommandLine(command)}" }
             GitCommandResult.Failed(e.message ?: e.javaClass.simpleName)
         }
     }
@@ -352,7 +356,8 @@ class GitCommandRunner(
         }.onFailure {
             // Without the executable bit git cannot invoke the helper, so a credentialed call
             // would hang on a prompt. GIT_TERMINAL_PROMPT=0 turns that into a clean failure.
-            logger.warn(it) { "Could not mark $path executable; credentialed git calls will fail fast" }
+            logger.warn { "Could not mark $path executable (${it::class.simpleName}); credentialed git calls will fail fast" }
+            logger.debug(it) { "Could not mark $path executable" }
         }
     }
 

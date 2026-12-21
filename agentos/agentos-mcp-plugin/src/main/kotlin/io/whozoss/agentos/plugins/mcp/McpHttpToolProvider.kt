@@ -46,7 +46,9 @@ class McpHttpToolProvider : ToolPlugin {
         val serverConfig = try {
             McpConfigParser.parse(config)
         } catch (e: IllegalArgumentException) {
-            logger.error { "MCP_HTTP integration '$configName': invalid config — ${e.message}" }
+            // The parser messages quote config values (host, scheme, authority): class name above DEBUG.
+            logger.error { "MCP_HTTP integration '$configName': invalid config (${e::class.simpleName})" }
+            logger.debug { "MCP_HTTP integration '$configName': invalid config — ${e.message}" }
             return emptyList()
         }
 
