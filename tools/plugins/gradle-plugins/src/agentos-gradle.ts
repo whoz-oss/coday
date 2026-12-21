@@ -1,4 +1,5 @@
-import { CreateNodesContext, CreateNodesResult, CreateNodes, createNodesFromFiles } from '@nx/devkit'
+import type { CreateNodesContext, CreateNodesResult, CreateNodes } from '@nx/devkit'
+import { createNodesFromFiles } from '@nx/devkit'
 import { existsSync } from 'fs'
 import { basename, dirname } from 'path'
 
