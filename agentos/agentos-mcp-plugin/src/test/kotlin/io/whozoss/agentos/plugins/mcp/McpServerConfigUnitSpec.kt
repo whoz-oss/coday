@@ -25,7 +25,9 @@ class McpServerConfigUnitSpec :
             text shouldContain "command=docker"
             text shouldContain "args=<3>"
             text shouldContain "env=[A_KEY, B_KEY]"
-            text shouldContain "cwd=/work"
+            // the working directory is a path (OS user name): presence only
+            text shouldContain "cwd=<set>"
+            text shouldNotContain "/work"
             text shouldNotContain "arg-secret-value"
             text shouldNotContain "env-secret"
             text shouldNotContain "TOKEN="
@@ -54,8 +56,19 @@ class McpServerConfigUnitSpec :
 
         // ----- label -----
 
-        "label of a stdio config is the command, args left out" {
+        "label of a stdio config is the file name of the command, its directory and args left out" {
             McpServerConfig(command = "npx", args = listOf("-y", "secret-arg")).label shouldBe "npx"
+            McpServerConfig(command = "/Users/jane.doe/.nvm/bin/npx").label shouldBe "npx"
+            McpServerConfig(command = "C:\\Users\\jane.doe\\bin\\npx.cmd").label shouldBe "npx.cmd"
+        }
+
+        "toString shows the file name of the command and the presence of the working directory, never a path" {
+            val text = McpServerConfig(command = "/Users/jane.doe/bin/server", cwd = "/Users/jane.doe/work").toString()
+
+            text shouldContain "command=server"
+            text shouldContain "cwd=<set>"
+            text shouldNotContain "jane.doe"
+            McpServerConfig(command = "docker").toString() shouldContain "cwd=null"
         }
 
         "label of an http config is scheme, host, port and path only" {

@@ -1,6 +1,7 @@
 package io.whozoss.agentos.tool
 
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
+import io.whozoss.agentos.logging.errorSafe
 import io.whozoss.agentos.sdk.auth.CredentialProvider
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -145,15 +146,11 @@ class ToolResolverService(
                 )
             } catch (e: Exception) {
                 // A plugin failure carries its own words (URL, token, server output) in its message and in the
-                // messages of its causes, which a stack trace prints: above DEBUG only the integration and the
-                // exception class are logged, the throwable and its message are at DEBUG.
-                logger.error {
+                // messages of its causes, which a stack trace prints: above DEBUG the integration, its type, the
+                // exception class and its root cause class (errorSafe); the throwable and its message at DEBUG.
+                logger.errorSafe(e) {
                     "[ToolResolver] Error instantiating tools for integration '${config.name}' " +
-                        "(type '${config.integrationType}'): ${e::class.simpleName}"
-                }
-                logger.debug(e) {
-                    "[ToolResolver] Error instantiating tools for integration '${config.name}' " +
-                        "(type '${config.integrationType}'): ${e.message}"
+                        "(type '${config.integrationType}')"
                 }
                 onFailure()
                 emptyList()

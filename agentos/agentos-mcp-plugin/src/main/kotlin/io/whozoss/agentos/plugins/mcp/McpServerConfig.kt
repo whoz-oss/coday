@@ -60,20 +60,22 @@ data class McpServerConfig(
         }
 
     /**
-     * Human-readable identifier for logs and exception messages: the command for stdio, the URL reduced to
-     * `scheme://host[:port]/path` for HTTP (no userinfo, query or fragment: they carry credentials), see [safeUrlLabel].
-     * Use it everywhere instead of [url]; only the connection itself uses the raw [url].
+     * Human-readable identifier for logs and exception messages: the file name of the command for stdio (not its path,
+     * which holds the OS user name), the URL reduced to `scheme://host[:port]/path` for HTTP (no userinfo, query or
+     * fragment: they carry credentials), see [safeUrlLabel].
+     * Use it everywhere instead of [url] and [command]; only the connection itself uses the raw values.
      */
     val label: String
-        get() = command ?: url?.let(::safeUrlLabel) ?: "(unconfigured)"
+        get() = command?.let(::commandFileName) ?: url?.let(::safeUrlLabel) ?: "(unconfigured)"
 
     /**
-     * Safe to log: this config holds secrets ([env] values, [args] that may carry credentials, [authToken]), so only
-     * their shape is shown, in the style of [AuthorizationHeader.toString]. Not used by [configHash], which reads the
-     * fields explicitly.
+     * Safe to log: this config holds secrets ([env] values, [args] that may carry credentials, [authToken]) and paths
+     * ([command], [cwd]: the OS user name), so only their shape is shown, in the style of [AuthorizationHeader.toString].
+     * Not used by [configHash], which reads the fields explicitly.
      */
     override fun toString(): String =
-        "McpServerConfig(command=$command, args=<${args.size}>, env=${env.keys.sorted()}, cwd=$cwd, " +
+        "McpServerConfig(command=${command?.let(::commandFileName)}, args=<${args.size}>, env=${env.keys.sorted()}, " +
+            "cwd=${if (cwd != null) "<set>" else "null"}, " +
             "url=${url?.let(::safeUrlLabel)}, authToken=${if (authToken != null) "***" else "null"}, " +
             "timeoutSeconds=$timeoutSeconds, toolCallTimeoutSeconds=$toolCallTimeoutSeconds, " +
             "idleTimeoutMinutes=$idleTimeoutMinutes)"
@@ -81,6 +83,12 @@ data class McpServerConfig(
 
 /** What [McpServerConfig.label] says of a URL that cannot be parsed: a constant, never a part of the input. */
 internal const val INVALID_URL_LABEL = "(invalid url)"
+
+/**
+ * The file name of [command], whatever the separator: `/Users/jane.doe/bin/npx` and `C:\\Users\\jane\\npx.cmd` give `npx`
+ * and `npx.cmd`. A bare command (`npx`, `docker`) is unchanged. The directory holds the OS user name.
+ */
+internal fun commandFileName(command: String): String = command.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { command }
 
 /**
  * Reduces [url] to `scheme://host[:port]/path`: userinfo, query and fragment (where credentials and tokens live) are

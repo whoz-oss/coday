@@ -234,7 +234,10 @@ class LoopConfigGenerationService(
             }
 
             chosenTool !in knownToolNames -> {
-                logger.warn { "[LoopConfigGeneration] Auto-select chose unknown tool '$chosenTool' (known: $knownToolNames)" }
+                // The tool name is what the LLM wrote: its length above DEBUG, the name at DEBUG. The warning below shows
+                // it to the user.
+                logger.warn { "[LoopConfigGeneration] Auto-select chose an unknown tool (name ${chosenTool.length} chars)" }
+                logger.debug { "[LoopConfigGeneration] Auto-select chose unknown tool '$chosenTool' (known: $knownToolNames)" }
                 LoopConfigGenerationResult(
                     loopConfig = null,
                     rawResponse = llmResult.rawText,

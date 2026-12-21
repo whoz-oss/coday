@@ -1,6 +1,7 @@
 package io.whozoss.agentos.plugin.filesystem
 
 import mu.KLogging
+import tools.jackson.core.JacksonException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -140,12 +141,17 @@ class FilesystemYamlCache<T>(
         val modified = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrDefault(-1L)
         val report = ReportedFailure(modified, LocalDate.now(clock))
         if (reportedFailures.put(file, report) == report) return
-        val message = error.message?.lineSequence()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString(" ")
+        // The line and column are numbers: they say where to look without quoting what is there.
+        val location = (error as? JacksonException)?.location?.let { " at line ${it.lineNr}, column ${it.columnNr}" }.orEmpty()
         logger.warn {
-            "[FilesystemYamlCache] Skipping ${file.fileName}, it does not parse (${error::class.simpleName}): " +
+            "[FilesystemYamlCache] Skipping ${file.fileName}, it does not parse (${error::class.simpleName}$location): " +
                 "enable DEBUG on this class for the reason"
         }
-        logger.debug(error) { "[FilesystemYamlCache] Skipping $file, it does not parse: $message" }
+        // Built lazily, only for DEBUG: the folded parser message is the one that quotes the file.
+        logger.debug(error) {
+            val message = error.message?.lineSequence()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString(" ")
+            "[FilesystemYamlCache] Skipping $file, it does not parse: $message"
+        }
     }
 
     companion object : KLogging() {

@@ -266,13 +266,16 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
         verify(exactly = 2) { files.read(any(), any()) }
     }
 
-    "a missing file is Failed with a generic reason, the detail logged at ERROR, and nothing is cached" {
+    "a missing file is Failed with a generic reason, the detail logged at DEBUG, and nothing is cached" {
         CapturedLogs.clear()
         val missing = SpecConfig(file = "/nonexistent/pets.yaml")
         val config = HttpApiConfig(spec = missing, baseUrl = "https://a.example.com")
         cache.getOrLoad("FILE", config).shouldBeInstanceOf<CatalogueOutcome.Failed>().reason shouldBe
             "document file cannot be loaded, see the service logs"
-        CapturedLogs.lines.count { "ERROR" in it && "document file does not exist" in it } shouldBe 1
+        // ERROR: the operation and the kind of failure; the detail (host path, parser words) at DEBUG only
+        CapturedLogs.lines.count { "ERROR" in it && "spec load failed" in it } shouldBe 1
+        CapturedLogs.lines.none { "ERROR" in it && "document file does not exist" in it } shouldBe true
+        CapturedLogs.lines.any { it.startsWith("DEBUG") && "document file does not exist" in it } shouldBe true
         cache.peek(config) shouldBe null
     }
 
@@ -301,7 +304,7 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
         cache.peek(config) shouldBe null
     }
 
-    "an oversize file is Failed with a generic reason, the size logged at ERROR only" {
+    "an oversize file is Failed with a generic reason, the size logged at DEBUG only" {
         CapturedLogs.clear()
         val file = tempfile(suffix = ".yaml")
         file.writeText(petstore)
@@ -311,7 +314,9 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
         )
         cache.getOrLoad("FILE", config).shouldBeInstanceOf<CatalogueOutcome.Failed>().reason shouldBe
             "document file cannot be loaded, see the service logs"
-        CapturedLogs.lines.count { "ERROR" in it && "larger than the allowed 1024 bytes" in it } shouldBe 1
+        CapturedLogs.lines.count { "ERROR" in it && "spec load failed" in it } shouldBe 1
+        CapturedLogs.lines.none { "ERROR" in it && "larger than the allowed 1024 bytes" in it } shouldBe true
+        CapturedLogs.lines.any { it.startsWith("DEBUG") && "larger than the allowed 1024 bytes" in it } shouldBe true
     }
 
     "takes the API key placement from the document when the config auth is untouched" {
@@ -361,8 +366,11 @@ class OperationCatalogueCacheUnitSpec : StringSpec({
             "required header parameter 'X-Api-Token' is reserved and cannot be set by the agent",
             "header parameter 'X-Api-Token' ignored: is reserved and cannot be set by the agent",
         )
-        CapturedLogs.lines.single { "WARN" in it && "header parameter 'X-Api-Token' ignored" in it } shouldContain
+        // above DEBUG: counts only (the operations and reasons come from the external document), the text at DEBUG
+        CapturedLogs.lines.single { "WARN" in it && "warning(s) in the document" in it } shouldContain
             "HTTP_API 'TOKEN': 1 operation(s) exposed, 2 warning(s)"
+        CapturedLogs.lines.none { "WARN" in it && "X-Api-Token" in it } shouldBe true
+        CapturedLogs.lines.any { it.startsWith("DEBUG") && "header parameter 'X-Api-Token' ignored" in it } shouldBe true
         val explicit = AuthConfig(apiKeyIn = ApiKeyPlacement.QUERY, apiKeyName = "token")
         val explicitConfig = HttpApiConfig(spec = SpecConfig(inline = tokenHeader), auth = explicit)
         val configured = ready(cache.getOrLoad("TOKEN", explicitConfig))

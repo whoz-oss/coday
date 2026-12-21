@@ -59,7 +59,7 @@ class OperationCatalogueCache(
     private sealed interface Loaded {
         class Success(val entry: Entry) : Loaded
         data object Unchanged : Loaded
-        class Failure(val reason: String) : Loaded
+        class Failure(val reason: String, val kind: String = "see DEBUG") : Loaded
     }
 
     private val entries = object : LinkedHashMap<String, Entry>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
@@ -114,9 +114,11 @@ class OperationCatalogueCache(
             }
             is Loaded.Failure -> {
                 if (existing == null) return CatalogueOutcome.Failed(loaded.reason)
-                logger.warn {
-                    "HTTP_API '$configName': document refresh failed (${loaded.reason}), serving the cached catalogue"
-                }
+                // The reason can carry the words of the document server (a fetch failure echoes its URL) or of the
+                // document itself: above DEBUG the operation and the kind of failure, the reason at DEBUG. It is kept
+                // for the namespace description below.
+                logger.warn { "HTTP_API '$configName': document refresh failed (${loaded.kind}), serving the cached catalogue" }
+                logger.debug { "HTTP_API '$configName': document refresh failed: ${loaded.reason}" }
                 put(key, Entry(existing.catalogue, clock.instant(), etag = existing.etag))
                 CatalogueOutcome.Ready(existing.catalogue, staleReason = loaded.reason)
             }
@@ -130,7 +132,7 @@ class OperationCatalogueCache(
                 build(outcome.text, etag = outcome.etag, configName = configName, config = config)
             FetchOutcome.NotModified ->
                 if (existing != null) Loaded.Unchanged else Loaded.Failure(UNEXPECTED_NOT_MODIFIED)
-            is FetchOutcome.Failed -> Loaded.Failure(outcome.reason)
+            is FetchOutcome.Failed -> Loaded.Failure(outcome.reason, kind = outcome.kind)
         }
     }
 
@@ -140,7 +142,9 @@ class OperationCatalogueCache(
             is FileReadOutcome.Failed -> Loaded.Failure(outcome.reason)
         }
         if (loaded !is Loaded.Failure) return loaded
-        logger.error { "HTTP_API '$configName': document file cannot be loaded: ${loaded.reason}" }
+        // The reason names the host path of the file (OS user name) and what the parser said of the document: DEBUG only.
+        logger.error { "HTTP_API '$configName': spec load failed (document file cannot be loaded)" }
+        logger.debug { "HTTP_API '$configName': document file cannot be loaded: ${loaded.reason}" }
         return Loaded.Failure(FILE_LOAD_FAILED)
     }
 
@@ -193,10 +197,13 @@ class OperationCatalogueCache(
     private fun logWarnings(configName: String, curated: CurationResult.Selected) {
         if (curated.warnings.isEmpty()) return
         val shown = curated.warnings.take(WARNINGS_SHOWN).joinToString("; ") { "${it.operationKey}: ${it.reason}" }
+        // The operation keys and the reasons come from the external OpenAPI document: counts above DEBUG, the text at
+        // DEBUG. The warnings stay in the catalogue, for the namespace description.
         logger.warn {
             "HTTP_API '$configName': ${curated.operations.size} operation(s) exposed, " +
-                "${curated.warnings.size} warning(s): $shown"
+                "${curated.warnings.size} warning(s) in the document (enable DEBUG for the operations)"
         }
+        logger.debug { "HTTP_API '$configName': document warnings: $shown" }
     }
 
     private fun get(key: String): Entry? = synchronized(entries) { entries[key] }

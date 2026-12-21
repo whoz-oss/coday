@@ -114,7 +114,8 @@ class WorktreeSetupRunner(
             // the repository, a token the redaction missed, a path): DEBUG, where the diagnosis of a failed setup is.
             logger.error {
                 "Setup command failed ($shortContext): exit ${result.exitCode}, output truncated: ${result.truncated}, " +
-                    "stderr ${result.stderr.length} chars, stdout ${result.stdout.length} chars"
+                    "stderr ${result.stderr.length} chars, stdout ${result.stdout.length} chars; " +
+                    "enable DEBUG on ${WorktreeSetupRunner::class.java.name} for the command output"
             }
             logger.debug {
                 buildString {

@@ -104,9 +104,10 @@ class HttpApiToolProvider @JvmOverloads constructor(
                 if (reason == null) {
                     services.failures.clear(namespaceId, configName)
                 } else {
-                    logger.warn {
-                        "$INTEGRATION_TYPE integration '$configName': $reason, serving the previous catalogue"
-                    }
+                    // The reason can quote the document server or the document: above DEBUG the integration only. It is
+                    // recorded below for the namespace description.
+                    logger.warn { "$INTEGRATION_TYPE integration '$configName': document refresh failed, serving the previous catalogue" }
+                    logger.debug { "$INTEGRATION_TYPE integration '$configName': $reason, serving the previous catalogue" }
                     services.failures.record(namespaceId, configName = configName, message = reason)
                 }
                 outcome.catalogue

@@ -1621,9 +1621,12 @@ Generate ONLY the JSON object matching the input schema above, Output requiremen
         val tool = context.tools.firstOrNull { it.name == toolRequest.toolName }
         return when {
             tool == null -> {
+                // The tool name was written by the LLM (it can be hallucinated): its length above DEBUG, the name at DEBUG.
                 logger.warn {
-                    "[AgentAdvanced] $name tool '${toolRequest.toolName}' not found, success=false, errorType=TOOL_NOT_FOUND"
+                    "[AgentAdvanced] $name tool not found (name ${toolRequest.toolName.length} chars), " +
+                        "success=false, errorType=TOOL_NOT_FOUND"
                 }
+                logger.debug { "[AgentAdvanced] $name tool '${toolRequest.toolName}' not found" }
                 ToolResponseEvent(
                     namespaceId = namespaceId,
                     caseId = caseId,

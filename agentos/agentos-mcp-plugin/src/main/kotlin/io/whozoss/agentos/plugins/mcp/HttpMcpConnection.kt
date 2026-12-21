@@ -101,7 +101,12 @@ class HttpMcpConnection(
             client.initialize()
         } catch (e: Exception) {
             runCatching { client.closeGracefully() }
-            throw McpConnectionException("Failed to initialise MCP HTTP session for '$label': ${e.message.scrubbed(url, label)}", e)
+            // The class of the failure and of its root (a timeout, a refused connection) is what diagnoses it above DEBUG; the
+            // caller (ToolResolverService) logs it. The message keeps the SDK words for the user, the URL scrubbed.
+            throw McpConnectionException(
+                "Failed to initialise MCP HTTP session for '$label' (${e.classWithRoot()}): ${e.message.scrubbed(url, label)}",
+                e,
+            )
         }
         logger.info { "[MCP-HTTP] Connected: ${initResult.serverInfo?.name} ${initResult.serverInfo?.version}" }
 
@@ -119,7 +124,10 @@ class HttpMcpConnection(
             client.listTools()?.tools ?: emptyList()
         } catch (e: Exception) {
             runCatching { client.closeGracefully() }
-            throw McpConnectionException("Failed to list the tools of MCP HTTP server '$label': ${e.message.scrubbed(url, label)}", e)
+            throw McpConnectionException(
+                "Failed to list the tools of MCP HTTP server '$label' (${e.classWithRoot()}): ${e.message.scrubbed(url, label)}",
+                e,
+            )
         }
         logger.info { "[MCP-HTTP] Discovered ${tools.size} tool(s)" }
     }

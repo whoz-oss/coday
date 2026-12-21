@@ -134,7 +134,9 @@ class HttpApiTool(
         } catch (e: IOException) {
             val kind = e::class.simpleName ?: "IOException"
             val message = e.message?.substringBefore('?').orEmpty()
-            logCall(request, outcome = kind, detail = message, startedNanos = started, success = false)
+            // The transport message can echo the URL (real path parameters, LLM values): DEBUG only, the model gets it.
+            logCall(request, outcome = kind, detail = "transport error", startedNanos = started, success = false)
+            logger.debug { "HTTP_API '${runtime.configName}': transport error ${request.method} $path: $kind: $message" }
             failure(
                 output = "transport error calling ${request.method} $path: $kind: $message",
                 errorType = HttpApiErrors.TRANSPORT_ERROR,
@@ -143,13 +145,18 @@ class HttpApiTool(
         }
     }
 
-    /** One line per call, never a header, a query string nor a body. */
+    /**
+     * One line per call, never a header, a query string nor a body. The path is the operation's template
+     * (`/users/{id}`), not the real one: real path parameters are business ids or values the LLM wrote, so they stay
+     * at DEBUG (AGENTOS.md, Log volume, rule 8).
+     */
     private fun logCall(request: Request, outcome: String, detail: String, startedNanos: Long, success: Boolean) {
         val millis = (System.nanoTime() - startedNanos) / NANOS_PER_MILLI
         val url = request.url
-        val line = "HTTP_API '${runtime.configName}': ${request.method} ${url.host} ${url.encodedPath}" +
+        val line = "HTTP_API '${runtime.configName}': ${request.method} ${url.host} ${descriptor.pathTemplate}" +
             " -> $outcome in ${millis}ms ($detail)"
         if (success) logger.info { line } else logger.warn { line }
+        logger.debug { "HTTP_API '${runtime.configName}': ${request.method} ${url.host} ${url.encodedPath} -> $outcome" }
     }
 
     private fun failure(output: String, errorType: String, path: String? = null): ToolExecutionResult =

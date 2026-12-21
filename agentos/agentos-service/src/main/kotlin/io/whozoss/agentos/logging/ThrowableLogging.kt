@@ -22,6 +22,8 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
  *
  * Contract of [message]: our ids, the operation and counts only. It is evaluated for both levels and must never
  * interpolate `e.message`, a path, a URL, a config value, a user text or a model/tool output.
+ * [message] must also be pure (no side effect, no counter, no consumption of a stream): it is evaluated twice, once for
+ * the WARN/ERROR line and once for the DEBUG one.
  * [detail] is for what is useful to diagnose but not safe to ship: an absolute path, a URL, a command. It is evaluated
  * at DEBUG only.
  *
@@ -58,15 +60,18 @@ private fun debugLine(
 private const val OWN_PACKAGE = "io.whozoss.agentos"
 
 /**
- * What can be said of a failure without quoting it: its class, its HTTP status when it comes from a provider response,
- * and the first line of our own code in its stack trace. Reuses [ProviderErrorClassifier] so that the status is read the
- * same way for the events shown in the case and for the logs.
+ * What can be said of a failure without quoting it: its class, the class of its root cause when it differs (an
+ * `McpConnectionException <- TimeoutException` says more than either alone), its HTTP status when it comes from a provider
+ * response, and the first line of our own code in its stack trace. Class names only, never a message. Reuses
+ * [ProviderErrorClassifier] so that the status is read the same way for the events shown in the case and for the logs.
  */
 internal fun Throwable.safeDescription(): String {
     val status = httpStatusOrNull()
     val origin = stackTrace.firstOrNull { it.className.startsWith(OWN_PACKAGE) }
+    val top = this::class.simpleName ?: "Throwable"
+    val root = causeChain().lastOrNull()?.takeIf { it !== this }?.let { it::class.simpleName }?.takeIf { it != top }
     return listOfNotNull(
-        this::class.simpleName ?: "Throwable",
+        root?.let { "$top <- $it" } ?: top,
         status?.let { "HTTP $it" },
         origin?.let { "at ${it.fileName}:${it.lineNumber}" },
     ).joinToString(", ")

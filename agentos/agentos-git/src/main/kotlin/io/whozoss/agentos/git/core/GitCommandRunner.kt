@@ -87,7 +87,7 @@ class GitCommandRunner(
         val command = buildCommand(invocation)
         val timeout = invocation.timeout ?: properties.defaultTimeout
 
-        logger.debug { "Running: ${redactedCommandLine(command)}" }
+        logger.debug { "Running: ${commandLine(command)}" }
 
         val builder = ProcessBuilder(command).redirectErrorStream(false)
         invocation.workingDirectory?.let { builder.directory(it.toFile()) }
@@ -98,9 +98,10 @@ class GitCommandRunner(
             try {
                 builder.start()
             } catch (e: IOException) {
-                // The throwable renders its message and its causes: class name above DEBUG, the throwable at DEBUG.
-                logger.error { "Failed to start git (${e::class.simpleName}): ${redactedCommandLine(command)}" }
-                logger.debug(e) { "Failed to start git: ${redactedCommandLine(command)}" }
+                // The command line carries commit messages, remote URLs and paths: above DEBUG only the subcommand and the
+                // number of arguments (see commandSummary), the whole line and the throwable at DEBUG.
+                logger.error { "Failed to start git (${e::class.simpleName}): ${commandSummary(invocation)}" }
+                logger.debug(e) { "Failed to start git: ${commandLine(command)}" }
                 return GitCommandResult.Failed(e.message ?: e.javaClass.simpleName)
             }
 
@@ -113,16 +114,16 @@ class GitCommandRunner(
                 truncated = output.truncated,
             )
         } catch (e: TimeoutException) {
-            logger.warn { "git timed out after $timeout: ${redactedCommandLine(command)}" }
-            logger.debug(e) { "git timed out after $timeout" }
+            logger.warn { "git timed out after $timeout: ${commandSummary(invocation)}" }
+            logger.debug(e) { "git timed out after $timeout: ${commandLine(command)}" }
             GitCommandResult.TimedOut(timeout)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            logger.debug(e) { "git was interrupted: ${redactedCommandLine(command)}" }
+            logger.debug(e) { "git was interrupted: ${commandLine(command)}" }
             GitCommandResult.Failed("Git execution was interrupted")
         } catch (e: Exception) {
-            logger.error { "Failed to read git output (${e::class.simpleName}): ${redactedCommandLine(command)}" }
-            logger.debug(e) { "Failed to read git output: ${redactedCommandLine(command)}" }
+            logger.error { "Failed to read git output (${e::class.simpleName}): ${commandSummary(invocation)}" }
+            logger.debug(e) { "Failed to read git output: ${commandLine(command)}" }
             GitCommandResult.Failed(e.message ?: e.javaClass.simpleName)
         }
     }
@@ -356,16 +357,41 @@ class GitCommandRunner(
         }.onFailure {
             // Without the executable bit git cannot invoke the helper, so a credentialed call
             // would hang on a prompt. GIT_TERMINAL_PROMPT=0 turns that into a clean failure.
-            logger.warn { "Could not mark $path executable (${it::class.simpleName}); credentialed git calls will fail fast" }
+            // The path holds the OS user name: DEBUG only.
+            logger.warn { "Could not mark the askpass helper executable (${it::class.simpleName}); credentialed git calls will fail fast" }
             logger.debug(it) { "Could not mark $path executable" }
         }
     }
 
-    /** Command line with any credential-bearing value removed, safe for logs. */
-    private fun redactedCommandLine(command: List<String>): String = command.joinToString(" ")
+    /**
+     * The whole command line, hardening options included. It is NOT redacted: it carries commit messages, remote URLs and
+     * paths, so it belongs to DEBUG only. Above DEBUG use [commandSummary].
+     */
+    private fun commandLine(command: List<String>): String = command.joinToString(" ")
+
+    /**
+     * What can be said of [invocation] above DEBUG: the git subcommand and the number of its arguments. The subcommand is
+     * the first argument that is not an option (`-C <path>` and `-c <key=value>` take a value, which is skipped), and is
+     * one of git's own names, never user content.
+     */
+    private fun commandSummary(invocation: GitInvocation): String {
+        val args = invocation.args
+        var index = 0
+        while (index < args.size && args[index].startsWith("-")) {
+            index += if (args[index] in OPTIONS_WITH_VALUE) 2 else 1
+        }
+        val subcommand = args.getOrNull(index)?.takeIf { SUBCOMMAND.matches(it) } ?: "?"
+        return "git $subcommand (${args.size} args)"
+    }
 
     companion object : KLogging() {
         private const val DEFAULT_PATH = "/usr/local/bin:/usr/bin:/bin"
+
+        /** Options taking a separate value, to skip when looking for the subcommand. */
+        private val OPTIONS_WITH_VALUE = setOf("-C", "-c", "--git-dir", "--work-tree", "--namespace")
+
+        /** A git subcommand name: letters and dashes, so that a path or a message is never taken for one. */
+        private val SUBCOMMAND = Regex("[a-z][a-z-]{0,30}")
         internal const val ASKPASS_USERNAME_VAR = "AGENTOS_GIT_USERNAME"
         internal const val ASKPASS_SECRET_VAR = "AGENTOS_GIT_SECRET"
 

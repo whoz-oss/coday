@@ -50,8 +50,11 @@ class McpToolProvider : ToolPlugin {
                 McpConnectionPoolHolder.pool.acquire(serverConfig)
             } catch (e: Exception) {
                 // The message of a connection failure carries the stderr tail of the server (see StderrTail), which is
-                // the server's own words: class name above DEBUG, full throwable at DEBUG.
-                logger.error { "MCP_STDIO integration '$configName': could not connect (${e::class.simpleName})" }
+                // the server's own words: class names (top and root cause) above DEBUG, full throwable at DEBUG.
+                logger.error {
+                    "MCP_STDIO integration '$configName': could not connect (${e.classWithRoot()}); " +
+                        "enable DEBUG on io.whozoss.agentos.plugins.mcp to see the server output"
+                }
                 logger.debug(e) { "MCP_STDIO integration '$configName': could not connect" }
                 return emptyList()
             }

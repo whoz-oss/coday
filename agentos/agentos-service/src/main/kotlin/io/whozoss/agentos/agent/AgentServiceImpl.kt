@@ -781,9 +781,8 @@ class AgentServiceImpl(
                             plugin
                                 .runCatching { describeNamespace(config.parameters, config.name, toolContext) }
                                 .onFailure {
-                                    logger.warn(
-                                        it,
-                                    ) { "describeNamespace failed for '${config.name}' (${config.integrationType})" }
+                                    // A plugin describing a namespace reads its configuration: its failure can quote it.
+                                    logger.warnSafe(it) { "describeNamespace failed for '${config.name}' (${config.integrationType})" }
                                 }.getOrNull()
                         }
                     }.mapNotNull { it.await() }

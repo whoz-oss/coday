@@ -103,13 +103,20 @@ class StdioMcpConnection(
             logger.debug { "[MCP] Handshake completed in ${handshakeMs}ms (hash ${configHash.take(8)})" }
         } catch (e: Exception) {
             runCatching { client.closeGracefully() }
+            // Above DEBUG: the label, the arg count, the classes and how many stderr lines the server wrote. The lines
+            // themselves are the server's own words: they go to the exception shown to the user and to DEBUG.
+            logger.warn {
+                "[MCP] Handshake failed for '${config.label}' (${config.args.size} args, ${e.classWithRoot()}, " +
+                    "${stderrTail.lines().size} stderr line(s)); " +
+                    "enable DEBUG on io.whozoss.agentos.plugins.mcp to see the server output"
+            }
             // Built from the label and the arg count, never from e.message: the SDK's "Failed to start process" text
             // carries the whole command line, args included. The stderr tail is what explains the failure; the cause
             // stays attached for DEBUG diagnostics.
             throw McpConnectionException(
                 stderrTail.appendedTo(
                     "Failed to initialise MCP session for command '${config.label}' " +
-                        "(${config.args.size} args): ${e::class.simpleName}",
+                        "(${config.args.size} args): ${e.classWithRoot()}",
                 ),
                 e,
             )
