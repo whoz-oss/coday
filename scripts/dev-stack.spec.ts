@@ -35,6 +35,7 @@ import {
   stopCommand,
   summary,
   supervisorScript,
+  usesDefaultAgentosData,
   windowState,
   WINDOWS,
 } from './utils/dev-stack-helpers'
@@ -153,6 +154,13 @@ describe('parseArgs', () => {
     expect(parseArgs(['down', '--prefix', 'x']).command).toBe('down')
   })
 
+  it('reads --agentos-data-dir as typed, with a space or an equals sign', () => {
+    expect(parseArgs(['up', '--agentos-data-dir', '../db copy']).agentosDataDir).toBe('../db copy')
+    expect(parseArgs(['up', '--agentos-data-dir=/db']).agentosDataDir).toBe('/db')
+    expect(parseArgs(['up']).agentosDataDir).toBeUndefined()
+    expect(() => parseArgs(['up', '--agentos-data-dir'])).toThrow(/needs a value/)
+  })
+
   it('no longer knows --worktree', () => {
     expect(() => parseArgs(['up', '--worktree', '/w'])).toThrow(/Unknown option/)
   })
@@ -229,6 +237,28 @@ describe('stackLayout', () => {
       path.join(data, 'logs'),
     ])
   })
+
+  it('takes the AgentOS database from the override, the exchange staying in the stack root', () => {
+    const layout = stackLayout('/repo', 'p', { agentosData: '/elsewhere/db' })
+    expect(layout.agentosData).toBe('/elsewhere/db')
+    expect(layout.agentosExchange).toBe(path.join(data, 'agentos', 'data', 'exchange'))
+    expect(layout.root).toBe(data)
+    expect(usesDefaultAgentosData(layout)).toBe(false)
+    expect(usesDefaultAgentosData(stackLayout('/repo', 'p'))).toBe(true)
+    expect(stackLayout('/repo', 'p', {})).toEqual(stackLayout('/repo', 'p'))
+  })
+
+  it('--fresh never deletes a targeted AgentOS database: it deletes the exchange instead', () => {
+    const sameAsDefault = stackLayout('/repo', 'p', { agentosData: path.join(data, 'agentos', 'data', 'database') })
+    // The override equal to the default is the default: the whole data directory goes.
+    expect(freshTargets(sameAsDefault)[0]).toBe(path.join(data, 'agentos', 'data'))
+
+    expect(freshTargets(stackLayout('/repo', 'p', { agentosData: '/elsewhere/db' }))).toEqual([
+      path.join(data, 'agentos', 'data', 'exchange'),
+      path.join(data, 'factory', 'data'),
+      path.join(data, 'logs'),
+    ])
+  })
 })
 
 describe('buildCommand', () => {
@@ -298,6 +328,21 @@ describe('serviceCommands', () => {
       AGENTOS_OAUTH_REDIRECT_URI: `http://localhost:${p.server}/oauth/callback`,
       FACTORY_URL: `http://127.0.0.1:${p.factory}`,
     })
+  })
+
+  it('points AgentOS at the targeted database only, its exchange staying in the stack root', () => {
+    const targeted = stackLayout('/w', 'p', { agentosData: '/elsewhere/db' })
+    const [agentos] = serviceCommands({
+      repo: '/w',
+      base,
+      layout: targeted,
+      agentosJar: '/jars/agentos-service.jar',
+      factoryJar: '/jars/factory-service.jar',
+      java: '/jdk/bin/java',
+    })
+    expect(agentos?.env['AGENTOS_PERSISTENCE_DATA_DIR']).toBe('/elsewhere/db')
+    expect(agentos?.env['AGENTOS_EXCHANGE_MOUNT_ROOT']).toBe(layout.agentosExchange)
+    expect(byWindow('agentos').env['AGENTOS_PERSISTENCE_DATA_DIR']).toBe(layout.agentosData)
   })
 
   it('runs Factory against the AgentOS of the block', () => {
@@ -528,6 +573,7 @@ describe('summary', () => {
       prefix: 'p',
       repo: '/w',
       dataDir: layout.root,
+      agentosData: layout.agentosData,
       logs: layout.logsDir,
       expiresAt: '2026-01-01T11:00:00.000Z',
       stop: "pnpm dev:stack down --prefix 'p'",
@@ -538,6 +584,12 @@ describe('summary', () => {
     expect(summary({ ...input, status: 'ready', prefix: "it's" })['stop']).toBe(
       "pnpm dev:stack down --prefix 'it'\\''s'"
     )
+  })
+
+  it('reports the AgentOS database in use, the targeted one included', () => {
+    expect(summary({ ...input, status: 'ready' })['agentosData']).toBe(layout.agentosData)
+    const targeted = stackLayout('/w', 'p', { agentosData: '/elsewhere/db' })
+    expect(summary({ ...input, layout: targeted, status: 'ready' })['agentosData']).toBe('/elsewhere/db')
   })
 
   it('has no worktree in its JSON', () => {

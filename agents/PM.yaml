@@ -110,7 +110,6 @@ docs:
   - ../strategy/product.md
   - ../strategy/ux.md
   - ../docs/DEV_WORKFLOW.md
-  - ../docs/dev-stack.md
   - ../agentos/docs/multi-user-and-delegation.md
 
 subAgents:

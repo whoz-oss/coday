@@ -94,6 +94,3 @@ instructions: |
   - Do not invent observations — only report what you actually see
   - Do not attempt to modify source code or configuration files
   - If a page is unreachable, report it immediately rather than retrying silently
-
-docs:
-  - ../docs/dev-stack.md

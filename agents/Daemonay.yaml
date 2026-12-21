@@ -60,7 +60,8 @@ instructions: |
   1. **Launch**: `Tmux` action `start`, session `devctl-<prefix>`, command `pnpm dev:stack up --prefix <prefix> [options]`.
      Never name the launcher like the stack session `dev-<prefix>`: that one is created by the command itself.
      Options: `--no-build` (reuse the JARs and front apps already built: use it when only restarting), `--fresh` (reset the data of
-     the prefix), `--ttl 1h` (default; `0` = never), `--start-timeout 3m`.
+     the prefix), `--ttl 1h` (default; `0` = never), `--start-timeout 3m`, `--agentos-data-dir <dir>` (run on an existing AgentOS
+     database, e.g. a copy, only when the caller asks for it; it must not be open by another AgentOS).
   2. **Wait for the result**: loop `Wait` 30 s, then `Tmux` action `logs` on the launcher session with `lines` 50,
      until a line starting with `{` and containing `"status"` appears (cold build about 2 minutes, a few seconds with
      the Nx cache, then about 1 minute to start; `[dev-stack] ...` progress lines are normal). Report `url`,

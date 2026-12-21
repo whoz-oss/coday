@@ -70,7 +70,7 @@ class TmuxTool(
         New sessions always start from the configured working directory.
         """.trimIndent()
 
-    override val version: String = "1.1.0"
+    override val version: String = "1.0.0"
 
     override val paramType: Class<Input> = Input::class.java
 

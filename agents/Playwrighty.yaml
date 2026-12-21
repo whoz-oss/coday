@@ -86,7 +86,6 @@ instructions: |
 
 docs:
   - ../apps/client-e2e/playwright.config.ts
-  - ../docs/dev-stack.md
 
 subAgents:
   - Nxay

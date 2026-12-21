@@ -26,7 +26,7 @@ A stack is identified by its **prefix** and by nothing else.
 ## Launch
 
 ```bash
-pnpm dev:stack up --prefix <prefix> [--no-build] [--ttl 1h] [--fresh]
+pnpm dev:stack up --prefix <prefix> [--no-build] [--ttl 1h] [--fresh] [--agentos-data-dir <dir>]
 ```
 
 It builds the JARs and the two front apps (`--no-build` reuses what is already built, useful to restart; it fails
@@ -34,6 +34,13 @@ clearly if a front build is missing), picks the first free port block,
 starts the three services, waits until each answers (Express must also serve `/` and `/factory/`), prints ONE JSON line on stdout and exits; the stack keeps running.
 Progress goes to stderr (`[dev-stack] ...`). With a cold build it takes about 2 minutes, a few seconds with the Nx
 cache, then about 1 more minute for the services to start.
+
+**Running on a specific AgentOS database.** By default each prefix has its own empty database. To test against an
+existing one, for instance a copy of a real database, pass `--agentos-data-dir <dir>` (resolved against the current
+directory): AgentOS then uses it as its database (`AGENTOS_PERSISTENCE_DATA_DIR`), while its files and everything else stay in
+the stack root. The database must not be open by another AgentOS, because Neo4j locks its store: use a copy, or stop
+the AgentOS that holds it. `--fresh` never deletes that directory (it only resets the files of the stack), and the JSON
+reports the database in use as `agentosData`.
 
 The first dev block (4000) is never taken: it stays for the IntelliJ compound and `pnpm web:serve:dev`, run by a human.
 Other stacks start at 4010.
@@ -53,6 +60,7 @@ on block 4000.
   "cockpitUrl": "http://localhost:<server>/factory/",
   "block": <base port>, "ports": { server, agentos, factory, bolt, marker },
   "session": "dev-<prefix>", "prefix": "<prefix>", "repo": "<repository dir>", "dataDir": "<clone>/.coday-dev/stacks/<prefix>",
+  "agentosData": "<AgentOS database dir>",
   "windows": ["agentos","factory","server"],
   "logs": "<dataDir>/logs", "expiresAt": "<ISO>" | null,
   "stop": "pnpm dev:stack down --prefix '<prefix>'" }

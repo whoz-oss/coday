@@ -11,6 +11,7 @@
  * compound or `pnpm web:serve:dev`, on the first dev block.
  *
  *   tsx scripts/dev-stack.ts up   [--prefix <name>] [--ttl <dur>] [--no-build] [--fresh] [--start-timeout <dur>]
+ *                                   [--agentos-data-dir <dir>]
  *   tsx scripts/dev-stack.ts down [--prefix <name>]
  *
  * A stack is identified by its PREFIX only (session `dev-<prefix>`, data in `<clone>/.coday-dev/stacks/<prefix>`); the
@@ -20,6 +21,9 @@
  *
  * Progress goes to stderr (`[dev-stack] ...`), stdout only gets the final JSON line. Durations: `1h`, `90m`, `30s`, a
  * bare number of seconds, `0`. Defaults: ttl 1h (0 = never stops by itself), start timeout 3m.
+ *
+ * `--agentos-data-dir <dir>` runs the stack on an existing AgentOS database (AGENTOS_PERSISTENCE_DATA_DIR) instead of the
+ * one of the stack root; only the database moves, and `--fresh` never deletes it.
  *
  * How a block is claimed: the session starts with a `supervisor` window that listens on the MARKER port of a block (the
  * last port of the block, used by no service). The first block whose marker it can take and whose role ports are all
@@ -67,6 +71,7 @@ import {
   stopCommand,
   summary,
   supervisorScript,
+  usesDefaultAgentosData,
   windowState,
   type CliOptions,
   type StackLayout,
@@ -82,6 +87,7 @@ const HELP = `dev-stack — run a full dev Coday stack in one tmux session, iden
 
 USAGE
   tsx scripts/dev-stack.ts up   [--prefix <name>] [--ttl <dur>] [--no-build] [--fresh] [--start-timeout <dur>]
+                                [--agentos-data-dir <dir>]
   tsx scripts/dev-stack.ts down [--prefix <name>]
 
 OPTIONS
@@ -90,13 +96,16 @@ OPTIONS
   --ttl <dur>            stop the stack after this long (default 1h, 0 = never). 1h, 90m, 30s or seconds
   --no-build             reuse the JARs and the front apps already built (default: build them, one Nx call:
                          pnpm nx run-many -t build-first-run-jars build -p web client factory-cockpit)
-  --fresh                delete the data and logs of the prefix before starting
+  --fresh                delete the data and logs of the prefix before starting (an AgentOS database given with
+                         --agentos-data-dir is kept)
   --start-timeout <dur>  give up waiting for readiness after this long (default 3m)
+  --agentos-data-dir <dir>  run on this AgentOS database (a copy, say) instead of the one of the stack. The database must
+                         not be open by another AgentOS (Neo4j locks its store). Only the database: files stay in the stack.
 
 OUTPUT
   stderr: progress lines prefixed [dev-stack]. stdout: ONE JSON line (url, cockpitUrl, ports, session, prefix, repo,
-  dataDir, windows, logs, expiresAt, stop). status is ready or failed (the session is then left running for diagnosis;
-  the ttl cleans it).
+  dataDir, agentosData, windows, logs, expiresAt, stop). status is ready or failed (the session is then left running
+  for diagnosis; the ttl cleans it).
 
 NOTES
   No Angular dev server: Express serves the built apps (no hot reload). After a front change, run up again with the
@@ -266,8 +275,9 @@ async function takeOver(session: string): Promise<void> {
   await stopSession(session)
 }
 
-/** `--fresh`: the data of both services and the logs of the prefix, deleted and listed. */
+/** `--fresh`: the data of both services and the logs of the prefix, deleted and listed. A targeted AgentOS database is kept. */
 function resetData(layout: StackLayout): void {
+  if (!usesDefaultAgentosData(layout)) log(`--fresh: keeping the targeted AgentOS database ${layout.agentosData}`)
   for (const target of freshTargets(layout)) {
     log(`--fresh: deleting ${target}`)
     fs.rmSync(target, { recursive: true, force: true })
@@ -419,8 +429,10 @@ async function up(options: CliOptions): Promise<void> {
   const java = requireJava()
   const prefix = resolvePrefix(options.prefix)
   const session = sessionName(prefix)
-  const layout = stackLayout(repo, prefix)
+  const agentosData = options.agentosDataDir === undefined ? undefined : path.resolve(options.agentosDataDir)
+  const layout = stackLayout(repo, prefix, { agentosData })
   log(`repository ${repo}, session ${session}, data ${layout.root}`)
+  if (agentosData !== undefined) log(`AgentOS database: ${agentosData} (--agentos-data-dir)`)
 
   await takeOver(session)
   if (options.fresh) resetData(layout)

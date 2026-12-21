@@ -99,9 +99,14 @@ export interface CliOptions {
   startTimeoutSeconds: number
   build: boolean
   fresh: boolean
+  /** `--agentos-data-dir`, as typed: the caller resolves it to an absolute path. */
+  agentosDataDir?: string
 }
 
-/** Arguments after the script name: `up|down [--prefix n] [--ttl d] [--start-timeout d] [--no-build] [--fresh]`. */
+/**
+ * Arguments after the script name:
+ * `up|down [--prefix n] [--ttl d] [--start-timeout d] [--no-build] [--fresh] [--agentos-data-dir dir]`.
+ */
 export function parseArgs(argv: string[]): CliOptions {
   const options: CliOptions = {
     command: 'help',
@@ -110,7 +115,7 @@ export function parseArgs(argv: string[]): CliOptions {
     build: true,
     fresh: false,
   }
-  const valueFlags = ['--prefix', '--ttl', '--start-timeout']
+  const valueFlags = ['--prefix', '--ttl', '--start-timeout', '--agentos-data-dir']
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string
     if (arg === '--help' || arg === '-h') return { ...options, command: 'help' }
@@ -125,6 +130,7 @@ export function parseArgs(argv: string[]): CliOptions {
       const value = equals > 0 ? arg.slice(equals + 1) : argv[++i]
       if (value === undefined || value === '') throw new Error(`${flag} needs a value`)
       if (flag === '--prefix') options.prefix = value
+      else if (flag === '--agentos-data-dir') options.agentosDataDir = value
       else if (flag === '--ttl') options.ttlSeconds = parseDuration(value)
       else options.startTimeoutSeconds = parseDuration(value)
     } else if (arg.startsWith('-')) {
@@ -153,6 +159,18 @@ export function parseDuration(value: string): number {
   return Number(match[1]) * factor
 }
 
+/** What a caller may point elsewhere than in the stack root. */
+export interface StackLayoutOverrides {
+  /** Absolute directory of the AgentOS database (`--agentos-data-dir`). The exchange stays in the stack root. */
+  agentosData?: string
+}
+
+const defaultAgentosData = (root: string): string => path.join(root, 'agentos', 'data', 'database')
+
+/** True when the AgentOS database is the one of the stack root, false when `--agentos-data-dir` targets another. */
+export const usesDefaultAgentosData = (layout: StackLayout): boolean =>
+  layout.agentosData === defaultAgentosData(layout.root)
+
 export interface StackLayout {
   root: string
   agentosPlugins: string
@@ -171,22 +189,26 @@ export interface StackLayout {
  * ones of apps/server/src/lib/runtime/paths.ts. The prefix is sanitised here too (a no-op for an already sanitised
  * one), so it can never escape `stacks/`.
  */
-export function stackLayout(repo: string, prefix: string): StackLayout {
+export function stackLayout(repo: string, prefix: string, overrides: StackLayoutOverrides = {}): StackLayout {
   const root = path.join(repo, '.coday-dev', 'stacks', sanitisePrefix(prefix))
   return {
     root,
     agentosPlugins: path.join(root, 'agentos', 'plugins'),
     factoryPlugins: path.join(root, 'factory', 'plugins'),
-    agentosData: path.join(root, 'agentos', 'data', 'database'),
+    agentosData: overrides.agentosData ?? defaultAgentosData(root),
     agentosExchange: path.join(root, 'agentos', 'data', 'exchange'),
     factoryData: path.join(root, 'factory', 'data', 'database'),
     logsDir: path.join(root, 'logs'),
   }
 }
 
-/** What `--fresh` deletes: the data of both services and the logs. The plugins directories are rebuilt on every start. */
+/**
+ * What `--fresh` deletes: the data of both services and the logs. The plugins directories are rebuilt on every start.
+ * An AgentOS database targeted with `--agentos-data-dir` is never deleted: only the exchange of the stack is, in its
+ * place.
+ */
 export const freshTargets = (layout: StackLayout): string[] => [
-  path.join(layout.root, 'agentos', 'data'),
+  usesDefaultAgentosData(layout) ? path.join(layout.root, 'agentos', 'data') : layout.agentosExchange,
   path.join(layout.root, 'factory', 'data'),
   layout.logsDir,
 ]
@@ -466,6 +488,7 @@ export function summary(input: SummaryInput): Record<string, unknown> {
     prefix,
     repo,
     dataDir: layout.root,
+    agentosData: layout.agentosData,
     logs: layout.logsDir,
     expiresAt: input.ttlSeconds > 0 ? new Date(input.now.getTime() + input.ttlSeconds * 1000).toISOString() : null,
     // `down`, not `tmux kill-session`: a bare kill-session leaves the JVMs and other detached descendants running.

@@ -23,9 +23,9 @@ class TmuxToolUnitSpec :
             tool.name shouldBe "DEVBOX__Tmux"
         }
 
-        "version should be 1.1.0" {
+        "version should be 1.0.0" {
             val tool = TmuxTool()
-            tool.version shouldBe "1.1.0"
+            tool.version shouldBe "1.0.0"
         }
 
         "inputSchema should declare action as required" {
