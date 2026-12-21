@@ -10,9 +10,17 @@ interface AgentOsProxyClient {
 
     /**
      * Exact root-case provisioning; never posts a message or retries workspace setup. [modelName] is forwarded as the
-     * case model only when this call creates the case; an existing case is never modified.
+     * case model only when this call creates the case; an existing case is never modified. [delegation] is sent the
+     * same way (always explicitly) and says whether the agents of the case may delegate.
      */
-    fun ensureRunRootCase(caseId: String, namespaceId: String, title: String, externalUserId: String, modelName: String? = null) {
+    fun ensureRunRootCase(
+        caseId: String,
+        namespaceId: String,
+        title: String,
+        externalUserId: String,
+        modelName: String? = null,
+        delegation: Boolean = false,
+    ) {
         error("AgentOS root workspace provisioning is not implemented by this transport")
     }
 

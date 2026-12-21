@@ -28,7 +28,7 @@ export interface Argv {
 export interface CodayOptions {
   /** Root config directory (defaults to ~/.coday) — hosts the managed AgentOS/Factory JARs. */
   configDir: string
-  /** Whether web auth (x-forwarded-email / Cloudflare Access) is enforced. */
+  /** Whether web auth (x-forwarded-email / verified Cloudflare Access) is enforced. */
   auth: boolean
   /**
    * Interface Express listens on. Explicit `--host` / `CODAY_HOST` wins; otherwise loopback, except

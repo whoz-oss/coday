@@ -1,4 +1,5 @@
 import { AbstractControl, ValidationErrors, ValidatorFn } from '@angular/forms'
+import { isReservedAgentName } from '../composer-autocomplete/member-mention'
 
 /**
  * Agent name: letters `A-Z` and `a-z`, digits, `-` and `_`, nothing else (WZ-36434).
@@ -35,9 +36,16 @@ function namingValidator(pattern: RegExp, errorKey: string, grandfathered: () =>
   }
 }
 
-/** Error key: `agentName`. */
+/** Error key: `agentName`, or `agentNameReserved` for `all` (the `@all` mention). */
 export function agentNameValidator(grandfathered: () => string | null = () => null): ValidatorFn {
-  return namingValidator(AGENT_NAME, 'agentName', grandfathered)
+  const patternValidator = namingValidator(AGENT_NAME, 'agentName', grandfathered)
+  return (control: AbstractControl<string | null>): ValidationErrors | null => {
+    const invalid = patternValidator(control)
+    if (invalid) return invalid
+    const value = (control.value ?? '').trim()
+    // Mirror of `AgentConfigNameRule.isReserved`: `all` is the `@all` mention. An unchanged legacy name stays allowed.
+    return isReservedAgentName(value) && value !== (grandfathered() ?? '').trim() ? { agentNameReserved: true } : null
+  }
 }
 
 /** Error key: `screamingCaseName`. */

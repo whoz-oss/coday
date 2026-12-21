@@ -63,6 +63,10 @@ class ExchangeToolGrantService(
     fun resolveNamespaceGrant(integrations: Map<String, List<String>?>?): ExchangeGrant? =
         resolveGrant(ExchangeIntegrationTypes.NAMESPACE, properties.namespaceEnabledByDefault, integrations)
 
+    /** The project exchange grant implied by an agent's [integrations] map, or null. */
+    fun resolveProjectGrant(integrations: Map<String, List<String>?>?): ExchangeGrant? =
+        resolveGrant(ExchangeIntegrationTypes.PROJECT, properties.projectEnabledByDefault, integrations)
+
     /**
      * Whether [allowedTools] leaves the scope a way to write, asked through the same matcher
      * [grantTools] filters with.
@@ -136,7 +140,8 @@ class ExchangeToolGrantService(
             null -> emptyList()
             else -> {
                 Files.createDirectories(root)
-                logger.info {
+                // DEBUG: one line per exchange and per agent run, and the path holds the OS user name.
+                logger.debug {
                     "Granting $configName (FILE_ACCESS, readOnly=$readOnly, " +
                         "scopeGuidance=${scopeGuidance != null}) " +
                         "to agent '${toolContext.agentName}' at $root"

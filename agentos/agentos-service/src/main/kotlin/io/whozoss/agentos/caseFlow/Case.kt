@@ -89,6 +89,16 @@ data class Case(
      */
     val modelName: String? = null,
     /**
+     * Whether the agents of this case may delegate to sub-agents.
+     *
+     * **`false` takes the delegation tool away from every agent of the case**, whatever its
+     * [io.whozoss.agentos.agentConfig.AgentConfig.subAgents]; `true` grants nothing beyond them. Set at creation only
+     * and read at the start of each agent run. Sub-cases do not inherit it: a case without delegation starts none
+     * through the delegation tool. A caller that only follows the events of one case (the Factory) sets it to
+     * `false`, so no work happens out of its sight, without stripping `subAgents` from agents that are shared.
+     */
+    val delegation: Boolean = true,
+    /**
      * Short LLM-written summary of what the case is about and where it stands, kept up to date by
      * [CaseSummaryService] and used by the case search. Null until the first summary is generated.
      *
@@ -110,4 +120,13 @@ data class Case(
      * through `PUT /api/cases/{id}` (which keeps it as it is).
      */
     val invitedAgentNames: List<String> = emptyList(),
+    /**
+     * Id of the [io.whozoss.agentos.project.Project] the case belongs to, null for a namespace-level case (every
+     * case created before projects existed).
+     *
+     * A property only, no edge: moving a case is one property write per case of its tree. A sub-case always shares
+     * the project of its parent. Set on creation, then changed by [CaseService.moveCase] only. The permission rule
+     * of a case with a project is documented on [io.whozoss.agentos.permissions.Neo4jPermissionRepository].
+     */
+    val projectId: UUID? = null,
 ) : Entity

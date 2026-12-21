@@ -197,6 +197,18 @@ class ExchangeToolGrantServiceUnitSpec : StringSpec() {
             grantService.resolveNamespaceGrant(null).shouldNotBeNull()
         }
 
+        "the project exchange is granted by default, an empty list opts out, and the operator can switch the default off" {
+            val on = service()
+            on.resolveProjectGrant(null).shouldNotBeNull().allowedTools shouldBe null
+            on.resolveProjectGrant(mapOf(ExchangeIntegrationTypes.PROJECT to emptyList())) shouldBe null
+            on.resolveProjectGrant(mapOf(ExchangeIntegrationTypes.PROJECT to listOf("readFile"))).shouldNotBeNull().allowedTools shouldBe
+                listOf("readFile")
+
+            val off = service(ExchangeToolsConfigProperties(projectEnabledByDefault = false))
+            off.resolveProjectGrant(null) shouldBe null
+            off.resolveProjectGrant(mapOf(ExchangeIntegrationTypes.PROJECT to null)).shouldNotBeNull()
+        }
+
         "no grant on any path when the FILE_ACCESS plugin is not loaded" {
             // The plugin check sits in the resolution on purpose: a resolved grant is what makes
             // AgentServiceImpl pay the namespace permission queries, and on a plugin-less instance

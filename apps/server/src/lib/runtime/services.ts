@@ -89,6 +89,8 @@ export function buildAgentosSpec(input: AgentosSpecInput): ServiceSpec {
     env.AGENTOS_EXCHANGE_MOUNT_ROOT = agentosExchangeDir(configDir)
     env.AGENTOS_ENCRYPTION_KEY = input.secrets?.agentosEncryptionKey ?? 'NONE'
     env.AGENTOS_ENCRYPTION_SALT = input.secrets?.agentosEncryptionSalt ?? 'NONE'
+    // Auth mode reads identity headers only with the gateway token Express sends.
+    if (input.secrets?.gatewayToken) env.AGENTOS_SECURITY_GATEWAY_TOKEN = input.secrets.gatewayToken
   }
 
   return {
@@ -130,6 +132,9 @@ export function buildFactorySpec(input: FactorySpecInput): ServiceSpec {
       env.FACTORY_FAKE_IDP_SECRET = input.secrets.factoryFakeIdpSecret
       env.FACTORY_ENCRYPTION_KEY = input.secrets.factoryEncryptionKey
       env.FACTORY_ENCRYPTION_SALT = input.secrets.factoryEncryptionSalt
+      // The same token both ways: Express -> Factory (identity headers), Factory -> AgentOS (its own calls).
+      env.FACTORY_SECURITY_GATEWAY_TOKEN = input.secrets.gatewayToken
+      env.AGENTOS_SECURITY_GATEWAY_TOKEN = input.secrets.gatewayToken
     }
   }
 

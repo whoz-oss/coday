@@ -1,8 +1,10 @@
 package io.whozoss.agentos.security.declarative
 
 import com.ninjasquad.springmockk.MockkBean
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.whozoss.agentos.permissions.Action
 import io.whozoss.agentos.permissions.EntityType
@@ -17,6 +19,9 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.security.access.prepost.PreAuthorize
+import org.springframework.security.core.userdetails.UserDetailsService
+import org.springframework.security.core.userdetails.UsernameNotFoundException
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
@@ -49,6 +54,8 @@ class MethodSecurityIntegrationSpec : StringSpec() {
 
     @Autowired lateinit var mockMvc: MockMvc
 
+    @Autowired lateinit var userDetailsServices: List<UserDetailsService>
+
     @MockkBean(relaxed = true) lateinit var userService: UserService
 
     @MockkBean(relaxed = true) lateinit var permissionService: PermissionService
@@ -68,6 +75,28 @@ class MethodSecurityIntegrationSpec : StringSpec() {
     )
 
     init {
+
+        // --- No local users (MethodSecurityConfig.noLocalUsers): no generated password, no way in but the filter ---
+
+        "the only UserDetailsService is the empty one, so Spring Boot generates no default user nor password" {
+            userDetailsServices.size shouldBe 1
+            shouldThrow<UsernameNotFoundException> { userDetailsServices.single().loadUserByUsername("user") }
+        }
+
+        "HTTP Basic credentials authenticate nobody" {
+            every { userService.getCurrentUser() } throws IllegalStateException("no identity header")
+
+            // Refused (401 or 403 depending on the entry point): what matters is that Basic credentials open nothing.
+            mockMvc.perform(get("/__test/admin-only").with(httpBasic("user", "any-password")))
+                .andExpect(status().is4xxClientError)
+        }
+
+        "the identity resolved by AgentOsAuthenticationFilter still authenticates the caller" {
+            every { userService.getCurrentUser() } returns superAdmin
+
+            mockMvc.perform(get("/__test/admin-only"))
+                .andExpect(status().isOk)
+        }
 
         "agent message modes require case WRITE, while team (HUMAN) messages only need case READ" {
             val caseId = UUID.randomUUID()

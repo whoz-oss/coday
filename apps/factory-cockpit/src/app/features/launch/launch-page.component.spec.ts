@@ -98,6 +98,15 @@ describe('LaunchPageComponent', () => {
     return host.querySelector(`[data-launch-input="${name}"]`)
   }
 
+  /** The options of a mat-select only exist while its panel is open. */
+  function openWorkflowSelect(): void {
+    const trigger = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
+      '[data-launch-workflow-type] .mat-mdc-select-trigger'
+    )
+    trigger?.click()
+    fixture.detectChanges()
+  }
+
   it('exposes the short form: workflow, optional version, workstream and objective, with no title or ticket', async () => {
     await setup(api())
     expect(Object.keys(form().controls)).toEqual(['workflowType', 'version', 'namespaceId', 'initialRequest'])
@@ -237,7 +246,9 @@ describe('LaunchPageComponent', () => {
     const WHOZ = { workflowType: 'whoz-ticket-delivery', version: '1.0.0', definitionHash: HASH_B, sources: ['REPO'] }
 
     function perDestination(): jest.Mock {
-      return jest.fn().mockImplementation((namespaceId?: string) => of({ items: namespaceId === NS1 ? [CODAY] : [WHOZ] }))
+      return jest
+        .fn()
+        .mockImplementation((namespaceId?: string) => of({ items: namespaceId === NS1 ? [CODAY] : [WHOZ] }))
     }
 
     it('loads nothing and locks the workflow select until a workstream is chosen', async () => {
@@ -333,6 +344,45 @@ describe('LaunchPageComponent', () => {
         .workflows()
         .map((workflow) => workflow.workflowType)
       expect(offered).toEqual(['coday-ticket-delivery'])
+
+      // The conflicting version is still shown, disabled, with the reason.
+      openWorkflowSelect()
+      const blocked = document.querySelectorAll('[data-launch-blocked-option]')
+      expect(blocked).toHaveLength(1)
+      expect(blocked[0].getAttribute('aria-disabled')).toBe('true')
+      expect(blocked[0].textContent).toContain('clash@1.0.0')
+      expect(blocked[0].querySelector('[data-launch-blocked-reason]')?.textContent).toContain(
+        'Registry and repository hold different content'
+      )
+    })
+
+    it('tells the user to publish under a new version when the registry copy is archived', async () => {
+      const service = api({
+        getWorkflowDefinitions: definitionsOf(CODAY, {
+          workflowType: 'clash',
+          version: '1.0.0',
+          definitionHash: HASH,
+          sources: ['REPO'],
+          conflict: true,
+          launchable: false,
+          blockedReason: 'WORKFLOW_DEFINITION_VERSION_ARCHIVED',
+        }),
+      })
+      await setup(service, NS1)
+      openWorkflowSelect()
+      const reason = document.querySelector('[data-launch-blocked-option] [data-launch-blocked-reason]')
+      expect(reason?.textContent).toContain('archived')
+      expect(reason?.textContent).toContain('new version')
+      // Not selectable: the submit still targets the launchable workflow only.
+      jest.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true)
+      selectWorkflow('coday-ticket-delivery')
+      submit()
+      expect(service.createWorkflowRun.mock.calls[0][0]).toEqual({
+        namespaceId: NS1,
+        workflowType: 'coday-ticket-delivery',
+        definitionVersion: '1.0.0',
+        definitionHash: HASH,
+      })
     })
   })
 

@@ -22,7 +22,9 @@ import org.springframework.stereotype.Service
  * Workflow versions are immutable, so no source silently wins over the other:
  * - the same `type@version` with the same canonical hash in both is ONE entry carrying both provenances;
  * - the same `type@version` with different hashes is a conflict: shown, never overwritten, never launched;
- * - an archived registry version is never reactivated by a file.
+ * - an archived registry version is never reactivated by a file. When the registry copy of a conflicting version is
+ *   archived, the identity stays blocked: the differing file is listed on its own row, not launchable, with the
+ *   blocked reason `WORKFLOW_DEFINITION_VERSION_ARCHIVED` (publish it under a new version).
  *
  * Listing and reading never write. A file definition is copied into the registry only when a run is launched from it
  * ([prepareLaunch]); that copy is the durable pin, so every later reader of the run only depends on the registry.
@@ -113,7 +115,9 @@ class WorkflowDefinitionCatalog(
             .firstOrNull { it.record.workflowType == workflowType && it.record.version == version }
             ?.record
         if (registered != null) {
-            if (file != null && file.definitionHash == hash) throw conflict(workflowType, version)
+            if (file != null && file.definitionHash == hash) {
+                throw conflict(workflowType, version, registered.status == WorkflowDefinitionStatuses.DEPRECATED)
+            }
             return null
         }
         if (file == null) return null
@@ -138,8 +142,8 @@ class WorkflowDefinitionCatalog(
         )
         val rows = rowsOf(snapshot, destination = true)
         if (rows.any { it.conflict && it.record.status == WorkflowDefinitionStatuses.ACTIVE }) {
-            val conflicting = rows.first { it.conflict && it.record.status == WorkflowDefinitionStatuses.ACTIVE }.record
-            throw conflict(workflowType, conflicting.version)
+            val conflicting = rows.first { it.conflict && it.record.status == WorkflowDefinitionStatuses.ACTIVE }
+            throw conflict(workflowType, conflicting.record.version, conflicting.registryArchived)
         }
         val candidates = rows.filter { it.record.status == WorkflowDefinitionStatuses.ACTIVE }
         if (candidates.isEmpty()) return null
@@ -158,10 +162,15 @@ class WorkflowDefinitionCatalog(
         return record.version to record.definitionHash
     }
 
-    private fun conflict(workflowType: String, version: String) = workflowException(
+    private fun conflict(workflowType: String, version: String, registryArchived: Boolean = false) = workflowException(
         WorkflowErrorCodes.WORKFLOW_DEFINITION_CONFLICT,
-        "The workflow definition '$workflowType@$version' exists in the registry and in the repository with different content. " +
-            "Publish the change as a new version.",
+        if (registryArchived) {
+            "The registry copy of '$workflowType@$version' is archived and the repository file has different content. " +
+                "Publish the file under a new version."
+        } else {
+            "The workflow definition '$workflowType@$version' exists in the registry and in the repository with different content. " +
+                "Publish the change as a new version."
+        },
     )
 
     // ------------------------------------------------------------------
@@ -267,6 +276,10 @@ class WorkflowDefinitionCatalog(
         val namespaceIds: List<String>,
         val conflict: Boolean,
         val repoDefinitionHash: String?,
+        /** On a file row: the hash of the registry copy of the same identity when it differs. */
+        val registryDefinitionHash: String? = null,
+        /** On a file row: the registry copy of the same identity is archived. */
+        val registryArchived: Boolean = false,
     )
 
     /**
@@ -286,12 +299,14 @@ class WorkflowDefinitionCatalog(
             val differing = sameIdentity.filter { it.record.definitionHash != registered.definitionHash }
                 .sortedBy { it.record.definitionHash }
             // In the destination view the single file of an identity is folded into the registry row, even when it
-            // differs (conflict); in the global view a differing file is its own row.
-            val bothSources = matching.isNotEmpty() || (destination && differing.isNotEmpty())
+            // differs (conflict), but only while that row is ACTIVE: an archived row never carries a file, which is
+            // then listed on its own. In the global view a differing file is always its own row.
+            val foldDiffering = destination && registered.status == WorkflowDefinitionStatuses.ACTIVE && differing.isNotEmpty()
+            val bothSources = matching.isNotEmpty() || foldDiffering
             registryRows += Row(
                 registered,
                 if (bothSources) listOf(REGISTRY, REPO) else listOf(REGISTRY),
-                (matching.firstOrNull() ?: differing.firstOrNull().takeIf { destination })?.file?.relativePath,
+                (matching.firstOrNull() ?: differing.firstOrNull().takeIf { foldDiffering })?.file?.relativePath,
                 matching.map { it.namespaceId }.distinct(),
                 differing.isNotEmpty(),
                 differing.firstOrNull()?.record?.definitionHash,
@@ -301,8 +316,8 @@ class WorkflowDefinitionCatalog(
         for ((identity, entries) in filesByIdentity) {
             val registered = registryByIdentity[identity]
             val byHash = entries.groupBy { it.record.definitionHash }.toSortedMap()
-            // In the destination view a differing file is already folded into the registry row of its identity.
-            if (destination && registered != null) continue
+            // In the destination view a differing file is already folded into the registry row of an ACTIVE entry.
+            if (destination && registered?.status == WorkflowDefinitionStatuses.ACTIVE) continue
             val allHashes = byHash.keys + listOfNotNull(registered?.definitionHash)
             for ((hash, group) in byHash) {
                 if (hash == registered?.definitionHash) continue
@@ -313,6 +328,8 @@ class WorkflowDefinitionCatalog(
                     group.map { it.namespaceId }.distinct(),
                     allHashes.size > 1,
                     null,
+                    registered?.definitionHash?.takeIf { it != hash },
+                    registered?.status == WorkflowDefinitionStatuses.DEPRECATED,
                 )
             }
         }
@@ -330,8 +347,9 @@ class WorkflowDefinitionCatalog(
 
     private fun render(row: Row, allowedTypes: List<String>): Map<String, Any?> {
         val blockedReason = when {
-            row.conflict -> WorkflowErrorCodes.WORKFLOW_DEFINITION_CONFLICT
             row.record.status == WorkflowDefinitionStatuses.DEPRECATED -> WorkflowErrorCodes.WORKFLOW_DEFINITION_DEPRECATED
+            row.conflict && row.registryArchived -> WorkflowErrorCodes.WORKFLOW_DEFINITION_VERSION_ARCHIVED
+            row.conflict -> WorkflowErrorCodes.WORKFLOW_DEFINITION_CONFLICT
             allowedTypes.isNotEmpty() && row.record.workflowType !in allowedTypes -> "WORKSTREAM_BOUNDARY_VIOLATION"
             else -> null
         }
@@ -341,6 +359,7 @@ class WorkflowDefinitionCatalog(
             put("namespaceIds", row.namespaceIds)
             put("conflict", row.conflict)
             put("repoDefinitionHash", row.repoDefinitionHash)
+            put("registryDefinitionHash", row.registryDefinitionHash)
             put("launchable", blockedReason == null)
             put("blockedReason", blockedReason)
         }

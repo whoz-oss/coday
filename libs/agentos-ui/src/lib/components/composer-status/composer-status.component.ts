@@ -3,8 +3,8 @@ import { AgentActivityComponent } from '../agent-activity/agent-activity.compone
 import { ComposerStatus } from './composer-status.utils'
 
 /**
- * ComposerStatusComponent — the single status line above a composer: one state (error, warning, recording, agent
- * activity, hand raised, guest) and one hint (the keys that apply).
+ * ComposerStatusComponent — the single status line above a composer: one state (error, warning, recording, `@all`
+ * broadcast, agent activity, hand raised, guest) and one hint (the keys that apply).
  *
  * Presentational: the host computes the status with `resolveComposerStatus` and renders this component only when the
  * status is not null, so that an empty line takes no height.
@@ -29,5 +29,11 @@ export class ComposerStatusComponent {
   /** The user asked to resubmit the failed send. */
   readonly retry = output<void>()
 
-  protected readonly stateIcons = { error: 'warning', warning: 'warning', hand: 'pan_tool', guest: 'person' } as const
+  protected readonly stateIcons = {
+    error: 'warning',
+    warning: 'warning',
+    broadcast: 'campaign',
+    hand: 'pan_tool',
+    guest: 'person',
+  } as const
 }

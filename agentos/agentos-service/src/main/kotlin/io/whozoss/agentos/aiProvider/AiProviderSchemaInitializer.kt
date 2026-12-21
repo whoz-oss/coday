@@ -70,7 +70,7 @@ class AiProviderSchemaInitializer(
             FOR (c:AiProvider) REQUIRE c.tripleKey IS UNIQUE
             """.trimIndent()
         neo4jClient.query(cypher).run()
-        logger.info { "[AiProviderSchema] constraint 'ai_provider_triple_key_unique' ensured" }
+        logger.debug { "[AiProviderSchema] constraint 'ai_provider_triple_key_unique' ensured" }
     }
 
     private fun ensureReconciliationIndexes() {
@@ -80,7 +80,7 @@ class AiProviderSchemaInitializer(
         neo4jClient.query(
             "CREATE INDEX aiProvider_userId IF NOT EXISTS FOR (n:AiProvider) ON (n.userId)",
         ).run()
-        logger.info { "[AiProviderSchema] reconciliation indexes ensured" }
+        logger.debug { "[AiProviderSchema] reconciliation indexes ensured" }
     }
 
     companion object : KLogging()

@@ -108,6 +108,20 @@ describe('WorkflowDetailPageComponent', () => {
     fixture.detectChanges()
     expect(api.getAgents).toHaveBeenCalledWith('ns')
     expect(fixture.componentInstance.state.selected()?.responsibility?.name).toBe('Dev')
+    const delegation = (): HTMLInputElement =>
+      query<HTMLElement>(host, '[data-block-delegation]').querySelector('input[type="checkbox"]') as HTMLInputElement
+    expect(delegation().checked).toBe(false)
+    delegation().click()
+    fixture.detectChanges()
+    expect(fixture.componentInstance.state.selected()?.responsibility).toEqual({
+      kind: 'agent',
+      name: 'Dev',
+      delegation: true,
+    })
+    expect(delegation().checked).toBe(true)
+    delegation().click()
+    fixture.detectChanges()
+    expect(fixture.componentInstance.state.selected()?.responsibility).not.toHaveProperty('delegation')
     query<HTMLButtonElement>(host, '[data-add-block]').click()
     fixture.detectChanges()
     const dependency = query<HTMLSelectElement>(host, '[data-dependency-select]')
@@ -516,6 +530,40 @@ describe('WorkflowDetailPageComponent', () => {
         expect(host.querySelector('[data-delete-workflow]')).not.toBeNull()
         expect(host.querySelector('[data-workflow-repo-only]')).toBeNull()
       }
+    })
+
+    it('says the archive only concerns the registry copy when a repository file also holds the version', async () => {
+      const api = createApi({
+        getWorkflowDefinition: jest.fn().mockReturnValue(of({ ...FULL_DEF, registrySources: ['REGISTRY', 'REPO'] })),
+      })
+      const { host, fixture } = await setup(api)
+      const button = query<HTMLButtonElement>(host, '[data-delete-workflow]')
+      expect(button.textContent).toContain('Archive registry copy')
+      expect(button.textContent).not.toContain('Delete workflow')
+      expect(button.getAttribute('aria-label')).toContain('Archive registry copy')
+      button.click()
+      fixture.detectChanges()
+      const config = (TestBed.inject(MatDialog).open as jest.Mock).mock.calls[0][1]
+      expect(config.data.title).toBe('Archive registry copy')
+      expect(config.data.confirmLabel).toBe('Archive registry copy')
+      expect(config.data.message).toContain('repository file is not changed')
+      expect(config.data.message).toContain('publish it under a new version')
+      expect(config.data.message).toContain('Archive this registered version')
+    })
+
+    it('keeps the historical archive wording without a repository copy', async () => {
+      const api = createApi({
+        getWorkflowDefinition: jest.fn().mockReturnValue(of({ ...FULL_DEF, registrySources: ['REGISTRY'] })),
+      })
+      const { host, fixture } = await setup(api)
+      const button = query<HTMLButtonElement>(host, '[data-delete-workflow]')
+      expect(button.textContent).toContain('Delete workflow')
+      button.click()
+      fixture.detectChanges()
+      const config = (TestBed.inject(MatDialog).open as jest.Mock).mock.calls[0][1]
+      expect(config.data.title).toBe('Delete workflow')
+      expect(config.data.confirmLabel).toBe('Archive workflow')
+      expect(config.data.message).not.toContain('repository file')
     })
 
     it('labels the source and keeps the provenance out of the definition JSON and the saved payload', async () => {

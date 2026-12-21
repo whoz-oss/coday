@@ -397,7 +397,7 @@ class AgentStepQuestionService(
             mapOf("workflowId" to authoritativeWorkflowId, "namespaceId" to namespaceId, "interactionId" to interactionId),
         )
         logger.info {
-            "Step question $interactionId answered by $actorId; attempt '$predecessorAttemptId' superseded " +
+            "Step question $interactionId answered; attempt '$predecessorAttemptId' superseded " +
                 "by '${successor.attemptId}' (#${successor.attemptNumber})"
         }
         return AgentStepQuestionAnswered(

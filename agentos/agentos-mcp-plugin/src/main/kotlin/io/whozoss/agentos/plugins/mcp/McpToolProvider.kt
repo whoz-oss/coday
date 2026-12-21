@@ -56,7 +56,7 @@ class McpToolProvider : ToolPlugin {
             return emptyList()
         }
 
-        logger.info { "MCP_STDIO integration '$configName': providing ${connection.tools.size} tool(s)" }
+        logger.debug { "MCP_STDIO integration '$configName': providing ${connection.tools.size} tool(s)" }
         return connection.tools.map { McpTool(it, connection, configName) }
     }
 

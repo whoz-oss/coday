@@ -86,6 +86,12 @@
           <button type="button" class="case-chat__header-title" title="Edit title and cost limit" (click)="startEdit()">
             {{ activeCase()?.title ?? '' }}
           </button>
+          @if (projectName(); as project) {
+            <span class="case-chat__header-project" [title]="'Project: ' + project">
+              <span class="material-icons" aria-hidden="true">folder</span>
+              {{ project }}
+            </span>
+          }
           @if (!isPhone()) {
             @if (invitedAgents().length > 0) {
               <!-- The agents listening to the discussion: the chip opens the Participants panel, where they are managed. -->
@@ -119,20 +125,6 @@
             </ul>
           }
 
-          <!-- Exchange toggle -->
-          <div class="case-chat__header-exchange">
-            <ds-icon-button
-              icon="folder"
-              variant="default"
-              inputTrack="CaseChat-openFiles"
-              [title]="filesButtonTitle()"
-              (action)="openFilesPanel()"
-            />
-            @if ((changedFileCount() ?? 0) > 0 && !exchangeOpen()) {
-              <span class="case-chat__exchange-badge" aria-hidden="true">{{ changedFileCount() }}</span>
-            }
-          </div>
-
           <!-- Participants: a guest cannot share, the case is not theirs to manage -->
           @if (!isGuest()) {
             <div class="case-chat__header-share">
@@ -142,6 +134,20 @@
               }
             </div>
           }
+
+          <!-- Exchange toggle -->
+          <div class="case-chat__header-exchange">
+            <ds-icon-button
+              icon="file_copy"
+              variant="default"
+              inputTrack="CaseChat-openFiles"
+              [title]="filesButtonTitle()"
+              (action)="openFilesPanel()"
+            />
+            @if ((changedFileCount() ?? 0) > 0 && !exchangeOpen()) {
+              <span class="case-chat__exchange-badge" aria-hidden="true">{{ changedFileCount() }}</span>
+            }
+          </div>
 
           <!-- Separator -->
           <span class="case-chat__header-sep"></span>
@@ -735,11 +741,16 @@
                user: nothing else can be posted until it is taken. The draft and the staged files are kept. -->
           <agentos-cost-pause-card />
         } @else {
-          @if (autocomplete.atSuggestions().length > 0 || autocomplete.memberSuggestions().length > 0) {
+          @if (
+            autocomplete.atSuggestions().length > 0 ||
+            autocomplete.memberSuggestions().length > 0 ||
+            autocomplete.everyoneSuggestion()
+          ) {
             <div class="case-chat__autocomplete">
               <agentos-agent-autocomplete
                 [agents]="autocomplete.atSuggestions()"
                 [members]="autocomplete.memberSuggestions()"
+                [everyone]="autocomplete.everyoneSuggestion()"
                 (selected)="onAgentSelected($event)"
                 (memberSelected)="onMemberMentioned($event)"
                 (dismissed)="closeAtAutocomplete()"

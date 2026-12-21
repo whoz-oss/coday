@@ -159,6 +159,13 @@ h1 {
   font-weight: 600;
 }
 
+/* Conflict details under the chips: hashes per source, and why the version cannot be launched. */
+.wf-card__note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--sf-text-muted);
+}
+
 .diagnostics__title {
   margin: 0 0 6px;
 }

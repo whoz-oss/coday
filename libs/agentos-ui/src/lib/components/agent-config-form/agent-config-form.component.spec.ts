@@ -396,6 +396,33 @@ describe('AgentConfigFormComponent (built-in exchange integrations)', () => {
       expect(root.querySelector('#agent-config-name-error')?.getAttribute('role')).toBe('alert')
     })
 
+    it('refuses the reserved name all on create, with a message of its own, and does not submit', () => {
+      fixture.detectChanges()
+      const root = fixture.nativeElement as HTMLElement
+      const input = root.querySelector<HTMLInputElement>('input#agent-config-name')!
+      input.value = 'All'
+      input.dispatchEvent(new Event('input'))
+      fixture.detectChanges()
+
+      expect(nameControl().hasError('agentNameReserved')).toBe(true)
+      expect(nameControl().hasError('agentName')).toBe(false)
+      expect(root.textContent).toContain("Invalid name: 'all' is reserved for mentioning every member of a case.")
+      expect(root.textContent).not.toContain('Invalid name: use only letters')
+
+      internals().submit()
+      expect(controller.createAgentConfig).not.toHaveBeenCalled()
+    })
+
+    it('keeps a stored legacy agent named all editable, and refuses another spelling of it', () => {
+      routeAgentConfigId = 'a-1'
+      controller.getByIdAgentConfig.mockReturnValue(of(editConfig({ name: 'all' })))
+      component.ngOnInit()
+      expect(nameControl().invalid).toBe(false)
+
+      nameControl().setValue('ALL')
+      expect(nameControl().hasError('agentNameReserved')).toBe(true)
+    })
+
     it('disables the save button while the name is invalid', () => {
       fixture.detectChanges()
       internals().nameControl.setValue('agent!')

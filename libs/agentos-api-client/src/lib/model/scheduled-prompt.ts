@@ -27,6 +27,7 @@ export interface ScheduledPrompt {
   promptContent: string
   recurrence: Recurrence
   removed: boolean
+  targetUserIds: Array<string>
   updatedBy?: string
   updatedOn?: string
   userId?: string | null

@@ -160,6 +160,41 @@
           [id]="sectionId(section)"
           [attr.aria-label]="section.namespace.name"
         >
+          @if (showsProjects(section)) {
+            @if (section.active) {
+              <agentos-project-tree
+                [projects]="section.projects!"
+                [projectCases]="projectCases()"
+                [expandedOverrides]="projectNodeOverrides()"
+                [selectedProjectId]="selectedProjectId()"
+                [activeCaseId]="activeCaseId()"
+                [canCreate]="!projectOnly()"
+                [canMoveCases]="canMoveCases()"
+                [filterQuery]="filterQuery()"
+                [unreadCaseIds]="unreadCaseIds()"
+                [workspaces]="section.workspaces"
+                [compact]="mobile()"
+                (action)="emit({ kind: 'project', namespaceId: section.namespace.id, action: $event })"
+              />
+            } @else {
+              <!-- Another namespace: its projects to browse, the name opens the project there. -->
+              <agentos-project-tree
+                [projects]="section.projects!"
+                [browseOnly]="true"
+                [canCreate]="false"
+                [filterQuery]="filterQuery()"
+                [compact]="mobile()"
+                (action)="emit({ kind: 'project', namespaceId: section.namespace.id, action: $event })"
+              />
+            }
+          }
+          @if (showsRecentTitle(section)) {
+            <!-- The namespace-level cases start here, at the level of the "Projects" title above. -->
+            <div class="namespace-section__recent-header">
+              <span class="namespace-section__recent-title">Recent</span>
+            </div>
+          }
+          <!-- The Mine / All switch is the one of the namespace level, which this list is (the projects are above). -->
           @if (section.canSwitchListMode) {
             <div class="namespace-section__list-mode" [attr.title]="listModeHint">
               <ds-segmented
@@ -181,7 +216,9 @@
               [unreadCaseIds]="unreadCaseIds()"
               [recencyWindowStart]="windowStart()"
               [isActiveNamespace]="section.active"
+              [canMoveCases]="section.active && canMoveCases()"
               [revealedBatches]="revealedOf(section.namespace.id)"
+              (moveRequested)="emit({ kind: 'move-case', namespaceId: section.namespace.id, caseId: $event })"
               (showMoreRequested)="showMore(section.namespace.id)"
               (showLessRequested)="showLess(section.namespace.id)"
               (caseSelected)="emit({ kind: 'select-case', namespaceId: section.namespace.id, caseId: $event })"

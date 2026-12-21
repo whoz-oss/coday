@@ -40,7 +40,9 @@ describe('LaunchStateService', () => {
     const { state, api } = setup({
       getWorkflowDefinitions: jest
         .fn()
-        .mockReturnValue(of({ items: [{ workflowType: 'coday-ticket-delivery', version: '1.0.0', definitionHash: HASH }] })),
+        .mockReturnValue(
+          of({ items: [{ workflowType: 'coday-ticket-delivery', version: '1.0.0', definitionHash: HASH }] })
+        ),
     })
     state.loadDefinitions(NS1)
     expect(api.getWorkflowDefinitions).toHaveBeenCalledWith(NS1)
@@ -70,6 +72,53 @@ describe('LaunchStateService', () => {
     })
     state.loadDefinitions(NS1)
     expect(state.definitions().map((definition) => definition.workflowType)).toEqual(['ok', 'ok-explicit'])
+  })
+
+  it('keeps the launchable list and offers a not launchable version as blocked, with its reason', () => {
+    const { state } = setup({
+      getWorkflowDefinitions: jest.fn().mockReturnValue(
+        of({
+          items: [
+            { workflowType: 'ok', version: '1.0.0', definitionHash: HASH },
+            {
+              workflowType: 'clash',
+              version: '1.10.0',
+              definitionHash: HASH,
+              conflict: true,
+              launchable: false,
+              blockedReason: 'WORKFLOW_DEFINITION_CONFLICT',
+            },
+            { workflowType: 'clash', version: '1.9.0', definitionHash: HASH, launchable: false },
+            {
+              workflowType: 'archived',
+              version: '1.0.0',
+              definitionHash: HASH,
+              status: 'DEPRECATED',
+              launchable: false,
+            },
+          ],
+        })
+      ),
+    })
+    state.loadDefinitions(NS1)
+    expect(state.definitions().map((definition) => definition.workflowType)).toEqual(['ok'])
+    expect(state.blocked().map((definition) => `${definition.workflowType}@${definition.version}`)).toEqual([
+      'clash@1.9.0',
+      'clash@1.10.0',
+    ])
+    expect(state.blocked()[1]?.blockedReason).toBe('WORKFLOW_DEFINITION_CONFLICT')
+  })
+
+  it('clears the blocked versions when the destination is cleared', () => {
+    const { state } = setup({
+      getWorkflowDefinitions: jest
+        .fn()
+        .mockReturnValue(of({ items: [{ workflowType: 'clash', version: '1.0.0', launchable: false }] })),
+    })
+    state.loadDefinitions(NS1)
+    expect(state.blocked()).toHaveLength(1)
+    state.clearDefinitions()
+    expect(state.blocked()).toEqual([])
   })
 
   it('ignores a stale catalog response: the latest call wins', () => {

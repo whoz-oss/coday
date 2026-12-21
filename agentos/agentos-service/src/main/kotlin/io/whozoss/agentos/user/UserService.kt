@@ -55,6 +55,13 @@ interface UserService : EntityService<User, String> {
     ): List<User>
 
     /**
+     * Non-removed users whose email equals [email] (trimmed, case-insensitive); at most 2, enough to tell a unique match
+     * from an ambiguous one. Never creates a user; used by the chat bridge only. Emails are stored trimmed and lower-cased
+     * on create and update: a user stored earlier with another casing is found only once saved again.
+     */
+    fun findActiveByEmail(email: String): List<User>
+
+    /**
      * Resolve the user matching [externalId], auto-creating one on first access.
      *
      * @param externalId The IdP identifier (e.g. email from Cloudflare JWT, OS username).
@@ -68,10 +75,13 @@ interface UserService : EntityService<User, String> {
      * Resolve the [User] for the current HTTP request.
      *
      * Delegates identity extraction to [io.whozoss.agentos.security.SecurityService],
-     * then calls [resolveOrCreateByExternalId]. Controllers call this method directly
+     * then calls [resolveOrCreateByExternalId] when the security mode auto-provisions users,
+     * else only looks the user up. Controllers call this method directly
      * without any knowledge of how identity is resolved.
      *
-     * @return The caller's persisted [User], auto-created on first access.
+     * @return The caller's persisted [User].
+     * @throws org.springframework.web.server.ResponseStatusException 403 for an unknown identity
+     *   when auto-provisioning is off.
      */
     fun getCurrentUser(): User
 }

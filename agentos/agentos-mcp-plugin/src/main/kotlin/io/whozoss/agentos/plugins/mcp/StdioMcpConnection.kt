@@ -48,7 +48,7 @@ class StdioMcpConnection(
         val command = config.command!!
         val connectStart = System.currentTimeMillis()
         // Fix 4: log arg count at INFO, full args only at TRACE (args may contain credentials)
-        logger.info { "[MCP] Connecting to server: $command (${config.args.size} args)" }
+        logger.debug { "[MCP] Connecting to server: $command (${config.args.size} args)" }
         logger.trace { "[MCP] Full command: $command ${config.args.joinToString(" ")}" }
 
         val paramsBuilder =
@@ -102,7 +102,7 @@ class StdioMcpConnection(
                 logger.warn { "[MCP] Could not list tools for '${config.command}': ${e.message}" }
                 emptyList()
             }
-        logger.info { "[MCP] Discovered ${tools.size} tool(s)" }
+        logger.debug { "[MCP] Discovered ${tools.size} tool(s)" }
         logger.debug { "[MCP] Tool list: ${tools.map { it.name() }.joinToString()}" }
     }
 
@@ -169,7 +169,7 @@ class StdioMcpConnection(
      */
     override fun close() {
         val closeStart = System.currentTimeMillis()
-        logger.info { "[MCP] Closing connection (hash ${configHash.take(8)})" }
+        logger.debug { "[MCP] Closing connection (hash ${configHash.take(8)})" }
         // Attempt graceful shutdown: sends JSON-RPC close, SIGTERM, waits up to 10s.
         val graceful = runCatching { client.closeGracefully() }.getOrDefault(false)
         if (!graceful) {

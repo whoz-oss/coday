@@ -69,6 +69,13 @@
     margin-bottom: 8px;
   }
 
+  &__readonly {
+    margin: 16px 0 0;
+    color: var(--color-text-secondary);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
   &__headline {
     margin: 0;
     font-size: 42px;

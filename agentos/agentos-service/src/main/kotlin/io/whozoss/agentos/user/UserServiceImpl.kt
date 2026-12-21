@@ -8,8 +8,10 @@ import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.security.SecurityService
 import mu.KLogging
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -59,6 +61,8 @@ class UserServiceImpl(
         limit: Int,
     ): List<User> = userRepository.search(query, limit)
 
+    override fun findActiveByEmail(email: String): List<User> = userRepository.findActiveByEmail(email)
+
     @Transactional(readOnly = true)
     override fun findPage(
         filters: UsersListFilters,
@@ -78,7 +82,7 @@ class UserServiceImpl(
             // Double-check after acquiring lock to prevent TOCTOU race condition
             findByExternalId(externalId) ?: run {
                 // Check if this is the first user in the system
-                val isFirstUser = userRepository.count() == 0L
+                val isFirstUser = userRepository.count() == 0L && securityService.promotesFirstUser()
 
                 logger.info { "[UserService] Auto-creating user, isAdmin=$isFirstUser" }
 
@@ -107,7 +111,14 @@ class UserServiceImpl(
         }
     }
 
-    override fun getCurrentUser(): User = resolveOrCreateByExternalId(securityService.resolveCurrentIdentity())
+    override fun getCurrentUser(): User {
+        val externalId = securityService.resolveCurrentIdentity()
+        if (securityService.autoProvisionsUsers()) return resolveOrCreateByExternalId(externalId)
+        return findByExternalId(externalId) ?: run {
+            logger.warn { "[UserService] Unknown identity refused (auto-provisioning is off)" }
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "No user is registered for this identity.")
+        }
+    }
 
     @Transactional
     override fun delete(id: UUID): Boolean = userRepository.delete(id)

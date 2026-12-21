@@ -11,6 +11,7 @@ import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.codayAgent.CodayAgentSeeder
 import io.whozoss.agentos.searcherAgent.SearcherAgentSeeder
 import io.whozoss.agentos.exception.ConflictException
+import io.whozoss.agentos.memory.MemoryFileProvisioner
 import io.whozoss.agentos.namespace.Namespace
 import io.whozoss.agentos.namespace.NamespaceService
 import io.whozoss.agentos.permissions.EntityType
@@ -75,6 +76,7 @@ class PersonalNamespaceProvisionerSpec :
             /** The search sub-agent seeder; by default it creates nothing (disabled), tests that care stub it. */
             val searcherSeeder = mockk<SearcherAgentSeeder>().also { every { it.ensureIn(any()) } returns null }
             val users = mockk<UserService>()
+            val memories = mockk<MemoryFileProvisioner>(relaxed = true)
             val provisioner =
                 PersonalNamespaceProvisioner(
                     PersonalNamespaceProperties(enabled),
@@ -85,6 +87,7 @@ class PersonalNamespaceProvisionerSpec :
                     searcherSeeder,
                     users,
                     transactionManager,
+                    memories,
                 )
 
             /** The `Coday` the namespace owns, as returned by the seeder. */
@@ -246,6 +249,30 @@ class PersonalNamespaceProvisionerSpec :
             f.provisioner.ensure(userId, externalId) shouldBe true
 
             verify { f.permissions.grantPermission(userId.toString(), EntityType.NAMESPACE, winner.id.toString(), PermissionRelation.ADMIN) }
+            // The winner wrote its own memory file: the loser writes none.
+            verify(exactly = 0) { f.memories.ensureNamespaceMemory(any()) }
+        }
+
+        "a new personal namespace gets its empty memory file" {
+            val f = Fixture()
+            every { f.namespaces.findByExternalId(key) } returns null
+            val created = slot<Namespace>()
+            every { f.namespaces.create(capture(created)) } answers { created.captured }
+            f.codayDisabled()
+
+            f.provisioner.ensure(userId, externalId) shouldBe true
+
+            verify(exactly = 1) { f.memories.ensureNamespaceMemory(created.captured.id) }
+        }
+
+        "a personal namespace that already exists is not given a memory file again" {
+            val f = Fixture()
+            every { f.namespaces.findByExternalId(key) } returns f.existingNamespace()
+            f.codayDisabled()
+
+            f.provisioner.ensure(userId, externalId) shouldBe true
+
+            verify(exactly = 0) { f.memories.ensureNamespaceMemory(any()) }
         }
 
         "a concurrent creation is recovered by a read made after the creation transaction rolled back" {

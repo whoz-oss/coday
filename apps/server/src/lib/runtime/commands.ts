@@ -27,7 +27,7 @@ import {
   startFactoryService,
   waitForAgentos,
 } from './orchestrator'
-import { logFilePath } from './paths'
+import { logsDir } from './paths'
 import { createLogSink, isHealthy, RunningService } from './process'
 import { LOOPBACK } from './services'
 import { buildForwardArgs, writeWorkspace } from './workspace'
@@ -322,7 +322,7 @@ export async function runFactoryTask(): Promise<number> {
 
 export async function runServerTask(): Promise<number> {
   const options = parseCodayOptions()
-  teeConsoleToFile(logFilePath(options.configDir, 'server'))
+  teeConsoleToFile(logsDir(options.configDir), 'server')
   let server: Server | undefined
   const { stopped } = foreground(async () => {
     if (server) await closeServer(server)
@@ -411,7 +411,7 @@ export async function runStatusTask(): Promise<number> {
 
 export async function runManaged(): Promise<number> {
   const options = parseCodayOptions()
-  teeConsoleToFile(logFilePath(options.configDir, 'server'))
+  teeConsoleToFile(logsDir(options.configDir), 'server')
   debugLog('INIT', 'Coday options:', options)
 
   const choice = await chooseStack(options)

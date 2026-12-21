@@ -16,6 +16,8 @@ import io.whozoss.agentos.exchange.ExchangeStorageConfigProperties
 import io.whozoss.agentos.exchange.ExchangeToolsConfigProperties
 import io.whozoss.agentos.git.core.GitExecutionProperties
 import io.whozoss.agentos.integrationConfig.IntegrationsProperties
+import io.whozoss.agentos.memory.MemoryConfigProperties
+import io.whozoss.agentos.chatbridge.ChatBridgeProperties
 import io.whozoss.agentos.prompt.PromptBatchTranslationProperties
 import io.whozoss.agentos.prompt.PromptTranslationCacheProperties
 import io.whozoss.agentos.queryUser.QueryUserConfigProperties
@@ -51,6 +53,7 @@ import org.springframework.scheduling.annotation.EnableScheduling
     AgentOsPluginsConfigProperties::class,
     PersistenceConfigProperties::class,
     LimitsConfigProperties::class,
+    MemoryConfigProperties::class,
     UsageConfigProperties::class,
     ExchangeStorageConfigProperties::class,
     ExchangeToolsConfigProperties::class,
@@ -61,6 +64,7 @@ import org.springframework.scheduling.annotation.EnableScheduling
     QueryUserConfigProperties::class,
     UserGroupToolConfigProperties::class,
     SchedulerProperties::class,
+    ChatBridgeProperties::class,
 )
 class AgentOSApplication
 
