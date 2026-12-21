@@ -165,7 +165,7 @@ Do not wrap in code blocks. Do not add any text before or after the JSON.
                     isFailedIntention = true,
                 )
             },
-        ) { previousFailure ->
+        ) { _, previousFailure ->
             val retryHint =
                 previousFailure?.let { (previousResponse, e) ->
                     buildString {

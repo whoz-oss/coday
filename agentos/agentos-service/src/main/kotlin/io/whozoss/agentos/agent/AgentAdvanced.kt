@@ -1384,8 +1384,6 @@ Output requirements:
 
         val enrichmentTraces = enrichmentResult?.traces
 
-        // retryWithFallback does not expose the attempt number; counted here for the logs.
-        var attemptNumber = 0
         val result =
             retryWithFallback<String, ToolRequestEvent>(
                 maxAttempts = MAX_PARAMETER_ATTEMPTS,
@@ -1408,8 +1406,7 @@ Output requirements:
                         enrichmentPhases = enrichmentTraces,
                     )
                 },
-            ) { previousRaw ->
-                attemptNumber++
+            ) { attemptNumber, previousRaw ->
                 attemptParameterGeneration(
                     attemptNumber = attemptNumber,
                     basePrompt = basePrompt,

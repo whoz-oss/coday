@@ -15,7 +15,7 @@ class RetryUtilsUnitSpec : StringSpec({
 
         val result = retryWithFallback<String, String>(
             maxAttempts = 3,
-            execute = { _ ->
+            execute = { _, _ ->
                 callCount++
                 AttemptSuccess("ok")
             },
@@ -31,7 +31,7 @@ class RetryUtilsUnitSpec : StringSpec({
 
         val result = retryWithFallback<String, String>(
             maxAttempts = 3,
-            execute = { _ ->
+            execute = { _, _ ->
                 callCount++
                 if (callCount < 2) AttemptFailure("fail") else AttemptSuccess("ok")
             },
@@ -47,7 +47,7 @@ class RetryUtilsUnitSpec : StringSpec({
 
         val result = retryWithFallback<String, String>(
             maxAttempts = 3,
-            execute = { _ ->
+            execute = { _, _ ->
                 callCount++
                 if (callCount < 3) AttemptFailure("fail") else AttemptSuccess("ok")
             },
@@ -67,7 +67,7 @@ class RetryUtilsUnitSpec : StringSpec({
 
         val result = retryWithFallback<String, String>(
             maxAttempts = 3,
-            execute = { _ ->
+            execute = { _, _ ->
                 callCount++
                 AttemptFailure("fail")
             },
@@ -83,7 +83,7 @@ class RetryUtilsUnitSpec : StringSpec({
 
         retryWithFallback<String, String>(
             maxAttempts = 2,
-            execute = { previous ->
+            execute = { _, previous ->
                 val value = if (previous == null) "first-fail" else "second-fail"
                 AttemptFailure(value)
             },
@@ -105,7 +105,7 @@ class RetryUtilsUnitSpec : StringSpec({
 
         retryWithFallback<String, String>(
             maxAttempts = 1,
-            execute = { previous ->
+            execute = { _, previous ->
                 firstCallArg = previous
                 AttemptSuccess("ok")
             },
@@ -120,7 +120,7 @@ class RetryUtilsUnitSpec : StringSpec({
 
         retryWithFallback<String, String>(
             maxAttempts = 3,
-            execute = { previous ->
+            execute = { _, previous ->
                 receivedArgs.add(previous)
                 AttemptFailure("fail-${receivedArgs.size}")
             },
@@ -133,6 +133,40 @@ class RetryUtilsUnitSpec : StringSpec({
     }
 
     // -------------------------------------------------------------------------
+    // Attempt number
+    // -------------------------------------------------------------------------
+
+    "execute receives the 1-based attempt number, in order" {
+        val receivedAttempts = mutableListOf<Int>()
+
+        retryWithFallback<String, String>(
+            maxAttempts = 3,
+            execute = { attempt, _ ->
+                receivedAttempts.add(attempt)
+                AttemptFailure("fail")
+            },
+            fallback = { _ -> "fallback" },
+        )
+
+        receivedAttempts shouldBe listOf(1, 2, 3)
+    }
+
+    "execute stops receiving attempt numbers once an attempt succeeds" {
+        val receivedAttempts = mutableListOf<Int>()
+
+        retryWithFallback<String, String>(
+            maxAttempts = 3,
+            execute = { attempt, _ ->
+                receivedAttempts.add(attempt)
+                if (attempt < 2) AttemptFailure("fail") else AttemptSuccess("ok")
+            },
+            fallback = { _ -> "fallback" },
+        )
+
+        receivedAttempts shouldBe listOf(1, 2)
+    }
+
+    // -------------------------------------------------------------------------
     // Edge cases
     // -------------------------------------------------------------------------
 
@@ -141,7 +175,7 @@ class RetryUtilsUnitSpec : StringSpec({
 
         val result = retryWithFallback<String, String>(
             maxAttempts = 1,
-            execute = { _ ->
+            execute = { _, _ ->
                 callCount++
                 AttemptFailure("fail")
             },
@@ -156,7 +190,7 @@ class RetryUtilsUnitSpec : StringSpec({
         shouldThrow<IllegalArgumentException> {
             retryWithFallback<String, String>(
                 maxAttempts = 0,
-                execute = { _ -> AttemptSuccess("ok") },
+                execute = { _, _ -> AttemptSuccess("ok") },
                 fallback = { _ -> "fallback" },
             )
         }
@@ -166,7 +200,7 @@ class RetryUtilsUnitSpec : StringSpec({
         shouldThrow<RuntimeException> {
             retryWithFallback<String, String>(
                 maxAttempts = 3,
-                execute = { _ -> throw RuntimeException("boom") },
+                execute = { _, _ -> throw RuntimeException("boom") },
                 fallback = { _ -> "fallback" },
             )
         }
