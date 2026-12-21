@@ -986,7 +986,9 @@ class CaseServiceImpl(
                     }
 
                     else -> {
-                        logger.warn { "Agent '@$mentionedName' not found or not accessible, falling back to default" }
+                        // The mention is text typed by the user: its length above DEBUG, the name at DEBUG.
+                        logger.warn { "Unknown agent mention (${mentionedName.length} chars) for case $caseId, falling back to default" }
+                        logger.debug { "Agent '@$mentionedName' not found or not accessible" }
                         listOf(
                             WarnEvent(
                                 namespaceId = namespaceId,

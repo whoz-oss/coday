@@ -122,7 +122,12 @@ class LoopConfigGenerationService(
 
             matches.isEmpty() -> {
                 val available = candidates.map { it.name }
+                // The tool name comes from the request: its length above DEBUG, the name at DEBUG.
                 logger.warn {
+                    "[LoopConfigGeneration] Tool (name ${searchToolName.length} chars) not found for agent '${definition.name}' " +
+                        "(${available.size} available)"
+                }
+                logger.debug {
                     "[LoopConfigGeneration] Tool '$searchToolName' not found for agent '${definition.name}' (available: $available)"
                 }
                 LoopConfigGenerationResult(
@@ -133,7 +138,11 @@ class LoopConfigGenerationService(
 
             else -> {
                 val names = matches.map { it.name }
-                logger.warn { "[LoopConfigGeneration] Tool '$searchToolName' is ambiguous for agent '${definition.name}': $names" }
+                logger.warn {
+                    "[LoopConfigGeneration] Tool (name ${searchToolName.length} chars) is ambiguous for agent '${definition.name}' " +
+                        "(${names.size} matches)"
+                }
+                logger.debug { "[LoopConfigGeneration] Tool '$searchToolName' is ambiguous for agent '${definition.name}': $names" }
                 LoopConfigGenerationResult(
                     loopConfig = null,
                     warning = "Tool '$searchToolName' is ambiguous for agent '${definition.name}': $names. Use its prefixed name.",

@@ -318,7 +318,8 @@ class GitCommandRunner(
         val directory = Files.createTempDirectory("agentos-git-")
         restrictToOwner(directory)
         directory.toFile().deleteOnExit()
-        logger.info { "Git execution support directory: $directory" }
+        // A temp directory under the OS user's temp root: a path, so DEBUG only.
+        logger.debug { "Git execution support directory: $directory" }
         return directory
     }
 

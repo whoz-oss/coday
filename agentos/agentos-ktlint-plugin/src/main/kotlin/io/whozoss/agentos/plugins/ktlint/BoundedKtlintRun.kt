@@ -121,7 +121,9 @@ internal class BoundedKtlintRun(
         onAbort: (RunEnd) -> String,
         work: () -> KtlintToolResult,
     ): KtlintToolResult {
-        logger.info { "[BoundedKtlintRun] files=$files timeoutSeconds=$timeoutSeconds" }
+        // The file names are paths of the user's project: their count above DEBUG, the list at DEBUG.
+        logger.info { "[BoundedKtlintRun] ${files.size} file(s) timeoutSeconds=$timeoutSeconds" }
+        logger.debug { "[BoundedKtlintRun] files=$files" }
         // The future of a cancelled task answers at once, whatever the worker is doing: its end is told by this latch.
         val ended = CountDownLatch(1)
         // QUEUED -> RUNNING when a worker takes the task, QUEUED -> GAVE_UP when the caller stops waiting before that.
@@ -129,7 +131,8 @@ internal class BoundedKtlintRun(
         val future = submit(ended = ended, state = state, work = work)
         return when (future) {
             null -> {
-                logger.warn { "ktlint workers are not available (plugin stopped?), files=$files" }
+                logger.warn { "ktlint workers are not available (plugin stopped?), ${files.size} file(s)" }
+                logger.debug { "ktlint workers are not available, files=$files" }
                 KtlintToolResult.Error(text = "ktlint workers are not available: the plugin is stopped or stopping. Retry in a moment.")
             }
 
@@ -183,7 +186,8 @@ internal class BoundedKtlintRun(
         } catch (_: TimeoutException) {
             if (state.compareAndSet(RunState.QUEUED, RunState.GAVE_UP)) {
                 future.cancel(false)
-                logger.warn { "ktlint did not start within $timeoutSeconds seconds, workers busy, files=$files" }
+                logger.warn { "ktlint did not start within $timeoutSeconds seconds, workers busy, ${files.size} file(s)" }
+                logger.debug { "ktlint did not start, files=$files" }
                 KtlintToolResult.Error(
                     text =
                         "ktlint could not start within $timeoutSeconds seconds: its workers are busy with other runs. " +
@@ -196,11 +200,14 @@ internal class BoundedKtlintRun(
             // the worker is cancelled, the flag is set again: BlockingTool discards what is returned after it
             future.cancel(true)
             Thread.currentThread().interrupt()
-            logger.warn { "[BoundedKtlintRun] interrupted, files=$files" }
+            logger.warn { "[BoundedKtlintRun] interrupted, ${files.size} file(s)" }
+            logger.debug { "[BoundedKtlintRun] interrupted, files=$files" }
             KtlintToolResult.Error(text = "ktlint interrupted.")
         } catch (e: ExecutionException) {
             // A ktlint failure can quote the source it was linting: class name above DEBUG, the throwable at DEBUG.
-            logger.warn { "ktlint failed (${e.cause?.let { it::class.simpleName }}) on files=$files" }
+            // An ExecutionException always has a cause, but the class of the wrapper is still better than the text "null".
+            val failure = e.cause ?: e
+            logger.warn { "ktlint failed (${failure::class.simpleName}) on ${files.size} file(s)" }
             logger.debug(e.cause) { "ktlint failed on files=$files" }
             KtlintToolResult.Error(text = "ktlint failed: ${describeFailure(cause = e.cause)}${onAbort(RunEnd.FAILED)}")
         }
@@ -220,7 +227,8 @@ internal class BoundedKtlintRun(
         future.cancel(true)
         val settled = awaitEnd(ended = ended)
         val end = if (settled) RunEnd.TIMED_OUT else RunEnd.TIMED_OUT_WORKER_BUSY
-        logger.warn { "ktlint timed out after $timeoutSeconds seconds on files=$files, worker ended=$settled" }
+        logger.warn { "ktlint timed out after $timeoutSeconds seconds on ${files.size} file(s), worker ended=$settled" }
+        logger.debug { "ktlint timed out on files=$files" }
         return KtlintToolResult.Error(
             text =
                 "ktlint timed out after $timeoutSeconds seconds. " +
