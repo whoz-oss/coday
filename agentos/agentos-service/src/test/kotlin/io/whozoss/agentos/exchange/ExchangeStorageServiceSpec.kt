@@ -467,4 +467,91 @@ class ExchangeStorageServiceSpec :
             service.listManifest(root, ExchangeScope.CASE).map { it.path } shouldContainExactlyInAnyOrder
                 listOf(".staging/report.txt")
         }
+
+        // ---------------------------------------------------------------------
+        // The directory of a project: counted before a delete, removed with it
+        // ---------------------------------------------------------------------
+
+        "the directory of a project holds its root, and the namespace root is elsewhere" {
+            val service = newService()
+            val namespaceId = UUID.randomUUID()
+            val projectId = UUID.randomUUID()
+
+            service.projectRoot(namespaceId, projectId) shouldBe service.projectDirectory(namespaceId, projectId).resolve("shared")
+            service.projectRoot(namespaceId, projectId).startsWith(service.namespaceRoot(namespaceId)) shouldBe false
+        }
+
+        "the file summary of a project counts its files and folders at any depth, and nothing for a project with no file" {
+            val service = newService()
+            val namespaceId = UUID.randomUUID()
+            val projectId = UUID.randomUUID()
+            service.projectFileSummary(namespaceId, projectId).also {
+                it.files shouldBe 0
+                it.directories shouldBe 0
+            }
+            val root = service.projectRoot(namespaceId, projectId)
+            service.writeNew(root, "MEMORY.md", ByteArray(0), ExchangeScope.PROJECT)
+            service.writeNew(root, "docs/a.md", "a".toByteArray(), ExchangeScope.PROJECT)
+            service.writeNew(root, "docs/deep/b.md", "b".toByteArray(), ExchangeScope.PROJECT)
+
+            service.projectFileSummary(namespaceId, projectId).also {
+                it.files shouldBe 3
+                it.directories shouldBe 2
+            }
+        }
+
+        "deleting a project directory removes its files, and only its own" {
+            val service = newService()
+            val namespaceId = UUID.randomUUID()
+            val gone = UUID.randomUUID()
+            val kept = UUID.randomUUID()
+            service.writeNew(service.projectRoot(namespaceId, gone), "docs/a.md", "a".toByteArray(), ExchangeScope.PROJECT)
+            service.writeNew(service.projectRoot(namespaceId, kept), "b.md", "b".toByteArray(), ExchangeScope.PROJECT)
+            service.writeNew(service.namespaceRoot(namespaceId), "shared.md", "s".toByteArray(), ExchangeScope.NAMESPACE)
+
+            val removed = service.deleteProjectDirectory(namespaceId, gone)
+
+            (removed > 0) shouldBe true
+            Files.exists(service.projectDirectory(namespaceId, gone)) shouldBe false
+            service.readContent(service.projectRoot(namespaceId, kept), "b.md").content shouldBe "b"
+            service.readContent(service.namespaceRoot(namespaceId), "shared.md").content shouldBe "s"
+        }
+
+        "deleting a project directory removes a reserved entry too, because the whole project goes" {
+            val service = newService()
+            val namespaceId = UUID.randomUUID()
+            val projectId = UUID.randomUUID()
+            val root = service.projectRoot(namespaceId, projectId)
+            Files.createDirectories(root.resolve("repo/.git"))
+            Files.writeString(root.resolve("repo/.git/HEAD"), "ref")
+
+            service.deleteProjectDirectory(namespaceId, projectId)
+
+            Files.exists(service.projectDirectory(namespaceId, projectId)) shouldBe false
+        }
+
+        "deleting the directory of a project that has none removes nothing, and can be repeated" {
+            val service = newService()
+            val namespaceId = UUID.randomUUID()
+            val projectId = UUID.randomUUID()
+
+            service.deleteProjectDirectory(namespaceId, projectId) shouldBe 0
+            service.deleteProjectDirectory(namespaceId, projectId) shouldBe 0
+        }
+
+        "deleting a project directory removes a link as a link and never follows it" {
+            val service = newService()
+            val namespaceId = UUID.randomUUID()
+            val projectId = UUID.randomUUID()
+            val outside = Files.createTempDirectory("outside")
+            Files.writeString(outside.resolve("precious.txt"), "keep")
+            val root = service.projectRoot(namespaceId, projectId)
+            Files.createDirectories(root)
+            Files.createSymbolicLink(root.resolve("link"), outside)
+
+            service.deleteProjectDirectory(namespaceId, projectId)
+
+            Files.exists(service.projectDirectory(namespaceId, projectId)) shouldBe false
+            Files.readString(outside.resolve("precious.txt")) shouldBe "keep"
+        }
     })

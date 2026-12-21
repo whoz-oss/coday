@@ -134,7 +134,7 @@ class McpConnectionPool(
                 idleSeconds > threshold
             }
         toEvict.forEach { (hash, pooled) ->
-            logger.info { "[McpPool] Evicting idle connection ${hash.take(8)} for '${pooled.config.command}'" }
+            logger.debug { "[McpPool] Evicting idle connection ${hash.take(8)} for '${pooled.config.command}'" }
             pool.remove(hash)
             pooled.connection.close()
         }

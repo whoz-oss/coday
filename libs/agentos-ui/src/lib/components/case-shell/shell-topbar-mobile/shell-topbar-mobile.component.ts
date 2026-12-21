@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import type { MyProjectItem } from '@whoz-oss/agentos-api-client'
 import { NamespaceMenuComponent } from '../namespace-menu/namespace-menu.component'
 import { NotificationBellComponent } from '../../notification-bell/notification-bell.component'
 import { namespaceInitials } from '../namespace-sections/namespace-order'
@@ -23,6 +24,9 @@ export class ShellTopbarMobileComponent {
   readonly selectedNamespace = input.required<NamespaceListItem | null>()
   readonly namespaces = input.required<NamespaceListItem[]>()
   readonly nsMenuOpen = input.required<boolean>()
+  /** Projects of the caller in namespaces they do not belong to: the "Shared projects" of the namespace menu. */
+  readonly sharedProjects = input<MyProjectItem[]>([])
+  readonly sharedProjectSelected = output<MyProjectItem>()
 
   // ── "All at once" mode ────────────────────────────────────────
   /** The drawer lists every namespace: the picker gives way to the label of the active namespace. */
@@ -33,6 +37,8 @@ export class ShellTopbarMobileComponent {
   // ── Cases ────────────────────────────────────────────────
   /** Disables the New case button: the shell already shows the new case composer. */
   readonly newCaseDisabled = input(false)
+  /** Whether the New case button is offered: not to a caller who reads projects but not the namespace (a guest). */
+  readonly canCreateCase = input(true)
 
   // ── Outputs ──────────────────────────────────────────────
   /** Ouvre/ferme le drawer mobile (liste des cases) */

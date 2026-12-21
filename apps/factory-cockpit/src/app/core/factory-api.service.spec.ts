@@ -27,7 +27,14 @@ describe('FactoryApiService', () => {
     service.getUsageSummary('ns-1').subscribe(result)
     const request = http.expectOne((r) => r.url === '/api/factory/usage/summary')
     expect(request.request.params.get('namespaceId')).toBe('ns-1')
-    const payload = { namespaceId: 'ns-1', byWorkflow: {}, workflowStates: {}, unavailableWorkflowIds: [], total: {}, observedAt: '' }
+    const payload = {
+      namespaceId: 'ns-1',
+      byWorkflow: {},
+      workflowStates: {},
+      unavailableWorkflowIds: [],
+      total: {},
+      observedAt: '',
+    }
     request.flush({ data: payload })
     expect(result).toHaveBeenCalledWith(payload)
   })
@@ -845,12 +852,16 @@ describe('FactoryApiService', () => {
         .assignGitHubKeyWorkstreams('k1', [], false, ['ns-9'])
         .subscribe({ error: (e: FactoryApiError) => (error = e) })
 
-      http
-        .expectOne(`${url}/k1/workstreams`)
-        .flush(
-          { error: { code: 'NAMESPACE_NOT_FOUND', message: 'Unknown or inaccessible', details: { namespaceIds: ['ns-9'] } } },
-          { status: 404, statusText: 'Not Found' }
-        )
+      http.expectOne(`${url}/k1/workstreams`).flush(
+        {
+          error: {
+            code: 'NAMESPACE_NOT_FOUND',
+            message: 'Unknown or inaccessible',
+            details: { namespaceIds: ['ns-9'] },
+          },
+        },
+        { status: 404, statusText: 'Not Found' }
+      )
 
       expect(error).toEqual(
         expect.objectContaining({ code: 'NAMESPACE_NOT_FOUND', status: 404, details: { namespaceIds: ['ns-9'] } })
@@ -859,7 +870,9 @@ describe('FactoryApiService', () => {
 
     it('assignGitHubKeyWorkstreams keeps the 409 GITHUB_KEY_TRANSFER_REQUIRED conflicts in the details', () => {
       let error: FactoryApiError | undefined
-      service.assignGitHubKeyWorkstreams('k1', ['ws-2'], false).subscribe({ error: (e: FactoryApiError) => (error = e) })
+      service
+        .assignGitHubKeyWorkstreams('k1', ['ws-2'], false)
+        .subscribe({ error: (e: FactoryApiError) => (error = e) })
       const conflicts = [{ workstreamId: 'ws-2', workstreamName: 'Two', currentKeyId: 'k2', currentKeyName: 'Other' }]
 
       http
@@ -1002,7 +1015,10 @@ describe('FactoryApiService', () => {
       code: 'WORKFLOW_FILE_INVALID_JSON',
       message: 'Unexpected token',
     }
-    const payload = { items: [], diagnostics: [valid, { path: 'x' }, null, { code: 'WORKFLOW_REPOSITORY_UNAVAILABLE' }] }
+    const payload = {
+      items: [],
+      diagnostics: [valid, { path: 'x' }, null, { code: 'WORKFLOW_REPOSITORY_UNAVAILABLE' }],
+    }
     const expected = [valid, { namespaceId: null, path: null, code: 'WORKFLOW_REPOSITORY_UNAVAILABLE', message: '' }]
     expect(extractWorkflowDefinitionDiagnostics(payload)).toEqual(expected)
     expect(extractWorkflowDefinitionDiagnostics({ data: payload })).toEqual(expected)
@@ -1072,7 +1088,9 @@ describe('FactoryApiService', () => {
       service.getWorkflowDefinition('t', '1.0.0', 'ns-1').subscribe((value) => (result = value))
       const request = http.expectOne((r) => r.url === '/api/factory/workflow-definitions/t/1.0.0')
       expect(request.request.params.get('namespaceId')).toBe('ns-1')
-      request.flush({ data: { definition, status: 'ACTIVE', sources: ['REPO'], repoPath: 'factory/workflows/t/1.0.0.json' } })
+      request.flush({
+        data: { definition, status: 'ACTIVE', sources: ['REPO'], repoPath: 'factory/workflows/t/1.0.0.json' },
+      })
       expect(result?.registrySources).toEqual(['REPO'])
       expect(result?.registryStatus).toBe('ACTIVE')
     })
@@ -1085,7 +1103,9 @@ describe('FactoryApiService', () => {
       expect(result?.registrySources).toBeUndefined()
 
       service.getWorkflowDefinition('t', '1.0.0').subscribe((value) => (result = value))
-      http.expectOne('/api/factory/workflow-definitions/t/1.0.0').flush({ data: { definition, sources: ['ELSEWHERE'] } })
+      http
+        .expectOne('/api/factory/workflow-definitions/t/1.0.0')
+        .flush({ data: { definition, sources: ['ELSEWHERE'] } })
       expect(result?.registrySources).toBeUndefined()
     })
 

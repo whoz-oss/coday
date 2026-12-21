@@ -1,5 +1,6 @@
 export * from './lib/page-kit'
 export * from './lib/components/avatar/avatar.component'
+export * from './lib/components/avatar-stack/avatar-stack.component'
 export * from './lib/components/blueprint/blueprint.directive'
 export * from './lib/components/button/button.directive'
 export * from './lib/components/card/card.component'

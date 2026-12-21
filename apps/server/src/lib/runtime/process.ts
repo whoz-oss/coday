@@ -6,9 +6,8 @@
  */
 
 import { ChildProcess, spawn } from 'child_process'
-import * as fs from 'fs'
-import * as path from 'path'
-import { logFilePath } from './paths'
+import { openDailyLog } from './log-file'
+import { logsDir } from './paths'
 import { ServiceSpec } from './services'
 
 const GRACEFUL_SHUTDOWN_TIMEOUT_MS = 10_000
@@ -18,22 +17,15 @@ export interface LogSink {
   close(): void
 }
 
-/** Append every line to `<configDir>/logs/<name>.log` and hand it to `echo` (stdout, pane...). */
+/** Append every line to the daily log `<configDir>/logs/<name>-YYYY-MM-DD.log` and hand it to `echo` (stdout, pane...). */
 export function createLogSink(configDir: string, name: string, echo: (line: string) => void): LogSink {
-  const file = logFilePath(configDir, name)
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const fd = fs.openSync(file, 'a')
-  let closed = false
+  const file = openDailyLog(logsDir(configDir), name)
   return {
     write(line) {
       echo(line)
-      if (!closed) fs.writeSync(fd, line + '\n')
+      file.writeLine(line)
     },
-    close() {
-      if (closed) return
-      closed = true
-      fs.closeSync(fd)
-    },
+    close: () => file.close(),
   }
 }
 

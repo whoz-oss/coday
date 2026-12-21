@@ -16,12 +16,14 @@ import path from 'path'
 import { createProxyMiddleware } from 'http-proxy-middleware'
 
 import { createAgentOsProxy } from './agentos-proxy'
+import { CF_ACCESS_JWT_HEADER, createCfAccessVerifier, parseCfAccessConfig } from './cloudflare-access'
 import { CodayOptions } from './coday-options-utils'
 import { createFactoryProxy } from './factory-proxy'
 import { debugLog } from './log'
 import { applyProxyIdentity, decideProxyIdentity } from './proxy-identity'
 import { resolveUsername } from './resolve-username'
 import { createIdentityProvider } from './runtime/identity'
+import { gatewayTokenFor } from './runtime/gateway-token'
 import { isManagedFactoryDisabled } from './runtime/factory-option'
 import { portsFor, profileBase } from './runtime/port-scheme'
 import { readState } from './runtime/state'
@@ -82,6 +84,22 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
 
   // Identity of proxied requests when `--auth` is off: env var, else the first-run identity (read per request).
   const currentIdentity = createIdentityProvider(configDir)
+  // Proves to AgentOS / Factory (auth mode) that an identity header comes from this server. Read per request: the
+  // managed runtime generates it at provisioning, after the server started.
+  const gatewayToken = (): string | undefined => gatewayTokenFor(configDir)
+
+  // Cloudflare Access is trusted only when configured, and only for tokens that pass verification
+  // (see ./cloudflare-access.ts). Otherwise the client-writable Cf-Access-Jwt-Assertion header is ignored.
+  const cfAccessConfig = codayOptions.auth ? parseCfAccessConfig() : undefined
+  const cfAccessVerifier = cfAccessConfig ? createCfAccessVerifier(cfAccessConfig) : undefined
+  debugLog(
+    'INIT',
+    cfAccessConfig
+      ? `Cloudflare Access: verifying Cf-Access-Jwt-Assertion for ${cfAccessConfig.issuer}`
+      : 'Cloudflare Access: not configured, Cf-Access-Jwt-Assertion is ignored'
+  )
+  /** Email of the verified Cloudflare Access JWT of each request, set by the middleware below. */
+  const verifiedCfEmails = new WeakMap<http.IncomingMessage, string>()
 
   /**
    * All incoming headers are already forwarded by http-proxy-middleware. This hook adds the caller
@@ -94,12 +112,17 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
         authEnabled: !!codayOptions.auth,
         envUserId: currentIdentity(),
         resolveUser: () => getUsername(req as express.Request),
-      })
+      }),
+      gatewayToken()
     )
   }
 
   function getUsername(req: express.Request): string {
-    const username = resolveUsername(req.headers as Record<string, string | string[] | undefined>, !!codayOptions.auth)
+    const username = resolveUsername(
+      req.headers as Record<string, string | string[] | undefined>,
+      !!codayOptions.auth,
+      verifiedCfEmails.get(req)
+    )
     // Security check: prevent running as system/service accounts
     if (FORBIDDEN_USERNAMES.includes(username.toLowerCase() as (typeof FORBIDDEN_USERNAMES)[number])) {
       throw new Error(
@@ -120,19 +143,34 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
       setupEnabled,
       externalAgentosUrl: AGENTOS_URL_ENV,
       externalFactoryUrl: FACTORY_URL_ENV,
+      gatewayToken,
       // Behind --auth the caller is whoever the proxy says: no single identity to create platform models as.
       catchUpIdentity: codayOptions.auth ? undefined : currentIdentity,
     })
   )
 
-  // 2. Proxies (before express.json()).
+  // 2. Proxies (before express.json()), preceded by the Cloudflare Access verification they read.
+  if (cfAccessVerifier) {
+    app.use((req, _res, next) => {
+      const token = req.headers[CF_ACCESS_JWT_HEADER]
+      if (typeof token !== 'string' || token.length === 0) return next()
+      cfAccessVerifier
+        .verify(token)
+        .then((email) => {
+          if (email) verifiedCfEmails.set(req, email)
+          else debugLog('AUTH', `Rejected an invalid Cf-Access-Jwt-Assertion on ${req.method} ${req.path}`)
+          next()
+        })
+        .catch(next)
+    })
+  }
+  // No line per proxied request: AgentOS and the Factory log the requests that matter themselves, and the UI polls
+  // (workspaces, case streams) made this the largest log of the stack. An upstream cut mid-response is still logged
+  // (proxy-abort.ts).
   app.use(
     '/api/agentos',
     createAgentOsProxy(agentosTarget, {
-      onProxyReq: (proxyReq, req) => {
-        debugLog('AGENTOS', `[PROXY] ${req.method} ${req.url}`)
-        forwardIdentity(proxyReq, req)
-      },
+      onProxyReq: (proxyReq, req) => forwardIdentity(proxyReq, req),
     })
   )
   // Factory exposes its API with the /api/factory prefix already, so the complete request path is
@@ -142,10 +180,7 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
   if (!factoryDisabled) {
     app.use(
       createFactoryProxy(factoryTarget, {
-        onProxyReq: (proxyReq, req) => {
-          debugLog('FACTORY', `[PROXY] ${req.method} ${req.url}`)
-          forwardIdentity(proxyReq, req)
-        },
+        onProxyReq: (proxyReq, req) => forwardIdentity(proxyReq, req),
       })
     )
   }
@@ -225,7 +260,6 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
         return
       }
       const requested = req.path === '/factory' || req.path.startsWith('/factory/') ? factoryIndexPath : indexPath
-      debugLog('ROUTER', `Serving index.html for client route: ${req.path}`)
       // Read and send the file manually to avoid Express sendFile issues in bundled code
       fs.readFile(requested, 'utf8', (err, data) => {
         if (err) {

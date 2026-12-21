@@ -2,12 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { MatDialog } from '@angular/material/dialog'
 import { provideNoopAnimations } from '@angular/platform-browser/animations'
 import { Observable, of, throwError } from 'rxjs'
-import {
-  FactoryApiError,
-  FactoryApiService,
-  GitHubKey,
-  GitHubKeysOverview,
-} from '../../../core/factory-api.service'
+import { FactoryApiError, FactoryApiService, GitHubKey, GitHubKeysOverview } from '../../../core/factory-api.service'
 import { ConfirmDialogComponent, ConfirmDialogData } from '../confirm-dialog.component'
 import { GitHubKeysPanelComponent } from './github-keys-panel.component'
 
@@ -91,9 +86,9 @@ function createApi(overrides: Partial<ApiStub> = {}): ApiStub {
     getNamespaces: jest.fn().mockReturnValue(of([])),
     createGitHubKey: jest.fn().mockReturnValue(of(key({ keyId: 'k3', name: 'New', workstreamIds: [] }))),
     updateGitHubKey: jest.fn().mockReturnValue(of(key())),
-    assignGitHubKeyWorkstreams: jest.fn().mockReturnValue(
-      of({ key: key(), workstreams: [], unassignedWorkstreamIds: [], transferredWorkstreamIds: [] })
-    ),
+    assignGitHubKeyWorkstreams: jest
+      .fn()
+      .mockReturnValue(of({ key: key(), workstreams: [], unassignedWorkstreamIds: [], transferredWorkstreamIds: [] })),
     deleteGitHubKey: jest.fn().mockReturnValue(of({ deletedKeyId: 'k1', unassignedWorkstreamIds: ['ws-1', 'ws-2'] })),
     testGitHubKey: jest.fn().mockReturnValue(of(key())),
     ...overrides,
@@ -214,9 +209,9 @@ describe('GitHubKeysPanelComponent', () => {
     ['unreachable', 'Not verified', 'Migrated, not verified yet'],
   ] as const)('shows the %s status and its message', async (status, label, message) => {
     const api = createApi({
-      getGitHubKeys: jest.fn().mockReturnValue(
-        of({ keys: [key({ status, message })], workstreams: overview.workstreams })
-      ),
+      getGitHubKeys: jest
+        .fn()
+        .mockReturnValue(of({ keys: [key({ status, message })], workstreams: overview.workstreams })),
     })
     const host = await setup(api)
 
@@ -244,7 +239,9 @@ describe('GitHubKeysPanelComponent', () => {
 
   it('shows no keyless warning when every live workstream has a key', async () => {
     const api = createApi({
-      getGitHubKeys: jest.fn().mockReturnValue(of({ keys: overview.keys, workstreams: overview.workstreams.slice(0, 3) })),
+      getGitHubKeys: jest
+        .fn()
+        .mockReturnValue(of({ keys: overview.keys, workstreams: overview.workstreams.slice(0, 3) })),
     })
     const host = await setup(api)
 
@@ -253,7 +250,10 @@ describe('GitHubKeysPanelComponent', () => {
 
   it('shows a load error with a Retry button that reloads', async () => {
     const error = apiError('HTTP_503', 'Keys unavailable', 503)
-    const getGitHubKeys = jest.fn().mockReturnValueOnce(throwError(() => error)).mockReturnValue(of(overview))
+    const getGitHubKeys = jest
+      .fn()
+      .mockReturnValueOnce(throwError(() => error))
+      .mockReturnValue(of(overview))
     const host = await setup(createApi({ getGitHubKeys }))
 
     expect(query(host, '[data-keys-load-error]').textContent).toContain('Keys unavailable')
@@ -422,7 +422,9 @@ describe('GitHubKeysPanelComponent', () => {
       const assign = jest
         .fn()
         .mockReturnValueOnce(throwError(() => apiError('WORKSTREAM_NOT_FOUND', 'Unknown workstream', 404)))
-        .mockReturnValue(of({ key: created, workstreams: [], unassignedWorkstreamIds: [], transferredWorkstreamIds: [] }))
+        .mockReturnValue(
+          of({ key: created, workstreams: [], unassignedWorkstreamIds: [], transferredWorkstreamIds: [] })
+        )
       const api = createApi({
         getGitHubKeys: jest
           .fn()
@@ -517,7 +519,12 @@ describe('GitHubKeysPanelComponent', () => {
           throwError(() => apiError('GITHUB_KEY_TRANSFER_REQUIRED', 'transfer required', 409, { conflicts }))
         )
         .mockReturnValue(
-          of({ key: key({ keyId: 'k2' }), workstreams: [], unassignedWorkstreamIds: [], transferredWorkstreamIds: ['ws-1'] })
+          of({
+            key: key({ keyId: 'k2' }),
+            workstreams: [],
+            unassignedWorkstreamIds: [],
+            transferredWorkstreamIds: ['ws-1'],
+          })
         )
       const dialog = createDialog(true)
       const api = createApi({ assignGitHubKeyWorkstreams: assign })
@@ -541,7 +548,9 @@ describe('GitHubKeysPanelComponent', () => {
       const conflicts = [{ workstreamId: 'ws-1', workstreamName: 'One', currentKeyId: 'k1', currentKeyName: 'Team A' }]
       const assign = jest
         .fn()
-        .mockReturnValue(throwError(() => apiError('GITHUB_KEY_TRANSFER_REQUIRED', 'transfer required', 409, { conflicts })))
+        .mockReturnValue(
+          throwError(() => apiError('GITHUB_KEY_TRANSFER_REQUIRED', 'transfer required', 409, { conflicts }))
+        )
       const dialog = createDialog(false)
       const api = createApi({ assignGitHubKeyWorkstreams: assign })
       const host = await setup(api, dialog)
@@ -628,7 +637,9 @@ describe('GitHubKeysPanelComponent', () => {
       const payments = query<HTMLInputElement>(host, '[data-target-key="ws:ws-pay"]')
       expect(payments.getAttribute('data-workstream-id')).toBe('ws-pay')
       expect(payments.getAttribute('data-namespace-id')).toBe(NS_PAYMENTS)
-      const hints = Array.from(host.querySelectorAll('[data-key-workstream-hint]')).map((hint) => hint.textContent?.trim())
+      const hints = Array.from(host.querySelectorAll('[data-key-workstream-hint]')).map((hint) =>
+        hint.textContent?.trim()
+      )
       expect(hints).toEqual(['no key', 'no key', 'uses “Team A” — transfer'])
     })
 
@@ -695,7 +706,12 @@ describe('GitHubKeysPanelComponent', () => {
           throwError(() => apiError('GITHUB_KEY_TRANSFER_REQUIRED', 'transfer required', 409, { conflicts }))
         )
         .mockReturnValue(
-          of({ key: key({ keyId: 'k2' }), workstreams: [], unassignedWorkstreamIds: [], transferredWorkstreamIds: ['ws-pay'] })
+          of({
+            key: key({ keyId: 'k2' }),
+            workstreams: [],
+            unassignedWorkstreamIds: [],
+            transferredWorkstreamIds: ['ws-pay'],
+          })
         )
       const dialog = createDialog(true)
       const api = namedApi({ assignGitHubKeyWorkstreams: assign })
@@ -850,7 +866,9 @@ describe('GitHubKeysPanelComponent', () => {
 
     it('shows the API error when the deletion fails', async () => {
       const api = createApi({
-        deleteGitHubKey: jest.fn().mockReturnValue(throwError(() => apiError('GITHUB_KEY_NOT_FOUND', 'unknown key', 404))),
+        deleteGitHubKey: jest
+          .fn()
+          .mockReturnValue(throwError(() => apiError('GITHUB_KEY_NOT_FOUND', 'unknown key', 404))),
       })
       const host = await setup(api)
 

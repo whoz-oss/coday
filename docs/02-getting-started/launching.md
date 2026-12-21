@@ -53,8 +53,19 @@ installer handles the prerequisites and their first-run wizard reports the same 
 - `--port <number>` - Choose the address port yourself (default: Coday uses 3000, always). Either way it is strict: if it is taken, Coday stops and names the program holding it. `PORT=<number>` does the same. The redirect URIs registered at OAuth providers are tied to the default ports
 - `--host <addr>` - Interface to listen on (default `127.0.0.1`; `0.0.0.0` with `--auth`). `CODAY_HOST` does the same
 - `--auth` - Enable authentication. Supports two identity sources (tried in order):
-  1. **Cloudflare Access** — decodes the `Cf-Access-Jwt-Assertion` header JWT and uses its `email` claim.
-  2. **Reverse-proxy header** — falls back to the `x-forwarded-email` header set by an upstream auth proxy.
+  1. **Cloudflare Access**, only when configured with `CODAY_CF_ACCESS_TEAM_DOMAIN` (e.g. `myteam.cloudflareaccess.com`)
+     and `CODAY_CF_ACCESS_AUD` (the Application Audience tag, several separated by commas): the
+     `Cf-Access-Jwt-Assertion` JWT is verified (signature against the team keys, issuer, audience, expiry) before its
+     `email` claim is used. Not configured, the header is ignored: any client can write it.
+  2. **Reverse-proxy header** — the `x-forwarded-email` header set by an upstream auth proxy (e.g. oauth2-proxy). The
+     proxy must overwrite or strip it on every inbound request, and the server must only be reachable through it.
+
+  Express forwards the resolved identity to AgentOS and Factory with a shared gateway token (`CODAY_GATEWAY_TOKEN`, or
+  `AGENTOS_SECURITY_GATEWAY_TOKEN`), which AgentOS and Factory in `auth` mode require before reading any identity header.
+  Set the same value in `AGENTOS_SECURITY_GATEWAY_TOKEN` for AgentOS and `FACTORY_SECURITY_GATEWAY_TOKEN` for Factory
+  (a random string of 32 characters or more). In `auth` mode AgentOS no longer creates users on their first request: an
+  administrator adds them, unless `AGENTOS_SECURITY_AUTO_PROVISION_USERS=true`. `AGENTOS_SECURITY_ALLOWED_EMAIL_DOMAINS`
+  restricts the accepted identities to the listed email domains (comma-separated).
 - `--configDir <path>` - Custom path to the config directory (default: `~/.coday`)
 - `--no-open` - Do not open the browser on start. `CODAY_NO_OPEN=1` does the same
 - `--managed` - Run everything in one process, with a plain console (what the desktop apps use)

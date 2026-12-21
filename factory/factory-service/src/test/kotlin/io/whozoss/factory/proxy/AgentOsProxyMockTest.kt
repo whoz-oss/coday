@@ -45,7 +45,7 @@ class AgentOsProxyMockTest : Neo4jDomainIntegrationTest() {
             .andRespond(withStatus(HttpStatus.NOT_FOUND))
         server.expect(requestTo("http://agentos.test/api/cases"))
             .andExpect(header("X-External-User-Id", "alice"))
-            .andExpect(content().json("""{"id":"root","namespaceId":"ns","title":"Title","worktree":true}""", true))
+            .andExpect(content().json("""{"id":"root","namespaceId":"ns","title":"Title","worktree":true,"delegation":false}""", true))
             .andRespond(withSuccess("""{"id":"root","namespaceId":"ns"}""", MediaType.APPLICATION_JSON))
         repeat(2) {
             server.expect(requestTo("http://agentos.test/api/cases/root"))

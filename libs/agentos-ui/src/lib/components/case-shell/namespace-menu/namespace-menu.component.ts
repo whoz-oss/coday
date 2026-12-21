@@ -11,6 +11,7 @@ import {
   viewChild,
 } from '@angular/core'
 import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import type { MyProjectItem } from '@whoz-oss/agentos-api-client'
 import { NamespaceVisibilityStateService } from '../../../services/namespace-visibility-state.service'
 import { buildNamespaceMenu } from './namespace-menu'
 
@@ -39,6 +40,13 @@ export class NamespaceMenuComponent {
   readonly selectedName = input<string | null>(null)
   /** Shows the "Configure <name>" row. Set by the hosts whose trigger carries no gear: the compact rail and the mobile drawer. */
   readonly showConfigureEntry = input(false)
+  /**
+   * The projects of the caller in namespaces they do not belong to (what a guest of a project has): listed under
+   * "Shared projects", since such a namespace is in no other list. Empty for a caller who has none.
+   */
+  readonly sharedProjects = input<MyProjectItem[]>([])
+
+  readonly projectSelected = output<MyProjectItem>()
 
   readonly namespaceSelected = output<NamespaceListItem>()
   readonly starToggled = output<{ id: string; starred: boolean }>()

@@ -31,6 +31,8 @@ import io.whozoss.agentos.permissions.FavoriteService
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionRepository
 import io.whozoss.agentos.permissions.PermissionService
+import io.whozoss.agentos.project.Project
+import io.whozoss.agentos.project.ProjectRepository
 import io.whozoss.agentos.prompt.Prompt
 import io.whozoss.agentos.prompt.PromptRepository
 import io.whozoss.agentos.sdk.api.user.UserMembershipRole
@@ -77,6 +79,8 @@ class EmbeddedNeo4jMaintainerRolePersistenceSpec : StringSpec() {
 
     @Autowired lateinit var caseRepository: CaseRepository
 
+    @Autowired lateinit var projectRepository: ProjectRepository
+
     @Autowired lateinit var agentConfigRepository: AgentConfigRepository
 
     @Autowired lateinit var userGroupRepository: UserGroupRepository
@@ -122,6 +126,13 @@ class EmbeddedNeo4jMaintainerRolePersistenceSpec : StringSpec() {
         id: UUID,
         action: Action,
     ) = permissionService.hasPermission(user.id.toString(), type, id.toString(), action)
+
+    /** The actions the user holds on the entity, among all of [Action.entries]. */
+    private fun actionsOf(
+        user: User,
+        type: EntityType,
+        id: UUID,
+    ): Set<Action> = Action.entries.filter { can(user, type, id, it) }.toSet()
 
     private fun agent(namespace: Namespace) =
         agentConfigRepository.save(
@@ -177,27 +188,29 @@ class EmbeddedNeo4jMaintainerRolePersistenceSpec : StringSpec() {
         val memberOwn = rows.ownOf(member)
         val maintainerOwn = rows.ownOf(maintainer)
 
-        // hasMaintainerAccessViaNamespace / hasReadAccessViaNamespace
-        withClue("member") {
-            can(member, type, rows.shared, Action.READ) shouldBe true
-            can(member, type, memberOwn, Action.READ) shouldBe true
-            can(member, type, rows.foreign, Action.READ) shouldBe false
-            can(member, type, rows.foreign, Action.MAINTAIN) shouldBe false
-            can(member, type, rows.shared, Action.MAINTAIN) shouldBe false
-        }
-        withClue("maintainer") {
-            can(maintainer, type, rows.shared, Action.READ) shouldBe true
-            can(maintainer, type, rows.shared, Action.MAINTAIN) shouldBe true
-            can(maintainer, type, maintainerOwn, Action.READ) shouldBe true
-            can(maintainer, type, maintainerOwn, Action.MAINTAIN) shouldBe true
-            can(maintainer, type, rows.foreign, Action.READ) shouldBe false
-            can(maintainer, type, rows.foreign, Action.MAINTAIN) shouldBe false
-            can(maintainer, type, rows.shared, Action.WRITE) shouldBe false
-        }
-        withClue("admin and super-admin") {
-            listOf(admin, superAdmin).forEach { caller ->
-                Action.entries.forEach { can(caller, type, rows.foreign, it) shouldBe true }
-                Action.entries.forEach { can(caller, type, rows.shared, it) shouldBe true }
+        // hasMaintainerAccessViaNamespace / hasReadAccessViaNamespace: every action, every caller, every row
+        val read = setOf(Action.READ)
+        val readAndMaintain = setOf(Action.READ, Action.MAINTAIN)
+        val everything = Action.entries.toSet()
+        val none = emptySet<Action>()
+        listOf(
+            Triple("member" to member, "shared row" to rows.shared, read),
+            Triple("member" to member, "own row" to memberOwn, read),
+            Triple("member" to member, "another user's personal row" to rows.foreign, none),
+            Triple("maintainer" to maintainer, "shared row" to rows.shared, readAndMaintain),
+            Triple("maintainer" to maintainer, "own row" to maintainerOwn, readAndMaintain),
+            Triple("maintainer" to maintainer, "another user's personal row" to rows.foreign, none),
+            Triple("admin" to admin, "shared row" to rows.shared, everything),
+            Triple("admin" to admin, "a member's personal row" to memberOwn, everything),
+            Triple("admin" to admin, "a maintainer's personal row" to maintainerOwn, everything),
+            Triple("admin" to admin, "another user's personal row" to rows.foreign, everything),
+            Triple("super-admin" to superAdmin, "shared row" to rows.shared, everything),
+            Triple("super-admin" to superAdmin, "a member's personal row" to memberOwn, everything),
+            Triple("super-admin" to superAdmin, "a maintainer's personal row" to maintainerOwn, everything),
+            Triple("super-admin" to superAdmin, "another user's personal row" to rows.foreign, everything),
+        ).forEach { (caller, row, expected) ->
+            withClue("${caller.first} on ${row.first} must hold exactly $expected") {
+                actionsOf(caller.second, type, row.second) shouldBe expected
             }
         }
 
@@ -442,6 +455,32 @@ class EmbeddedNeo4jMaintainerRolePersistenceSpec : StringSpec() {
             caseRepository.findAccessibleByUserInNamespace(maintainer.id, ns.id).map { it.id } shouldContainExactly listOf(mine.id)
         }
 
+        "a direct case ADMIN edge satisfies MAINTAIN on a namespace-level case, and a direct MEMBER edge does not" {
+            val ns = namespace()
+            val owner = user().also { grant(it, ns, PermissionRelation.MEMBER) }
+            val reader = user().also { grant(it, ns, PermissionRelation.MEMBER) }
+            val case = caseRepository.save(Case(metadata = EntityMetadata(), namespaceId = ns.id))
+            permissionService.grantPermission(owner.id.toString(), EntityType.CASE, case.id.toString(), PermissionRelation.ADMIN)
+            permissionService.grantPermission(reader.id.toString(), EntityType.CASE, case.id.toString(), PermissionRelation.MEMBER)
+
+            can(owner, EntityType.CASE, case.id, Action.MAINTAIN) shouldBe true
+            can(reader, EntityType.CASE, case.id, Action.MAINTAIN) shouldBe false
+        }
+
+        "a direct case ADMIN edge satisfies MAINTAIN on a project case only while the user keeps a relation on the project" {
+            val ns = namespace()
+            val project = projectRepository.save(Project(namespaceId = ns.id, name = "project-${UUID.randomUUID()}"))
+            val owner = user().also { grant(it, ns, PermissionRelation.MEMBER) }
+            val case = caseRepository.save(Case(metadata = EntityMetadata(), namespaceId = ns.id, projectId = project.id))
+            permissionService.grantPermission(owner.id.toString(), EntityType.PROJECT, project.id.toString(), PermissionRelation.MEMBER)
+            permissionService.grantPermission(owner.id.toString(), EntityType.CASE, case.id.toString(), PermissionRelation.ADMIN)
+            can(owner, EntityType.CASE, case.id, Action.MAINTAIN) shouldBe true
+
+            permissionService.revokePermission(owner.id.toString(), EntityType.PROJECT, project.id.toString(), PermissionRelation.MEMBER)
+
+            can(owner, EntityType.CASE, case.id, Action.MAINTAIN) shouldBe false
+        }
+
         // ---------------------------------------------------------------------
         // Namespace-edge read queries: a Maintainer reads what a Member reads
         // ---------------------------------------------------------------------
@@ -483,8 +522,12 @@ class EmbeddedNeo4jMaintainerRolePersistenceSpec : StringSpec() {
             val config = agent(ns)
             val id = config.id.toString()
 
-            can(member, EntityType.AGENT_CONFIG, config.id, Action.READ) shouldBe true
-            can(maintainer, EntityType.AGENT_CONFIG, config.id, Action.MAINTAIN) shouldBe true
+            withClue("member on an AgentConfig") {
+                actionsOf(member, EntityType.AGENT_CONFIG, config.id) shouldBe setOf(Action.READ)
+            }
+            withClue("maintainer on an AgentConfig") {
+                actionsOf(maintainer, EntityType.AGENT_CONFIG, config.id) shouldBe setOf(Action.READ, Action.MAINTAIN)
+            }
             permissionService.filterVisibleIds(member.id.toString(), EntityType.AGENT_CONFIG, listOf(id), Action.READ) shouldBe setOf(id)
             permissionService.filterVisibleIds(maintainer.id.toString(), EntityType.AGENT_CONFIG, listOf(id), Action.MAINTAIN) shouldBe setOf(id)
             permissionService.listEntitiesForUser(member.id.toString(), EntityType.AGENT_CONFIG, Action.READ) shouldContainExactly listOf(id)

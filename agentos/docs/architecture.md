@@ -150,6 +150,17 @@ Accepted limitations: a Maintainer cannot test an agent in a namespace they do n
 
 **Personal overlays.** A personal `user x namespace` row (an entity with a `userId`, linked `BELONGS_TO` the namespace: Prompt, ScheduledPrompt, AiProvider, IntegrationConfig, AuthSetting, AiModel) is reached through a namespace `MAINTAINER` or `MEMBER` edge only when it is shared (no `userId`) or the caller's own. Namespace ADMINs and super-admins reach every row. The rule lives in the namespace-edge branch of the READ and MAINTAIN queries, so it applies to the permission-graph checks (`GET` by id, `POST /by-ids` and the MAINTAIN gates) of every type that carries a `userId`. This is a behaviour change for existing Members too: a Member no longer reaches another user's personal row by id. `AiModel` listings are not filtered by it (deliberate, see `AiModelServiceImpl.create`).
 
+## Case without delegation
+
+`Case.delegation` (`delegation` on `POST /api/cases`, create only, default `true`) decides whether the agents of a case may delegate. With `false`, `CaseServiceImpl.runAgent` passes no `SubCaseManager` to agent resolution, and `AgentServiceImpl.buildDelegationTools` then builds no `DelegationTool` for any agent of the case, whatever its `subAgents`; for an agent whose `subAgents` is not empty it returns instead a short *Delegation disabled* block for the instructions. The block only removes the capability, it does not narrow the work: the scope stays the one of the agent and of its task, so the agent does itself, with its own tools, what belongs to its mission (research it would have delegated, for example). It must not work around the restriction (another way to start an agent or a case), and it reports the part that only another agent could do instead of skipping it silently. `true` grants nothing beyond each agent's own `subAgents`.
+
+- Read at the start of each agent run, like `modelName` and `reasoningEffort`. It cannot be changed after creation: `PUT /api/cases/{id}` ignores it.
+- Sub-cases do not inherit it: a case without delegation starts none through the delegation tool.
+- Stored on the node only when `false`, so a case created before the setting reads as `true`.
+- Who uses it: the Factory sends `false` on the cases it creates unless the agent step declares `responsibility.delegation: true` (opt-in per step, **beta**). The default is no delegation because the Factory follows the events of its own cases only, and a delegated sub-case would be work out of its sight. The agents keep their `subAgents` for free use outside workflows.
+- Beta limit of the Factory opt-in: the activity of a sub-case is relayed to its parent only in memory (`CaseRuntime.recordActivity`, no event), so it does not reach the SSE stream the Factory follows and does not renew the inactivity budget of the step. A long delegation without any event in the step case can make the Factory stop the step. Lifting the beta needs that activity to be observable on the parent stream.
+- Not covered: `FreeCaseStarter` (integration `CASE`) still starts independent cases. It is granted per agent, on purpose.
+
 ## Case listing and the namespace setting for admins
 
 Three endpoints list the cases of a namespace, with different reach (none of them changed by the setting below):

@@ -29,6 +29,8 @@ import java.util.UUID
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = [
         "agentos.security.mode=auth",
+        "agentos.security.gateway-token=path-test-gateway-token-0123456789abcdef",
+        "agentos.security.auto-provision-users=true",
         "agentos.chat-bridge.enabled=true",
         "agentos.chat-bridge.inbound-token=path-test-inbound-token",
         "agentos.chat-bridge.signing-secret=path-test-signing-secret-0123456789abcdef",
@@ -38,6 +40,10 @@ import java.util.UUID
 @ActiveProfiles("test", "embedded-neo4j")
 @Import(EmbeddedNeo4jTestConfiguration::class)
 class ChatBridgePathEncodingIntegrationSpec : StringSpec() {
+    private companion object {
+        const val GATEWAY_TOKEN = "path-test-gateway-token-0123456789abcdef"
+    }
+
     override fun extensions() = listOf(SpringExtension)
 
     @LocalServerPort var port: Int = 0
@@ -56,6 +62,7 @@ class ChatBridgePathEncodingIntegrationSpec : StringSpec() {
                 HttpRequest
                     .newBuilder(URI.create("http://localhost:$port$rawPath"))
                     .header("X-External-User-Id", probe)
+                    .header("X-Gateway-Token", GATEWAY_TOKEN)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString("{}"))
                     .build(),
@@ -73,6 +80,7 @@ class ChatBridgePathEncodingIntegrationSpec : StringSpec() {
                         HttpRequest
                             .newBuilder(URI.create("http://localhost:$port/api/users/me"))
                             .header("X-External-User-Id", probe)
+                            .header("X-Gateway-Token", GATEWAY_TOKEN)
                             .GET()
                             .build(),
                         HttpResponse.BodyHandlers.discarding(),

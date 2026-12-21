@@ -75,6 +75,10 @@ spring:
 
 server:
   port: 8124
+  # Loopback by default: `local` security mode refuses any other address. A deployment in `auth` mode
+  # (behind its gateway) sets the address it must listen on.
+  # Override with env var: AGENTOS_SERVER_ADDRESS
+  address: ${AGENTOS_SERVER_ADDRESS:127.0.0.1}
   compression:
     enabled: false
   error:
@@ -164,6 +168,11 @@ agentos:
     # that lists the key decides for itself; an empty list opts out.
     # Override with env var: AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT
       namespace-enabled-by-default: ${AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT:true}
+    # Same platform default for PROJECT_FILE_EXCHANGE, on by default. A project grant also requires the run to
+    # belong to a project case and the invoking user to read that project; write access follows the right to
+    # contribute to it (a guest never writes). An agent that lists the key decides for itself.
+    # Override with env var: AGENTOS_EXCHANGE_TOOLS_PROJECT_ENABLED_BY_DEFAULT
+      project-enabled-by-default: ${AGENTOS_EXCHANGE_TOOLS_PROJECT_ENABLED_BY_DEFAULT:true}
     # Comma-separated extra patterns blocked for the agent file tools, on top of the plugin's
     # built-in sensitive-file list (.env, *.key, *.pem). Additive only, built-ins always apply.
     # A pattern matches the file or directory NAME only, never the path: *suffix, prefix*,
@@ -200,6 +209,16 @@ agentos:
     # A single table cell longer than this is truncated by readDocument.
     # Override with env var: AGENTOS_EXCHANGE_TOOLS_DOCUMENT_MAX_CELL_CHARS
     # document-max-cell-chars: 5000
+  memory:
+    # The memories of a namespace and of a project: MEMORY.md at the root of their files, created empty with them and
+    # put in the context of every agent run in them (the project memory only in a case of the project). An empty or
+    # missing memory adds nothing. A user needs Namespace READ for the namespace memory, Project READ for the project one.
+    # Most characters of one memory given to a run; a longer one is cut and the agent is told to read the file.
+    # Override with env var: AGENTOS_MEMORY_MAX_CHARS
+    max-chars: ${AGENTOS_MEMORY_MAX_CHARS:20000}
+    # Create an empty MEMORY.md with every new namespace and project, and for the existing ones at startup. Off writes
+    # nothing; a memory that exists is still read. Override with env var: AGENTOS_MEMORY_PROVISION_FILES
+    provision-files: ${AGENTOS_MEMORY_PROVISION_FILES:true}
   integrations:
   # Comma-separated integration types that cannot be created or updated in a user scope
   # (user-global or user x namespace), because a user overlay of a network-reaching type could
@@ -436,11 +455,24 @@ agentos:
     dir: ${AGENTOS_PLUGINS_DIR:plugins/}
   security:
     # Identity resolution mode: 'local' (default) or 'auth'.
-    # local: uses the OS username; auto-creates a User record on first access.
-    # auth:  decodes the Cloudflare JWT (Cf-Access-Jwt-Assertion header) or falls back
-    #        to x-forwarded-email; requires the User to be pre-registered.
+    # local: every caller is the OS user (single-user machine). AgentOS refuses to start in this mode
+    #        unless server.address is a loopback address.
+    # auth:  the identity headers (X-External-User-Id, else x-forwarded-email) are read only from a
+    #        gateway that sends the shared gateway-token in X-Gateway-Token; any other request is 401.
+    #        Cf-Access-Jwt-Assertion and Authorization bearers are never read as an identity.
     # Override with env var: AGENTOS_SECURITY_MODE
     mode: ${AGENTOS_SECURITY_MODE:local}
+    # Shared secret of the trusted gateway (Coday Express sets it from the same variable). Required in
+    # auth mode, at least 32 characters: AgentOS refuses to start without it.
+    # Override with env var: AGENTOS_SECURITY_GATEWAY_TOKEN
+    gateway-token: ${AGENTOS_SECURITY_GATEWAY_TOKEN:}
+    # Email domains accepted as identities in auth mode, comma-separated, without '@'. Empty: any.
+    # Override with env var: AGENTOS_SECURITY_ALLOWED_EMAIL_DOMAINS
+    allowed-email-domains: ${AGENTOS_SECURITY_ALLOWED_EMAIL_DOMAINS:}
+    # Auth mode: create a user for an unknown identity on its first request. Off by default: users are
+    # added by an administrator. An auto-created user is never made super-admin in auth mode.
+    # Override with env var: AGENTOS_SECURITY_AUTO_PROVISION_USERS
+    auto-provision-users: ${AGENTOS_SECURITY_AUTO_PROVISION_USERS:false}
   oauth:
     # Absolute redirect URI sent to the OAuth provider as redirect_uri.
     # Must match the frontend OAuth callback page URL exactly.
@@ -530,8 +562,10 @@ logging:
     # INFO: some DEBUG lines of the tree carry prompts and tool payloads. For a debugging session, activate
     # the 'debug' profile (application-debug.yml), which raises it to DEBUG.
     io.whozoss.agentos: INFO
-    org.pf4j: DEBUG
-    org.springframework.ai: DEBUG
+    # INFO, not DEBUG: PF4J writes several hundred lines per startup (plugin and extension discovery) and Spring AI
+    # one line per tool call. Raise them locally when investigating plugin loading or tool calling.
+    org.pf4j: INFO
+    org.springframework.ai: INFO
     # Neo4j driver emits ClientNotification warnings (e.g. UnknownPropertyKeyWarning,
     # UnknownRelationshipTypeWarning) for optional node properties or relationship types
     # that are absent on some nodes. These are harmless — SDN queries all declared fields
@@ -542,6 +576,10 @@ logging:
     # parent logger to ERROR suppresses all notification categories at once.
     org.neo4j.driver: ERROR
     org.springframework.data.neo4j.cypher: ERROR
+    # A few repeated library messages (Neo4j id strategy, projection metadata, OpenAI streamOptions) are dropped one
+    # by one, not by logger: see io.whozoss.agentos.logging.KnownNoiseTurboFilter, installed by logback-spring.xml.
+    # The MCP SDK (io.modelcontextprotocol.client) keeps its default level on purpose: its StdioClientTransport
+    # relays the stderr of the MCP server, often the only explanation of a server that fails to start.
   pattern:
     # MDC keys (see io.whozoss.agentos.logging.LogContext) are empty outside a case run: %replace then
     # removes the whole bracket block, so Spring startup, pf4j or Neo4j lines carry no empty "[case= ...]".

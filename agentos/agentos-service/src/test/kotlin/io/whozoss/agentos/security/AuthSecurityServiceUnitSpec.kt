@@ -1,6 +1,6 @@
 package io.whozoss.agentos.security
 
-import tools.jackson.module.kotlin.jacksonObjectMapper
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import org.springframework.http.HttpStatus
@@ -13,148 +13,157 @@ import java.util.Base64
 class AuthSecurityServiceUnitSpec : StringSpec({
     timeout = 5000
 
-    val objectMapper = jacksonObjectMapper()
-    val service = AuthSecurityService(objectMapper)
+    val token = "unit-test-gateway-token-0123456789abcdef"
+    val service = AuthSecurityService(SecurityConfigProperties(mode = SecurityMode.AUTH, gatewayToken = token))
 
     afterEach {
         RequestContextHolder.resetRequestAttributes()
     }
 
-    fun buildJwt(claims: Map<String, Any>): String {
-        val header = Base64.getUrlEncoder().withoutPadding()
-            .encodeToString("{\"alg\":\"RS256\"}".toByteArray())
-        val payload = Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(objectMapper.writeValueAsBytes(claims))
-        return "$header.$payload.fakesig"
+    // A token anyone can forge: no signature at all.
+    fun unsignedJwt(claim: String, value: String): String {
+        val encoder = Base64.getUrlEncoder().withoutPadding()
+        val header = encoder.encodeToString("{\"alg\":\"none\",\"typ\":\"JWT\"}".toByteArray())
+        val payload = encoder.encodeToString("{\"$claim\":\"$value\"}".toByteArray())
+        return "$header.$payload.anything-here"
     }
 
-    fun setRequest(block: MockHttpServletRequest.() -> Unit = {}) {
-        val req = MockHttpServletRequest().apply(block)
+    fun setRequest(
+        gatewayToken: String? = token,
+        block: MockHttpServletRequest.() -> Unit = {},
+    ) {
+        val req = MockHttpServletRequest().apply {
+            gatewayToken?.let { addHeader(AuthSecurityService.GATEWAY_TOKEN_HEADER, it) }
+            block()
+        }
         RequestContextHolder.setRequestAttributes(ServletRequestAttributes(req))
     }
 
+    fun statusOf(block: () -> Unit): Int? =
+        (runCatching(block).exceptionOrNull() as? ResponseStatusException)?.statusCode?.value()
+
     // -------------------------------------------------------------------------
-    // JWT email extraction (pure function — no request context needed)
+    // The gateway token is required before any identity header is read
     // -------------------------------------------------------------------------
 
-    "extractEmailFromJwt returns email claim from valid CF JWT" {
-        val jwt = buildJwt(mapOf("email" to "alice@example.com", "sub" to "user123"))
+    "an identity header without the gateway token is refused with 401" {
+        setRequest(gatewayToken = null) { addHeader(AuthSecurityService.X_EXTERNAL_USER_ID_HEADER, "admin@example.com") }
 
-        service.extractEmailFromJwt(jwt) shouldBe "alice@example.com"
+        statusOf { service.resolveCurrentIdentity() } shouldBe HttpStatus.UNAUTHORIZED.value()
     }
 
-    "extractEmailFromJwt returns null when email claim is absent" {
-        val jwt = buildJwt(mapOf("sub" to "user123"))
+    "an identity header with a wrong gateway token is refused with 401" {
+        listOf("", "wrong", token.dropLast(1), "${token}x").forEach { wrong ->
+            setRequest(gatewayToken = wrong) { addHeader(AuthSecurityService.X_FORWARDED_EMAIL_HEADER, "admin@example.com") }
 
-        service.extractEmailFromJwt(jwt) shouldBe null
+            statusOf { service.resolveCurrentIdentity() } shouldBe HttpStatus.UNAUTHORIZED.value()
+        }
     }
 
-    "extractEmailFromJwt returns null for malformed token" {
-        service.extractEmailFromJwt("not.a.jwt") shouldBe null
-        service.extractEmailFromJwt("onlyone") shouldBe null
+    "no configured gateway token trusts nobody" {
+        val unconfigured = AuthSecurityService(SecurityConfigProperties(mode = SecurityMode.AUTH, gatewayToken = ""))
+        setRequest(gatewayToken = "") { addHeader(AuthSecurityService.X_EXTERNAL_USER_ID_HEADER, "admin@example.com") }
+
+        statusOf { unconfigured.resolveCurrentIdentity() } shouldBe HttpStatus.UNAUTHORIZED.value()
     }
 
     // -------------------------------------------------------------------------
-    // resolveCurrentIdentity — X-External-User-Id (highest priority)
+    // With the gateway token
     // -------------------------------------------------------------------------
 
-    "resolveCurrentIdentity returns X-External-User-Id when present" {
+    "returns X-External-User-Id when present" {
         setRequest { addHeader(AuthSecurityService.X_EXTERNAL_USER_ID_HEADER, "alice@example.com") }
 
         service.resolveCurrentIdentity() shouldBe "alice@example.com"
     }
 
-    "resolveCurrentIdentity prefers X-External-User-Id over Cf-Access-Jwt-Assertion" {
-        val cfJwt = buildJwt(mapOf("email" to "cf@example.com"))
+    "prefers X-External-User-Id over x-forwarded-email" {
         setRequest {
             addHeader(AuthSecurityService.X_EXTERNAL_USER_ID_HEADER, "gateway@example.com")
-            addHeader(AuthSecurityService.CF_ACCESS_JWT_ASSERTION_HEADER, cfJwt)
+            addHeader(AuthSecurityService.X_FORWARDED_EMAIL_HEADER, "forwarded@example.com")
         }
 
         service.resolveCurrentIdentity() shouldBe "gateway@example.com"
     }
 
-    // -------------------------------------------------------------------------
-    // resolveCurrentIdentity — Cf-Access-Jwt-Assertion header
-    // -------------------------------------------------------------------------
-
-    "resolveCurrentIdentity returns email from CF JWT header" {
-        val jwt = buildJwt(mapOf("email" to "bob@example.com"))
-        setRequest { addHeader(AuthSecurityService.CF_ACCESS_JWT_ASSERTION_HEADER, jwt) }
-
-        service.resolveCurrentIdentity() shouldBe "bob@example.com"
-    }
-
-    // -------------------------------------------------------------------------
-    // resolveCurrentIdentity — Authorization Bearer JWT
-    // -------------------------------------------------------------------------
-
-    "resolveCurrentIdentity returns preferred_username from Authorization Bearer JWT" {
-        val jwt = buildJwt(mapOf("preferred_username" to "dave@example.com", "sub" to "user456"))
-        setRequest { addHeader(AuthSecurityService.AUTHORIZATION_HEADER, "Bearer $jwt") }
-
-        service.resolveCurrentIdentity() shouldBe "dave@example.com"
-    }
-
-    "resolveCurrentIdentity prefers Cf-Access-Jwt-Assertion over Authorization header" {
-        val cfJwt = buildJwt(mapOf("email" to "cf@example.com"))
-        val authJwt = buildJwt(mapOf("preferred_username" to "auth@example.com"))
-        setRequest {
-            addHeader(AuthSecurityService.CF_ACCESS_JWT_ASSERTION_HEADER, cfJwt)
-            addHeader(AuthSecurityService.AUTHORIZATION_HEADER, "Bearer $authJwt")
-        }
-
-        service.resolveCurrentIdentity() shouldBe "cf@example.com"
-    }
-
-    "resolveCurrentIdentity prefers Authorization over x-forwarded-email" {
-        val authJwt = buildJwt(mapOf("preferred_username" to "auth@example.com"))
-        setRequest {
-            addHeader(AuthSecurityService.AUTHORIZATION_HEADER, "Bearer $authJwt")
-            addHeader(AuthSecurityService.X_FORWARDED_EMAIL_HEADER, "forwarded@example.com")
-        }
-
-        service.resolveCurrentIdentity() shouldBe "auth@example.com"
-    }
-
-    "resolveCurrentIdentity falls through Authorization to x-forwarded-email when preferred_username claim is absent" {
-        val jwtWithoutUsername = buildJwt(mapOf("sub" to "user789"))
-        setRequest {
-            addHeader(AuthSecurityService.AUTHORIZATION_HEADER, "Bearer $jwtWithoutUsername")
-            addHeader(AuthSecurityService.X_FORWARDED_EMAIL_HEADER, "fallback@example.com")
-        }
-
-        service.resolveCurrentIdentity() shouldBe "fallback@example.com"
-    }
-
-    "resolveCurrentIdentity falls through malformed Authorization JWT to x-forwarded-email" {
-        setRequest {
-            addHeader(AuthSecurityService.AUTHORIZATION_HEADER, "Bearer not.a.valid.jwt.at.all")
-            addHeader(AuthSecurityService.X_FORWARDED_EMAIL_HEADER, "fallback@example.com")
-        }
-
-        service.resolveCurrentIdentity() shouldBe "fallback@example.com"
-    }
-
-    // -------------------------------------------------------------------------
-    // resolveCurrentIdentity — x-forwarded-email fallback
-    // -------------------------------------------------------------------------
-
-    "resolveCurrentIdentity falls back to x-forwarded-email when all JWT headers are absent" {
+    "falls back to x-forwarded-email" {
         setRequest { addHeader(AuthSecurityService.X_FORWARDED_EMAIL_HEADER, "carol@example.com") }
 
         service.resolveCurrentIdentity() shouldBe "carol@example.com"
     }
 
+    "never reads a Cf-Access-Jwt-Assertion nor an Authorization bearer, signed or not" {
+        setRequest {
+            addHeader("Cf-Access-Jwt-Assertion", unsignedJwt("email", "admin@example.com"))
+            addHeader("Authorization", "Bearer ${unsignedJwt("preferred_username", "admin@example.com")}")
+        }
+        statusOf { service.resolveCurrentIdentity() } shouldBe HttpStatus.UNAUTHORIZED.value()
+
+        setRequest {
+            addHeader("Authorization", "Bearer ${unsignedJwt("preferred_username", "admin@example.com")}")
+            addHeader(AuthSecurityService.X_FORWARDED_EMAIL_HEADER, "me@example.com")
+        }
+        service.resolveCurrentIdentity() shouldBe "me@example.com"
+    }
+
+    "blank identity headers are no identity" {
+        setRequest {
+            addHeader(AuthSecurityService.X_EXTERNAL_USER_ID_HEADER, "  ")
+            addHeader(AuthSecurityService.X_FORWARDED_EMAIL_HEADER, "")
+        }
+
+        statusOf { service.resolveCurrentIdentity() } shouldBe HttpStatus.UNAUTHORIZED.value()
+    }
+
     // -------------------------------------------------------------------------
-    // resolveCurrentIdentity — error cases
+    // Allowed email domains
     // -------------------------------------------------------------------------
 
-    "resolveCurrentIdentity throws 401 when no identity header is present" {
-        setRequest()
+    "an identity outside the allowed email domains is refused with 403" {
+        val restricted = AuthSecurityService(
+            SecurityConfigProperties(mode = SecurityMode.AUTH, gatewayToken = token, allowedEmailDomains = listOf("@Example.com")),
+        )
 
-        val ex = runCatching { service.resolveCurrentIdentity() }
-            .exceptionOrNull() as? ResponseStatusException
-        ex?.statusCode?.value() shouldBe HttpStatus.UNAUTHORIZED.value()
+        setRequest { addHeader(AuthSecurityService.X_EXTERNAL_USER_ID_HEADER, "alice@EXAMPLE.com") }
+        restricted.resolveCurrentIdentity() shouldBe "alice@EXAMPLE.com"
+
+        listOf("mallory@evil.test", "alice@example.com.evil.test", "alice@sub.example.com", "example.com", "@example.com").forEach {
+            setRequest { addHeader(AuthSecurityService.X_EXTERNAL_USER_ID_HEADER, it) }
+            statusOf { restricted.resolveCurrentIdentity() } shouldBe HttpStatus.FORBIDDEN.value()
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Provisioning policy
+    // -------------------------------------------------------------------------
+
+    "auth mode does not auto-provision by default and never promotes the first user" {
+        service.autoProvisionsUsers() shouldBe false
+        service.promotesFirstUser() shouldBe false
+        AuthSecurityService(SecurityConfigProperties(gatewayToken = token, autoProvisionUsers = true)).autoProvisionsUsers() shouldBe true
+    }
+
+    // -------------------------------------------------------------------------
+    // Startup checks
+    // -------------------------------------------------------------------------
+
+    "local mode refuses to start on a non-loopback address" {
+        listOf(null, "", "0.0.0.0", "192.168.1.10", "::").forEach { address ->
+            shouldThrow<IllegalStateException> {
+                SecurityConfiguration.checkSafe(SecurityConfigProperties(mode = SecurityMode.LOCAL), address)
+            }
+        }
+        listOf("127.0.0.1", "::1", "localhost").forEach { address ->
+            SecurityConfiguration.checkSafe(SecurityConfigProperties(mode = SecurityMode.LOCAL), address)
+        }
+    }
+
+    "auth mode refuses to start without a long enough gateway token" {
+        listOf("", "short", "x".repeat(SecurityConfigProperties.MIN_GATEWAY_TOKEN_LENGTH - 1)).forEach { weak ->
+            shouldThrow<IllegalStateException> {
+                SecurityConfiguration.checkSafe(SecurityConfigProperties(mode = SecurityMode.AUTH, gatewayToken = weak), "0.0.0.0")
+            }
+        }
+        SecurityConfiguration.checkSafe(SecurityConfigProperties(mode = SecurityMode.AUTH, gatewayToken = token), "0.0.0.0")
     }
 })

@@ -483,11 +483,33 @@ describe('ShellSidebarComponent', () => {
       expect(query(ref, '.namespace-sections__more')?.textContent).toContain('Show less')
     })
 
-    it('has no New case button in the header: each section has its own +', () => {
+    it('has the New case button in the header, titled with the namespace, next to the + of each section', () => {
       const ref = makeRef(true)
 
-      expect(query(ref, 'button.shell-sidebar__new-case-btn')).toBeNull()
+      expect(newCaseButton(ref).title).toBe('New case in whoz-sprint')
+      expect(query(ref, 'button.shell-sidebar__new-case-btn')).not.toBeNull()
       expect(host(ref).querySelector('button[aria-label="New case in whoz-sprint"]')).not.toBeNull()
+    })
+
+    it('hides the New case button, expanded and compact, when canCreateCase is false', () => {
+      const ref = makeRef(true)
+      ref.setInput('canCreateCase', false)
+      ref.changeDetectorRef.detectChanges()
+      expect(query(ref, 'button.shell-sidebar__new-case-btn')).toBeNull()
+
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+      expect(query(ref, 'button.btn-primary')).toBeNull()
+    })
+
+    it('hides the New case button in menu mode too, and keeps the filter row', () => {
+      const ref = makeRef(false)
+      ref.setInput('canCreateCase', false)
+      ref.instance['searchOpen'].set(true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(query(ref, 'button.shell-sidebar__new-case-btn')).toBeNull()
+      expect(query(ref, 'input.shell-sidebar__search')).not.toBeNull()
     })
 
     it('keeps the New case button in menu mode, titled New case', () => {
@@ -513,12 +535,13 @@ describe('ShellSidebarComponent', () => {
       expect(newCaseButton(ref).title).toBe('Already on a new case')
     })
 
-    it('shows the search input at all times, with no toggle and no second row', () => {
+    it('shows the search input at all times, with no toggle and no filter row', () => {
       const ref = makeRef(true)
 
       expect(query(ref, 'input.shell-sidebar__search')).not.toBeNull()
       expect(query(ref, 'button.shell-sidebar__search-toggle')).toBeNull()
-      expect(query(ref, '.shell-sidebar__bottom-row')).toBeNull()
+      // The row holds the New case button only: the search is in the first row.
+      expect(query(ref, '.shell-sidebar__bottom-row .shell-sidebar__search-row')).toBeNull()
       expect(query<HTMLInputElement>(ref, 'input.shell-sidebar__search')!.getAttribute('aria-label')).toBe(
         'Search cases in every namespace'
       )
@@ -654,6 +677,138 @@ describe('ShellSidebarComponent', () => {
       button.click()
 
       expect(emissions()).toBe(disabled ? 0 : 1)
+    })
+  })
+
+  describe('Projects tree and Recent (#2121)', () => {
+    const projects = [
+      { id: 'p-1', namespaceId: 'ns-1', name: 'Alpha', accessible: true, role: 'MEMBER' },
+      { id: 'p-2', namespaceId: 'ns-1', name: 'Secret', accessible: false, role: null },
+    ]
+
+    it('is not shown by default: a guest has no namespace and so no list', () => {
+      const ref = makeComponentRef()
+      ref.setInput('projects', projects)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('agentos-project-tree')).toBeNull()
+      expect(host(ref).querySelector('.shell-sidebar__recent-header')).toBeNull()
+    })
+
+    it('is shown above Recent when asked, and relays what is clicked', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('projects', projects)
+      ref.changeDetectorRef.detectChanges()
+      const actions: unknown[] = []
+      ref.instance.projectAction.subscribe((action) => actions.push(action))
+
+      const rows = host(ref).querySelectorAll<HTMLButtonElement>('.project-tree__item')
+      expect(Array.from(rows).map((row) => row.disabled)).toEqual([false, true])
+      rows[0].click()
+
+      expect(actions).toEqual([{ kind: 'open-project', projectId: 'p-1' }])
+      expect(host(ref).querySelector('.shell-sidebar__recent-header')).not.toBeNull()
+    })
+
+    it('has a Recent title and no + any more', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('.shell-sidebar__recent-title')?.textContent?.trim()).toBe('Recent')
+      expect(host(ref).querySelector('.shell-sidebar__recent-header button')).toBeNull()
+    })
+
+    it('lists the namespace-level cases it is given in Recent, not the cases of the place in view', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('cases', [{ id: 'in-view', namespaceId: 'ns-1', title: 'In the project' }])
+      ref.setInput('recentCases', [{ id: 'recent', namespaceId: 'ns-1', title: 'At namespace level' }])
+      ref.changeDetectorRef.detectChanges()
+
+      const titles = Array.from(host(ref).querySelectorAll('.case-tree-node__name')).map((n) => n.textContent?.trim())
+      expect(titles).toEqual(['At namespace level'])
+    })
+
+    it('says Recent is loading while its list has not arrived', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('recentCases', null)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('.shell-sidebar__recent-loading')).not.toBeNull()
+    })
+
+    it('shows no Recent section to a guest, who reads no namespace level', () => {
+      const ref = makeComponentRef()
+      ref.setInput('showProjects', true)
+      ref.setInput('projectOnly', true)
+      ref.setInput('projects', projects)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('agentos-project-tree')).not.toBeNull()
+      expect(host(ref).querySelector('.shell-sidebar__recent-header')).toBeNull()
+      expect(host(ref).querySelector('agentos-case-drawer')).toBeNull()
+    })
+
+    it('is not drawn above the sections in "All at once" mode (it sits in the active section)', () => {
+      const ref = makeComponentRef()
+      ref.setInput('allNamespaces', true)
+      ref.setInput('showProjects', true)
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('agentos-project-tree')).toBeNull()
+    })
+
+    it('is drawn in the active section only, in "All at once" mode, and relays what is clicked', () => {
+      const namespaces = [
+        { id: 'ns-1', name: 'whoz-sprint', favorite: false, personal: false },
+        { id: 'ns-2', name: 'whoz-core', favorite: false, personal: false },
+      ] as NamespaceListItem[]
+      const ref = makeComponentRef()
+      ref.setInput('allNamespaces', true)
+      ref.setInput('showProjects', true)
+      ref.setInput(
+        'sections',
+        namespaces.map((namespace, index) => ({
+          namespace,
+          separatorBefore: index > 0,
+          expanded: true,
+          active: index === 0,
+          cases: [],
+          workspaces: {},
+          canSwitchListMode: false,
+          listMode: 'mine',
+          // Only the active section has projects here: the other namespace's are not loaded.
+          projects: index === 0 ? projects.filter((project) => project.accessible) : null,
+        }))
+      )
+      ref.changeDetectorRef.detectChanges()
+      const actions: unknown[] = []
+      ref.instance.sectionAction.subscribe((action) => actions.push(action))
+
+      expect(host(ref).querySelectorAll('agentos-project-tree')).toHaveLength(1)
+      expect(host(ref).querySelector('.namespace-section--active agentos-project-tree')).not.toBeNull()
+
+      host(ref).querySelectorAll<HTMLButtonElement>('.project-tree__item')[0].click()
+
+      expect(actions).toEqual([
+        { kind: 'project', namespaceId: 'ns-1', action: { kind: 'open-project', projectId: 'p-1' } },
+      ])
+    })
+
+    it('keeps the Mine / All switch with Recent, also while a project is in view', () => {
+      const ref = makeComponentRef()
+      ref.setInput('canSwitchListMode', true)
+      ref.setInput('showProjects', true)
+      ref.changeDetectorRef.detectChanges()
+      expect(host(ref).querySelector('.shell-sidebar__list-mode--recent')).not.toBeNull()
+
+      ref.setInput('selectedProjectId', 'p-1')
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('.shell-sidebar__list-mode--recent')).not.toBeNull()
     })
   })
 })

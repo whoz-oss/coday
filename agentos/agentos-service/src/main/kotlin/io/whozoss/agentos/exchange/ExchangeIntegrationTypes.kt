@@ -19,6 +19,7 @@ object ExchangeIntegrationTypes {
     const val FILE_ACCESS = "FILE_ACCESS"
     const val CASE = "CASE_FILE_EXCHANGE"
     const val NAMESPACE = "NAMESPACE_FILE_EXCHANGE"
+    const val PROJECT = "PROJECT_FILE_EXCHANGE"
 
     /**
      * `configName` prefixes passed to the file-plugin — they become the tool-name prefix
@@ -27,6 +28,7 @@ object ExchangeIntegrationTypes {
      */
     const val CASE_CONFIG_NAME = "case-exchange"
     const val NAMESPACE_CONFIG_NAME = "namespace-exchange"
+    const val PROJECT_CONFIG_NAME = "project-exchange"
 
     /**
      * The file-plugin tools that mutate their scope, unprefixed.
@@ -77,6 +79,7 @@ object ExchangeIntegrationTypes {
     fun builtInDescriptors(
         caseEnabledByDefault: Boolean,
         namespaceEnabledByDefault: Boolean,
+        projectEnabledByDefault: Boolean = true,
     ): List<IntegrationTypeDescriptor> =
         listOf(
             IntegrationTypeDescriptor(
@@ -94,6 +97,14 @@ object ExchangeIntegrationTypes {
                 configSchema = null,
                 builtIn = true,
                 enabledByDefault = namespaceEnabledByDefault,
+            ),
+            IntegrationTypeDescriptor(
+                type = PROJECT,
+                displayName = "Project file exchange",
+                description = "Read access to the files of the case's project; read/write for its members.",
+                configSchema = null,
+                builtIn = true,
+                enabledByDefault = projectEnabledByDefault,
             ),
         )
 }

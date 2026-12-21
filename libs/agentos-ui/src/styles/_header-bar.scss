@@ -1,0 +1,114 @@
+@use '../lib/layout/breakpoints' as bp;
+
+// The bar at the top of a case and of a project (#2121): one definition, so that the two pages look alike and cannot drift
+// apart. Each component keeps its own class names and includes these mixins; nothing here knows about either component.
+
+// The bar itself: height, gutters, the divider under it.
+@mixin header-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 54px;
+  flex: none;
+  padding: 0 12px;
+  // "All at once": the user avatar of the shell sits over the top right corner, where the actions are.
+  padding-right: max(12px, var(--shell-avatar-gutter, 0px));
+  border-bottom: 1px solid var(--color-divider);
+  background: var(--color-bg);
+  min-width: 0;
+  overflow: hidden;
+
+  @media (min-width: 600px) {
+    padding: 0 20px;
+    padding-right: max(20px, var(--shell-avatar-gutter, 0px));
+  }
+
+  // Phone: this bar is the only one over the conversation (the shell drops its own top bar while a case is open).
+  @media #{bp.$mobile-shell-query} {
+    height: 52px;
+    gap: 8px;
+    padding: 0 10px;
+  }
+}
+
+// Vertical separator between the tools of the bar and its actions.
+@mixin header-separator {
+  width: 1px;
+  height: 18px;
+  background: var(--color-divider);
+  flex: none;
+}
+
+// A tool of the bar that can carry a count badge: Participants, Files.
+@mixin header-tool {
+  position: relative;
+  flex: none;
+}
+
+// The count on a tool of the bar.
+@mixin header-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+// Star active state: ds-icon-button has no built-in active variant, so the colour token it consumes is overridden.
+@mixin header-star-active {
+  --color-text-secondary: var(--color-accent);
+}
+
+// A row of overlapping avatars, like a document editor's. Each person has a colour of their own (--presence-hue, set per
+// person), on the border and, behind the initials, the background.
+@mixin header-avatars {
+  display: flex;
+  align-items: center;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@mixin header-avatar {
+  --presence-hue: 210;
+
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  margin-left: -8px;
+  border: 2px solid hsl(var(--presence-hue) 60% 45%);
+  border-radius: var(--radius-pill, 50%);
+  background: hsl(var(--presence-hue) 60% 88%);
+  color: hsl(var(--presence-hue) 60% 25%);
+  // A ring of the page colour keeps two overlapping avatars apart.
+  box-shadow: 0 0 0 2px var(--color-bg);
+  font-family: var(--font-heading);
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+
+  &:first-child {
+    margin-left: 0;
+  }
+}
+
+// The title of the bar: the name of the case or of the project.
+@mixin header-title-group {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}

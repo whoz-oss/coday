@@ -5,10 +5,14 @@
 agentos:
   security:
     mode: auth
+    # Callers must present the shared gateway token (AGENTOS_SECURITY_GATEWAY_TOKEN, required).
   case-plugin:
     # This instance runs agent loop workflows, which start cases for other users: enable it here.
     # See agentos.case-plugin.for-user-enabled in application.yml for the security rationale.
     for-user-enabled: ${AGENTOS_CASE_PLUGIN_FOR_USER_ENABLED:true}
+server:
+  # Reached by the platform through its gateway: listen on every interface unless told otherwise.
+  address: ${AGENTOS_SERVER_ADDRESS:0.0.0.0}
 spring:
   application:
     name: agentos

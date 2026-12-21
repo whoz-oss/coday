@@ -56,6 +56,11 @@ erDiagram
     Case 
     Case }o--|| Namespace : "BELONGS_TO"
 
+    Project
+    Project }o--|| Namespace : "BELONGS_TO"
+    User }o--o{ Project : "ADMIN or MEMBER"
+    Case }o--o| Project : "projectId (property)"
+
     CaseEvent 
     CaseEvent }o--|| Case : "BELONGS_TO"
 ```

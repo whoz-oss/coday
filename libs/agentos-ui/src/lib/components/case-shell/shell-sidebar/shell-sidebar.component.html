@@ -89,7 +89,9 @@
                     [namespaces]="namespaces()"
                     [selectedId]="selectedNamespace()?.id ?? null"
                     [selectedName]="selectedNamespace()?.name ?? null"
+                    [sharedProjects]="sharedProjects()"
                     (namespaceSelected)="namespaceSelected.emit($event)"
+                    (projectSelected)="sharedProjectSelected.emit($event)"
                     (starToggled)="namespaceStarToggled.emit($event)"
                     (closeRequested)="nsMenuToggled.emit()"
                   />
@@ -138,25 +140,27 @@
         }
       </div>
 
-      <!-- Row 2 (menu mode only): New case. Row 3: filter, only when open or active. "All at once" has neither: the
-           search is in the first row and each section has its own +. -->
-      @if (!allNamespaces()) {
+      <!-- Row 2: New case, in both modes (hidden for a caller who cannot create a case). Row 3 (menu mode only): the
+           filter, when open or active. "All at once" has the search in the first row, and keeps the + of each section. -->
+      @if (canCreateCase() || (!allNamespaces() && searchVisible())) {
         <div class="shell-sidebar__bottom-row">
-          <button
-            type="button"
-            class="btn btn-primary shell-sidebar__new-case-btn"
-            [title]="newCaseTitle()"
-            [disabled]="newCaseDisabled()"
-            dsBlueprint
-            (click)="createRequested.emit()"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M5 12h14M12 5v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-            </svg>
-            New case
-          </button>
+          @if (canCreateCase()) {
+            <button
+              type="button"
+              class="btn btn-primary shell-sidebar__new-case-btn"
+              [title]="newCaseTitle()"
+              [disabled]="newCaseDisabled()"
+              dsBlueprint
+              (click)="createRequested.emit()"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M5 12h14M12 5v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              New case
+            </button>
+          }
 
-          @if (searchVisible()) {
+          @if (!allNamespaces() && searchVisible()) {
             <div class="shell-sidebar__search-row">
               <input
                 #searchInput
@@ -189,7 +193,7 @@
     </div>
 
     <!-- Case list -->
-    @if (canSwitchListMode() && !allNamespaces()) {
+    @if (canSwitchListMode() && !allNamespaces() && !showProjects()) {
       <div class="shell-sidebar__list-mode" [attr.title]="listModeHint">
         <ds-segmented
           [label]="listModeHint"
@@ -210,25 +214,70 @@
           [searching]="searching()"
           [hiddenNamespaces]="hiddenNamespaces()"
           [canShowLess]="canShowLessNamespaces()"
+          [canMoveCases]="canMoveCases()"
+          [projectCases]="projectCases()"
+          [projectNodeOverrides]="projectNodeOverrides()"
+          [selectedProjectId]="selectedProjectId()"
+          [showProjects]="showProjects()"
+          [projectOnly]="projectOnly()"
           (action)="sectionAction.emit($event)"
           (showAllToggled)="namespaceListToggled.emit()"
         />
       } @else {
-        <agentos-case-drawer
-          [cases]="cases()"
-          [workspaces]="workspaces()"
-          [activeCaseId]="activeCaseId()"
-          [compact]="false"
-          [filterQuery]="caseFilter()"
-          [unreadCaseIds]="unreadCaseIds()"
-          (caseSelected)="caseSelected.emit($event)"
-          (createRequested)="createRequested.emit()"
-          (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
-          (deleteRequested)="deleteRequested.emit($event)"
-          (killRequested)="killRequested.emit($event)"
-          (starToggled)="starToggled.emit($event)"
-          (renameRequested)="renameRequested.emit($event)"
-        />
+        <!-- Menu mode: the projects as a tree, then "Recent", the cases that belong to no project. -->
+        @if (showProjects()) {
+          <agentos-project-tree
+            [projects]="projects()"
+            [projectCases]="projectCases()"
+            [expandedOverrides]="projectNodeOverrides()"
+            [selectedProjectId]="selectedProjectId()"
+            [activeCaseId]="activeCaseId()"
+            [canCreate]="!projectOnly()"
+            [canMoveCases]="canMoveCases()"
+            [filterQuery]="caseFilter()"
+            [unreadCaseIds]="unreadCaseIds()"
+            [workspaces]="workspaces()"
+            (action)="projectAction.emit($event)"
+          />
+        }
+        @if (showProjects() && !projectOnly()) {
+          <div class="shell-sidebar__recent-header">
+            <span class="shell-sidebar__recent-title">Recent</span>
+          </div>
+        }
+        @if (canSwitchListMode() && showProjects() && !projectOnly()) {
+          <div class="shell-sidebar__list-mode shell-sidebar__list-mode--recent" [attr.title]="listModeHint">
+            <ds-segmented
+              [label]="listModeHint"
+              [options]="listModeOptions"
+              [value]="listMode()"
+              (valueChange)="listModeChanged.emit($event)"
+            />
+          </div>
+        }
+        @if (projectOnly()) {
+          <!-- A guest reads projects, not the namespace level: nothing to list below the tree. -->
+        } @else if (recentList(); as recent) {
+          <agentos-case-drawer
+            [cases]="recent"
+            [workspaces]="workspaces()"
+            [activeCaseId]="activeCaseId()"
+            [compact]="false"
+            [filterQuery]="caseFilter()"
+            [unreadCaseIds]="unreadCaseIds()"
+            [canMoveCases]="canMoveCases()"
+            (caseSelected)="caseSelected.emit($event)"
+            (createRequested)="createRequested.emit()"
+            (subCaseCreateRequested)="subCaseCreateRequested.emit($event)"
+            (deleteRequested)="deleteRequested.emit($event)"
+            (killRequested)="killRequested.emit($event)"
+            (moveRequested)="moveRequested.emit($event)"
+            (starToggled)="starToggled.emit($event)"
+            (renameRequested)="renameRequested.emit($event)"
+          />
+        } @else {
+          <p class="shell-sidebar__recent-loading">Loading…</p>
+        }
       }
     </div>
 
@@ -338,7 +387,9 @@
             [selectedId]="selectedNamespace()?.id ?? null"
             [selectedName]="selectedNamespace()?.name ?? null"
             [showConfigureEntry]="true"
+            [sharedProjects]="sharedProjects()"
             (namespaceSelected)="onCompactNsSelected($event)"
+            (projectSelected)="sharedProjectSelected.emit($event)"
             (starToggled)="namespaceStarToggled.emit($event)"
             (configureRequested)="onCompactConfigureNamespace()"
             (closeRequested)="closeCompactNsMenu()"
@@ -347,19 +398,21 @@
       }
     }
 
-    <!-- New case button -->
-    <button
-      type="button"
-      class="btn btn-primary btn-icon"
-      [title]="newCaseTitle()"
-      [disabled]="newCaseDisabled()"
-      dsBlueprint
-      (click)="createRequested.emit()"
-    >
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M5 12h14M12 5v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-      </svg>
-    </button>
+    <!-- New case button (not for a caller who cannot create a case: a guest of projects only) -->
+    @if (canCreateCase()) {
+      <button
+        type="button"
+        class="btn btn-primary btn-icon"
+        [title]="newCaseTitle()"
+        [disabled]="newCaseDisabled()"
+        dsBlueprint
+        (click)="createRequested.emit()"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M5 12h14M12 5v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+      </button>
+    }
 
     <!-- Search button (compact) — actif si panel ouvert OU filtre non vide -->
     <button

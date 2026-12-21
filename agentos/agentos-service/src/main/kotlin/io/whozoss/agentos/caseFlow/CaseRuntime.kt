@@ -680,7 +680,8 @@ class CaseRuntime(
      * left [CaseStatus.RUNNING] with a dangling [AgentRunningEvent].
      */
     private suspend fun executeTurn() {
-        logger.info { "[CaseRuntime $id] run() started" }
+        // DEBUG: the status change logged by CaseServiceImpl (PENDING -> RUNNING) already marks the start of the turn.
+        logger.debug { "[CaseRuntime $id] run() started" }
         val statusUpdateStartedAtNanos = if (logger.isDebugEnabled) System.nanoTime() else 0L
         updateStatus(CaseStatus.RUNNING)
         if (statusUpdateStartedAtNanos != 0L) {
@@ -704,7 +705,7 @@ class CaseRuntime(
             }
 
             val finalStatus = runTurns()
-            logger.info { "[CaseRuntime $id] Exited loop → $finalStatus, iterations: $iterationCount" }
+            logger.debug { "[CaseRuntime $id] Exited loop → $finalStatus, iterations: $iterationCount" }
             if (finalStatus != CaseStatus.IDLE) commandQueue.clear()
             updateStatus(finalStatus)
             logResponseFinished(finalStatus)
@@ -878,7 +879,7 @@ class CaseRuntime(
 
             when (event) {
                 is AgentFinishedEvent -> {
-                    logger.info { "[CaseRuntime $id] Agent finished turn, yielding until next user message" }
+                    logger.debug { "[CaseRuntime $id] Agent finished turn, yielding until next user message" }
                     return StepResult.AGENT_FINISHED
                 }
 
@@ -890,7 +891,7 @@ class CaseRuntime(
                 }
 
                 is AgentSelectedEvent -> {
-                    logger.info { "[CaseRuntime $id] Found AgentSelectedEvent for agent: ${event.agentName}" }
+                    logger.debug { "[CaseRuntime $id] Found AgentSelectedEvent for agent: ${event.agentName}" }
 
                     // ── Anti-redirect-loop guard ─────────────────────────────────────────────
                     // Count how many AgentSelectedEvents for this agent name exist in the

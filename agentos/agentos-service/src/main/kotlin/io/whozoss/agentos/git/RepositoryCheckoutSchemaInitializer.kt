@@ -67,7 +67,7 @@ class RepositoryCheckoutSchemaInitializer(
                 FOR (c:RepositoryCheckout) REQUIRE c.id IS UNIQUE
                 """.trimIndent(),
             ).run()
-        logger.info { "[RepositoryCheckoutSchema] constraint 'repository_checkout_id_unique' ensured" }
+        logger.debug { "[RepositoryCheckoutSchema] constraint 'repository_checkout_id_unique' ensured" }
     }
 
     private fun ensureNamespaceUniqueConstraint() {
@@ -78,7 +78,7 @@ class RepositoryCheckoutSchemaInitializer(
                 FOR (c:ActiveRepositoryCheckout) REQUIRE c.namespaceId IS UNIQUE
                 """.trimIndent(),
             ).run()
-        logger.info { "[RepositoryCheckoutSchema] constraint 'repository_checkout_active_namespace_unique' ensured" }
+        logger.debug { "[RepositoryCheckoutSchema] constraint 'repository_checkout_active_namespace_unique' ensured" }
     }
 
     private fun ensureNamespaceIndex() {
@@ -89,7 +89,7 @@ class RepositoryCheckoutSchemaInitializer(
                 FOR (c:RepositoryCheckout) ON (c.namespaceId)
                 """.trimIndent(),
             ).run()
-        logger.info { "[RepositoryCheckoutSchema] index 'repository_checkout_namespace_lookup' ensured" }
+        logger.debug { "[RepositoryCheckoutSchema] index 'repository_checkout_namespace_lookup' ensured" }
     }
 
     /** Serves the worker's sweep, which filters active checkouts by status and orders them by creation. */
@@ -101,7 +101,7 @@ class RepositoryCheckoutSchemaInitializer(
                 FOR (c:ActiveRepositoryCheckout) ON (c.status, c.created)
                 """.trimIndent(),
             ).run()
-        logger.info { "[RepositoryCheckoutSchema] index 'repository_checkout_active_status' ensured" }
+        logger.debug { "[RepositoryCheckoutSchema] index 'repository_checkout_active_status' ensured" }
     }
 
     /** Rows saved before [RepositoryCheckoutNode.version] existed need one for optimistic locking. */

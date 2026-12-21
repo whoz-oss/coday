@@ -16,6 +16,8 @@ import io.whozoss.agentos.permissions.PermissionNodeNeo4jRepository
 import io.whozoss.agentos.permissions.PermissionRelation
 import io.whozoss.agentos.permissions.PermissionService
 import io.whozoss.agentos.permissions.FavoriteService
+import io.whozoss.agentos.project.Project
+import io.whozoss.agentos.project.ProjectRepository
 import io.whozoss.agentos.sdk.entity.EntityMetadata
 import io.whozoss.agentos.user.User
 import io.whozoss.agentos.user.UserRepository
@@ -70,6 +72,9 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
     lateinit var caseRepository: CaseRepository
 
     @Autowired
+    lateinit var projectRepository: ProjectRepository
+
+    @Autowired
     lateinit var driver: Driver
 
     private fun createUser(externalId: String = "test@example.com"): User =
@@ -101,6 +106,9 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
         caseRepository.save(
             Case(metadata = EntityMetadata(), namespaceId = namespaceId, status = status),
         )
+
+    private fun createProject(namespaceId: UUID): UUID =
+        projectRepository.save(Project(namespaceId = namespaceId, name = "project-${UUID.randomUUID()}")).id
 
     /** Case ids the user has favorited, resolved via the [FavoriteService.listDirectRelations] API. */
     private fun favoriteIds(userId: String): Set<String> =
@@ -424,6 +432,88 @@ class EmbeddedNeo4jWatchesPersistenceSpec : StringSpec() {
             favoriteService.setFavorite(userId, EntityType.CASE, case.id.toString(), true)
 
             favoriteService.listFavoriteIds(userId, EntityType.CASE) shouldBe setOf(case.id.toString())
+            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldBe setOf(namespace.id.toString())
+            favoriteIds(userId) shouldBe setOf(case.id.toString())
+        }
+
+        // -------------------------------------------------------------------------
+        // Project favorites: same [:WATCHES] edge, no direct permission edge required
+        // -------------------------------------------------------------------------
+
+        "a project can be starred without any permission edge (namespace admin path) and unstarred again" {
+            val user = createUser()
+            val userId = user.id.toString()
+            val projectId = createProject(createNamespace().id).toString()
+
+            favoriteService.setFavorite(userId, EntityType.PROJECT, projectId, true) shouldBe true
+            favoriteService.listFavoriteIds(userId, EntityType.PROJECT) shouldBe setOf(projectId)
+
+            favoriteService.setFavorite(userId, EntityType.PROJECT, projectId, false) shouldBe true
+            favoriteService.listFavoriteIds(userId, EntityType.PROJECT).shouldBeEmpty()
+        }
+
+        "starring a project twice, or unstarring one never starred, succeeds (idempotent)" {
+            val user = createUser()
+            val userId = user.id.toString()
+            val projectId = createProject(createNamespace().id).toString()
+
+            favoriteService.setFavorite(userId, EntityType.PROJECT, projectId, false) shouldBe true
+            favoriteService.setFavorite(userId, EntityType.PROJECT, projectId, true) shouldBe true
+            favoriteService.setFavorite(userId, EntityType.PROJECT, projectId, true) shouldBe true
+
+            favoriteService.listFavoriteIds(userId, EntityType.PROJECT) shouldBe setOf(projectId)
+        }
+
+        "a project favorite is per-user: A's star is not seen by B" {
+            val userA = createUser("a@example.com")
+            val userB = createUser("b@example.com")
+            val projectId = createProject(createNamespace().id).toString()
+
+            favoriteService.setFavorite(userA.id.toString(), EntityType.PROJECT, projectId, true)
+
+            favoriteService.listFavoriteIds(userA.id.toString(), EntityType.PROJECT) shouldContain projectId
+            favoriteService.listFavoriteIds(userB.id.toString(), EntityType.PROJECT) shouldNotContain projectId
+        }
+
+        "a soft-deleted project cannot be starred and is no longer listed as a favorite" {
+            val user = createUser()
+            val userId = user.id.toString()
+            val namespaceId = createNamespace().id
+            val gone = createProject(namespaceId)
+
+            favoriteService.setFavorite(userId, EntityType.PROJECT, gone.toString(), true) shouldBe true
+            projectRepository.delete(gone) shouldBe true
+
+            favoriteService.listFavoriteIds(userId, EntityType.PROJECT) shouldNotContain gone.toString()
+            favoriteService.setFavorite(userId, EntityType.PROJECT, gone.toString(), true) shouldBe false
+        }
+
+        "setFavorite on a project or a user that does not exist returns false" {
+            val user = createUser()
+            val projectId = createProject(createNamespace().id)
+
+            favoriteService.setFavorite(user.id.toString(), EntityType.PROJECT, UUID.randomUUID().toString(), true) shouldBe false
+            favoriteService.setFavorite(UUID.randomUUID().toString(), EntityType.PROJECT, projectId.toString(), true) shouldBe false
+        }
+
+        "project, namespace and case favorites do not leak into each other" {
+            val user = createUser()
+            val namespace = createNamespace()
+            val case = createCase(namespace.id)
+            val projectId = createProject(namespace.id).toString()
+            val userId = user.id.toString()
+            permissionNodeRepository.createAdminPermission(userId = userId, entityId = case.id.toString(), entityLabel = "Case")
+
+            favoriteService.setFavorite(userId, EntityType.PROJECT, projectId, true)
+
+            favoriteService.listFavoriteIds(userId, EntityType.PROJECT) shouldBe setOf(projectId)
+            favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE).shouldBeEmpty()
+            favoriteIds(userId).shouldBeEmpty()
+
+            favoriteService.setFavorite(userId, EntityType.NAMESPACE, namespace.id.toString(), true)
+            favoriteService.setFavorite(userId, EntityType.CASE, case.id.toString(), true)
+
+            favoriteService.listFavoriteIds(userId, EntityType.PROJECT) shouldBe setOf(projectId)
             favoriteService.listFavoriteIds(userId, EntityType.NAMESPACE) shouldBe setOf(namespace.id.toString())
             favoriteIds(userId) shouldBe setOf(case.id.toString())
         }

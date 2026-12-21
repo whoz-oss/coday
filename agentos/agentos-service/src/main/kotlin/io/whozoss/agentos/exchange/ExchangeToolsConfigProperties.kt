@@ -28,6 +28,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * Override with environment variables (Spring Boot relaxed binding):
  * - AGENTOS_EXCHANGE_TOOLS_CASE_ENABLED_BY_DEFAULT
  * - AGENTOS_EXCHANGE_TOOLS_NAMESPACE_ENABLED_BY_DEFAULT
+ * - AGENTOS_EXCHANGE_TOOLS_PROJECT_ENABLED_BY_DEFAULT
  * - AGENTOS_EXCHANGE_TOOLS_EXTRA_DENY_PATTERNS (comma-separated)
  * - AGENTOS_EXCHANGE_TOOLS_IMAGE_MAX_DIMENSION
  * - AGENTOS_EXCHANGE_TOOLS_IMAGE_JPEG_QUALITY
@@ -72,6 +73,12 @@ data class ExchangeToolsConfigProperties(
      * with an empty list — the explicit opt-out.
      */
     val namespaceEnabledByDefault: Boolean = true,
+    /**
+     * Same platform default for [ExchangeIntegrationTypes.PROJECT]. A grant also requires the run to belong to a
+     * project case and the invoking user to read that project; write access follows the right to contribute to it
+     * (a guest never writes). An agent that declares the key always wins, including with an empty list.
+     */
+    val projectEnabledByDefault: Boolean = true,
     /**
      * Patterns blocked on top of the plugin's built-in sensitive-file list (`.env`, `*.key`,
      * `*.pem`, ...). Additive only: an instance can harden the deny-list for its own naming

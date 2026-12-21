@@ -73,7 +73,9 @@ export class AgentosClient {
     /** A function: the AgentOS port is only known once the provision step ran. */
     private readonly baseUrl: string | (() => string),
     private readonly userExternalId: string,
-    private readonly fetchFn: typeof fetch = fetch
+    private readonly fetchFn: typeof fetch = fetch,
+    /** Sent in `X-Gateway-Token`: AgentOS in auth mode reads `X-External-User-Id` only with it. */
+    private readonly gatewayToken?: () => string | undefined
   ) {}
 
   private base(): string {
@@ -81,11 +83,13 @@ export class AgentosClient {
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const token = this.gatewayToken?.()
     const res = await this.fetchFn(`${this.base()}${path}`, {
       method,
       headers: {
         Accept: 'application/json',
         'X-External-User-Id': this.userExternalId,
+        ...(token ? { 'X-Gateway-Token': token } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
