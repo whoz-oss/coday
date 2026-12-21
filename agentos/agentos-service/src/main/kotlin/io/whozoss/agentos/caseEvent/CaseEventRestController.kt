@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
@@ -105,10 +106,17 @@ class CaseEventRestController(
         return events.filter { it.caseId.toString() in visibleCaseIds }
     }
 
-    /** GET /api/case-events/by-parentId/{caseId} — list all events for a case, ordered by timestamp. */
+    /**
+     * GET /api/case-events/by-parentId/{caseId} — list the events of a case, ordered by timestamp.
+     *
+     * With the optional `after` event id, only the events strictly after it. An `after` that is not an event of
+     * this case (unknown, or of another case) returns the full list, never an error: clients deduplicate by event
+     * id, so a stale cursor must not lose an event.
+     */
     @GetMapping("/by-parentId/{caseId}")
     @PreAuthorize("hasPermission(#caseId, 'Case', 'READ')")
     fun listByCase(
         @PathVariable caseId: UUID,
-    ): List<CaseEvent> = caseEventService.findByParent(caseId)
+        @RequestParam(required = false) after: UUID? = null,
+    ): List<CaseEvent> = caseEventService.findByParentAfter(caseId, after)
 }

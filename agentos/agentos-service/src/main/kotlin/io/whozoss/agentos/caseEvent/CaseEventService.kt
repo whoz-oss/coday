@@ -16,6 +16,18 @@ import java.util.*
  */
 interface CaseEventService : EntityService<CaseEvent, UUID> {
     /**
+     * The events of [caseId], in the order of [findByParent], strictly after the event [after].
+     *
+     * [after] `null`, or an id that is not an event of [caseId] (unknown, or belonging to another case), gives the
+     * full list: a client that deduplicates by event id must never lose an event because its cursor went stale.
+     * [after] being the last event gives an empty list.
+     */
+    fun findByParentAfter(
+        caseId: UUID,
+        after: UUID?,
+    ): List<CaseEvent>
+
+    /**
      * Return the timestamp of the most recent message for each of the given [caseIds],
      * as a map of caseId → timestamp.
      *

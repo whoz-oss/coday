@@ -36,6 +36,18 @@ class CaseEventServiceImpl(
      */
     override fun findByParent(parentId: UUID): List<CaseEvent> = repository.findByParent(parentId)
 
+    override fun findByParentAfter(
+        caseId: UUID,
+        after: UUID?,
+    ): List<CaseEvent> {
+        val events = findByParent(caseId)
+        val cursorIndex = after?.let { cursor -> events.indexOfFirst { it.id == cursor } } ?: -1
+        return when {
+            cursorIndex < 0 -> events
+            else -> events.subList(cursorIndex + 1, events.size)
+        }
+    }
+
     /**
      * Delete a single event.
      * Future: May need to validate deletion rules (e.g., prevent deletion of certain event types).
