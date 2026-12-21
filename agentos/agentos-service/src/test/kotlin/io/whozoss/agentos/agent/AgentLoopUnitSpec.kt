@@ -1,9 +1,6 @@
 package io.whozoss.agentos.agent
 
 import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.data.forAll
@@ -18,6 +15,9 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.slot
 import io.whozoss.agentos.caseFlow.SessionContextKeys
+import io.whozoss.agentos.logging.LogRuleAssertions
+import io.whozoss.agentos.logging.LogRuleAssertions.assertMarkerOnlyAtDebug
+import io.whozoss.agentos.logging.LogRuleAssertions.rendered
 import io.whozoss.agentos.sdk.actor.Actor
 import io.whozoss.agentos.sdk.actor.ActorRole
 import io.whozoss.agentos.sdk.caseEvent.AgentFinishedEvent
@@ -35,7 +35,7 @@ import io.whozoss.agentos.workflow.LoopRunContext
 import io.whozoss.agentos.workflow.LoopRunOutcome
 import io.whozoss.agentos.workflow.LoopWorkflowRunnerService
 import kotlinx.coroutines.flow.toList
-import org.slf4j.LoggerFactory
+import kotlinx.coroutines.runBlocking
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
@@ -225,21 +225,15 @@ class AgentLoopUnitSpec :
                     reason = "Search tool 'X' returned a failure: $marker",
                     logReason = "Search tool 'X' returned a failure (BACKEND_ERROR, output ${marker.length} chars)",
                 )
-            val logger = LoggerFactory.getLogger(AgentLoop::class.java) as Logger
-            val appender = ListAppender<ILoggingEvent>().also { it.start() }
-            logger.addAppender(appender)
-            val emitted =
-                try {
-                    agent(runner = runnerReturning(outcome)).run(listOf(userMessage())).toList()
-                } finally {
-                    logger.detachAppender(appender)
-                    appender.stop()
-                }
+            var emitted: List<CaseEvent> = emptyList()
+            val events = LogRuleAssertions.capture(AgentLoop::class.java) { emitted = runBlocking { agent(runner = runnerReturning(outcome)).run(listOf(userMessage())).toList() } }
 
             emitted.warnMessage() shouldContain marker
-            val logged = appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }
-            logged.any { it.formattedMessage.contains("aborted: Search tool 'X' returned a failure (BACKEND_ERROR") } shouldBe true
-            logged.forEach { it.formattedMessage shouldNotContain marker }
+            val logged = events.filter { it.level.isGreaterOrEqual(Level.INFO) }
+            // not vacuous: the WARN line with the metadata exists before the marker is checked
+            logged.any { it.level == Level.WARN && it.formattedMessage.contains("aborted: Search tool 'X' returned a failure (BACKEND_ERROR") } shouldBe true
+            // the marker is in no event at all, DEBUG included: only the logReason reaches the logs
+            events.forEach { it.rendered() shouldNotContain marker }
         }
 
         "an unparseable payload quotes its values to the user but not in the logs above DEBUG" {
@@ -249,27 +243,15 @@ class AgentLoopUnitSpec :
                 objectMapper.readTree(
                     """{"search": {"tool": "T", "params": {}}, "act": "$marker"}""",
                 )
-            val logger = LoggerFactory.getLogger(AgentLoop::class.java) as Logger
-            val appender = ListAppender<ILoggingEvent>().also { it.start() }
-            logger.addAppender(appender)
-            val emitted =
-                try {
-                    agent(loopConfig = invalid).run(listOf(userMessage())).toList()
-                } finally {
-                    logger.detachAppender(appender)
-                    appender.stop()
-                }
+            var emitted: List<CaseEvent> = emptyList()
+            val events = LogRuleAssertions.capture(AgentLoop::class.java) { emitted = runBlocking { agent(loopConfig = invalid).run(listOf(userMessage())).toList() } }
 
             emitted.filterIsInstance<WarnEvent>() shouldHaveSize 1
             // the user-facing text is allowed to quote what Jackson quoted, the logs are not
-            appender.list.any { it.level == Level.ERROR } shouldBe true
-            appender.list
-                .filter { it.level.isGreaterOrEqual(Level.INFO) }
-                .forEach {
-                    it.formattedMessage shouldNotContain marker
-                    // the throwable of an ERROR line would carry the message through its stack trace
-                    (it.throwableProxy?.message ?: "") shouldNotContain marker
-                }
+            // not vacuous: the ERROR line exists, and the DEBUG line carries the marker through its throwable
+            events.any { it.level == Level.ERROR && it.formattedMessage.contains("invalid payload") } shouldBe true
+            // message and whole cause chain, no throwable above DEBUG, marker still at DEBUG
+            events.assertMarkerOnlyAtDebug(marker)
         }
 
         // -------------------------------------------------------------------------

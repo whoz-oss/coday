@@ -18,6 +18,8 @@ import io.mockk.verify
 import io.whozoss.agentos.casePlugin.CasePluginConfigProperties
 import io.whozoss.agentos.casePlugin.CaseStarterOutput
 import io.whozoss.agentos.config.LimitsConfigProperties
+import io.whozoss.agentos.logging.LogRuleAssertions.assertMarkerOnlyAtDebug
+import io.whozoss.agentos.logging.LogRuleAssertions.rendered
 import io.whozoss.agentos.sdk.caseEvent.CaseEvent
 import io.whozoss.agentos.sdk.caseEvent.WarnEvent
 import io.whozoss.agentos.sdk.entity.EntityMetadata
@@ -192,9 +194,14 @@ class LoopWorkflowRunnerUnitSpec :
 
         fun LoopRunOutcome.logReason(): String = shouldBeInstanceOf<LoopRunOutcome.Aborted>().logReason
 
-        /** Runs [block] and returns every log event the runner wrote at [Level.INFO] or above, throwables included. */
+        /**
+         * Runs [block] and returns every event the runner wrote, at DEBUG and above: DEBUG is enabled explicitly, so that
+         * a DEBUG-only line is seen and an assertion on "nothing above DEBUG" cannot pass because the line was never written.
+         */
         suspend fun capturingLogs(block: suspend () -> Unit): List<ILoggingEvent> {
             val logger = LoggerFactory.getLogger(LoopWorkflowRunnerService::class.java) as Logger
+            val previousLevel = logger.level
+            logger.level = Level.DEBUG
             val appender = ListAppender<ILoggingEvent>().also { it.start() }
             logger.addAppender(appender)
             try {
@@ -202,12 +209,13 @@ class LoopWorkflowRunnerUnitSpec :
             } finally {
                 logger.detachAppender(appender)
                 appender.stop()
+                logger.level = previousLevel
             }
-            return appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }
+            return appender.list.toList()
         }
 
-        /** Everything one event can show: its message and what its throwable says. */
-        fun ILoggingEvent.everything(): String = formattedMessage + " " + (throwableProxy?.message ?: "")
+        /** The events at INFO or above: what an operator sees with the default configuration. */
+        fun List<ILoggingEvent>.aboveDebug(): List<ILoggingEvent> = filter { it.level.isGreaterOrEqual(Level.INFO) }
 
         // -------------------------------------------------------------------------
         // Guards
@@ -355,7 +363,9 @@ class LoopWorkflowRunnerUnitSpec :
                     outcome.logReason() shouldNotContain "Jane Doe"
                 }
 
-            logged.forEach { it.everything() shouldNotContain "Jane Doe" }
+            // not vacuous: the ERROR line with the exception class exists, then the marker is only at DEBUG
+            logged.aboveDebug().any { it.level == Level.ERROR && it.formattedMessage.contains("IllegalStateException") } shouldBe true
+            logged.assertMarkerOnlyAtDebug("Jane Doe")
         }
 
         "the log reason of a failed search carries the error type and the output length, never the output" {
@@ -387,8 +397,8 @@ class LoopWorkflowRunnerUnitSpec :
                     outcome.logReason() shouldNotContain marker
                 }
 
-            logged.forEach { it.everything() shouldNotContain marker }
-            logged.any { it.formattedMessage.contains("${marker.length} chars") } shouldBe true
+            logged.aboveDebug().forEach { it.rendered() shouldNotContain marker }
+            logged.aboveDebug().any { it.formattedMessage.contains("${marker.length} chars") } shouldBe true
         }
 
         "a search output that does not parse logs the class of the error, never the quoted values" {
@@ -410,7 +420,14 @@ class LoopWorkflowRunnerUnitSpec :
                     outcome.logReason() shouldNotContain marker
                 }
 
-            logged.forEach { it.everything() shouldNotContain marker }
+            // not vacuous: the ERROR line exists, and so does the DEBUG line that carries the throwable
+            logged.aboveDebug().any { it.level == Level.ERROR && it.formattedMessage.contains("Unparseable SearchResult") } shouldBe true
+            logged.any { it.level == Level.DEBUG && it.formattedMessage.contains("Unparseable SearchResult") && it.throwableProxy != null } shouldBe true
+            // message and whole cause chain, and no throwable at all above DEBUG (Jackson may quote the value in its message)
+            logged.aboveDebug().forEach {
+                it.rendered() shouldNotContain marker
+                it.throwableProxy shouldBe null
+            }
         }
 
         "aborts when the search tool reports a failure" {
@@ -604,16 +621,16 @@ class LoopWorkflowRunnerUnitSpec :
                     f.run(searchTool(listOf("alice", "ghost", "carol", "dave")))
                 }
 
-            logged.isNotEmpty() shouldBe true
-            logged.forEach {
-                val text = it.everything()
+            logged.aboveDebug().isNotEmpty() shouldBe true
+            logged.aboveDebug().forEach {
+                val text = it.rendered()
                 listOf("task-alice", "task-ghost", "task-carol", "task-dave", "alice", "ghost", "carol", "dave", "OUTPUT-MARKER")
                     .forEach { secret -> text shouldNotContain secret }
             }
             // the position and our own ids make the lines traceable
-            logged.any { it.formattedMessage.contains("item #2/4") } shouldBe true
-            logged.any { it.formattedMessage.contains("loopCase=$caseId") } shouldBe true
-            logged.any { it.formattedMessage.contains("Started case ${f.startedIds.single()} for item #1/4") } shouldBe true
+            logged.aboveDebug().any { it.formattedMessage.contains("item #2/4") } shouldBe true
+            logged.aboveDebug().any { it.formattedMessage.contains("loopCase=$caseId") } shouldBe true
+            logged.aboveDebug().any { it.formattedMessage.contains("Started case ${f.startedIds.single()} for item #1/4") } shouldBe true
         }
 
         "a FreeCaseStarter that throws logs the class of the exception, never its message" {
@@ -623,8 +640,9 @@ class LoopWorkflowRunnerUnitSpec :
 
             val logged = capturingLogs { f.run(searchTool(listOf("alice"))) }
 
-            logged.forEach { it.everything() shouldNotContain "Jane Doe" }
-            logged.any { it.formattedMessage.contains("IllegalStateException") } shouldBe true
+            // not vacuous: the ERROR line with the exception class exists, then the marker is only at DEBUG
+            logged.aboveDebug().any { it.level == Level.ERROR && it.formattedMessage.contains("IllegalStateException") } shouldBe true
+            logged.assertMarkerOnlyAtDebug("Jane Doe")
         }
 
         // -------------------------------------------------------------------------

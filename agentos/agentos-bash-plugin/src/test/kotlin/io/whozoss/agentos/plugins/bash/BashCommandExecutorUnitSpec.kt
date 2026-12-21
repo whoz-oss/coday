@@ -154,40 +154,49 @@ class BashCommandExecutorUnitSpec : StringSpec({
         result.shouldBeInstanceOf<BashExecutionResult.Completed>().stdout shouldBe "after\n"
     }
 
+    /** The events [BashCommandExecutor] logs while [block] runs, with DEBUG enabled so that a DEBUG-only line is seen. */
+    fun captureLogs(block: () -> Unit): List<ILoggingEvent> {
+        val logger = LoggerFactory.getLogger(BashCommandExecutor::class.java) as Logger
+        val previousLevel = logger.level
+        logger.level = Level.DEBUG
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+            logger.level = previousLevel
+        }
+        return appender.list.toList()
+    }
+
+    /** The message of the event and the messages of its throwable and of every cause, as a stack trace prints them. */
+    fun ILoggingEvent.rendered(): String =
+        formattedMessage + " | " + generateSequence(throwableProxy) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+
     "a command that cannot be started is logged by its length, never by its text, above DEBUG" {
         val marker = "ghp_COMMAND-TOKEN-MARKER-1234567890"
         val command = "curl -H 'Authorization: Bearer $marker' https://api.example.com"
-        val logger = LoggerFactory.getLogger(BashCommandExecutor::class.java) as Logger
-        val appender = ListAppender<ILoggingEvent>().also { it.start() }
-        logger.addAppender(appender)
-        try {
-            // a working directory that does not exist makes ProcessBuilder.start() throw
-            val missing = File(dir, "does-not-exist")
-            BashCommandExecutor.execute(command, missing, timeoutSeconds = 5L).shouldBeInstanceOf<BashExecutionResult.Error>()
-        } finally {
-            logger.detachAppender(appender)
-            appender.stop()
-        }
+        val logged =
+            captureLogs {
+                // a working directory that does not exist makes ProcessBuilder.start() throw
+                val missing = File(dir, "does-not-exist")
+                BashCommandExecutor.execute(command, missing, timeoutSeconds = 5L).shouldBeInstanceOf<BashExecutionResult.Error>()
+            }
 
-        val aboveDebug = appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }
+        val aboveDebug = logged.filter { it.level.isGreaterOrEqual(Level.INFO) }
+        // the test would pass vacuously on an empty list: the error is there, with the length
         aboveDebug.any { it.level == Level.ERROR && it.formattedMessage.contains("${command.length} chars") } shouldBe true
-        aboveDebug.forEach {
-            it.formattedMessage shouldNotContain marker
-            (it.throwableProxy?.message ?: "") shouldNotContain marker
-        }
+        // message, throwable and cause chain: a stack trace prints them all
+        aboveDebug.forEach { it.rendered() shouldNotContain marker }
     }
 
     "the command text is logged at DEBUG only" {
-        val logger = LoggerFactory.getLogger(BashCommandExecutor::class.java) as Logger
-        val appender = ListAppender<ILoggingEvent>().also { it.start() }
-        logger.addAppender(appender)
-        try {
-            completed("echo DEBUG-ONLY-MARKER")
-        } finally {
-            logger.detachAppender(appender)
-            appender.stop()
-        }
+        val logged = captureLogs { completed("echo DEBUG-ONLY-MARKER") }
 
-        appender.list.filter { it.formattedMessage.contains("DEBUG-ONLY-MARKER") }.forEach { it.level shouldBe Level.DEBUG }
+        // the DEBUG line exists (the level was enabled explicitly) and nothing above DEBUG carries the marker
+        logged.any { it.level == Level.DEBUG && it.formattedMessage.contains("DEBUG-ONLY-MARKER") } shouldBe true
+        logged.filter { it.level.isGreaterOrEqual(Level.INFO) }.forEach { it.rendered() shouldNotContain "DEBUG-ONLY-MARKER" }
     }
 })
