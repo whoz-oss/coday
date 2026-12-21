@@ -78,6 +78,7 @@ class GitWorkspaceLocationValidationSpec :
                 namespaceService = mockk(relaxed = true),
                 scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
                 scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
+                connectionPolicies = io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
             )
 
         fun namespace(configPath: String?) =
@@ -233,6 +234,7 @@ class GitWorkspaceLocationValidationSpec :
                     namespaceService = mockk(relaxed = true),
                     scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
                     scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
+                    connectionPolicies = io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
                 )
             val controller =
                 NamespaceGitController(

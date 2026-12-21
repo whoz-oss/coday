@@ -77,6 +77,7 @@ class GitRepositoryAllocationRaceSpec : StringSpec({
                 namespaceService = mockk(relaxed = true),
                 scopePolicy = IntegrationConfigScopePolicy(IntegrationsProperties()),
                 scopedAccessPolicy = ScopedAccessPolicy(mockk(relaxed = true)),
+                connectionPolicies = io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
             )
             val associations = GitRepositoryAssociationService(service, factory)
             val allocation = GitCaseWorkspaceProvisioning(associations, bindings, mockk { every { isAvailable() } returns true }, workerOn(), namespaces)

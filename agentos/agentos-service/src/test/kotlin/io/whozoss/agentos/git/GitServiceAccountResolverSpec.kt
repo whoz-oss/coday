@@ -202,6 +202,8 @@ class GitServiceAccountResolverSpec : StringSpec({
             context.beanFactory.registerSingleton("permissionService", mockk<PermissionService>(relaxed = true))
             context.beanFactory.registerSingleton("namespaceService", mockk<NamespaceService>(relaxed = true))
             context.beanFactory.registerSingleton("integrationConfigScopePolicy", IntegrationConfigScopePolicy(IntegrationsProperties()))
+            // The connection guardrails are required by the config service: a registry without any policy here.
+            context.beanFactory.registerSingleton("connectionPolicyRegistry", io.whozoss.agentos.auth.ConnectionPolicyFixtures.none())
             context.register(
                 GitServiceAccountResolver::class.java,
                 GitRepositoryAssociationService::class.java,

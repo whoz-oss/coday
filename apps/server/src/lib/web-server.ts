@@ -4,6 +4,7 @@
  *   - the in-process `--managed` mode (desktop apps, no TTY, no Nx).
  *
  * Order matters and is kept from the original server.ts:
+ *   0. Content Security Policy header, on every response
  *   1. /api/setup/*   answers before AgentOS exists (wizard API)
  *   2. /api/agentos and /api/factory proxies, BEFORE express.json() so the body is not consumed
  *   3. express.json(), dev proxies or static client, SPA catch-all, error handler
@@ -18,6 +19,7 @@ import { createProxyMiddleware } from 'http-proxy-middleware'
 import { createAgentOsProxy } from './agentos-proxy'
 import { CF_ACCESS_JWT_HEADER, createCfAccessVerifier, parseCfAccessConfig } from './cloudflare-access'
 import { CodayOptions } from './coday-options-utils'
+import { contentSecurityPolicy } from './content-security-policy'
 import { createFactoryProxy } from './factory-proxy'
 import { debugLog } from './log'
 import { applyProxyIdentity, decideProxyIdentity } from './proxy-identity'
@@ -134,6 +136,9 @@ export function createWebApp({ codayOptions, setupEnabled }: WebAppOptions): exp
     }
     return username
   }
+
+  // 0. Content Security Policy on every response (index.html and proxied answers included): see content-security-policy.ts.
+  app.use(contentSecurityPolicy())
 
   // 1. Wizard API (own JSON parser inside).
   app.use(

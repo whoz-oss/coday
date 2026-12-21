@@ -1,6 +1,9 @@
 package io.whozoss.agentos.tool
 
+import io.whozoss.agentos.auth.ConnectionPolicyRegistry
+import io.whozoss.agentos.authSetting.AuthSettingService
 import io.whozoss.agentos.integrationConfig.IntegrationConfig
+import io.whozoss.agentos.integrationConfig.IntegrationTypeConstraints
 import io.whozoss.agentos.sdk.auth.CredentialProvider
 import io.whozoss.agentos.sdk.tool.StandardTool
 import io.whozoss.agentos.sdk.tool.ToolContext
@@ -8,9 +11,16 @@ import io.whozoss.agentos.sdk.tool.ToolPlugin
 import mu.KLogging
 import org.springframework.stereotype.Service
 
+/**
+ * Resolves the tools of a run. An integration bound to an Auth Setting always goes through its
+ * [GovernedConnection]: the connection policies and the Auth Settings are required, so no wiring can resolve tools
+ * without the guardrails.
+ */
 @Service
 class ToolResolverService(
     private val toolRegistryService: ToolRegistryService,
+    private val connectionPolicies: ConnectionPolicyRegistry,
+    private val authSettingService: AuthSettingService,
 ) {
     /**
      * Resolves the tool set for an agent run from the already-merged [allIntegrationConfigs]
@@ -45,7 +55,8 @@ class ToolResolverService(
      * @param context Runtime context forwarded to each [ToolPlugin.provideTools] call.
      * @param credentialProviderFactory Builds the [CredentialProvider] for a config's
      *   `authSettingName`; a `null` result leaves the context without a provider.
-     * @return The resolved tools and the names of the integrations whose plugin threw (see [ToolResolution]).
+     * @return The resolved tools and the names of the integrations whose plugin threw or is not loaded
+     *   (see [ToolResolution]).
      *   A failing integration never fails the run: its tools are missing and its name is reported, its full
      *   error is logged here.
      */
@@ -74,8 +85,20 @@ class ToolResolverService(
                 .mapNotNull { config ->
                     toolRegistryService
                         .findPlugin(config.integrationType)
-                        .also { if (it == null) logger.warn { "[ToolResolver] No plugin found for type ${config.integrationType}" } }
-                        ?.let { plugin ->
+                        .also {
+                            if (it == null) {
+                                logger.warn {
+                                    "[ToolResolver] No plugin found for type ${config.integrationType} " +
+                                        "(integration '${config.name}')"
+                                }
+                                // A requested integration whose plugin is not loaded is a load failure, not an
+                                // integration without tools: report it like a throwing plugin so it is not silent.
+                                // GIT_REPOSITORY is a namespace capability that no ToolPlugin ever answers.
+                                if (config.integrationType != IntegrationTypeConstraints.GIT_REPOSITORY_TYPE) {
+                                    failedIntegrations.add(config.name)
+                                }
+                            }
+                        }?.let { plugin ->
                             extractTools(
                                 allowedNames = agentIntegrations?.get(config.name),
                                 config = config,
@@ -130,18 +153,21 @@ class ToolResolverService(
         credentialProviderFactory: (String) -> CredentialProvider?,
         onFailure: () -> Unit,
     ): List<StandardTool<*>>? {
-        val enrichedContext =
-            config.authSettingName?.let { name ->
-                credentialProviderFactory(name)?.let { provider ->
-                    context.copy(credentialProvider = provider, authSettingName = name)
-                }
-            } ?: context
+        // The plugin never sees the caller's credential material: only what the governed connection hands it.
+        var boundContext = context.copy(credentialProvider = null, authSettingName = null, connectionCapability = null)
+        var connection: GovernedConnection? = null
         val tools =
             try {
+                config.authSettingName?.let { name ->
+                    // Refused here, before the factory and the plugin, when the policy does not allow this integration.
+                    val opened = GovernedConnection.open(connectionPolicies, authSettingService, context, name, config.integrationType)
+                    connection = opened
+                    boundContext = opened.bind(context, credentialProviderFactory(name))
+                }
                 plugin.provideTools(
                     config = config.parameters,
                     configName = config.name,
-                    context = enrichedContext,
+                    context = boundContext,
                 )
             } catch (e: Exception) {
                 logger.error(e) {
@@ -157,7 +183,9 @@ class ToolResolverService(
                     tools.joinToString(", ") { it.name }
                 }"
         }
+        val bound = connection
         return tools
+            .map { tool -> bound?.let { GuardedConnectionTool(tool, boundContext, config.name, config.integrationType, it::auditDetails) } ?: tool }
             .filter { tool ->
                 isToolAllowed(
                     toolName = tool.name,

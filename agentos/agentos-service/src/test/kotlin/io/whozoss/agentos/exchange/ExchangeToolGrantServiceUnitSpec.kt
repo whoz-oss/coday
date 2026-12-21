@@ -57,7 +57,8 @@ class ExchangeToolGrantServiceUnitSpec : StringSpec() {
             storageProperties = ExchangeStorageConfigProperties(),
             reservedEntries = listOf(GitMetadataEntries()),
             toolRegistryService = toolRegistryService,
-            toolResolverService = ToolResolverService(toolRegistryService),
+            toolResolverService = ToolResolverService(toolRegistryService, io.whozoss.agentos.auth.ConnectionPolicyFixtures.none(),
+                io.whozoss.agentos.auth.ConnectionPolicyFixtures.noAuthSettings()),
             objectMapper = ObjectMapper(),
         )
 

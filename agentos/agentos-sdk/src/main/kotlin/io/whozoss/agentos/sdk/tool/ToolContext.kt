@@ -45,6 +45,8 @@ data class ToolContext(
     val credentialProvider: CredentialProvider? = null,
     val toolRequestId: String? = null,
     val authSettingName: String? = null,
+    /** Host-owned binding, captured by transports at tool creation, not caller-supplied JSON. */
+    val connectionCapability: io.whozoss.agentos.sdk.auth.ConnectionCapability? = null,
     val runCaseId: UUID? = null,
 ) {
     /**

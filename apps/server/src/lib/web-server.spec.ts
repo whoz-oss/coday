@@ -19,6 +19,7 @@ describe('createWebApp without AgentOS', () => {
     agentosUrl: process.env['AGENTOS_URL'],
     factoryUrl: process.env['FACTORY_URL'],
     noFactory: process.env['CODAY_NO_FACTORY'],
+    cspEnforce: process.env['CODAY_CSP_ENFORCE'],
   }
   let dir: string
   let server: http.Server
@@ -39,6 +40,7 @@ describe('createWebApp without AgentOS', () => {
     delete process.env['AGENTOS_URL']
     delete process.env['FACTORY_URL']
     delete process.env['CODAY_NO_FACTORY']
+    delete process.env['CODAY_CSP_ENFORCE']
     // Provisioned, but nothing listens on the AgentOS / Factory ports (1 is refused at once).
     updateState(
       dir,
@@ -59,6 +61,7 @@ describe('createWebApp without AgentOS', () => {
       ['AGENTOS_URL', saved.agentosUrl],
       ['FACTORY_URL', saved.factoryUrl],
       ['CODAY_NO_FACTORY', saved.noFactory],
+      ['CODAY_CSP_ENFORCE', saved.cspEnforce],
     ] as const) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
@@ -68,16 +71,35 @@ describe('createWebApp without AgentOS', () => {
   })
 
   const get = (urlPath: string) =>
-    new Promise<{ status: number; type: string; body: string }>((resolve, reject) => {
-      http
-        .get({ host: '127.0.0.1', port, path: urlPath }, (res) => {
-          let body = ''
-          res.setEncoding('utf8')
-          res.on('data', (chunk: string) => (body += chunk))
-          res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type']), body }))
-        })
-        .on('error', reject)
-    })
+    new Promise<{ status: number; type: string; body: string; headers: http.IncomingHttpHeaders }>(
+      (resolve, reject) => {
+        http
+          .get({ host: '127.0.0.1', port, path: urlPath }, (res) => {
+            let body = ''
+            res.setEncoding('utf8')
+            res.on('data', (chunk: string) => (body += chunk))
+            res.on('end', () =>
+              resolve({
+                status: res.statusCode ?? 0,
+                type: String(res.headers['content-type']),
+                body,
+                headers: res.headers,
+              })
+            )
+          })
+          .on('error', reject)
+      }
+    )
+
+  it.each(['/', '/welcome', '/api/setup/status', '/api/agentos/api/namespaces'])(
+    'puts the Content Security Policy (Report-Only by default) on %s',
+    async (urlPath) => {
+      const res = await get(urlPath)
+      expect(res.headers['content-security-policy-report-only']).toContain("img-src 'self' data: blob:")
+      expect(res.headers['content-security-policy-report-only']).toContain("connect-src 'self'")
+      expect(res.headers['content-security-policy']).toBeUndefined()
+    }
+  )
 
   it.each(['/', '/welcome', '/home'])('serves the client index.html on %s', async (urlPath) => {
     const res = await get(urlPath)
