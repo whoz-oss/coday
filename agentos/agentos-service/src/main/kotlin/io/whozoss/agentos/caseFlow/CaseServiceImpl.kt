@@ -592,7 +592,7 @@ class CaseServiceImpl(
             refusal != null -> ChatBridgeSendResult.Refused(refusal.message.orEmpty())
             else -> {
                 val runtime = getCaseRuntime(caseId)
-                val claimed = synchronized(runtime) { runtime.claimPending() }
+                val claimed = runtime.claimPending()
                 when {
                     claimed == null -> ChatBridgeSendResult.Busy
                     else -> sendClaimed(runtime, claimed, actor, content, eventId, sessionContext)
@@ -634,7 +634,7 @@ class CaseServiceImpl(
 
     /** Gives back an admission that did not lead to a turn: PENDING back to IDLE, persisted outside the monitor. */
     private fun releaseClaim(runtime: CaseRuntime) {
-        synchronized(runtime) { runtime.claimCancelPending() }?.let(runtime::publishStatus)
+        runtime.claimCancelPending()?.let(runtime::publishStatus)
     }
 
     // ======================================================

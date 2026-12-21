@@ -93,7 +93,7 @@ interface CaseNodeNeo4jRepository : Neo4jRepository<CaseNode, String> {
         namespaceId: String,
     ): List<CaseNode>
 
-    /** See [CaseRepository.findLatestByExternalThreadId]. Served by the index `case_external_thread_creator`. */
+    /** See [CaseRepository.findLatestByExternalThreadId]. Served by the index `case_creator_external_thread`. */
     @Transactional(readOnly = true)
     @Query(
         $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace {id: $namespaceId})
@@ -125,7 +125,7 @@ interface CaseNodeNeo4jRepository : Neo4jRepository<CaseNode, String> {
         externalReplyThreadId: String,
     ): CaseNode?
 
-    /** See [CaseRepository.findReplyCandidates]. */
+    /** See [CaseRepository.findReplyCandidates]. A prefix seek on the index `case_creator_external_thread`: its cost is bounded by the creator's own chat cases. */
     @Transactional(readOnly = true)
     @Query(
         $$"""MATCH (c:Case)-[r:BELONGS_TO]->(ns:Namespace {id: $namespaceId})

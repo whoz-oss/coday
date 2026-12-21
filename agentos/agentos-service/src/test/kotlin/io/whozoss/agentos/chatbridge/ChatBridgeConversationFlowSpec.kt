@@ -96,8 +96,9 @@ class ChatBridgeConversationFlowSpec :
         class Recording : ChatBridgeAnswerClient {
             val posted = CopyOnWriteArrayList<AnswerCallback>()
 
-            override fun post(callback: AnswerCallback) {
+            override fun post(callback: AnswerCallback): Boolean {
                 posted += callback
+                return true
             }
 
             fun markdown(i: Int) = posted[i].answers.single().markdown

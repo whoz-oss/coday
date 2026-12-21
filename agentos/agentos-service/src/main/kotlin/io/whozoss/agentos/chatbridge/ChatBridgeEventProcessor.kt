@@ -653,7 +653,7 @@ class ChatBridgeEventProcessor(
 
     private fun deliverClosing(callback: AnswerCallback): Boolean =
         try {
-            answerClient.postDelivered(callback)
+            answerClient.post(callback)
         } catch (e: Exception) {
             logger.warn { "[ChatBridge] event ${loggableId(callback.eventId)} could not be closed: ${e::class.java.simpleName}" }
             false

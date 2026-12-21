@@ -123,7 +123,7 @@ every existing conversation.
 
 The target is the **latest non-removed case, in the namespace of the tenant, whose key equals the key above, that this user
 created (`createdBy`, set by the bridge at creation) and on which this user still holds a direct `ADMIN` relation**. One indexed
-query (`case_external_thread_creator`), no scan.
+query (`case_creator_external_thread`, on `(createdBy, externalThreadId)`), no scan.
 
 - Another user's case is never used, even if it is shared with the user as ADMIN: the lookup is per creator.
 - A case created on the web, by a continuation, a sub-case or the case starter is never used: it has no key.
@@ -206,20 +206,22 @@ one): nothing in it is channel-specific.
   the confirmation fallback sentence, and the "continue on the web" invitation that follows a question (the prefix goes on the agent's
   wording only; the invitation follows, unprefixed).
 - **Unknown name:** a missing, blank or all-removed name (`[]`, `[ ]`, `<>`) gives **no prefix at all**, never `[]`.
-- **Sanitising.** The name is the agent's real name, set by an admin, and it ends up in a Markdown renderer and in Slack or Teams, so it
-  goes through a whitelist that keeps what a name legitimately contains. The name is first NFC-normalised (a decomposed `Cafe` + accent
-  and a precomposed `Café` give the same result). Then:
-  - **kept:** letters of any script, digits, combining marks that follow a kept letter or digit (so Hindi, Hebrew with niqqud and Thai
-    names survive intact), spaces, and `- _ . ( ) & ' + , ! ? # % =`. `Reporter (beta)` reads `[Reporter (beta)]`, `C++ Helper` reads
-    `[C++ Helper]`, `R&D Bot`, `O'Brien` and `Q&A` are unchanged;
-  - **removed, leaving no gap:** `[ ] < > * ` ~ \ : / | @ ^ { } $ ; "`, every control, format or invisible character (zero-width, bidi
-    overrides, byte-order mark, variation selectors), emoji and any other symbol, the invisible Hangul fillers, and a combining mark
-    with no kept letter before it. `x](https://evil)` reads `[x(httpsevil)]`, `<!channel>` reads `[!channel]`, `@here` reads `[here]`;
-  - **also:** a run of `_` becomes one (`a__b___c` reads `a_b_c`: the bridge renders `__x__` as bold), whitespace runs become one space,
-    the result is trimmed and cut to **64 code points** (never inside a surrogate pair, never leaving a mark without its letter).
-  With this the name **cannot open a Markdown link, a mention or emphasis**, and cannot write a second bracketed prefix. It is not a
-  guarantee against everything: a name made of letters and dots such as `evil.com` is kept as written, and a chat client may auto-link
-  it. Agent names are set by admins, so this is accepted.
+- **Sanitising.** The name is set by an admin and ends up in a Markdown renderer and in Slack or Teams, so it goes through a short
+  whitelist. It is NFC-normalised first (a decomposed `Cafe` + accent and a precomposed `Café` give the same result). Then:
+  - **kept:** letters of any script, digits, spaces, and `- _ . ( ) & ' + , ! ? # % =`; and combining marks, but **only right after a
+    kept letter, digit or mark** (so Hindi, Hebrew with niqqud and Thai names survive). `Reporter (beta)` reads `[Reporter (beta)]`,
+    `C++ Helper`, `R&D Bot`, `O'Brien` and `Q&A` are unchanged;
+  - **removed, leaving no gap:** everything else: `[ ] < > * ` ~ \ : / | @ ^ { } $ ; "`, controls, format characters (zero-width, bidi
+    overrides, byte-order mark), emoji and other symbols; and, explicitly, the four invisible Hangul filler letters (U+115F, U+1160,
+    U+3164, U+FFA0), which are letters and would otherwise be kept. `x](https://evil)` reads `[x(httpsevil)]`, `<!channel>` reads
+    `[!channel]`, `@here` reads `[here]`;
+  - **also:** whitespace runs (Unicode space separators included) become one space, a run of `_` becomes one (`a__b___c` reads
+    `a_b_c`: the bridge renders `__x__` as bold), the result is trimmed and cut to **64 code points** (never inside a surrogate pair).
+  With this the name **cannot open a Markdown link, a mention or emphasis**, and cannot write a second bracketed prefix. Accepted
+  losses, because names are set by admins: a mark at the start of the name, after a space or after punctuation is dropped, so a name
+  made only of marks gives **no prefix**; the cut at 64 code points can separate a mark from its base; invisible marks (variation
+  selectors, combining grapheme joiner) that follow a kept letter are kept; a name made of letters and dots such as `evil.com` is kept
+  as written, and a chat client may auto-link it.
 - **Never twice:** a text that already starts with `[<same name>]` followed by a space, a tab, a line break or the end of the text is
   not prefixed again (compared after sanitising, case-sensitive); applying the function twice gives the same result as once. A text that
   starts with another bracketed token (`[Note] ...`) or with the same name glued to the text (`[Astra]x`) still gets the real prefix. A
@@ -274,7 +276,7 @@ These are exact: a thread reply is mapped **only by ids** (equality), never by a
    1. the case whose own key is `chat-bridge:<CHANNEL>:<threadId>` (a reply under **your** message; counted `exact`);
    2. the case whose bot message key is `chat-bridge:<CHANNEL>:<threadId>` (a reply under **the bot's** answer; counted `reply`);
    3. **lazily**: for at most **5** candidate cases (this user, namespace, created by them, direct ADMIN, key of this channel, reply key not
-      known yet, newest first), the status of their proactive message is asked from the bridge; the candidate whose status is `SENT`
+      known yet, newest first; a prefix seek on `case_creator_external_thread`, so bounded by this user's own chat cases), the status of their proactive message is asked from the bridge; the candidate whose status is `SENT`
       with **exactly** this thread id is the case; its reply key is stored and it is continued (counted `lazy`). **The cap bounds how many
       cases are ASKED; it never selects**: the order of the candidates only decides which five are asked, and the case is the one the
       bridge says has exactly this thread id. A status that is unknown (404), `FAILED` (it was never delivered, so it has no thread), not

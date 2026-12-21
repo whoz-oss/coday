@@ -133,14 +133,10 @@ class ChatBridgeEventProcessorUnitSpec :
 
             var refusals = 0
 
-            override fun post(callback: AnswerCallback) {
+            override fun post(callback: AnswerCallback): Boolean {
                 calls += if (callback.answers.isEmpty()) "close" else "answer"
                 posted += callback
                 failure?.let { throw it }
-            }
-
-            override fun postDelivered(callback: AnswerCallback): Boolean {
-                post(callback)
                 return if (refusals > 0) {
                     refusals--
                     false

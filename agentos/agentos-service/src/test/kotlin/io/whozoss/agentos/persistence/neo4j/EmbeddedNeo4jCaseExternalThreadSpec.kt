@@ -497,12 +497,12 @@ class EmbeddedNeo4jCaseExternalThreadSpec : StringSpec() {
                         .toString()
                 }
 
-            // The planner varies with the statistics: an index seek on (externalThreadId, createdBy), or a walk from the namespace and
+            // The planner varies with the statistics: an index seek on (createdBy, externalThreadId), or a walk from the namespace and
             // the ADMIN edges. Both are fine; a scan of all cases is what must never appear.
             io.kotest.assertions.withClue("plan: " + shortPlan(plan)) {
                 plan.contains("AllNodesScan") shouldBe false
                 plan.contains("NodeByLabelScan") shouldBe false
-                (plan.contains("INDEX c:Case(externalThreadId, createdBy)") || plan.contains("NodeUniqueIndexSeek")) shouldBe true
+                (plan.contains("INDEX c:Case(createdBy, externalThreadId)") || plan.contains("NodeUniqueIndexSeek")) shouldBe true
             }
         }
 
@@ -533,7 +533,7 @@ class EmbeddedNeo4jCaseExternalThreadSpec : StringSpec() {
             }
         }
 
-        "the lookup is planned on the (externalThreadId, createdBy) index, never on a scan" {
+        "the lookup is planned on the (createdBy, externalThreadId) index, never on a scan" {
             io.whozoss.agentos.config
                 .Neo4jSchemaInitializer(neo4jClient())
                 .run(org.springframework.boot.DefaultApplicationArguments())
@@ -554,8 +554,8 @@ class EmbeddedNeo4jCaseExternalThreadSpec : StringSpec() {
             // The plan names an index by its label and properties, not by its name.
             io.kotest.assertions.withClue("plan: " + shortPlan(plan)) {
                 // The planner picks from the statistics of the shared database, so the plan varies from one run to the next: the index
-                // on (externalThreadId, createdBy), or a walk from the namespace (unique index) and the ADMIN edges of the user. Never a scan.
-                (plan.contains("INDEX c:Case(externalThreadId, createdBy)") || plan.contains("NodeUniqueIndexSeek")) shouldBe true
+                // on (createdBy, externalThreadId), or a walk from the namespace (unique index) and the ADMIN edges of the user. Never a scan.
+                (plan.contains("INDEX c:Case(createdBy, externalThreadId)") || plan.contains("NodeUniqueIndexSeek")) shouldBe true
                 plan.contains("NodeByLabelScan") shouldBe false
                 plan.contains("AllNodesScan") shouldBe false
             }

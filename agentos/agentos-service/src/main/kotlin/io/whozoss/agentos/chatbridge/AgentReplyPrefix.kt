@@ -16,41 +16,38 @@ object AgentReplyPrefix {
     /** Letters that draw nothing: a name made of them would read as `[ㅤ]`. */
     private val INVISIBLE_LETTERS = setOf(0x115F, 0x1160, 0x3164, 0xFFA0)
 
-    private val REPEATED_UNDERSCORES = Regex("_{2,}")
+    private val SPACES = Regex(" {2,}")
+
+    private val UNDERSCORES = Regex("_{2,}")
 
     private val SEPARATORS = " \t\n\r"
 
     /** [agentName] made safe to put between brackets, or null when nothing is left. */
     fun sanitise(agentName: String?): String? {
         val kept = StringBuilder()
-        var pendingSpace = false
         var markAllowed = false
         Normalizer.normalize(agentName.orEmpty(), Normalizer.Form.NFC).codePoints().forEach { cp ->
             when {
                 Character.isWhitespace(cp) || Character.isSpaceChar(cp) -> {
-                    pendingSpace = kept.isNotEmpty()
+                    kept.append(' ')
                     markAllowed = false
                 }
 
-                isMark(cp) -> if (markAllowed && !pendingSpace && !isInvisibleMark(cp)) kept.appendCodePoint(cp)
-
-                Character.isLetter(cp) && cp !in INVISIBLE_LETTERS || Character.isDigit(cp) -> {
-                    appendPendingSpace(kept, pendingSpace)
-                    pendingSpace = false
+                cp in INVISIBLE_LETTERS -> Unit
+                isMark(cp) -> if (markAllowed) kept.appendCodePoint(cp)
+                Character.isLetter(cp) || isNumber(cp) -> {
                     kept.appendCodePoint(cp)
                     markAllowed = true
                 }
 
                 cp in SAFE_PUNCTUATION -> {
-                    appendPendingSpace(kept, pendingSpace)
-                    pendingSpace = false
                     kept.appendCodePoint(cp)
                     markAllowed = false
                 }
-                // Anything else is dropped without leaving a gap, and without breaking the mark of the letter before it.
             }
         }
-        return bound(kept.toString().replace(REPEATED_UNDERSCORES, "_")).trim().takeIf { it.isNotEmpty() }
+        val name = kept.toString().replace(SPACES, " ").replace(UNDERSCORES, "_").trim()
+        return cut(name).trimEnd().takeIf { it.isNotEmpty() }
     }
 
     /** `[Name] ` followed by [text], or [text] as it is when the name is unknown, the text blank or already prefixed. */
@@ -74,47 +71,23 @@ object AgentReplyPrefix {
         return text.startsWith(prefix) && (text.length == prefix.length || text[prefix.length] in SEPARATORS)
     }
 
-    private fun appendPendingSpace(
-        kept: StringBuilder,
-        pendingSpace: Boolean,
-    ) {
-        if (pendingSpace) kept.append(' ')
-    }
+    private fun isNumber(cp: Int): Boolean =
+        when (Character.getType(cp).toByte()) {
+            Character.DECIMAL_DIGIT_NUMBER, Character.LETTER_NUMBER, Character.OTHER_NUMBER -> true
+            else -> false
+        }
 
+    /** A mark is kept only right after a kept letter, number or mark: a leading one would combine with the `[` around the name. */
     private fun isMark(cp: Int): Boolean =
-        Character.getType(cp).let {
-            it == Character.NON_SPACING_MARK.toInt() || it == Character.COMBINING_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt()
+        when (Character.getType(cp).toByte()) {
+            Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK -> true
+            else -> false
         }
 
-    /** Marks that draw nothing: variation selectors and the combining grapheme joiner. */
-    private fun isInvisibleMark(cp: Int): Boolean =
-        cp in 0xFE00..0xFE0F || cp in 0xE0100..0xE01EF || cp in 0x180B..0x180D || cp == 0x180F || cp == 0x034F
-
-    /**
-     * At most [MAX_NAME_LENGTH] code points. If the cut would fall between a letter and its marks, the whole cluster goes, so that
-     * no mark is left without its base and none is split from it.
-     */
-    private fun bound(name: String): String {
-        val count = name.codePointCount(0, name.length)
-        return when {
-            count <= MAX_NAME_LENGTH -> name
-            else -> {
-                val end = name.offsetByCodePoints(0, MAX_NAME_LENGTH)
-                when {
-                    !isMark(name.codePointAt(end)) -> name.substring(0, end)
-                    else -> name.substring(0, startOfLastCluster(name, end))
-                }
-            }
+    /** At most [MAX_NAME_LENGTH] code points, never inside a surrogate pair; a mark may be parted from its base. */
+    private fun cut(name: String): String =
+        when {
+            name.codePointCount(0, name.length) <= MAX_NAME_LENGTH -> name
+            else -> name.substring(0, name.offsetByCodePoints(0, MAX_NAME_LENGTH))
         }
-    }
-
-    private fun startOfLastCluster(
-        name: String,
-        end: Int,
-    ): Int {
-        var start = end
-        while (start > 0 && isMark(name.codePointBefore(start))) start -= Character.charCount(name.codePointBefore(start))
-        if (start > 0) start -= Character.charCount(name.codePointBefore(start))
-        return start
-    }
 }

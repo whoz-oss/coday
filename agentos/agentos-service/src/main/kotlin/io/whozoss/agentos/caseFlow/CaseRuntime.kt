@@ -297,10 +297,10 @@ class CaseRuntime(
     /**
      * Claim the [CaseStatus.PENDING] (gated-hold) transition atomically, in memory only.
      *
-     * Must be called under this instance's monitor (the admission lock). Returns the
-     * [CaseStatus] to publish if the claim succeeded, or `null` if the runtime is
-     * already running or already PENDING. The caller is responsible for calling
-     * [publishStatus] **outside** the monitor so no blocking I/O runs under the lock.
+     * Acquires the admission lock (this instance's monitor) itself and does in-memory work only.
+     * Returns the [CaseStatus] to publish if the claim succeeded, or `null` if the runtime is
+     * already running or already PENDING. The caller must call [publishStatus] (blocking I/O)
+     * outside the lock, i.e. after this method returns.
      */
     fun claimPending(): CaseStatus? = synchronized(this) {
         if (!isRunning() && _statusFlow.value != CaseStatus.PENDING) {
@@ -314,10 +314,10 @@ class CaseRuntime(
      * Claim the [CaseStatus.IDLE] transition atomically, in memory only, for a gated turn
      * that was held back and never started (mirror of [claimPending] for the cancel path).
      *
-     * Must be called under this instance's monitor (the admission lock). Returns the
-     * [CaseStatus] to publish if the claim succeeded, or `null` if the runtime is
-     * running or not in [CaseStatus.PENDING] state. The caller is responsible for calling
-     * [publishStatus] **outside** the monitor.
+     * Acquires the admission lock (this instance's monitor) itself and does in-memory work only.
+     * Returns the [CaseStatus] to publish if the claim succeeded, or `null` if the runtime is
+     * running or not in [CaseStatus.PENDING] state. The caller must call [publishStatus]
+     * (blocking I/O) outside the lock, i.e. after this method returns.
      */
     fun claimCancelPending(): CaseStatus? = synchronized(this) {
         if (!isRunning() && _statusFlow.value == CaseStatus.PENDING) {
