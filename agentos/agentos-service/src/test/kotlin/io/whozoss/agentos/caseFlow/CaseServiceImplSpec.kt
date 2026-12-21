@@ -269,7 +269,9 @@ class CaseServiceImplSpec :
       coroutineContext: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
       namespaceRunCostThreshold: Double? = null,
       aiModelService: io.whozoss.agentos.aiModel.AiModelService? = null,
-    promptService: PromptService = promptServiceMock,): CaseServiceImpl {
+    promptService: PromptService = promptServiceMock,
+      caseEventBus: io.whozoss.agentos.caseEvent.CaseEventBus = io.whozoss.agentos.caseEvent.InMemoryCaseEventBus(),
+    ): CaseServiceImpl {
       val namespace =
         Namespace(
           metadata = EntityMetadata(id = namespaceId),
@@ -302,6 +304,7 @@ class CaseServiceImplSpec :
         runCostService = runCostService,
         aiModelService = aiModelService,
         coroutineContext = coroutineContext,
+        caseEventBus = caseEventBus,
       )
     }
 
@@ -4443,6 +4446,62 @@ class CaseServiceImplSpec :
       service.findActiveRuntime(case.id) shouldBe runtime
 
       longLivedJob.cancel()
+    }
+
+    "a bus subscriber registered before the runtime exists receives the first events of the runtime created afterwards" {
+      val bus = io.whozoss.agentos.caseEvent.InMemoryCaseEventBus()
+      val service = buildService(caseEventBus = bus, idleEvictionGraceMs = 5_000L)
+      val caseId = UUID.randomUUID()
+      val scope = CoroutineScope(Dispatchers.IO)
+      val received = java.util.concurrent.CopyOnWriteArrayList<CaseEvent>()
+
+      // Nothing exists yet for this case id: no runtime, no case.
+      service.findActiveRuntime(caseId) shouldBe null
+      val reader = scope.launch { bus.subscribe(caseId).collect { received.add(it) } }
+      bus.subscriberCount(caseId).first { it >= 1 }
+
+      val case = service.create(Case(metadata = EntityMetadata(id = caseId), namespaceId = namespaceId))
+      case.id shouldBe caseId
+      service.addMessage(
+        caseId = caseId,
+        actor = userActor,
+        content = listOf(MessageContent.Text("hello")),
+      )
+
+      withTimeout(8_000) {
+        while (received.none { it is MessageEvent } || received.none { it is CaseStatusEvent && it.status == CaseStatus.IDLE }) {
+          delay(10)
+        }
+      }
+      reader.cancel()
+      received.filterIsInstance<MessageEvent>() shouldHaveAtLeastSize 1
+    }
+
+    "a bus subscriber without any runtime reader keeps an idle runtime from being evicted" {
+      val bus = io.whozoss.agentos.caseEvent.InMemoryCaseEventBus()
+      val service = buildService(caseEventBus = bus, idleEvictionGraceMs = 50L)
+      val case = service.create(Case(namespaceId = namespaceId))
+      val runtime = service.getCaseRuntime(case.id)
+      val scope = CoroutineScope(Dispatchers.IO)
+
+      val reader = scope.launch { bus.subscribe(case.id).collect { /* keep alive */ } }
+      val awaiter = scope.expectCaseStatus(runtime, CaseStatus.IDLE)
+      awaitSubscribers(runtime, 2)
+      service.addMessage(
+        caseId = case.id,
+        actor = userActor,
+        content = listOf(MessageContent.Text("hello")),
+      )
+      awaiter.join()
+
+      delay(300)
+      service.findActiveRuntime(case.id) shouldBe runtime
+
+      // Once the bus subscriber leaves, the grace period elapses and the runtime is evicted.
+      reader.cancel()
+      reader.join()
+      withTimeout(5_000) { while (service.findActiveRuntime(case.id) != null) delay(20) }
+      bus.subscriberCount(case.id).value shouldBe 0
     }
 
     "@mention followed by a URL with non-breaking space selects the agent and ignores the URL" {

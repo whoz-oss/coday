@@ -8,9 +8,12 @@ import io.whozoss.agentos.agent.DefaultAgentResolver
 import io.whozoss.agentos.agentConfig.AgentConfigService
 import io.whozoss.agentos.agentConfig.shadowedAgentConfig
 import io.whozoss.agentos.aiModel.AiModelService
+import io.whozoss.agentos.caseEvent.CaseEventBus
 import io.whozoss.agentos.caseEvent.CaseEventService
 import io.whozoss.agentos.caseEvent.CaseHandRaiseRegistry
 import io.whozoss.agentos.caseEvent.CaseMentionService
+import io.whozoss.agentos.caseEvent.DefaultCaseEventEmitter
+import io.whozoss.agentos.caseEvent.InMemoryCaseEventBus
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.caseEvent.eventsToDeleteWith
 import io.whozoss.agentos.caseEvent.lastUserIdOrNull
@@ -153,6 +156,12 @@ class CaseServiceImpl(
      * without it notifies nobody. Last, so that no positional construction of the service breaks.
      */
     private val caseEventNotifier: CaseEventNotifier? = null,
+    /**
+     * Live events of the cases, keyed by case id. Each runtime emits on it and the readers of a case subscribe to it.
+     * Defaults to a private in-memory bus, for a service built by hand; the running service shares the one bean.
+     * Last, so that no positional construction of the service breaks.
+     */
+    private val caseEventBus: CaseEventBus = InMemoryCaseEventBus(),
 ) : CaseService,
     SubCaseManager {
     /**
@@ -502,6 +511,8 @@ class CaseServiceImpl(
                             runtime.statusFlow.value == CaseStatus.IDLE
                         ) {
                             activeRuntimes.remove(caseId)
+                            // The runtime is gone: drop the live state of the case unless a reader still listens.
+                            caseEventBus.release(caseId)
                             // The room of an evicted case holds nothing worth keeping: its hands are suggestions
                             // about a conversation nobody is watching, and its dismissed hands would never be freed.
                             forgetRoom(caseId)
@@ -558,6 +569,7 @@ class CaseServiceImpl(
             },
             inputEvents = inputEvents,
             initialStatus = case.status,
+            emitter = DefaultCaseEventEmitter(case.id, caseEventBus),
             maxIterations = limitsConfig.caseMaxIterations,
         ).also { startEvictionWatcher(case.id, it) }
 
@@ -1392,6 +1404,8 @@ class CaseServiceImpl(
             if (newStatus.isTerminal()) {
                 activeRuntimes.remove(caseId)
                 watcherJobs.remove(caseId)?.cancel()
+                // After the status event above: the readers still connected keep the live state.
+                caseEventBus.release(caseId)
                 logger.info { "Case $caseId reached terminal status $newStatus, evicted" }
             }
         }

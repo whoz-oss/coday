@@ -1,6 +1,7 @@
 package io.whozoss.agentos.caseFlow
 
 import io.whozoss.agentos.caseEvent.DefaultCaseEventEmitter
+import io.whozoss.agentos.caseEvent.InMemoryCaseEventBus
 import io.whozoss.agentos.caseEvent.InMemoryCaseEventList
 import io.whozoss.agentos.caseEvent.effectiveConversation
 import io.whozoss.agentos.logging.LogContext
@@ -100,7 +101,11 @@ class CaseRuntime(
     ) -> Unit,
     inputEvents: List<CaseEvent> = emptyList(),
     initialStatus: CaseStatus = CaseStatus.CREATED,
-    private val emitter: DefaultCaseEventEmitter = DefaultCaseEventEmitter(),
+    /**
+     * Production passes the emitter built from the shared [io.whozoss.agentos.caseEvent.CaseEventBus]
+     * (see [CaseServiceImpl.buildRuntime]). The default is a private bus, for a runtime built by hand.
+     */
+    private val emitter: DefaultCaseEventEmitter = DefaultCaseEventEmitter(id, InMemoryCaseEventBus()),
     /**
      * Maximum number of internal steps per user message before the runtime transitions to
      * [CaseStatus.ERROR]. Configurable via [io.whozoss.agentos.config.LimitsConfigProperties].

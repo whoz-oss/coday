@@ -38,6 +38,8 @@ class DefaultCaseEventEmitterUnitSpec :
         val namespaceId = UUID.randomUUID()
         val caseId = UUID.randomUUID()
 
+        fun newEmitter(bus: CaseEventBus = InMemoryCaseEventBus()) = DefaultCaseEventEmitter(caseId, bus)
+
         fun createMessageEvent(timestamp: Instant = Instant.now()): MessageEvent =
             MessageEvent(
                 metadata = EntityMetadata(),
@@ -54,7 +56,7 @@ class DefaultCaseEventEmitterUnitSpec :
             )
 
         "should emit events to collectors" {
-            val emitter = DefaultCaseEventEmitter()
+            val emitter = newEmitter()
             val event = createMessageEvent()
 
             // Start collecting in a coroutine
@@ -78,7 +80,7 @@ class DefaultCaseEventEmitterUnitSpec :
         }
 
         "should emit multiple events in order" {
-            val emitter = DefaultCaseEventEmitter()
+            val emitter = newEmitter()
             val event1 = createMessageEvent(timestamp = Instant.ofEpochMilli(1000))
             val event2 = createMessageEvent(timestamp = Instant.ofEpochMilli(2000))
             val event3 = createMessageEvent(timestamp = Instant.ofEpochMilli(3000))
@@ -104,7 +106,7 @@ class DefaultCaseEventEmitterUnitSpec :
         }
 
         "should support multiple collectors" {
-            val emitter = DefaultCaseEventEmitter()
+            val emitter = newEmitter()
             val event = createMessageEvent()
 
             val collector1Events = mutableListOf<CaseEvent>()
@@ -134,7 +136,7 @@ class DefaultCaseEventEmitterUnitSpec :
         }
 
         "should not replay events to new collectors" {
-            val emitter = DefaultCaseEventEmitter()
+            val emitter = newEmitter()
             val event1 = createMessageEvent(timestamp = Instant.ofEpochMilli(1000))
             val event2 = createMessageEvent(timestamp = Instant.ofEpochMilli(2000))
 
@@ -161,7 +163,7 @@ class DefaultCaseEventEmitterUnitSpec :
         }
 
         "should emit events even without collectors (hot flow)" {
-            val emitter = DefaultCaseEventEmitter()
+            val emitter = newEmitter()
             val event = createMessageEvent()
 
             // Emit without any collector - should not block or throw
@@ -176,7 +178,7 @@ class DefaultCaseEventEmitterUnitSpec :
         }
 
         "should handle rapid emissions" {
-            val emitter = DefaultCaseEventEmitter()
+            val emitter = newEmitter()
             val eventCount = 50
 
             val collectedEvents = mutableListOf<CaseEvent>()
@@ -199,7 +201,7 @@ class DefaultCaseEventEmitterUnitSpec :
         }
 
         "signals a rejected runtime emission instead of silently dropping it" {
-            val emitter = DefaultCaseEventEmitter()
+            val emitter = newEmitter()
             val slowCollector = launch {
                 emitter.events.collect { delay(Long.MAX_VALUE) }
             }
@@ -214,7 +216,7 @@ class DefaultCaseEventEmitterUnitSpec :
         }
 
         "should handle different event types" {
-            val emitter = DefaultCaseEventEmitter()
+            val emitter = newEmitter()
 
             val messageEvent = createMessageEvent()
             val statusEvent =
@@ -252,7 +254,7 @@ class DefaultCaseEventEmitterUnitSpec :
         }
 
         "should buffer events for slow collectors" {
-            val emitter = DefaultCaseEventEmitter()
+            val emitter = newEmitter()
             val eventCount = 10
 
             val collectedEvents = mutableListOf<CaseEvent>()
@@ -276,5 +278,19 @@ class DefaultCaseEventEmitterUnitSpec :
 
             // All events should be received despite slow collection
             collectedEvents shouldHaveSize eventCount
+        }
+
+        "a bus subscriber receives what the emitter of that case emits" {
+            val bus = InMemoryCaseEventBus()
+            val emitter = newEmitter(bus)
+            val received = mutableListOf<CaseEvent>()
+            val job = launch { bus.subscribe(caseId).take(1).toList(received) }
+            bus.subscriberCount(caseId).first { it >= 1 }
+
+            val event = createMessageEvent()
+            emitter.emit(event)
+            job.join()
+
+            received shouldBe listOf(event)
         }
     })
