@@ -1,5 +1,8 @@
 package io.whozoss.agentos.plugins.mcp
 
+import java.net.URI
+import java.net.URISyntaxException
+
 /**
  * Configuration for a single MCP server, supporting two mutually exclusive transports:
  *
@@ -56,10 +59,45 @@ data class McpServerConfig(
             else -> throw IllegalStateException("McpServerConfig has neither 'command' nor 'url' set")
         }
 
-    /** Human-readable identifier for logging — command for stdio, url for HTTP. */
+    /**
+     * Human-readable identifier for logs and exception messages: the command for stdio, the URL reduced to
+     * `scheme://host[:port]/path` for HTTP (no userinfo, query or fragment: they carry credentials), see [safeUrlLabel].
+     * Use it everywhere instead of [url]; only the connection itself uses the raw [url].
+     */
     val label: String
-        get() = command ?: url ?: "(unconfigured)"
+        get() = command ?: url?.let(::safeUrlLabel) ?: "(unconfigured)"
+
+    /**
+     * Safe to log: this config holds secrets ([env] values, [args] that may carry credentials, [authToken]), so only
+     * their shape is shown, in the style of [AuthorizationHeader.toString]. Not used by [configHash], which reads the
+     * fields explicitly.
+     */
+    override fun toString(): String =
+        "McpServerConfig(command=$command, args=<${args.size}>, env=${env.keys.sorted()}, cwd=$cwd, " +
+            "url=${url?.let(::safeUrlLabel)}, authToken=${if (authToken != null) "***" else "null"}, " +
+            "timeoutSeconds=$timeoutSeconds, toolCallTimeoutSeconds=$toolCallTimeoutSeconds, " +
+            "idleTimeoutMinutes=$idleTimeoutMinutes)"
 }
+
+/** What [McpServerConfig.label] says of a URL that cannot be parsed: a constant, never a part of the input. */
+internal const val INVALID_URL_LABEL = "(invalid url)"
+
+/**
+ * Reduces [url] to `scheme://host[:port]/path`: userinfo, query and fragment (where credentials and tokens live) are
+ * dropped. An unparseable URL, or one without scheme or host, gives [INVALID_URL_LABEL].
+ */
+internal fun safeUrlLabel(url: String): String =
+    try {
+        val uri = URI(url)
+        val scheme = uri.scheme
+        val host = uri.host
+        when {
+            scheme == null || host == null -> INVALID_URL_LABEL
+            else -> "$scheme://$host${if (uri.port != -1) ":${uri.port}" else ""}${uri.rawPath.orEmpty()}"
+        }
+    } catch (_: URISyntaxException) {
+        INVALID_URL_LABEL
+    }
 
 enum class McpTransport { STDIO, HTTP }
 

@@ -128,13 +128,20 @@ class AgentLoop(
                         shouldContinue = shouldContinue,
                     )
                 } catch (e: InvalidLoopPayloadException) {
-                    logger.error(e) { "[AgentLoop] '$name' invalid payload (caseId=$caseId): ${e.message}" }
-                    LoopRunOutcome.Aborted(e.message ?: "Invalid AgentLoop payload")
+                    // e.message may quote payload values (prompt, search params) through a Jackson error: it goes to the
+                    // user only. The logs get logMessage (metadata), and the full throwable at DEBUG.
+                    logger.error { "[AgentLoop] '$name' invalid payload (caseId=$caseId): ${e.logMessage}" }
+                    logger.debug(e) { "[AgentLoop] '$name' invalid payload (caseId=$caseId)" }
+                    LoopRunOutcome.Aborted(
+                        reason = e.message ?: "Invalid AgentLoop payload",
+                        logReason = e.logMessage,
+                    )
                 }
 
             when (outcome) {
                 is LoopRunOutcome.Aborted -> {
-                    logger.warn { "[AgentLoop] '$name' aborted: ${outcome.reason} (caseId=$caseId)" }
+                    // logReason, never reason: reason may carry tool output (shown to the user in the WarnEvent below).
+                    logger.warn { "[AgentLoop] '$name' aborted: ${outcome.logReason} (caseId=$caseId)" }
                     emit(
                         WarnEvent(
                             namespaceId = namespaceId,
@@ -196,31 +203,48 @@ class AgentLoop(
                 loopConfig != null -> "loopConfig" to loopConfig
                 else ->
                     throw InvalidLoopPayloadException(
-                        "No flowConfiguration in the context of the triggering message and no loopConfig on this agent.",
+                        message = NO_PAYLOAD_MESSAGE,
+                        logMessage = NO_PAYLOAD_MESSAGE,
                     )
             }
         return try {
             val payload = objectMapper.treeToValue(node, AgentLoopPayload::class.java)
-            if (payload.search.tool.isBlank()) throw InvalidLoopPayloadException("The $source has a blank 'search.tool' field.")
-            if (payload.act.agentName.isBlank()) throw InvalidLoopPayloadException("The $source has a blank 'act.agentName' field.")
+            if (payload.search.tool.isBlank()) {
+                val message = "The $source has a blank 'search.tool' field."
+                throw InvalidLoopPayloadException(message, logMessage = message)
+            }
+            if (payload.act.agentName.isBlank()) {
+                val message = "The $source has a blank 'act.agentName' field."
+                throw InvalidLoopPayloadException(message, logMessage = message)
+            }
             logger.info { "[AgentLoop] '$name': payload resolved from $source (tool=${payload.search.tool})" }
             payload
         } catch (e: InvalidLoopPayloadException) {
             throw e
         } catch (e: Exception) {
+            // The Jackson message can quote values of the payload: user only, the log line gets the class name.
             throw InvalidLoopPayloadException(
-                "The $source could not be parsed as a valid AgentLoopPayload: ${e.message}",
-                e,
+                message = "The $source could not be parsed as a valid AgentLoopPayload: ${e.message}",
+                logMessage = "The $source could not be parsed as a valid AgentLoopPayload (${e::class.simpleName})",
+                cause = e,
             )
         }
     }
 
+    /**
+     * An unusable payload. [message] is shown to the user and may quote payload values; [logMessage] is what the
+     * logs say (above DEBUG) and must never carry a payload value or an exception message.
+     */
     private class InvalidLoopPayloadException(
         message: String,
+        val logMessage: String,
         cause: Exception? = null,
     ) : IllegalArgumentException(message, cause)
 
     companion object : KLogging() {
+        private const val NO_PAYLOAD_MESSAGE =
+            "No flowConfiguration in the context of the triggering message and no loopConfig on this agent."
+
         /**
          * Sentinel values satisfying the [Agent.llmProvider] and [Agent.llmModel] contract.
          * AgentLoop never calls an LLM — these values identify the implementation, not a provider.

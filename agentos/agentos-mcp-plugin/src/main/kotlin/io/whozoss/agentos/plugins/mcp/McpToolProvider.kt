@@ -47,7 +47,10 @@ class McpToolProvider : ToolPlugin {
             try {
                 McpConnectionPoolHolder.pool.acquire(serverConfig)
             } catch (e: Exception) {
-                logger.error { "MCP_STDIO integration '$configName': could not connect — ${e.message}" }
+                // The message of a connection failure carries the stderr tail of the server (see StderrTail), which is
+                // the server's own words: class name above DEBUG, full throwable at DEBUG.
+                logger.error { "MCP_STDIO integration '$configName': could not connect (${e::class.simpleName})" }
+                logger.debug(e) { "MCP_STDIO integration '$configName': could not connect" }
                 return emptyList()
             }
 

@@ -1,9 +1,15 @@
 package io.whozoss.agentos.plugins.bash
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Files
 
@@ -146,5 +152,42 @@ class BashCommandExecutorUnitSpec : StringSpec({
     "cat without a file should end at once with empty output" {
         val result = run("cat; echo after", timeoutSeconds = 5L)
         result.shouldBeInstanceOf<BashExecutionResult.Completed>().stdout shouldBe "after\n"
+    }
+
+    "a command that cannot be started is logged by its length, never by its text, above DEBUG" {
+        val marker = "ghp_COMMAND-TOKEN-MARKER-1234567890"
+        val command = "curl -H 'Authorization: Bearer $marker' https://api.example.com"
+        val logger = LoggerFactory.getLogger(BashCommandExecutor::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(appender)
+        try {
+            // a working directory that does not exist makes ProcessBuilder.start() throw
+            val missing = File(dir, "does-not-exist")
+            BashCommandExecutor.execute(command, missing, timeoutSeconds = 5L).shouldBeInstanceOf<BashExecutionResult.Error>()
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+
+        val aboveDebug = appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }
+        aboveDebug.any { it.level == Level.ERROR && it.formattedMessage.contains("${command.length} chars") } shouldBe true
+        aboveDebug.forEach {
+            it.formattedMessage shouldNotContain marker
+            (it.throwableProxy?.message ?: "") shouldNotContain marker
+        }
+    }
+
+    "the command text is logged at DEBUG only" {
+        val logger = LoggerFactory.getLogger(BashCommandExecutor::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(appender)
+        try {
+            completed("echo DEBUG-ONLY-MARKER")
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+
+        appender.list.filter { it.formattedMessage.contains("DEBUG-ONLY-MARKER") }.forEach { it.level shouldBe Level.DEBUG }
     }
 })

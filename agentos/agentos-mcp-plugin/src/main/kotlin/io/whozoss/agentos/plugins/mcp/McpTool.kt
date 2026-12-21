@@ -61,7 +61,9 @@ class McpTool(
                 } else {
                     runCatching { objectMapper.readValue<Map<String, Any?>>(rawArgs) }
                         .getOrElse { e ->
-                            logger.warn { "[MCP] Could not parse args for tool '${mcpTool.name()}': ${e.message}" }
+                            // The Jackson message quotes the arguments the LLM built: class name only.
+                            logger.warn { "[MCP] Could not parse args for tool '${mcpTool.name()}' (${e::class.simpleName})" }
+                            logger.debug(e) { "[MCP] Could not parse args for tool '${mcpTool.name()}'" }
                             emptyMap()
                         }
                 }

@@ -265,7 +265,21 @@ explicitly (`LogContext.mdcContext(...)`, `withLogContext`, `withMdc`).
 7. **Library noise is dropped message by message, never by logger.** `KnownNoiseTurboFilter` lists each repeated
    library message (logger and message start) with its reason; every other line of those loggers still goes
    through. A whole logger may be lowered only if it writes nothing else, and never one that relays a diagnosis
-   (the MCP SDK relays the stderr of MCP servers).
+   (the MCP SDK relays the stderr of MCP servers: `StdioMcpConnection` takes it over, see rule 8). The same filter
+   drops, at every level, the library lines that print content of an external server (`CONTENT_LEAKS`).
+8. **Above DEBUG, never log content produced by the LLM, a tool, an external server or a shell command, nor business
+   identifiers of external systems (e.g. a Whoz `entityId`).** Log metadata instead: tool name, attempt number,
+   length, error type, our own ids (`caseId`, `namespaceId`). The content stays available at TRACE (or DEBUG where it
+   already is) and is visible to the user in the case. In practice:
+   - the message of an exception can carry content (Jackson quotes values, an MCP or HTTP client echoes a URL):
+     above DEBUG log the class name (`e::class.simpleName`), and the full throwable at DEBUG;
+   - a failure that must be explained to the user carries two texts, not one: the user-facing one may hold the
+     content, the log-facing one is metadata only (`LoopRunOutcome.Aborted(reason, logReason)`; the stderr tail of an
+     MCP server goes in the exception shown to the user, never in a log line, see `StderrTail`);
+   - a URL is logged as `scheme://host[:port]/path` (`McpServerConfig.label`), never raw: userinfo, query and
+     fragment carry credentials;
+   - a class that holds a secret or content overrides `toString()` (rule 4), because `"$config"` is the usual leak;
+   - a shell command is LLM-built and may carry a token: its length, not its text (`BashCommandExecutor`).
 
 ## Detailed Documentation
 

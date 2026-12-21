@@ -29,6 +29,12 @@ class StdioMcpConnection(
     private lateinit var client: McpSyncClient
     private lateinit var transport: StdioClientTransport
 
+    /**
+     * What the server wrote on stderr (see [StderrTail]). The SDK would log every line at INFO: our handler logs
+     * them at DEBUG and keeps the tail for the failure message of a handshake.
+     */
+    private val stderrTail = StderrTail()
+
     /** Tools discovered at connect time. Immutable after [connect]. */
     override var tools: List<Tool> = emptyList()
         private set
@@ -47,7 +53,7 @@ class StdioMcpConnection(
         }
         val command = config.command!!
         val connectStart = System.currentTimeMillis()
-        // Fix 4: log arg count at INFO, full args only at TRACE (args may contain credentials)
+        // Args may contain credentials: only their count is logged above TRACE.
         logger.debug { "[MCP] Connecting to server: $command (${config.args.size} args)" }
         logger.trace { "[MCP] Full command: $command ${config.args.joinToString(" ")}" }
 
@@ -68,6 +74,11 @@ class StdioMcpConnection(
             } else {
                 StdioClientTransport(params, McpJsonMapperFactory.mapper)
             }
+        // Must be installed before the transport connects (client.initialize()), or the SDK default logs at INFO.
+        transport.setStdErrorHandler { line ->
+            logger.debug { "[MCP] stderr: $line" }
+            stderrTail.add(line)
+        }
 
         // The MCP SDK provides a single requestTimeout for ALL JSON-RPC calls
         // (initialize, listTools, callTool, ping). We use the max of the two configured
@@ -92,14 +103,24 @@ class StdioMcpConnection(
             logger.debug { "[MCP] Handshake completed in ${handshakeMs}ms (hash ${configHash.take(8)})" }
         } catch (e: Exception) {
             runCatching { client.closeGracefully() }
-            throw McpConnectionException("Failed to initialise MCP session for command '$command': ${e.message}", e)
+            // Built from the label and the arg count, never from e.message: the SDK's "Failed to start process" text
+            // carries the whole command line, args included. The stderr tail is what explains the failure; the cause
+            // stays attached for DEBUG diagnostics.
+            throw McpConnectionException(
+                stderrTail.appendedTo(
+                    "Failed to initialise MCP session for command '${config.label}' " +
+                        "(${config.args.size} args): ${e::class.simpleName}",
+                ),
+                e,
+            )
         }
 
         tools =
             try {
                 client.listTools()?.tools ?: emptyList()
             } catch (e: Exception) {
-                logger.warn { "[MCP] Could not list tools for '${config.command}': ${e.message}" }
+                logger.warn { "[MCP] Could not list tools for '${config.label}': ${e::class.simpleName}" }
+                logger.debug(e) { "[MCP] Could not list tools for '${config.label}'" }
                 emptyList()
             }
         logger.debug { "[MCP] Discovered ${tools.size} tool(s)" }

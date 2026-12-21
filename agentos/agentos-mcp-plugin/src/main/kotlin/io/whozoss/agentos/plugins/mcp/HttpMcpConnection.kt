@@ -58,7 +58,9 @@ class HttpMcpConnection(
             "HttpMcpConnection requires HTTP transport config"
         }
         val url = config.url!!
-        logger.info { "[MCP-HTTP] Connecting to server: $url" }
+        // Logs and exception messages use the label (no userinfo, query or fragment), never the raw url.
+        val label = config.label
+        logger.info { "[MCP-HTTP] Connecting to server: $label" }
 
         val clientTimeout = maxOf(config.timeoutSeconds, config.toolCallTimeoutSeconds)
 
@@ -68,7 +70,7 @@ class HttpMcpConnection(
         // the SDK from producing a wrong URL like "https://host/v1/mcp" → "https://host/mcp".
         // URI.resolve("/mcp") replaces the entire path — it does NOT append.
         val (baseUrl, endpoint) = splitMcpUrl(url)
-        logger.info { "[MCP-HTTP] Resolved baseUrl=$baseUrl, endpoint=$endpoint" }
+        logger.info { "[MCP-HTTP] Resolved host=${java.net.URI.create(url).host}, endpoint=$endpoint" }
 
         val transportBuilder = HttpClientStreamableHttpTransport
             .builder(baseUrl)
@@ -99,7 +101,7 @@ class HttpMcpConnection(
             client.initialize()
         } catch (e: Exception) {
             runCatching { client.closeGracefully() }
-            throw McpConnectionException("Failed to initialise MCP HTTP session for '$url': ${e.message}", e)
+            throw McpConnectionException("Failed to initialise MCP HTTP session for '$label': ${e.message.scrubbed(url, label)}", e)
         }
         logger.info { "[MCP-HTTP] Connected: ${initResult.serverInfo?.name} ${initResult.serverInfo?.version}" }
 
@@ -107,7 +109,7 @@ class HttpMcpConnection(
         // That is a server without tools, not a connection that failed: treating it as one would warn the user
         // on every message for a server answering exactly as it is configured to.
         if (initResult.capabilities?.tools == null) {
-            logger.warn { "[MCP-HTTP] Server '$url' does not advertise the tools capability" }
+            logger.warn { "[MCP-HTTP] Server '$label' does not advertise the tools capability" }
             return
         }
 
@@ -117,7 +119,7 @@ class HttpMcpConnection(
             client.listTools()?.tools ?: emptyList()
         } catch (e: Exception) {
             runCatching { client.closeGracefully() }
-            throw McpConnectionException("Failed to list the tools of MCP HTTP server '$url': ${e.message}", e)
+            throw McpConnectionException("Failed to list the tools of MCP HTTP server '$label': ${e.message.scrubbed(url, label)}", e)
         }
         logger.info { "[MCP-HTTP] Discovered ${tools.size} tool(s)" }
     }
@@ -153,7 +155,7 @@ class HttpMcpConnection(
      * Safe to call multiple times — failures on close are swallowed.
      */
     override fun close() {
-        logger.debug { "[MCP-HTTP] Closing connection to ${config.url}" }
+        logger.debug { "[MCP-HTTP] Closing connection to ${config.label}" }
         runCatching { client.closeGracefully() }
             .onFailure { runCatching { client.close() } }
     }
@@ -166,6 +168,12 @@ class HttpMcpConnection(
     }
 
     companion object : KLogging() {
+        /**
+         * [this] with every occurrence of the raw [url] replaced by its safe [label]: an SDK or JDK exception message
+         * can echo the request URI, query string included. The message is otherwise kept as is.
+         */
+        private fun String?.scrubbed(url: String, label: String): String? = this?.replace(url, label)
+
         /**
          * Splits a full MCP URL into (baseUrl, endpoint) for the MCP Java SDK.
          *

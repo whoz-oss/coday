@@ -1,7 +1,9 @@
 package io.whozoss.agentos.agent
 
-import tools.jackson.databind.JsonNode
-import tools.jackson.module.kotlin.jacksonObjectMapper
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
 import io.kotest.data.forAll
@@ -9,6 +11,7 @@ import io.kotest.data.row
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -32,6 +35,9 @@ import io.whozoss.agentos.workflow.LoopRunContext
 import io.whozoss.agentos.workflow.LoopRunOutcome
 import io.whozoss.agentos.workflow.LoopWorkflowRunnerService
 import kotlinx.coroutines.flow.toList
+import org.slf4j.LoggerFactory
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.util.UUID
 
 /**
@@ -195,14 +201,75 @@ class AgentLoopUnitSpec :
 
         "aborted run emits a WarnEvent carrying the reason" {
             val emitted =
-                agent(runner = runnerReturning(LoopRunOutcome.Aborted("Search tool 'X' is not available")))
-                    .run(listOf(userMessage()))
+                agent(
+                    runner =
+                        runnerReturning(
+                            LoopRunOutcome.Aborted(
+                                reason = "Search tool 'X' is not available",
+                                logReason = "Search tool 'X' is not available",
+                            ),
+                        ),
+                ).run(listOf(userMessage()))
                     .toList()
 
             emitted shouldHaveSize 3
             emitted[0].shouldBeInstanceOf<AgentRunningEvent>()
             emitted.warnMessage() shouldContain "Search tool 'X' is not available"
             emitted[2].shouldBeInstanceOf<AgentFinishedEvent>()
+        }
+
+        "an aborted run shows the reason to the user and logs only the logReason: tool output never reaches the logs" {
+            val marker = "HR-DATA-MARKER-Jane-Doe-salary-91000"
+            val outcome =
+                LoopRunOutcome.Aborted(
+                    reason = "Search tool 'X' returned a failure: $marker",
+                    logReason = "Search tool 'X' returned a failure (BACKEND_ERROR, output ${marker.length} chars)",
+                )
+            val logger = LoggerFactory.getLogger(AgentLoop::class.java) as Logger
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            val emitted =
+                try {
+                    agent(runner = runnerReturning(outcome)).run(listOf(userMessage())).toList()
+                } finally {
+                    logger.detachAppender(appender)
+                    appender.stop()
+                }
+
+            emitted.warnMessage() shouldContain marker
+            val logged = appender.list.filter { it.level.isGreaterOrEqual(Level.INFO) }
+            logged.any { it.formattedMessage.contains("aborted: Search tool 'X' returned a failure (BACKEND_ERROR") } shouldBe true
+            logged.forEach { it.formattedMessage shouldNotContain marker }
+        }
+
+        "an unparseable payload quotes its values to the user but not in the logs above DEBUG" {
+            val marker = "PAYLOAD-VALUE-MARKER-4242"
+            // act must be an object: a string makes Jackson fail, and its error message may quote the value
+            val invalid =
+                objectMapper.readTree(
+                    """{"search": {"tool": "T", "params": {}}, "act": "$marker"}""",
+                )
+            val logger = LoggerFactory.getLogger(AgentLoop::class.java) as Logger
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            val emitted =
+                try {
+                    agent(loopConfig = invalid).run(listOf(userMessage())).toList()
+                } finally {
+                    logger.detachAppender(appender)
+                    appender.stop()
+                }
+
+            emitted.filterIsInstance<WarnEvent>() shouldHaveSize 1
+            // the user-facing text is allowed to quote what Jackson quoted, the logs are not
+            appender.list.any { it.level == Level.ERROR } shouldBe true
+            appender.list
+                .filter { it.level.isGreaterOrEqual(Level.INFO) }
+                .forEach {
+                    it.formattedMessage shouldNotContain marker
+                    // the throwable of an ERROR line would carry the message through its stack trace
+                    (it.throwableProxy?.message ?: "") shouldNotContain marker
+                }
         }
 
         // -------------------------------------------------------------------------
@@ -290,6 +357,7 @@ class AgentLoopUnitSpec :
 
         "flowConfiguration given as nested maps, as after persistence, is parsed" {
             val runner = runnerReturning(completed)
+
             // what a case event reloaded from the store holds: plain maps and lists all the way down
             @Suppress("UNCHECKED_CAST")
             val persisted =

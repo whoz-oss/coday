@@ -1380,12 +1380,15 @@ Output requirements:
 
         val enrichmentTraces = enrichmentResult?.traces
 
+        // retryWithFallback does not expose the attempt number; counted here for the logs.
+        var attemptNumber = 0
         val result =
             retryWithFallback<String, ToolRequestEvent>(
                 maxAttempts = MAX_PARAMETER_ATTEMPTS,
                 fallback = { lastRaw ->
+                    // Metadata only: the raw output is LLM content (see AGENTOS.md, "Log volume").
                     logger.error {
-                        "[$name] generateParameters: all $MAX_PARAMETER_ATTEMPTS attempts produced invalid JSON for '${tool.name}'. Last raw: $lastRaw"
+                        "[$name] generateParameters: all $MAX_PARAMETER_ATTEMPTS attempts produced invalid JSON for '${tool.name}' (last output ${lastRaw.length} chars)"
                     }
                     // Do NOT pass the invalid output to the tool — it would cause a server-side
                     // error (e.g. HTTP 500) instead of a clean failure the agent can reason about.
@@ -1401,7 +1404,9 @@ Output requirements:
                     )
                 },
             ) { previousRaw ->
+                attemptNumber++
                 attemptParameterGeneration(
+                    attemptNumber = attemptNumber,
                     basePrompt = basePrompt,
                     events = accumulatedEventsWithoutCurrentToolCall,
                     toolName = tool.name,
@@ -1430,6 +1435,7 @@ Output requirements:
     }
 
     private fun attemptParameterGeneration(
+        attemptNumber: Int,
         basePrompt: String,
         events: List<CaseEvent>,
         toolName: String,
@@ -1469,7 +1475,10 @@ Output requirements:
                 ),
             )
         } else {
-            logger.warn { "[$name] generateParameters: invalid JSON for '$toolName'. Raw: $raw" }
+            logger.warn {
+                "[$name] generateParameters: invalid JSON for '$toolName' " +
+                    "(attempt $attemptNumber/$MAX_PARAMETER_ATTEMPTS, output ${raw.length} chars)"
+            }
             AttemptFailure(raw)
         }
     }

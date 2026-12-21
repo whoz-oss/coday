@@ -57,7 +57,7 @@ class McpHttpToolProvider : ToolPlugin {
 
         val authorization = resolveAuthorization(context, serverConfig)
         logger.info {
-            "MCP_HTTP integration '$configName': url=${serverConfig.url}, authorization=${authorization ?: "absent"}"
+            "MCP_HTTP integration '$configName': server=${serverConfig.label}, authorization=${authorization ?: "absent"}"
         }
 
         val connection = HttpMcpConnection(serverConfig)
