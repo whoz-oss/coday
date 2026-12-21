@@ -1,7 +1,7 @@
 import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector, signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
-import { NamespaceListItem } from '@whoz-oss/agentos-api-client'
+import { NamespaceListItem, NamespaceListItemRoleEnum } from '@whoz-oss/agentos-api-client'
 import { NotificationInboxStateService } from '../../../services/notification-inbox-state.service'
 import { ShellSidebarComponent } from './shell-sidebar.component'
 
@@ -170,6 +170,19 @@ describe('ShellSidebarComponent', () => {
       expect(query(ref, '.shell-sidebar__ns-gear')).toBeNull()
       expect(query(ref, '.shell-sidebar__ns-gear-slot')).toBeNull()
     })
+
+    it.each(Object.values(NamespaceListItemRoleEnum))(
+      'renders neither the gear nor its slot in project-only mode (role %s)',
+      (role) => {
+        const ref = makeComponentRef()
+        ref.setInput('selectedNamespace', { id: 'ns-1', name: 'whoz-sprint', role } as NamespaceListItem)
+        ref.setInput('projectOnly', true)
+        ref.changeDetectorRef.detectChanges()
+
+        expect(query(ref, '.shell-sidebar__ns-gear')).toBeNull()
+        expect(query(ref, '.shell-sidebar__ns-gear-slot')).toBeNull()
+      }
+    )
 
     it('shows the logo in menu mode, and none in "All at once"', () => {
       const ref = makeComponentRef()
@@ -407,6 +420,25 @@ describe('ShellSidebarComponent', () => {
 
       expect(host(ref).querySelector('.namespace-menu__item--config')).not.toBeNull()
       expect(host(ref).querySelector('.shell-sidebar__ns-gear')).toBeNull()
+    })
+  })
+
+  describe('Namespace menu, compact rail, project-only', () => {
+    it('keeps the Configure row out of the dropdown', () => {
+      const namespaces = [{ id: 'ns-1', name: 'whoz-sprint', favorite: true }] as NamespaceListItem[]
+      const ref = makeComponentRef()
+      ref.setInput('namespaces', namespaces)
+      ref.setInput('selectedNamespace', namespaces[0])
+      ref.setInput('showNsPicker', true)
+      ref.setInput('projectOnly', true)
+      ref.instance['toggleCompact']()
+      ref.changeDetectorRef.detectChanges()
+
+      host(ref).querySelector<HTMLButtonElement>('.shell-sidebar__compact-ns-btn')!.click()
+      ref.changeDetectorRef.detectChanges()
+
+      expect(host(ref).querySelector('agentos-namespace-menu')).not.toBeNull()
+      expect(host(ref).querySelector('.namespace-menu__item--config')).toBeNull()
     })
   })
 

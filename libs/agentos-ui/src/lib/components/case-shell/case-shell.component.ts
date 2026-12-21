@@ -1210,6 +1210,7 @@ export class CaseShellComponent {
   }
 
   protected onConfigureNamespace(): void {
+    if (this.projectOnly()) return
     const nsId = this.selectedNamespace()?.id ?? this.namespaceId()
     this.nsMenuOpen.set(false)
     // It navigates away: the drawer, which may be where the picker was used, closes with it.

@@ -39,6 +39,7 @@ function makeComponentRef(
     nsMenuOpen?: boolean
     allNamespaces?: boolean
     navUnread?: boolean
+    projectOnly?: boolean
   } = {}
 ): ComponentRef<ShellTopbarMobileComponent> {
   provideInboxStub()
@@ -54,6 +55,7 @@ function makeComponentRef(
   ref.setInput('nsMenuOpen', options.nsMenuOpen ?? false)
   if (options.allNamespaces !== undefined) ref.setInput('allNamespaces', options.allNamespaces)
   if (options.navUnread !== undefined) ref.setInput('navUnread', options.navUnread)
+  if (options.projectOnly !== undefined) ref.setInput('projectOnly', options.projectOnly)
   ref.changeDetectorRef.detectChanges()
 
   return ref
@@ -94,6 +96,14 @@ describe('ShellTopbarMobileComponent', () => {
     it('is not rendered, nor its slot, without a selected namespace', () => {
       const ref = makeComponentRef({ selected: false })
 
+      expect(query(ref, '.shell-topbar-mobile__ns-gear')).toBeNull()
+      expect(query(ref, '.shell-topbar-mobile__ns-gear-slot')).toBeNull()
+    })
+
+    it('renders neither the gear nor its slot in project-only mode', () => {
+      const ref = makeComponentRef({ projectOnly: true })
+
+      expect(query(ref, '.shell-topbar-mobile__ns-btn')).not.toBeNull()
       expect(query(ref, '.shell-topbar-mobile__ns-gear')).toBeNull()
       expect(query(ref, '.shell-topbar-mobile__ns-gear-slot')).toBeNull()
     })

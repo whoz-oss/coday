@@ -39,6 +39,8 @@ export class ShellTopbarMobileComponent {
   readonly newCaseDisabled = input(false)
   /** Whether the New case button is offered: not to a caller who reads projects but not the namespace (a guest). */
   readonly canCreateCase = input(true)
+  /** The caller reads projects but not the namespace (a guest): the namespace has no settings to offer them. */
+  readonly projectOnly = input(false)
 
   // ── Outputs ──────────────────────────────────────────────
   /** Ouvre/ferme le drawer mobile (liste des cases) */

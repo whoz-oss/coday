@@ -113,7 +113,7 @@ A case is never summarized twice at once. When the summary is stored, the namesp
 
 ## Permission model: roles and actions
 
-A user holds at most **one** of three relations on an entity: `ADMIN`, `MAINTAINER` or `MEMBER` (`PermissionRelation`; swapped on a role change, never stacked, so the `[:WATCHES]` edge of favorites and read marks survives). A super-admin (`User.isAdmin`) bypasses every check. `MAINTAINER` exists on **namespaces only**: cases and user groups keep ADMIN/MEMBER, and granting it anywhere else is refused with 422 before any write.
+A user holds at most **one** of three relations on an entity: `ADMIN`, `MAINTAINER` or `MEMBER` (`PermissionRelation`; swapped on a role change, never stacked, so the `[:WATCHES]` edge of favorites and read marks survives). A super-admin (`User.isAdmin`) bypasses every check. `MAINTAINER` exists on **namespaces only**: cases, projects and user groups keep ADMIN/MEMBER, and granting it anywhere else is refused with 422 before any write.
 
 Roles form a ladder, Member < Maintainer < Admin < Super Admin, each inheriting the one below. Each `Action` maps to the weakest relation allowed (`Action.minimumRelation`, the single mapping used by `PermissionServiceImpl`):
 
@@ -146,7 +146,7 @@ Accepted limitations: a Maintainer cannot test an agent in a namespace they do n
 
 **External sync** (`POST /api/namespaces/update-roles-by-external-id`, super-admin): omitted revokes; `ADMIN` promotes from any lower role; `MAINTAINER` sets exactly Maintainer; `MEMBER` demotes an admin but **leaves a Maintainer as is**. Sync can therefore never demote a Maintainer to Member. It writes through the swapping `grantPermission`.
 
-**Cypher.** Every query ending on a Namespace edge traverses `[:ADMIN|MAINTAINER|MEMBER]` for READ, `[:ADMIN|MAINTAINER]` for MAINTAIN and `[:ADMIN]` for WRITE/DELETE; case and user-group queries stay `ADMIN|MEMBER`. Alternation is always written in the pattern, never `type(r) IN [...]` (see the header of `PermissionNodeNeo4jRepository`).
+**Cypher.** Every query ending on a Namespace edge traverses `[:ADMIN|MAINTAINER|MEMBER]` for READ, `[:ADMIN|MAINTAINER]` for MAINTAIN and `[:ADMIN]` for WRITE/DELETE; case, project and user-group queries stay `ADMIN|MEMBER`. Alternation is always written in the pattern, never `type(r) IN [...]` (see the header of `PermissionNodeNeo4jRepository`).
 
 **Personal overlays.** A personal `user x namespace` row (an entity with a `userId`, linked `BELONGS_TO` the namespace: Prompt, ScheduledPrompt, AiProvider, IntegrationConfig, AuthSetting, AiModel) is reached through a namespace `MAINTAINER` or `MEMBER` edge only when it is shared (no `userId`) or the caller's own. Namespace ADMINs and super-admins reach every row. The rule lives in the namespace-edge branch of the READ and MAINTAIN queries, so it applies to the permission-graph checks (`GET` by id, `POST /by-ids` and the MAINTAIN gates) of every type that carries a `userId`. This is a behaviour change for existing Members too: a Member no longer reaches another user's personal row by id. `AiModel` listings are not filtered by it (deliberate, see `AiModelServiceImpl.create`).
 

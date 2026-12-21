@@ -2265,6 +2265,15 @@ describe('CaseShellComponent', () => {
         expect(component['projectOnly']()).toBe(false)
       })
 
+      it('opens no namespace settings: onConfigureNamespace navigates nowhere', () => {
+        const component = asGuest({ ns: GUEST_NS, project: P_ID })
+        routerMock.navigate.mockClear()
+
+        component['onConfigureNamespace']()
+
+        expect(routerMock.navigate).not.toHaveBeenCalled()
+      })
+
       it('is not redirected to the default namespace: the stand-in is the selected one', () => {
         const component = asGuest({ ns: GUEST_NS, project: P_ID })
 
