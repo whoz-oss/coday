@@ -345,7 +345,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     TestBed.resetTestingModule()
   })
 
-  it('opts into live inactive-case SSE only for team discussion', () => {
+  it('opens the same stream for a solo case and for a shared one', () => {
     const original = globalThis.EventSource
     globalThis.EventSource = jest.fn(() =>
       Object.assign(new EventTarget(), { close: jest.fn() })
@@ -353,12 +353,10 @@ describe('CaseChatComponent — submit with attachments', () => {
     const ref = makeComponent()
     try {
       ref.instance['connectSse']()
-      expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events')
+      expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events?includePreviousEvents=true')
       shareCase(ref)
       ref.instance['connectSse']()
-      expect(globalThis.EventSource).toHaveBeenLastCalledWith(
-        '/api/cases/c-1/events?includePreviousEvents=true&collaborative=true'
-      )
+      expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events?includePreviousEvents=true')
     } finally {
       ref.destroy()
       globalThis.EventSource = original
@@ -394,7 +392,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       try {
         expect(memberState.listMembers).toHaveBeenCalledWith('c-1')
         expect(ref.instance['teamChat']()).toBe(false)
-        expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events')
+        expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events?includePreviousEvents=true')
       } finally {
         restore()
       }
@@ -404,10 +402,8 @@ describe('CaseChatComponent — submit with attachments', () => {
       const { ref, restore } = openChat(2)
       try {
         expect(ref.instance['teamChat']()).toBe(true)
-        // The collaborative stream, so that the messages of the others arrive live while the case is idle.
-        expect(globalThis.EventSource).toHaveBeenLastCalledWith(
-          '/api/cases/c-1/events?includePreviousEvents=true&collaborative=true'
-        )
+        // The same stream as a solo case: the messages of the others arrive live while the case is idle.
+        expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events?includePreviousEvents=true')
         // There is nothing left to toggle: the case menu keeps its destructive actions only.
         ref.instance['onCaseMenuAction']('team-chat')
         expect(ref.instance['teamChat']()).toBe(true)
@@ -432,7 +428,9 @@ describe('CaseChatComponent — submit with attachments', () => {
         ref.instance['onMembersPanelClosed']()
 
         expect(ref.instance['teamChat']()).toBe(false)
-        expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events')
+        // Ceasing to be shared does not reopen the stream.
+        expect(globalThis.EventSource).toHaveBeenCalledTimes(1)
+        expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events?includePreviousEvents=true')
       } finally {
         restore()
       }
@@ -879,7 +877,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     })
   })
 
-  it('reconnects on team mode changes without losing drafts, history or a running response', () => {
+  it('keeps the stream, drafts, history and a running response when the case becomes or stops being shared', () => {
     const original = globalThis.EventSource
     const sources: Array<EventTarget & { close: jest.Mock; onerror?: () => void }> = []
     globalThis.EventSource = jest.fn(() => {
@@ -894,23 +892,41 @@ describe('CaseChatComponent — submit with attachments', () => {
       ref.instance['isRunning'].set(true)
       ref.instance['streamingText'].set('working')
       shareCase(ref, 2)
-      expect(sources[0]!.close).toHaveBeenCalledTimes(1)
-      expect(globalThis.EventSource).toHaveBeenLastCalledWith(
-        '/api/cases/c-1/events?includePreviousEvents=true&collaborative=true'
-      )
+      expect(sources[0]!.close).not.toHaveBeenCalled()
+      expect(globalThis.EventSource).toHaveBeenCalledTimes(1)
       expect(ref.instance['inputValue']()).toBe('draft')
       expect(ref.instance['isRunning']()).toBe(true)
       expect(ref.instance['streamingText']()).toBe('working')
       shareCase(ref, 1)
-      expect(sources[1]!.close).toHaveBeenCalledTimes(1)
-      expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events')
+      expect(sources[0]!.close).not.toHaveBeenCalled()
+      expect(globalThis.EventSource).toHaveBeenCalledTimes(1)
+      expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events?includePreviousEvents=true')
     } finally {
       ref.destroy()
       globalThis.EventSource = original
     }
   })
 
-  it('ignores queued callbacks from a stream replaced by the team mode toggle', () => {
+  it('does not open a new stream when invited agents appear and the case becomes a room', () => {
+    const original = globalThis.EventSource
+    globalThis.EventSource = jest.fn(() =>
+      Object.assign(new EventTarget(), { close: jest.fn() })
+    ) as unknown as typeof EventSource
+    const ref = makeComponent()
+    try {
+      ref.instance['connectSse']()
+      expect(ref.instance['roomChat']()).toBe(false)
+      ref.instance['invitedAgents'].set([{ name: 'architect' } as never])
+      ref.instance['settleRoomChange'](false, false)
+      expect(ref.instance['roomChat']()).toBe(true)
+      expect(globalThis.EventSource).toHaveBeenCalledTimes(1)
+    } finally {
+      ref.destroy()
+      globalThis.EventSource = original
+    }
+  })
+
+  it('ignores queued callbacks from a stream replaced by a retry', () => {
     const original = globalThis.EventSource
     const handlers: Array<{ listener?: EventListener; onerror?: () => void; close: jest.Mock; readyState: number }> = []
     globalThis.EventSource = jest.fn(() => {
@@ -929,7 +945,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     const ref = makeComponent()
     try {
       ref.instance['connectSse']()
-      shareCase(ref)
+      ref.instance['retryStream']()
       ref.instance['isRunning'].set(true)
       handlers[0]!.onerror?.()
       handlers[0]!.listener?.(
@@ -1006,9 +1022,7 @@ describe('CaseChatComponent — submit with attachments', () => {
       expect(first.instance['isRunning']()).toBe(false)
       expect(second.instance['events']()).toHaveLength(2)
       expect(globalThis.EventSource).toHaveBeenCalledTimes(2)
-      expect(globalThis.EventSource).toHaveBeenLastCalledWith(
-        '/api/cases/c-1/events?includePreviousEvents=true&collaborative=true'
-      )
+      expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events?includePreviousEvents=true')
     } finally {
       first.destroy()
       second.destroy()
@@ -1017,7 +1031,7 @@ describe('CaseChatComponent — submit with attachments', () => {
     }
   })
 
-  it('keeps collaborative SSE on retry and case switch and deduplicates replayed human messages', () => {
+  it('keeps the same SSE url on retry and case switch and deduplicates replayed human messages', () => {
     const original = globalThis.EventSource
     const sources: Array<EventTarget & { close: jest.Mock }> = []
     globalThis.EventSource = jest.fn(() => {
@@ -1042,16 +1056,12 @@ describe('CaseChatComponent — submit with attachments', () => {
       ref.instance['retryStream']()
       sources[1]!.dispatchEvent(new MessageEvent('case-event', { data: JSON.stringify(passive) }))
       expect(ref.instance['events']()).toHaveLength(1)
-      expect(globalThis.EventSource).toHaveBeenLastCalledWith(
-        '/api/cases/c-1/events?includePreviousEvents=true&collaborative=true'
-      )
+      expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-1/events?includePreviousEvents=true')
       ref.instance['caseId'] = 'c-2'
       ref.instance['reinitialise']()
       expect(sources[1]!.close).toHaveBeenCalledTimes(1)
       expect(ref.instance['events']()).toEqual([])
-      expect(globalThis.EventSource).toHaveBeenLastCalledWith(
-        '/api/cases/c-2/events?includePreviousEvents=true&collaborative=true'
-      )
+      expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-2/events?includePreviousEvents=true')
     } finally {
       ref.destroy()
       globalThis.EventSource = original
@@ -2522,7 +2532,7 @@ describe('CaseChatComponent — submit with attachments', () => {
         params.next({ ns: 'ns-1', case: 'c-2' })
 
         expect(ref.instance['caseId']).toBe('c-2')
-        expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-2/events')
+        expect(globalThis.EventSource).toHaveBeenLastCalledWith('/api/cases/c-2/events?includePreviousEvents=true')
         expect(memberState.listMembers).toHaveBeenCalledWith('c-2')
       } finally {
         ref.destroy()

@@ -526,8 +526,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * Team chat is not something the user switches: it holds exactly while the case is shared with at least one other
-   * person. Messages are then shared without starting an agent, and the stream is the collaborative one, so that the
-   * others' messages arrive live even while the case is idle.
+   * person. Messages are then shared without starting an agent. The stream does not depend on it: every case is read on
+   * the same live stream, so the others' messages arrive even while the case is idle.
    */
   protected readonly teamChat = computed(() => this.memberCount() > 1)
 
@@ -536,9 +536,10 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * The case is a room as soon as it is shared with someone else OR has invited agents, a person alone with their
-   * agents included. A room is read on the collaborative stream (which carries the raised hands even while the case is
-   * idle), and its messages are plain messages to the room unless an agent is addressed: that is what lets the invited
-   * agents listen and raise their hand, where the legacy solo mode would send every message to the default agent.
+   * agents included. Its raised hands are shown by the view, from the frames every stream of the case carries even
+   * while the case is idle, and its messages are plain messages to the room unless an agent is addressed: that is what
+   * lets the invited agents listen and raise their hand, where the legacy solo mode would send every message to the
+   * default agent.
    * Without invited agents and with nobody else, nothing changes: the case is the legacy solo conversation.
    */
   protected readonly roomChat = computed(() => this.teamChat() || this.invitedAgents().length > 0)
@@ -922,7 +923,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
 
   /**
    * Takes the number of people the case is shared with into account. Becoming (or ceasing to be) a team
-   * discussion changes what the stream subscribes to, so it is reopened; the draft and the timeline are kept.
+   * discussion changes the composer and the display, not the stream: it stays open.
    */
   private applyMemberCount(count: number): void {
     const wasTeamChat = this.teamChat()
@@ -932,16 +933,15 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Reacts to the case becoming (or ceasing to be) a team discussion or a room. A change of what the stream
-   * subscribes to (collaborative or not) reopens it; the draft and the timeline are kept.
+   * Reacts to the case becoming (or ceasing to be) a team discussion or a room. The stream is the same for every
+   * case and is never reopened for that; the draft and the timeline are kept.
    */
   private settleRoomChange(wasTeamChat: boolean, wasRoom: boolean): void {
     if (this.teamChat() === wasTeamChat && this.roomChat() === wasRoom) return
     this.selectedTeamAgent.set(null)
     this.autocomplete.effortSuggestions.set([])
     this.autocomplete.modelSuggestions.set([])
-    if (this.roomChat() !== wasRoom && (this.eventSource || this.streamUnavailable())) this.retryStream()
-    // Only the collaborative stream carries the hands: without a room there is none left to show.
+    // The stream still carries the hands, but the view shows them only in a room: drop the stale ones.
     if (!this.roomChat()) this.handRaises.set([])
   }
 
@@ -2107,8 +2107,8 @@ export class CaseChatComponent implements OnInit, OnDestroy {
   }
 
   private connectSse(): void {
-    const query = this.roomChat() ? '?includePreviousEvents=true&collaborative=true' : ''
-    const url = `${this.config.basePath}/api/cases/${this.caseId}/events${query}`
+    // The same stream for every case, room or not: the server replays the past and sends presence and hand raises.
+    const url = `${this.config.basePath}/api/cases/${this.caseId}/events?includePreviousEvents=true`
 
     this.eventSource = this.zone.runOutsideAngular(() => new EventSource(url))
     const source = this.eventSource
@@ -2326,7 +2326,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
       this.eventSource.addEventListener(name, handler)
     }
 
-    // Who else has the case open: a frame of its own, not a case event, sent on the collaborative stream only.
+    // Who else has the case open: a frame of its own, not a case event, sent on every stream of the case.
     // Each frame is the whole list, so the last one is the truth; what a closed stream left is forgotten below.
     this.eventSource.addEventListener('case-presence', (msg: Event) => {
       if (this.eventSource !== source) return
@@ -2339,7 +2339,7 @@ export class CaseChatComponent implements OnInit, OnDestroy {
     })
 
     // The hands the invited agents have up: a frame of its own too, the whole list each time (empty = none up), sent
-    // on connect and whenever a hand goes up or down. The collaborative stream only.
+    // on connect and whenever a hand goes up or down, on every stream of the case.
     this.eventSource.addEventListener('case-hand-raises', (msg: Event) => {
       if (this.eventSource !== source) return
       try {

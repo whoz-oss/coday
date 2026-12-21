@@ -224,51 +224,56 @@ describe('CaseChatComponent — agent room and raised hands (rendered)', () => {
   const dismissButton = () => root().querySelector<HTMLButtonElement>('.case-chat__hand-dismiss')
   const lastStreamUrl = () => (globalThis.EventSource as unknown as jest.Mock).mock.calls.at(-1)?.[0] as string
 
-  describe('the stream of a room', () => {
-    it('is the collaborative one for a person alone with invited agents, which a solo case never gets', async () => {
+  describe('the stream of a case', () => {
+    it('is the same for a person alone with invited agents, and opened once', async () => {
       await openChat()
 
       expect(component()['teamChat']()).toBe(false)
       expect(component()['roomChat']()).toBe(true)
-      expect(lastStreamUrl()).toBe('/api/cases/c-1/events?includePreviousEvents=true&collaborative=true')
-      // The previous stream was closed when the agents were read: nothing stays open twice.
-      expect(sources[0]!.close).toHaveBeenCalledTimes(1)
+      expect(lastStreamUrl()).toBe('/api/cases/c-1/events?includePreviousEvents=true')
+      // Becoming a room once the agents are read does not reopen it.
+      expect(sources).toHaveLength(1)
+      expect(sources[0]!.close).not.toHaveBeenCalled()
     })
 
-    it('stays the plain stream, and the legacy solo mode, when nobody else and no agent is on the case', async () => {
+    it('is the same for a case with nobody else and no agent, which stays the legacy solo mode', async () => {
       invitedAgents = []
 
       await openChat()
 
       expect(component()['roomChat']()).toBe(false)
-      expect(lastStreamUrl()).toBe('/api/cases/c-1/events')
+      expect(lastStreamUrl()).toBe('/api/cases/c-1/events?includePreviousEvents=true')
       expect(sources).toHaveLength(1)
     })
 
-    it('is the collaborative one for a shared case, with or without agents', async () => {
+    it('is the same for a shared case, with or without agents', async () => {
       members = [member(ME), member('u-1')]
       invitedAgents = []
 
       await openChat()
 
-      expect(lastStreamUrl()).toBe('/api/cases/c-1/events?includePreviousEvents=true&collaborative=true')
+      expect(lastStreamUrl()).toBe('/api/cases/c-1/events?includePreviousEvents=true')
       expect(component()['teamChat']()).toBe(true)
+      expect(sources).toHaveLength(1)
     })
 
-    it('reopens when the first agent is invited from the Participants panel, and back when the last one leaves', async () => {
+    it('stays open when the first agent is invited and when the last one leaves', async () => {
       invitedAgents = []
       await openChat()
-      expect(lastStreamUrl()).toBe('/api/cases/c-1/events')
+      expect(lastStreamUrl()).toBe('/api/cases/c-1/events?includePreviousEvents=true')
 
       invitedAgents = [architect]
       component()['onMembersPanelClosed']()
       await settle()
-      expect(lastStreamUrl()).toBe('/api/cases/c-1/events?includePreviousEvents=true&collaborative=true')
+      expect(component()['roomChat']()).toBe(true)
+      expect(sources).toHaveLength(1)
 
       invitedAgents = []
       component()['onMembersPanelClosed']()
       await settle()
-      expect(lastStreamUrl()).toBe('/api/cases/c-1/events')
+      expect(component()['roomChat']()).toBe(false)
+      expect(sources).toHaveLength(1)
+      expect(sources[0]!.close).not.toHaveBeenCalled()
     })
 
     it('forgets the hands of a case that is no longer a room', async () => {
