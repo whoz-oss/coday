@@ -541,4 +541,16 @@ describe('ShellCaseSwitcherMobileComponent', () => {
       expect(searchInput(fixture).placeholder).toBe('Filter cases…')
     })
   })
+
+  describe('Recent (#2158)', () => {
+    it('has a title and no + any more: the New case button of the top bar is the way to create a case', () => {
+      const fixture = mount([makeCase('a')])
+      fixture.componentRef.setInput('showProjects', true)
+      fixture.detectChanges()
+
+      expect(root(fixture).querySelector('.mobile-drawer__recent-title')?.textContent?.trim()).toBe('Recent')
+      expect(root(fixture).querySelector('.mobile-drawer__recent-new')).toBeNull()
+      expect(root(fixture).querySelector('.mobile-drawer__recent-header button')).toBeNull()
+    })
+  })
 })

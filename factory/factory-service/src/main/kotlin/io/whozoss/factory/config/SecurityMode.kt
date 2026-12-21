@@ -8,9 +8,9 @@ package io.whozoss.factory.config
  * builds are separate, so the contract is duplicated, not imported: keep both in sync.
  */
 enum class SecurityMode {
-    /** Single-user: every caller is the OS user running Factory; headers and bearers are ignored. */
+    /** Single-user: every caller is the OS user running Factory; only allowed on a loopback bind. */
     LOCAL,
 
-    /** Identity comes from a Factory JWT or from the headers set by an authenticating upstream proxy. */
+    /** Identity comes from a Factory JWT or from the headers of a gateway presenting the gateway token. */
     AUTH,
 }

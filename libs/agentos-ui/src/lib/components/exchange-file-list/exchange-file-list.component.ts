@@ -34,6 +34,10 @@ export class ExchangeFileListComponent {
   readonly deleteRequested = output<ExchangeFileRef>()
   readonly renameRequested = output<ExchangeFileRef>()
   readonly moveRequested = output<ExchangeFileRef>()
+  /** "Move to another place…" chosen on a row: the namespace files or a project (#2121). */
+  readonly transferRequested = output<ExchangeFileRef>()
+  /** Offers "Move to another place…" on every row. */
+  readonly transferable = input<boolean>(false)
   /** A drag of a row ended on a target that refused it: the reason. */
   readonly dragRefused = output<string>()
   readonly diffRequested = output<ExchangeFileRef>()
@@ -70,5 +74,9 @@ export class ExchangeFileListComponent {
 
   protected onMove(row: ExchangeFileRow): void {
     this.moveRequested.emit({ scope: this.scope(), path: row.path })
+  }
+
+  protected onTransfer(row: ExchangeFileRow): void {
+    this.transferRequested.emit({ scope: this.scope(), path: row.path })
   }
 }

@@ -25,7 +25,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  * Default Spring Security filters that we explicitly disable to preserve the existing
  * AgentOS API behavior:
  * - CSRF: disabled — REST API, no browser sessions
- * - form login: disabled — auth is handled upstream (Cloudflare JWT / OS username)
+ * - form login: disabled — auth is handled upstream (gateway identity headers / OS username)
  * - HTTP Basic: disabled — same reason
  * - the default in-memory user: replaced by an empty [UserDetailsService] (see [noLocalUsers])
  */

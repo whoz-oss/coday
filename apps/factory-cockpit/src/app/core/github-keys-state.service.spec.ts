@@ -1,11 +1,6 @@
 import { TestBed } from '@angular/core/testing'
 import { of, throwError } from 'rxjs'
-import {
-  FactoryApiError,
-  FactoryApiService,
-  GitHubKey,
-  GitHubKeysOverview,
-} from './factory-api.service'
+import { FactoryApiError, FactoryApiService, GitHubKey, GitHubKeysOverview } from './factory-api.service'
 import { GitHubKeysStateService } from './github-keys-state.service'
 
 const key: GitHubKey = {
@@ -196,7 +191,10 @@ describe('GitHubKeysStateService', () => {
   it('a command that succeeded is still reported when the refresh fails', () => {
     const refreshError: FactoryApiError = { code: 'HTTP_503', message: 'down', status: 503, raw: null }
     const api = {
-      getGitHubKeys: jest.fn().mockReturnValueOnce(of(overview)).mockReturnValue(throwError(() => refreshError)),
+      getGitHubKeys: jest
+        .fn()
+        .mockReturnValueOnce(of(overview))
+        .mockReturnValue(throwError(() => refreshError)),
       testGitHubKey: jest.fn().mockReturnValue(of(key)),
     }
     const state = setup(api)

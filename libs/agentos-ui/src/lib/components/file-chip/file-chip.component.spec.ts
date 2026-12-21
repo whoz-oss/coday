@@ -1,6 +1,6 @@
 import { ApplicationRef, ComponentRef, createComponent, EnvironmentInjector } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { ExchangeFileEntryScopeEnum } from '@whoz-oss/agentos-api-client'
+import { ExchangeFileEntryScopeEnum, PROJECT_SCOPE } from '@whoz-oss/agentos-api-client'
 import { FileChipComponent } from './file-chip.component'
 
 describe('FileChipComponent', () => {
@@ -34,6 +34,13 @@ describe('FileChipComponent', () => {
 
     expect(host(ref).querySelector('.file-chip__icon')?.textContent).toContain('folder_shared')
     expect(host(ref).querySelector('.file-chip__badge')?.textContent).toContain('namespace')
+  })
+
+  it('names the project, not the namespace, for a file the agent wrote in the project (#2121)', () => {
+    const ref = makeComponent({ name: 'MEMORY.md', path: 'MEMORY.md', scope: PROJECT_SCOPE })
+
+    expect(host(ref).querySelector('.file-chip__badge')?.textContent).toContain('project')
+    expect(host(ref).querySelector('.file-chip__name')?.getAttribute('title')).toBe('project:MEMORY.md')
   })
 
   it('gives the scope-qualified path as the title of the name, the name when it has no path', () => {
