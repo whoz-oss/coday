@@ -257,6 +257,8 @@ agentos:
     # lower-case and split on its underscores.
     # Example: "[NAMESPACE_PATH]": ${SOME_ENV:/default/path}
     environment-tokens:
+      # Temporary solution to allow flow back to factory from internal calls in unsecure mode
+      "[FACTORY_SECURITY_GATEWAY_TOKEN]": ${FACTORY_SECURITY_GATEWAY_TOKEN:}
       # Where the Factory is: set by the Coday launcher for the managed Factory, to be set by hand otherwise.
       "[FACTORY_URL]": ${FACTORY_URL:}
   query-user:
